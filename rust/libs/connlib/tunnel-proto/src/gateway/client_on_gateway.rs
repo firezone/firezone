@@ -719,38 +719,34 @@ impl ClientOnGateway {
         resource_ip: IpAddr,
         protocol: Result<Protocol, UnsupportedProtocol>,
     ) -> Result<ResourceId> {
-        let resource = match self.internet_resource_enabled {
-            Some(internet_resource) => match resource_ip {
-                ip if is_dns_addr(ip) => self.classify_non_internet_resource(ip, protocol)?,
-                ip if special_use_ip::is_special_use_after_nat64(ip) => {
-                    bail!(InternetResourceRejectedAddress(ip))
-                }
-                // Note a Gateway with Internet resource should never get packets for other resources.
-                _ => internet_resource,
-            },
-            None => self.classify_non_internet_resource(resource_ip, protocol)?,
-        };
-
-        Ok(resource)
-    }
-
-    fn classify_non_internet_resource(
-        &mut self,
-        resource_ip: IpAddr,
-        protocol: Result<Protocol, UnsupportedProtocol>,
-    ) -> Result<ResourceId> {
-        let entry = self
+        let routed_resource = self
             .routing_table
             .matches(
                 resource_ip,
                 protocol,
                 crate::routing_table::FilterMode::Apply,
             )
-            .context(NotAllowedResource(resource_ip))?
-            .first()
-            .context(NotAllowedResource(resource_ip))?;
+            .and_then(|entries| entries.first())
+            .map(|entry| entry.resource_id);
 
-        Ok(entry.resource_id)
+        // The Internet resource rejects private ranges, which other resources may cover.
+        if let Some(resource) = routed_resource {
+            return Ok(resource);
+        }
+
+        let Some(internet_resource) = self.internet_resource_enabled else {
+            bail!(NotAllowedResource(resource_ip))
+        };
+
+        if is_dns_addr(resource_ip) {
+            bail!(NotAllowedResource(resource_ip))
+        }
+
+        if special_use_ip::is_special_use_after_nat64(resource_ip) {
+            bail!(InternetResourceRejectedAddress(resource_ip))
+        }
+
+        Ok(internet_resource)
     }
 
     pub fn id(&self) -> ClientId {
@@ -1294,6 +1290,55 @@ mod tests {
         .unwrap();
 
         assert!(peer.translate_outbound(pkt, T0).is_ok());
+    }
+
+    #[test]
+    fn internet_resource_does_not_shadow_private_cidr_resource() {
+        let mut peer = ClientOnGateway::new(
+            client_id(),
+            client_key(),
+            client_tun(),
+            gateway_tun(),
+            MAX_DNS_DOMAINS,
+        );
+        peer.add_resource(bar_cidr_resource(), None, T0);
+        peer.add_resource(internet_resource(), None, T0);
+
+        let pkt = ip_packet::make::udp_packet(
+            client_tun_ipv4(),
+            bar_contained_ip(),
+            1,
+            bar_allowed_port(),
+            &[0u8; 8],
+        )
+        .unwrap();
+
+        assert!(matches!(
+            peer.translate_outbound(pkt, T0).unwrap(),
+            TranslateOutboundResult::Send(..)
+        ));
+    }
+
+    #[test]
+    fn internet_resource_does_not_bypass_filters_of_private_cidr_resource() {
+        let mut peer = ClientOnGateway::new(
+            client_id(),
+            client_key(),
+            client_tun(),
+            gateway_tun(),
+            MAX_DNS_DOMAINS,
+        );
+        peer.add_resource(bar_cidr_resource(), None, T0);
+        peer.add_resource(internet_resource(), None, T0);
+
+        let pkt =
+            ip_packet::make::udp_packet(client_tun_ipv4(), bar_contained_ip(), 1, 600, &[0u8; 8])
+                .unwrap();
+
+        assert!(matches!(
+            peer.translate_outbound(pkt, T0).unwrap(),
+            TranslateOutboundResult::IcmpError { .. }
+        ));
     }
 
     #[test]

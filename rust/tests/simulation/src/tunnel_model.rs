@@ -1164,6 +1164,7 @@ impl TunnelModel {
             return Some(RejectionResponse::Prohibited);
         }
         if is_internet_resource
+            && !allowed_by_another_cidr
             && dst
                 .ip_addr()
                 .is_some_and(special_use_ip::is_special_use_after_nat64)
