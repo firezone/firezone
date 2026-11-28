@@ -845,8 +845,20 @@ Rust and the apps:
   point of the lifetime, exponential backoff with jitter on 429, and the
   working certificate kept until the new one is stored. With
   `FIREZONE_ID` set, no key and no certificate. Otherwise the key is saved
-  in the state directory, and the device does not start if it cannot save
-  it.
+  as below, and the device does not start if it cannot save it. At start,
+  if the key is readable by anyone other than the service, the device fixes
+  the permissions, or does not start if it cannot. The key never goes in
+  the `firezone_id` file, which is group-readable on Linux.
+
+  | Platform                    | Software key storage                                                                           |
+  | --------------------------- | ---------------------------------------------------------------------------------------------- |
+  | Linux (Clients and Gateway) | a separate key file, `0600`, owned by the service user, in the state directory                 |
+  | Windows                     | a file with a DACL for SYSTEM only (no Administrators), the key encrypted with DPAPI as SYSTEM |
+  | macOS                       | a keychain item of the system extension, limited to its code signature                         |
+  | iOS                         | the keychain, limited to the network extension's access group                                  |
+  | Android                     | Android Keystore                                                                               |
+  | Docker                      | the key file in the state volume, `0600`                                                       |
+
 - I.10 Gateway release with identity: 1.6.6.
 - I.10b Remove `firezone_id_exempt` once every exempt row has a key or is
   deleted (17 `firezone_id` groups on 2026-11-27, 4 with all clones
@@ -856,7 +868,15 @@ Rust and the apps:
   through Swift already exists), Android, Windows and Linux GUI, headless.
 - I.12 Hardware keys per platform, one release each, with hardware key
   attestation checked when the device gets its certificate, and the
-  "Require a hardware key" checkbox.
+  "Require a hardware key" checkbox. A device uses its hardware key when it
+  has one and falls back to the software key of I.9:
+
+  | Platform   | Hardware key                                                                                                                                                                                                                                          |
+  | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Linux      | TPM through `/dev/tpmrm0`. The GUI Client tunnel unit adds `DeviceAllow=/dev/tpmrm0 rw` (its `DeviceAllow=/dev/net/tun` blocks other devices). The Gateway unit (`User=firezone`) adds `SupplementaryGroups=tss`. Docker needs `--device /dev/tpmrm0` |
+  | Windows    | TPM 2.0                                                                                                                                                                                                                                               |
+  | macOS, iOS | Secure Enclave                                                                                                                                                                                                                                        |
+  | Android    | Keystore in the TEE or StrongBox                                                                                                                                                                                                                      |
 
 **Enrollment and identity (under discussion, 2026-11-28).** The end goal
 has nothing that is only for Gateways, except REST API compatibility. There
