@@ -744,9 +744,11 @@ firezone_id_exempt`, so keyed rows can share an id.
 - One live connection per row with a key, for Clients and Gateways alike.
   The first connection wins and the second gets 409; this covers a copy
   with the same key and a reconnect while the old socket still looks live.
-  A device that gets 409 retries with backoff. Rows without a key keep
-  today's behavior (Clients: the newest connection wins; Gateways: 409),
-  so old binaries see no change.
+  A device that gets 409 retries with backoff. `FIREZONE_ID` rows
+  follow the same rule: a second device with the same id gets 409 while
+  the first is online. For Clients this applies from 1.6.0. Older Clients
+  keep today's behavior (the newest connection wins), so old binaries see
+  no change.
 - A claim never moves a row between Sites. The legacy move between Sites
   stays only for rows without a key, and goes away with Site tokens.
 - Copies of a machine made after it enrolled (a VM image, a copied state
