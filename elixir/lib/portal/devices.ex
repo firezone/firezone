@@ -138,6 +138,31 @@ defmodule Portal.Devices do
   end
 
   @doc """
+  Inserts the device that a connect makes. A connect with a token records the token on the
+  device and is refused once the token has enrolled as many devices as its limit. The count
+  and the insert run under a lock on the token, so two racing connects cannot both take the
+  last place.
+  """
+  @spec enroll(Ecto.Changeset.t(), Authentication.Subject.t()) ::
+          {:ok, Device.t()} | {:error, term()}
+  def enroll(%Ecto.Changeset{} = changeset, %Authentication.Subject{} = subject) do
+    case enrolling_token_id(subject.credential) do
+      nil ->
+        Database.insert_device(changeset, subject)
+
+      token_id ->
+        Database.transact(fn ->
+          with {:ok, limit} <- Database.lock_enrollment_limit(subject.account.id, token_id),
+               :ok <- check_enrollment_limit(limit, subject.account.id, token_id) do
+            changeset
+            |> Ecto.Changeset.put_change(:enrolled_token_id, token_id)
+            |> Database.insert_device(subject)
+          end
+        end)
+    end
+  end
+
+  @doc """
   Puts the actor who connected each device most recently, from
   `device_actors`, in its `actor` and `actor_id`. A device nobody has
   connected from gets `nil`.
@@ -150,6 +175,20 @@ defmodule Portal.Devices do
       actor = Map.get(actors, device.id)
       %{device | actor: actor, actor_id: actor && actor.id}
     end)
+  end
+
+  defp enrolling_token_id(%Authentication.Credential.ClientToken{id: id}), do: id
+  defp enrolling_token_id(%Authentication.Credential.GatewayToken{id: id}), do: id
+  defp enrolling_token_id(_credential), do: nil
+
+  defp check_enrollment_limit(nil, _account_id, _token_id), do: :ok
+
+  defp check_enrollment_limit(limit, account_id, token_id) do
+    if Database.count_enrolled(account_id, token_id) < limit do
+      :ok
+    else
+      {:error, :enrollment_limit_reached}
+    end
   end
 
   defmodule Database do
@@ -268,6 +307,34 @@ defmodule Portal.Devices do
     # Repo.transact/1 rolls the transaction back when fun returns
     # {:error, _}, which is what makes provision_gateway/3 all-or-nothing.
     def transact(fun), do: Safe.transact(fun)
+
+    # FOR NO KEY UPDATE serializes enrollments with the token without blocking the foreign
+    # key checks of devices that reference it.
+    def lock_enrollment_limit(account_id, token_id) do
+      from(t in DeviceToken,
+        where: t.account_id == ^account_id and t.id == ^token_id,
+        select: %{enrollment_limit: t.enrollment_limit},
+        lock: "FOR NO KEY UPDATE"
+      )
+      |> Safe.unscoped()
+      |> Safe.one()
+      |> case do
+        nil -> {:error, :invalid_token}
+        %{enrollment_limit: limit} -> {:ok, limit}
+      end
+    end
+
+    def count_enrolled(account_id, token_id) do
+      from(d in Device, where: d.account_id == ^account_id and d.enrolled_token_id == ^token_id)
+      |> Safe.unscoped()
+      |> Safe.aggregate(:count)
+    end
+
+    def insert_device(changeset, subject) do
+      changeset
+      |> Safe.scoped(subject)
+      |> Safe.insert()
+    end
 
     # Builds a changeset rather than a bare struct on purpose: Safe.insert/1
     # only applies the schema's own changeset/1 to changesets, not to structs

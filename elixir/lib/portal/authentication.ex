@@ -48,7 +48,7 @@ defmodule Portal.Authentication do
       secret_salt: secret_salt,
       secret_hash: secret_hash
     }
-    |> cast(attrs, [:expires_at])
+    |> cast(attrs, [:expires_at, :enrollment_limit])
     |> validate_required([:expires_at])
     |> validate_datetime(:expires_at, greater_than: DateTime.utc_now())
     |> Database.insert_client_token(subject)

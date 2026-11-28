@@ -956,6 +956,53 @@ defmodule PortalAPI.Gateway.SocketTest do
     end
   end
 
+  describe "connect/3 enrollment limit" do
+    setup do
+      Portal.Config.put_env_override(:portal, PortalAPI.Sockets.RateLimit,
+        refill_rate: 100_000,
+        capacity: 100_000
+      )
+
+      account = account_fixture()
+      site = site_fixture(account: account)
+      token = gateway_token_fixture(account: account, site: site, enrollment_limit: 1)
+      %{account: account, site: site, token: token, encoded: encode_gateway_token(token)}
+    end
+
+    test "refuses a new gateway at the limit and keeps the enrolled one", %{token: token, encoded: encoded} do
+      info = build_connect_info(token: encoded)
+      attrs = connect_attrs(external_id: "fz-1")
+      assert {:ok, first} = connect(Socket, attrs, connect_info: info)
+      assert Repo.get_by!(Portal.Device, id: first.assigns.gateway.id).enrolled_token_id == token.id
+
+      assert connect(Socket, connect_attrs(external_id: "fz-2"), connect_info: info) ==
+               {:error, :enrollment_limit_reached}
+
+      assert {:ok, again} = connect(Socket, attrs, connect_info: info)
+      assert again.assigns.gateway.id == first.assigns.gateway.id
+    end
+
+    test "deleting a gateway frees its place", %{encoded: encoded} do
+      info = build_connect_info(token: encoded)
+      assert {:ok, first} = connect(Socket, connect_attrs(external_id: "fz-1"), connect_info: info)
+      Repo.delete!(first.assigns.gateway)
+
+      assert {:ok, _socket} = connect(Socket, connect_attrs(external_id: "fz-2"), connect_info: info)
+    end
+
+    test "claiming a gateway that already exists takes no place", %{account: account, site: site, encoded: encoded} do
+      Portal.Config.put_env_override(:portal, :mtls_external_url, "https://mtls.firezone.test/")
+      existing = gateway_fixture(account: account, site: site, firezone_id: "fz-1")
+      assert {:ok, claimed} = key_connect(account, Portal.DeviceCAFixtures.device_key(), encoded, external_id: "fz-1")
+      assert claimed.assigns.gateway.id == existing.id
+
+      assert {:ok, _socket} = key_connect(account, Portal.DeviceCAFixtures.device_key(), encoded, external_id: "fz-2")
+
+      assert key_connect(account, Portal.DeviceCAFixtures.device_key(), encoded, external_id: "fz-3") ==
+               {:error, :enrollment_limit_reached}
+    end
+  end
+
   describe "id/1" do
     test "creates a channel for a gateway" do
       subject = subject_fixture(type: :client)

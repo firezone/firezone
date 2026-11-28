@@ -11,6 +11,7 @@ defmodule PortalAPI.Schemas.Gateway do
                :account_id,
                :ephemeral,
                :key_hash,
+               :enrolled_token_id,
                :actor,
                :actor_id,
                :attested?,

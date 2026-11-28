@@ -11,6 +11,7 @@ defmodule PortalAPI.Schemas.Client do
                :account_id,
                :ephemeral,
                :key_hash,
+               :enrolled_token_id,
                :actor,
                :attested?,
                :attested_until,

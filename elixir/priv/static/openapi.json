@@ -1853,6 +1853,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "enrollment_limit": {
+            "description": "How many devices the token may enroll. Deleting a device frees its place. Omitted when the token has no limit.",
+            "example": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
           "expires_at": {
             "description": "Expiration",
             "example": "2025-01-15T12:34:56.789Z",
@@ -8875,6 +8881,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "enrollment_limit": {
+            "description": "How many devices the token may enroll. Deleting a device frees its place. Omitted when the token has no limit.",
+            "example": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
           "expires_at": {
             "description": "Expiration",
             "example": "2025-01-15T12:34:56.789Z",
@@ -9579,6 +9591,13 @@
       "ClientTokenCreate": {
         "description": "Client Token attributes",
         "properties": {
+          "enrollment_limit": {
+            "description": "How many devices the token may enroll. Deleting a device frees its place. Omit it or send null for no limit.",
+            "example": 5,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
           "expires_at": {
             "description": "Expiration",
             "example": "2025-01-15T12:34:56.789Z",
