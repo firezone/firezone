@@ -836,22 +836,24 @@ without one on the same terms as the legacy sockets.
   device identity").
 - I.7 Dropped (2026-11-28, still under discussion): no "Reset identity"
   action. A new key is a new device. The admin deletes the old row, which
-  ends its certificates. See "Enrollment tokens" below.
+  ends its certificates. See "Enrollment and identity" below.
 - I.7b Internal CA rotation, ops only (in `portal-ops`): rotate one
   account, rotate every account as paced jobs (key creation is the limit),
   and the emergency variant that also disconnects the account's devices.
   Do not rotate just before a deploy: a deploy reconnects every device at
   once.
-- I.8 The `firezone` value of `device_trust`, offered once I.6 ships.
+- I.8 The `firezone` value of `device_trust`: verified device,
+  hardware-backed device, or both. Offered once I.6 ships.
 
 Rust and the apps:
 
 - I.9 Software key, CSR, enroll and renewal in the shared client and Gateway
   code, and the certificate in the connect handshake. Renewal at a random
   point of the lifetime, exponential backoff with jitter on 429, and the
-  working certificate kept until the new one is stored. Ephemeral mode
-  (in-memory key) when the state directory is not writable or
-  `FIREZONE_ID` is set, with `FIREZONE_EPHEMERAL` to override.
+  working certificate kept until the new one is stored. With
+  `FIREZONE_ID` set, a new in-memory key at each start. Otherwise the key
+  is saved in the state directory, and the device does not start if it
+  cannot save it.
 - I.10 Gateway release with identity: 1.6.6.
 - I.10b Remove `firezone_id_exempt` once every exempt row has a key or is
   deleted (17 `firezone_id` groups on 2026-11-27, 4 with all clones
@@ -863,49 +865,66 @@ Rust and the apps:
   attestation checked when the device gets its certificate, and the
   "Require a hardware key" checkbox.
 
-**Enrollment tokens (under discussion, 2026-11-28).** The end goal has
-nothing that is only for Gateways, except REST API compatibility. An admin
-makes a service account token, and the token enrolls the device like any
-other token. The portal makes the device row at the first connect with a
-key. Nobody makes a row before that. Every enrollment setting is on the
-token:
+**Enrollment and identity (under discussion, 2026-11-28).** The end goal
+has nothing that is only for Gateways, except REST API compatibility. There
+are two kinds of token: user tokens from browser sign-in, and long-lived
+device tokens. Today's service account, Site and single-owner Gateway
+tokens become settings of the long-lived token. The portal makes the device
+row at the first connect. Nobody makes a row before that.
 
-- **Identity mode.** `key` (the default): the key finds the device, and a
-  new key is a new device. `id`: the token and the `FIREZONE_ID` that the
-  device sends find the device. A new key takes over that row when the row
-  is offline, and gets 409 while it is online; the takeover clears
-  `verified_at`. This is for CI runners, containers and autoscaled hosts.
-  The admin chooses it, so the device does not detect it and cannot claim
-  it. A runner whose disk survives a job is no problem.
+How a device is identified:
+
+| Device                                            | Identity                                                                                                                             | The portal can check   |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| Hardware key                                      | the key                                                                                                                              | key attestation (I.12) |
+| Software key in the state directory (the default) | the key                                                                                                                              | the key only           |
+| `FIREZONE_ID` set (headless only)                 | the token and the id. The device makes a new in-memory key at each start, and the portal binds it to the row when the row is offline | the token only         |
+| No `FIREZONE_ID`, and the key cannot be saved     | the device does not start, as it does today for the id                                                                               |                        |
+
+When `FIREZONE_ID` is set, the device does not use a hardware key or the
+state directory. `FIREZONE_ID` is not a secret and is not a key seed. The
+`/etc/machine-id` fallback is not used for keys.
+
+Verification and `device_trust`. The portal can check two things: a
+hardware key (attested) and verified (by an admin, or by a token with
+auto-verify). The `device_trust` options are verified device,
+hardware-backed device, or both. This is the `firezone` value of I.8. The
+certificate and MDM checks stay as they are. Verification belongs to the
+row. A new key is a new row, and it starts unverified. A `FIREZONE_ID`
+device stays verified across restarts.
+
+Long-lived token settings:
+
 - **Enrollment limit.** Optional, and no limit by default. It counts the
   rows that exist now and were enrolled with the token
   (`devices.enrolled_token_id`), so deleting a device frees its slot. At
-  the limit a new key gets 409 `enrollment_limit_reached`. Devices that are
-  already enrolled keep connecting. The count and the insert run under a
-  lock on the token. In `id` mode the limit caps the number of ids. A
-  Gateway token that names one Gateway becomes a token with a limit of 1.
-- **Default Sites.** A device enrolled with the token joins these Sites at
-  its first enrollment and at every takeover. Without them, a device from a
-  token without a Site has to be put in a Site by hand, which does not work
-  for hosts that come and go.
+  the limit a new key or id gets 409 `enrollment_limit_reached`. Devices
+  that are already enrolled keep connecting. The count and the insert run
+  under a lock on the token.
+- **Simultaneous connections.** The number of devices online at once with
+  the token.
+- **Delete devices inactive for N days.** Off by default.
+- **Auto-verify.** Devices enrolled with the token start verified.
+- Later: expiry (a date or never) and default Sites.
 
-New binaries stop making a `firezone_id` of their own and send
-`external_id` only when `FIREZONE_ID` is set. In `id` mode a connect
-without it gets 400 ("set FIREZONE_ID"). In `key` mode it is a label only.
-This replaces ephemeral mode: the `ephemeral` column, the ephemeral
-takeover in I.6 and `FIREZONE_EPHEMERAL` go away, and the device keeps its
-key on disk when it can.
+Today's tokens map to these settings:
 
-The claim of a row by a generated `firezone_id` stays only for the
-upgrade, so that installs keep their rows. It goes away with I.10b.
-Service account seats and token expiry for servers are still open
-(below).
+| Today                                | Becomes                                                                          |
+| ------------------------------------ | -------------------------------------------------------------------------------- |
+| Browser sign-in token                | A user token                                                                     |
+| Service account token                | A long-lived token with no limits                                                |
+| Site Gateway token                   | A long-lived token with no limits                                                |
+| Gateway token that names one Gateway | A long-lived token with an enrollment limit of 1. Its Gateway counts as enrolled |
+
+On upgrade a device sends its old `firezone_id` once to claim its row (I.6
+does this). After that only the key finds the device. The claim goes away
+with I.10b. The `ephemeral` column, the ephemeral takeover in I.6 and
+`FIREZONE_EPHEMERAL` go away.
 
 **Open.**
 
-- Enrollment tokens above: who may make `id` tokens, whether service
-  accounts for servers count as seats, and a "never expires" choice for
-  their tokens.
+- Enrollment and identity above: who may make long-lived tokens, and
+  whether service accounts for servers count as seats.
 - Gateways that today reach only `api.firezone.dev` must also reach the mTLS
   host. Customers with strict egress rules have to allow it. The other
   choice is optional client certificates on the API host.
