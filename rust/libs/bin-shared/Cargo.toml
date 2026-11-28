@@ -31,6 +31,8 @@ tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "process
 tracing = { workspace = true }
 tun = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+x509-credential = { workspace = true }
+x509-keystore = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 hmac = { workspace = true }
