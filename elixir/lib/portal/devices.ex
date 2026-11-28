@@ -151,14 +151,7 @@ defmodule Portal.Devices do
         Database.insert_device(changeset, subject)
 
       token_id ->
-        Database.transact(fn ->
-          with {:ok, limit} <- Database.lock_enrollment_limit(subject.account.id, token_id),
-               :ok <- check_enrollment_limit(limit, subject.account.id, token_id) do
-            changeset
-            |> Ecto.Changeset.put_change(:enrolled_token_id, token_id)
-            |> Database.insert_device(subject)
-          end
-        end)
+        Database.transact(fn -> enroll_with_token(changeset, token_id, subject) end)
     end
   end
 
@@ -180,6 +173,15 @@ defmodule Portal.Devices do
   defp enrolling_token_id(%Authentication.Credential.ClientToken{id: id}), do: id
   defp enrolling_token_id(%Authentication.Credential.GatewayToken{id: id}), do: id
   defp enrolling_token_id(_credential), do: nil
+
+  defp enroll_with_token(changeset, token_id, subject) do
+    with {:ok, limit} <- Database.lock_enrollment_limit(subject.account.id, token_id),
+         :ok <- check_enrollment_limit(limit, subject.account.id, token_id) do
+      changeset
+      |> Ecto.Changeset.put_change(:enrolled_token_id, token_id)
+      |> Database.insert_device(subject)
+    end
+  end
 
   defp check_enrollment_limit(nil, _account_id, _token_id), do: :ok
 
