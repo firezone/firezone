@@ -660,24 +660,17 @@ reported `firezone_id`.
   that means the organization's own PKI leaves `system` anchors out.
 
   Verified follows the key: it stays through renewal, a CA rotation and the
-  first claim of a row without a key, and is cleared when the key is
-  replaced (reset identity, ephemeral takeover). Existing code keeps its
+  first claim of a row without a key. A new key is a new row, which starts
+  unverified. Existing code keeps its
   names for the MDM case (`device_attested`, `last_attested_*`).
 
-- **Ephemeral devices** keep a random key in memory only and enroll again
-  at every start. A device is ephemeral when it cannot write its state
-  directory, or when `FIREZONE_ID` is set (its identity is then its
-  configuration, which covers CI runners whose disk is wiped between
-  jobs). `FIREZONE_EPHEMERAL=true` or `false` overrides both. The portal
-  stores this as `ephemeral` on the row. The device reports it and the
-  portal cannot check it, so it never grants access: it only lets a later
-  enrollment take the row over (claim rules), and only the row's own
-  enrollment can set it. It is internal for now: not in the admin UI, the
-  REST API or exports.
+- **`FIREZONE_ID` devices** make no key and get no certificate. The token
+  and the id find the row, as Gateways connect today. They can pass only
+  "Verified device". A device without `FIREZONE_ID` that cannot save its
+  key does not start. See "Enrollment and identity" below.
 - **No certificate list.** The device row stores the SHA-256 of the
   device's public key. A certificate is valid only while its key matches
-  the row, so deleting the device or resetting its identity ends every
-  certificate for it. The portal keeps no CRL of its own certificates.
+  the row, so deleting the device ends every certificate for it. The portal keeps no CRL of its own certificates.
 - **`type` does not change in this phase.** An enrolled Client stays
   `client` and an enrolled Gateway stays `gateway`. The `type = NULL` switch
   comes with the unified binary.
@@ -692,11 +685,11 @@ rules below). A certificate grants nothing by itself, because every connect
 still needs a valid token. The device calls it:
 
 1. When it has no certificate (a new install, an upgrade, a wiped state
-   directory, or an ephemeral start).
+   directory).
 2. For renewal: a CSR for the same key at a random point between 55% and
    70% of the lifetime.
 3. When the portal refused its certificate (the device was deleted, its
-   identity was reset, its CA was rotated, or the certificate expired).
+   CA was rotated, or the certificate expired).
 
 The endpoint is rate limited per token and per account, because every
 call is a Key Vault signature and the vault's limit is shared by the whole
@@ -747,11 +740,7 @@ firezone_id_exempt`, so keyed rows can share an id.
 - The key belongs to the machine, not to the user, so everyone who signs in
   on that machine uses the same key and row.
 - A row that already has a key cannot be claimed again. Only the old key
-  (renewal) or an admin reset can replace it. The one exception is an
-  ephemeral row: an ephemeral enrollment takes over an ephemeral row with
-  the same `firezone_id` in the same scope (as above) when that row is
-  offline. If the row is online, the enrollment gets 409 and retries. An
-  ephemeral row never proved more than its token, so this is no weaker.
+  (renewal) can use it.
 - One live connection per row with a key, for Clients and Gateways alike.
   The first connection wins and the second gets 409; this covers a copy
   with the same key and a reconnect while the old socket still looks live.
@@ -784,10 +773,14 @@ portal finds them by `firezone_id` among rows without a key, and for a
 Gateway only in its own Site. An operator who mounts a volume can turn
 enrollment on.
 
-**Policies.** Two settings. "Verified device", as today. "Device trust"
-(`device_trust`, #16854, which replaced `require_attestation`): `none`,
-`firezone` (Firezone or Organization; added with I.6), or `organization`.
-After I.12 a "Require a hardware key" checkbox joins it.
+**Policies.** Three settings. "Verified device" (`client_verified`): an
+admin verified the device, or its token auto-verifies. "Require a hardware
+key" (after I.12): the device's key is attested. "Device trust"
+(`device_trust`, #16854, which replaced `require_attestation`): the trust
+anchors to require. The device presents a certificate from one of them. The
+Firezone device CA is a system trust anchor (#16855), so it is in this list
+next to the organization's anchors. Today's `organization` value means any
+of the organization's anchors.
 
 **`/device/v1` until the unification.** It is on `main` but no release uses
 it. It is turned off until the unified binary ships. Then it requires a
@@ -842,8 +835,8 @@ without one on the same terms as the legacy sockets.
   and the emergency variant that also disconnects the account's devices.
   Do not rotate just before a deploy: a deploy reconnects every device at
   once.
-- I.8 The `firezone` value of `device_trust`: verified device,
-  hardware-backed device, or both. Offered once I.6 ships.
+- I.8 `device_trust` selects the trust anchors to require, with the
+  Firezone device CA in the list. Offered once I.6 ships.
 
 Rust and the apps:
 
@@ -851,9 +844,9 @@ Rust and the apps:
   code, and the certificate in the connect handshake. Renewal at a random
   point of the lifetime, exponential backoff with jitter on 429, and the
   working certificate kept until the new one is stored. With
-  `FIREZONE_ID` set, a new in-memory key at each start. Otherwise the key
-  is saved in the state directory, and the device does not start if it
-  cannot save it.
+  `FIREZONE_ID` set, no key and no certificate. Otherwise the key is saved
+  in the state directory, and the device does not start if it cannot save
+  it.
 - I.10 Gateway release with identity: 1.6.6.
 - I.10b Remove `firezone_id_exempt` once every exempt row has a key or is
   deleted (17 `firezone_id` groups on 2026-11-27, 4 with all clones
@@ -874,24 +867,28 @@ row at the first connect. Nobody makes a row before that.
 
 How a device is identified:
 
-| Device                                            | Identity                                                                                                                             | The portal can check   |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
-| Hardware key                                      | the key                                                                                                                              | key attestation (I.12) |
-| Software key in the state directory (the default) | the key                                                                                                                              | the key only           |
-| `FIREZONE_ID` set (headless only)                 | the token and the id. The device makes a new in-memory key at each start, and the portal binds it to the row when the row is offline | the token only         |
-| No `FIREZONE_ID`, and the key cannot be saved     | the device does not start, as it does today for the id                                                                               |                        |
+| Device                                            | Identity                                                                                         | The portal can check   |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------- |
+| Hardware key                                      | the key                                                                                          | key attestation (I.12) |
+| Software key in the state directory (the default) | the key                                                                                          | the key only           |
+| `FIREZONE_ID` set (headless only)                 | the token and the id, as Gateways connect today. The device makes no key and gets no certificate | the token only         |
+| No `FIREZONE_ID`, and the key cannot be saved     | the device does not start, as it does today for the id                                           |                        |
 
 When `FIREZONE_ID` is set, the device does not use a hardware key or the
 state directory. `FIREZONE_ID` is not a secret and is not a key seed. The
 `/etc/machine-id` fallback is not used for keys.
 
-Verification and `device_trust`. The portal can check two things: a
-hardware key (attested) and verified (by an admin, or by a token with
-auto-verify). The `device_trust` options are verified device,
-hardware-backed device, or both. This is the `firezone` value of I.8. The
-certificate and MDM checks stay as they are. Verification belongs to the
-row. A new key is a new row, and it starts unverified. A `FIREZONE_ID`
-device stays verified across restarts.
+Policies against each kind of device:
+
+| Device        | Verified device                                | Require a hardware key | `device_trust`                                 |
+| ------------- | ---------------------------------------------- | ---------------------- | ---------------------------------------------- |
+| Hardware key  | if verified                                    | yes                    | if it has a certificate from a selected anchor |
+| Software key  | if verified                                    | no                     | if it has a certificate from a selected anchor |
+| `FIREZONE_ID` | if verified; it stays verified across restarts | no                     | no                                             |
+
+Verification belongs to the row. A new key is a new row, and it starts
+unverified. A hardware key does not imply verified: a personal laptop with
+a TPM gets a hardware key, and no admin approved it.
 
 Long-lived token settings:
 
