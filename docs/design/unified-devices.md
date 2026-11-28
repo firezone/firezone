@@ -827,8 +827,16 @@ without one on the same terms as the legacy sockets.
   managed device connects with its MDM certificate instead and binds its
   Firezone key to the same row (Managed devices above); the row then holds
   both `key_hash` and the `last_attested_*` identity.
-- I.7 Reset identity on the device panel, and the key cleared when a device
-  is deleted.
+  Draft #16864 (stack #16865: #16860, then #16864, then #16861) does all of
+  this except the MDM binding, which needs a connect parameter and goes in
+  its own PR. A Gateway token that names one Gateway binds that Gateway's
+  first key. After that, a connect without the key gets 403
+  `device_certificate_required` and a different key gets 409
+  `device_key_conflict` (Jamil, 2026-11-28: "that's the point of strong
+  device identity").
+- I.7 Dropped (2026-11-28, still under discussion): no "Reset identity"
+  action. A new key is a new device. The admin deletes the old row, which
+  ends its certificates. See "Enrollment tokens" below.
 - I.7b Internal CA rotation, ops only (in `portal-ops`): rotate one
   account, rotate every account as paced jobs (key creation is the limit),
   and the emergency variant that also disconnects the account's devices.
@@ -855,13 +863,54 @@ Rust and the apps:
   attestation checked when the device gets its certificate, and the
   "Require a hardware key" checkbox.
 
+**Enrollment tokens (under discussion, 2026-11-28).** The end goal has
+nothing that is only for Gateways, except REST API compatibility. An admin
+makes a service account token, and the token enrolls the device like any
+other token. The portal makes the device row at the first connect with a
+key. Nobody makes a row before that. Every enrollment setting is on the
+token:
+
+- **Identity mode.** `key` (the default): the key finds the device, and a
+  new key is a new device. `id`: the token and the `FIREZONE_ID` that the
+  device sends find the device. A new key takes over that row when the row
+  is offline, and gets 409 while it is online; the takeover clears
+  `verified_at`. This is for CI runners, containers and autoscaled hosts.
+  The admin chooses it, so the device does not detect it and cannot claim
+  it. A runner whose disk survives a job is no problem.
+- **Enrollment limit.** Optional, and no limit by default. It counts the
+  rows that exist now and were enrolled with the token
+  (`devices.enrolled_token_id`), so deleting a device frees its slot. At
+  the limit a new key gets 409 `enrollment_limit_reached`. Devices that are
+  already enrolled keep connecting. The count and the insert run under a
+  lock on the token. In `id` mode the limit caps the number of ids. A
+  Gateway token that names one Gateway becomes a token with a limit of 1.
+- **Default Sites.** A device enrolled with the token joins these Sites at
+  its first enrollment and at every takeover. Without them, a device from a
+  token without a Site has to be put in a Site by hand, which does not work
+  for hosts that come and go.
+
+New binaries stop making a `firezone_id` of their own and send
+`external_id` only when `FIREZONE_ID` is set. In `id` mode a connect
+without it gets 400 ("set FIREZONE_ID"). In `key` mode it is a label only.
+This replaces ephemeral mode: the `ephemeral` column, the ephemeral
+takeover in I.6 and `FIREZONE_EPHEMERAL` go away, and the device keeps its
+key on disk when it can.
+
+The claim of a row by a generated `firezone_id` stays only for the
+upgrade, so that installs keep their rows. It goes away with I.10b.
+Service account seats and token expiry for servers are still open
+(below).
+
 **Open.**
 
+- Enrollment tokens above: who may make `id` tokens, whether service
+  accounts for servers count as seats, and a "never expires" choice for
+  their tokens.
 - Gateways that today reach only `api.firezone.dev` must also reach the mTLS
   host. Customers with strict egress rules have to allow it. The other
   choice is optional client certificates on the API host.
-- A reinstalled mobile app may keep its `firezone_id` but not its key. It
-  then gets a new row until an admin resets the old one.
+- A reinstalled mobile app gets a new key and so a new row. The admin
+  deletes the old one.
 
 ### Phase 0: prep, no behaviour change
 
