@@ -774,7 +774,7 @@ Gateway only in its own Site. An operator who mounts a volume can turn
 enrollment on.
 
 **Policies.** Three settings. "Verified device" (`client_verified`): an
-admin verified the device, or its token auto-verifies. "Require a hardware
+admin verified the device, or it was enrolled with a long-lived token. "Require a hardware
 key" (after I.12): the device's key is attested. "Device trust"
 (`device_trust`, #16854, which replaced `require_attestation`): the trust
 anchors to require. The device presents a certificate from one of them. The
@@ -918,11 +918,12 @@ Long-lived token settings:
   the limit a new key or id gets 409 `enrollment_limit_reached`. Devices
   that are already enrolled keep connecting. The count and the insert run
   under a lock on the token.
-- **Simultaneous connections.** The number of devices online at once with
-  the token.
-- **Delete devices inactive for N days.** Off by default.
-- **Auto-verify.** Devices enrolled with the token start verified.
-- Later: expiry (a date or never) and default Sites.
+- **Expiry.** A date or never.
+
+Devices enrolled with a long-lived token start verified: an admin made the
+token, and that is the approval. "Verified device" matters only for devices
+enrolled with a user token. A leaked long-lived token enrolls verified
+devices, which is no more access than a leaked Gateway token gives today.
 
 Today's tokens map to these settings:
 
