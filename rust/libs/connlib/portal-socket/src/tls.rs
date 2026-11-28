@@ -29,7 +29,7 @@ pub(crate) fn client_config(
 
 /// The roots bundled with the binary.
 #[cfg(not(system_certs))]
-fn root_store() -> rustls::RootCertStore {
+pub fn root_store() -> rustls::RootCertStore {
     rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     }
@@ -37,7 +37,7 @@ fn root_store() -> rustls::RootCertStore {
 
 /// The roots the platform trusts.
 #[cfg(system_certs)]
-fn root_store() -> rustls::RootCertStore {
+pub fn root_store() -> rustls::RootCertStore {
     let native = rustls_native_certs::load_native_certs();
 
     for error in &native.errors {

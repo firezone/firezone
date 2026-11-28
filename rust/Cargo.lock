@@ -2103,6 +2103,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-identity"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "base64 0.23.1",
+ "bytes",
+ "futures",
+ "http",
+ "http-client",
+ "portal-socket",
+ "rand 0.10.4",
+ "rcgen",
+ "ring",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "socket-factory",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tunnel-bypass-resolver",
+ "url",
+ "x509-credential",
+ "x509-parser",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
