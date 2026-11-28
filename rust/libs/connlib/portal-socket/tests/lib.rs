@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
-use phoenix_channel::{DeviceInfo, Error, Event, LoginUrl, PhoenixChannel, PublicKeyParam};
+use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -620,7 +620,7 @@ fn expect_error(event: Result<Event<InboundMsg>, Error>) -> Error {
     }
 }
 
-type TestChannel = PhoenixChannel<OutboundMsg, InboundMsg, PublicKeyParam>;
+type TestChannel = PortalSocket<OutboundMsg, InboundMsg, PublicKeyParam>;
 
 fn make_test_channel(
     host: &str,
@@ -636,7 +636,7 @@ fn make_test_channel(
     )
     .unwrap();
 
-    PhoenixChannel::disconnected(
+    PortalSocket::disconnected(
         url,
         SecretString::from("test_token"),
         "test-user-agent".to_string(),

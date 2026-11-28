@@ -9,7 +9,7 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
 use hickory_resolver::proto::rr::RecordType;
-use phoenix_channel::{PhoenixChannel, PublicKeyParam};
+use portal_socket::{PortalSocket, PublicKeyParam};
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
 use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -55,7 +55,7 @@ pub struct Eventloop {
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
         ResolveDnsRequest,
     >,
-    portal_event_rx: mpsc::Receiver<Result<PortalEvent, phoenix_channel::Error>>,
+    portal_event_rx: mpsc::Receiver<Result<PortalEvent, portal_socket::Error>>,
     portal_thread: async_runtime::ThreadOutput<()>,
     portal_cmd_tx: mpsc::Sender<PortalCommand>,
 
@@ -86,7 +86,7 @@ impl Eventloop {
     pub(crate) fn new(
         clock: Clock,
         tunnel: GatewayTunnel,
-        portal: PhoenixChannel<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
         flow_logs_dir: std::path::PathBuf,
         local_flow_logs: bool,
@@ -99,7 +99,7 @@ impl Eventloop {
         let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
         let portal_resolver = dns_resolver()?;
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
-            phoenix_channel_event_loop(
+            portal_socket_event_loop(
                 portal,
                 public_key,
                 portal_event_tx,
@@ -135,7 +135,7 @@ impl Eventloop {
 enum CombinedEvent {
     SigIntTerm,
     Tunnel(Result<GatewayEvent, TunnelError>),
-    Portal(Option<Result<PortalEvent, phoenix_channel::Error>>),
+    Portal(Option<Result<PortalEvent, portal_socket::Error>>),
     PortalThreadStopped(Result<()>),
     DomainResolved((Result<Vec<IpAddr>, Arc<anyhow::Error>>, ResolveDnsRequest)),
     Clock(clock::Alarm),
@@ -188,7 +188,7 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Portal(None) => Err(anyhow::Error::msg(
-                "phoenix channel task stopped unexpectedly",
+                "portal socket task stopped unexpectedly",
             )),
             CombinedEvent::Portal(Some(Err(e))) => Err(e).context("Failed to login to portal"),
             CombinedEvent::PortalThreadStopped(Ok(())) => {
@@ -353,7 +353,7 @@ impl Eventloop {
                             public_key.to_bytes(),
                         )))
                         .await
-                        .context("Failed to connect phoenix-channel")?;
+                        .context("Failed to connect portal-socket")?;
                 }
             }
             Err(error) => self.handle_tunnel_error(error)?,
@@ -676,10 +676,10 @@ fn dns_resolver() -> Result<TokioResolver> {
     Ok(resolver)
 }
 
-async fn phoenix_channel_event_loop(
-    mut portal: PhoenixChannel<EgressMessages, IngressMessages, PublicKeyParam>,
+async fn portal_socket_event_loop(
+    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
     mut public_key: PublicKeyParam,
-    event_tx: mpsc::Sender<Result<PortalEvent, phoenix_channel::Error>>,
+    event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     resolver: TokioResolver,
 ) {
@@ -693,18 +693,18 @@ async fn phoenix_channel_event_loop(
 
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
-            Either::Left((Ok(phoenix_channel::Event::Message { msg, .. }), _)) => {
+            Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
-                    tracing::debug!("Event channel closed: exiting phoenix-channel event-loop");
+                    tracing::debug!("Event channel closed: exiting portal-socket event-loop");
                     break;
                 }
             }
-            Either::Left((Ok(phoenix_channel::Event::Closed), _)) => {
-                tracing::debug!("Portal connection closed: exiting phoenix-channel event-loop");
+            Either::Left((Ok(portal_socket::Event::Closed), _)) => {
+                tracing::debug!("Portal connection closed: exiting portal-socket event-loop");
                 break;
             }
             Either::Left((
-                Ok(phoenix_channel::Event::Hiccup {
+                Ok(portal_socket::Event::Hiccup {
                     backoff,
                     max_elapsed_time,
                     error,
@@ -714,7 +714,7 @@ async fn phoenix_channel_event_loop(
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
-                    body = phoenix_channel::http_error_body(&error).map(tracing::field::display),
+                    body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
                 hiccups.add(1, &otel_attributes::error_layers(&error));
@@ -724,8 +724,8 @@ async fn phoenix_channel_event_loop(
                 let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
                 portal.connect(ips, backoff, public_key.clone());
             }
-            Either::Left((Ok(phoenix_channel::Event::Connected), _)) => {
-                if let Err(phoenix_channel::NotConnected(msg)) = portal.send(
+            Either::Left((Ok(portal_socket::Event::Connected), _)) => {
+                if let Err(portal_socket::NotConnected(msg)) = portal.send(
                     EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL),
                 ) {
                     tracing::debug!(?msg, "Failed to send snownet capabilities: Not connected");
@@ -746,7 +746,7 @@ async fn phoenix_channel_event_loop(
             }
             Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
                 Ok(()) => {}
-                Err(phoenix_channel::NotConnected(msg)) => {
+                Err(portal_socket::NotConnected(msg)) => {
                     tracing::debug!(?msg, "Failed to send message to portal: Not connected")
                 }
             },
@@ -754,7 +754,7 @@ async fn phoenix_channel_event_loop(
                 let _ = portal.close();
             }
             Either::Right((None, _)) => {
-                tracing::debug!("Command channel closed: exiting phoenix-channel event-loop");
+                tracing::debug!("Command channel closed: exiting portal-socket event-loop");
                 break;
             }
         }

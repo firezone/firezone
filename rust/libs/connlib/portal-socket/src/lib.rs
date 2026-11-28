@@ -58,7 +58,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 ///
 /// Every frame is a JSON text frame `{"event": name, "payload": object}`, in both directions.
 /// There is no topic, join or reply: the portal sends `init` once the connection is up.
-pub struct PhoenixChannel<TOutboundMsg, TInboundMsg, TFinish> {
+pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     state: State<TOutboundMsg>,
     waker: Option<Waker>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
@@ -429,15 +429,15 @@ pub struct Connecting;
 #[error("Not connected")]
 pub struct NotConnected<T>(pub T);
 
-impl<TOutboundMsg, TInboundMsg, TFinish> PhoenixChannel<TOutboundMsg, TInboundMsg, TFinish>
+impl<TOutboundMsg, TInboundMsg, TFinish> PortalSocket<TOutboundMsg, TInboundMsg, TFinish>
 where
     TOutboundMsg: Serialize + PartialEq + fmt::Debug,
     TInboundMsg: DeserializeOwned,
     TFinish: IntoIterator<Item = (&'static str, String)>,
 {
-    /// Creates a new [PhoenixChannel] to the given endpoint in the `disconnected` state.
+    /// Creates a new [PortalSocket] to the given endpoint in the `disconnected` state.
     ///
-    /// You must explicitly call [`PhoenixChannel::connect`] to establish a connection.
+    /// You must explicitly call [`PortalSocket::connect`] to establish a connection.
     ///
     /// The provided URL must contain a host.
     pub fn disconnected(
@@ -810,7 +810,7 @@ where
 
     /// Sets the channels state to [`State::Connecting`] with the given error.
     ///
-    /// The [`PhoenixChannel::poll`] function will handle the error appropriately.
+    /// The [`PortalSocket::poll`] function will handle the error appropriately.
     fn handle_internal_error(&mut self, e: InternalError) {
         self.state = State::Connecting(future::ready(Err(e)).boxed())
     }
@@ -832,7 +832,7 @@ pub enum Event<TInboundMsg> {
     Message { msg: TInboundMsg },
     /// The connection failed with a transient error.
     ///
-    /// You must call [`PhoenixChannel::connect`] after this (or discard the instance).
+    /// You must call [`PortalSocket::connect`] after this (or discard the instance).
     Hiccup {
         backoff: Duration,
         max_elapsed_time: Option<Duration>,

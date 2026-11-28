@@ -30,8 +30,8 @@ use ip_network::IpNetwork;
 use itertools::Itertools as _;
 use logging::sentry_layer;
 use opentelemetry::KeyValue;
-use phoenix_channel::{LoginUrl, PhoenixChannel, get_user_agent};
 use platform::RELEASE;
+use portal_socket::{LoginUrl, PortalSocket, get_user_agent};
 use secrecy::SecretString;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use telemetry::analytics;
@@ -626,8 +626,8 @@ fn connect(
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
 ) -> Result<Connection, ConnlibError> {
-    // Convert FFI DeviceInfo to internal phoenix_channel::DeviceInfo
-    let device_info = phoenix_channel::DeviceInfo {
+    // Convert FFI DeviceInfo to internal portal_socket::DeviceInfo
+    let device_info = portal_socket::DeviceInfo {
         device_uuid: device_info.device_uuid,
         device_serial: device_info.device_serial,
         identifier_for_vendor: device_info.identifier_for_vendor,
@@ -677,7 +677,7 @@ fn connect(
     )
     .context("Failed to create login URL")?;
 
-    let portal = PhoenixChannel::disconnected(
+    let portal = PortalSocket::disconnected(
         url,
         Some(token),
         get_user_agent(platform::COMPONENT, platform::VERSION),

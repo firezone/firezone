@@ -25,7 +25,7 @@ use futures::{
 };
 use ip_network::IpNetwork;
 use logging::FilterReloadHandle;
-use phoenix_channel::{DeviceInfo, LoginUrl, PhoenixChannel, get_user_agent};
+use portal_socket::{DeviceInfo, LoginUrl, PortalSocket, get_user_agent};
 use secrecy::{ExposeSecret, SecretString};
 use std::{io, mem, net::IpAddr, panic::AssertUnwindSafe, pin::pin, sync::Arc, time::Duration};
 use telemetry::analytics;
@@ -975,7 +975,7 @@ impl<'a> Handler<'a> {
         )
         .context("Failed to create `LoginUrl`")?;
 
-        let portal = PhoenixChannel::disconnected(
+        let portal = PortalSocket::disconnected(
             url,
             Some(token),
             get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),

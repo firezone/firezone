@@ -26,7 +26,7 @@ mimalloc = { workspace = true }
 opentelemetry-otlp = { workspace = true, features = ["metrics", "grpc-tonic"] }
 otel-attributes = { workspace = true }
 otel-metrics-export = { workspace = true }
-phoenix-channel = { workspace = true }
+portal-socket = { workspace = true }
 rpassword = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }

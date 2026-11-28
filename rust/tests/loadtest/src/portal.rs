@@ -1,6 +1,6 @@
 //! Fetching TURN relay credentials from the Firezone portal.
 //!
-//! Connects to the portal as a client over [`phoenix_channel`], joins the
+//! Connects to the portal as a client over [`portal_socket`], joins the
 //! `client` channel and reads the relay list from the `init` message, returning
 //! the first TURN relay's address and credentials.
 //!
@@ -10,8 +10,8 @@
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use backoff::ExponentialBackoffBuilder;
-use phoenix_channel::{
-    DeviceInfo, Event, LoginUrl, PhoenixChannel, PublicKeyParam, get_user_agent, http_error_body,
+use portal_socket::{
+    DeviceInfo, Event, LoginUrl, PortalSocket, PublicKeyParam, get_user_agent, http_error_body,
 };
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -70,7 +70,7 @@ pub async fn fetch_relay(
 
     let socket_factory = Arc::new(socket_factory::tcp) as Arc<dyn SocketFactory<TcpSocket>>;
 
-    let mut channel = PhoenixChannel::<NoEgress, IngressMessages, PublicKeyParam>::disconnected(
+    let mut channel = PortalSocket::<NoEgress, IngressMessages, PublicKeyParam>::disconnected(
         url,
         token,
         // The portal only accepts connections from recognised clients, so we
@@ -102,7 +102,7 @@ pub async fn fetch_relay(
 
 /// Drive the channel until the `init` message yields a TURN relay.
 async fn drive(
-    channel: &mut PhoenixChannel<NoEgress, IngressMessages, PublicKeyParam>,
+    channel: &mut PortalSocket<NoEgress, IngressMessages, PublicKeyParam>,
     prefer: Option<IpFamily>,
 ) -> Result<RelayCredentials> {
     loop {
@@ -192,7 +192,7 @@ struct NoEgress;
 ///
 /// Mirrors the real `IngressMessages` serde representation (`event` tag,
 /// `payload` content). Any other event fails to deserialize and is skipped by
-/// the phoenix channel, which is fine since we only need the `init` message.
+/// the portal socket, which is fine since we only need the `init` message.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", tag = "event", content = "payload")]
 enum IngressMessages {
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn rejects_non_init_messages() {
-        // Non-init events fail to deserialize; the phoenix channel skips them.
+        // Non-init events fail to deserialize; the portal socket skips them.
         let json = r#"{ "event": "relays_presence", "payload": { "connected": [] } }"#;
         assert!(serde_json::from_str::<IngressMessages>(json).is_err());
     }

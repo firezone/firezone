@@ -17,7 +17,7 @@ use firezone_relay::{
 };
 use futures::{FutureExt, future};
 use logging::{FilterReloadHandle, err_with_src, sentry_layer};
-use phoenix_channel::{Event, LoginUrl, NoParams, PhoenixChannel, get_user_agent};
+use portal_socket::{Event, LoginUrl, NoParams, PortalSocket, get_user_agent};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use secrecy::SecretString;
@@ -269,7 +269,7 @@ async fn try_main(args: Args) -> Result<()> {
         args.public_ip6_addr,
     )?;
 
-    let channel = PhoenixChannel::disconnected(
+    let channel = PortalSocket::disconnected(
         login,
         args.token.clone(),
         get_user_agent("relay", env!("CARGO_PKG_VERSION")),
@@ -486,7 +486,7 @@ struct Eventloop<R> {
     sockets: Sockets,
 
     server: Server<R>,
-    event_rx: mpsc::Receiver<Result<IngressMessages, phoenix_channel::Error>>,
+    event_rx: mpsc::Receiver<Result<IngressMessages, portal_socket::Error>>,
     sleep: Sleep,
 
     ebpf: Option<ebpf::Program>,
@@ -513,7 +513,7 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal: PhoenixChannel<(), IngressMessages, NoParams>,
+        portal: PortalSocket<(), IngressMessages, NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
         bind_ip6: Ipv6Addr,
@@ -543,7 +543,7 @@ where
         }
 
         let (event_tx, event_rx) = mpsc::channel(128);
-        tokio::spawn(phoenix_channel_event_loop(portal, event_tx, is_connected));
+        tokio::spawn(portal_socket_event_loop(portal, event_tx, is_connected));
 
         Ok(Self {
             server,
@@ -897,9 +897,9 @@ where
     }
 }
 
-async fn phoenix_channel_event_loop(
-    mut portal: PhoenixChannel<(), IngressMessages, NoParams>,
-    event_tx: mpsc::Sender<Result<IngressMessages, phoenix_channel::Error>>,
+async fn portal_socket_event_loop(
+    mut portal: PortalSocket<(), IngressMessages, NoParams>,
+    event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
     let ips = resolve_portal_host_ips(portal.host()).await;
@@ -909,7 +909,7 @@ async fn phoenix_channel_event_loop(
         match std::future::poll_fn(|cx| portal.poll(cx)).await {
             Ok(Event::Message { msg, .. }) => {
                 if event_tx.send(Ok(msg)).await.is_err() {
-                    tracing::debug!("Event channel closed: exiting phoenix-channel event-loop");
+                    tracing::debug!("Event channel closed: exiting portal-socket event-loop");
                     break;
                 }
             }
@@ -926,7 +926,7 @@ async fn phoenix_channel_event_loop(
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
-                    body = phoenix_channel::http_error_body(&error).map(tracing::field::display),
+                    body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "{error:#}"
                 );
 
