@@ -842,24 +842,26 @@ without one on the same terms as the legacy sockets.
 
 Rust and the apps:
 
-- I.9 Software key, CSR, enroll and renewal in the shared client and Gateway
+- I.9 Device key, CSR, enroll and renewal in the shared client and Gateway
   code, and the certificate in the connect handshake. Renewal at a random
   point of the lifetime, exponential backoff with jitter on 429, and the
   working certificate kept until the new one is stored. With
-  `FIREZONE_ID` set, no key and no certificate. Otherwise the key is saved
-  as below, and the device does not start if it cannot save it. At start,
-  if the key is readable by anyone other than the service, the device fixes
-  the permissions, or does not start if it cannot. The key never goes in
-  the `firezone_id` file, which is group-readable on Linux.
+  `FIREZONE_ID` set, no key and no certificate. Otherwise the key is kept
+  as below, and the device does not start if it cannot keep it. Signing
+  goes through the existing `x509-keystore` path, which today's device
+  trust mTLS already uses, so the private key never leaves the keystore.
+  At start, if a key file is readable by anyone other than the service, the
+  device fixes the permissions, or does not start if it cannot. The key
+  never goes in the `firezone_id` file, which is group-readable on Linux.
 
-  | Platform                    | Software key storage                                                                           |
-  | --------------------------- | ---------------------------------------------------------------------------------------------- |
-  | Linux (Clients and Gateway) | a separate key file, `0600`, owned by the service user, in the state directory                 |
-  | Windows                     | a file with a DACL for SYSTEM only (no Administrators), the key encrypted with DPAPI as SYSTEM |
-  | macOS                       | a keychain item of the system extension, limited to its code signature                         |
-  | iOS                         | the keychain, limited to the network extension's access group                                  |
-  | Android                     | Android Keystore                                                                               |
-  | Docker                      | the key file in the state volume, `0600`                                                       |
+  | Platform                    | Key                                                                                                                                                                                                                                                                                                                            |
+  | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Windows                     | a CNG machine key, restricted to SYSTEM: in the TPM (Platform Crypto Provider) when there is one, else in the Software Key Storage Provider                                                                                                                                                                                    |
+  | Linux (Clients and Gateway) | in the TPM through `/dev/tpmrm0` when it is usable, else a separate key file, `0600`, owned by the service user, in the state directory. The GUI Client tunnel unit adds `DeviceAllow=/dev/tpmrm0 rw` (its `DeviceAllow=/dev/net/tun` blocks other devices). The Gateway unit (`User=firezone`) adds `SupplementaryGroups=tss` |
+  | Docker                      | the key file in the state volume, `0600`. The TPM only with `--device /dev/tpmrm0`                                                                                                                                                                                                                                             |
+  | macOS                       | a keychain item of the system extension, limited to its code signature (Secure Enclave in I.12)                                                                                                                                                                                                                                |
+  | iOS                         | the keychain, limited to the network extension's access group (Secure Enclave in I.12)                                                                                                                                                                                                                                         |
+  | Android                     | Android Keystore                                                                                                                                                                                                                                                                                                               |
 
 - I.10 Gateway release with identity: 1.6.6.
 - I.10b Remove `firezone_id_exempt` once every exempt row has a key or is
@@ -868,17 +870,10 @@ Rust and the apps:
   get 409 until they upgrade. Then drop the flag from the index.
 - I.11 Client releases with identity, 1.6.0: Apple (the device trust signing path
   through Swift already exists), Android, Windows and Linux GUI, headless.
-- I.12 Hardware keys per platform, one release each, with hardware key
-  attestation checked when the device gets its certificate, and the
-  "Require a hardware key" checkbox. A device uses its hardware key when it
-  has one and falls back to the software key of I.9:
-
-  | Platform   | Hardware key                                                                                                                                                                                                                                          |
-  | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | Linux      | TPM through `/dev/tpmrm0`. The GUI Client tunnel unit adds `DeviceAllow=/dev/tpmrm0 rw` (its `DeviceAllow=/dev/net/tun` blocks other devices). The Gateway unit (`User=firezone`) adds `SupplementaryGroups=tss`. Docker needs `--device /dev/tpmrm0` |
-  | Windows    | TPM 2.0                                                                                                                                                                                                                                               |
-  | macOS, iOS | Secure Enclave                                                                                                                                                                                                                                        |
-  | Android    | Keystore in the TEE or StrongBox                                                                                                                                                                                                                      |
+- I.12 Secure Enclave keys on Apple, hardware key attestation (TPM,
+  Secure Enclave, Android Keystore) checked when the device gets its
+  certificate, and the "Require a hardware key" checkbox. Linux and Windows
+  already keep their keys in the TPM from I.9.
 
 **Enrollment and identity (under discussion, 2026-11-28).** The end goal
 has nothing that is only for Gateways, except REST API compatibility. There
