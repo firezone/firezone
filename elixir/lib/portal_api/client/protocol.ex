@@ -2741,7 +2741,7 @@ Relays.render(relays, relay_owner(socket)),
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket.assigns.client)
+        :ok = register_device(socket.assigns.client, socket.assigns.client_version)
         :ok = PG.join(socket.assigns.subject.credential.id)
 
         # The account CDC subscription is already active. Checking current state
@@ -2758,13 +2758,14 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  # Without a key the newest connection wins.
-  defp register_device(%{key_hash: nil} = client), do: PG.register(client.id)
-
-  defp register_device(client) do
-    :ok = PG.join(client.id)
-    {_ref, _members} = PG.monitor(client.id)
-    :ok
+  defp register_device(client, version) do
+    if Portal.Version.client_first_connection_wins?(client, version) do
+      :ok = PG.join(client.id)
+      {_ref, _members} = PG.monitor(client.id)
+      :ok
+    else
+      PG.register(client.id)
+    end
   end
 
   defp x509_session_enabled?(%{

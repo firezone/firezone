@@ -44,7 +44,7 @@ defmodule PortalAPI.Gateway.Connection do
     with {:ok, gateway_token} <- Authentication.verify_gateway_token(encoded_token),
          {:ok, subject} <- Authentication.build_subject(gateway_token, context),
          {:ok, public_key} <- validate_public_key(attrs),
-         {:ok, identity} <- device_identity(connect_info, subject, attrs),
+         {:ok, identity} <- device_identity(connect_info, subject),
          {:ok, site, gateway} <- resolve_gateway(gateway_token, attrs, identity, subject),
          :ok <- ensure_gateway_not_connected(gateway),
          {:ok, gateway} <- put_reported_metadata(gateway, attrs, subject),
@@ -96,8 +96,8 @@ defmodule PortalAPI.Gateway.Connection do
   end
 
   # On the mTLS host a Gateway connects only with a certificate from its account's device CA.
-  defp device_identity(connect_info, subject, attrs) do
-    case DeviceIdentity.verify(connect_info, subject.account.id, attrs) do
+  defp device_identity(connect_info, subject) do
+    case DeviceIdentity.verify(connect_info, subject.account.id) do
       {:error, :not_device_ca_certificate} -> {:error, :device_untrusted}
       result -> result
     end
@@ -445,15 +445,13 @@ defmodule PortalAPI.Gateway.Connection do
     end
 
     # A gateway with a key is found by its key, and only in the token's site. A new key claims
-    # the site's gateway with the reported firezone_id and no key, else the site's offline
-    # ephemeral gateway with that firezone_id when the gateway is ephemeral too, else a new
-    # gateway. A copy of the gateway that connected at the same time may insert first.
+    # the site's gateway with the reported firezone_id and no key, else gets a new gateway. A copy
+    # of the gateway that connected at the same time may insert first.
     def find_or_create_keyed_gateway(site, changeset, identity, subject) do
       firezone_id = Ecto.Changeset.get_field(changeset, :firezone_id)
 
       with nil <- find_by_key_hash(identity.key_hash, subject),
-           nil <- claim_gateway(site, firezone_id, identity, subject),
-           nil <- take_over_ephemeral_gateway(site, firezone_id, identity, subject) do
+           nil <- claim_gateway(site, firezone_id, identity, subject) do
         insert_keyed_gateway(site, changeset, identity, subject)
       else
         %Device{type: :gateway} = gateway -> in_site(gateway, site)
@@ -462,20 +460,12 @@ defmodule PortalAPI.Gateway.Connection do
       end
     end
 
-    # The token names the gateway, so a new key binds to it, or takes over its ephemeral key.
+    # The token names the gateway, so a new key binds to it when it has none.
     def bind_key(gateway, identity, subject) do
-      cond do
-        not is_nil(find_by_key_hash(identity.key_hash, subject)) ->
-          {:error, :device_key_conflict}
-
-        is_nil(gateway.key_hash) ->
-          gateway |> unkeyed() |> set_key(identity, []) |> bound(gateway)
-
-        gateway.ephemeral and identity.ephemeral ->
-          take_over(gateway, identity) |> bound(gateway)
-
-        true ->
-          {:error, :device_key_conflict}
+      if is_nil(gateway.key_hash) and is_nil(find_by_key_hash(identity.key_hash, subject)) do
+        gateway |> unkeyed() |> set_key(identity) |> bound(gateway)
+      else
+        {:error, :device_key_conflict}
       end
     end
 
@@ -483,7 +473,6 @@ defmodule PortalAPI.Gateway.Connection do
       result =
         changeset
         |> Ecto.Changeset.put_change(:key_hash, identity.key_hash)
-        |> Ecto.Changeset.put_change(:ephemeral, identity.ephemeral)
         |> insert_gateway(subject)
 
       if key_hash_taken?(result),
@@ -519,7 +508,7 @@ defmodule PortalAPI.Gateway.Connection do
 
     defp claim_gateway(site, firezone_id, identity, subject) do
       case find_gateway(site, firezone_id, subject) do
-        %Device{} = gateway -> gateway |> unkeyed() |> set_key(identity, [])
+        %Device{} = gateway -> gateway |> unkeyed() |> set_key(identity)
         other -> other
       end
     end
@@ -532,52 +521,9 @@ defmodule PortalAPI.Gateway.Connection do
       )
     end
 
-    defp take_over_ephemeral_gateway(_site, _firezone_id, %{ephemeral: false}, _subject), do: nil
-    defp take_over_ephemeral_gateway(_site, nil, _identity, _subject), do: nil
-
-    defp take_over_ephemeral_gateway(site, firezone_id, identity, subject) do
-      case from(d in site_gateways(site, firezone_id),
-             where: d.ephemeral and not is_nil(d.key_hash),
-             limit: 1
-           )
-           |> Safe.scoped(subject)
-           |> Safe.one() do
-        %Device{} = gateway -> take_over(gateway, identity)
-        other -> other
-      end
-    end
-
-    # Only when the gateway is offline: a live connection is another ephemeral gateway.
-    # The new key is a new machine, so the admin's verification goes.
-    defp take_over(gateway, identity) do
-      if Portal.PG.members(gateway.id) == [] do
-        from(d in Device,
-          where: d.account_id == ^gateway.account_id,
-          where: d.id == ^gateway.id,
-          where: d.key_hash == ^gateway.key_hash
-        )
-        |> set_key(identity, verified_at: nil)
-      else
-        {:error, :device_key_in_use}
-      end
-    end
-
-    defp site_gateways(site, firezone_id) do
-      from(d in Device,
-        join: sd in SiteDevice,
-        on: sd.account_id == d.account_id and sd.device_id == d.id,
-        where: d.account_id == ^site.account_id,
-        where: sd.site_id == ^site.id,
-        where: d.firezone_id == ^firezone_id,
-        where: d.type == :gateway
-      )
-    end
-
     # A racing connect that claimed the row first leaves it unchanged here.
-    defp set_key(query, identity, extra) do
-      updates = [key_hash: identity.key_hash, ephemeral: identity.ephemeral] ++ extra
-
-      case from(d in query, select: d, update: [set: ^updates])
+    defp set_key(query, identity) do
+      case from(d in query, select: d, update: [set: [key_hash: ^identity.key_hash]])
            |> Safe.unscoped()
            |> Safe.update_all([]) do
         {1, [gateway]} -> gateway

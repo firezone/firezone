@@ -49,6 +49,23 @@ defmodule Portal.VersionTest do
     end
   end
 
+  describe "client_first_connection_wins?/2" do
+    test "is true for a Client with a key" do
+      assert client_first_connection_wins?(%{key_hash: <<1>>}, nil)
+    end
+
+    test "is true for a Client without a key from 1.6.0" do
+      assert client_first_connection_wins?(%{key_hash: nil}, "1.6.0")
+      assert client_first_connection_wins?(%{key_hash: nil}, "1.7.2")
+    end
+
+    test "is false for an older Client without a key" do
+      refute client_first_connection_wins?(%{key_hash: nil}, "1.5.30")
+      refute client_first_connection_wins?(%{key_hash: nil}, nil)
+      refute client_first_connection_wins?(%{key_hash: nil}, "nope")
+    end
+  end
+
   describe "client_supports_sites_payload?/1" do
     test "uses component-specific minimum versions" do
       cases = [

@@ -125,12 +125,12 @@ defmodule PortalAPI.Client.Socket do
          {:ok, public_key} <- validate_public_key(attrs),
          changeset = insert_changeset(subject.actor, subject, attrs),
          {:ok, _} <- apply_action(changeset, :validate),
-         {:ok, identity} <- device_identity(connect_info, subject, attrs),
+         {:ok, identity} <- device_identity(connect_info, subject),
          {:ok, proof} <- attest_device(proof, identity, connect_info, subject),
          {:ok, client, attested?} <- resolve_client(changeset, proof, identity, subject),
-         :ok <- ensure_key_not_in_use(client),
+         version = derive_version(subject.context.user_agent),
+         :ok <- ensure_not_in_use(client, version),
          :ok <- check_connected_devices(subject, client) do
-      version = derive_version(subject.context.user_agent)
       {context, version} = PortalAPI.Sockets.truncate_session_fields(subject.context, version)
       subject = %{subject | context: context}
 
@@ -166,7 +166,7 @@ defmodule PortalAPI.Client.Socket do
         {:error, :device_identity_conflict}
 
       {:error, reason}
-      when reason in [:device_certificate_invalid, :device_key_conflict, :device_key_in_use] ->
+      when reason in [:device_certificate_invalid, :device_key_conflict, :device_key_in_use, :device_in_use] ->
         OpenTelemetry.Tracer.set_status(:error, Atom.to_string(reason))
         {:error, reason}
 
@@ -184,10 +184,10 @@ defmodule PortalAPI.Client.Socket do
 
   # A certificate from the account's device CA finds the row by its key. Any other certificate
   # is for device trust.
-  defp device_identity(nil, _subject, _attrs), do: {:ok, nil}
+  defp device_identity(nil, _subject), do: {:ok, nil}
 
-  defp device_identity(connect_info, subject, attrs) do
-    case DeviceIdentity.verify(connect_info, subject.account.id, attrs) do
+  defp device_identity(connect_info, subject) do
+    case DeviceIdentity.verify(connect_info, subject.account.id) do
       {:error, :not_device_ca_certificate} -> {:ok, nil}
       result -> result
     end
@@ -199,13 +199,13 @@ defmodule PortalAPI.Client.Socket do
   defp resolve_client(changeset, nil, identity, subject),
     do: Database.resolve_keyed_client(changeset, identity, subject)
 
-  # The first connection of a device with a key stays. Without a key the newest one wins.
-  defp ensure_key_not_in_use(%Device{key_hash: nil}), do: :ok
-
-  defp ensure_key_not_in_use(%Device{} = client) do
-    case PG.members(client.id) do
-      [] -> :ok
-      _pids -> {:error, :device_key_in_use}
+  # Older Clients without a key keep the newest connection.
+  defp ensure_not_in_use(client, version) do
+    cond do
+      not Version.client_first_connection_wins?(client, version) -> :ok
+      PG.members(client.id) == [] -> :ok
+      is_nil(client.key_hash) -> {:error, :device_in_use}
+      true -> {:error, :device_key_in_use}
     end
   end
 
@@ -647,15 +647,12 @@ defmodule PortalAPI.Client.Socket do
     defp contradicts?(row_value, cert_value, :mdm_device_id), do: row_value != cert_value
 
     # A device with a key is found by its key. A new key claims the actor's row with the
-    # reported firezone_id and no key, else an offline ephemeral row of the actor with that
-    # firezone_id when the device is ephemeral too, else a new row. The claim keeps the row's
-    # verification. A takeover replaces the key, so it clears it.
+    # reported firezone_id and no key, else gets a new row. The claim keeps the row's verification.
     def resolve_keyed_client(changeset, identity, subject) do
       firezone_id = Ecto.Changeset.get_field(changeset, :firezone_id)
 
       with nil <- find_by_key_hash(identity.key_hash, subject),
-           nil <- claim_client(firezone_id, identity, subject),
-           nil <- take_over_ephemeral_client(firezone_id, identity, subject) do
+           nil <- claim_client(firezone_id, identity, subject) do
         insert_keyed(changeset, identity, subject)
       else
         %Device{type: :client} = client -> {:ok, merge_hardware_ids(client, changeset), false}
@@ -674,38 +671,9 @@ defmodule PortalAPI.Client.Socket do
       from(d in actor_client(firezone_id, subject),
         where: is_nil(d.key_hash),
         select: d,
-        update: [set: [key_hash: ^identity.key_hash, ephemeral: ^identity.ephemeral]]
+        update: [set: [key_hash: ^identity.key_hash]]
       )
       |> update_one()
-    end
-
-    # Only when the row is offline: a live connection on it is another ephemeral device.
-    defp take_over_ephemeral_client(_firezone_id, %{ephemeral: false}, _subject), do: nil
-
-    defp take_over_ephemeral_client(firezone_id, identity, subject) do
-      case from(d in actor_client(firezone_id, subject),
-             where: d.ephemeral and not is_nil(d.key_hash),
-             limit: 1
-           )
-           |> Safe.scoped(subject)
-           |> Safe.one() do
-        %Device{} = client ->
-          if PG.members(client.id) == [] do
-            from(d in Device,
-              where: d.account_id == ^client.account_id,
-              where: d.id == ^client.id,
-              where: d.key_hash == ^client.key_hash,
-              select: d,
-              update: [set: [key_hash: ^identity.key_hash, verified_at: nil]]
-            )
-            |> update_one()
-          else
-            {:error, :device_key_in_use}
-          end
-
-        other ->
-          other
-      end
     end
 
     defp actor_client(nil, _subject), do: from(d in Device, where: false)
@@ -740,7 +708,6 @@ defmodule PortalAPI.Client.Socket do
       with :ok <- Portal.Devices.RegistrationRateLimit.check(subject.account) do
         changeset
         |> Ecto.Changeset.put_change(:key_hash, identity.key_hash)
-        |> Ecto.Changeset.put_change(:ephemeral, identity.ephemeral)
         |> insert_with_slug(subject)
         |> keyed_insert_result(changeset, identity, subject)
       end

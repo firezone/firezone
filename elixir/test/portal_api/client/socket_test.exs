@@ -1311,7 +1311,6 @@ defmodule PortalAPI.Client.SocketTest do
 
       client = Repo.get_by!(Portal.Device, id: socket.assigns.client.id)
       assert client.key_hash == key.key_hash
-      refute client.ephemeral
       refute socket.assigns.client.attested?
 
       assert {:ok, again} =
@@ -1374,6 +1373,24 @@ defmodule PortalAPI.Client.SocketTest do
       assert Repo.get_by!(Portal.Device, id: first.assigns.client.id).key_hash == key.key_hash
     end
 
+    test "a 1.6.0 Client without a key keeps its first connection", %{token: token} do
+      attrs = connect_attrs([])
+      info = fn -> build_connect_info(token: token, user_agent: "Ubuntu/24.4.0 headless-client/1.6.0 (x86_64; 6.8.0)") end
+      assert {:ok, socket} = connect(Socket, attrs, connect_info: info.())
+      :ok = Portal.PG.join(socket.assigns.client.id)
+
+      assert connect(Socket, attrs, connect_info: info.()) == {:error, :device_in_use}
+    end
+
+    test "an older Client without a key keeps its newest connection", %{token: token} do
+      attrs = connect_attrs([])
+      info = fn -> build_connect_info(token: token, user_agent: "Ubuntu/24.4.0 headless-client/1.5.6 (x86_64; 6.8.0)") end
+      assert {:ok, socket} = connect(Socket, attrs, connect_info: info.())
+      :ok = Portal.PG.join(socket.assigns.client.id)
+
+      assert {:ok, _socket} = connect(Socket, attrs, connect_info: info.())
+    end
+
     test "the first connection with a key stays", %{account: account, key: key, token: token} do
       attrs = connect_attrs([])
       assert {:ok, socket} = connect(Socket, attrs, connect_info: key_connect_info(account, key, token))
@@ -1381,52 +1398,6 @@ defmodule PortalAPI.Client.SocketTest do
 
       assert connect(Socket, attrs, connect_info: key_connect_info(account, key, token)) ==
                {:error, :device_key_in_use}
-    end
-
-    test "an ephemeral device takes over the offline ephemeral row of its firezone_id", %{
-      account: account,
-      key: key,
-      token: token
-    } do
-      attrs = connect_attrs(external_id: "fz-1", ephemeral: "true")
-      assert {:ok, first} = connect(Socket, attrs, connect_info: key_connect_info(account, key, token))
-      client_id = first.assigns.client.id
-      Repo.get_by!(Portal.Device, id: client_id) |> Ecto.Changeset.change(verified_at: DateTime.utc_now()) |> Repo.update!()
-
-      next_key = Portal.DeviceCAFixtures.device_key()
-      assert {:ok, next} = connect(Socket, attrs, connect_info: key_connect_info(account, next_key, token))
-      assert next.assigns.client.id == client_id
-
-      client = Repo.get_by!(Portal.Device, id: client_id)
-      assert client.key_hash == next_key.key_hash
-      assert client.ephemeral
-      assert is_nil(client.verified_at)
-
-      :ok = Portal.PG.join(client_id)
-      online_key = Portal.DeviceCAFixtures.device_key()
-
-      assert connect(Socket, attrs, connect_info: key_connect_info(account, online_key, token)) ==
-               {:error, :device_key_in_use}
-    end
-
-    test "a device that is not ephemeral does not take over an ephemeral row", %{
-      account: account,
-      key: key,
-      token: token
-    } do
-      assert {:ok, first} =
-               connect(Socket, connect_attrs(external_id: "fz-1", ephemeral: "true"),
-                 connect_info: key_connect_info(account, key, token)
-               )
-
-      next_key = Portal.DeviceCAFixtures.device_key()
-
-      assert {:ok, next} =
-               connect(Socket, connect_attrs(external_id: "fz-1"),
-                 connect_info: key_connect_info(account, next_key, token)
-               )
-
-      refute next.assigns.client.id == first.assigns.client.id
     end
 
     test "refuses a certificate from an earlier CA of the account", %{account: account, key: key, token: token} do

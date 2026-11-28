@@ -25,6 +25,18 @@ defmodule Portal.Version do
 
   def fetch_version(_user_agent), do: {:error, :invalid_user_agent}
 
+  # From 1.6.0 a Client without a key is one with FIREZONE_ID set, and its first connection wins.
+  def client_first_connection_wins?(%{key_hash: key_hash}, _version) when not is_nil(key_hash), do: true
+
+  def client_first_connection_wins?(_client, version) when is_binary(version) do
+    case Version.parse(version) do
+      {:ok, version} -> Version.compare(version, "1.6.0") != :lt
+      :error -> false
+    end
+  end
+
+  def client_first_connection_wins?(_client, _version), do: false
+
   @site_payload_min_versions %{
     apple: "1.5.11",
     headless: "1.5.6",

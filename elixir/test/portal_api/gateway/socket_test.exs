@@ -862,26 +862,18 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert key_connect(account, key, token, external_id: "fz-1") == {:error, :device_key_in_use}
     end
 
-    test "an ephemeral gateway takes over the site's offline ephemeral gateway", %{
+    test "a new key with the firezone_id of a keyed gateway gets a new gateway", %{
       account: account,
       key: key,
       token: token
     } do
-      assert {:ok, first} = key_connect(account, key, token, external_id: "fz-1", ephemeral: "true")
+      assert {:ok, first} = key_connect(account, key, token, external_id: "fz-1")
 
       next_key = Portal.DeviceCAFixtures.device_key()
-      assert {:ok, next} = key_connect(account, next_key, token, external_id: "fz-1", ephemeral: "true")
-      assert next.assigns.gateway.id == first.assigns.gateway.id
-      assert Repo.get_by!(Portal.Device, id: first.assigns.gateway.id).key_hash == next_key.key_hash
+      assert {:ok, next} = key_connect(account, next_key, token, external_id: "fz-1")
 
-      :ok = Portal.PG.join(first.assigns.gateway.id)
-      online_key = Portal.DeviceCAFixtures.device_key()
-
-      assert key_connect(account, online_key, token, external_id: "fz-1", ephemeral: "true") ==
-               {:error, :device_key_in_use}
-
-      assert {:ok, other} = key_connect(account, online_key, token, external_id: "fz-1")
-      refute other.assigns.gateway.id == first.assigns.gateway.id
+      refute next.assigns.gateway.id == first.assigns.gateway.id
+      assert Repo.get_by!(Portal.Device, id: first.assigns.gateway.id).key_hash == key.key_hash
     end
 
     test "refuses a certificate from another CA on the mTLS host", %{account: account, key: key, token: token} do
@@ -934,22 +926,6 @@ defmodule PortalAPI.Gateway.SocketTest do
 
       assert key_connect(account, key, bound_token) == {:error, :device_key_conflict}
       assert is_nil(Repo.get_by!(Portal.Device, id: gateway.id).key_hash)
-    end
-
-    test "a token for one gateway lets a new ephemeral key take over its ephemeral key", %{
-      account: account,
-      site: site,
-      key: key
-    } do
-      gateway = gateway_fixture(account: account, site: site)
-      token = gateway_token_fixture(gateway: gateway) |> encode_gateway_token()
-
-      assert {:ok, _socket} = key_connect(account, key, token, ephemeral: "true")
-      next_key = Portal.DeviceCAFixtures.device_key()
-
-      assert {:ok, socket} = key_connect(account, next_key, token, ephemeral: "true")
-      assert socket.assigns.gateway.id == gateway.id
-      assert Repo.get_by!(Portal.Device, id: gateway.id).key_hash == next_key.key_hash
     end
   end
 

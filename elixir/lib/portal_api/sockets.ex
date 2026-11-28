@@ -167,7 +167,7 @@ defmodule PortalAPI.Sockets do
         409,
         :device_key_conflict,
         "This device key or token belongs to a different device. Please contact your " <>
-          "administrator to reset the identity of the device."
+          "administrator."
       )
 
   def handle_error(conn, :device_key_in_use),
@@ -178,6 +178,15 @@ defmodule PortalAPI.Sockets do
         :device_key_in_use,
         "Another connection uses this device key. If this machine is a copy of another " <>
           "machine, clear its state directory."
+      )
+
+  def handle_error(conn, :device_in_use),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_in_use,
+        "Another device with this FIREZONE_ID is connected. Give each device its own FIREZONE_ID."
       )
 
   def handle_error(conn, :invalid_proto_range),

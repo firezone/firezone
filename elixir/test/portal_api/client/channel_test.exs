@@ -1798,6 +1798,17 @@ defmodule PortalAPI.Client.ChannelTest do
       refute_push "disconnect", _payload
     end
 
+    test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      :ok = PG.join(client.id)
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
+    end
+
     test "a duplicate connection of a device with a key closes", %{client: client, subject: subject} do
       Process.flag(:trap_exit, true)
       client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()

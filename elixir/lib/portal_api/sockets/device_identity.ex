@@ -9,7 +9,7 @@ defmodule PortalAPI.Sockets.DeviceIdentity do
   # Mirrors the trust anchor upload bound and caps synthetic peer data before decoding.
   @max_cert_bytes 16_384
 
-  @type t :: %{key_hash: binary(), not_after: DateTime.t(), ephemeral: boolean()}
+  @type t :: %{key_hash: binary(), not_after: DateTime.t()}
 
   @doc """
   Returns the device identity of the connect, or nil when the connect is not on the mTLS host.
@@ -18,13 +18,13 @@ defmodule PortalAPI.Sockets.DeviceIdentity do
   MDM CA. `{:error, :device_certificate_invalid}` means the account's CA did not sign it, or it
   expired: the device gets a new certificate and connects again.
   """
-  @spec verify(map(), Ecto.UUID.t(), map()) ::
+  @spec verify(map(), Ecto.UUID.t()) ::
           {:ok, t() | nil}
           | {:error, :not_device_ca_certificate | :device_certificate_invalid}
-  def verify(connect_info, account_id, attrs) do
+  def verify(connect_info, account_id) do
     with {:ok, der} <- presented_certificate(connect_info),
          {:ok, identity} <- DeviceCA.verify_certificate(account_id, der) do
-      {:ok, Map.put(identity, :ephemeral, attrs["ephemeral"] in [true, "true"])}
+      {:ok, identity}
     else
       {:error, :not_attestation_host} -> {:ok, nil}
       {:error, :invalid_device_certificate} -> {:error, :device_certificate_invalid}
