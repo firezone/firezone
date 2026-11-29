@@ -1786,16 +1786,50 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
-    test "a device with a key keeps its first connection", %{client: client, subject: subject} do
+    test "a device with a key replaces its other connections", %{client: client, subject: subject} do
       client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      :ok = PG.join(client.id)
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a 1.6.0 Client without a key closes when it finds a connection already there", %{
+      client: client,
+      subject: subject
+    } do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(client.id)
+      join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
+    test "a 1.6.0 Client without a key stays when an older Client connects", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
       :ok = PG.join(client.id)
 
       assert_receive :duplicate_connection
       assert Process.alive?(socket.channel_pid)
       refute_push "disconnect", _payload
+    end
+
+    test "an older Client ends when another older Client connects", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(client, subject, client_version: "1.5.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
+
+      assert_push "disconnect", %{reason: "token_expired"}
+      assert_receive {:EXIT, _pid, _reason}
     end
 
     test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do

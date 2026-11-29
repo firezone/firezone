@@ -26,7 +26,8 @@ defmodule Portal.Version do
   def fetch_version(_user_agent), do: {:error, :invalid_user_agent}
 
   # From 1.6.0 a Client without a key is one with FIREZONE_ID set, and its first connection wins.
-  def client_first_connection_wins?(%{key_hash: key_hash}, _version) when not is_nil(key_hash), do: true
+  # A Client with a key proves it is the same device, so its newest connection replaces the others.
+  def client_first_connection_wins?(%{key_hash: key_hash}, _version) when not is_nil(key_hash), do: false
 
   def client_first_connection_wins?(_client, version) when is_binary(version) do
     case Version.parse(version) do

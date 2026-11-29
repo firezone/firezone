@@ -97,13 +97,11 @@ defmodule Portal.DeviceCA do
           | {:error, :not_device_ca_certificate | :invalid_device_certificate}
   def verify_certificate(account_id, der) do
     with %DeviceCertificateAuthority{certificate: ca_der} <- Database.fetch(account_id),
-         true <- :public_key.pkix_is_issuer(der, ca_der) do
+         true <- issued_by?(der, ca_der) do
       validate_device_certificate(der, ca_der)
     else
       _not_issued_by_ca -> {:error, :not_device_ca_certificate}
     end
-  rescue
-    _exception -> {:error, :not_device_ca_certificate}
   end
 
   @doc "The hash that identifies a device by its P-256 public point."
@@ -204,6 +202,13 @@ defmodule Portal.DeviceCA do
   end
 
   # The path validation checks the signature and both validity windows.
+  # Only decoding is rescued: a database error must reach the device as an error it retries.
+  defp issued_by?(der, ca_der) do
+    :public_key.pkix_is_issuer(der, ca_der)
+  rescue
+    _not_a_certificate -> false
+  end
+
   defp validate_device_certificate(der, ca_der) do
     with {:ok, {{@ec_public_key, {:ECPoint, point}, @p256}, _policy_tree}} <-
            :public_key.pkix_path_validation(ca_der, [der], []),
@@ -214,6 +219,8 @@ defmodule Portal.DeviceCA do
     else
       _invalid -> {:error, :invalid_device_certificate}
     end
+  rescue
+    _not_a_certificate -> {:error, :invalid_device_certificate}
   end
 
   # The CSR proves the device holds the key. Only P-256 keys signed with SHA-256 are accepted.

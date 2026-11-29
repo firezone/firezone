@@ -855,11 +855,38 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert is_nil(unkeyed.assigns.gateway.key_hash)
     end
 
-    test "the first connection with a key stays", %{account: account, key: key, token: token} do
+    test "a newer connection with the key replaces the first", %{account: account, key: key, token: token} do
       assert {:ok, socket} = key_connect(account, key, token, external_id: "fz-1")
       :ok = Portal.PG.join(socket.assigns.gateway.id)
 
-      assert key_connect(account, key, token, external_id: "fz-1") == {:error, :device_key_in_use}
+      assert {:ok, next} = key_connect(account, key, token, external_id: "fz-1")
+      assert next.assigns.gateway.id == socket.assigns.gateway.id
+    end
+
+    test "does not claim a gateway that is connected without a key", %{
+      account: account,
+      site: site,
+      key: key,
+      token: token
+    } do
+      existing = gateway_fixture(account: account, site: site, firezone_id: "fz-1")
+      :ok = Portal.PG.join(existing.id)
+
+      assert key_connect(account, key, token, external_id: "fz-1") == {:error, :conflict}
+      assert is_nil(Repo.get_by!(Portal.Device, id: existing.id).key_hash)
+    end
+
+    test "a token for one gateway does not bind a key while it is connected without one", %{
+      account: account,
+      site: site,
+      key: key
+    } do
+      gateway = gateway_fixture(account: account, site: site)
+      token = gateway_token_fixture(gateway: gateway) |> encode_gateway_token()
+      :ok = Portal.PG.join(gateway.id)
+
+      assert key_connect(account, key, token) == {:error, :conflict}
+      assert is_nil(Repo.get_by!(Portal.Device, id: gateway.id).key_hash)
     end
 
     test "a new key with the firezone_id of a keyed gateway gets a new gateway", %{

@@ -127,10 +127,9 @@ defmodule PortalAPI.Client.Socket do
          {:ok, _} <- apply_action(changeset, :validate),
          {:ok, identity} <- device_identity(connect_info, subject),
          {:ok, proof} <- attest_device(proof, identity, connect_info, subject),
-         {:ok, client, attested?} <- resolve_client(changeset, proof, identity, subject),
          version = derive_version(subject.context.user_agent),
-         :ok <- ensure_not_in_use(client, version),
-         :ok <- check_connected_devices(subject, client) do
+         check = &connect_checks(&1, subject, version),
+         {:ok, client, attested?} <- resolve_client(changeset, proof, identity, subject, check) do
       {context, version} = PortalAPI.Sockets.truncate_session_fields(subject.context, version)
       subject = %{subject | context: context}
 
@@ -166,7 +165,7 @@ defmodule PortalAPI.Client.Socket do
         {:error, :device_identity_conflict}
 
       {:error, reason}
-      when reason in [:device_certificate_invalid, :device_key_conflict, :device_key_in_use, :device_in_use] ->
+      when reason in [:device_certificate_invalid, :device_key_conflict, :device_in_use] ->
         OpenTelemetry.Tracer.set_status(:error, Atom.to_string(reason))
         {:error, reason}
 
@@ -193,19 +192,32 @@ defmodule PortalAPI.Client.Socket do
     end
   end
 
-  defp resolve_client(changeset, proof, nil, subject),
-    do: Database.resolve_client(changeset, proof, subject)
+  defp resolve_client(changeset, proof, nil, subject, check) do
+    with {:ok, client, attested?} <- Database.resolve_client(changeset, proof, subject),
+         :ok <- check.(client) do
+      {:ok, client, attested?}
+    end
+  end
 
-  defp resolve_client(changeset, nil, identity, subject),
-    do: Database.resolve_keyed_client(changeset, identity, subject)
+  defp resolve_client(changeset, nil, identity, subject, check),
+    do: Database.resolve_keyed_client(changeset, identity, subject, check)
 
-  # Older Clients without a key keep the newest connection.
+  # The checks that can refuse a connect. A device with a key runs them before its key is
+  # written, with nil for a row that does not exist yet.
+  defp connect_checks(client, subject, version) do
+    with :ok <- ensure_not_in_use(client, version) do
+      check_connected_devices(subject, client)
+    end
+  end
+
+  # Older Clients and Clients with a key keep the newest connection.
+  defp ensure_not_in_use(nil, _version), do: :ok
+
   defp ensure_not_in_use(client, version) do
-    cond do
-      not Version.client_first_connection_wins?(client, version) -> :ok
-      PG.members(client.id) == [] -> :ok
-      is_nil(client.key_hash) -> {:error, :device_in_use}
-      true -> {:error, :device_key_in_use}
+    if Version.client_first_connection_wins?(client, version) and PG.members(client.id) != [] do
+      {:error, :device_in_use}
+    else
+      :ok
     end
   end
 
@@ -213,7 +225,7 @@ defmodule PortalAPI.Client.Socket do
     if Portal.Billing.connected_devices_limit_reached?(
          subject.account,
          subject.actor.id,
-         client.id
+         client && client.id
        ) do
       {:error, :connected_devices_limit_reached}
     else
@@ -648,16 +660,34 @@ defmodule PortalAPI.Client.Socket do
 
     # A device with a key is found by its key. A new key claims the actor's row with the
     # reported firezone_id and no key, else gets a new row. The claim keeps the row's verification.
-    def resolve_keyed_client(changeset, identity, subject) do
+    # `check` runs on the row before the key is written to it, so a refused connect writes nothing.
+    def resolve_keyed_client(changeset, identity, subject, check) do
       firezone_id = Ecto.Changeset.get_field(changeset, :firezone_id)
 
-      with nil <- find_by_key_hash(identity.key_hash, subject),
-           nil <- claim_client(firezone_id, identity, subject) do
-        insert_keyed(changeset, identity, subject)
-      else
-        %Device{type: :client} = client -> {:ok, merge_hardware_ids(client, changeset), false}
-        %Device{} -> {:error, :device_key_conflict}
-        {:error, _reason} = error -> error
+      case find_by_key_hash(identity.key_hash, subject) do
+        %Device{type: :client} = client ->
+          with :ok <- check.(client), do: {:ok, merge_hardware_ids(client, changeset), false}
+
+        %Device{} ->
+          {:error, :device_key_conflict}
+
+        nil ->
+          claim_or_insert(Safe.one(claimable(firezone_id, subject)), changeset, identity, subject, check)
+      end
+    end
+
+    defp claim_or_insert(nil, changeset, identity, subject, check) do
+      with :ok <- check.(nil), do: insert_keyed(changeset, identity, subject, check)
+    end
+
+    # A row that is connected without a key stays with that connection.
+    defp claim_or_insert(%Device{} = client, changeset, identity, subject, check) do
+      with :ok <- unconnected(client),
+           :ok <- check.(client) do
+        case claim_client(client, identity) do
+          nil -> resolve_keyed_client(changeset, identity, subject, check)
+          client -> {:ok, merge_hardware_ids(client, changeset), false}
+        end
       end
     end
 
@@ -667,8 +697,22 @@ defmodule PortalAPI.Client.Socket do
       |> Safe.one()
     end
 
-    defp claim_client(firezone_id, identity, subject) do
-      from(d in actor_client(firezone_id, subject),
+    defp unconnected(client) do
+      if Portal.PG.members(client.id) == [] do
+        :ok
+      else
+        {:error, :device_in_use}
+      end
+    end
+
+    defp claimable(firezone_id, subject) do
+      from(d in actor_client(firezone_id, subject), where: is_nil(d.key_hash)) |> Safe.scoped(subject)
+    end
+
+    defp claim_client(client, identity) do
+      from(d in Device,
+        where: d.account_id == ^client.account_id,
+        where: d.id == ^client.id,
         where: is_nil(d.key_hash),
         select: d,
         update: [set: [key_hash: ^identity.key_hash]]
@@ -695,35 +739,43 @@ defmodule PortalAPI.Client.Socket do
       )
     end
 
-    # The row stays unchanged when a racing connect claimed it first.
+    # The row stays unchanged when a racing connect claimed it first, or gave its key to
+    # another row first.
     defp update_one(query) do
       case query |> Safe.unscoped() |> Safe.update_all([]) do
         {1, [client]} -> client
         {0, []} -> nil
       end
+    rescue
+      error in Postgrex.Error ->
+        if Device.key_hash_taken?(error) do
+          nil
+        else
+          reraise error, __STACKTRACE__
+        end
     end
 
     # A copy of the device that connected at the same time inserted the row first.
-    defp insert_keyed(changeset, identity, subject) do
+    defp insert_keyed(changeset, identity, subject, check) do
       with :ok <- Portal.Devices.RegistrationRateLimit.check(subject.account) do
         changeset
         |> Ecto.Changeset.put_change(:key_hash, identity.key_hash)
         |> insert_with_slug(subject)
-        |> keyed_insert_result(changeset, identity, subject)
+        |> keyed_insert_result(changeset, identity, subject, check)
       end
     end
 
-    defp keyed_insert_result({:ok, client}, _changeset, _identity, _subject), do: {:ok, client, false}
+    defp keyed_insert_result({:ok, client}, _changeset, _identity, _subject, _check), do: {:ok, client, false}
 
-    defp keyed_insert_result({:error, %Ecto.Changeset{errors: errors}} = error, changeset, identity, subject) do
+    defp keyed_insert_result({:error, %Ecto.Changeset{errors: errors}} = error, changeset, identity, subject, check) do
       if Keyword.has_key?(errors, :key_hash) do
-        resolve_keyed_client(changeset, identity, subject)
+        resolve_keyed_client(changeset, identity, subject, check)
       else
         error
       end
     end
 
-    defp keyed_insert_result({:error, _reason} = error, _changeset, _identity, _subject), do: error
+    defp keyed_insert_result({:error, _reason} = error, _changeset, _identity, _subject, _check), do: error
 
     defp resolve_unattested(changeset, firezone_id, subject) do
       if client = find_by_firezone_id(firezone_id, subject) do

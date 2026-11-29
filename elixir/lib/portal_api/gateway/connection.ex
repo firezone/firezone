@@ -103,16 +103,18 @@ defmodule PortalAPI.Gateway.Connection do
     end
   end
 
-  # First-wins: a gateway that appears connected must disconnect before a
-  # replacement is allowed. Cross-node registration races are resolved by the
-  # channel's connection-claim protocol after join.
-  defp ensure_gateway_not_connected(gateway) do
-    case {PG.members(gateway.id), gateway.key_hash} do
-      {[], _key_hash} -> :ok
-      {_pids, nil} -> {:error, :conflict}
-      {_pids, _key_hash} -> {:error, :device_key_in_use}
+  # First-wins for a gateway without a key: one that appears connected must disconnect before a
+  # replacement is allowed. A gateway with a key proves it is the same device, so its newest
+  # connection replaces the others. Cross-node registration races are resolved after join.
+  defp ensure_gateway_not_connected(%Device{key_hash: nil} = gateway) do
+    if PG.members(gateway.id) == [] do
+      :ok
+    else
+      {:error, :conflict}
     end
   end
+
+  defp ensure_gateway_not_connected(%Device{}), do: :ok
 
   # Multi-owner (site) token: gateways are identified by their reported
   # firezone_id and created on the fly, or by their key when they have one.
@@ -460,12 +462,18 @@ defmodule PortalAPI.Gateway.Connection do
       end
     end
 
-    # The token names the gateway, so a new key binds to it when it has none.
+    # The token names the gateway, so a new key binds to it when it has none and is not
+    # connected without one.
     def bind_key(gateway, identity, subject) do
-      if is_nil(gateway.key_hash) and is_nil(find_by_key_hash(identity.key_hash, subject)) do
-        gateway |> unkeyed() |> set_key(identity) |> bound(gateway)
-      else
-        {:error, :device_key_conflict}
+      cond do
+        not is_nil(gateway.key_hash) or not is_nil(find_by_key_hash(identity.key_hash, subject)) ->
+          {:error, :device_key_conflict}
+
+        Portal.PG.members(gateway.id) != [] ->
+          {:error, :conflict}
+
+        true ->
+          gateway |> unkeyed() |> set_key(identity) |> bound(gateway)
       end
     end
 
@@ -503,13 +511,21 @@ defmodule PortalAPI.Gateway.Connection do
       end
     end
 
-    # The gateway that the firezone_id finds without a key.
+    # The gateway that the firezone_id finds without a key, unless it is connected without one.
     defp claim_gateway(_site, nil, _identity, _subject), do: nil
 
     defp claim_gateway(site, firezone_id, identity, subject) do
       case find_gateway(site, firezone_id, subject) do
-        %Device{} = gateway -> gateway |> unkeyed() |> set_key(identity)
+        %Device{} = gateway -> claim_unconnected(gateway, identity)
         other -> other
+      end
+    end
+
+    defp claim_unconnected(gateway, identity) do
+      if Portal.PG.members(gateway.id) == [] do
+        gateway |> unkeyed() |> set_key(identity)
+      else
+        {:error, :conflict}
       end
     end
 
@@ -521,7 +537,8 @@ defmodule PortalAPI.Gateway.Connection do
       )
     end
 
-    # A racing connect that claimed the row first leaves it unchanged here.
+    # A racing connect that claimed the row first, or gave its key to another row first, leaves
+    # it unchanged here.
     defp set_key(query, identity) do
       case from(d in query, select: d, update: [set: [key_hash: ^identity.key_hash]])
            |> Safe.unscoped()
@@ -529,6 +546,13 @@ defmodule PortalAPI.Gateway.Connection do
         {1, [gateway]} -> gateway
         {0, []} -> nil
       end
+    rescue
+      error in Postgrex.Error ->
+        if Device.key_hash_taken?(error) do
+          nil
+        else
+          reraise error, __STACKTRACE__
+        end
     end
 
     @dialyzer {:no_opaque, [insert_gateway: 2]}

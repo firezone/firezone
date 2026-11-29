@@ -1391,13 +1391,28 @@ defmodule PortalAPI.Client.SocketTest do
       assert {:ok, _socket} = connect(Socket, attrs, connect_info: info.())
     end
 
-    test "the first connection with a key stays", %{account: account, key: key, token: token} do
+    test "a newer connection with the key replaces the first", %{account: account, key: key, token: token} do
       attrs = connect_attrs([])
       assert {:ok, socket} = connect(Socket, attrs, connect_info: key_connect_info(account, key, token))
       :ok = Portal.PG.join(socket.assigns.client.id)
 
-      assert connect(Socket, attrs, connect_info: key_connect_info(account, key, token)) ==
-               {:error, :device_key_in_use}
+      assert {:ok, next} = connect(Socket, attrs, connect_info: key_connect_info(account, key, token))
+      assert next.assigns.client.id == socket.assigns.client.id
+    end
+
+    test "does not claim a row that is connected without a key", %{
+      account: account,
+      actor: actor,
+      key: key,
+      token: token
+    } do
+      existing = client_fixture(account: account, actor: actor, firezone_id: "fz-1")
+      :ok = Portal.PG.join(existing.id)
+
+      assert connect(Socket, connect_attrs(external_id: "fz-1"), connect_info: key_connect_info(account, key, token)) ==
+               {:error, :device_in_use}
+
+      assert is_nil(Repo.get_by!(Portal.Device, id: existing.id).key_hash)
     end
 
     test "refuses a certificate from an earlier CA of the account", %{account: account, key: key, token: token} do

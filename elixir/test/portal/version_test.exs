@@ -50,8 +50,8 @@ defmodule Portal.VersionTest do
   end
 
   describe "client_first_connection_wins?/2" do
-    test "is true for a Client with a key" do
-      assert client_first_connection_wins?(%{key_hash: <<1>>}, nil)
+    test "is false for a Client with a key, whose newest connection replaces the others" do
+      refute client_first_connection_wins?(%{key_hash: <<1>>}, "1.6.0")
     end
 
     test "is true for a Client without a key from 1.6.0" do
