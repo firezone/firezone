@@ -164,6 +164,13 @@ async fn ipc_listen(
     #[cfg(test)]
     let device_id = device_id::DeviceId::test();
 
+    // The Tunnel service does not start without its device key.
+    #[cfg(not(test))]
+    let device_key = bin_shared::device_key::load(&bin_shared::device_key::client_dir()?)?;
+
+    #[cfg(test)]
+    let device_key = None;
+
     // Fix up the group of the device ID file and directory so the GUI client can access it.
     #[cfg(target_os = "linux")]
     if device_id.source == device_id::Source::Disk {
@@ -204,6 +211,7 @@ async fn ipc_listen(
     loop {
         let mut handler_fut = pin!(Handler::new(
             device_id.clone(),
+            device_key.clone(),
             &mut server,
             &mut dns_controller,
             log_filter_reloader,
@@ -259,6 +267,7 @@ struct Handler<'a> {
     /// The keystore load this GUI connection displays and presents.
     keystore: Result<Option<x509_keystore::Identity>, x509_keystore::Error>,
     device_id: DeviceId,
+    device_key: Option<Arc<dyn bin_shared::device_key::DeviceKey>>,
     dns_controller: &'a mut DnsController,
     ipc_rx: ipc::ServerRead<ClientMsg>,
     ipc_tx: ipc::ServerWrite<ServerMsg>,
@@ -455,6 +464,7 @@ enum HandlerOk {
 impl<'a> Handler<'a> {
     async fn new(
         device_id: DeviceId,
+        device_key: Option<Arc<dyn bin_shared::device_key::DeviceKey>>,
         server: &mut ipc::Server,
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
@@ -536,6 +546,7 @@ impl<'a> Handler<'a> {
         Ok(Self {
             keystore,
             device_id,
+            device_key,
             dns_controller,
             ipc_rx,
             ipc_tx,
@@ -949,7 +960,7 @@ impl<'a> Handler<'a> {
         // The certificate is optional device attestation. Browser authentication always
         // supplies the token, so a keystore or private-key failure must not become a separate
         // login mode or keep the session from reaching the portal.
-        let certificate = match &self.keystore {
+        let mdm_certificate = match &self.keystore {
             Ok(Some(identity)) => match identity.client_certificate() {
                 Ok(certificate) => Some(certificate),
                 Err(error) => {
@@ -959,6 +970,22 @@ impl<'a> Handler<'a> {
             },
             Ok(None) | Err(_) => None,
         };
+
+        let user_agent = get_user_agent("gui-client", env!("CARGO_PKG_VERSION"));
+
+        // One handshake presents one certificate: a managed device uses its MDM identity.
+        let device_identity = match (&mdm_certificate, self.device_key.clone()) {
+            (None, Some(key)) => bin_shared::device_key::identity(
+                key,
+                &bin_shared::device_key::client_dir()?,
+                &api_url,
+                token.clone(),
+                user_agent.clone(),
+            ),
+            (Some(_), _) | (None, None) => None,
+        };
+        let certificate =
+            mdm_certificate.or_else(|| device_identity.as_ref().map(|i| i.client_certificate()));
 
         // The settings may have moved since the GUI last asked us to start telemetry.
         self.point_telemetry_at_api_url(api_url.as_str());
@@ -978,7 +1005,7 @@ impl<'a> Handler<'a> {
         let portal = PortalSocket::disconnected(
             url,
             Some(token),
-            get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
+            user_agent,
             || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(Some(Duration::from_secs(60 * 60 * 24 * 30)))
@@ -986,6 +1013,10 @@ impl<'a> Handler<'a> {
             },
             Arc::new(tcp_socket_factory),
         );
+        let portal = match device_identity {
+            Some(identity) => portal.with_device_certificate(Arc::new(identity)),
+            None => portal,
+        };
 
         let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
@@ -1137,9 +1168,11 @@ pub fn run_smoke_test() -> Result<()> {
     rt.block_on(async {
         let device_id =
             device_id::get_or_create_client().context("Failed to read / create device ID")?;
+        let device_key = bin_shared::device_key::load(&bin_shared::device_key::client_dir()?)?;
         let mut server = ipc::Server::new(SocketId::Tunnel)?;
         let _ = Handler::new(
             device_id,
+            device_key,
             &mut server,
             &mut dns_controller,
             &log_filter_reloader,

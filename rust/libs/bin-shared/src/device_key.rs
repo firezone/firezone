@@ -6,7 +6,10 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use x509_credential::DeviceKey;
+use device_identity::DeviceIdentity;
+use secrecy::SecretString;
+use url::Url;
+pub use x509_credential::DeviceKey;
 
 /// The directory of the Tunnel service and the headless Client: the key, its certificate and the device ID.
 pub fn client_dir() -> Result<PathBuf> {
@@ -39,4 +42,26 @@ pub fn load(dir: &Path) -> Result<Option<Arc<dyn DeviceKey>>> {
     }
 
     Ok(key)
+}
+
+/// The device certificate of `key`, which the device gets from the portal and presents when it connects.
+///
+/// Returns `None` when the device must connect without one, i.e. when `api_url` does not use TLS.
+pub fn identity(
+    key: Arc<dyn DeviceKey>,
+    dir: &Path,
+    api_url: &Url,
+    token: SecretString,
+    user_agent: String,
+) -> Option<DeviceIdentity> {
+    DeviceIdentity::new(
+        key,
+        dir,
+        api_url,
+        token,
+        user_agent,
+        Arc::new(crate::platform::tcp_socket_factory),
+    )
+    .inspect_err(|e| tracing::info!("Connecting without a device certificate: {e:#}"))
+    .ok()
 }
