@@ -13,6 +13,7 @@ defmodule PortalAPI.Client.V2.Channel do
   @impl true
   def handle_info({tag, %{type: :gateway, id: gateway_id}, candidates}, socket)
       when tag in [:ice_candidates, :invalidate_ice_candidates] do
+    if tag == :ice_candidates, do: Protocol.report_candidate_ips(socket, candidates)
     push(socket, Atom.to_string(tag), %{gateway_id: gateway_id, candidates: candidates})
     {:noreply, socket}
   end
