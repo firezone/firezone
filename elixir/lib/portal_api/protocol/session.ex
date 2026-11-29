@@ -1,11 +1,11 @@
 defmodule PortalAPI.Protocol.Session do
   @moduledoc """
-  The lifecycle of a device's channel, shared by Clients and Gateways: how it ends, how it
+  The lifecycle of a device's connection, shared by Clients and Gateways: how it ends, how it
   applies changes, and how it stays registered in `Portal.PG` and tracked in presence when
   those processes crash.
   """
-  import Phoenix.Channel, only: [push: 3]
-  import Phoenix.Socket, only: [assign: 3]
+  import PortalAPI.Protocol.Socket, only: [assign: 3, push: 3]
+  alias PortalAPI.Protocol.Socket
 
   alias Portal.{Account, Changes.Change, Device, PG, PolicyAuthorization, Presence}
   alias PortalAPI.Protocol.{Authorizations, Durability}
@@ -19,10 +19,10 @@ defmodule PortalAPI.Protocol.Session do
   session's durability timer. A drain forces a full reconnect through `Socket.connect/3` and a
   new session_ref. Graceful stops already send `phx_close`.
   """
-  @spec terminate(term(), Phoenix.Socket.t()) :: :ok
+  @spec terminate(term(), Socket.t()) :: :ok
   def terminate(reason, socket) do
     if abnormal_exit?(reason) do
-      send(socket.transport_pid, :socket_drain)
+      Socket.close(socket)
     end
 
     :ok
@@ -32,7 +32,7 @@ defmodule PortalAPI.Protocol.Session do
   Tells the device its token expired, then closes. The push comes first so that the device
   does not reconnect at once.
   """
-  @spec disconnect(Phoenix.Socket.t()) :: {:stop, :shutdown, Phoenix.Socket.t()}
+  @spec disconnect(Socket.t()) :: {:stop, :shutdown, Socket.t()}
   def disconnect(socket) do
     push(socket, "disconnect", %{reason: "token_expired"})
     close_transport(socket)
@@ -42,9 +42,9 @@ defmodule PortalAPI.Protocol.Session do
   Stops the channel and its transport. Stopping the channel alone leaves the transport up, and
   a rejoin on it reuses the assigns from `Socket.connect/3` without checking them again.
   """
-  @spec close_transport(Phoenix.Socket.t()) :: {:stop, :shutdown, Phoenix.Socket.t()}
+  @spec close_transport(Socket.t()) :: {:stop, :shutdown, Socket.t()}
   def close_transport(socket) do
-    send(socket.transport_pid, :socket_drain)
+    :ok = Socket.close(socket)
     {:stop, :shutdown, socket}
   end
 
@@ -53,12 +53,12 @@ defmodule PortalAPI.Protocol.Session do
   every device handles the same way are handled here, and all others by `handle_change`.
   """
   @spec apply_change(
-          Phoenix.Socket.t(),
+          Socket.t(),
           Device.t(),
           Change.t(),
-          (Change.t(), Phoenix.Socket.t() -> result)
+          (Change.t(), Socket.t() -> result)
         ) :: result
-        when result: {:noreply, Phoenix.Socket.t()} | {:stop, term(), Phoenix.Socket.t()}
+        when result: {:noreply, Socket.t()} | {:stop, term(), Socket.t()}
   def apply_change(socket, %Device{} = device, %Change{lsn: lsn} = change, handle_change) do
     if lsn > Map.get(socket.assigns, :last_lsn, 0) do
       result = device_change(change, device, socket) || handle_change.(change, socket)
@@ -73,12 +73,12 @@ defmodule PortalAPI.Protocol.Session do
   end
 
   @doc """
-  Monitors the `Portal.PG` scope. Returns `{:joined, socket, previous_pid}` when the channel
+  Monitors the `Portal.PG` scope. Returns `{:joined, socket, previous_pid}` when the connection
   must join its groups, with `previous_pid` nil on the first registration. While the scope is
   down, `:register` is sent again shortly.
   """
-  @spec monitor_pg_scope(Phoenix.Socket.t()) ::
-          {:joined, Phoenix.Socket.t(), pid() | nil} | {:noreply, Phoenix.Socket.t()}
+  @spec monitor_pg_scope(Socket.t()) ::
+          {:joined, Socket.t(), pid() | nil} | {:noreply, Socket.t()}
   def monitor_pg_scope(socket) do
     current_pid = socket.assigns[:pg_scope_pid]
 
@@ -98,13 +98,13 @@ defmodule PortalAPI.Protocol.Session do
   end
 
   @doc """
-  Tracks the device's presence and monitors each Presence tracker shard, so that the channel
+  Tracks the device's presence and monitors each Presence tracker shard, so that the connection
   can track again if one crashes. Monitoring the supervisor is not sufficient, because a shard
   crash under `:one_for_one` does not stop the supervisor. While Presence is down,
   `:track_presence` is sent again shortly.
   """
-  @spec track_presence(Phoenix.Socket.t(), Portal.Device.t(), Ecto.UUID.t(), map()) ::
-          Phoenix.Socket.t()
+  @spec track_presence(Socket.t(), Portal.Device.t(), Ecto.UUID.t(), map()) ::
+          Socket.t()
   def track_presence(socket, device, token_id, meta) do
     case Process.whereis(Portal.Presence) do
       nil ->
@@ -128,7 +128,7 @@ defmodule PortalAPI.Protocol.Session do
   end
 
   @doc "What a `:DOWN` message is for: the `Portal.PG` scope, a Presence shard, or neither."
-  @spec monitored(Phoenix.Socket.t(), pid()) :: :pg_scope | :presence | nil
+  @spec monitored(Socket.t(), pid()) :: :pg_scope | :presence | nil
   def monitored(socket, pid) do
     cond do
       pid == socket.assigns[:pg_scope_pid] -> :pg_scope
@@ -138,7 +138,7 @@ defmodule PortalAPI.Protocol.Session do
   end
 
   # Disabling an account is broadcast as its deletion. X.509 credentials have no token row for
-  # the account hook to delete, so the channel cuts itself.
+  # the account hook to delete, so the connection cuts itself.
   defp device_change(%Change{op: :delete, old_struct: %Account{id: id}}, %Device{account_id: id}, socket),
     do: disconnect(socket)
 

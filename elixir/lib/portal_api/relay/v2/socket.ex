@@ -3,8 +3,8 @@ defmodule PortalAPI.Relay.V2.Socket do
   The `/relay/v2` socket: the relay protocol over a plain WebSocket. See
   `PortalAPI.Sockets.Connection` for the framing.
 
-  The relay sends its stamp secret in the `X-Stamp-Secret` header, as there is no join
-  message. TURN account validation is always on.
+  The relay sends its stamp secret in the `X-Stamp-Secret` header. TURN account validation is
+  always on.
   """
   @behaviour Phoenix.Socket.Transport
 
@@ -17,10 +17,9 @@ defmodule PortalAPI.Relay.V2.Socket do
   def connect(transport_info) do
     Connection.connect(transport_info,
       handler: __MODULE__,
-      socket: PortalAPI.Relay.Socket,
-      channel: PortalAPI.Relay.Channel,
-      topic: "relay",
-      join_payload: &join_payload/1
+      authenticate: PortalAPI.Relay.Socket,
+      protocol: PortalAPI.Relay.Protocol,
+      assigns: &stamp_secret/1
     )
   end
 
@@ -39,10 +38,10 @@ defmodule PortalAPI.Relay.V2.Socket do
   @doc false
   def connections, do: Connection.connections(__MODULE__)
 
-  defp join_payload(%{x_headers: x_headers}) do
+  defp stamp_secret(%{x_headers: x_headers}) do
     case List.keyfind(x_headers, "x-stamp-secret", 0) do
       {_name, stamp_secret} when byte_size(stamp_secret) in 1..256 ->
-        {:ok, %{"stamp_secret" => stamp_secret, "turn_account_validation" => true}}
+        {:ok, %{stamp_secret: stamp_secret, turn_account_validation: true}}
 
       _other ->
         {:error, :invalid_stamp_secret}

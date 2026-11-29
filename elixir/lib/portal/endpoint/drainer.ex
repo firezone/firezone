@@ -58,17 +58,17 @@ defmodule Portal.Endpoint.Drainer do
         do: channel
   end
 
-  # A plain WebSocket connection runs its channel in its own process and lists itself.
+  # A plain WebSocket connection lists itself and drains on `:drain`.
   # Endpoint and socket modules, not user input.
   # sobelow_skip ["DOS.ModuleConcat"]
   defp channels(endpoint, handler) do
     if function_exported?(handler, :connections, 0) do
-      handler.connections()
+      for pid <- handler.connections(), do: {pid, :drain}
     else
       for {_id, partition, _type, _modules} <- children(Module.concat(endpoint, handler)),
           {_id, channel, _type, _modules} <- children(partition),
           is_pid(channel),
-          do: channel
+          do: {channel, %Phoenix.Socket.Broadcast{event: "phx_drain"}}
     end
   end
 
@@ -78,9 +78,9 @@ defmodule Portal.Endpoint.Drainer do
     :exit, _reason -> []
   end
 
-  defp drain(channel) do
+  defp drain({channel, message}) do
     ref = Process.monitor(channel)
-    send(channel, %Phoenix.Socket.Broadcast{event: "phx_drain"})
+    send(channel, message)
     ref
   end
 

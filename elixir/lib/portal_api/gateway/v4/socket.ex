@@ -14,9 +14,9 @@ defmodule PortalAPI.Gateway.V4.Socket do
   def connect(transport_info) do
     Connection.connect(transport_info,
       handler: __MODULE__,
-      socket: PortalAPI.Gateway.Socket,
-      channel: PortalAPI.Gateway.V3.Channel,
-      topic: "gateway"
+      authenticate: PortalAPI.Gateway.Socket,
+      protocol: PortalAPI.Gateway.Protocol,
+      assigns: fn _connect_info -> {:ok, %{protocol_version: 3}} end
     )
   end
 

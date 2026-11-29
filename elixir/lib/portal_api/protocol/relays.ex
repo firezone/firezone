@@ -1,12 +1,12 @@
 defmodule PortalAPI.Protocol.Relays do
   @moduledoc """
-  Relays for a device's channel, shared by Clients and Gateways.
+  Relays for a device's connection, shared by Clients and Gateways.
 
   The `owner` is the connected device, the location relays are ranked from,
   and the expiry of the relay credentials it gets.
   """
-  import Phoenix.Channel, only: [push: 3]
-  import Phoenix.Socket, only: [assign: 3]
+  import PortalAPI.Protocol.Socket, only: [assign: 3, push: 3]
+  alias PortalAPI.Protocol.Socket
 
   alias Portal.{Device, Presence, Routing}
   alias PortalAPI.Client.Views
@@ -25,7 +25,7 @@ defmodule PortalAPI.Protocol.Relays do
 
   # Every relay we handed out and did not report disconnected: connlib may still
   # hold an allocation on any of them.
-  @spec cache(Phoenix.Socket.t(), [Portal.Relay.t()], [Ecto.UUID.t()]) :: Phoenix.Socket.t()
+  @spec cache(Socket.t(), [Portal.Relay.t()], [Ecto.UUID.t()]) :: Socket.t()
   def cache(socket, relays, removed_ids \\ []) do
     cached_relay_ids =
       (socket.assigns[:cached_relay_ids] || MapSet.new())
@@ -42,7 +42,7 @@ defmodule PortalAPI.Protocol.Relays do
 
   # Instead of reacting to a relay presence change immediately, a check is
   # scheduled; only the last change in a burst triggers it.
-  @spec schedule_check(Phoenix.Socket.t()) :: {:noreply, Phoenix.Socket.t()}
+  @spec schedule_check(Socket.t()) :: {:noreply, Socket.t()}
   def schedule_check(socket) do
     if timer_ref = socket.assigns[:relay_presence_timer_ref] do
       Process.cancel_timer(timer_ref)
@@ -62,7 +62,7 @@ defmodule PortalAPI.Protocol.Relays do
     {:noreply, socket}
   end
 
-  @spec check(Phoenix.Socket.t(), reference(), owner()) :: {:noreply, Phoenix.Socket.t()}
+  @spec check(Socket.t(), reference(), owner()) :: {:noreply, Socket.t()}
   def check(socket, ref, owner) do
     if ref != socket.assigns[:relay_presence_ref] do
       {:noreply, socket}
@@ -76,7 +76,7 @@ defmodule PortalAPI.Protocol.Relays do
     end
   end
 
-  @spec no_relays(Phoenix.Socket.t(), map(), owner()) :: {:noreply, Phoenix.Socket.t()}
+  @spec no_relays(Socket.t(), map(), owner()) :: {:noreply, Socket.t()}
   def no_relays(socket, payload, owner) do
     relays = select(owner, excluded_ids(payload))
     socket = cache(socket, relays)

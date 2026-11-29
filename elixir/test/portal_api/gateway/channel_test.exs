@@ -46,11 +46,7 @@ defmodule PortalAPI.Gateway.ChannelTest do
         opentelemetry_ctx: OpenTelemetry.Ctx.new(),
         opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
       })
-      |> then(fn socket ->
-        if Keyword.get(opts, :phoenix, false),
-          do: subscribe_and_join(socket, channel, "gateway"),
-          else: run_channel(socket, channel, "gateway")
-      end)
+      |> subscribe_and_join(channel, "gateway")
 
     socket
   end
@@ -705,7 +701,7 @@ assert site_ids == [site.id]
         put_in(state.assigns.authorizations_cache, cache)
       end)
 
-      PortalAPI.Gateway.Channel.revoke_pair_access(gateway.id, client.id, resource.id)
+      PortalAPI.Gateway.Protocol.revoke_pair_access(gateway.id, client.id, resource.id)
       :sys.get_state(socket.channel_pid)
 
       assert_push "reject_access", %{client_id: client_id, resource_id: resource_id}
@@ -728,7 +724,7 @@ assert site_ids == [site.id]
       socket = join_channel(gateway, site, token)
       assert_push "init", _
 
-      PortalAPI.Gateway.Channel.revoke_pair_access(gateway.id, client.id, resource.id)
+      PortalAPI.Gateway.Protocol.revoke_pair_access(gateway.id, client.id, resource.id)
       :sys.get_state(socket.channel_pid)
 
       assert_push "reject_access", %{client_id: client_id, resource_id: resource_id}
@@ -3105,7 +3101,7 @@ assert site_ids == [site.id]
           opentelemetry_ctx: OpenTelemetry.Ctx.new(),
           opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
         })
-        |> run_channel(PortalAPI.Gateway.Channel, "gateway")
+        |> subscribe_and_join(PortalAPI.Gateway.Channel, "gateway")
 
       assert_push "init", _init_payload
 
@@ -3327,7 +3323,7 @@ assert site_ids == [site.id]
         opentelemetry_ctx: OpenTelemetry.Ctx.new(),
         opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
       })
-      |> run_channel(PortalAPI.Gateway.Channel, "gateway")
+      |> subscribe_and_join(PortalAPI.Gateway.Channel, "gateway")
 
       assert_push "init", %{relays: [relay_view | _] = relays}
       relay_view_ids = Enum.map(relays, & &1.id) |> Enum.uniq() |> Enum.sort()
@@ -3378,7 +3374,7 @@ assert site_ids == [site.id]
         opentelemetry_ctx: OpenTelemetry.Ctx.new(),
         opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
       })
-      |> run_channel(PortalAPI.Gateway.Channel, "gateway")
+      |> subscribe_and_join(PortalAPI.Gateway.Channel, "gateway")
 
       assert_push "init", %{relays: []}
 
@@ -4953,7 +4949,7 @@ assert site_ids == [site.id]
           opentelemetry_ctx: OpenTelemetry.Ctx.new(),
           opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
         })
-        |> run_channel(PortalAPI.Gateway.Channel, "gateway")
+        |> subscribe_and_join(PortalAPI.Gateway.Channel, "gateway")
 
       assert_push "init", %{relays: [relay_view1, relay_view2]}
       assert relay1.id == relay_view1.id
@@ -4996,7 +4992,7 @@ assert site_ids == [site.id]
           opentelemetry_ctx: OpenTelemetry.Ctx.new(),
           opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
         })
-        |> run_channel(PortalAPI.Gateway.Channel, "gateway")
+        |> subscribe_and_join(PortalAPI.Gateway.Channel, "gateway")
 
       assert_push "init", %{relays: [relay_view1, relay_view2]}
       assert relay1.id == relay_view1.id
@@ -5050,7 +5046,7 @@ assert site_ids == [site.id]
         opentelemetry_ctx: OpenTelemetry.Ctx.new(),
         opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
       })
-      |> run_channel(PortalAPI.Gateway.Channel, "gateway")
+      |> subscribe_and_join(PortalAPI.Gateway.Channel, "gateway")
 
       assert_push "init", %{relays: [relay_view1, relay_view2]}
       assert relay1.id == relay_view1.id
@@ -5099,7 +5095,7 @@ assert site_ids == [site.id]
         opentelemetry_ctx: OpenTelemetry.Ctx.new(),
         opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
       })
-      |> run_channel(PortalAPI.Gateway.Channel, "gateway")
+      |> subscribe_and_join(PortalAPI.Gateway.Channel, "gateway")
 
       assert_push "init", %{relays: [_, _]}
 
@@ -5399,26 +5395,6 @@ assert site_ids == [site.id]
       fun.()
     after
       :sys.resume(pid)
-    end
-  end
-
-  describe "Phoenix channels" do
-    for channel <- [PortalAPI.Gateway.Channel, PortalAPI.Gateway.V2.Channel, PortalAPI.Gateway.V3.Channel] do
-      test "#{inspect(channel)} runs on Phoenix.Channel.Server", %{gateway: gateway, site: site, token: token} do
-        Process.flag(:trap_exit, true)
-        socket = join_channel(gateway, site, token, channel: unquote(channel), phoenix: true)
-        assert_push "init", _init_payload
-
-        capture_log(fn ->
-          ref = push(socket, "unknown", %{})
-          assert_reply ref, :error, %{reason: :unknown_message}
-        end)
-
-        send(socket.channel_pid, :disconnect)
-        assert_push "disconnect", %{reason: "token_expired"}
-        assert_receive :socket_drain
-        assert_receive {:EXIT, _pid, :shutdown}
-      end
     end
   end
 end

@@ -77,11 +77,7 @@ defmodule PortalAPI.Client.ChannelTest do
         trust_anchor_certificate_ids: Keyword.get(opts, :trust_anchor_certificate_ids, []),
         previous_public_key: Keyword.get(opts, :previous_public_key)
       })
-      |> then(fn socket ->
-        if Keyword.get(opts, :phoenix, false),
-          do: subscribe_and_join(socket, channel, "client"),
-          else: run_channel(socket, channel, "client")
-      end)
+      |> subscribe_and_join(channel, "client")
 
     socket
   end
@@ -211,14 +207,14 @@ defmodule PortalAPI.Client.ChannelTest do
     end
 
     if constant_time = tags[:device_lookup_constant_time] do
-      Portal.Config.put_env_override(PortalAPI.Client.Channel.Shared,
+      Portal.Config.put_env_override(PortalAPI.Client.Protocol,
         device_lookup_constant_time: constant_time
       )
     end
 
     start_supervised!(
       {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Channel.policy_authorization_queue_opts(),
+       Keyword.merge(PortalAPI.Client.Protocol.policy_authorization_queue_opts(),
          callers: [self()],
          flush_on_terminate: false
        )}
@@ -615,7 +611,7 @@ defmodule PortalAPI.Client.ChannelTest do
           subject: subject,
           client_version: nil
         })
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       refute_receive {:EXIT, _pid, _}
       refute_receive {:socket_close, _pid, _}
@@ -990,7 +986,7 @@ defmodule PortalAPI.Client.ChannelTest do
         subject: subject,
         client_version: nil
       })
-      |> run_channel(PortalAPI.Client.Channel, "client")
+      |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{resources: resources}
       assert Enum.count(resources, &(Map.get(&1, :address) == resource.address)) == 1
@@ -1059,7 +1055,7 @@ defmodule PortalAPI.Client.ChannelTest do
         subject: subject,
         client_version: "1.1.55"
       })
-      |> run_channel(PortalAPI.Client.Channel, "client")
+      |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{
         resources: resources
@@ -1094,7 +1090,7 @@ defmodule PortalAPI.Client.ChannelTest do
         subject: subject,
         client_version: nil
       })
-      |> run_channel(PortalAPI.Client.Channel, "client")
+      |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{relays: [relay_view | _] = relays}
       relay_view_ids = Enum.map(relays, & &1.id) |> Enum.uniq() |> Enum.sort()
@@ -1139,7 +1135,7 @@ defmodule PortalAPI.Client.ChannelTest do
       {:ok, _reply, socket1} =
         PortalAPI.Client.Socket
         |> socket("client:#{client.id}", assigns)
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{relays: relays1}
 
@@ -1149,7 +1145,7 @@ defmodule PortalAPI.Client.ChannelTest do
       {:ok, _reply, socket2} =
         PortalAPI.Client.Socket
         |> socket("client:#{client.id}", assigns)
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{relays: relays2}
 
@@ -1212,7 +1208,7 @@ defmodule PortalAPI.Client.ChannelTest do
         subject: subject,
         client_version: nil
       })
-      |> run_channel(PortalAPI.Client.Channel, "client")
+      |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{relays: [relay_view | _] = relays}
       relay_view_ids = Enum.map(relays, & &1.id) |> Enum.uniq() |> Enum.sort()
@@ -5033,7 +5029,7 @@ defmodule PortalAPI.Client.ChannelTest do
           subject: subject,
           client_version: nil
         })
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       :sys.get_state(socket.channel_pid)
       assert_push "init", _init_payload
@@ -5111,7 +5107,7 @@ defmodule PortalAPI.Client.ChannelTest do
           subject: subject,
           client_version: client_version
         })
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       :sys.get_state(socket.channel_pid)
       assert_push "init", _init_payload
@@ -5897,7 +5893,7 @@ defmodule PortalAPI.Client.ChannelTest do
           subject: subject,
           client_version: nil
         })
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{resources: _, relays: _, interface: _}
 
@@ -5946,7 +5942,7 @@ defmodule PortalAPI.Client.ChannelTest do
           subject: subject,
           client_version: client_version
         })
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{resources: _, relays: _, interface: _}
 
@@ -6265,7 +6261,7 @@ defmodule PortalAPI.Client.ChannelTest do
           subject: subject,
           client_version: nil
         })
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{resources: _, relays: _, interface: _}
 
@@ -6610,7 +6606,7 @@ defmodule PortalAPI.Client.ChannelTest do
           subject: subject,
           client_version: nil
         })
-        |> run_channel(PortalAPI.Client.Channel, "client")
+        |> subscribe_and_join(PortalAPI.Client.Channel, "client")
 
       assert_push "init", %{resources: _, relays: _, interface: _}
 
@@ -10635,28 +10631,5 @@ defmodule PortalAPI.Client.ChannelTest do
     start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
   end
 
-  describe "Phoenix channels" do
-    for channel <- [
-          PortalAPI.Client.Channel,
-          PortalAPI.Client.V2.Channel,
-          PortalAPI.Client.V3.Channel,
-          PortalAPI.Client.V4.Channel
-        ] do
-      test "#{inspect(channel)} runs on Phoenix.Channel.Server", %{client: client, subject: subject} do
-        Process.flag(:trap_exit, true)
-        socket = join_channel(client, subject, channel: unquote(channel), phoenix: true)
-        assert_push "init", _init_payload
 
-        capture_log(fn ->
-          ref = push(socket, "unknown", %{})
-          assert_reply ref, :error, %{reason: :unknown_message}
-        end)
-
-        send(socket.channel_pid, :disconnect)
-        assert_push "disconnect", %{reason: "token_expired"}
-        assert_receive :socket_drain
-        assert_receive {:EXIT, _pid, :shutdown}
-      end
-    end
-  end
 end

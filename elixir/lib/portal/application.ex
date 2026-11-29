@@ -166,7 +166,7 @@ defmodule Portal.Application do
   defp policy_authorization_queue do
     queue_child(
       :policy_authorization_queue,
-      PortalAPI.Client.Channel.policy_authorization_queue_opts()
+      PortalAPI.Client.Protocol.policy_authorization_queue_opts()
     )
   end
 

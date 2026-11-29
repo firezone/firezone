@@ -33,7 +33,7 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     for opts <- [
           PortalAPI.Client.Socket.client_session_queue_opts(),
           PortalAPI.Gateway.Socket.gateway_session_queue_opts(),
-          PortalAPI.Client.Channel.policy_authorization_queue_opts()
+          PortalAPI.Client.Protocol.policy_authorization_queue_opts()
         ] do
       start_supervised!({Portal.Queue, Keyword.merge(opts, callers: [self()], flush_on_terminate: false)})
     end
@@ -69,6 +69,27 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       ref = Process.monitor(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
       refute client_id in Presence.Devices.online_ids(ctx.account.id)
+    end
+
+    test "sends metrics_config after init, as on /client/v4", ctx do
+      {ws, _firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+
+      assert {:ok, %{"patterns" => []}} = WebSocketClient.recv_message(ws, "metrics_config")
+    end
+
+    test "refuses messages that only older clients send", ctx do
+      {ws, _firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+
+      log =
+        capture_log(fn ->
+          :ok = WebSocketClient.send_message(ws, "prepare_connection", %{"resource_id" => Ecto.UUID.generate()})
+          :ok = WebSocketClient.send_ping(ws, "after")
+          assert WebSocketClient.recv_control(ws) == {:pong, "after"}
+        end)
+
+      assert log =~ "Unknown client message"
     end
 
     test "answers WebSocket pings", ctx do
@@ -122,7 +143,7 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       {:ok, _init} = WebSocketClient.recv_message(ws, "init")
       [pid] = PG.members(client_id(firezone_id))
 
-      send(pid, %Phoenix.Socket.Broadcast{event: "phx_drain"})
+      send(pid, :drain)
 
       assert WebSocketClient.recv_control(ws) == {:close, 1012}
     end
@@ -185,14 +206,25 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert %{metas: [_meta]} = Map.fetch!(Presence.Relays.list(), relay_id)
     end
 
+    test "closes when its token is deleted", ctx do
+      token = relay_token_fixture()
+      {:ok, ws} = connect_relay(ctx, token, [{"x-stamp-secret", "secret"}])
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+
+      topic = Portal.Sockets.socket_id(token.id)
+      Portal.PubSub.broadcast(topic, %Phoenix.Socket.Broadcast{topic: topic, event: "disconnect"})
+
+      assert WebSocketClient.recv_control(ws) == {:close, 1000}
+    end
+
     test "refuses a connection without a stamp secret", ctx do
       assert {:error, 400, _headers, body} = connect_relay(ctx, [])
       assert %{"code" => "invalid_stamp_secret"} = JSON.decode!(body)
     end
   end
 
-  defp connect_relay(ctx, headers) do
-    token = relay_token_fixture() |> encode_relay_token()
+  defp connect_relay(ctx, token \\ relay_token_fixture(), headers) do
+    token = encode_relay_token(token)
 
     WebSocketClient.connect(
       ctx.port,
