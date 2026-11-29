@@ -90,20 +90,6 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert %{"code" => "invalid_token"} = JSON.decode!(body)
     end
 
-    test "ignores messages of clients before 1.4", ctx do
-      {ws, _firezone_id} = connect_client(ctx)
-      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
-
-      log =
-        capture_log(fn ->
-          :ok = WebSocketClient.send_message(ws, "prepare_connection", %{"resource_id" => Ecto.UUID.generate()})
-          :ok = WebSocketClient.send_ping(ws, "after")
-          assert WebSocketClient.recv_control(ws) == {:pong, "after"}
-        end)
-
-      assert log =~ "Unknown client message"
-    end
-
     test "closes with 1007 on a text frame that is not a message", ctx do
       {ws, _firezone_id} = connect_client(ctx)
       {:ok, _init} = WebSocketClient.recv_message(ws, "init")
@@ -175,18 +161,15 @@ defmodule PortalAPI.Sockets.ConnectionTest do
           "connected_gateway_ids" => []
         })
 
-      assert {:ok, %{"ref" => ref, "resource" => %{"id" => resource_id}} = create_authorization} =
+      assert {:ok, %{"ref" => ref, "resource" => %{"id" => resource_id}}} =
                WebSocketClient.recv_message(gateway_ws, "create_authorization")
 
       assert resource_id == resource.id
-      refute Map.has_key?(create_authorization, "subject")
 
       :ok = WebSocketClient.send_message(gateway_ws, "authorization_created", %{"ref" => ref})
 
-      assert {:ok, %{"resource_id" => ^resource_id, "site_id" => site_id}} =
+      assert {:ok, %{"resource_id" => ^resource_id}} =
                WebSocketClient.recv_message(client_ws, "authorization_created")
-
-      assert site_id == ctx.site.id
     end
   end
 
