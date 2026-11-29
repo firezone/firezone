@@ -30,11 +30,11 @@ let
   # The version and the features in the name follow `freya-skia-bindings` in
   # `rust/Cargo.lock`.
   skiaBinaries = fetchurl {
-    url = "https://github.com/marc2332/rust-skia/releases/download/0.105.0-beta.1/skia-binaries-74941313f00897060d95-${stdenv.hostPlatform.rust.rustcTarget}-egl-ganesh-gl-jpegd-jpege-svg-textlayout-vulkan-wayland-webpd-webpe-x11.tar.gz";
+    url = "https://github.com/marc2332/rust-skia/releases/download/0.105.0-beta.5/skia-binaries-6a7e5d76555788b351d5-${stdenv.hostPlatform.rust.rustcTarget}-egl-ganesh-gl-jpegd-jpege-svg-textlayout-vulkan-wayland-webpd-webpe-x11.tar.gz";
     hash =
       {
-        x86_64-linux = "sha256-VkjJ21MRNCYmDWQH+U6mIO91UzHP+IAIJT/QzPMeW50=";
-        aarch64-linux = "sha256-fWzUtRTjttagpHZcu+/XCDmY819ZmsBE4PWnu2I/Ct4=";
+        x86_64-linux = "sha256-xjHgsLCRicol7ywiXUHg1A5hjvfoQ75xg8e6+HJgwFw=";
+        aarch64-linux = "sha256-WmvkJb5ianDLRTzbmNtbp1ugetBq8cqfp7G/cLne2VM=";
       }
       .${stdenv.hostPlatform.system};
   };
