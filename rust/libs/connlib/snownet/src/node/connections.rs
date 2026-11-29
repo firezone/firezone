@@ -72,6 +72,14 @@ where
         }
     }
 
+    /// Whether several connections validated a path to `remote`: a NAT then delivers what we send
+    /// there to whichever device sent last, so we only reply to what arrives from it.
+    pub(crate) fn is_contested(&self, remote: SocketAddr) -> bool {
+        self.by_remote
+            .get(&remote)
+            .is_some_and(|ids| ids.len() >= 2)
+    }
+
     fn drain_contested(&mut self) -> impl Iterator<Item = SocketAddr> + '_ {
         self.contested.drain(..)
     }
@@ -211,14 +219,12 @@ where
             );
         }
 
-        // A NAT maps several devices to each of these and delivers what we send there to whichever
-        // of them sent last, so we only reply to them.
         for remote in self.validated_paths.drain_contested() {
             tracing::debug!(%remote, "Remote address contested by several connections");
             self.contested_addresses.add(1, &[]);
 
-            for (cid, c) in self.established.iter_mut() {
-                c.mark_contested(cid, remote, now);
+            for (cid, c) in self.established.filter_mut(|c| c.agent.is_frostlink()) {
+                c.remove_contested_candidates(cid, remote, now);
             }
         }
 
@@ -906,7 +912,6 @@ mod tests {
             default_ice_config: IceConfig::client_default(),
             idle_ice_config: IceConfig::client_idle(),
             poll_timeout_cache: Default::default(),
-            contested: Default::default(),
         }
     }
 }

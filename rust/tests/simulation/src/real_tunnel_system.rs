@@ -45,7 +45,7 @@ pub struct RealTunnelSystem {
     /// portal are dropped, simulating a client that has not yet reconnected to
     /// the portal after a roam.
     client_portal_offline_until: Option<(ClientId, Instant)>,
-    pub(crate) network: RoutingTable,
+    network: RoutingTable,
     icmp_flows: BTreeMap<FlowId, ResolvedIcmpFlow>,
     udp_flows: BTreeMap<FlowId, ResolvedUdpFlow>,
     tcp_flows: BTreeMap<FlowId, ResolvedTcpFlow>,
@@ -1051,6 +1051,12 @@ impl RealTunnelSystem {
 }
 
 impl RealTunnelSystem {
+    /// The destinations that two hosts behind the NAT device at `ip` both sent to from the same
+    /// public port.
+    pub(crate) fn shared_port_destinations(&self, ip: std::net::Ipv4Addr) -> BTreeSet<SocketAddr> {
+        self.network.shared_port_destinations(ip)
+    }
+
     /// Exhaustively advances all state machines (client, gateway & relay).
     ///
     /// For our tests to work properly, each [`Transition`] needs to advance the state as much as possible.

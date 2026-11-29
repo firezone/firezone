@@ -1073,9 +1073,12 @@ fn record_contest_precondition_feedback(
             HostId::Client(_) | HostId::Relay(_) | HostId::Stale => None,
         });
 
-        // Each candidate is a pair of devices with a common peer, and whether both are connected to it.
+        // One entry per common peer of two devices: whether both devices are connected to it.
         let shared_gateway = clients.array_combinations().flat_map(|[a, b]| {
-            let common = &sites(a) & &sites(b);
+            let common = sites(a)
+                .intersection(&sites(b))
+                .copied()
+                .collect::<BTreeSet<_>>();
             model
                 .gateways
                 .keys()
@@ -1102,14 +1105,14 @@ fn record_contest_precondition_feedback(
                 .map(move |c| connected(*c, a) && connected(*c, b))
                 .collect::<Vec<_>>()
         });
-        let candidates = shared_gateway.chain(shared_client).collect::<Vec<_>>();
+        let common_peers = shared_gateway.chain(shared_client).collect::<Vec<_>>();
 
-        let shared_port = state.network.shared_port_destinations(ip);
+        let shared_port = state.shared_port_destinations(ip);
 
         record!(
-            !candidates.is_empty(),
+            !common_peers.is_empty(),
             portal.frostlink(),
-            candidates.contains(&true),
+            common_peers.iter().any(|both_connected| *both_connected),
             !shared_port.is_empty(),
             !shared_port.is_disjoint(&relays),
         );

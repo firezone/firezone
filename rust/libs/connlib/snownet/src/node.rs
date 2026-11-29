@@ -1036,7 +1036,6 @@ where
             default_ice_config,
             idle_ice_config,
             poll_timeout_cache: Default::default(),
-            contested: Default::default(),
             candidate_timeout: Some(now + CANDIDATE_TIMEOUT),
         };
 
@@ -1597,10 +1596,6 @@ struct Connection<RId> {
     idle_ice_config: IceConfig,
 
     poll_timeout_cache: TimeoutCache,
-
-    /// Remotes several Frostlink connections validated; a NAT delivers what we send there to
-    /// whichever device sent last, so we only reply to what arrives from them.
-    contested: BTreeSet<SocketAddr>,
 }
 
 impl<RId> Connection<RId> {
@@ -1851,9 +1846,9 @@ where
 
             match pt.payload {
                 ProbeRequest(_) | HandshakeInitiation(_) | Keepalive(_)
-                    if self.contested.contains(&pt.remote) =>
+                    if validated_paths.is_contested(pt.remote) =>
                 {
-                    tracing::trace!(local = %pt.local, remote = %pt.remote, "Not initiating traffic to contested remote");
+                    tracing::trace!(local = %pt.local, remote = %pt.remote, "Refusing to initiate traffic to contested remote");
                 }
                 HandshakeInitiation(ref bytes)
                 | HandshakeResponse(ref bytes)
@@ -2417,17 +2412,11 @@ where
             .on_candidate(cid, &mut self.agent, self.default_ice_config, now)
     }
 
-    /// Stops initiating traffic to `remote` if this is a Frostlink connection with a candidate there.
-    fn mark_contested<TId>(&mut self, cid: TId, remote: SocketAddr, now: Instant)
+    /// Drops the remote candidates at a contested `remote` so Frostlink moves its primary away.
+    fn remove_contested_candidates<TId>(&mut self, cid: TId, remote: SocketAddr, now: Instant)
     where
         TId: fmt::Display + Copy,
     {
-        if !self.agent.is_frostlink() || !self.agent.has_remote_candidate(remote) {
-            return;
-        }
-
-        self.contested.insert(remote);
-
         let candidates = self
             .agent
             .remote_candidates()
