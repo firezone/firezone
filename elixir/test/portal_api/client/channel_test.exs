@@ -207,14 +207,14 @@ defmodule PortalAPI.Client.ChannelTest do
     end
 
     if constant_time = tags[:device_lookup_constant_time] do
-      Portal.Config.put_env_override(PortalAPI.Client.Channel.Shared,
+      Portal.Config.put_env_override(PortalAPI.Client.Protocol,
         device_lookup_constant_time: constant_time
       )
     end
 
     start_supervised!(
       {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Channel.policy_authorization_queue_opts(),
+       Keyword.merge(PortalAPI.Client.Protocol.policy_authorization_queue_opts(),
          callers: [self()],
          flush_on_terminate: false
        )}

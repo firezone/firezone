@@ -478,7 +478,7 @@ config :portal, PortalWeb.Plugs.PutSecurityHeaders,
   ]
 
 config :portal, :constant_execution_time, 1
-config :portal, PortalAPI.Client.Channel.Shared, device_lookup_constant_time: 1
+config :portal, PortalAPI.Client.Protocol, device_lookup_constant_time: 1
 config :portal, :pending_verification_timeout, 1_000
 
 ###############################

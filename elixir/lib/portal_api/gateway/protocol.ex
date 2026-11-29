@@ -1,10 +1,15 @@
-defmodule PortalAPI.Gateway.Channel.Shared do
-  use PortalAPI, :channel
+defmodule PortalAPI.Gateway.Protocol do
+  @moduledoc """
+  The gateway protocol, on any transport. The plain WebSocket path and the Phoenix channels of
+  the older paths call these functions with the socket's `protocol_version` set.
+  """
+  import PortalAPI.Protocol.Socket, only: [assign: 2, assign: 3, push: 3]
   alias PortalAPI.Gateway.Views
-  alias PortalAPI.Channel.Authorizations
-  alias PortalAPI.Channel.Durability
-  alias PortalAPI.Channel.Relays
-  alias PortalAPI.Channel.Session
+  alias PortalAPI.MetricsConfig
+  alias PortalAPI.Protocol.Authorizations
+  alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol.Relays
+  alias PortalAPI.Protocol.Session
   alias __MODULE__.Database
 
   alias Portal.{
@@ -13,6 +18,7 @@ defmodule PortalAPI.Gateway.Channel.Shared do
     Device,
     PG,
     Changes.Change,
+    MetricsRule,
     PubSub,
     Resource,
     Presence,
@@ -48,7 +54,7 @@ defmodule PortalAPI.Gateway.Channel.Shared do
   ## Not expected to be hit in production
 
   Every natural production code path that ends in `reject_access` on the
-  gateway's data plane goes through `PortalAPI.Channel.Authorizations.revoke/2` first,
+  gateway's data plane goes through `PortalAPI.Protocol.Authorizations.revoke/2` first,
   which evicts the cached authorization by id and pushes reject:
 
     * CDC delete of a `policy_authorization` row — the row was really deleted.
@@ -89,20 +95,18 @@ defmodule PortalAPI.Gateway.Channel.Shared do
     Portal.PG.deliver(gateway_id, {:revoke_pair_access, client_id, resource_id})
   end
 
-  @impl true
-  def join("gateway", _payload, socket) do
+  @doc "Starts the session of a gateway that has just connected."
+  def start(socket) do
     send(self(), :after_join)
-    {:ok, socket}
+    socket
   end
 
-  @impl true
   def terminate(reason, socket), do: Session.terminate(reason, socket)
 
   ####################################
-  ##### Channel lifecycle events #####
+  ##### Connection lifecycle events ##
   ####################################
 
-  @impl true
   def handle_info(:after_join, socket) do
     # Subscribe before reading any state so no change committed after the reads is missed.
     :ok = PubSub.Changes.subscribe(socket.assigns.gateway.account_id)
@@ -154,8 +158,17 @@ defmodule PortalAPI.Gateway.Channel.Shared do
       # Cache relay IDs and stamp secrets for tracking
       socket = Relays.cache(socket, relays)
 
-      {:noreply, socket}
+      start_metrics(socket)
     end
+  end
+
+  def handle_info(:refresh_metrics_token, socket) do
+    if protocol_version(socket) >= 3 do
+      Process.send_after(self(), :refresh_metrics_token, MetricsConfig.refresh_every())
+      push_metrics_config(socket)
+    end
+
+    {:noreply, socket}
   end
 
   def handle_info(:prune_cache, socket) do
@@ -185,7 +198,11 @@ defmodule PortalAPI.Gateway.Channel.Shared do
   ####################################
 
   def handle_info(%Change{} = change, socket) do
-    Session.apply_change(socket, socket.assigns.gateway, change, &handle_change/2)
+    last_lsn = Map.get(socket.assigns, :last_lsn, 0)
+
+    socket
+    |> Session.apply_change(socket.assigns.gateway, change, &handle_change/2)
+    |> push_changed_metrics_config(change, last_lsn)
   end
 
   ####################################
@@ -193,7 +210,6 @@ defmodule PortalAPI.Gateway.Channel.Shared do
   ####################################
 
   # Relay presence changes are debounced: only the last one in a burst is checked.
-  @impl true
   def handle_info(
         %Phoenix.Socket.Broadcast{event: "presence_diff", topic: "presences:relays" <> _},
         socket
@@ -244,7 +260,7 @@ defmodule PortalAPI.Gateway.Channel.Shared do
       {:authorize, channel_pid, ref, request.resource.id, request.preshared_key,
        request.ice_credentials, use_iceless}
 
-    push(socket, socket.assigns.channel_protocol.create_authorization_event(), %{
+    push(socket, create_authorization_event(socket), %{
       ref: encode_ref(socket, ref_tuple),
       resource: Views.Resource.render(request.resource),
       gateway_ice_credentials: request.ice_credentials.receiver,
@@ -438,7 +454,6 @@ defmodule PortalAPI.Gateway.Channel.Shared do
   # Catch-all for messages we don't handle
   def handle_info(_message, socket), do: {:noreply, socket}
 
-  @impl true
   def handle_in("authorization_created", %{"ref" => signed_ref}, socket) do
     case decode_ref(socket, signed_ref) do
       {:ok,
@@ -458,35 +473,6 @@ defmodule PortalAPI.Gateway.Channel.Shared do
         {:reply, {:error, %{reason: :invalid_ref}}, socket}
     end
   end
-
-  # DEPRECATED IN 1.4
-  @impl true
-  def handle_in(
-        "connection_ready",
-        %{
-          "ref" => signed_ref,
-          "gateway_payload" => payload
-        },
-        socket
-      ) do
-    case decode_ref(socket, signed_ref) do
-      {:ok, {channel_pid, socket_ref, rid_bytes}} ->
-        send(
-          channel_pid,
-          {:connect, socket_ref, rid_bytes, socket.assigns.gateway.public_key, payload}
-        )
-
-        {:reply, :ok, socket}
-
-      _other ->
-        Logger.error("Gateway replied with an invalid ref")
-        {:reply, {:error, %{reason: :invalid_ref}}, socket}
-    end
-  end
-
-  #####################################
-  ##### Gateway-initiated actions #####
-  #####################################
 
   def handle_in(
         "broadcast_ice_candidates",
@@ -524,6 +510,39 @@ defmodule PortalAPI.Gateway.Channel.Shared do
     {:reply, {:error, %{reason: :unknown_message}}, socket}
   end
 
+  @doc """
+  Handles the messages that only older gateways send, and then all others. Only the Phoenix
+  channels call it, as older gateways connect only through them.
+  """
+  # DEPRECATED IN 1.4
+  def handle_legacy_in(
+        "connection_ready",
+        %{
+          "ref" => signed_ref,
+          "gateway_payload" => payload
+        },
+        socket
+      ) do
+    case decode_ref(socket, signed_ref) do
+      {:ok, {channel_pid, socket_ref, rid_bytes}} ->
+        send(
+          channel_pid,
+          {:connect, socket_ref, rid_bytes, socket.assigns.gateway.public_key, payload}
+        )
+
+        {:reply, :ok, socket}
+
+      _other ->
+        Logger.error("Gateway replied with an invalid ref")
+        {:reply, {:error, %{reason: :invalid_ref}}, socket}
+    end
+  end
+
+  #####################################
+  ##### Gateway-initiated actions #####
+  #####################################
+  def handle_legacy_in(message, payload, socket), do: handle_in(message, payload, socket)
+
   # `initiator_iceless_capable` is always false on the deprecated 1.4 paths:
   # those clients predate the capability handshake, so they can never go ICE-less.
   defp accept_legacy(socket, client_id, resource, attrs) do
@@ -540,18 +559,58 @@ defmodule PortalAPI.Gateway.Channel.Shared do
     socket
   end
 
+  defp create_authorization_event(socket) do
+    if protocol_version(socket) == 1 do
+      "authorize_flow"
+    else
+      "create_authorization"
+    end
+  end
+
+  defp protocol_version(socket), do: socket.assigns.protocol_version
+
+  # Gateways of the v3 protocol and later export metrics.
+  defp start_metrics(socket) do
+    if protocol_version(socket) >= 3 do
+      :ok = PubSub.Changes.subscribe_to_metrics_rules()
+      Process.send_after(self(), :refresh_metrics_token, MetricsConfig.refresh_every())
+      push_metrics_config(socket)
+    end
+
+    {:noreply, socket}
+  end
+
+  defp push_changed_metrics_config({:noreply, socket}, %Change{} = change, last_lsn) do
+    if protocol_version(socket) >= 3 and metrics_rule_change?(change) and change.lsn > last_lsn and
+         MetricsConfig.changed_for?(change, socket.assigns.account, socket.assigns.gateway) do
+      push_metrics_config(socket)
+    end
+
+    {:noreply, socket}
+  end
+
+  defp push_changed_metrics_config(result, _change, _last_lsn), do: result
+
+  defp metrics_rule_change?(change) do
+    is_struct(change.struct, MetricsRule) or is_struct(change.old_struct, MetricsRule)
+  end
+
+  defp push_metrics_config(socket) do
+    push(socket, "metrics_config", MetricsConfig.render(socket.assigns.account, socket.assigns.gateway))
+  end
+
   defp encode_ref(socket, tuple) do
     ref =
       {socket.assigns.gateway.id, tuple}
       |> :erlang.term_to_binary()
       |> Base.url_encode64()
 
-    key_base = socket.endpoint.config(:secret_key_base)
+    key_base = PortalAPI.Endpoint.config(:secret_key_base)
     Plug.Crypto.sign(key_base, @reply_ref_salt, ref)
   end
 
   defp decode_ref(socket, signed_ref) do
-    key_base = socket.endpoint.config(:secret_key_base)
+    key_base = PortalAPI.Endpoint.config(:secret_key_base)
     gateway_id = socket.assigns.gateway.id
 
     with {:ok, ref} <-
@@ -747,7 +806,7 @@ defmodule PortalAPI.Gateway.Channel.Shared do
   # after a PG scope crash share the same channel and session row.
   defp register_session(socket, nil) do
     Portal.Queue.enqueue(
-      :gateway_session_queue,
+      Portal.Queue.name(:gateway_session_queue),
       session_attrs(socket.assigns.gateway, socket.assigns.session_ref),
       metadata: %{timestamp: DateTime.utc_now()}
     )

@@ -1,19 +1,20 @@
-defmodule PortalAPI.Channel.Authorizations do
+defmodule PortalAPI.Protocol.Authorizations do
   @moduledoc """
-  Policy authorizations a device's channel holds, shared by Clients and Gateways.
+  Policy authorizations a device's connection holds, shared by Clients and Gateways.
   """
-  import Phoenix.Socket, only: [assign: 3]
+  import PortalAPI.Protocol.Socket, only: [assign: 3]
+  alias PortalAPI.Protocol.Socket
 
   alias Portal.{Account, Cache, Device, Telemetry}
-  alias PortalAPI.Channel.Durability
-  alias PortalAPI.Channel.Protocol
+  alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol
 
   @doc """
-  Accepts an authorization on the receiver's channel: records the grant, caches the
+  Accepts an authorization on the receiver's connection: records the grant, caches the
   authorization, and arms its durability timer. Returns whether the flow skips ICE, which needs
   the account feature and both devices to be capable.
   """
-  @spec accept(Phoenix.Socket.t(), Device.t(), Account.t(), map()) :: {boolean(), Phoenix.Socket.t()}
+  @spec accept(Socket.t(), Device.t(), Account.t(), map()) :: {boolean(), Socket.t()}
   def accept(socket, %Device{} = receiver, %Account{} = account, %{initiator: %{id: initiator_id}} = request) do
     iceless_feature_enabled = Account.iceless_enabled?(account)
     initiator_capable = request.initiator_iceless_capable == true
@@ -34,7 +35,7 @@ defmodule PortalAPI.Channel.Authorizations do
   end
 
   @doc """
-  Tells the initiator's channel that the receiver accepted, with what the initiator needs to
+  Tells the initiator's connection that the receiver accepted, with what the initiator needs to
   connect to it.
   """
   @spec reply(pid(), reference(), Device.t(), map()) :: :ok
@@ -50,11 +51,11 @@ defmodule PortalAPI.Channel.Authorizations do
   end
 
   @doc """
-  Drops a policy authorization from the channel's cache: on a CDC delete, a failed insert, or a
+  Drops a policy authorization from the connection's cache: on a CDC delete, a failed insert, or a
   durability timeout. The device is told to end the flow only if the authorization has not
   expired yet, because the device already ends expired ones.
   """
-  @spec revoke(Phoenix.Socket.t(), Portal.PolicyAuthorization.t()) :: {:noreply, Phoenix.Socket.t()}
+  @spec revoke(Socket.t(), Portal.PolicyAuthorization.t()) :: {:noreply, Socket.t()}
   def revoke(socket, %Portal.PolicyAuthorization{
         id: id,
         initiating_device_id: initiating_device_id,
