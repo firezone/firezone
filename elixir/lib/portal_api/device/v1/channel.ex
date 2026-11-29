@@ -17,7 +17,8 @@ defmodule PortalAPI.Device.V1.Channel do
   The shared client code speaks `/client/v3`; `encode/3` turns what it pushes into this protocol.
   """
   use PortalAPI, :channel
-  alias PortalAPI.Channel.{Authorizations, Durability, Protocol, Relays, Session}
+  alias PortalAPI.Protocol
+  alias PortalAPI.Protocol.{Authorizations, Durability, Relays, Session}
   alias PortalAPI.Client.Channel.Shared
   alias PortalAPI.Gateway.Views
 

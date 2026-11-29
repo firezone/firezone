@@ -1,4 +1,4 @@
-defmodule PortalAPI.Channel.Runner do
+defmodule PortalAPI.Protocol.Runner do
   @moduledoc """
   Runs the callbacks of a channel module in the calling process, without
   `Phoenix.Channel.Server`.

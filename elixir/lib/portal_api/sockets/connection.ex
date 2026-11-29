@@ -12,14 +12,14 @@ defmodule PortalAPI.Sockets.Connection do
     * The portal closes with 1000 when it ends the session, 1012 when the node drains, 1003 on
       a binary frame and 1007 on a frame that is not a message.
 
-  The connection process runs the channel with `PortalAPI.Channel.Runner`, so that the device's
+  The connection process runs the channel with `PortalAPI.Protocol.Runner`, so that the device's
   state, presence and `Portal.PG` groups belong to the one process that holds the WebSocket.
   This module only adds the framing.
   """
 
   alias Phoenix.Socket
   alias Phoenix.Socket.{Broadcast, Message}
-  alias PortalAPI.Channel.Runner
+  alias PortalAPI.Protocol.Runner
 
   @registry __MODULE__.Registry
 
@@ -101,7 +101,7 @@ defmodule PortalAPI.Sockets.Connection do
   defp handle_result({:ok, socket}, state), do: {:ok, %{state | socket: socket}}
 
   # The channels stop only to end the session. Pushes made right before the stop are still in
-  # the mailbox. A `:socket_drain` that `PortalAPI.Channel.Session` sends with the stop is not
+  # the mailbox. A `:socket_drain` that `PortalAPI.Protocol.Session` sends with the stop is not
   # needed, because the connection closes here.
   defp handle_result({:stop, reason, socket}, state) do
     state = %{state | socket: socket, stop_reason: reason}

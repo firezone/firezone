@@ -1,10 +1,10 @@
 defmodule PortalAPI.Gateway.Channel.Shared do
   use PortalAPI, :channel
   alias PortalAPI.Gateway.Views
-  alias PortalAPI.Channel.Authorizations
-  alias PortalAPI.Channel.Durability
-  alias PortalAPI.Channel.Relays
-  alias PortalAPI.Channel.Session
+  alias PortalAPI.Protocol.Authorizations
+  alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol.Relays
+  alias PortalAPI.Protocol.Session
   alias __MODULE__.Database
 
   alias Portal.{
@@ -48,7 +48,7 @@ defmodule PortalAPI.Gateway.Channel.Shared do
   ## Not expected to be hit in production
 
   Every natural production code path that ends in `reject_access` on the
-  gateway's data plane goes through `PortalAPI.Channel.Authorizations.revoke/2` first,
+  gateway's data plane goes through `PortalAPI.Protocol.Authorizations.revoke/2` first,
   which evicts the cached authorization by id and pushes reject:
 
     * CDC delete of a `policy_authorization` row — the row was really deleted.

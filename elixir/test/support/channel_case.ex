@@ -30,7 +30,7 @@ defmodule PortalAPI.ChannelCase do
 
   @doc """
   Joins `channel` on `topic` like `Phoenix.ChannelTest.subscribe_and_join/3`, but runs it with
-  `PortalAPI.Channel.Runner`, as the plain WebSocket connection does.
+  `PortalAPI.Protocol.Runner`, as the plain WebSocket connection does.
   """
   def run_channel(socket, channel, topic, payload \\ %{}),
     do: PortalAPI.ChannelCase.Runner.join(socket, channel, topic, payload)

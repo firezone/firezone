@@ -1,4 +1,4 @@
-defmodule PortalAPI.Channel.Protocol do
+defmodule PortalAPI.Protocol do
   @moduledoc """
   Pushes an event in the vocabulary of the socket's protocol.
 

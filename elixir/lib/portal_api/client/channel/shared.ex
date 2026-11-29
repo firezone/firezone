@@ -2,11 +2,11 @@ defmodule PortalAPI.Client.Channel.Shared do
   use PortalAPI, :channel
   alias Portal.Authentication.Credential
   alias PortalAPI.Client.Views
-  alias PortalAPI.Channel.Authorizations
-  alias PortalAPI.Channel.Durability
-  alias PortalAPI.Channel.Protocol
-  alias PortalAPI.Channel.Relays
-  alias PortalAPI.Channel.Session
+  alias PortalAPI.Protocol.Authorizations
+  alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol
+  alias PortalAPI.Protocol.Relays
+  alias PortalAPI.Protocol.Session
 
   alias Portal.{
     Cache,

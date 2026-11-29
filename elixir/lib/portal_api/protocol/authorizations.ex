@@ -1,12 +1,12 @@
-defmodule PortalAPI.Channel.Authorizations do
+defmodule PortalAPI.Protocol.Authorizations do
   @moduledoc """
   Policy authorizations a device's channel holds, shared by Clients and Gateways.
   """
   import Phoenix.Socket, only: [assign: 3]
 
   alias Portal.{Account, Cache, Device, Telemetry}
-  alias PortalAPI.Channel.Durability
-  alias PortalAPI.Channel.Protocol
+  alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol
 
   @doc """
   Accepts an authorization on the receiver's channel: records the grant, caches the

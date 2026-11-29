@@ -1,6 +1,6 @@
 defmodule PortalAPI.ChannelCase.Runner do
   @moduledoc """
-  Runs a channel in a test process with `PortalAPI.Channel.Runner`, the runner of the plain
+  Runs a channel in a test process with `PortalAPI.Protocol.Runner`, the runner of the plain
   WebSocket connection, in place of `Phoenix.Channel.Server`.
 
   It keeps the contract of `Phoenix.ChannelTest`: `push/3` reaches the channel, pushes and
@@ -10,7 +10,7 @@ defmodule PortalAPI.ChannelCase.Runner do
   use GenServer
 
   alias Phoenix.Socket.Message
-  alias PortalAPI.Channel.Runner
+  alias PortalAPI.Protocol.Runner
 
   @doc """
   Joins `channel` on `topic` with a socket from `Phoenix.ChannelTest.socket/3`. Returns what

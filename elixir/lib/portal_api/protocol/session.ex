@@ -1,4 +1,4 @@
-defmodule PortalAPI.Channel.Session do
+defmodule PortalAPI.Protocol.Session do
   @moduledoc """
   The lifecycle of a device's channel, shared by Clients and Gateways: how it ends, how it
   applies changes, and how it stays registered in `Portal.PG` and tracked in presence when
@@ -8,7 +8,7 @@ defmodule PortalAPI.Channel.Session do
   import Phoenix.Socket, only: [assign: 3]
 
   alias Portal.{Account, Changes.Change, Device, PG, PolicyAuthorization, Presence}
-  alias PortalAPI.Channel.{Authorizations, Durability}
+  alias PortalAPI.Protocol.{Authorizations, Durability}
 
   require Logger
 

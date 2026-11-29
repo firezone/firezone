@@ -1,4 +1,4 @@
-defmodule PortalAPI.Channel.Relays do
+defmodule PortalAPI.Protocol.Relays do
   @moduledoc """
   Relays for a device's channel, shared by Clients and Gateways.
 

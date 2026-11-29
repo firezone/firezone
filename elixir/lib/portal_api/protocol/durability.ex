@@ -1,4 +1,4 @@
-defmodule PortalAPI.Channel.Durability do
+defmodule PortalAPI.Protocol.Durability do
   @moduledoc """
   Timers that fail closed when a write a channel relies on never reaches the database.
 
@@ -13,7 +13,7 @@ defmodule PortalAPI.Channel.Durability do
   """
   import Phoenix.Socket, only: [assign: 3]
 
-  alias PortalAPI.Channel.Authorizations
+  alias PortalAPI.Protocol.Authorizations
 
   require Logger
 
