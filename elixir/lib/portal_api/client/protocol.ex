@@ -1,12 +1,17 @@
-defmodule PortalAPI.Client.Channel.Shared do
-  use PortalAPI, :channel
+defmodule PortalAPI.Client.Protocol do
+  @moduledoc """
+  The client protocol, on any transport. The plain WebSocket path and the Phoenix channels of
+  the older paths call these functions with the socket's `protocol_version` set.
+  """
+  import PortalAPI.Protocol.Socket, only: [assign: 2, assign: 3, push: 3]
   alias Portal.Authentication.Credential
   alias PortalAPI.Client.Views
-  alias PortalAPI.Channel.Authorizations
-  alias PortalAPI.Channel.Durability
-  alias PortalAPI.Channel.Protocol
-  alias PortalAPI.Channel.Relays
-  alias PortalAPI.Channel.Session
+  alias PortalAPI.MetricsConfig
+  alias PortalAPI.Protocol.Authorizations
+  alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol
+  alias PortalAPI.Protocol.Relays
+  alias PortalAPI.Protocol.Session
 
   alias Portal.{
     Cache,
@@ -15,6 +20,7 @@ defmodule PortalAPI.Client.Channel.Shared do
     FlowLogToken,
     PG,
     Changes.Change,
+    MetricsRule,
     PubSub,
     Presence,
     Routing,
@@ -56,6 +62,12 @@ defmodule PortalAPI.Client.Channel.Shared do
 
   @max_ice_candidate_gateways 64
 
+  # Admin-only data, so a receiving client's ingest token does not include it.
+  @admin_only_initiator_claims ~w[initiator_actor_email initiator_auth_provider_id
+                                  initiator_device_serial initiator_device_uuid
+                                  initiator_device_identifier_for_vendor
+                                  initiator_device_firebase_installation_id]
+
   @doc false
   def policy_authorization_queue_opts do
     [
@@ -68,21 +80,18 @@ defmodule PortalAPI.Client.Channel.Shared do
   end
 
   ####################################
-  ##### Channel lifecycle events #####
+  ##### Connection lifecycle events ##
   ####################################
 
-  @impl true
-  def join("client", _payload, socket) do
+  @doc "Starts the session of a client that has just connected."
+  def start(socket) do
     send(self(), :after_join)
-
-    {:ok, socket}
+    socket
   end
 
-  @impl true
   def terminate(reason, socket), do: Session.terminate(reason, socket)
 
-  @impl true
-  # Called immediately after the client joins the channel
+  # Called immediately after the client connects
   def handle_info(:after_join, socket) do
     # Subscribe before reading any state so no change committed after the reads is missed.
     :ok = PubSub.Changes.subscribe(socket.assigns.client.account_id)
@@ -98,6 +107,7 @@ defmodule PortalAPI.Client.Channel.Shared do
         socket
         |> refresh_connect_state(device)
         |> hydrate_and_init()
+        |> start_metrics()
     end
   end
 
@@ -106,7 +116,11 @@ defmodule PortalAPI.Client.Channel.Shared do
   ####################################
 
   def handle_info(%Change{} = change, socket) do
-    Session.apply_change(socket, socket.assigns.client, change, &handle_change/2)
+    last_lsn = Map.get(socket.assigns, :last_lsn, 0)
+
+    socket
+    |> Session.apply_change(socket.assigns.client, change, &handle_change/2)
+    |> push_changed_metrics_config(change, last_lsn)
   end
 
   ####################################
@@ -115,6 +129,15 @@ defmodule PortalAPI.Client.Channel.Shared do
 
   # This is needed to keep the client's resource list up to date for time-based policy conditions
   # since we will not receive any change messages to react to when time-based policies expire.
+  def handle_info(:refresh_metrics_token, socket) do
+    if protocol_version(socket) >= 4 do
+      Process.send_after(self(), :refresh_metrics_token, MetricsConfig.refresh_every())
+      push_metrics_config(socket)
+    end
+
+    {:noreply, socket}
+  end
+
   def handle_info(:recompute_authorized_resources, socket) do
     Process.send_after(
       self(),
@@ -209,7 +232,7 @@ defmodule PortalAPI.Client.Channel.Shared do
         {:connect, socket_ref, rid_bytes, gateway_public_key, payload},
         socket
       ) do
-    reply(
+    Phoenix.Channel.reply(
       socket_ref,
       {:ok,
        %{
@@ -286,7 +309,6 @@ defmodule PortalAPI.Client.Channel.Shared do
         remote_ice_credentials: request.ice_credentials.initiator,
         ice_role: :controlled,
         resource: Views.Resource.render(request.resource, client, protocol_version(socket)),
-        subject: request.subject,
         flow_logs_ingest_token: request.responder_token,
         use_iceless: use_iceless
       }
@@ -526,57 +548,24 @@ defmodule PortalAPI.Client.Channel.Shared do
   end
 
   defp authorization_created_event(socket) do
-    socket.assigns.channel_protocol.authorization_created_event()
+    if protocol_version(socket) == 1 do
+      "flow_created"
+    else
+      "authorization_created"
+    end
   end
 
   defp authorization_creation_failed_event(socket) do
-    socket.assigns.channel_protocol.authorization_creation_failed_event()
+    if protocol_version(socket) == 1 do
+      "flow_creation_failed"
+    else
+      "authorization_creation_failed"
+    end
   end
 
   ####################################
   ##### Client-initiated actions #####
   ####################################
-
-  # This message is sent by the client to request authorization for a resource served by a
-  # gateway or, on the v2 protocol, a device pool member.
-  #
-  # For gateway-backed resources, `connected_gateway_ids` indicates that the client is already
-  # connected to some of the gateways, so the gateway can be reused by multiplexing the connection.
-  #
-  # For device pool resources, the payload also carries `ipv4` or `ipv6` of the target
-  # member device.
-  def handle_in(
-        "request_authorization",
-        %{"resource_id" => resource_id} = payload,
-        socket
-      ) do
-    case Cache.Client.authorize_resource(
-           socket.assigns.cache,
-           socket.assigns.client,
-           resource_id,
-           socket.assigns.subject
-         ) do
-      {:ok, %Cache.Cacheable.Resource{type: :device_pool} = resource, membership_id, policy_id,
-       expires_at} ->
-        handle_request_pool_authorization(
-          resource_id,
-          resource,
-          membership_id,
-          policy_id,
-          expires_at,
-          payload,
-          socket
-        )
-
-      result ->
-        handle_authorized_gateway_resource(
-          result,
-          resource_id,
-          Map.get(payload, "connected_gateway_ids", []),
-          socket
-        )
-    end
-  end
 
   # Connlib intercepts DNS queries for `<slug>.firezone.network`. A name the client may reach
   # resolves straight away. Every other name answers after the same delay, so the account's
@@ -641,217 +630,6 @@ defmodule PortalAPI.Client.Channel.Shared do
     end
   end
 
-  # Some clients send these sporadically by accident since any packet with a destination in
-  # 100.64.0.0/10 will trigger it in certain older clients. Message was introduced for the PoC
-  # of client-to-client, but was replaced with the standard create-authorization message. We no-op it.
-  def handle_in("request_device_access", _payload, socket) do
-    {:noreply, socket}
-  end
-
-  # DEPRECATED IN 1.4
-  # The client sends it's message to list relays and select a gateway whenever it wants
-  # to connect to a resource.
-  #
-  # Client can send `connected_gateway_ids` to indicate that it is already connected to
-  # some of the gateways and can multiplex the connections.
-  @impl true
-  def handle_in("prepare_connection", %{"resource_id" => resource_id} = attrs, socket) do
-    connected_gateway_ids = Map.get(attrs, "connected_gateway_ids", [])
-
-    with {:ok, resource, _membership_id, _policy_id, _expires_at} <-
-           Cache.Client.authorize_resource(
-             socket.assigns.cache,
-             socket.assigns.client,
-             resource_id,
-             socket.assigns.subject
-           ),
-         {:ok, gateway} <-
-           Routing.select_receiver(resource, initiator(socket), connected_gateway_ids) do
-      reply =
-        {:ok,
-         %{
-           resource_id: resource_id,
-           site_id: Ecto.UUID.load!(resource.site.id),
-           gateway_id: gateway.id,
-           gateway_remote_ip: gateway.last_seen_remote_ip
-         }}
-
-      {:reply, reply, socket}
-    else
-      {:error, :not_found} ->
-        {:reply, {:error, %{reason: :not_found}}, socket}
-
-      {:error, :offline} ->
-        {:reply, {:error, %{reason: :offline}}, socket}
-
-      {:error, :version_mismatch} ->
-        {:reply, {:error, %{reason: :version_mismatch}}, socket}
-
-      {:error, {:forbidden, violated_properties: violated_properties}} ->
-        {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
-         socket}
-    end
-  end
-
-  # DEPRECATED IN 1.4
-  # This message is sent by the client when it already has connection to a gateway,
-  # but wants to multiplex the connection to access a new resource
-  def handle_in(
-        "reuse_connection",
-        %{
-          "gateway_id" => gateway_id,
-          "resource_id" => resource_id,
-          "payload" => payload
-        },
-        socket
-      ) do
-    with {:ok, resource, membership_id, policy_id, expires_at} <-
-           Cache.Client.authorize_resource(
-             socket.assigns.cache,
-             socket.assigns.client,
-             resource_id,
-             socket.assigns.subject
-           ),
-         {:ok, gateway} <-
-           fetch_resource_gateway(socket.assigns.subject.account.id, gateway_id, resource) do
-      policy_authorization_id = Ecto.UUID.generate()
-
-      attrs =
-        policy_authorization_attrs(
-          policy_authorization_id,
-          socket.assigns.client,
-          gateway,
-          resource_id,
-          policy_id,
-          membership_id,
-          socket.assigns.subject,
-          expires_at
-        )
-
-      message =
-        {:allow_access, {self(), socket_ref(socket)},
-         %{
-           client_id: socket.assigns.client.id,
-           client_ipv4: socket.assigns.client.ipv4,
-           client_ipv6: socket.assigns.client.ipv6,
-           resource: resource,
-           policy_authorization_id: policy_authorization_id,
-           authorization_expires_at: expires_at,
-           client_payload: payload
-         }}
-
-      policy_authorization = struct(Portal.PolicyAuthorization, attrs)
-
-      case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
-             dispatch: fn ->
-               PG.deliver(
-                 gateway.id,
-                 attach_policy_authorization(message, policy_authorization)
-               )
-             end
-           ) do
-        :ok ->
-          {:noreply, socket}
-
-        {:error, _reason} ->
-          {:reply, {:error, %{reason: :offline}}, socket}
-      end
-    else
-      {:error, :not_found} ->
-        {:reply, {:error, %{reason: :not_found}}, socket}
-
-      {:error, :offline} ->
-        {:reply, {:error, %{reason: :offline}}, socket}
-
-      {:error, {:forbidden, violated_properties: violated_properties}} ->
-        {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
-         socket}
-
-    end
-  end
-
-  # DEPRECATED IN 1.4
-  # This message is sent by the client when it wants to connect to a new gateway
-  # to access a resource
-  def handle_in(
-        "request_connection",
-        %{
-          "gateway_id" => gateway_id,
-          "resource_id" => resource_id,
-          "client_payload" => client_payload,
-          "client_preshared_key" => preshared_key
-        },
-        socket
-      ) do
-    # Flow authorization can happen out-of-band since we just authorized the resource above
-    with {:ok, resource, membership_id, policy_id, expires_at} <-
-           Cache.Client.authorize_resource(
-             socket.assigns.cache,
-             socket.assigns.client,
-             resource_id,
-             socket.assigns.subject
-           ),
-         {:ok, gateway} <-
-           fetch_resource_gateway(socket.assigns.subject.account.id, gateway_id, resource) do
-      policy_authorization_id = Ecto.UUID.generate()
-
-      attrs =
-        policy_authorization_attrs(
-          policy_authorization_id,
-          socket.assigns.client,
-          gateway,
-          resource_id,
-          policy_id,
-          membership_id,
-          socket.assigns.subject,
-          expires_at
-        )
-
-      message =
-        {:request_connection, {self(), socket_ref(socket)},
-         %{
-           client:
-             PortalAPI.Gateway.Views.Client.render_legacy(
-               socket.assigns.client,
-               socket.assigns.client.public_key,
-               client_payload,
-               preshared_key
-             ),
-           resource: resource,
-           policy_authorization_id: policy_authorization_id,
-           authorization_expires_at: expires_at
-         }}
-
-      policy_authorization = struct(Portal.PolicyAuthorization, attrs)
-
-      case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
-             dispatch: fn ->
-               PG.deliver(
-                 gateway.id,
-                 attach_policy_authorization(message, policy_authorization)
-               )
-             end
-           ) do
-        :ok ->
-          {:noreply, socket}
-
-        {:error, _reason} ->
-          {:reply, {:error, %{reason: :offline}}, socket}
-      end
-    else
-      {:error, :not_found} ->
-        {:reply, {:error, %{reason: :not_found}}, socket}
-
-      {:error, :offline} ->
-        {:reply, {:error, %{reason: :offline}}, socket}
-
-      {:error, {:forbidden, violated_properties: violated_properties}} ->
-        {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
-         socket}
-
-    end
-  end
-
   def handle_in(
         "new_gateway_ice_candidates",
         %{"candidates" => candidates, "gateway_id" => gateway_id},
@@ -901,23 +679,6 @@ defmodule PortalAPI.Client.Channel.Shared do
     end
   end
 
-  # The client pushes it's ICE candidates list and the list of gateways that need to receive it
-  def handle_in(
-        "broadcast_ice_candidates",
-        %{"candidates" => candidates, "gateway_ids" => gateway_ids},
-        socket
-      ) do
-    deliver_to_gateways(socket, gateway_ids, :ice_candidates, candidates)
-  end
-
-  def handle_in(
-        "broadcast_invalidated_ice_candidates",
-        %{"candidates" => candidates, "gateway_ids" => gateway_ids},
-        socket
-      ) do
-    deliver_to_gateways(socket, gateway_ids, :invalidate_ice_candidates, candidates)
-  end
-
   def handle_in("set_snownet_capabilities", payload, socket) when is_map(payload) do
     {:noreply, assign(socket, iceless_capable: payload["iceless"] == true)}
   end
@@ -942,6 +703,279 @@ defmodule PortalAPI.Client.Channel.Shared do
 
     {:reply, {:error, %{reason: :unknown_message}}, socket}
   end
+
+  @doc """
+  Handles the messages that only older clients send, and then all others. Only the Phoenix
+  channels call it, as older clients connect only through them.
+  """
+  # This message is sent by the client to request authorization for a resource served by a
+  # gateway or, on the v2 protocol, a device pool member.
+  #
+  # For gateway-backed resources, `connected_gateway_ids` indicates that the client is already
+  # connected to some of the gateways, so the gateway can be reused by multiplexing the connection.
+  #
+  # For device pool resources, the payload also carries `ipv4` or `ipv6` of the target
+  # member device.
+  def handle_legacy_in(
+        "request_authorization",
+        %{"resource_id" => resource_id} = payload,
+        socket
+      ) do
+    case Cache.Client.authorize_resource(
+           socket.assigns.cache,
+           socket.assigns.client,
+           resource_id,
+           socket.assigns.subject
+         ) do
+      {:ok, %Cache.Cacheable.Resource{type: :device_pool} = resource, membership_id, policy_id,
+       expires_at} ->
+        handle_request_pool_authorization(
+          resource_id,
+          resource,
+          membership_id,
+          policy_id,
+          expires_at,
+          payload,
+          socket
+        )
+
+      result ->
+        handle_authorized_gateway_resource(
+          result,
+          resource_id,
+          Map.get(payload, "connected_gateway_ids", []),
+          socket
+        )
+    end
+  end
+
+  # Some clients send these sporadically by accident since any packet with a destination in
+  # 100.64.0.0/10 will trigger it in certain older clients. Message was introduced for the PoC
+  # of client-to-client, but was replaced with the standard create-authorization message. We no-op it.
+  def handle_legacy_in("request_device_access", _payload, socket) do
+    {:noreply, socket}
+  end
+
+  # DEPRECATED IN 1.4
+  # The client sends it's message to list relays and select a gateway whenever it wants
+  # to connect to a resource.
+  #
+  # Client can send `connected_gateway_ids` to indicate that it is already connected to
+  # some of the gateways and can multiplex the connections.
+  def handle_legacy_in("prepare_connection", %{"resource_id" => resource_id} = attrs, socket) do
+    connected_gateway_ids = Map.get(attrs, "connected_gateway_ids", [])
+
+    with {:ok, resource, _membership_id, _policy_id, _expires_at} <-
+           Cache.Client.authorize_resource(
+             socket.assigns.cache,
+             socket.assigns.client,
+             resource_id,
+             socket.assigns.subject
+           ),
+         {:ok, gateway} <-
+           Routing.select_receiver(resource, initiator(socket), connected_gateway_ids) do
+      reply =
+        {:ok,
+         %{
+           resource_id: resource_id,
+           site_id: Ecto.UUID.load!(resource.site.id),
+           gateway_id: gateway.id,
+           gateway_remote_ip: gateway.last_seen_remote_ip
+         }}
+
+      {:reply, reply, socket}
+    else
+      {:error, :not_found} ->
+        {:reply, {:error, %{reason: :not_found}}, socket}
+
+      {:error, :offline} ->
+        {:reply, {:error, %{reason: :offline}}, socket}
+
+      {:error, :version_mismatch} ->
+        {:reply, {:error, %{reason: :version_mismatch}}, socket}
+
+      {:error, {:forbidden, violated_properties: violated_properties}} ->
+        {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
+         socket}
+    end
+  end
+
+  # DEPRECATED IN 1.4
+  # This message is sent by the client when it already has connection to a gateway,
+  # but wants to multiplex the connection to access a new resource
+  def handle_legacy_in(
+        "reuse_connection",
+        %{
+          "gateway_id" => gateway_id,
+          "resource_id" => resource_id,
+          "payload" => payload
+        },
+        socket
+      ) do
+    with {:ok, resource, membership_id, policy_id, expires_at} <-
+           Cache.Client.authorize_resource(
+             socket.assigns.cache,
+             socket.assigns.client,
+             resource_id,
+             socket.assigns.subject
+           ),
+         {:ok, gateway} <-
+           fetch_resource_gateway(socket.assigns.subject.account.id, gateway_id, resource) do
+      policy_authorization_id = Ecto.UUID.generate()
+
+      attrs =
+        policy_authorization_attrs(
+          policy_authorization_id,
+          socket.assigns.client,
+          gateway,
+          resource_id,
+          policy_id,
+          membership_id,
+          socket.assigns.subject,
+          expires_at
+        )
+
+      message =
+        {:allow_access, {self(), Phoenix.Channel.socket_ref(socket)},
+         %{
+           client_id: socket.assigns.client.id,
+           client_ipv4: socket.assigns.client.ipv4,
+           client_ipv6: socket.assigns.client.ipv6,
+           resource: resource,
+           policy_authorization_id: policy_authorization_id,
+           authorization_expires_at: expires_at,
+           client_payload: payload
+         }}
+
+      policy_authorization = struct(Portal.PolicyAuthorization, attrs)
+
+      case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+             dispatch: fn ->
+               PG.deliver(
+                 gateway.id,
+                 attach_policy_authorization(message, policy_authorization)
+               )
+             end
+           ) do
+        :ok ->
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          {:reply, {:error, %{reason: :offline}}, socket}
+      end
+    else
+      {:error, :not_found} ->
+        {:reply, {:error, %{reason: :not_found}}, socket}
+
+      {:error, :offline} ->
+        {:reply, {:error, %{reason: :offline}}, socket}
+
+      {:error, {:forbidden, violated_properties: violated_properties}} ->
+        {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
+         socket}
+
+    end
+  end
+
+  # DEPRECATED IN 1.4
+  # This message is sent by the client when it wants to connect to a new gateway
+  # to access a resource
+  def handle_legacy_in(
+        "request_connection",
+        %{
+          "gateway_id" => gateway_id,
+          "resource_id" => resource_id,
+          "client_payload" => client_payload,
+          "client_preshared_key" => preshared_key
+        },
+        socket
+      ) do
+    # Flow authorization can happen out-of-band since we just authorized the resource above
+    with {:ok, resource, membership_id, policy_id, expires_at} <-
+           Cache.Client.authorize_resource(
+             socket.assigns.cache,
+             socket.assigns.client,
+             resource_id,
+             socket.assigns.subject
+           ),
+         {:ok, gateway} <-
+           fetch_resource_gateway(socket.assigns.subject.account.id, gateway_id, resource) do
+      policy_authorization_id = Ecto.UUID.generate()
+
+      attrs =
+        policy_authorization_attrs(
+          policy_authorization_id,
+          socket.assigns.client,
+          gateway,
+          resource_id,
+          policy_id,
+          membership_id,
+          socket.assigns.subject,
+          expires_at
+        )
+
+      message =
+        {:request_connection, {self(), Phoenix.Channel.socket_ref(socket)},
+         %{
+           client:
+             PortalAPI.Gateway.Views.Client.render_legacy(
+               socket.assigns.client,
+               socket.assigns.client.public_key,
+               client_payload,
+               preshared_key
+             ),
+           resource: resource,
+           policy_authorization_id: policy_authorization_id,
+           authorization_expires_at: expires_at
+         }}
+
+      policy_authorization = struct(Portal.PolicyAuthorization, attrs)
+
+      case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+             dispatch: fn ->
+               PG.deliver(
+                 gateway.id,
+                 attach_policy_authorization(message, policy_authorization)
+               )
+             end
+           ) do
+        :ok ->
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          {:reply, {:error, %{reason: :offline}}, socket}
+      end
+    else
+      {:error, :not_found} ->
+        {:reply, {:error, %{reason: :not_found}}, socket}
+
+      {:error, :offline} ->
+        {:reply, {:error, %{reason: :offline}}, socket}
+
+      {:error, {:forbidden, violated_properties: violated_properties}} ->
+        {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
+         socket}
+
+    end
+  end
+
+  # The client pushes it's ICE candidates list and the list of gateways that need to receive it
+  def handle_legacy_in(
+        "broadcast_ice_candidates",
+        %{"candidates" => candidates, "gateway_ids" => gateway_ids},
+        socket
+      ) do
+    deliver_to_gateways(socket, gateway_ids, :ice_candidates, candidates)
+  end
+
+  def handle_legacy_in(
+        "broadcast_invalidated_ice_candidates",
+        %{"candidates" => candidates, "gateway_ids" => gateway_ids},
+        socket
+      ) do
+    deliver_to_gateways(socket, gateway_ids, :invalidate_ice_candidates, candidates)
+  end
+  def handle_legacy_in(message, payload, socket), do: handle_in(message, payload, socket)
 
   # Reject peer connections when:
   #   - the target client predates `client_device_access_authorized` / `_denied`
@@ -1158,6 +1192,7 @@ defmodule PortalAPI.Client.Channel.Shared do
         secrets =
           connection_secrets(
             socket,
+            :gateway,
             gateway,
             gateway_public_key,
             resource,
@@ -1672,6 +1707,7 @@ defmodule PortalAPI.Client.Channel.Shared do
     secrets =
       connection_secrets(
         socket,
+        :client,
         target_client,
         target_meta.public_key,
         resource,
@@ -1879,6 +1915,7 @@ Relays.render(relays, relay_owner(socket)),
   # Gateways and receiving clients get the same secrets for a connection.
   defp connection_secrets(
          socket,
+         receiver_type,
          receiver,
          receiver_public_key,
          resource,
@@ -1896,7 +1933,7 @@ Relays.render(relays, relay_owner(socket)),
         policy_id,
         flow_log_uploads_enabled?(socket.assigns.cache, policy_id),
         initiator,
-        receiver.id,
+        {receiver_type, receiver.id},
         expires_at
       )
 
@@ -2176,14 +2213,14 @@ Relays.render(relays, relay_owner(socket)),
              group_id: old_group_id,
              conditions: old_conditions,
              postures: old_postures,
-             require_attestation: old_require_attestation
+             device_trust: old_device_trust
            },
            struct: %Portal.Policy{
              resource_id: resource_id,
              group_id: group_id,
              conditions: conditions,
              postures: postures,
-             require_attestation: require_attestation,
+             device_trust: device_trust,
              is_disabled: is_disabled
            }
          } = change,
@@ -2191,7 +2228,7 @@ Relays.render(relays, relay_owner(socket)),
        )
        when old_resource_id != resource_id or old_group_id != group_id or
               old_conditions != conditions or old_postures != postures or
-              old_require_attestation != require_attestation do
+              old_device_trust != device_trust do
     # TODO: Optimization
     # Breaking update - process this as a delete and then create to make our lives easier.
     # We could be smarter here and process the individual side effects more cleverly to avoid
@@ -2379,17 +2416,49 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  defp protocol_version(socket), do: socket.assigns.channel_protocol.protocol_version()
+  defp protocol_version(socket), do: socket.assigns.protocol_version
 
-  # A protocol that adds to what every client gets defines the callback; the others leave it as is.
+  # A protocol built on this one may add to what every client gets.
   defp protocol_extension(socket, callback, value) do
-    protocol = socket.assigns.channel_protocol
+    extension = socket.assigns[:protocol_extension]
 
-    if function_exported?(protocol, callback, 2) do
-      apply(protocol, callback, [socket, value])
+    if extension && function_exported?(extension, callback, 2) do
+      apply(extension, callback, [socket, value])
     else
       value
     end
+  end
+
+  # Clients of the v4 protocol and later export metrics.
+  defp start_metrics({:noreply, socket}) do
+    if protocol_version(socket) >= 4 do
+      :ok = PubSub.Changes.subscribe_to_metrics_rules()
+      Process.send_after(self(), :refresh_metrics_token, MetricsConfig.refresh_every())
+      push_metrics_config(socket)
+    end
+
+    {:noreply, socket}
+  end
+
+  defp start_metrics(result), do: result
+
+  defp push_changed_metrics_config({:noreply, socket}, %Change{} = change, last_lsn) do
+    if protocol_version(socket) >= 4 and metrics_rule_change?(change) and change.lsn > last_lsn and
+         MetricsConfig.changed_for?(change, socket.assigns.subject.account, socket.assigns.client) do
+      push_metrics_config(socket)
+    end
+
+    {:noreply, socket}
+  end
+
+  defp push_changed_metrics_config(result, _change, _last_lsn), do: result
+
+  defp metrics_rule_change?(change) do
+    is_struct(change.struct, MetricsRule) or is_struct(change.old_struct, MetricsRule)
+  end
+
+  defp push_metrics_config(socket) do
+    push(socket, "metrics_config", MetricsConfig.render(socket.assigns.subject.account, socket.assigns.client))
   end
 
   defp expired?(%Portal.PolicyAuthorization{expires_at: nil}), do: false
@@ -2510,7 +2579,8 @@ Relays.render(relays, relay_owner(socket)),
   # initiator (the client) and one for the responder (the gateway or receiving
   # client). Each token snapshots the attribution the corresponding device must
   # report and is the sole authenticator for its flow-log uploads. Both tokens
-  # name both endpoint devices, so only `role` differs between them.
+  # name both endpoint devices. Only `role` differs between them, except that a
+  # receiving client's token leaves out `@admin_only_initiator_claims`.
   defp mint_ingest_tokens(
          %Authentication.Subject{account: account, actor: actor, credential: credential} = subject,
          {resource_id, resource_name, resource_type, resource_address},
@@ -2518,7 +2588,7 @@ Relays.render(relays, relay_owner(socket)),
          policy_id,
          flow_log_uploads_enabled,
          %Device{type: :client} = initiator_client,
-         responder_device_id,
+         {responder_type, responder_device_id},
          expires_at
        ) do
     {os_name, os_version, client_version} =
@@ -2577,8 +2647,14 @@ Relays.render(relays, relay_owner(socket)),
     initiator_token =
       FlowLogToken.mint(account, Map.put(attribution, "role", "initiator"), expires_at)
 
+    responder_attribution =
+      case responder_type do
+        :gateway -> attribution
+        :client -> Map.drop(attribution, @admin_only_initiator_claims)
+      end
+
     responder_token =
-      FlowLogToken.mint(account, Map.put(attribution, "role", "responder"), expires_at)
+      FlowLogToken.mint(account, Map.put(responder_attribution, "role", "responder"), expires_at)
 
     {initiator_token, responder_token}
   end
