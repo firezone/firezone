@@ -63,13 +63,14 @@ mod platform {
                         "The device key is in the TPM, but the TPM at `/dev/tpmrm0` cannot be opened",
                     );
                 }
-                Err(e) => {
+                Err(e) if e.is_refusal() => {
                     // The TPM was cleared or this is a copy of another machine's state: the key is gone.
                     tracing::warn!("The TPM no longer accepts the device key: {e}");
 
                     std::fs::remove_file(&tpm_path)
                         .context("Failed to remove the unusable device key")?;
                 }
+                Err(e) => return Err(e).context("Failed to load the device key into the TPM"),
             }
         }
 

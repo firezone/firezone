@@ -74,6 +74,15 @@ pub(crate) enum Error {
     Save(#[source] io::Error),
 }
 
+impl Error {
+    /// Whether the TPM refused the command for good, rather than asking us to retry.
+    ///
+    /// Warnings (`TPM_RC_RETRY`, `TPM_RC_YIELDED` and the like) have the format-zero warning bits set.
+    pub(crate) fn is_refusal(&self) -> bool {
+        matches!(self, Error::Response { code, .. } if code & 0x980 != 0x900)
+    }
+}
+
 /// A P-256 signing key held by the TPM.
 pub(crate) struct TpmKey {
     private: Vec<u8>,
@@ -533,6 +542,21 @@ mod tests {
         assert_eq!(point[0..2], [0x04, 0x00]);
         assert_eq!(point[2..33], [1; 31]);
         assert_eq!(point[33..], [2; 32]);
+    }
+
+    #[test]
+    fn only_errors_are_refusals() {
+        let refusal = |code| {
+            Error::Response {
+                command: TPM_CC_LOAD,
+                code,
+            }
+            .is_refusal()
+        };
+
+        assert!(refusal(0x1DF)); // TPM_RC_INTEGRITY for the first parameter
+        assert!(!refusal(0x922)); // TPM_RC_RETRY
+        assert!(!Error::Io(io::ErrorKind::Interrupted.into()).is_refusal());
     }
 
     #[test]
