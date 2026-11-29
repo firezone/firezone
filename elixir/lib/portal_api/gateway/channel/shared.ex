@@ -91,6 +91,7 @@ defmodule PortalAPI.Gateway.Channel.Shared do
 
   @impl true
   def join("gateway", _payload, socket) do
+    :ok = PortalAPI.Sockets.register_connected(socket)
     send(self(), :after_join)
     {:ok, socket}
   end

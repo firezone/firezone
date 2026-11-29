@@ -412,7 +412,22 @@ defmodule Portal.Telemetry do
     meter = :opentelemetry_experimental.get_meter()
     node_attrs = %{"node_name" => System.get_env("NODE_NAME", to_string(node()))}
     register_vm_instruments(meter, node_attrs)
+    register_socket_instruments(meter, node_attrs)
     register_application_instruments(meter)
+  end
+
+  defp register_socket_instruments(meter, node_attrs) do
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.sockets.connected",
+      fn _args ->
+        for {type, version, count} <- PortalAPI.Sockets.connected_counts() do
+          {count, Map.merge(node_attrs, %{"socket.type" => type, "socket.version" => version})}
+        end
+      end,
+      [],
+      %{description: "Connected portal sockets by type and protocol version"}
+    )
   end
 
   defp register_vm_instruments(meter, node_attrs) do

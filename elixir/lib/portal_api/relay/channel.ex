@@ -28,6 +28,7 @@ defmodule PortalAPI.Relay.Channel do
           opentelemetry_span_ctx: opentelemetry_span_ctx
         )
 
+      :ok = PortalAPI.Sockets.register_connected(socket)
       {:ok, socket}
     end
   end

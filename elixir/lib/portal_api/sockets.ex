@@ -51,6 +51,42 @@ defmodule PortalAPI.Sockets do
     "relay" => "0.0.0"
   }
 
+  @connected_registry __MODULE__.Connected
+
+  @socket_versions %{
+    PortalAPI.Client.Socket => {"client", "1"},
+    PortalAPI.Client.V2.Socket => {"client", "2"},
+    PortalAPI.Client.V3.Socket => {"client", "3"},
+    PortalAPI.Client.V4.Socket => {"client", "4"},
+    PortalAPI.Gateway.Socket => {"gateway", "1"},
+    PortalAPI.Gateway.V2.Socket => {"gateway", "2"},
+    PortalAPI.Gateway.V3.Socket => {"gateway", "3"},
+    PortalAPI.Device.Socket => {"device", "1"},
+    PortalAPI.Relay.Socket => {"relay", "1"}
+  }
+
+  def connected_registry_child_spec do
+    {Registry, keys: :duplicate, name: @connected_registry}
+  end
+
+  @doc """
+  Counts the calling channel process as connected under its socket's type and
+  version, until it exits.
+  """
+  def register_connected(%Phoenix.Socket{handler: handler}) do
+    {:ok, _} = Registry.register(@connected_registry, Map.fetch!(@socket_versions, handler), nil)
+    :ok
+  end
+
+  @doc """
+  Returns the number of connected channels for every known socket type and version.
+  """
+  def connected_counts do
+    for {_handler, {type, version} = key} <- @socket_versions do
+      {type, version, Registry.count_match(@connected_registry, key, :_)}
+    end
+  end
+
   @doc """
   Extracts the token from connection parameters or headers.
 
