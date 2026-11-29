@@ -807,7 +807,7 @@ dependencies = [
  "rtnetlink",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "smbios-lib",
  "socket-factory",
  "telemetry",
@@ -2652,7 +2652,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "socket-factory",
  "telemetry",
  "tempfile",
@@ -2714,7 +2714,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_variant",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "socket-factory",
  "specta",
  "specta-typescript",
@@ -3213,7 +3213,7 @@ dependencies = [
  "ip-packet",
  "libc",
  "seeded-rng",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "simulation",
  "x509-claims",
 ]
@@ -6050,7 +6050,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "socket-factory",
  "test-case",
  "thiserror 2.0.21",
@@ -6676,7 +6676,7 @@ dependencies = [
  "rand 0.10.4",
  "secrecy",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "smallvec",
  "special-use-ip",
  "stun_codec",
@@ -7499,9 +7499,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -7582,7 +7582,7 @@ dependencies = [
  "relay-server-proto",
  "secrecy",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "smallvec",
  "snownet",
  "socket-factory",
@@ -8469,7 +8469,7 @@ dependencies = [
  "sentry",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "smallvec",
  "socket-factory",
  "thiserror 2.0.21",
@@ -10227,7 +10227,7 @@ dependencies = [
 name = "windows-package-identity"
 version = "0.1.0"
 dependencies = [
- "sha2 0.11.1",
+ "sha2 0.11.2",
 ]
 
 [[package]]
@@ -10769,7 +10769,7 @@ dependencies = [
  "base64 0.23.1",
  "rcgen",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "uuid",
  "x509-parser",
 ]
@@ -10801,7 +10801,7 @@ dependencies = [
  "rustls",
  "secrecy",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "tracing",
  "windows",
  "windows-core",
