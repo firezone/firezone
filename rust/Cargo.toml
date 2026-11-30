@@ -4,10 +4,10 @@ members = [
     "gateway",
     "gui-client/admx-macro",
     "gui-client/cli",
+    "gui-client/client",
     "gui-client/ipc-messages",
     "gui-client/ipc-protocol",
     "gui-client/package-identity",
-    "gui-client/client",
     "headless-client",
     "libs/anyhow-ext",
     "libs/async-runtime",
@@ -153,7 +153,6 @@ futures = { version = "0.3.32" }
 futures-bounded = "0.3.0"
 git-sha = { path = "libs/git-sha" }
 glob = "0.3.3"
-ipc-messages = { path = "gui-client/ipc-messages" }
 gungraun = "0.20.0"
 hex = "0.4.3"
 hex-display = "0.4.0"
@@ -170,6 +169,7 @@ ingot = { version = "0.2.1", default-features = false }
 ip-packet = { path = "libs/connlib/ip-packet" }
 ip_network = { version = "0.4.1", default-features = false }
 ip_network_table = { version = "0.2.0", default-features = false }
+ipc-messages = { path = "gui-client/ipc-messages" }
 is = "0.12.0"
 itertools = "0.15.0"
 jiff = { version = "0.2.24", default-features = false }
