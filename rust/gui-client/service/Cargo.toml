@@ -1,0 +1,81 @@
+[package]
+name = "firezone-client-tunnel"
+# mark:next-gui-version
+version = "1.5.22"
+description = "The privileged Tunnel service of the Firezone GUI client"
+edition = { workspace = true }
+authors = ["Firezone, Inc."]
+license = { workspace = true }
+
+[lib]
+name = "firezone_client_tunnel"
+
+[[bin]]
+name = "firezone-client-tunnel"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+async-runtime = { workspace = true }
+atomicfs = { workspace = true }
+backoff = { workspace = true }
+bin-shared = { workspace = true }
+clap = { workspace = true, features = ["derive", "env"] }
+client-ipc = { workspace = true }
+client-shared = { workspace = true }
+connlib-model = { workspace = true }
+flow-log-upload = { workspace = true }
+flow-log-writer = { workspace = true }
+futures = { workspace = true }
+ip-packet = { workspace = true }
+ip_network = { workspace = true }
+known-dirs = { workspace = true }
+logging = { workspace = true }
+otel-attributes = { workspace = true }
+otel-metrics-export = { workspace = true }
+phoenix-channel = { workspace = true }
+rand = { workspace = true }
+rustls = { workspace = true, features = ["ring"] }
+secrecy = { workspace = true, features = ["serde"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde_variant = { workspace = true }
+strum = { workspace = true, features = ["derive"] }
+telemetry = { workspace = true }
+tokio = { workspace = true, features = ["fs", "signal", "time", "macros", "rt", "rt-multi-thread"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+tunnel-bypass-resolver = { workspace = true }
+url = { workspace = true }
+x509-keystore = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mimalloc = { workspace = true }
+nix = { workspace = true, features = ["user"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mimalloc = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+admx-macro = { workspace = true }
+mimalloc = { workspace = true }
+windows-security = { workspace = true }
+windows-service = { workspace = true }
+winreg = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+]
+
+[dev-dependencies]
+bin-shared = { workspace = true, features = ["test"] }
+client-ipc = { workspace = true, features = ["test"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

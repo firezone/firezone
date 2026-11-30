@@ -6,7 +6,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use anyhow::{Result, anyhow};
 use bin_shared::{DnsControlMethod, TOKEN_ENV_KEY};
 use clap::Parser as _;
-use firezone_gui_client::service;
+use firezone_client_tunnel::service;
 use std::path::PathBuf;
 
 fn main() -> Result<()> {

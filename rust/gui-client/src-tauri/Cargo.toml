@@ -73,7 +73,6 @@ anyhow = { workspace = true }
 arboard = { workspace = true }
 async-runtime = { workspace = true }
 atomicfs = { workspace = true }
-backoff = { workspace = true }
 bin-shared = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 client-ipc = { workspace = true }
@@ -81,23 +80,17 @@ client-shared = { workspace = true }
 connlib-model = { workspace = true }
 derive_more = { workspace = true, features = ["debug"] }
 desktop-notifications = { workspace = true }
-flow-log-upload = { workspace = true }
-flow-log-writer = { workspace = true }
+firezone-client-tunnel = { workspace = true }
 futures = { workspace = true }
 gui-ipc = { workspace = true }
 hex = { workspace = true }
-ip-packet = { workspace = true }
-ip_network = { workspace = true }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 keyring-core = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }
 native-dialog = { workspace = true }
-otel-attributes = { workspace = true }
-otel-metrics-export = { workspace = true }
 output_vt100 = { workspace = true }
 parking_lot = { workspace = true }
-phoenix-channel = { workspace = true }
 png = { workspace = true } # `png` is mostly free since we already need it for Tauri
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
@@ -107,7 +100,6 @@ secrecy = { workspace = true, features = ["serde"] }
 semver = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-serde_variant = { workspace = true }
 sha2 = { workspace = true }
 socket-factory = { workspace = true }
 specta = { workspace = true, features = ["url"] }
@@ -128,7 +120,6 @@ tokio-util = { workspace = true, features = ["codec"] }
 tracing = { workspace = true }
 tracing-log = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
-tunnel-bypass-resolver = { workspace = true }
 tunnel-proto = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
@@ -144,19 +135,13 @@ tauri = { workspace = true, features = ["tray-icon"] }
 dbus-secret-service-keyring-store = { workspace = true }
 dirs = { workspace = true }
 ksni = { workspace = true } # Tray icon for Linux.
-mimalloc = { workspace = true }
 nix = { workspace = true, features = ["user"] }
 tracing-journald = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-mimalloc = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-admx-macro = { workspace = true }
-mimalloc = { workspace = true }
 windows-native-keyring-store = { workspace = true }
-windows-security = { workspace = true }
-windows-service = { workspace = true }
 winreg = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies.windows]

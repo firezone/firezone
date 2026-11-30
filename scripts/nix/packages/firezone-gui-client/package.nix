@@ -85,10 +85,10 @@ fzLib.buildRustPackage (
       ln -s ${firezone-gui-client-frontend} gui-client/dist
     '';
 
-    # The `firezone` CLI is a workspace member of its own, so the build of
-    # buildAndTestSubdir never compiles it.
+    # The `firezone` CLI and the Tunnel service are workspace members of their
+    # own, so the build of buildAndTestSubdir never compiles them.
     preBuild = ''
-      cargo build --release --offline -j $NIX_BUILD_CORES -p firezone-cli
+      cargo build --release --offline -j $NIX_BUILD_CORES -p firezone-cli -p firezone-client-tunnel
     '';
 
     # wrapGAppsHook3 wraps every executable in $out/bin, which would stamp the

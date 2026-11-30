@@ -18,6 +18,7 @@ pnpm exec vite build
 # `tauri/custom-protocol` embeds the frontend built above. Without it, the app
 # loads the Vite dev server instead.
 cargo build --release -p firezone-gui-client --features tauri/custom-protocol
+cargo build --release -p firezone-client-tunnel
 cargo build --release -p firezone-cli
 
 case "$OSTYPE" in
