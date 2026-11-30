@@ -129,13 +129,22 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert WebSocketClient.recv_control(ws) == {:close, 1003}
     end
 
-    test "sends disconnect before it closes the session", ctx do
+    test "closes with 4001 when the token expires", ctx do
       {ws, firezone_id} = connect_client(ctx)
       {:ok, _init} = WebSocketClient.recv_message(ws, "init")
       PG.deliver(client_id(firezone_id), :disconnect)
 
-      assert {:ok, %{"reason" => "token_expired"}} = WebSocketClient.recv_message(ws, "disconnect")
-      assert WebSocketClient.recv_control(ws) == {:close, 1000}
+      assert WebSocketClient.recv(ws) |> skip_messages(ws) == {:close, 4001, "token_expired"}
+    end
+
+    test "closes with 4002 when the certificate is revoked", ctx do
+      {ws, firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+      [pid] = PG.members(client_id(firezone_id))
+
+      send(pid, {:socket_close, "certificate_revoked"})
+
+      assert WebSocketClient.recv_control(ws) == {:close, 4002, "certificate_revoked"}
     end
 
     test "closes with 1012 when the node drains", ctx do
@@ -222,6 +231,11 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert %{"code" => "invalid_stamp_secret"} = JSON.decode!(body)
     end
   end
+
+  # Fails on a `disconnect` message, which a plain connection never sends.
+  defp skip_messages({:message, "disconnect", _payload}, _ws), do: flunk("got a disconnect message")
+  defp skip_messages({:message, _event, _payload}, ws), do: ws |> WebSocketClient.recv() |> skip_messages(ws)
+  defp skip_messages(frame, _ws), do: frame
 
   defp connect_relay(ctx, token \\ relay_token_fixture(), headers) do
     token = encode_relay_token(token)

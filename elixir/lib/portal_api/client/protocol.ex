@@ -409,7 +409,7 @@ defmodule PortalAPI.Client.Protocol do
       )
 
       Database.delete_policy_authorizations(socket.assigns.client)
-      Protocol.push(socket, "disconnect", %{reason: "certificate_revoked"})
+      :ok = PortalAPI.Protocol.Socket.disconnect(socket, "certificate_revoked")
       Session.close_transport(socket)
     else
       {:noreply, socket}

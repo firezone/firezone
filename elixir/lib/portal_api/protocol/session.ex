@@ -4,7 +4,7 @@ defmodule PortalAPI.Protocol.Session do
   applies changes, and how it stays registered in `Portal.PG` and tracked in presence when
   those processes crash.
   """
-  import PortalAPI.Protocol.Socket, only: [assign: 3, push: 3]
+  import PortalAPI.Protocol.Socket, only: [assign: 3]
   alias PortalAPI.Protocol.Socket
 
   alias Portal.{Account, Changes.Change, Device, PG, PolicyAuthorization, Presence}
@@ -34,7 +34,7 @@ defmodule PortalAPI.Protocol.Session do
   """
   @spec disconnect(Socket.t()) :: {:stop, :shutdown, Socket.t()}
   def disconnect(socket) do
-    push(socket, "disconnect", %{reason: "token_expired"})
+    :ok = Socket.disconnect(socket, "token_expired")
     close_transport(socket)
   end
 
