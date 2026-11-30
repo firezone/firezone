@@ -268,13 +268,12 @@ async fn replies_with_close_frame_upon_close() {
 }
 
 #[tokio::test]
-async fn times_out_after_unanswered_pings() {
+async fn reconnects_when_the_portal_is_silent() {
     let _guard = logging::test("debug,wire::api=trace");
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
 
-    // A server that never reads, so it never answers the pings.
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let _ws = tokio_tungstenite::accept_async(stream).await.unwrap();
@@ -290,39 +289,42 @@ async fn times_out_after_unanswered_pings() {
 
     server.abort();
 
-    assert_eq!(error, "Connection hiccup: too many pings were unanswered");
+    assert_eq!(
+        error,
+        "Connection hiccup: no message from the portal for 30s"
+    );
 }
 
 #[tokio::test]
-async fn keeps_pinging_while_the_portal_answers() {
+async fn stays_connected_while_the_portal_pings() {
     let _guard = logging::test("debug,wire::api=trace");
 
-    let num_pings = Arc::new(AtomicUsize::default());
+    let num_pongs = Arc::new(AtomicUsize::default());
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
 
     let server = tokio::spawn({
-        let num_pings = num_pings.clone();
+        let num_pongs = num_pongs.clone();
 
         async move {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let mut ping_interval = tokio::time::interval(Duration::from_secs(10));
 
-            // Reading answers each ping with a pong.
-            while let Some(Ok(message)) = ws.next().await {
-                match message {
-                    Message::Ping(_) => {
-                        num_pings.fetch_add(1, Ordering::SeqCst);
+            loop {
+                let next = pin!(ws.next());
+                let tick = pin!(ping_interval.tick());
+
+                match futures::future::select(next, tick).await {
+                    Either::Left((Some(Ok(Message::Pong(_))), _)) => {
+                        num_pongs.fetch_add(1, Ordering::SeqCst);
                     }
-                    Message::Text(text) if text.as_str() == BAR_REQUEST => {
-                        ws.send(Message::text(FOO_MESSAGE)).await.unwrap();
+                    Either::Left((Some(Ok(other)), _)) => panic!("Unexpected message: {other:?}"),
+                    Either::Left((_, _)) => break,
+                    Either::Right((_, _)) => {
+                        ws.send(Message::Ping(Default::default())).await.unwrap()
                     }
-                    other @ (Message::Text(_)
-                    | Message::Binary(_)
-                    | Message::Pong(_)
-                    | Message::Close(_)
-                    | Message::Frame(_)) => panic!("Unexpected message: {other:?}"),
                 }
             }
         }
@@ -333,40 +335,25 @@ async fn keeps_pinging_while_the_portal_answers() {
     let client = tokio::spawn(async move {
         connect(&mut channel, Duration::ZERO);
 
-        let mut message_interval = tokio::time::interval(Duration::from_secs(3));
-
         loop {
-            // Scoped so that the borrow of `channel` ends before we send on it.
-            let event = {
-                let event = pin!(future::poll_fn(|cx| channel.poll(cx)));
-                let tick = pin!(message_interval.tick());
-
-                match futures::future::select(event, tick).await {
-                    Either::Left((event, _)) => Some(event),
-                    Either::Right((_, _)) => None,
-                }
-            };
-
-            let Some(event) = event else {
-                let _ = channel.send(OutboundMsg::Bar);
-                continue;
-            };
-
-            match event.unwrap() {
-                Event::Message { .. } => {}
-                Event::Connected => {}
+            match future::poll_fn(|cx| channel.poll(cx)).await.unwrap() {
+                Event::Message { .. } | Event::Connected => {}
                 Event::Closed => panic!("Channel closed"),
                 Event::Hiccup { error, .. } => panic!("Connection failed: {error:#}"),
             }
         }
     });
 
-    // More pings than `MAX_UNANSWERED_PINGS`: the pongs keep the connection up.
+    // Longer than `READ_TIMEOUT`: the pings keep the connection up.
     tokio::time::sleep(Duration::from_secs(45)).await;
 
-    assert_eq!(num_pings.load(Ordering::SeqCst), 4);
+    assert!(num_pongs.load(Ordering::SeqCst) >= 4);
+    assert!(
+        !client.is_finished(),
+        "the client stopped: {:?}",
+        client.await
+    );
 
-    client.abort();
     server.abort();
 }
 

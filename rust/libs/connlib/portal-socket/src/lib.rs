@@ -9,6 +9,7 @@ use anyhow::{Context as _, Result};
 use futures::stream::FuturesUnordered;
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use std::{fmt, future, marker::PhantomData};
@@ -45,11 +46,8 @@ const MAX_BUFFERED_MESSAGES: usize = 32; // Chosen pretty arbitrarily. If we are
 const INITIAL_CONNECT_MAX_ELAPSED_TIME: Duration = Duration::from_secs(15);
 const INITIAL_CONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// How often we send a WebSocket ping. The portal closes a connection that sends nothing for 37s.
-const PING_INTERVAL: Duration = Duration::from_secs(10);
-
-/// We reconnect when this many pings in a row are unanswered.
-const MAX_UNANSWERED_PINGS: usize = 3;
+/// The portal pings every 10s, so a connection that receives nothing for this long is dead.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Overall timeout for a single connection attempt (TCP + TLS + WebSocket handshake).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -86,8 +84,7 @@ enum State<TOutboundMsg> {
 struct Connected<TOutboundMsg> {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
 
-    heartbeat: tokio::time::Interval,
-    unanswered_pings: usize,
+    read_deadline: Pin<Box<tokio::time::Sleep>>,
 
     pending_messages: VecDeque<TOutboundMsg>,
 }
@@ -308,7 +305,7 @@ enum InternalError {
     SocketConnection(Vec<(SocketAddr, io::Error)>),
     NoAddresses,
     ConnectTimeout,
-    TooManyUnansweredHeartbeats,
+    ReadTimeout,
 }
 
 impl InternalError {
@@ -391,8 +388,12 @@ impl fmt::Display for InternalError {
             }
             InternalError::NoAddresses => write!(f, "no IP addresses available"),
             InternalError::ConnectTimeout => write!(f, "connection to portal timed out"),
-            InternalError::TooManyUnansweredHeartbeats => {
-                write!(f, "too many pings were unanswered")
+            InternalError::ReadTimeout => {
+                write!(
+                    f,
+                    "no message from the portal for {}s",
+                    READ_TIMEOUT.as_secs()
+                )
             }
         }
     }
@@ -408,7 +409,7 @@ impl std::error::Error for InternalError {
             InternalError::StreamClosed => None,
             InternalError::NoAddresses => None,
             InternalError::ConnectTimeout => None,
-            InternalError::TooManyUnansweredHeartbeats => None,
+            InternalError::ReadTimeout => None,
         }
     }
 }
@@ -588,8 +589,7 @@ where
             // First, check if we are connected.
             let Connected {
                 stream,
-                heartbeat,
-                unanswered_pings,
+                read_deadline,
                 pending_messages,
             } = match &mut self.state {
                 State::Connected(stream) => stream,
@@ -612,11 +612,7 @@ where
                     Poll::Ready(Ok(stream)) => {
                         self.state = State::Connected(Connected {
                             stream,
-                            heartbeat: tokio::time::interval_at(
-                                tokio::time::Instant::now() + PING_INTERVAL,
-                                PING_INTERVAL,
-                            ),
-                            unanswered_pings: 0,
+                            read_deadline: Box::pin(tokio::time::sleep(READ_TIMEOUT)),
                             pending_messages: VecDeque::with_capacity(MAX_BUFFERED_MESSAGES),
                         });
                         self.backoff = None;
@@ -689,25 +685,6 @@ where
             // Priority 2: Keep local buffers small and send pending messages.
             match stream.poll_ready_unpin(cx) {
                 Poll::Ready(Ok(())) => {
-                    if heartbeat.poll_tick(cx).is_ready() {
-                        if *unanswered_pings >= MAX_UNANSWERED_PINGS {
-                            self.handle_internal_error(InternalError::TooManyUnansweredHeartbeats);
-                            continue;
-                        }
-
-                        match stream.start_send_unpin(Message::Ping(Default::default())) {
-                            Ok(()) => {
-                                *unanswered_pings += 1;
-                                tracing::trace!(target: "wire::api::send", "ping");
-                            }
-                            Err(e) => {
-                                self.handle_internal_error(InternalError::WebSocket(e));
-                            }
-                        }
-
-                        continue;
-                    }
-
                     if let Some(msg) = pending_messages.pop_front() {
                         let serialized_msg = serde_json::to_string(&msg)
                             .map_err(io::Error::other)
@@ -734,8 +711,21 @@ where
                 Poll::Pending => {}
             }
 
+            if read_deadline.poll_unpin(cx).is_ready() {
+                self.handle_internal_error(InternalError::ReadTimeout);
+                continue;
+            }
+
             // Priority 3: Handle incoming messages.
-            match stream.poll_next_unpin(cx) {
+            let next = stream.poll_next_unpin(cx);
+
+            if let Poll::Ready(Some(Ok(_))) = next {
+                read_deadline
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + READ_TIMEOUT);
+            }
+
+            match next {
                 Poll::Ready(Some(Ok(Message::Close(frame)))) => {
                     // Grab ownership of the `stream`.
                     let mut stream = match std::mem::replace(&mut self.state, State::Closed) {
@@ -792,12 +782,8 @@ where
                     tracing::warn!("Received unexpected binary message from portal");
                     continue;
                 }
-                Poll::Ready(Some(Ok(Message::Pong(_)))) => {
-                    *unanswered_pings = 0;
-                    continue;
-                }
                 // tungstenite answers pings itself.
-                Poll::Ready(Some(Ok(Message::Ping(_) | Message::Frame(_)))) => {
+                Poll::Ready(Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)))) => {
                     continue;
                 }
                 Poll::Ready(Some(Err(e))) => {
