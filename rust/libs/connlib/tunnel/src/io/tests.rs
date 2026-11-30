@@ -218,8 +218,7 @@ async fn dns_responses_flow_while_udp_and_tun_are_stalled() {
         Arc::new(socket_factory::tcp),
         Arc::new(socket_factory::udp),
         BTreeSet::new(),
-    )
-    .unwrap();
+    );
 
     stall_udp(&mut io, V4_PEER);
     stall_tun(&mut io);
@@ -365,7 +364,7 @@ impl Io {
         let (resolver, _) = resolver::channels();
 
         Io::new(
-            Sockets::new(udp.clone(), 0),
+            Sockets::new(udp.clone()),
             CryptoWorkers::default(),
             resolver,
             Arc::new(socket_factory::tcp),
@@ -374,7 +373,7 @@ impl Io {
     }
 
     fn fake() -> (Io, FakeEnds) {
-        let (sockets, v4, v6) = Sockets::fake();
+        let (sockets, v4, v6) = Sockets::fake(0);
         let (tun, tun_tx, tun_rx) = tun::fake(1);
         let ends = FakeEnds {
             v4,

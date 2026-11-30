@@ -138,7 +138,7 @@ defmodule Portal.MixProject do
       # API / OpenAPI
       {:open_api_spex, "~> 3.22.0"},
       {:ymlr, "~> 5.0"},
-      {:hammer, "~> 7.5.0"},
+      {:hammer, "~> 7.6.0"},
 
       # AWS request signing
       {:aws_signature, "~> 0.4"},

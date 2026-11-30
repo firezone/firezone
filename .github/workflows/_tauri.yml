@@ -74,7 +74,7 @@ jobs:
   # Runs the Tauri client smoke test, built in debug mode. We can't run it in release
   # mode because of a known issue: <https://github.com/firezone/firezone/blob/456e044f882c2bb314e19cc44c0d19c5ad817b7c/rust/windows-client/src-tauri/src/client.rs#L162-L164>
   smoke-test:
-    name: gui-smoke-test-${{ matrix.runs-on }}
+    name: smoke-test-${{ matrix.runs-on }}
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
@@ -174,8 +174,8 @@ jobs:
           path: rust/target/gui-smoke-test/gnome-tray
           if-no-files-found: ignore
 
-  build-gui:
-    name: build-gui-${{ matrix.runs-on }}
+  build:
+    name: build-${{ matrix.runs-on }}
     needs: update-release-draft
     runs-on: ${{ matrix.runs-on }}
     permissions:
@@ -339,7 +339,7 @@ jobs:
           RELEASE_NAME: gui-client-${{ env.FIREZONE_GUI_VERSION }}
         shell: bash
         run: |
-          # The asset names are tied to the update checker in `src-tauri/src/updates.rs`.
+          # The asset names are tied to the update checker in `rust/gui-client/client/src/updates.rs`.
           if [[ "$RUNNER_OS" == Linux ]]; then exts=(deb rpm); else exts=(msi); fi
           for ext in "${exts[@]}"; do
               ARTIFACT_PATH="$BINARY_DEST_PATH.$ext" ../../scripts/upload/github-release.sh
@@ -432,9 +432,9 @@ jobs:
             --overwrite true \
             --no-progress
 
-  upgrade-gui-windows:
-    name: upgrade-gui-${{ matrix.runs-on }}
-    needs: build-gui
+  upgrade-windows:
+    name: upgrade-${{ matrix.runs-on }}
+    needs: build
     runs-on: ${{ matrix.runs-on }}
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
@@ -471,13 +471,13 @@ jobs:
             Format-List
 
   regenerate-apt-index:
-    needs: build-gui
+    needs: build
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}
     uses: ./.github/workflows/_apt.yml
     secrets: inherit
 
   regenerate-rpm-index:
-    needs: build-gui
+    needs: build
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}
     uses: ./.github/workflows/_rpm.yml
     secrets: inherit

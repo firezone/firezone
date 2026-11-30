@@ -11,8 +11,8 @@
       "**",
       "!**/pnpm-lock.yaml",
       "!swift/apple/**/Contents.json",
-      "!rust/gui-client/src-frontend/generated",
-      "!rust/gui-client/src-tauri/gen",
+      "!rust/gui-client/frontend/generated",
+      "!rust/gui-client/client/gen",
       "!rust/gui-client/.flowbite-react/class-list.json",
       "!elixir/priv/static/openapi.json"
     ]

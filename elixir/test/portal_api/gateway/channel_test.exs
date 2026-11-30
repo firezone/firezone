@@ -701,7 +701,7 @@ assert site_ids == [site.id]
         put_in(state.assigns.authorizations_cache, cache)
       end)
 
-      PortalAPI.Gateway.Channel.revoke_pair_access(gateway.id, client.id, resource.id)
+      PortalAPI.Gateway.Protocol.revoke_pair_access(gateway.id, client.id, resource.id)
       :sys.get_state(socket.channel_pid)
 
       assert_push "reject_access", %{client_id: client_id, resource_id: resource_id}
@@ -724,7 +724,7 @@ assert site_ids == [site.id]
       socket = join_channel(gateway, site, token)
       assert_push "init", _
 
-      PortalAPI.Gateway.Channel.revoke_pair_access(gateway.id, client.id, resource.id)
+      PortalAPI.Gateway.Protocol.revoke_pair_access(gateway.id, client.id, resource.id)
       :sys.get_state(socket.channel_pid)
 
       assert_push "reject_access", %{client_id: client_id, resource_id: resource_id}
@@ -1477,6 +1477,29 @@ assert site_ids == [site.id]
       assert_receive :duplicate_connection
       assert Process.alive?(socket.channel_pid)
       refute_push "disconnect", _payload
+    end
+
+    test "closes when it finds a connection already there", %{gateway: gateway, site: site, token: token} do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(gateway.id)
+      join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
+    test "a gateway with a key replaces its other connections", %{gateway: gateway, site: site, token: token} do
+      gateway = gateway |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      :ok = PG.join(gateway.id)
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+
+      :ok = PG.join(gateway.id)
+      refute_receive :duplicate_connection
     end
 
     test "stays connected on leave notifications and self joins", %{

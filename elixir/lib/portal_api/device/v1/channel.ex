@@ -17,8 +17,9 @@ defmodule PortalAPI.Device.V1.Channel do
   The shared client code speaks `/client/v3`; `encode/3` turns what it pushes into this protocol.
   """
   use PortalAPI, :channel
-  alias PortalAPI.Channel.{Authorizations, Durability, Protocol, Relays, Session}
-  alias PortalAPI.Client.Channel.Shared
+  alias PortalAPI.Protocol
+  alias PortalAPI.Protocol.{Authorizations, Durability, Relays, Session}
+  alias PortalAPI.Client
   alias PortalAPI.Gateway.Views
 
   alias Portal.{
@@ -55,13 +56,14 @@ defmodule PortalAPI.Device.V1.Channel do
 
     {:ok,
      assign(socket,
-       channel_protocol: __MODULE__,
+       protocol_version: 3,
+       protocol_extension: __MODULE__,
        served_site_ids: Database.served_site_ids(socket.assigns.client)
      )}
   end
 
   @impl true
-  defdelegate terminate(reason, socket), to: Shared
+  defdelegate terminate(reason, socket), to: Client.Protocol
 
   @impl true
   def handle_info(:after_join, %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket),
@@ -70,7 +72,7 @@ defmodule PortalAPI.Device.V1.Channel do
   # The sites were read at join, before the shared code subscribed to changes. Read them again so a
   # change committed in between is not lost.
   def handle_info(:after_join, socket) do
-    case Shared.handle_info(:after_join, socket) do
+    case Client.Protocol.handle_info(:after_join, socket) do
       {:noreply, socket} ->
         if Database.served_site_ids(socket.assigns.client) == socket.assigns.served_site_ids do
           {:noreply, socket}
@@ -121,7 +123,7 @@ defmodule PortalAPI.Device.V1.Channel do
   def handle_info(%Change{lsn: lsn} = change, socket) do
     fresh? = lsn > Map.get(socket.assigns, :last_lsn, 0)
 
-    case Shared.handle_info(change, socket) do
+    case Client.Protocol.handle_info(change, socket) do
       {:noreply, socket} when fresh? -> {:noreply, served_change(change, socket)}
       result -> result
     end
@@ -130,7 +132,7 @@ defmodule PortalAPI.Device.V1.Channel do
   def handle_info(message, %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket),
     do: serve_only_info(message, socket)
 
-  def handle_info(message, socket), do: Shared.handle_info(message, socket)
+  def handle_info(message, socket), do: Client.Protocol.handle_info(message, socket)
 
   # The initiator is told only once the device echoes the ref, after it installed the authorization.
   @impl true
@@ -184,19 +186,10 @@ defmodule PortalAPI.Device.V1.Channel do
       |> Map.put("connected_gateway_ids", Map.get(payload, "connected_device_ids", []))
       |> Map.merge(device_ip(payload["device_ip"]))
 
-    Shared.handle_in("request_access", payload, socket)
+    Client.Protocol.handle_in("request_access", payload, socket)
   end
 
-  def handle_in(event, payload, socket), do: Shared.handle_in(event, payload, socket)
-
-  @doc false
-  def protocol_version, do: 3
-
-  @doc false
-  def authorization_created_event, do: "authorization_created"
-
-  @doc false
-  def authorization_creation_failed_event, do: "authorization_creation_failed"
+  def handle_in(event, payload, socket), do: Client.Protocol.handle_in(event, payload, socket)
 
   @doc false
   def extend_init(socket, payload), do: Map.merge(payload, served_view(socket))
@@ -352,7 +345,7 @@ defmodule PortalAPI.Device.V1.Channel do
 
   defp serve_only_info(message, socket) do
     if serving_message?(message) do
-      Shared.handle_info(message, socket)
+      Client.Protocol.handle_info(message, socket)
     else
       {:noreply, socket}
     end
@@ -370,7 +363,7 @@ defmodule PortalAPI.Device.V1.Channel do
   defp serving_message?(_message), do: false
 
   defp serve_only_in("set_snownet_capabilities", payload, socket),
-    do: Shared.handle_in("set_snownet_capabilities", payload, socket)
+    do: Client.Protocol.handle_in("set_snownet_capabilities", payload, socket)
 
   defp serve_only_in("no_relays", payload, socket),
     do: Relays.no_relays(socket, payload, serve_only_relay_owner(socket))
@@ -420,7 +413,7 @@ defmodule PortalAPI.Device.V1.Channel do
   defp serve_only_register_session(socket, nil) do
     Portal.Queue.enqueue(
       Portal.Queue.name(:gateway_session_queue),
-      PortalAPI.Gateway.Channel.Shared.session_attrs(socket.assigns.client, socket.assigns.session_ref),
+      PortalAPI.Gateway.Protocol.session_attrs(socket.assigns.client, socket.assigns.session_ref),
       metadata: %{timestamp: DateTime.utc_now()}
     )
 
@@ -432,7 +425,7 @@ defmodule PortalAPI.Device.V1.Channel do
     if Database.token_exists?(socket.assigns.client.account_id, socket.assigns.token_id) do
       {:noreply, socket}
     else
-      Shared.handle_info(:disconnect, socket)
+      Client.Protocol.handle_info(:disconnect, socket)
     end
   end
 
@@ -454,7 +447,7 @@ defmodule PortalAPI.Device.V1.Channel do
     %{subject: subject, client: device} = socket.assigns
 
     payload = %{
-      flow_logs: Shared.flow_logs_config(),
+      flow_logs: Client.Protocol.flow_logs_config(),
       account_slug: subject.account.slug,
       actor_name: subject.actor.name,
       resources: [],
