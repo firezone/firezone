@@ -84,10 +84,6 @@ fn about(build: Build) -> impl IntoElement {
 fn link(url: String, mut look: impl FnMut(bool) -> Rect + 'static) -> Pressable {
     Pressable::new(
         move |hovered| look(hovered).a11y_role(AccessibilityRole::Link),
-        move |_| {
-            if let Err(e) = open::that_detached(&url) {
-                tracing::warn!("Failed to open {url}: {e}");
-            }
-        },
+        move |_| Platform::get().open_url(url.clone()),
     )
 }
