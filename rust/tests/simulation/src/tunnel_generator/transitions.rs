@@ -1,13 +1,9 @@
-use std::{
-    collections::BTreeMap,
-    iter,
-    time::Duration,
-};
+use std::{collections::BTreeMap, iter, time::Duration};
 
-use jiff::Timestamp;
 use connlib_model::{ClientOrGatewayId, Site};
 use dns_types::DomainName;
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use smallvec::SmallVec;
 
 use super::context::TunnelGenerator;

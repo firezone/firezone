@@ -4,11 +4,11 @@ use std::{
     time::Duration,
 };
 
-use jiff::Timestamp;
 use connlib_model::ResourceId;
 use fast_random_state::FastRandomState;
 use ip_packet::IpPacket;
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use ringbuffer::{AllocRingBuffer, RingBuffer as _};
 
 use crate::{dns, unique_packet_buffer::UniquePacketBuffer};
@@ -175,7 +175,9 @@ impl PendingAuthorizations {
 
         pending.push(trigger);
 
-        let time_since_last_request = Duration::try_from(now.duration_since(pending.last_request_sent_at)).unwrap_or_default();
+        let time_since_last_request =
+            Duration::try_from(now.duration_since(pending.last_request_sent_at))
+                .unwrap_or_default();
 
         if time_since_last_request < Duration::from_secs(2) {
             tracing::trace!(?time_since_last_request, "Skipping authorization request");

@@ -3,7 +3,6 @@ mod nameserver_set;
 mod tcp_dns;
 mod udp_dns;
 
-use jiff::Timestamp;
 use crate::dns;
 use anyhow::{ErrorExt as _, Result};
 use bootstrap_dns_client::BootstrapDnsClient;
@@ -16,6 +15,7 @@ use futures::{
 };
 use futures_bounded::{FuturesMap, FuturesTupleSet, PushError};
 use http_client::{HttpClient, TlsConfig};
+use jiff::Timestamp;
 use nameserver_set::NameserverSet;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::{

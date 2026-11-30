@@ -2,9 +2,9 @@ use crate::expiring_map::ExpiringMap;
 use crate::p2p_control::no_authorization::{self, NoAuthorization};
 use connlib_model::ClientId;
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 use std::net::IpAddr;
 use std::time::Duration;
-use jiff::Timestamp;
 
 /// Limits authorization rejection events per client and destination IP.
 #[derive(Default)]

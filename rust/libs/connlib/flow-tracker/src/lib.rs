@@ -178,7 +178,11 @@ where
     /// Begins gathering flow data for one packet read from the TUN device.
     ///
     /// Dropping the returned guard inserts the gathered flow data.
-    pub fn begin_tun_packet(&mut self, packet: &IpPacket, now: Timestamp) -> CurrentFlowGuard<'_, S> {
+    pub fn begin_tun_packet(
+        &mut self,
+        packet: &IpPacket,
+        now: Timestamp,
+    ) -> CurrentFlowGuard<'_, S> {
         if self.enabled {
             set_current_flow(Entry::Tun, Some(InnerFlow::from(packet)), now);
         }
@@ -382,19 +386,19 @@ where
     }
 
     pub fn handle_timeout(&mut self, now: Timestamp) {
-        for (key, value) in self
-            .active_tcp_flows
-            .extract_if(|_, value| Duration::try_from(now.duration_since(value.last_packet)).unwrap_or_default() > FLOW_TIMEOUT)
-        {
+        for (key, value) in self.active_tcp_flows.extract_if(|_, value| {
+            Duration::try_from(now.duration_since(value.last_packet)).unwrap_or_default()
+                > FLOW_TIMEOUT
+        }) {
             tracing::debug!(?key, "Terminating TCP flow; timeout");
 
             emit(&Record::tcp_close(key, value, now, self.clock));
         }
 
-        for (key, value) in self
-            .active_udp_flows
-            .extract_if(|_, value| Duration::try_from(now.duration_since(value.last_packet)).unwrap_or_default() > FLOW_TIMEOUT)
-        {
+        for (key, value) in self.active_udp_flows.extract_if(|_, value| {
+            Duration::try_from(now.duration_since(value.last_packet)).unwrap_or_default()
+                > FLOW_TIMEOUT
+        }) {
             tracing::debug!(?key, "Terminating UDP flow; timeout");
 
             emit(&Record::udp_close(key, value, now, self.clock));
@@ -717,7 +721,8 @@ struct Clock {
 
 impl Clock {
     fn to_utc(self, instant: Timestamp) -> Timestamp {
-        self.created_at_utc + Duration::try_from(instant.duration_since(self.created_at)).unwrap_or_default()
+        self.created_at_utc
+            + Duration::try_from(instant.duration_since(self.created_at)).unwrap_or_default()
     }
 
     fn outers_to_utc(self, contexts: &[FlowContext<Timestamp>]) -> Vec<FlowContext> {

@@ -5,9 +5,9 @@
 #[cfg(test)]
 mod tests;
 
+use jiff::Timestamp;
 use std::collections::HashMap;
 use std::hash::Hash;
-use jiff::Timestamp;
 
 use fast_random_state::FastRandomState;
 

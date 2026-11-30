@@ -311,7 +311,12 @@ impl RealGateway {
         self.clients_by_ip.extend(client_ips.map(|ip| (ip, client)));
     }
 
-    pub(crate) fn remove_access(&mut self, client: &ClientId, resource: &ResourceId, now: Timestamp) {
+    pub(crate) fn remove_access(
+        &mut self,
+        client: &ClientId,
+        resource: &ResourceId,
+        now: Timestamp,
+    ) {
         self.state_mut().remove_access(client, resource, now);
         self.record_resource_disabled(*client, *resource);
     }

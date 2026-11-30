@@ -1,5 +1,5 @@
-use std::time::Duration;
 use jiff::Timestamp;
+use std::time::Duration;
 
 /// Maps portal-supplied unix timestamps (`Duration` since `UNIX_EPOCH`) to
 /// monotonic [`Timestamp`]s.

@@ -23,7 +23,7 @@ pub struct Anchor {
 }
 
 impl Anchor {
-    pub fn to_std(&self, timestamp: Timestamp) -> Instant {
+    pub fn to_instant(self, timestamp: Timestamp) -> Instant {
         let offset = timestamp.duration_since(self.timestamp);
 
         if offset.is_negative() {
@@ -33,7 +33,7 @@ impl Anchor {
         }
     }
 
-    pub fn from_std(&self, instant: Instant) -> Timestamp {
+    pub fn to_timestamp(self, instant: Instant) -> Timestamp {
         match instant.checked_duration_since(self.instant) {
             Some(after) => self.timestamp + after,
             None => self.timestamp - self.instant.duration_since(instant),
@@ -228,14 +228,14 @@ mod tests {
     #[test]
     fn anchor_converts_both_directions_around_the_anchor() {
         let anchor = Anchor {
-            timestamp: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+            timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
             instant: Instant::now(),
         };
 
         for offset in [-1_500_000_000_i64, 0, 2_500_000_000] {
             let timestamp = anchor.timestamp + jiff::SignedDuration::from_nanos(offset);
 
-            assert_eq!(anchor.from_std(anchor.to_std(timestamp)), timestamp);
+            assert_eq!(anchor.to_timestamp(anchor.to_instant(timestamp)), timestamp);
         }
     }
 

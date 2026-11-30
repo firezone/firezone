@@ -4,10 +4,10 @@ use std::{
     net::SocketAddr,
 };
 
-use jiff::Timestamp;
 use dns_types::ResponseCode;
 use dns_types::prelude::*;
 use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, UdpSlice};
+use jiff::Timestamp;
 
 use super::dns_records::DnsRecords;
 

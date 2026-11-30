@@ -11,8 +11,8 @@ use connlib_model::{ClientId, GatewayId, RelayId, ResourceId, StaticSecret};
 use dns_types::{DomainName, RecordType, prelude::*};
 use ip_packet::Protocol;
 use itertools::Itertools;
-use std::time::Duration;
 use jiff::Timestamp;
+use std::time::Duration;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -1271,11 +1271,15 @@ impl TunnelModel {
         match remote {
             Remote::Gateway(gateway) => client
                 .last_packet_sent_to_gateway_before(gateway, sent_at)
-                .is_none_or(|previous| Duration::try_from(sent_at.duration_since(previous)).unwrap_or_default() >= MIN_IDLE_FOR_REKEY_DROP),
+                .is_none_or(|previous| {
+                    Duration::try_from(sent_at.duration_since(previous)).unwrap_or_default()
+                        >= MIN_IDLE_FOR_REKEY_DROP
+                }),
             Remote::Client(remote) => client
                 .last_packet_sent_to_client_before(remote, sent_at)
                 .is_some_and(|previous| {
-                    Duration::try_from(sent_at.duration_since(previous)).unwrap_or_default() >= MIN_IDLE_FOR_REKEY_DROP
+                    Duration::try_from(sent_at.duration_since(previous)).unwrap_or_default()
+                        >= MIN_IDLE_FOR_REKEY_DROP
                 }),
         }
     }

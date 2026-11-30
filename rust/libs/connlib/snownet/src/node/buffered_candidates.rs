@@ -1,11 +1,6 @@
 use fast_random_state::FastRandomState;
 use jiff::Timestamp;
-use std::{
-    collections::HashMap,
-    fmt,
-    hash::Hash,
-    time::Duration,
-};
+use std::{collections::HashMap, fmt, hash::Hash, time::Duration};
 
 /// Remote candidates for connections we have not been told about (yet).
 ///
@@ -73,7 +68,8 @@ where
     pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         for (cid, candidates) in self.inner.iter_mut() {
             for (_, candidate) in candidates.extract_if(.., |(received_at, _)| {
-                Duration::try_from(now.duration_since(*received_at)).unwrap_or_default() >= Self::TIMEOUT
+                Duration::try_from(now.duration_since(*received_at)).unwrap_or_default()
+                    >= Self::TIMEOUT
             }) {
                 tracing::debug!(%cid, %candidate, "Discarding buffered candidate for unknown connection");
             }

@@ -1,8 +1,8 @@
+use jiff::Timestamp;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter;
 use std::net::IpAddr;
 use std::time::Duration;
-use jiff::Timestamp;
 
 use anyhow::{Context, ErrorExt, Result, bail};
 use connlib_model::{ClientId, ResourceId};
@@ -240,7 +240,10 @@ impl ClientOnGateway {
 
         let (oldest, _) = domains
             .into_iter()
-            .filter(|(_, set_up_at)| Duration::try_from(now.duration_since(*set_up_at)).unwrap_or_default() >= MIN_DNS_DOMAIN_AGE)
+            .filter(|(_, set_up_at)| {
+                Duration::try_from(now.duration_since(*set_up_at)).unwrap_or_default()
+                    >= MIN_DNS_DOMAIN_AGE
+            })
             .min_by_key(|(domain, set_up_at)| (*set_up_at, *domain))
             .ok_or(TooManyDnsDomains)?;
 
@@ -1100,7 +1103,8 @@ mod tests {
                     .unwrap(),
             ] {
                 assert!(matches!(
-                    peer.translate_outbound(request, Timestamp::constant(1_700_000_000, 0)).unwrap(),
+                    peer.translate_outbound(request, Timestamp::constant(1_700_000_000, 0))
+                        .unwrap(),
                     TranslateOutboundResult::Send(_, _)
                 ));
             }
@@ -1112,7 +1116,8 @@ mod tests {
                 ip_packet::make::icmp_request_packet(client, gateway, 1, 1, &[]).unwrap(),
             ] {
                 assert!(matches!(
-                    peer.translate_outbound(request, Timestamp::constant(1_700_000_000, 0)).unwrap(),
+                    peer.translate_outbound(request, Timestamp::constant(1_700_000_000, 0))
+                        .unwrap(),
                     TranslateOutboundResult::IcmpError { .. }
                 ));
             }
@@ -1140,8 +1145,16 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
-        peer.add_resource(bar_cidr_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        peer.add_resource(
+            bar_cidr_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
@@ -1162,7 +1175,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0)).is_ok());
+        assert!(
+            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0))
+                .is_ok()
+        );
 
         let pkt = ip_packet::make::udp_packet(
             client_tun_ipv4(),
@@ -1174,7 +1190,8 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0)).unwrap(),
+            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0))
+                .unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
 
@@ -1188,7 +1205,8 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0)).unwrap(),
+            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0))
+                .unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
 
@@ -1201,7 +1219,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0)).is_ok());
+        assert!(
+            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1213,8 +1234,16 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
-        peer.add_resource(internet_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        peer.add_resource(
+            internet_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
@@ -1233,7 +1262,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0)).is_ok());
+        assert!(
+            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0))
+                .is_ok()
+        );
 
         let pkt = ip_packet::make::udp_packet(
             client_tun_ipv4(),
@@ -1245,7 +1277,8 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0)).unwrap(),
+            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0))
+                .unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
 
@@ -1258,7 +1291,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0)).is_ok());
+        assert!(
+            peer.translate_outbound(pkt, Timestamp::constant(1_700_000_000, 0))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1270,7 +1306,11 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(internet_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            internet_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         let request = ip_packet::make::udp_packet(
             client_tun_ipv4(),
@@ -1282,7 +1322,8 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(request, Timestamp::constant(1_700_000_000, 0)).unwrap(),
+            peer.translate_outbound(request, Timestamp::constant(1_700_000_000, 0))
+                .unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
     }
@@ -1329,7 +1370,11 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
@@ -1404,7 +1449,11 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
@@ -1501,8 +1550,16 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
-        peer.add_resource(baz_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        peer.add_resource(
+            baz_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
@@ -1559,7 +1616,11 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
@@ -1599,7 +1660,11 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         for ip_stack in [IpStack::Ipv4Only, IpStack::Ipv6Only, IpStack::Dual] {
             peer.setup_nat(
@@ -1752,7 +1817,11 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
@@ -1807,8 +1876,16 @@ mod tests {
             MAX_DNS_DOMAINS,
         );
 
-        peer.add_resource(foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
-        peer.add_resource(foo_dns_resource2(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        peer.add_resource(
+            foo_dns_resource2(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         peer.setup_nat(
             foo_name().parse().unwrap(),
@@ -1907,7 +1984,11 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(wildcard_foo_dns_resource(), None, Timestamp::constant(1_700_000_000, 0));
+        peer.add_resource(
+            wildcard_foo_dns_resource(),
+            None,
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         peer
     }
@@ -2176,7 +2257,11 @@ mod proptests {
             DEFAULT_MAX_DNS_DOMAINS,
         );
         for (resource, _, _) in &resources {
-            peer.add_resource(resource.clone(), None, Timestamp::constant(1_700_000_000, 0));
+            peer.add_resource(
+                resource.clone(),
+                None,
+                Timestamp::constant(1_700_000_000, 0),
+            );
         }
 
         for (_, protocol, dest) in &resources {

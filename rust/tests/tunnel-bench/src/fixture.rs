@@ -3,13 +3,13 @@
 
 #![allow(clippy::unwrap_used, clippy::wildcard_enum_match_arm)]
 
+use jiff::Timestamp;
 use std::collections::{BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::ops::RangeInclusive;
 use std::sync::LazyLock;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, SystemTime};
-use jiff::Timestamp;
 
 use connlib_model::{ClientId, GatewayId, RelayId, ResourceId, SiteId};
 use dns_types::{Query, RecordType, Response};
@@ -892,19 +892,17 @@ impl Relay {
         payload: &[u8],
         now: Timestamp,
     ) -> Vec<(SocketAddr, SocketAddr, Vec<u8>)> {
-        let now_utc = self.started.1 + Duration::try_from(now.duration_since(self.started.0)).unwrap_or_default();
+        let now_utc = self.started.1
+            + Duration::try_from(now.duration_since(self.started.0)).unwrap_or_default();
         let mut datagrams = Vec::new();
 
         if to == RELAY_SOCKET.into() {
-            if let Some((port, peer)) =
-                self.server
-                    .handle_client_input(
-                    payload,
-                    ClientSocket::new(from),
-                    self.anchor.to_std(now),
-                    now_utc,
-                )
-            {
+            if let Some((port, peer)) = self.server.handle_client_input(
+                payload,
+                ClientSocket::new(from),
+                self.anchor.to_instant(now),
+                now_utc,
+            ) {
                 let from = SocketAddr::new(to.ip(), port.value());
                 datagrams.push((from, peer.into_socket(), payload[4..].to_vec()));
             }
@@ -912,7 +910,7 @@ impl Relay {
             payload,
             PeerSocket::new(from),
             AllocationPort::new(to.port()),
-            self.anchor.to_std(now),
+            self.anchor.to_instant(now),
         ) {
             let mut message = vec![0; 4];
             let len = u16::try_from(payload.len()).unwrap();

@@ -6,10 +6,10 @@
 
 use fast_random_state::FastRandomState;
 use ip_packet::{Icmpv4Type, Icmpv6Type, IpPacket, Protocol};
+use jiff::Timestamp;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::Duration;
-use jiff::Timestamp;
 
 #[derive(Default, Debug)]
 pub(crate) struct ConnTrack {
@@ -185,10 +185,9 @@ impl ConnTrack {
 
     pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         for map in [&mut self.initiated, &mut self.received] {
-            for _ in map
-                .extract_if(|key, last_seen| Duration::try_from(now.duration_since(*last_seen)).unwrap_or_default() >= ttl(key))
-            {
-            }
+            for _ in map.extract_if(|key, last_seen| {
+                Duration::try_from(now.duration_since(*last_seen)).unwrap_or_default() >= ttl(key)
+            }) {}
         }
     }
 }

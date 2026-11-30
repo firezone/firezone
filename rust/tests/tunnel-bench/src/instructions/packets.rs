@@ -1,5 +1,5 @@
-use std::collections::VecDeque;
 use jiff::Timestamp;
+use std::collections::VecDeque;
 
 use crate::callgrind;
 use crate::fixture::{AnyHost, Host, Resource, connect, tun_batches};

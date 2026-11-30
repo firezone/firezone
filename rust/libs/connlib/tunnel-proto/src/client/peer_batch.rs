@@ -1,5 +1,5 @@
-use std::net::SocketAddr;
 use jiff::Timestamp;
+use std::net::SocketAddr;
 
 use anyhow::Result;
 use connlib_model::ClientOrGatewayId;

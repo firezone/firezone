@@ -30,9 +30,9 @@ pub fn is_in_device_domain(domain: &dns_types::DomainName) -> bool {
 use crate::dns::pattern::Candidate;
 use anyhow::Result;
 use dns_types::DoHUrl;
+use jiff::Timestamp;
 use logging::err_with_src;
 use std::net::SocketAddr;
-use jiff::Timestamp;
 
 pub const DNS_PORT: u16 = 53;
 

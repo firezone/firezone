@@ -1,8 +1,8 @@
 use connlib_model::{ClientId, ClientOrGatewayId, GatewayId, RelayId, ResourceId, Site, SiteId};
-use jiff::Timestamp;
 use dns_types::DomainName;
 use ip_packet::Protocol;
 use itertools::Itertools;
+use jiff::Timestamp;
 use smallvec::SmallVec;
 use std::{
     collections::{BTreeMap, BTreeSet},

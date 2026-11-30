@@ -1,5 +1,4 @@
 use super::buffered_transmits::BufferedTransmits;
-use jiff::Timestamp;
 use super::dns_records::record_ip;
 use super::fake_portal::FakePortal;
 use super::network::{Host, HostId, RoutingTable};
@@ -14,6 +13,7 @@ use crate::resource as client;
 use crate::tunnel_transition::Transition;
 use connlib_model::{ClientId, ClientOrGatewayId, GatewayId, PublicKey, RelayId, StaticSecret};
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 use rand::SeedableRng;
 use rand::distr::SampleString;
 use sha2::Digest;
@@ -1489,7 +1489,9 @@ impl RealTunnelSystem {
                 (
                     relay_id,
                     relay.map(
-                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now_utc, self.clock.anchor()),
+                        |seed, ip4, ip6| {
+                            RealRelay::new(seed, ip4, ip6, now_utc, self.clock.anchor())
+                        },
                         debug_span!("relay", %relay_id),
                     ),
                 )
@@ -1536,7 +1538,9 @@ impl RealTunnelSystem {
                 (
                     rid,
                     relay.map(
-                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now_utc, self.clock.anchor()),
+                        |seed, ip4, ip6| {
+                            RealRelay::new(seed, ip4, ip6, now_utc, self.clock.anchor())
+                        },
                         debug_span!("relay", %rid),
                     ),
                 )

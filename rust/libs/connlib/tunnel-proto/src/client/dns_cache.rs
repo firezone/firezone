@@ -1,5 +1,5 @@
-use std::time::Duration;
 use jiff::Timestamp;
+use std::time::Duration;
 use std::{fmt, net::IpAddr};
 
 use dns_types::{DomainName, RecordType, ResponseBuilder, ResponseCode, Ttl};
@@ -22,7 +22,8 @@ impl DnsCache {
 
         let records = entry.value.records().map(|r| {
             let original_ttl = r.ttl();
-            let elapsed = Duration::try_from(now.duration_since(entry.inserted_at)).unwrap_or_default();
+            let elapsed =
+                Duration::try_from(now.duration_since(entry.inserted_at)).unwrap_or_default();
             let elapsed_secs = elapsed.as_secs().min(original_ttl.as_secs() as u64);
             let new_ttl =
                 Ttl::from_secs(original_ttl.as_secs().saturating_sub(elapsed_secs as u32));
@@ -245,7 +246,11 @@ mod tests {
         let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
             panic!("Unexpected result")
         };
-        cache.insert("example.com".parse().unwrap(), &response, Timestamp::constant(1_700_000_000, 0));
+        cache.insert(
+            "example.com".parse().unwrap(),
+            &response,
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         let result = cache.try_answer(&query, Timestamp::constant(1_700_000_000, 0));
 

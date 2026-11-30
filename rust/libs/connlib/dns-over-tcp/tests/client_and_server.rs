@@ -22,8 +22,11 @@ fn smoke() {
 
     let resolver_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 1), 53));
 
-    let mut dns_client =
-        dns_over_tcp::Client::new(Timestamp::constant(1_700_000_000, 0), Duration::from_secs(10), [0u8; 32]);
+    let mut dns_client = dns_over_tcp::Client::new(
+        Timestamp::constant(1_700_000_000, 0),
+        Duration::from_secs(10),
+        [0u8; 32],
+    );
     dns_client.set_source_interface(ipv4, ipv6);
 
     let mut dns_server = dns_over_tcp::Server::new(Timestamp::constant(1_700_000_000, 0));
@@ -60,8 +63,11 @@ fn concurrent_queries_with_same_id() {
 
     let resolver_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 1), 53));
 
-    let mut dns_client =
-        dns_over_tcp::Client::new(Timestamp::constant(1_700_000_000, 0), Duration::from_secs(10), [0u8; 32]);
+    let mut dns_client = dns_over_tcp::Client::new(
+        Timestamp::constant(1_700_000_000, 0),
+        Duration::from_secs(10),
+        [0u8; 32],
+    );
     dns_client.set_source_interface(ipv4, ipv6);
 
     let mut dns_server = dns_over_tcp::Server::new(Timestamp::constant(1_700_000_000, 0));
@@ -115,8 +121,11 @@ fn no_panic_after_set_listen_address() {
     let resolver_addr2 = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 2), 53));
     let resolver_addr3 = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 3), 53));
 
-    let mut dns_client =
-        dns_over_tcp::Client::new(Timestamp::constant(1_700_000_000, 0), Duration::from_secs(10), [0u8; 32]);
+    let mut dns_client = dns_over_tcp::Client::new(
+        Timestamp::constant(1_700_000_000, 0),
+        Duration::from_secs(10),
+        [0u8; 32],
+    );
     dns_client.set_source_interface(ipv4, ipv6);
 
     let mut dns_server = dns_over_tcp::Server::new(Timestamp::constant(1_700_000_000, 0));

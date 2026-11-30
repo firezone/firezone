@@ -6,9 +6,9 @@ use std::{
     task::{Context, Poll, Wake, Waker},
 };
 
-use jiff::Timestamp;
 use ip_packet::IpPacket;
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use snownet::Transmit;
 use socket_factory::{DatagramBatch, DatagramOut};
 use tun::PacketBatch;

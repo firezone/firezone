@@ -9,6 +9,7 @@
 
 mod device;
 
+use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::poll_fn;
 use std::net::SocketAddr;
@@ -17,7 +18,6 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::task::Poll;
 use std::thread::JoinHandle;
 use std::time::Duration;
-use jiff::Timestamp;
 
 use anyhow::ErrorExt as _;
 use criterion::measurement::Measurement;

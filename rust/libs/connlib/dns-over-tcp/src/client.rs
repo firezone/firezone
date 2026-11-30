@@ -5,10 +5,10 @@ use std::{
     time::Duration,
 };
 
-use jiff::Timestamp;
 use crate::codec;
 use anyhow::{Context as _, Result, anyhow, bail};
 use ip_packet::{IpPacket, Layer4Protocol};
+use jiff::Timestamp;
 use l3_tcp::{
     InMemoryDevice, Interface, PollResult, SocketSet, create_interface, create_tcp_socket,
 };

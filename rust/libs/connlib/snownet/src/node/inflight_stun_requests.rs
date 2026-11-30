@@ -3,8 +3,8 @@ use std::{
     time::Duration,
 };
 
-use jiff::Timestamp;
 use is::stun::TransId;
+use jiff::Timestamp;
 
 /// For how long we will at most keep around an inflight STUN request ID.
 const TTL: Duration = Duration::from_secs(10);

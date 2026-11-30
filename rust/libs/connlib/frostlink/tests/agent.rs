@@ -7,9 +7,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+use jiff::Timestamp;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
-use jiff::Timestamp;
 
 use frostlink::{
     Agent, Candidate, CandidateKind, Event, PROBE_BUDGET, PROBE_BURST_GAPS, PROBE_DST, PROBE_SRC,
@@ -1015,7 +1015,9 @@ impl AgentExt for Agent {
         path: Pair,
         now: Timestamp,
     ) -> Result<(), sanstun::Error> {
-        let Ok(sanstun::Received::Message(packet)) = interface.receive(path.1, bytes, anchor().to_std(now)) else {
+        let Ok(sanstun::Received::Message(packet)) =
+            interface.receive(path.1, bytes, anchor().to_instant(now))
+        else {
             panic!("expected a verified packet");
         };
         match packet {
@@ -1025,10 +1027,12 @@ impl AgentExt for Agent {
             sanstun::ReceivedMessage::HandshakeResponse(response) => {
                 self.handle_handshake_response(tunnel, response, bytes, path, now, &anchor())
             }
-            sanstun::ReceivedMessage::CookieReply(reply) => tunnel.handle_cookie_reply(reply, anchor().to_std(now)),
-            sanstun::ReceivedMessage::TransportData(data) => {
-                tunnel.begin_decapsulate(data, anchor().to_std(now)).map(drop)
+            sanstun::ReceivedMessage::CookieReply(reply) => {
+                tunnel.handle_cookie_reply(reply, anchor().to_instant(now))
             }
+            sanstun::ReceivedMessage::TransportData(data) => tunnel
+                .begin_decapsulate(data, anchor().to_instant(now))
+                .map(drop),
         }
     }
 
@@ -1164,18 +1168,20 @@ impl Handshake {
             .new_tunnel(
                 responder_interface.static_public(),
                 sanstun::TunnelConfig::default(),
-                anchor().to_std(now),
+                anchor().to_instant(now),
             )
             .unwrap();
         let responder = responder_interface
             .new_tunnel(
                 initiator_interface.static_public(),
                 sanstun::TunnelConfig::default(),
-                anchor().to_std(now),
+                anchor().to_instant(now),
             )
             .unwrap();
 
-        let init = initiator.restart_handshake(anchor().to_std(now)).expect("expected init");
+        let init = initiator
+            .restart_handshake(anchor().to_instant(now))
+            .expect("expected init");
 
         Self {
             initiator,
@@ -1189,18 +1195,17 @@ impl Handshake {
 
     fn with_response(mut self, now: Timestamp) -> Self {
         let Ok(sanstun::Received::Message(sanstun::ReceivedMessage::HandshakeInitiation(init))) =
-            self.responder_interface
-                .receive(
-                    "127.0.0.1:1".parse().unwrap(),
-                    &self.init,
-                    anchor().to_std(now),
-                )
+            self.responder_interface.receive(
+                "127.0.0.1:1".parse().unwrap(),
+                &self.init,
+                anchor().to_instant(now),
+            )
         else {
             panic!("expected init");
         };
         let response = self
             .responder
-            .handle_handshake_initiation(init, anchor().to_std(now))
+            .handle_handshake_initiation(init, anchor().to_instant(now))
             .unwrap();
         self.response = response.to_vec();
         self
@@ -1210,12 +1215,12 @@ impl Handshake {
 fn interface(now: Timestamp, seed: u8, static_private: u8) -> sanstun::Interface {
     sanstun::Interface::new(
         Zeroizing::new([seed; 32]),
-        anchor().to_std(now),
+        anchor().to_instant(now),
         Duration::from_secs(1),
     )
-        .with_static_private(sanstun::StaticSecret::from(Zeroizing::new(
-            [static_private; 32],
-        )))
+    .with_static_private(sanstun::StaticSecret::from(Zeroizing::new(
+        [static_private; 32],
+    )))
 }
 
 /// Mismatched keypair: every message is rejected.
@@ -1224,7 +1229,11 @@ fn reject_all() -> sanstun::Tunnel {
     let peer = interface(now, 98, 4).static_public();
 
     interface(now, 99, 3)
-        .new_tunnel(peer, sanstun::TunnelConfig::default(), anchor().to_std(now))
+        .new_tunnel(
+            peer,
+            sanstun::TunnelConfig::default(),
+            anchor().to_instant(now),
+        )
         .unwrap()
 }
 

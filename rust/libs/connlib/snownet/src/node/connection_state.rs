@@ -1,11 +1,7 @@
-use std::{
-    fmt,
-    net::SocketAddr,
-    time::Duration,
-};
+use std::{fmt, net::SocketAddr, time::Duration};
 
-use jiff::Timestamp;
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 use ringbuffer::AllocRingBuffer;
 
 use crate::IceConfig;

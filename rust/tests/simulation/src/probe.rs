@@ -4,9 +4,9 @@ use std::{
     time::Duration,
 };
 
-use jiff::Timestamp;
 use connlib_model::{ClientId, GatewayId, ResourceId};
 use ip_packet::{IpPacket, Protocol, UnsupportedProtocol};
+use jiff::Timestamp;
 
 use crate::model_client::ModelClient;
 use crate::model_gateway::ModelGateway;

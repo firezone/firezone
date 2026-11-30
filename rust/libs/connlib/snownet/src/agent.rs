@@ -223,7 +223,7 @@ impl Agent {
 
     pub(crate) fn handle_stun_packet(&mut self, now: Timestamp, p: StunPacket<'_>) -> bool {
         match self {
-            Self::Ice(a, anchor) => a.handle_packet(anchor.to_std(now), p),
+            Self::Ice(a, anchor) => a.handle_packet(anchor.to_instant(now), p),
             Self::Frostlink(_) => false,
         }
     }
@@ -249,14 +249,14 @@ impl Agent {
 
     pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         match self {
-            Self::Ice(a, anchor) => a.handle_timeout(anchor.to_std(now)),
+            Self::Ice(a, anchor) => a.handle_timeout(anchor.to_instant(now)),
             Self::Frostlink(agent) => agent.handle_timeout(now),
         }
     }
 
     pub(crate) fn poll_timeout(&mut self) -> Option<Timestamp> {
         match self {
-            Self::Ice(a, anchor) => a.poll_timeout().map(|t| anchor.from_std(t)),
+            Self::Ice(a, anchor) => a.poll_timeout().map(|t| anchor.to_timestamp(t)),
             Self::Frostlink(agent) => agent.poll_timeout(),
         }
     }

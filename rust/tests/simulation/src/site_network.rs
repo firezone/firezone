@@ -4,12 +4,12 @@ use crate::{
     echo::echo_reply,
     tcp,
 };
-use jiff::Timestamp;
 use anyhow::{Result, bail};
 use dns_types::DomainName;
 use ip_network::IpNetwork;
 use ip_network_table::IpNetworkTable;
 use ip_packet::{IcmpEchoHeader, Icmpv4Type, Icmpv6Type, IpPacket};
+use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter,

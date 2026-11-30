@@ -3,9 +3,9 @@ use std::{
     net::SocketAddr,
 };
 
-use jiff::Timestamp;
 use anyhow::{Context, Result};
 use ip_packet::{IpPacket, Layer4Protocol};
+use jiff::Timestamp;
 use l3_tcp::Socket;
 
 use crate::{os::SimulatedOs, probe::ProbeId};

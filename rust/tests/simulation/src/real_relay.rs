@@ -2,11 +2,11 @@ use super::{
     buffered_transmits::BufferedTransmits,
     network::{ExecMutScope, Host},
 };
-use jiff::Timestamp;
 use bufferpool::Bytes;
 use bytecodec::{DecodeExt as _, EncodeExt as _};
 use connlib_model::RelayId;
 use ip_packet::Ecn;
+use jiff::Timestamp;
 use rand::{SeedableRng as _, rngs::StdRng};
 use relay_server_proto::{
     AddressFamily, AllocationPort, Attribute, ChannelData, ClientSocket, IpStack, PeerSocket,
@@ -166,9 +166,12 @@ impl RealRelay {
             });
         }
 
-        let (port, peer) = self
-            .server
-            .handle_client_input(&payload, client, self.anchor.to_std(now), now_utc)?;
+        let (port, peer) = self.server.handle_client_input(
+            &payload,
+            client,
+            self.anchor.to_instant(now),
+            now_utc,
+        )?;
 
         let payload = Bytes::copied_from(
             ChannelData::parse(&payload)
@@ -253,9 +256,9 @@ impl RealRelay {
         port: AllocationPort,
         now: Timestamp,
     ) -> Option<Transmit> {
-        let (client, channel) = self
-            .server
-            .handle_peer_traffic(&payload, peer, port, self.anchor.to_std(now))?;
+        let (client, channel) =
+            self.server
+                .handle_peer_traffic(&payload, peer, port, self.anchor.to_instant(now))?;
 
         let mut header = [0; 4];
         relay_server_proto::ChannelData::encode_header_to_slice(
@@ -312,7 +315,7 @@ impl Host<RealRelay> {
         now_utc: SystemTime,
     ) {
         self.exec_mut(|r| {
-            let now = r.anchor.to_std(now);
+            let now = r.anchor.to_instant(now);
             if r.server.poll_timeout().is_some_and(|t| t <= now) {
                 r.server.handle_timeout(now)
             }

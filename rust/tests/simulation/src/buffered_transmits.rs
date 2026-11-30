@@ -1,11 +1,7 @@
 use super::network::Host;
 use jiff::Timestamp;
 use snownet::Transmit;
-use std::{
-    cmp::Reverse,
-    collections::BinaryHeap,
-    time::Duration,
-};
+use std::{cmp::Reverse, collections::BinaryHeap, time::Duration};
 
 /// A buffer for network packets that need to be handled at a certain point in time.
 #[derive(Debug, Clone, Default)]

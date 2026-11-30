@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
-use jiff::Timestamp;
 use fast_random_state::FastRandomState;
 use ip_packet::Ecn;
 use is::Candidate;
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use otel_instruments::Counter;
 use rand::{Rng, SeedableRng as _, rngs::StdRng, seq::IteratorRandom as _};
 use relay_client_proto::{Allocation, CredentialUpdate, FreeReason};

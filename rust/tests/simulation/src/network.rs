@@ -1,9 +1,9 @@
 use crate::buffered_transmits::BufferedTransmits;
-use jiff::Timestamp;
 use anyhow::{Context as _, Result, bail};
 use connlib_model::{ClientId, GatewayId, RelayId};
 use ip_network::IpNetwork;
 use ip_network_table::IpNetworkTable;
+use jiff::Timestamp;
 use snownet::Transmit;
 use std::{
     collections::BTreeMap,
@@ -206,7 +206,8 @@ impl Nat {
 
         let timeout = self.expiry.timeout;
         for _ in self.bindings.extract_if(.., |_, binding| {
-            Duration::try_from(now.duration_since(binding.refreshed_at)).unwrap_or_default() >= timeout
+            Duration::try_from(now.duration_since(binding.refreshed_at)).unwrap_or_default()
+                >= timeout
         }) {}
 
         let destination = match self.mapping {
@@ -257,7 +258,9 @@ impl Nat {
 
     fn ingress(&mut self, src: SocketAddr, dst: SocketAddr, now: Timestamp) -> Result<SocketAddr> {
         let timeout = self.expiry.timeout;
-        let fresh = move |sent_at: &Timestamp| Duration::try_from(now.duration_since(*sent_at)).unwrap_or_default() < timeout;
+        let fresh = move |sent_at: &Timestamp| {
+            Duration::try_from(now.duration_since(*sent_at)).unwrap_or_default() < timeout
+        };
 
         let destination = match dst.ip() {
             IpAddr::V4(ip) => {
@@ -424,7 +427,9 @@ impl PollTimeout for RealGateway {
 
 impl PollTimeout for RealRelay {
     fn poll_timeout(&mut self) -> Option<Timestamp> {
-        self.server.poll_timeout().map(|t| self.anchor.from_std(t))
+        self.server
+            .poll_timeout()
+            .map(|t| self.anchor.to_timestamp(t))
     }
 }
 
@@ -570,7 +575,11 @@ impl RoutingTable {
     ///
     /// Returns the receiving host and the packet with the source it sees and the address it is
     /// delivered to, or `None` if the network drops the packet.
-    pub(crate) fn route(&mut self, transmit: Transmit, now: Timestamp) -> Option<(HostId, Transmit)> {
+    pub(crate) fn route(
+        &mut self,
+        transmit: Transmit,
+        now: Timestamp,
+    ) -> Option<(HostId, Transmit)> {
         let src = transmit
             .src
             .expect("`src` should always be set in these tests");

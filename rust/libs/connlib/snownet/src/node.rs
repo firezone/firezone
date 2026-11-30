@@ -24,6 +24,7 @@ use is::stun::{StunMessage, StunPacket};
 use is::{Candidate, CandidateKind, IceConnectionState};
 use is::{IceAgent, IceAgentEvent};
 use itertools::Itertools;
+use jiff::Timestamp;
 use opentelemetry::metrics::Histogram;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -35,7 +36,6 @@ use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
-use jiff::Timestamp;
 use std::{collections::VecDeque, net::SocketAddr};
 use std::{iter, mem};
 use stun_codec::rfc5389::attributes::{Realm, Username};
@@ -192,7 +192,7 @@ where
     pub fn new(seed: [u8; 32], now: Timestamp, unix_ts: Duration, anchor: clock::Anchor) -> Self {
         let mut rng = StdRng::from_seed(seed);
         let allocations = Allocations::new(&mut rng);
-        let interface = new_interface(&mut rng, anchor.to_std(now), unix_ts);
+        let interface = new_interface(&mut rng, anchor.to_instant(now), unix_ts);
 
         Self {
             rng,
@@ -270,8 +270,9 @@ where
 
         self.interface = new_interface(
             &mut self.rng,
-            self.anchor.to_std(now),
-            self.unix_ts + Duration::try_from(now.duration_since(self.unix_now)).unwrap_or_default(),
+            self.anchor.to_instant(now),
+            self.unix_ts
+                + Duration::try_from(now.duration_since(self.unix_now)).unwrap_or_default(),
         );
 
         tracing::debug!(%num_connections, "Closed all connections as part of reconnecting");
@@ -446,7 +447,9 @@ where
         // each side.
         if let Agent::Frostlink(agent) = &mut connection.agent
             && matches!(ice_role, IceRole::Controlling)
-            && let Some(init) = connection.tunnel.initiate_handshake(connection.anchor.to_std(now))
+            && let Some(init) = connection
+                .tunnel
+                .initiate_handshake(connection.anchor.to_instant(now))
         {
             agent.send_handshake_initiation(init, now);
         }
@@ -504,7 +507,7 @@ where
         c.tunnel
             .set_rekey_attempt_time(SUSPECTED_REKEY_ATTEMPT_TIME);
 
-        if let Some(init) = c.tunnel.restart_handshake(c.anchor.to_std(now)) {
+        if let Some(init) = c.tunnel.restart_handshake(c.anchor.to_instant(now)) {
             agent.send_handshake_initiation(init, now);
         }
     }
@@ -544,8 +547,11 @@ where
 
     pub fn connection_id(&self, key: sanstun::PublicKey, now: Timestamp) -> Option<TId> {
         self.connections.iter_established().find_map(|(id, c)| {
-            (c.remote_pub_key == key && c.tunnel.time_since_last_handshake(c.anchor.to_std(now)).is_some())
-                .then_some(id)
+            (c.remote_pub_key == key
+                && c.tunnel
+                    .time_since_last_handshake(c.anchor.to_instant(now))
+                    .is_some())
+            .then_some(id)
         })
     }
 
@@ -999,7 +1005,9 @@ where
         let config = sanstun::TunnelConfig::default().with_preshared_key(
             sanstun::PresharedKey::from(Zeroizing::new(*preshared_key.as_bytes())),
         );
-        let mut tunnel = self.interface.new_tunnel(remote, config, self.anchor.to_std(now))?;
+        let mut tunnel = self
+            .interface
+            .new_tunnel(remote, config, self.anchor.to_instant(now))?;
         // With classic ICE, a 90s rekey-attempt time is bad UX: ICE can think
         // the pair is fine while WireGuard is desynced and stuck, so we shorten
         // it to roughly our ICE timeout to fail fast and re-establish.
@@ -1209,7 +1217,10 @@ where
         channel: Option<u16>,
         now: Timestamp,
     ) -> ControlFlow<Result<()>, DecapsulateBatch<'_>> {
-        let parsed_packet = match self.interface.receive(from, packet, self.anchor.to_std(now)) {
+        let parsed_packet = match self
+            .interface
+            .receive(from, packet, self.anchor.to_instant(now))
+        {
             Ok(sanstun::Received::Message(parsed_packet)) => parsed_packet,
             Ok(sanstun::Received::SendCookieReply(reply)) => {
                 tracing::debug!(%from, "Replying with cookie under load");
@@ -1601,7 +1612,11 @@ impl<RId> Connection<RId> {
     fn poll_timeout(&mut self) -> Option<Timestamp> {
         let timeout = iter::empty()
             .chain(self.agent.poll_timeout())
-            .chain(self.tunnel.poll_timeout().map(|t| self.anchor.from_std(t)))
+            .chain(
+                self.tunnel
+                    .poll_timeout()
+                    .map(|t| self.anchor.to_timestamp(t)),
+            )
             .chain(self.candidate_timeout)
             .chain(self.disconnect_timeout())
             .chain(self.state.poll_timeout(&self.agent))
@@ -1694,7 +1709,7 @@ where
 
             // Advance unconditionally, even in `Connecting`, so a stuck bootstrap eventually
             // surfaces `ConnectionExpired` instead of hanging.
-            self.tunnel.handle_timeout(self.anchor.to_std(now));
+            self.tunnel.handle_timeout(self.anchor.to_instant(now));
         }
 
         self.handle_tunnel_events(cid, allocations, transmits, pending_events, now);
@@ -1717,7 +1732,8 @@ where
                     let existing = self.disconnected_at.take();
 
                     if let Some(disconnected_at) = existing {
-                        let offline = Duration::try_from(now.duration_since(disconnected_at)).unwrap_or_default();
+                        let offline = Duration::try_from(now.duration_since(disconnected_at))
+                            .unwrap_or_default();
 
                         tracing::debug!(?offline, "ICE agent reconnected");
                     }
@@ -1927,8 +1943,8 @@ where
                     started_at,
                     confirmed_at,
                 } => {
-                    let started_at = self.anchor.from_std(started_at);
-                    let confirmed_at = self.anchor.from_std(confirmed_at);
+                    let started_at = self.anchor.to_timestamp(started_at);
+                    let confirmed_at = self.anchor.to_timestamp(confirmed_at);
                     self.first_handshake_completed_at = Some(confirmed_at);
                     self.agent.confirm_session(confirmed_at);
 
@@ -2038,7 +2054,7 @@ where
             }
         };
 
-        let batch = self.tunnel.begin_encapsulate(self.anchor.to_std(now))?;
+        let batch = self.tunnel.begin_encapsulate(self.anchor.to_instant(now))?;
 
         let channel = match relay {
             Some((peer, allocation)) => {
@@ -2080,12 +2096,16 @@ where
         match packet {
             sanstun::ReceivedMessage::HandshakeInitiation(init) => {
                 let result = match &mut self.agent {
-                    Agent::Frostlink(agent) => {
-                        agent.handle_handshake_initiation(&mut self.tunnel, init, path, now, &self.anchor)
-                    }
+                    Agent::Frostlink(agent) => agent.handle_handshake_initiation(
+                        &mut self.tunnel,
+                        init,
+                        path,
+                        now,
+                        &self.anchor,
+                    ),
                     Agent::Ice(..) => self
                         .tunnel
-                        .handle_handshake_initiation(init, self.anchor.to_std(now))
+                        .handle_handshake_initiation(init, self.anchor.to_instant(now))
                         .map(|reply| self.buffer_or_send(&cid, reply, allocations, transmits, now)),
                 };
 
@@ -2103,7 +2123,7 @@ where
                     ),
                     Agent::Ice(..) => self
                         .tunnel
-                        .handle_handshake_response(response, self.anchor.to_std(now))
+                        .handle_handshake_response(response, self.anchor.to_instant(now))
                         .map(|reply| self.buffer_or_send(&cid, reply, allocations, transmits, now)),
                 };
                 if result.is_ok() {
@@ -2114,11 +2134,14 @@ where
             }
             sanstun::ReceivedMessage::CookieReply(reply) => ControlFlow::Break(
                 self.tunnel
-                    .handle_cookie_reply(reply, self.anchor.to_std(now))
+                    .handle_cookie_reply(reply, self.anchor.to_instant(now))
                     .context("cookie reply"),
             ),
             sanstun::ReceivedMessage::TransportData(data) => {
-                match self.tunnel.begin_decapsulate(data, self.anchor.to_std(now)) {
+                match self
+                    .tunnel
+                    .begin_decapsulate(data, self.anchor.to_instant(now))
+                {
                     Ok(batch) => ControlFlow::Continue(batch),
                     Err(e) => ControlFlow::Break(Err(anyhow::Error::new(e).context("data packet"))),
                 }
@@ -2142,7 +2165,7 @@ where
         if !probes.is_empty() {
             let probes = self
                 .tunnel
-                .commit_decapsulate(probes, self.anchor.to_std(now))
+                .commit_decapsulate(probes, self.anchor.to_instant(now))
                 .context("Failed to commit path probes")
                 .with_context(|| format!("cid={cid}"))?;
 
@@ -2164,7 +2187,7 @@ where
 
         let committed = self
             .tunnel
-            .commit_decapsulate(data, self.anchor.to_std(now))
+            .commit_decapsulate(data, self.anchor.to_instant(now))
             .context("Failed to commit data packets")
             .with_context(|| format!("cid={cid}"))?;
 
@@ -2292,17 +2315,16 @@ where
         // If we have sent a handshake in the last 20s, don't bother making a new session.
         // Our re-key timeout is 15s, meaning if more than 20s have passed and we are still
         // here, we have a working connection and can refresh it.
-        if let Some(last_handshake) = self
-            .last_proactive_handshake_sent_at
-            .map(|last_sent_at| Duration::try_from(now.duration_since(last_sent_at)).unwrap_or_default())
-            && last_handshake < Duration::from_secs(20)
+        if let Some(last_handshake) = self.last_proactive_handshake_sent_at.map(|last_sent_at| {
+            Duration::try_from(now.duration_since(last_sent_at)).unwrap_or_default()
+        }) && last_handshake < Duration::from_secs(20)
         {
             tracing::debug!(?last_handshake, "Suppressing repeated handshake");
 
             return;
         }
 
-        let Some(bytes) = self.tunnel.initiate_handshake(self.anchor.to_std(now)) else {
+        let Some(bytes) = self.tunnel.initiate_handshake(self.anchor.to_instant(now)) else {
             tracing::debug!("Another handshake is already in progress");
 
             return;
@@ -2671,7 +2693,8 @@ mod tests {
 
         for use_frostlink in [false, true] {
             let now = Timestamp::constant(1_700_000_000, 0);
-            let mut node = Node::<u32, u32>::new([0; 32], now, Duration::ZERO, crate::test_anchor());
+            let mut node =
+                Node::<u32, u32>::new([0; 32], now, Duration::ZERO, crate::test_anchor());
             node.set_additional_host_candidates(BTreeSet::from([host]), now);
             node.update_relays(
                 BTreeSet::new(),

@@ -1,5 +1,5 @@
-use std::time::Duration;
 use jiff::Timestamp;
+use std::time::Duration;
 
 pub(crate) struct PairRetransmit {
     /// `None` once the ladder is spent: it runs once and stops, leaving further

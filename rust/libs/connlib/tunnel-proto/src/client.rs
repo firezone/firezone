@@ -56,6 +56,7 @@ use fast_random_state::FastRandomState;
 use ip_network::{IpNetwork, Ipv4Network, Ipv6Network};
 use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, Protocol};
 use itertools::Itertools;
+use jiff::Timestamp;
 use logging::{unwrap_or_debug, unwrap_or_warn};
 use secrecy::ExposeSecret as _;
 use snownet::{Node, RelaySocket};
@@ -64,7 +65,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ops::ControlFlow;
 use std::time::Duration;
-use jiff::Timestamp;
 use std::{io, iter};
 use zeroize::Zeroizing;
 
@@ -946,7 +946,8 @@ impl ClientState {
             Err(e) => attributes.extend(otel_attributes::error_layers(e)),
         }
         self.dns_lookup_duration.record(
-            Duration::try_from(now.duration_since(response.started_at)).unwrap_or_default()
+            Duration::try_from(now.duration_since(response.started_at))
+                .unwrap_or_default()
                 .as_secs_f64(),
             &attributes,
         );
@@ -1909,7 +1910,8 @@ impl ClientState {
         for (query, (local, remote, _)) in
             self.dns_streams_by_upstream_query
                 .extract_if(|_, (_, _, started_at)| {
-                    Duration::try_from(now.duration_since(*started_at)).unwrap_or_default() >= DNS_STREAM_TIMEOUT
+                    Duration::try_from(now.duration_since(*started_at)).unwrap_or_default()
+                        >= DNS_STREAM_TIMEOUT
                 })
         {
             tracing::debug!(?query, %local, %remote, "Discarding stale DNS stream");
@@ -3364,8 +3366,14 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
 
-        client_state.upsert_resource(Resource::Cidr(resource1.clone()), Timestamp::constant(1_700_000_000, 0));
-        client_state.upsert_resource(Resource::Cidr(resource2.clone()), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            Resource::Cidr(resource1.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        client_state.upsert_resource(
+            Resource::Cidr(resource2.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         assert_eq!(
             hashset(client_state.routes()),
@@ -3381,8 +3389,14 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
 
-        client_state.upsert_resource(Resource::Cidr(resource1.clone()), Timestamp::constant(1_700_000_000, 0));
-        client_state.upsert_resource(Resource::Dns(resource2.clone()), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            Resource::Cidr(resource1.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        client_state.upsert_resource(
+            Resource::Dns(resource2.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3392,7 +3406,10 @@ mod proptests {
             ])
         );
 
-        client_state.upsert_resource(Resource::Cidr(resource3.clone()), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            Resource::Cidr(resource3.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3410,14 +3427,20 @@ mod proptests {
         #[strategy(any_ip_network(8))] new_address: IpNetwork,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Cidr(resource.clone()), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            Resource::Cidr(resource.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         let updated_resource = CidrResource {
             address: new_address,
             ..resource
         };
 
-        client_state.upsert_resource(Resource::Cidr(updated_resource.clone()), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            Resource::Cidr(updated_resource.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3437,8 +3460,14 @@ mod proptests {
         #[strategy(cidr_resource())] cidr_resource: CidrResource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Dns(dns_resource.clone()), Timestamp::constant(1_700_000_000, 0));
-        client_state.upsert_resource(Resource::Cidr(cidr_resource.clone()), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            Resource::Dns(dns_resource.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        client_state.upsert_resource(
+            Resource::Cidr(cidr_resource.clone()),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         client_state.remove_resource(dns_resource.id, Timestamp::constant(1_700_000_000, 0));
 
@@ -3467,8 +3496,14 @@ mod proptests {
         #[strategy(cidr_resource())] cidr_resource2: CidrResource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Dns(dns_resource1), Timestamp::constant(1_700_000_000, 0));
-        client_state.upsert_resource(Resource::Cidr(cidr_resource1), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            Resource::Dns(dns_resource1),
+            Timestamp::constant(1_700_000_000, 0),
+        );
+        client_state.upsert_resource(
+            Resource::Cidr(cidr_resource1),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         client_state.replace_resources(
             vec![
@@ -3580,12 +3615,18 @@ mod proptests {
         #[strategy(resource())] single_site_resource: Resource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(single_site_resource.clone(), Timestamp::constant(1_700_000_000, 0));
+        client_state.upsert_resource(
+            single_site_resource.clone(),
+            Timestamp::constant(1_700_000_000, 0),
+        );
         for r in &multi_site_resources {
             client_state.upsert_resource(r.clone(), Timestamp::constant(1_700_000_000, 0));
         }
 
-        client_state.set_resource_offline(single_site_resource.id(), Timestamp::constant(1_700_000_000, 0));
+        client_state.set_resource_offline(
+            single_site_resource.id(),
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         assert_eq!(
             client_state.resource_status(&single_site_resource),

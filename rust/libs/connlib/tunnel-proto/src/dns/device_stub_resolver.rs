@@ -3,9 +3,9 @@ use crate::{
     expiring_map::{self, ExpiringMap},
     messages::client::FailReason,
 };
-use jiff::Timestamp;
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
+use jiff::Timestamp;
 use smallvec::{SmallVec, smallvec};
 use std::{
     collections::{HashMap, VecDeque},

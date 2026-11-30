@@ -25,6 +25,7 @@ use connlib_model::{ClientId, IceCandidate, PublicKey, RelayId, ResourceId};
 use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};
 use fast_random_state::FastRandomState;
 use ip_packet::{FzP2pControlSlice, IpPacket};
+use jiff::Timestamp;
 use secrecy::ExposeSecret as _;
 use snownet::{IceConfig, IceRole, Node, RelaySocket};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -32,7 +33,6 @@ use std::iter;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use jiff::Timestamp;
 use zeroize::Zeroizing;
 
 pub const TUN_DNS_PORT: u16 = 53535;
@@ -439,7 +439,8 @@ impl GatewayState {
         let gateway_tun = self.tun_ip_config.context("TUN device not configured")?;
 
         let expires_at = expires_at.map(|d| self.unix_ts_clock.instant_at(d, now));
-        let expires_in = expires_at.map(|e| Duration::try_from(e.duration_since(now)).unwrap_or_default());
+        let expires_in =
+            expires_at.map(|e| Duration::try_from(e.duration_since(now)).unwrap_or_default());
 
         tracing::info!(
             cid = %client.id,

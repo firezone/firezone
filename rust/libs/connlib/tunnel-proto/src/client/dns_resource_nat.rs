@@ -4,12 +4,12 @@ use std::{
     time::Duration,
 };
 
-use jiff::Timestamp;
 use anyhow::Result;
 use connlib_model::{GatewayId, ResourceId};
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 
 use crate::{
     dns::resource_stub_resolver::{DnsResourceDomain, DnsResourceDomainId},
@@ -487,8 +487,13 @@ mod tests {
             ip_packet::make::udp_packet(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 0, 0, &[])
                 .unwrap();
 
-        let control_flow =
-            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, packet, Timestamp::constant(1_700_000_000, 0));
+        let control_flow = dns_resource_nat.handle_outgoing(
+            GID,
+            &example_com(),
+            RID,
+            packet,
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         assert!(control_flow.is_break());
     }
@@ -575,8 +580,13 @@ mod tests {
             ip_packet::make::udp_packet(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 0, 0, &[])
                 .unwrap();
 
-        let control_flow =
-            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, app_packet, Timestamp::constant(1_700_000_000, 0));
+        let control_flow = dns_resource_nat.handle_outgoing(
+            GID,
+            &example_com(),
+            RID,
+            app_packet,
+            Timestamp::constant(1_700_000_000, 0),
+        );
 
         assert!(control_flow.is_continue());
         assert!(dns_resource_nat.poll_packet().is_some());

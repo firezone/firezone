@@ -8,9 +8,9 @@ use anyhow::{Context, Result};
 use connlib_model::{ClientId, ResourceId};
 use fast_random_state::FastRandomState;
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 use smallvec::SmallVec;
 use std::collections::{BTreeSet, HashMap};
-use jiff::Timestamp;
 
 /// Peer-level state of a connection with another Client.
 ///
@@ -127,7 +127,8 @@ impl ClientOnClient {
         ingest_token: IngestToken,
         now: Timestamp,
     ) {
-        let expires_in = expires_at.map(|e| std::time::Duration::try_from(e.duration_since(now)).unwrap_or_default());
+        let expires_in = expires_at
+            .map(|e| std::time::Duration::try_from(e.duration_since(now)).unwrap_or_default());
 
         tracing::info!(
             %resource_id,

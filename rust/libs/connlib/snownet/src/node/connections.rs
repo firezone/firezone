@@ -6,12 +6,12 @@ use std::{
     time::Duration,
 };
 
-use jiff::Timestamp;
 use anyhow::{Context as _, Result, bail};
 use deadline_map::{DeadlineMap, PollTimeout};
 use fast_random_state::FastRandomState;
 use ip_packet::IpPacket;
 use is::stun::{StunMessage, TransId};
+use jiff::Timestamp;
 
 use crate::{
     Event,
@@ -66,7 +66,11 @@ where
 {
     const RECENT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-    pub(crate) fn remove_established(&mut self, id: &TId, now: Timestamp) -> Option<Connection<RId>> {
+    pub(crate) fn remove_established(
+        &mut self,
+        id: &TId,
+        now: Timestamp,
+    ) -> Option<Connection<RId>> {
         let connection = self
             .established
             .remove(id)
@@ -480,14 +484,22 @@ where
             }
         }
 
-        self.disconnected_ids
-            .retain(|_, v| Duration::try_from(now.duration_since(*v)).unwrap_or_default() < Self::RECENT_DISCONNECT_TIMEOUT);
-        self.disconnected_public_keys
-            .retain(|_, v| Duration::try_from(now.duration_since(*v)).unwrap_or_default() < Self::RECENT_DISCONNECT_TIMEOUT);
-        self.disconnected_tunnel_ids
-            .retain(|_, v| Duration::try_from(now.duration_since(*v)).unwrap_or_default() < Self::RECENT_DISCONNECT_TIMEOUT);
-        self.disconnected_ufrags
-            .retain(|_, v| Duration::try_from(now.duration_since(*v)).unwrap_or_default() < Self::RECENT_DISCONNECT_TIMEOUT);
+        self.disconnected_ids.retain(|_, v| {
+            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
+                < Self::RECENT_DISCONNECT_TIMEOUT
+        });
+        self.disconnected_public_keys.retain(|_, v| {
+            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
+                < Self::RECENT_DISCONNECT_TIMEOUT
+        });
+        self.disconnected_tunnel_ids.retain(|_, v| {
+            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
+                < Self::RECENT_DISCONNECT_TIMEOUT
+        });
+        self.disconnected_ufrags.retain(|_, v| {
+            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
+                < Self::RECENT_DISCONNECT_TIMEOUT
+        });
     }
 }
 
@@ -522,9 +534,9 @@ impl UnknownConnection {
         Self {
             id: id.to_string(),
             kind: "id",
-            disconnected_for: disconnected_ids
-                .get(&id)
-                .map(|disconnected| Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()),
+            disconnected_for: disconnected_ids.get(&id).map(|disconnected| {
+                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
+            }),
         }
     }
 
@@ -536,9 +548,9 @@ impl UnknownConnection {
         Self {
             id: id.to_string(),
             kind: "tunnel id",
-            disconnected_for: disconnected_tunnel_ids
-                .get(&id)
-                .map(|disconnected| Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()),
+            disconnected_for: disconnected_tunnel_ids.get(&id).map(|disconnected| {
+                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
+            }),
         }
     }
 
@@ -550,9 +562,9 @@ impl UnknownConnection {
         Self {
             id: into_u256(key).to_string(),
             kind: "public key",
-            disconnected_for: disconnected_public_keys
-                .get(&key)
-                .map(|disconnected| Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()),
+            disconnected_for: disconnected_public_keys.get(&key).map(|disconnected| {
+                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
+            }),
         }
     }
 
@@ -564,9 +576,9 @@ impl UnknownConnection {
         Self {
             id: key.to_owned(),
             kind: "ufrag",
-            disconnected_for: disconnected_ufrags
-                .get(key)
-                .map(|disconnected| Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()),
+            disconnected_for: disconnected_ufrags.get(key).map(|disconnected| {
+                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
+            }),
         }
     }
 
@@ -813,13 +825,14 @@ mod tests {
 
     fn new_connection(relay: Option<u32>, key: [u8; 32]) -> Connection<u32> {
         let anchor = crate::test_anchor();
-        let tunnel = sanstun::Interface::new(Zeroizing::new(random()), anchor.instant, Duration::ZERO)
-            .new_tunnel(
-                sanstun::PublicKey::from(key),
-                sanstun::TunnelConfig::default(),
-                anchor.instant,
-            )
-            .unwrap();
+        let tunnel =
+            sanstun::Interface::new(Zeroizing::new(random()), anchor.instant, Duration::ZERO)
+                .new_tunnel(
+                    sanstun::PublicKey::from(key),
+                    sanstun::TunnelConfig::default(),
+                    anchor.instant,
+                )
+                .unwrap();
 
         Connection {
             agent: crate::agent::Agent::ice(IceAgent::new(is::IceCreds::new()), anchor),

@@ -3,10 +3,10 @@ use anyhow::{Context, Result};
 use bimap::BiHashMap;
 use fast_random_state::FastRandomState;
 use ip_packet::{FailedPacket, IcmpError, IpPacket, Protocol};
+use jiff::Timestamp;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
-use jiff::Timestamp;
 
 /// This stateful NAT table converts a client's proxy OP for a domain name into a real IP for the domain.
 ///
@@ -82,8 +82,11 @@ impl NatTable {
 
             self.expired.insert(outside);
 
-            let last_outgoing = Duration::try_from(now.duration_since(state.last_outgoing)).unwrap_or_default();
-            let last_incoming = state.last_incoming.map(|t| Duration::try_from(now.duration_since(t)).unwrap_or_default());
+            let last_outgoing =
+                Duration::try_from(now.duration_since(state.last_outgoing)).unwrap_or_default();
+            let last_incoming = state
+                .last_incoming
+                .map(|t| Duration::try_from(now.duration_since(t)).unwrap_or_default());
 
             tracing::debug!(
                 ?inside,
@@ -497,9 +500,11 @@ mod tests {
             .map(|(p, _)| (p.source_protocol().unwrap(), p.destination()));
 
         // Translate out
-        let new_src_p_and_dst = packets
-            .clone()
-            .map(|(p, d)| table.translate_outgoing(&p, d, Timestamp::constant(1_700_000_000, 0)).unwrap());
+        let new_src_p_and_dst = packets.clone().map(|(p, d)| {
+            table
+                .translate_outgoing(&p, d, Timestamp::constant(1_700_000_000, 0))
+                .unwrap()
+        });
 
         // Pretend we are getting a response.
         for ((p, _), (new_src_p, new_d)) in packets.iter_mut().zip(new_src_p_and_dst) {
@@ -509,7 +514,9 @@ mod tests {
 
         // Translate in
         let responses = packets.map(|(p, _)| {
-            let res = table.translate_incoming(&p, Timestamp::constant(1_700_000_000, 0)).unwrap();
+            let res = table
+                .translate_incoming(&p, Timestamp::constant(1_700_000_000, 0))
+                .unwrap();
 
             match res {
                 TranslateIncomingResult::Ok { proto, src } => (proto, src),

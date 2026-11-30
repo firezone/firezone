@@ -16,6 +16,7 @@ use connlib_model::PublicKey;
 use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
 use io::{CryptoWorkers, Io};
+use jiff::Timestamp;
 use packet_counts::{DroppedTunPackets, TunPacketCounts, UdpPacketCounts};
 use prefetch::IteratorExt as _;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
@@ -28,7 +29,6 @@ use std::{
     task::{Context, Poll},
     time::{Duration, SystemTime},
 };
-use jiff::Timestamp;
 use tun::Tun;
 
 mod io;

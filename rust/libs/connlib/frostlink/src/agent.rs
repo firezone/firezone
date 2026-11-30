@@ -1,8 +1,8 @@
+use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::iter;
 use std::net::SocketAddr;
 use std::time::Duration;
-use jiff::Timestamp;
 
 use crate::candidate::{Candidate, CandidateKind};
 use crate::event::{Event, Payload, Transmit};
@@ -516,7 +516,7 @@ impl Agent {
     ) -> Result<(), sanstun::Error> {
         let init_id = (init.sender_index(), init.timestamp());
 
-        let response = match tunnel.handle_handshake_initiation(init, anchor.to_std(now)) {
+        let response = match tunnel.handle_handshake_initiation(init, anchor.to_instant(now)) {
             Ok(response) => response,
             Err(sanstun::Error::ReplayedHandshakeInitiation) => {
                 self.last_now = Some(now);
@@ -605,7 +605,7 @@ impl Agent {
             return Ok(());
         }
 
-        let keepalive = tunnel.handle_handshake_response(response, anchor.to_std(now))?;
+        let keepalive = tunnel.handle_handshake_response(response, anchor.to_instant(now))?;
         self.last_now = Some(now);
 
         tracing::debug!(local = %path.0, remote = %path.1, "Inbound HandshakeResponse accepted");
@@ -632,7 +632,9 @@ impl Agent {
     fn cached_response(&self, init: InitId, now: Timestamp) -> Option<sanstun::Datagram> {
         let d = self.responder_dedup.as_ref()?;
 
-        if Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default() >= RESPONDER_DEDUP_TTL {
+        if Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default()
+            >= RESPONDER_DEDUP_TTL
+        {
             return None;
         }
 
@@ -701,7 +703,8 @@ impl Agent {
                 };
 
                 let inflight = state.inflight.remove(i);
-                let rtt = Duration::try_from(now.duration_since(inflight.sent_at)).unwrap_or_default();
+                let rtt =
+                    Duration::try_from(now.duration_since(inflight.sent_at)).unwrap_or_default();
 
                 state.rtt = Some(Rtt {
                     smoothed: match state.rtt {
@@ -791,7 +794,8 @@ impl Agent {
 
     fn expire_dedup(&mut self, now: Timestamp) {
         if let Some(d) = &self.responder_dedup
-            && Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default() >= RESPONDER_DEDUP_TTL
+            && Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default()
+                >= RESPONDER_DEDUP_TTL
         {
             self.responder_dedup = None;
         }

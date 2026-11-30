@@ -1,6 +1,6 @@
 use core::fmt;
-use jiff::Timestamp;
 use fast_random_state::FastRandomState;
+use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque, btree_map},
     hash::Hash,
@@ -92,7 +92,11 @@ where
     /// An `expires_at` in the past collapses to a zero TTL, evicting the
     /// entry on the next `handle_timeout` call.
     pub fn update_expiry_at(&mut self, key: &K, expires_at: Timestamp, now: Timestamp) -> bool {
-        self.update_expiry(key, now, Duration::try_from(expires_at.duration_since(now)).unwrap_or_default())
+        self.update_expiry(
+            key,
+            now,
+            Duration::try_from(expires_at.duration_since(now)).unwrap_or_default(),
+        )
     }
 
     /// Push back (or move forward) the expiration of an existing entry to
@@ -434,7 +438,11 @@ mod tests {
     #[test]
     fn update_expiry_returns_false_for_unknown_key() {
         let mut map = ExpiringMap::<&'static str, ()>::default();
-        let updated = map.update_expiry(&"nope", Timestamp::constant(1_700_000_000, 0), Duration::from_secs(1));
+        let updated = map.update_expiry(
+            &"nope",
+            Timestamp::constant(1_700_000_000, 0),
+            Duration::from_secs(1),
+        );
         assert!(!updated);
     }
 

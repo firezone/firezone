@@ -1,7 +1,7 @@
+use jiff::Timestamp;
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
-use jiff::Timestamp;
 
 use anyhow::Result;
 use bufferpool::Bytes;
@@ -233,9 +233,9 @@ impl<'n> DecapsulateBatch<'n> {
             return false;
         }
 
-        let Ok(sanstun::Received::Message(sanstun::ReceivedMessage::TransportData(data))) =
-            self.interface
-                .receive(self.src, message, self.anchor.to_std(now))
+        let Ok(sanstun::Received::Message(sanstun::ReceivedMessage::TransportData(data))) = self
+            .interface
+            .receive(self.src, message, self.anchor.to_instant(now))
         else {
             return false;
         };

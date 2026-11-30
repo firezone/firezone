@@ -1,5 +1,5 @@
-use std::time::Duration;
 use jiff::Timestamp;
+use std::time::Duration;
 
 const MULTIPLIER: f32 = 1.5;
 
