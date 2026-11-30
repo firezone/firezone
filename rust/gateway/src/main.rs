@@ -13,10 +13,8 @@ use bin_shared::{
 use clap::Parser;
 
 use opentelemetry_otlp::WithExportConfig;
-use opentelemetry_sdk::metrics::SdkMeterProvider;
 use phoenix_channel::LoginUrl;
 use phoenix_channel::get_user_agent;
-use telemetry::SentryMeterProvider;
 use tunnel::GatewayTunnel;
 
 use clock::Clock;
@@ -42,11 +40,6 @@ const DEFAULT_MAX_PARTITION_TIME: Duration = Duration::from_secs(60 * 60 * 24); 
 /// Holds Bearer tokens, so it lives outside the log directory and is written
 /// with 0700/0600 permissions.
 const FLOW_LOGS_DIR: &str = "/var/lib/firezone/flow_logs";
-
-/// The UDP port Gateways listen on. It is fixed so that admins can forward it.
-const LISTEN_PORT: u16 = EPHEMERAL_PORT_RANGE_START + FIRE;
-const EPHEMERAL_PORT_RANGE_START: u16 = 49152;
-const FIRE: u16 = 3473; // "FIRE" when typed on a phone pad.
 
 /// Exit code that tells systemd this failure needs an operator, so restarting cannot fix it.
 ///
@@ -220,32 +213,26 @@ async fn try_main(cli: Cli) -> Result<()> {
         }
     }
 
-    if let Some(backend) = cli.metrics {
-        let resource = telemetry::otel::default_resource_with([
-            otel_attributes::service_name!(),
-            otel_attributes::service_version!(),
-            telemetry::otel::service_instance_id(firezone_id.clone()),
-        ]);
+    let resource = telemetry::otel::default_resource_with([
+        otel_attributes::service_name!(),
+        otel_attributes::service_version!(),
+        telemetry::otel::service_instance_id(firezone_id.clone()),
+    ]);
 
-        match (backend, cli.otlp_grpc_endpoint) {
-            (MetricsExporter::Sentry, _) => {
-                // Sentry has name and version already configured via the global SDK parameters.
+    let otlp_exporter = cli
+        .otlp_grpc_endpoint
+        .map(tonic_otlp_exporter)
+        .transpose()?;
+    otel_metrics_export::install_meter_provider(|builder| {
+        let builder = builder.with_resource(resource);
 
-                opentelemetry::global::set_meter_provider(SentryMeterProvider::default());
-            }
-            (MetricsExporter::OtelCollector, Some(endpoint)) => {
-                opentelemetry::global::set_meter_provider(
-                    SdkMeterProvider::builder()
-                        .with_periodic_exporter(tonic_otlp_exporter(endpoint)?)
-                        .with_resource(resource)
-                        .build(),
-                )
-            }
-            (MetricsExporter::OtelCollector, None) => opentelemetry::global::set_meter_provider(
-                SdkMeterProvider::builder().with_resource(resource).build(),
-            ),
+        match otlp_exporter {
+            Some(exporter) => builder.with_periodic_exporter(exporter),
+            None => builder,
         }
-    }
+    });
+
+    let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     let login = LoginUrl::gateway(
         cli.api_url,
@@ -291,11 +278,10 @@ async fn try_main(cli: Cli) -> Result<()> {
     let local_flow_logs = cli.flow_logs;
 
     let eventloop = async_runtime::spawn_thread("fz-eventloop", move || async move {
-        let mut clock = Clock::new();
+        let clock = Clock::new();
         let mut tunnel = GatewayTunnel::new(
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
-            LISTEN_PORT,
             nameservers,
             clock.now(),
         )
@@ -318,12 +304,12 @@ async fn try_main(cli: Cli) -> Result<()> {
             flow_logs_dir,
             local_flow_logs,
             account_slug,
+            metrics_exporter,
         )?
         .run()
         .await
         .context(EventloopFailed)
-    })
-    .context("Failed to spawn event-loop thread")?;
+    });
 
     tokio::spawn(http_health_check::serve(
         cli.health_check.health_check_addr,
@@ -431,16 +417,7 @@ struct Cli {
     #[arg(long, env = "FIREZONE_FLOW_LOGS", default_value_t = false)]
     flow_logs: bool,
 
-    /// Where to export metrics to.
-    ///
-    /// This configuration option is private API and has no stability guarantees.
-    /// It may be removed / changed anytime.
-    #[arg(long, hide = true, env = "FIREZONE_METRICS", default_value = "sentry")]
-    metrics: Option<MetricsExporter>,
-
-    /// Send metrics to a custom OTLP collector.
-    ///
-    /// By default, Firezone's hosted OTLP collector is used.
+    /// Also send metrics to an OTLP collector over gRPC.
     ///
     /// This configuration option is private API and has no stability guarantees.
     /// It may be removed / changed anytime.
@@ -482,12 +459,6 @@ impl fmt::Display for LogFormat {
             LogFormat::Human => write!(f, "human"),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
-enum MetricsExporter {
-    OtelCollector,
-    Sentry,
 }
 
 impl Cli {

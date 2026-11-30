@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 
 use super::context::TunnelGenerator;
 use super::topology::{
-    arb_dns_record_set, arb_relays, arb_socket_ip_stack, pick_site, with_interface,
+    arb_dns_record_set, arb_nat_ip, arb_relays, arb_socket_ip_stack, pick_site, with_interface,
 };
 use super::values::{
     arb_address_description, arb_cidr_resource_address, arb_compatible_upstream_do53_servers,
@@ -260,8 +260,7 @@ pub(super) fn generate(
         K::RoamClient => {
             let client_id = client_ids[g.choose_index(client_ids.len())];
             let (ip4, ip6) = arb_socket_ip_stack(g);
-            let nat_ips = state.network.nat_ips().collect::<Vec<_>>();
-            let nat_ip4 = nat_ips[g.choose_index(nat_ips.len())];
+            let nat_ip4 = arb_nat_ip(g, portal, &state.network, ip4.is_some() && ip6.is_some());
             // Mirror `tunnel_transition::roam_client`: both windows in 0..3000ms.
             let dead_window = Duration::from_millis(g.count(0, 2999) as u64);
             let portal_window = Duration::from_millis(g.count(0, 2999) as u64);

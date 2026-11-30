@@ -9,6 +9,8 @@ defmodule PortalAPI.Schemas.Gateway do
              for: Portal.Device,
              internal: [
                :account_id,
+               :ephemeral,
+               :key_hash,
                :actor,
                :actor_id,
                :attested?,
@@ -33,6 +35,7 @@ defmodule PortalAPI.Schemas.Gateway do
                :last_attested_device_uuid,
                :last_attested_mdm_device_id,
                :online?,
+               :proto_range,
                :provisioned_token,
                :type,
                :updated_at,

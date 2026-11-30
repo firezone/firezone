@@ -39,6 +39,8 @@ defmodule Portal.Ops.RegionTransferTest do
 
   describe "export/2" do
     test "disables the account and uploads one file per table", %{account: account, store: store} do
+      {:ok, _ca} = Portal.DeviceCA.ensure(account.id)
+
       output =
         capture_io("y\n", fn ->
           assert {:ok, manifest} = RegionTransfer.export(account.id)
@@ -47,9 +49,14 @@ defmodule Portal.Ops.RegionTransferTest do
           assert Enum.any?(manifest["tables"], &(&1["name"] == "devices" and &1["rows"] == 2))
           assert manifest["slugs"] == [account.slug]
 
+          # The device CA and its system trust anchor stay behind: the destination makes its own.
+          for table <- ~w(trust_anchors trust_anchor_certificates) do
+            assert %{"rows" => 0} = Enum.find(manifest["tables"], &(&1["name"] == table))
+          end
+
           refute Enum.any?(
                    manifest["tables"],
-                   &(&1["name"] in ~w(device_tokens log_sink_cursors pending_identities portal_sessions api_request_logs))
+                   &(&1["name"] in ~w(device_certificate_authorities device_tokens log_sink_cursors pending_identities portal_sessions api_request_logs))
                  )
         end)
 

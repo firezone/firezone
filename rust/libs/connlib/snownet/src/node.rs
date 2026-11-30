@@ -13,26 +13,25 @@ use crate::crypto::{CommittedBatch, DecapsulateBatch, DecryptedBatch, Encapsulat
 use crate::node::allocations::Allocations;
 use crate::node::buffered_candidates::BufferedCandidates;
 use crate::node::connection_state::{ConnectionState, PeerSocket};
-use crate::node::connections::Connections;
+use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
-use fast_random_state::FastRandomState;
 use ip_packet::{Ecn, IpPacket};
 use is::stun::{StunMessage, StunPacket};
 use is::{Candidate, CandidateKind, IceConnectionState};
 use is::{IceAgent, IceAgentEvent};
 use itertools::Itertools;
-use opentelemetry::metrics::Gauge;
+use opentelemetry::metrics::Histogram;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use relay_client_proto::channel_data::channel_data_packet_buffer;
 use relay_client_proto::{Allocation, RelaySocket, Socket};
 use ringbuffer::{AllocRingBuffer, RingBuffer};
 use smallvec::SmallVec;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
@@ -108,8 +107,9 @@ pub struct Node<TId, RId> {
     /// them without delay.
     last_now: Instant,
 
-    connection_count: Gauge<u64>,
+    connection_count: Histogram<u64>,
     next_connection_count: Instant,
+    connection_setup_duration: Histogram<f64>,
 
     rng: StdRng,
 
@@ -205,6 +205,7 @@ where
             buffered_candidates: Default::default(),
             connection_count: otel_instruments::connection_count(),
             next_connection_count: now,
+            connection_setup_duration: otel_instruments::connection_setup_duration(),
             unix_now: now,
             unix_ts,
         }
@@ -397,6 +398,7 @@ where
         agent.set_local_credentials(local_creds);
         agent.set_remote_credentials(remote_creds);
 
+        let agent_kind = agent.kind();
         let mut connection = match self.init_connection(
             agent,
             remote,
@@ -409,6 +411,7 @@ where
             Ok(connection) => connection,
             Err(e) => {
                 tracing::info!("Connection failed (invalid WireGuard peer key: {e})");
+                record_connection_failed("InvalidPeerKey", agent_kind);
                 self.pending_events.push_back(Event::ConnectionFailed(cid));
 
                 return;
@@ -727,6 +730,21 @@ where
             self.inflight_stun_requests.remove_by_conn_id(*id);
         }
 
+        if let Event::ConnectionEstablished(id) = &event
+            && let Some(connection) = self.connections.get_established(id)
+            && let Some(peer_socket) = connection.state.peer_socket()
+        {
+            self.connection_setup_duration.record(
+                connection
+                    .duration_since_intent(self.last_now)
+                    .as_secs_f64(),
+                &[
+                    otel_attributes::connection_socket(peer_socket.kind()),
+                    otel_attributes::connection_agent(connection.agent.kind()),
+                ],
+            );
+        }
+
         Some(event)
     }
 
@@ -801,9 +819,7 @@ where
                 }
             }
 
-            // Report the current number of connections per network path. Every bucket is
-            // emitted (including `0`) so that a path draining to zero is not stuck at its
-            // last non-zero value.
+            // Every path is recorded, including `0`, so the distribution covers devices without connections on it.
             for (kind, count) in ConnectionPath::KINDS.into_iter().zip(connections_by_path) {
                 self.connection_count
                     .record(count, &[otel_attributes::connection_socket(kind)]);
@@ -856,7 +872,7 @@ where
             tracing::info!(%rid, address = ?allocation.server(), "Removed TURN server");
         }
 
-        // Second, insert new relays.
+        // Second, insert new relays and update the ones we know.
         for (rid, server, username, password, realm) in to_add {
             let Ok(username) = Username::new(username.to_owned()) else {
                 tracing::debug!(%username, "Invalid TURN username");
@@ -874,9 +890,10 @@ where
                 allocations::UpsertResult::Added => {
                     tracing::info!(%rid, address = ?server, "Added new TURN server")
                 }
-                allocations::UpsertResult::Skipped => {
-                    tracing::info!(%rid, address = ?server, "Skipping known TURN server")
+                allocations::UpsertResult::UpdatedCredentials => {
+                    tracing::info!(%rid, address = ?server, "Updated credentials for existing TURN server")
                 }
+                allocations::UpsertResult::Unchanged => {}
                 allocations::UpsertResult::Blocked => {
                     tracing::debug!(%rid, address = ?server, "Ignoring blocked TURN server")
                 }
@@ -893,21 +910,7 @@ where
             }
         }
 
-        let newly_added_relays = to_add
-            .iter()
-            .map(|(id, _, _, _, _)| *id)
-            .collect::<HashSet<_, FastRandomState>>();
-
-        // Third, check if other relays are still present.
-        for (_, previous_allocation) in self
-            .allocations
-            .iter_mut()
-            .filter(|(id, _)| !newly_added_relays.contains(id))
-        {
-            previous_allocation.refresh(now);
-        }
-
-        // Fourth, detach existing connections from removed relays.
+        // Third, detach existing connections from removed relays.
         self.connections.clear_relays(to_remove.into_iter());
     }
 
@@ -1325,6 +1328,9 @@ where
                         c.remove_local_candidate(cid, &candidate, &mut self.pending_events, now);
                     }
                 }
+                relay_client_proto::Event::SocketTaken => {
+                    self.pending_events.push_back(Event::SocketTaken);
+                }
             }
         }
     }
@@ -1518,6 +1524,12 @@ pub enum Event<TId, RId> {
     NoRelays {
         blocked: Vec<RId>,
     },
+
+    /// A relay has an allocation of another device on our socket.
+    ///
+    /// The NAT in front of us maps both of us to the same public socket.
+    /// Upper layers should bind to a different local port and call [`Node::reset`].
+    SocketTaken,
 }
 
 #[derive(Clone, PartialEq, PartialOrd, Eq, Ord)]
@@ -1653,6 +1665,7 @@ where
         transmits: &mut VecDeque<Transmit>,
         pending_events: &mut VecDeque<Event<TId, RId>>,
         inflight_stun_requests: &mut InflightStunRequests<TId>,
+        validated_paths: &mut ValidatedPaths<TId>,
     ) where
         TId: Copy + Ord + fmt::Display,
         RId: Copy + Ord + Hash + fmt::Display,
@@ -1667,6 +1680,7 @@ where
 
             if self.candidate_timeout.is_some_and(|timeout| now >= timeout) {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (no candidates received)");
+                record_connection_failed("NoCandidates", self.agent.kind());
                 self.state = ConnectionState::Failed;
                 return;
             }
@@ -1676,6 +1690,7 @@ where
                 .is_some_and(|timeout| now >= timeout)
             {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (ICE timeout)");
+                record_connection_failed("IceTimeout", self.agent.kind());
                 self.state = ConnectionState::Failed;
                 return;
             }
@@ -1819,22 +1834,36 @@ where
                         now,
                     );
                 }
+                frostlink::Event::PathValidated { local, remote } => {
+                    tracing::debug!(%local, %remote, "Validated path");
+
+                    validated_paths.insert(cid, remote);
+                }
             }
         }
 
-        // Plaintext payloads (probes) need encapsulation; ciphertext
-        // goes straight to the wire.
+        // Probes need encapsulation; WireGuard messages go straight to the wire.
         while let Some(pt) = self.agent.poll_frostlink_transmit() {
-            let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
+            use frostlink::Payload::*;
+
             match pt.payload {
-                frostlink::Payload::Ciphertext(ref bytes) => {
+                ProbeRequest(_) | HandshakeInitiation(_) | Keepalive(_)
+                    if validated_paths.is_contested(pt.remote) =>
+                {
+                    tracing::trace!(local = %pt.local, remote = %pt.remote, "Refusing to initiate traffic to contested remote");
+                }
+                HandshakeInitiation(ref bytes)
+                | HandshakeResponse(ref bytes)
+                | Keepalive(ref bytes) => {
+                    let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
                     if let Some(transmit) =
                         make_owned_transmit(self.relay, peer_socket, bytes, allocations, now)
                     {
                         transmits.push_back(transmit);
                     }
                 }
-                frostlink::Payload::Plaintext(ref ip) => {
+                ProbeRequest(ref ip) | ProbeReply(ref ip) => {
+                    let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
                     if let Ok(Some(batch)) =
                         self.encapsulate(cid, peer_socket, ip, now, allocations)
                         && let Ok(transmit) = batch.encrypt_single(ip)
@@ -1928,6 +1957,7 @@ where
                 }
                 sanstun::Event::ConnectionExpired => {
                     tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (wireguard tunnel expired)");
+                    record_connection_failed("WireGuardExpired", self.agent.kind());
                     self.state = ConnectionState::Failed;
                 }
             }
@@ -2384,6 +2414,26 @@ where
             .on_candidate(cid, &mut self.agent, self.default_ice_config, now)
     }
 
+    /// Drops the remote candidates of a Frostlink connection at a contested `remote` so it moves its primary away.
+    fn remove_contested_candidates<TId>(&mut self, cid: TId, remote: SocketAddr, now: Instant)
+    where
+        TId: fmt::Display + Copy,
+    {
+        if !self.agent.is_frostlink() {
+            return;
+        }
+
+        let candidates = self
+            .agent
+            .remote_candidates()
+            .filter(|candidate| candidate.addr() == remote)
+            .collect::<SmallVec<[_; 2]>>();
+
+        for candidate in candidates {
+            self.remove_remote_candidate(cid, candidate, now);
+        }
+    }
+
     fn socket(&self) -> Option<PeerSocket> {
         match self.state {
             ConnectionState::Connected { peer_socket, .. }
@@ -2436,6 +2486,16 @@ where
             );
         }
     }
+}
+
+fn record_connection_failed(reason: &'static str, agent: &'static str) {
+    otel_instruments::connection_failed().add(
+        1,
+        &[
+            otel_attributes::error_type(reason),
+            otel_attributes::connection_agent(agent),
+        ],
+    );
 }
 
 fn new_interface(rng: &mut impl Rng, now: Instant, unix_ts: Duration) -> sanstun::Interface {
