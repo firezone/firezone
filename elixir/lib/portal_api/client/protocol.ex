@@ -127,8 +127,6 @@ defmodule PortalAPI.Client.Protocol do
   ##### Reacting to timed events #####
   ####################################
 
-  # This is needed to keep the client's resource list up to date for time-based policy conditions
-  # since we will not receive any change messages to react to when time-based policies expire.
   def handle_info(:refresh_metrics_token, socket) do
     if protocol_version(socket) >= 4 do
       Process.send_after(self(), :refresh_metrics_token, MetricsConfig.refresh_every())
@@ -138,6 +136,8 @@ defmodule PortalAPI.Client.Protocol do
     {:noreply, socket}
   end
 
+  # This is needed to keep the client's resource list up to date for time-based policy conditions
+  # since we will not receive any change messages to react to when time-based policies expire.
   def handle_info(:recompute_authorized_resources, socket) do
     Process.send_after(
       self(),
