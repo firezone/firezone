@@ -8,7 +8,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::ops::RangeInclusive;
 use std::sync::LazyLock;
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+use jiff::Timestamp;
 
 use connlib_model::{ClientId, GatewayId, RelayId, ResourceId, SiteId};
 use dns_types::{Query, RecordType, Response};
@@ -205,7 +206,7 @@ pub struct Host<R> {
     /// The fake tunnel's TUN device, sockets and resolver; every address is IPv4.
     ends: FakeTunnelEnds,
     /// The deadline the tunnel asked to be woken at.
-    alarm: Option<Instant>,
+    alarm: Option<Timestamp>,
 }
 
 impl<R: Role> Host<R> {
@@ -224,7 +225,7 @@ impl<R: Role> Host<R> {
     ///
     /// Like the Client's and the Gateway's event loops, it handles a deadline that has passed
     /// before anything else, and asks for the next deadline only once the tunnel is pending.
-    pub fn run(&mut self, now: Instant) -> Vec<R::Event> {
+    pub fn run(&mut self, now: Timestamp) -> Vec<R::Event> {
         let mut cx = Context::from_waker(Waker::noop());
         let mut events = Vec::new();
 
@@ -249,12 +250,12 @@ impl<R: Role> Host<R> {
     }
 
     /// The deadline the tunnel asked to be woken at.
-    pub fn deadline(&self) -> Option<Instant> {
+    pub fn deadline(&self) -> Option<Timestamp> {
         self.alarm
     }
 
     /// Returns the tunnel's state to change, and has the tunnel woken at `now`.
-    pub fn state_mut(&mut self, now: Instant) -> &mut R {
+    pub fn state_mut(&mut self, now: Timestamp) -> &mut R {
         self.alarm = Some(now);
 
         self.tunnel.state_mut()
@@ -301,7 +302,7 @@ impl<R: Role> Host<R> {
         packet: &IpPacket,
         count: usize,
         dst: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Vec<DatagramOut> {
         let mut segments = Vec::new();
         for batch in tun_batches(packet, count) {
@@ -364,7 +365,7 @@ pub struct Side {
 impl Side {
     /// Returns `count` copies of what this side reads from its TUN device, encrypted for `dst`
     /// in as few GSO batches as fit.
-    pub fn encrypt(&mut self, count: usize, dst: SocketAddr, now: Instant) -> Vec<DatagramOut> {
+    pub fn encrypt(&mut self, count: usize, dst: SocketAddr, now: Timestamp) -> Vec<DatagramOut> {
         match &mut self.host {
             AnyHost::Client(host) => host.encrypt(&self.reads, count, dst, now),
             AnyHost::Gateway(host) => host.encrypt(&self.reads, count, dst, now),
@@ -373,7 +374,7 @@ impl Side {
 }
 
 /// Returns both sides of a connection, through which the Client may reach `resource`.
-pub fn connect(resource: Resource) -> (Side, Side, Instant) {
+pub fn connect(resource: Resource) -> (Side, Side, Timestamp) {
     let mut network = Network::established(1, Connectivity::Ice, resource);
     let reply = network.reply();
     let client = network.clients.remove(0);
@@ -401,7 +402,7 @@ pub struct Network {
     pub clients: Vec<Client>,
     pub gateway: Host<GatewayState>,
     relay: Relay,
-    pub now: Instant,
+    pub now: Timestamp,
     connectivity: Connectivity,
     resource: Resource,
     /// Datagrams in flight, as source, destination and payload.
@@ -417,20 +418,24 @@ pub struct Client {
 
 impl Network {
     pub fn established(clients: usize, connectivity: Connectivity, resource: Resource) -> Self {
-        let now = Instant::now();
+        let anchor = clock::Anchor {
+            timestamp: Timestamp::constant(1_700_000_000, 0),
+            instant: std::time::Instant::now(),
+        };
+        let now = anchor.timestamp;
         let unix_ts = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap();
-        let relay = Relay::new(now);
+        let relay = Relay::new(now, anchor);
 
-        let mut gateway = Host::new(GatewayState::new([2; 32], now, unix_ts));
+        let mut gateway = Host::new(GatewayState::new([2; 32], now, unix_ts, anchor));
         let state = gateway.state_mut(now);
         state.set_flow_logs_enabled(true);
         state.update_tun_device(GATEWAY_TUN);
         state.update_relays(BTreeSet::new(), relay.description("gateway"), now);
 
         let clients = (0..clients)
-            .map(|index| Client::new(index, resource, &relay, now, unix_ts))
+            .map(|index| Client::new(index, resource, &relay, now, unix_ts, anchor))
             .collect();
 
         let mut network = Self {
@@ -489,18 +494,18 @@ impl Network {
     }
 
     /// Lets time pass until `until`, waking every tunnel at its deadline.
-    pub fn run_until(&mut self, until: Instant) {
+    pub fn run_until(&mut self, until: Timestamp) {
         self.advance(until, Duration::ZERO);
     }
 
     /// Lets time pass until `until` in steps of [`STEP`], waking the tunnels due at each.
     ///
     /// Waking them together lines up their timers, which keeps the idle benchmark's wake-ups few.
-    fn step_until(&mut self, until: Instant) {
+    fn step_until(&mut self, until: Timestamp) {
         self.advance(until, STEP);
     }
 
-    fn advance(&mut self, until: Instant, step: Duration) {
+    fn advance(&mut self, until: Timestamp, step: Duration) {
         loop {
             self.deliver();
             for _ in self.gateway.written_to_tun() {}
@@ -537,13 +542,13 @@ impl Network {
 
     /// Returns the earliest instant from now in whole `step`s, at least `min_steps` of them, that
     /// is not before `t`; without steps, the later of now and `t`.
-    fn step_to(&self, t: Instant, step: Duration, min_steps: u128) -> Instant {
+    fn step_to(&self, t: Timestamp, step: Duration, min_steps: u128) -> Timestamp {
         if step.is_zero() {
             return self.now.max(t);
         }
 
-        let steps = t
-            .saturating_duration_since(self.now)
+        let steps = Duration::try_from(t.duration_since(self.now))
+            .unwrap_or_default()
             .as_nanos()
             .div_ceil(step.as_nanos())
             .max(min_steps);
@@ -733,14 +738,22 @@ impl Client {
         index: usize,
         resource: Resource,
         relay: &Relay,
-        now: Instant,
+        now: Timestamp,
         unix_ts: Duration,
+        anchor: clock::Anchor,
     ) -> Self {
         let tun = client_tun(index);
         let mut key = [1; 32];
         key[..8].copy_from_slice(&(index as u64).to_be_bytes());
 
-        let mut host = Host::new(ClientState::new(key, BTreeSet::new(), false, now, unix_ts));
+        let mut host = Host::new(ClientState::new(
+            key,
+            BTreeSet::new(),
+            false,
+            now,
+            unix_ts,
+            anchor,
+        ));
         let state = host.state_mut(now);
         state.set_flow_logs_enabled(true);
         state.update_interface_config(Interface {
@@ -791,7 +804,7 @@ fn resolve(
     client: &mut Host<ClientState>,
     tun: Ipv4Addr,
     sentinel: IpAddr,
-    now: Instant,
+    now: Timestamp,
 ) -> IpAddr {
     let query = Query::new(DNS_RESOURCE_DOMAIN.parse().unwrap(), RecordType::A).into_bytes();
     let query = ip_packet::make::udp_packet(tun, sentinel, 5353, 53, &query).unwrap();
@@ -818,11 +831,12 @@ struct Relay {
     /// The ports of its allocations.
     allocations: BTreeSet<u16>,
     /// When it started, by the simulated and the system clock.
-    started: (Instant, SystemTime),
+    started: (Timestamp, SystemTime),
+    anchor: clock::Anchor,
 }
 
 impl Relay {
-    fn new(now: Instant) -> Self {
+    fn new(now: Timestamp, anchor: clock::Anchor) -> Self {
         let mut server = relay_server_proto::Server::new(
             IpAddr::V4(*RELAY_SOCKET.ip()),
             StdRng::seed_from_u64(0),
@@ -835,6 +849,7 @@ impl Relay {
             server,
             allocations: BTreeSet::new(),
             started: (now, SystemTime::now()),
+            anchor,
         }
     }
 
@@ -875,15 +890,20 @@ impl Relay {
         from: SocketAddr,
         to: SocketAddr,
         payload: &[u8],
-        now: Instant,
+        now: Timestamp,
     ) -> Vec<(SocketAddr, SocketAddr, Vec<u8>)> {
-        let now_utc = self.started.1 + now.duration_since(self.started.0);
+        let now_utc = self.started.1 + Duration::try_from(now.duration_since(self.started.0)).unwrap_or_default();
         let mut datagrams = Vec::new();
 
         if to == RELAY_SOCKET.into() {
             if let Some((port, peer)) =
                 self.server
-                    .handle_client_input(payload, ClientSocket::new(from), now, now_utc)
+                    .handle_client_input(
+                    payload,
+                    ClientSocket::new(from),
+                    self.anchor.to_std(now),
+                    now_utc,
+                )
             {
                 let from = SocketAddr::new(to.ip(), port.value());
                 datagrams.push((from, peer.into_socket(), payload[4..].to_vec()));
@@ -892,7 +912,7 @@ impl Relay {
             payload,
             PeerSocket::new(from),
             AllocationPort::new(to.port()),
-            now,
+            self.anchor.to_std(now),
         ) {
             let mut message = vec![0; 4];
             let len = u16::try_from(payload.len()).unwrap();

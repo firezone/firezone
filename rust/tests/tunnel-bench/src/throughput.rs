@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::Poll;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use jiff::Timestamp;
 
 use anyhow::ErrorExt as _;
 use criterion::measurement::Measurement;
@@ -135,7 +136,7 @@ fn outbound<M: Measurement + Copy>(
     id: String,
     local: Side,
     peer: Side,
-    now: Instant,
+    now: Timestamp,
 ) -> Option<(String, Measures)> {
     let device = Device::new(&local.reads);
     let event_loop = EventLoop::spawn(local.host, local.socket, now, &device);
@@ -189,7 +190,7 @@ fn inbound<M: Measurement + Copy>(
     id: String,
     local: Side,
     mut peer: Side,
-    now: Instant,
+    now: Timestamp,
 ) -> Option<(String, Measures)> {
     let device = Device::new(&local.reads);
     let event_loop = EventLoop::spawn(local.host, local.socket, now, &device);
@@ -236,7 +237,7 @@ struct EventLoop {
 
 impl EventLoop {
     /// Spawns the event loop of a tunnel bound to `socket`, with its TUN workers on `device`.
-    fn spawn(host: AnyHost, socket: SocketAddr, now: Instant, device: &Device) -> Self {
+    fn spawn(host: AnyHost, socket: SocketAddr, now: Timestamp, device: &Device) -> Self {
         let tcp: Arc<dyn SocketFactory<TcpSocket>> = Arc::new(socket_factory::tcp);
         let udp: Arc<dyn SocketFactory<UdpSocket>> = Arc::new(move |addr| match addr {
             SocketAddr::V4(_) => socket_factory::udp(socket),
@@ -258,10 +259,15 @@ impl EventLoop {
         let handle = runtime.handle().clone();
         let _guard = handle.enter();
         let tun = device.io();
+        // The tunnel's own state is replaced by the host's below.
+        let anchor = clock::Anchor {
+            timestamp: now,
+            instant: std::time::Instant::now(),
+        };
         let thread = match host {
             AnyHost::Client(client) => {
                 let mut tunnel =
-                    ClientTunnel::new(tcp, udp, socket.port(), BTreeSet::new(), false, now)
+                    ClientTunnel::new(tcp, udp, socket.port(), BTreeSet::new(), false, now, anchor)
                         .unwrap();
                 *tunnel.state_mut() = client.into_state();
                 tunnel.set_tun(tun);
@@ -270,7 +276,8 @@ impl EventLoop {
             }
             AnyHost::Gateway(gateway) => {
                 let mut tunnel =
-                    GatewayTunnel::new(tcp, udp, socket.port(), BTreeSet::new(), now).unwrap();
+                    GatewayTunnel::new(tcp, udp, socket.port(), BTreeSet::new(), now, anchor)
+                        .unwrap();
                 *tunnel.state_mut() = gateway.into_state();
                 tunnel.set_tun(tun);
 
@@ -298,7 +305,7 @@ impl EventLoop {
 }
 
 /// Polls `tunnel` on a thread of its own until its TUN device closes.
-fn run<R>(mut tunnel: Tunnel<R>, runtime: Runtime, now: Instant) -> JoinHandle<()>
+fn run<R>(mut tunnel: Tunnel<R>, runtime: Runtime, now: Timestamp) -> JoinHandle<()>
 where
     R: Role + Send + 'static,
 {
@@ -383,7 +390,7 @@ fn measure<M: Measurement + Copy, T>(
                 remaining -= packets;
                 let inputs = inputs(packets);
 
-                let start = Instant::now();
+                let start = std::time::Instant::now();
                 let measuring = measurement.start();
                 let arrived = arrivals.count();
                 let mut sent = 0_usize;
