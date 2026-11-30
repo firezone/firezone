@@ -93,7 +93,7 @@ Design goal: **zero Nix edits per release.**
   If CI fails with an unknown-toolchain error right after a toolchain bump, run `nix flake update rust-overlay`.
 - Frontend dependencies come straight from `rust/gui-client/pnpm-lock.yaml`: each package is fetched by the lockfile's integrity hash, so dependency bumps never require a Nix change.
 - Frontend build steps in `frontend.nix` mirror `gui-client/mise-tasks/build.sh`; keep them in sync when those change.
-- Hardcoded FHS paths in Rust code (like the IPC peer-check path, see `FIREZONE_GUI_PEER_EXE` in `gui-client/src/ipc/unix/peer_check/linux.rs`) break NixOS builds silently.
+- Hardcoded FHS paths in Rust code (like the IPC peer-check path, see `FIREZONE_GUI_PEER_EXE` in `gui-client/client/src/ipc/unix/peer_check/linux.rs`) break NixOS builds silently.
   The Nix CI job on `rust/` PRs is what catches these at review time.
 
 ### Cache publishing

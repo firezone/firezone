@@ -23,7 +23,7 @@ use freya::{
     winit::{dpi::PhysicalPosition, event_loop::EventLoop, window::WindowId},
 };
 use futures::SinkExt as _;
-use gui_ipc::{ClientMsg, ServerError, ServerMsg};
+use gui_ipc_msg::{ClientMsg, ServerError, ServerMsg};
 use std::time::Duration;
 use tokio::{runtime::Runtime, sync::mpsc};
 use tokio_stream::StreamExt;

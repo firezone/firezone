@@ -87,7 +87,7 @@ flow-log-writer = { workspace = true }
 freya = { workspace = true }
 futures = { workspace = true }
 git-sha = { workspace = true }
-gui-ipc = { workspace = true }
+gui-ipc-msg = { workspace = true }
 hex = { workspace = true }
 ip-packet = { workspace = true }
 ip_network = { workspace = true }

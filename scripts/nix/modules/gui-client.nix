@@ -1,5 +1,5 @@
 # NixOS module for the Firezone GUI client. The privileged tunnel daemon
-# is adapted from rust/gui-client/linux_package/
+# is adapted from rust/gui-client/client/linux_package/
 # firezone-client-tunnel.service; the GUI itself runs in the user's
 # desktop session.
 self:
