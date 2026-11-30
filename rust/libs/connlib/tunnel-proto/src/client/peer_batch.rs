@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::time::Instant;
+use jiff::Timestamp;
 
 use anyhow::Result;
 use connlib_model::ClientOrGatewayId;
@@ -34,7 +34,7 @@ pub struct PeerBatch<'a> {
     packets: snownet::CommittedBatch<ClientOrGatewayId>,
     local: SocketAddr,
     from: SocketAddr,
-    now: Instant,
+    now: Timestamp,
     /// The routing decisions of the flows seen so far.
     decisions: SmallVec<[Decision; 2]>,
     closed: bool,
@@ -46,7 +46,7 @@ impl<'a> PeerBatch<'a> {
         packets: snownet::CommittedBatch<ClientOrGatewayId>,
         local: SocketAddr,
         from: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Self {
         Self {
             state,

@@ -1,5 +1,6 @@
 use std::time::Duration;
-use std::{fmt, net::IpAddr, time::Instant};
+use jiff::Timestamp;
+use std::{fmt, net::IpAddr};
 
 use dns_types::{DomainName, RecordType, ResponseBuilder, ResponseCode, Ttl};
 use dns_types::{OwnedRecord, Query};
@@ -13,7 +14,7 @@ pub struct DnsCache {
 }
 
 impl DnsCache {
-    pub fn try_answer(&self, query: &Query, now: Instant) -> Option<Response> {
+    pub fn try_answer(&self, query: &Query, now: Timestamp) -> Option<Response> {
         let domain = query.domain();
         let qtype = query.qtype();
 
@@ -21,7 +22,7 @@ impl DnsCache {
 
         let records = entry.value.records().map(|r| {
             let original_ttl = r.ttl();
-            let elapsed = now.saturating_duration_since(entry.inserted_at);
+            let elapsed = Duration::try_from(now.duration_since(entry.inserted_at)).unwrap_or_default();
             let elapsed_secs = elapsed.as_secs().min(original_ttl.as_secs() as u64);
             let new_ttl =
                 Ttl::from_secs(original_ttl.as_secs().saturating_sub(elapsed_secs as u32));
@@ -50,7 +51,7 @@ impl DnsCache {
         self.inner.clear();
     }
 
-    pub fn insert(&mut self, domain: DomainName, response: &dns_types::Response, now: Instant) {
+    pub fn insert(&mut self, domain: DomainName, response: &dns_types::Response, now: Timestamp) {
         let qtype = response.qtype();
 
         if response.response_code() != dns_types::ResponseCode::NOERROR {
@@ -84,7 +85,7 @@ impl DnsCache {
             .insert((domain, qtype), response.clone(), now, ttl);
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.inner.handle_timeout(now);
 
         while let Some(event) = self.inner.poll_event() {
@@ -97,7 +98,7 @@ impl DnsCache {
         }
     }
 
-    pub fn poll_timeout(&self) -> Option<Instant> {
+    pub fn poll_timeout(&self) -> Option<Timestamp> {
         self.inner.poll_timeout()
     }
 }
@@ -151,7 +152,7 @@ mod tests {
     #[test]
     fn cache_hit_decrements_ttl() {
         let mut cache = DnsCache::default();
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -181,7 +182,7 @@ mod tests {
     #[test]
     fn cache_with_multiple_ttls_calculates_correctly() {
         let mut cache = DnsCache::default();
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -211,7 +212,7 @@ mod tests {
     #[test]
     fn cache_hit_notes_what_the_answer_lists_to_queries_with_edns() {
         let mut cache = DnsCache::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let domain = DomainName::vec_from_str("all-devices.firezone.network").unwrap();
         let laptop = DomainName::vec_from_str("laptop.firezone.network").unwrap();
         let query = Query::new(domain.clone(), RecordType::PTR);
@@ -244,9 +245,9 @@ mod tests {
         let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
             panic!("Unexpected result")
         };
-        cache.insert("example.com".parse().unwrap(), &response, Instant::now());
+        cache.insert("example.com".parse().unwrap(), &response, Timestamp::constant(1_700_000_000, 0));
 
-        let result = cache.try_answer(&query, Instant::now());
+        let result = cache.try_answer(&query, Timestamp::constant(1_700_000_000, 0));
 
         assert!(result.is_none());
     }

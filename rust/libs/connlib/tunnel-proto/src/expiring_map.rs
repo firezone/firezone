@@ -1,22 +1,23 @@
 use core::fmt;
+use jiff::Timestamp;
 use fast_random_state::FastRandomState;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque, btree_map},
     hash::Hash,
     mem,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Sentinel TTL used by callers that don't have an explicit expiry. Picked
 /// large enough to behave like "never" within any realistic session
-/// lifetime, small enough that `Instant + Duration` doesn't overflow.
+/// lifetime, small enough that `Timestamp + Duration` doesn't overflow.
 pub const NEVER_EXPIRES_TTL: Duration = Duration::from_secs(60 * 60 * 24 * 365 * 100);
 
 /// A map that automatically removes entries after a given expiration time.
 #[derive(Debug)]
 pub struct ExpiringMap<K, V> {
     inner: HashMap<K, Entry<V>, FastRandomState>,
-    expiration: BTreeMap<Instant, Vec<K>>,
+    expiration: BTreeMap<Timestamp, Vec<K>>,
 
     events: VecDeque<Event<K, V>>,
 }
@@ -40,9 +41,9 @@ where
         &mut self,
         key: K,
         value: V,
-        now: Instant,
+        now: Timestamp,
         ttl: Duration,
-    ) -> Option<(V, Instant, Instant)> {
+    ) -> Option<(V, Timestamp, Timestamp)> {
         let expiration = now + ttl;
         let entry = Entry {
             value,
@@ -90,14 +91,14 @@ where
     ///
     /// An `expires_at` in the past collapses to a zero TTL, evicting the
     /// entry on the next `handle_timeout` call.
-    pub fn update_expiry_at(&mut self, key: &K, expires_at: Instant, now: Instant) -> bool {
-        self.update_expiry(key, now, expires_at.saturating_duration_since(now))
+    pub fn update_expiry_at(&mut self, key: &K, expires_at: Timestamp, now: Timestamp) -> bool {
+        self.update_expiry(key, now, Duration::try_from(expires_at.duration_since(now)).unwrap_or_default())
     }
 
     /// Push back (or move forward) the expiration of an existing entry to
     /// `now + ttl`, re-bucketing it in the expiration index. Returns `true`
     /// if the entry exists.
-    pub fn update_expiry(&mut self, key: &K, now: Instant, ttl: Duration) -> bool {
+    pub fn update_expiry(&mut self, key: &K, now: Timestamp, ttl: Duration) -> bool {
         let new_expiration = now + ttl;
         let Some(entry) = self.inner.get_mut(key) else {
             return false;
@@ -137,7 +138,7 @@ where
             })
     }
 
-    pub fn poll_timeout(&self) -> Option<Instant> {
+    pub fn poll_timeout(&self) -> Option<Timestamp> {
         self.expiration.keys().next().cloned()
     }
 
@@ -151,7 +152,7 @@ where
         self.inner.is_empty()
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         let mut not_yet_expired = self.expiration.split_off(&now);
         let now_entry = not_yet_expired.remove(&now);
 
@@ -177,9 +178,9 @@ where
 }
 
 fn remove_from_expiration_bucket<K: Eq>(
-    expiration: &mut BTreeMap<Instant, Vec<K>>,
+    expiration: &mut BTreeMap<Timestamp, Vec<K>>,
     key: &K,
-    expires_at: Instant,
+    expires_at: Timestamp,
 ) {
     if let btree_map::Entry::Occupied(mut bucket) = expiration.entry(expires_at) {
         let keys = bucket.get_mut();
@@ -195,8 +196,8 @@ fn remove_from_expiration_bucket<K: Eq>(
 #[derive(Debug, PartialEq, Clone)]
 pub struct Entry<V> {
     pub value: V,
-    pub inserted_at: Instant,
-    pub expires_at: Instant,
+    pub inserted_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Debug)]
@@ -213,7 +214,7 @@ mod tests {
     #[test]
     fn poll_timeout_returns_next_expiration() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key1", "value1", now, Duration::from_secs(1));
         map.insert("key2", "value2", now, Duration::from_secs(2));
@@ -224,7 +225,7 @@ mod tests {
     #[test]
     fn handle_timeout_removes_expired_entries() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key1", "value1", now, Duration::from_secs(1));
         map.insert("key2", "value2", now, Duration::from_secs(2));
@@ -238,7 +239,7 @@ mod tests {
     #[test]
     fn removing_item_updates_expiration() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key1", "value1", now, Duration::from_secs(1));
         map.insert("key2", "value2", now, Duration::from_secs(2));
@@ -251,7 +252,7 @@ mod tests {
     #[test]
     fn expiring_all_items_empties_map() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key1", "value1", now, Duration::from_secs(1));
         map.insert("key2", "value2", now, Duration::from_secs(1));
@@ -269,7 +270,7 @@ mod tests {
     #[test]
     fn can_handle_multiple_items_at_same_timestamp() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key1", "value1", now, Duration::from_secs(1));
         map.insert("key2", "value2", now, Duration::from_secs(1));
@@ -283,7 +284,7 @@ mod tests {
     #[test]
     fn reinsert_with_new_ttl_does_not_evict_early() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key", "v1", now, Duration::from_secs(1));
         // Re-insert the same key with a longer TTL.
@@ -305,7 +306,7 @@ mod tests {
     #[test]
     fn reinsert_with_shorter_ttl_expires_at_new_time() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key", "v1", now, Duration::from_secs(5));
         map.insert("key", "v2", now, Duration::from_secs(1));
@@ -323,7 +324,7 @@ mod tests {
     #[test]
     fn reinsert_with_same_ttl_does_not_duplicate_expiration_entry() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("key", "v1", now, Duration::from_secs(1));
         map.insert("key", "v2", now, Duration::from_secs(1));
@@ -340,7 +341,7 @@ mod tests {
     #[test]
     fn extract_if_removing_everything_leaves_empty_map() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("a", 1, now, Duration::from_secs(1));
         map.insert("b", 2, now, Duration::from_secs(2));
@@ -355,7 +356,7 @@ mod tests {
     #[test]
     fn extract_if_removing_nothing_preserves_all_entries() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("a", 1, now, Duration::from_secs(1));
         map.insert("b", 2, now, Duration::from_secs(2));
@@ -371,7 +372,7 @@ mod tests {
     #[test]
     fn extract_if_multiple_entries_in_same_expiration_bucket() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("keep", 1, now, Duration::from_secs(1));
         map.insert("drop1", 2, now, Duration::from_secs(1));
@@ -391,7 +392,7 @@ mod tests {
     #[test]
     fn extract_if_drops_matching_entries_and_updates_expiration_index() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("keep", "value1", now, Duration::from_secs(1));
         map.insert("drop", "value2", now, Duration::from_secs(2));
@@ -411,7 +412,7 @@ mod tests {
     #[test]
     fn update_expiry_pushes_entry_into_new_bucket() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         map.insert("k", 1, now, Duration::from_secs(1));
 
         let updated = map.update_expiry(&"k", now, Duration::from_secs(10));
@@ -433,14 +434,14 @@ mod tests {
     #[test]
     fn update_expiry_returns_false_for_unknown_key() {
         let mut map = ExpiringMap::<&'static str, ()>::default();
-        let updated = map.update_expiry(&"nope", Instant::now(), Duration::from_secs(1));
+        let updated = map.update_expiry(&"nope", Timestamp::constant(1_700_000_000, 0), Duration::from_secs(1));
         assert!(!updated);
     }
 
     #[test]
     fn clear_resets_expiration_index() {
         let mut map = ExpiringMap::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         map.insert("a", 1, now, Duration::from_secs(1));
         map.insert("b", 2, now, Duration::from_secs(2));

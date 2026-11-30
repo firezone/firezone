@@ -3,6 +3,7 @@ use crate::{
     expiring_map::{self, ExpiringMap},
     messages::client::FailReason,
 };
+use jiff::Timestamp;
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
 use smallvec::{SmallVec, smallvec};
@@ -10,7 +11,7 @@ use std::{
     collections::{HashMap, VecDeque},
     iter,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How long to wait for the portal to answer a query before giving up.
@@ -82,7 +83,7 @@ impl DeviceStubResolver {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
-        now: Instant,
+        now: Timestamp,
     ) -> ResolveStrategy {
         let domain = query.domain();
         let qtype = query.qtype();
@@ -194,7 +195,7 @@ impl DeviceStubResolver {
         self.events.pop_front()
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         self.pending.handle_timeout(now);
         while let Some(expiring_map::Event::EntryExpired {
             key: question,
@@ -210,7 +211,7 @@ impl DeviceStubResolver {
         }
     }
 
-    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self) -> Option<Timestamp> {
         self.pending.poll_timeout()
     }
 
@@ -221,7 +222,7 @@ impl DeviceStubResolver {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
-        now: Instant,
+        now: Timestamp,
     ) -> ResolveStrategy {
         let pending = PendingQuery {
             local,
@@ -380,7 +381,7 @@ mod tests {
             LOCAL,
             remote,
             dns::Transport::Tcp,
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
         drain(&mut resolver);
 
@@ -458,7 +459,7 @@ mod tests {
     #[test]
     fn pending_query_times_out_with_servfail() {
         let mut resolver = DeviceStubResolver::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         resolver.handle_query(
             &query(DEVICE, dns_types::RecordType::A),
             LOCAL,
@@ -556,7 +557,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Tcp,
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
         drain(&mut resolver);
         let names = (0..2_000)
@@ -615,7 +616,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         )
     }
 

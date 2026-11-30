@@ -1,9 +1,10 @@
 use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
     ops::ControlFlow,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use jiff::Timestamp;
 use anyhow::Result;
 use connlib_model::{GatewayId, ResourceId};
 use dns_types::DomainName;
@@ -44,7 +45,7 @@ impl DnsResourceNat {
         rid: ResourceId,
         proxy_ips: ProxyIps,
         packets_for_domain: VecDeque<IpPacket>,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<VecDeque<IpPacket>> {
         match self.inner.entry((gid, domain.id(), rid)) {
             Entry::Vacant(v) => {
@@ -204,7 +205,7 @@ impl DnsResourceNat {
         domain: &DnsResourceDomain,
         rid: ResourceId,
         packet: IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> ControlFlow<(), IpPacket> {
         let Some((_, state, assigned_ips)) = self.inner.get_mut(&(gid, domain.id(), rid)) else {
             tracing::debug!(%gid, %domain, %rid, "No DNS resource NAT entry");
@@ -334,8 +335,8 @@ impl DnsResourceNat {
     }
 }
 
-fn should_send_assigned_ips_packet(now: Instant, sent_at: Instant) -> bool {
-    now.duration_since(sent_at) >= Duration::from_secs(2)
+fn should_send_assigned_ips_packet(now: Timestamp, sent_at: Timestamp) -> bool {
+    Duration::try_from(now.duration_since(sent_at)).unwrap_or_default() >= Duration::from_secs(2)
 }
 
 fn into_iter<T>(option: Option<T>) -> impl IntoIterator<Item = IpPacket>
@@ -347,7 +348,7 @@ where
 
 enum State {
     Pending {
-        sent_at: Instant,
+        sent_at: Timestamp,
         buffered_packets: UniquePacketBuffer,
 
         should_buffer: bool,
@@ -415,7 +416,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -437,7 +438,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_none());
@@ -454,7 +455,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         dns_resource_nat.on_domain_status(
@@ -476,7 +477,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -487,7 +488,7 @@ mod tests {
                 .unwrap();
 
         let control_flow =
-            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, packet, Instant::now());
+            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, packet, Timestamp::constant(1_700_000_000, 0));
 
         assert!(control_flow.is_break());
     }
@@ -503,7 +504,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
 
@@ -516,7 +517,7 @@ mod tests {
             &example_com(),
             RID,
             packet.clone(),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         assert!(control_flow.is_break());
@@ -545,7 +546,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         dns_resource_nat.on_domain_status(
@@ -566,7 +567,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
 
@@ -575,7 +576,7 @@ mod tests {
                 .unwrap();
 
         let control_flow =
-            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, app_packet, Instant::now());
+            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, app_packet, Timestamp::constant(1_700_000_000, 0));
 
         assert!(control_flow.is_continue());
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -592,7 +593,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         dns_resource_nat.on_domain_status(
@@ -616,7 +617,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::from([packet.clone()]),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
 
@@ -626,7 +627,7 @@ mod tests {
     #[test]
     fn resend_intent_after_2_seconds() {
         let mut dns_resource_nat = DnsResourceNat::default();
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         dns_resource_nat
             .update(
@@ -670,7 +671,7 @@ mod tests {
     #[test]
     fn resend_intent_on_outgoing_packet_after_2s() {
         let mut dns_resource_nat = DnsResourceNat::default();
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         dns_resource_nat
             .update(
@@ -708,7 +709,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -730,7 +731,7 @@ mod tests {
                 RID2,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -749,7 +750,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::from([packet1.clone()]),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         assert!(sendable.is_empty());
@@ -761,7 +762,7 @@ mod tests {
             &example_com(),
             RID,
             packet2.clone(),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
         assert!(control_flow.is_break());
 
@@ -785,7 +786,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -795,7 +796,7 @@ mod tests {
             &example_com(),
             RID,
             app_packet(1),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
         assert!(control_flow.is_break());
     }
@@ -810,7 +811,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         let packet = app_packet(1);
@@ -819,7 +820,7 @@ mod tests {
             &example_com(),
             RID,
             packet.clone(),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
         assert!(control_flow.is_break());
 
@@ -841,7 +842,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             )
             .unwrap();
         dns_resource_nat.on_domain_status(GID, example_com(), domain_status(NatStatus::Active));

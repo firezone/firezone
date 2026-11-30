@@ -5,7 +5,8 @@ use fast_random_state::FastRandomState;
 use ip_packet::{FailedPacket, IcmpError, IpPacket, Protocol};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use jiff::Timestamp;
 
 /// This stateful NAT table converts a client's proxy OP for a domain name into a real IP for the domain.
 ///
@@ -60,14 +61,14 @@ pub(crate) const UNCONFIRMED_TTL: Duration = Duration::from_secs(60);
 const MAX_ENTRIES: usize = 8192;
 
 impl NatTable {
-    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self) -> Option<Timestamp> {
         self.state_by_inside
             .iter()
             .filter_map(|(inside, state)| state.remove_at(inside.0))
             .min()
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         let expired = self.state_by_inside.extract_if(|inside, state| {
             state
                 .remove_at(inside.0)
@@ -81,8 +82,8 @@ impl NatTable {
 
             self.expired.insert(outside);
 
-            let last_outgoing = now.duration_since(state.last_outgoing);
-            let last_incoming = state.last_incoming.map(|t| now.duration_since(t));
+            let last_outgoing = Duration::try_from(now.duration_since(state.last_outgoing)).unwrap_or_default();
+            let last_incoming = state.last_incoming.map(|t| Duration::try_from(now.duration_since(t)).unwrap_or_default());
 
             tracing::debug!(
                 ?inside,
@@ -102,7 +103,7 @@ impl NatTable {
         &mut self,
         packet: &IpPacket,
         outside_dst: IpAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(Protocol, IpAddr)> {
         if let Some(outside) = self.try_translate_outgoing_existing(packet, now)? {
             return Ok(outside);
@@ -135,7 +136,7 @@ impl NatTable {
     pub(crate) fn try_translate_outgoing_existing(
         &mut self,
         packet: &IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<(Protocol, IpAddr)>> {
         let inside = Inside(packet.source_protocol()?, packet.destination());
         let Some(outside) = self.table.get_by_left(&inside).copied() else {
@@ -160,7 +161,7 @@ impl NatTable {
     pub(crate) fn translate_incoming(
         &mut self,
         packet: &IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<TranslateIncomingResult> {
         if let Some((failed_packet, icmp_error)) = packet.icmp_error()? {
             let outside = Outside(failed_packet.src_proto(), failed_packet.dst());
@@ -206,7 +207,7 @@ impl NatTable {
     fn translate_incoming_inner(
         &mut self,
         outside: &Outside,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<(Inside, &mut EntryState)> {
         let inside = *self.table.get_by_right(outside)?;
         let state = self.state_by_inside.get_mut(&inside)?;
@@ -224,8 +225,8 @@ impl NatTable {
 
 #[derive(Debug)]
 struct EntryState {
-    last_outgoing: Instant,
-    last_incoming: Option<Instant>,
+    last_outgoing: Timestamp,
+    last_incoming: Option<Timestamp>,
 
     outgoing_rst: bool,
     incoming_rst: bool,
@@ -234,7 +235,7 @@ struct EntryState {
 }
 
 impl EntryState {
-    fn new(last_outgoing: Instant) -> Self {
+    fn new(last_outgoing: Timestamp) -> Self {
         Self {
             last_outgoing,
             last_incoming: None,
@@ -245,7 +246,7 @@ impl EntryState {
         }
     }
 
-    fn ttl_timeout(&self, protocol: Protocol) -> Instant {
+    fn ttl_timeout(&self, protocol: Protocol) -> Timestamp {
         let ttl = match protocol {
             Protocol::Tcp(_) => TCP_TTL,
             Protocol::Udp(_) => UDP_TTL,
@@ -255,7 +256,7 @@ impl EntryState {
         self.last_packet() + ttl
     }
 
-    fn unconfirmed_timeout(&self) -> Option<Instant> {
+    fn unconfirmed_timeout(&self) -> Option<Timestamp> {
         if self.last_incoming.is_some() {
             return None;
         }
@@ -263,7 +264,7 @@ impl EntryState {
         Some(self.last_outgoing + UNCONFIRMED_TTL)
     }
 
-    fn fin_timeout(&self) -> Option<Instant> {
+    fn fin_timeout(&self) -> Option<Timestamp> {
         if !self.outgoing_fin || !self.incoming_fin {
             return None;
         }
@@ -271,7 +272,7 @@ impl EntryState {
         Some(self.last_packet() + Duration::from_secs(5)) // Keep NAT open for a few more seconds.
     }
 
-    fn rst_timeout(&self) -> Option<Instant> {
+    fn rst_timeout(&self) -> Option<Timestamp> {
         if !self.outgoing_rst && !self.incoming_rst {
             return None;
         }
@@ -279,7 +280,7 @@ impl EntryState {
         Some(self.last_packet()) // Close immediately.
     }
 
-    fn remove_at(&self, protocol: Protocol) -> Option<Instant> {
+    fn remove_at(&self, protocol: Protocol) -> Option<Timestamp> {
         std::iter::empty()
             .chain(Some(self.ttl_timeout(protocol)))
             .chain(self.unconfirmed_timeout())
@@ -288,7 +289,7 @@ impl EntryState {
             .min()
     }
 
-    fn last_packet(&self) -> Instant {
+    fn last_packet(&self) -> Timestamp {
         let Some(last_incoming) = self.last_incoming else {
             return self.last_outgoing;
         };
@@ -371,7 +372,7 @@ mod tests {
 
     #[test]
     fn rejects_new_entries_when_full() {
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
         let mut table = NatTable::default();
         let outside_dst = IpAddr::from(Ipv4Addr::new(1, 1, 1, 1));
 
@@ -421,7 +422,7 @@ mod tests {
     ) {
         proptest::prop_assume!(packet.destination().is_ipv4() == outside_dst.is_ipv4()); // Required for our test to simulate a response.
 
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
         let mut table = NatTable::default();
         let response_delay = Duration::from_secs(response_delay);
 
@@ -498,7 +499,7 @@ mod tests {
         // Translate out
         let new_src_p_and_dst = packets
             .clone()
-            .map(|(p, d)| table.translate_outgoing(&p, d, Instant::now()).unwrap());
+            .map(|(p, d)| table.translate_outgoing(&p, d, Timestamp::constant(1_700_000_000, 0)).unwrap());
 
         // Pretend we are getting a response.
         for ((p, _), (new_src_p, new_d)) in packets.iter_mut().zip(new_src_p_and_dst) {
@@ -508,7 +509,7 @@ mod tests {
 
         // Translate in
         let responses = packets.map(|(p, _)| {
-            let res = table.translate_incoming(&p, Instant::now()).unwrap();
+            let res = table.translate_incoming(&p, Timestamp::constant(1_700_000_000, 0)).unwrap();
 
             match res {
                 TranslateIncomingResult::Ok { proto, src } => (proto, src),
@@ -537,7 +538,7 @@ mod tests {
         rst.set_dst(req.destination()).unwrap();
 
         let mut table = NatTable::default();
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         let outside = table.translate_outgoing(&req, outside_dst, now).unwrap();
 
