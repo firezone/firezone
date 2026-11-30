@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, time::Duration};
 
-use freya::{animation::*, prelude::*};
+use freya::prelude::*;
 
 use super::{MONO, Page, theme};
 
@@ -32,11 +32,6 @@ pub(crate) fn border(color: Color) -> Border {
         .alignment(BorderAlignment::Inner)
 }
 
-/// Marks the control that keyboard input goes to.
-fn focus_ring(r: Rect) -> Rect {
-    r.border(border(pal().focus).width(2.))
-}
-
 pub(crate) fn border_bottom(color: Color) -> Border {
     border(color).width(BorderWidth::default().bottom(1.))
 }
@@ -48,7 +43,6 @@ pub(crate) fn border_top(color: Color) -> Border {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Icon {
     Alert,
-    ArrowDown,
     Certificate,
     Check,
     Close,
@@ -67,7 +61,6 @@ pub(crate) enum Icon {
 pub(crate) fn icon(icon: Icon, size: f32, color: Color) -> SvgViewer {
     let svg: &'static [u8] = match icon {
         Icon::Alert => include_bytes!("../../assets/icons/alert-line.svg"),
-        Icon::ArrowDown => include_bytes!("../../assets/icons/arrow-down-s-line.svg"),
         Icon::Certificate => include_bytes!("../../assets/icons/certificate-line.svg"),
         Icon::Check => include_bytes!("../../assets/icons/checkbox-circle-line.svg"),
         Icon::Close => include_bytes!("../../assets/icons/close-line.svg"),
@@ -89,102 +82,21 @@ pub(crate) fn icon(icon: Icon, size: f32, color: Color) -> SvgViewer {
         .show_loader(false)
 }
 
-/// Something to press, drawn by `look` with whether the pointer is over it.
-#[derive(PartialEq)]
-pub(crate) struct Pressable {
-    look: Callback<bool, Rect>,
-    on_press: EventHandler<Event<PressEventData>>,
-}
-
-impl Pressable {
-    pub(crate) fn new(
-        look: impl FnMut(bool) -> Rect + 'static,
-        on_press: impl Into<EventHandler<Event<PressEventData>>>,
-    ) -> Self {
-        Self {
-            look: Callback::new(look),
-            on_press: on_press.into(),
-        }
-    }
-}
-
-impl Component for Pressable {
-    fn render(&self) -> impl IntoElement {
-        let mut hovering = use_state(|| false);
-        let a11y_id = use_a11y();
-        let focus = use_focus(a11y_id);
-
-        self.look
-            .call(hovering())
-            .a11y_id(a11y_id)
-            .a11y_focusable(true)
-            .maybe(focus() == Focus::Keyboard, focus_ring)
-            .cursor(CursorIcon::Pointer)
-            .on_press(self.on_press.clone())
-            .on_pointer_enter(move |_| hovering.set_if_modified(true))
-            .on_pointer_leave(move |_| hovering.set_if_modified(false))
-    }
-}
-
+/// A borderless button showing an icon, named by `name`.
 pub(crate) fn icon_button(
     with: Icon,
     name: &'static str,
     on_press: impl Into<EventHandler<Event<PressEventData>>>,
-) -> Pressable {
-    Pressable::new(
-        move |hovered| {
-            let p = pal();
+) -> Button {
+    let p = pal();
 
-            rect()
-                .width(Size::px(32.))
-                .height(Size::px(32.))
-                .center()
-                .corner_radius(4.)
-                .maybe(hovered, |r| r.background(p.raised))
-                .a11y_role(AccessibilityRole::Button)
-                .a11y_alt(name)
-                .child(icon(with, 16., if hovered { p.heading } else { p.body }))
-        },
-        on_press,
-    )
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Variant {
-    Primary,
-    Secondary,
-    Danger,
-}
-
-pub(crate) fn button(
-    label: &'static str,
-    variant: Variant,
-    on_press: impl Into<EventHandler<Event<PressEventData>>>,
-) -> Pressable {
-    Pressable::new(
-        move |hovered| {
-            let p = pal();
-            let (background, outline, color) = match (variant, hovered) {
-                (Variant::Primary, false) => (p.brand, p.brand, Color::WHITE),
-                (Variant::Primary, true) => (p.brand_hover, p.brand_hover, Color::WHITE),
-                (Variant::Secondary, false) => (p.surface, p.border_strong, p.body),
-                (Variant::Secondary, true) => (p.raised, p.border_strong, p.heading),
-                (Variant::Danger, false) => (p.surface, p.danger.with_a(102), p.danger),
-                (Variant::Danger, true) => (p.danger.with_a(26), p.danger.with_a(102), p.danger),
-            };
-
-            rect()
-                .padding((9., 13.))
-                .corner_radius(4.)
-                .background(background)
-                .border(border(outline))
-                .color(color)
-                .a11y_role(AccessibilityRole::Button)
-                .a11y_alt(label)
-                .child(text(label, 14.).font_weight(FontWeight::MEDIUM))
-        },
-        on_press,
-    )
+    // Freya names a button by the value of its first child that has one.
+    Button::new()
+        .flat()
+        .compact()
+        .padding(8.)
+        .on_press(on_press)
+        .child(icon(with, 16., p.body).a11y_builder(move |node| node.set_value(name)))
 }
 
 /// A panel whose rows are divided by lines.
@@ -332,176 +244,53 @@ pub(crate) fn toggle(
     )
 }
 
+/// Freya's `Switch` takes no name, so the box around it carries the label.
 pub(crate) fn switch(
     label: &'static str,
     checked: bool,
     managed: bool,
     on_change: impl FnMut(bool) + 'static,
-) -> Switch {
-    Switch {
-        label,
-        checked,
-        managed,
-        on_change: EventHandler::new(on_change),
-    }
+) -> Rect {
+    rect()
+        .a11y_alt(label)
+        .maybe(managed, |r| r.opacity(0.4))
+        .child(
+            Switch::new(WritableSetter::new(checked, EventHandler::new(on_change)))
+                .enabled(!managed),
+        )
 }
 
-#[derive(PartialEq)]
-pub(crate) struct Switch {
+/// Freya's `Select` takes no name and cannot be disabled, so the box around it carries the label
+/// and a managed one only shows its value.
+pub(crate) fn select(
     label: &'static str,
-    checked: bool,
+    options: &'static [&'static str],
+    selected: usize,
     managed: bool,
-    on_change: EventHandler<bool>,
-}
+    on_change: impl FnMut(usize) + 'static,
+) -> Rect {
+    let on_change = EventHandler::new(on_change);
+    let value = text(options[selected], 14.).color(pal().heading);
+    let control: Element = if managed {
+        rect().padding((0., 12.)).opacity(0.4).child(value).into()
+    } else {
+        Select::new()
+            .theme(SelectThemePartial::new().width(Size::fill()))
+            .list_match_width(true)
+            .selected_item(value.width(Size::flex(1.)))
+            .children(options.iter().enumerate().map(|(i, &option)| {
+                let on_change = on_change.clone();
 
-impl Component for Switch {
-    fn render(&self) -> impl IntoElement {
-        let p = pal();
-        let checked = self.checked;
-        let a11y_id = use_a11y();
-        let focus = use_focus(a11y_id);
-        let animation = use_animation_with_dependencies(&checked, |conf, checked| {
-            conf.on_creation(OnCreation::Finish);
-            conf.on_change(OnChange::Rerun);
-            let anim = AnimNum::new(0., 1.).time(150).ease(Ease::InOut);
-
-            if *checked { anim } else { anim.into_reversed() }
-        });
-        let progress = animation.get().value();
-        let thumb = rect()
-            .width(Size::px(16.))
-            .height(Size::px(16.))
-            .corner_radius(8.)
-            .background(Color::WHITE)
-            .shadow((0., 1., 3., 0., Color::from_argb(26, 0, 0, 0)))
-            .shadow((0., 1., 2., -1., Color::from_argb(26, 0, 0, 0)))
-            .margin((0., 0., 0., 14. * progress));
-        let on_change = self.on_change.clone();
-
-        rect()
-            .width(Size::px(36.))
-            .height(Size::px(20.))
-            .padding((0., 3.))
-            .main_align(Alignment::Center)
-            .corner_radius(10.)
-            .background(Color::lerp(p.raised, p.brand, progress))
-            .border(border(Color::lerp(p.border_emphasis, p.brand, progress)))
-            .a11y_id(a11y_id)
-            .a11y_focusable(!self.managed)
-            .a11y_role(AccessibilityRole::Switch)
-            .a11y_alt(self.label)
-            .a11y_enabled(!self.managed)
-            .maybe(focus() == Focus::Keyboard, focus_ring)
-            .a11y_builder(move |node| node.set_toggled(accesskit::Toggled::from(checked)))
-            .maybe(self.managed, |r| {
-                r.opacity(0.4).cursor(CursorIcon::NotAllowed)
-            })
-            .maybe(!self.managed, |r| {
-                r.cursor(CursorIcon::Pointer)
-                    .on_press(move |_| on_change.call(!checked))
-            })
-            .child(thumb)
-    }
-}
-
-/// A closed box that opens the list of its options under itself.
-///
-/// Freya's `Select` fixes its padding, radius and arrow.
-#[derive(PartialEq)]
-pub(crate) struct Select {
-    pub(crate) label: &'static str,
-    pub(crate) options: &'static [&'static str],
-    pub(crate) selected: usize,
-    pub(crate) managed: bool,
-    pub(crate) on_change: EventHandler<usize>,
-}
-
-impl Component for Select {
-    fn render(&self) -> impl IntoElement {
-        let p = pal();
-        let mut open = use_state(|| false);
-        let mut hovering = use_state(|| false);
-        let a11y_id = use_a11y();
-        let focus = use_focus(a11y_id);
-        let on_change = self.on_change.clone();
-        let selected = self.options[self.selected];
-        let item = |(i, &option): (usize, &&'static str)| {
-            let on_change = on_change.clone();
-
-            Pressable::new(
-                move |hovered| {
-                    rect()
-                        .width(Size::fill())
-                        .padding((6., 8.))
-                        .corner_radius(3.)
-                        .maybe(hovered, |r| r.background(p.raised))
-                        .a11y_role(AccessibilityRole::ListBoxOption)
-                        .a11y_alt(option)
-                        .child(text(option, 14.).color(p.heading))
-                },
-                move |_| {
-                    open.set(false);
-                    on_change.call(i);
-                },
-            )
-            .into_element()
-        };
-
-        rect()
-            .width(Size::fill())
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::px(36.))
-                    .padding((0., 12.))
-                    .horizontal()
-                    .content(Content::Flex)
-                    .cross_align(Alignment::Center)
-                    .corner_radius(4.)
-                    .background(p.control_bg)
-                    .border(border(if hovering() && !self.managed {
-                        p.border_emphasis
-                    } else {
-                        p.control_border
-                    }))
-                    .a11y_id(a11y_id)
-                    .a11y_focusable(!self.managed)
-                    .a11y_role(AccessibilityRole::ComboBox)
-                    .a11y_alt(self.label)
-                    .a11y_builder(move |node| node.set_value(selected))
-                    .maybe(focus() == Focus::Keyboard, focus_ring)
-                    .maybe(self.managed, |r| {
-                        r.opacity(0.4).cursor(CursorIcon::NotAllowed)
-                    })
-                    .maybe(!self.managed, |r| {
-                        r.cursor(CursorIcon::Pointer)
-                            .on_pointer_enter(move |_| hovering.set_if_modified(true))
-                            .on_pointer_leave(move |_| hovering.set_if_modified(false))
-                            .on_press(move |e: Event<PressEventData>| {
-                                e.prevent_default();
-                                e.stop_propagation();
-                                open.toggle();
-                            })
-                            .on_global_pointer_up(move |_| open.set_if_modified(false))
-                    })
-                    .child(text(selected, 14.).color(p.heading).width(Size::flex(1.)))
-                    .child(icon(Icon::ArrowDown, 16., p.subtle)),
-            )
-            .maybe_child(open().then(|| {
-                rect().width(Size::fill()).height(Size::px(0.)).child(
-                    rect()
-                        .layer(Layer::Overlay)
-                        .width(Size::fill())
-                        .margin((4., 0., 0., 0.))
-                        .padding(4.)
-                        .corner_radius(4.)
-                        .background(p.overlay)
-                        .border(border(p.border_strong))
-                        .shadow((0., 4., 12., 0., Color::from_argb(40, 0, 0, 0)))
-                        .children(self.options.iter().enumerate().map(item)),
-                )
+                MenuItem::new()
+                    .selected(i == selected)
+                    .on_press(move |_| on_change.call(i))
+                    .child(option)
+                    .into_element()
             }))
-    }
+            .into()
+    };
+
+    rect().width(Size::fill()).a11y_alt(label).child(control)
 }
 
 pub(crate) fn is_url(value: &str, schemes: &[&str]) -> bool {
@@ -627,23 +416,13 @@ impl Component for TextSetting {
                     .corner_radius(4.)
                     .padding((8., 0., 8., 12.)),
             )
-            .theme_colors(
-                InputColorsThemePartial::new()
-                    .background(if self.managed {
-                        Color::TRANSPARENT
-                    } else {
-                        p.control_bg
-                    })
-                    .focus_background(p.control_bg)
-                    .border_fill(if problem.is_some() {
-                        p.error
-                    } else {
-                        p.control_border
-                    })
-                    .focus_border_fill(if problem.is_some() { p.error } else { p.focus })
-                    .color(p.heading)
-                    .placeholder_color(p.muted),
-            )
+            .theme_colors(match (problem.is_some(), self.managed) {
+                (true, _) => InputColorsThemePartial::new()
+                    .border_fill(p.error)
+                    .focus_border_fill(p.error),
+                (false, true) => InputColorsThemePartial::new().background(Color::TRANSPARENT),
+                (false, false) => InputColorsThemePartial::new(),
+            })
             .trailing(
                 rect()
                     .width(Size::px(16.))
@@ -718,10 +497,20 @@ pub(crate) fn confirmation_dialog(
                         .horizontal()
                         .main_align(Alignment::End)
                         .spacing(8.)
-                        .child(button("Cancel", Variant::Secondary, move |_| cancel()))
-                        .child(button(confirm_label, Variant::Danger, move |_| {
-                            on_confirm()
-                        })),
+                        .child(Button::new().on_press(move |_| cancel()).child("Cancel"))
+                        .child(
+                            Button::new()
+                                .theme_colors(
+                                    ButtonColorsThemePartial::new()
+                                        .background(p.overlay)
+                                        .hover_background(p.error.with_a(26))
+                                        .border_fill(p.error.with_a(102))
+                                        .focus_border_fill(p.error)
+                                        .color(p.error),
+                                )
+                                .on_press(move |_| on_confirm())
+                                .child(confirm_label),
+                        ),
                 ),
         )
 }
@@ -735,37 +524,29 @@ pub(crate) fn sidebar(
     let p = pal();
     let item = |with: Icon, label: &'static str, target: Page| {
         let active = current == target;
+        let color = if active { p.brand } else { p.body };
 
-        Pressable::new(
-            move |hovered| {
-                let p = pal();
-                let color = match (active, hovered) {
-                    (true, _) => p.brand,
-                    (false, true) => p.heading,
-                    (false, false) => p.body,
-                };
-
-                rect()
-                    .width(Size::fill())
-                    .horizontal()
-                    .cross_align(Alignment::Center)
-                    .spacing(10.)
-                    .padding((6., 8.))
-                    .corner_radius(4.)
-                    .color(color)
-                    .maybe(active, |r| r.background(p.brand_muted))
-                    .maybe(hovered && !active, |r| r.background(p.raised))
-                    .a11y_role(AccessibilityRole::Link)
-                    .a11y_alt(label)
-                    .child(icon(with, 16., color))
-                    .child(text(label, 14.).font_weight(if active {
+        // The label is a direct child so that Freya names the item by it.
+        SideBarItem::new()
+            .maybe(active, |item| {
+                item.theme(
+                    SideBarItemThemePartial::new()
+                        .background(p.brand_muted)
+                        .hover_background(p.brand_muted)
+                        .color(p.brand),
+                )
+            })
+            .on_press(move |_| page.set(target))
+            .child(icon(with, 16., color).position(Position::new_absolute().top(2.)))
+            .child(
+                text(label, 14.)
+                    .margin((0., 0., 0., 26.))
+                    .font_weight(if active {
                         FontWeight::MEDIUM
                     } else {
                         FontWeight::NORMAL
-                    }))
-            },
-            move |_| page.set(target),
-        )
+                    }),
+            )
     };
 
     rect()
@@ -793,87 +574,10 @@ pub(crate) fn sidebar(
         }))
 }
 
-/// A page that scrolls, with a classic scrollbar taking 15px when it overflows.
-#[derive(PartialEq)]
-pub(crate) struct ScrollPage(pub(crate) Element);
-
-impl Component for ScrollPage {
-    fn render(&self) -> impl IntoElement {
-        let (mut viewport, mut content) = (use_state(|| 0.), use_state(|| 0.));
-
-        // The `ScrollView`'s own size event reports its viewport, so the content measures itself.
-        ScrollView::new()
-            .width(Size::fill())
-            .height(Size::fill())
-            .auto_hide_scrollbars(false)
-            .scrollbar(scrollbar)
-            .on_sized(move |e: Event<SizedEventData>| viewport.set_if_modified(e.area.height()))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .padding((
-                        20.,
-                        if content() > viewport() { 35. } else { 20. },
-                        20.,
-                        20.,
-                    ))
-                    .on_sized(move |e: Event<SizedEventData>| {
-                        content.set_if_modified(e.area.height())
-                    })
-                    .child(self.0.clone()),
-            )
-    }
-}
-
-fn scrollbar(context: ScrollBarContext) -> Element {
-    const ARROW: f32 = 15.;
-
-    let p = pal();
-    if context.axis == Axis::X {
-        return rect().into();
-    }
-
-    let (viewport, content) = (
-        context.viewport_size.height as f32,
-        context.content_size.height as f32,
-    );
-    let track = viewport - 2. * ARROW;
-    let thumb = (track * viewport / content).max(20.);
-    let progress = (context.scroll_position.y as f32 / (content - viewport)).clamp(0., 1.);
-    let arrow = |path: &str| {
-        let svg = format!(
-            r#"<svg viewBox="0 0 15 15" xmlns="http://www.w3.org/2000/svg"><path d="{path}" fill="currentColor"/></svg>"#
-        );
-
-        SvgViewer::new(Bytes::from(svg))
-            .width(Size::px(ARROW))
-            .height(Size::px(ARROW))
-            .color(p.scroll_thumb)
-            .show_loader(false)
-    };
-
-    rect()
-        .position(Position::new_absolute())
-        .offset_x(-ARROW)
-        .width(Size::px(ARROW))
-        .height(Size::px(viewport))
-        .layer(999)
-        .background(p.scroll_track)
-        .child(arrow("M4 9.5h7L7.5 5.5z"))
-        .child(
-            rect()
-                .width(Size::fill())
-                .height(Size::px(track))
-                .padding(((track - thumb) * progress, 0., 0., 0.))
-                .child(
-                    rect()
-                        .width(Size::px(9.))
-                        .height(Size::px(thumb))
-                        .margin((0., 3.))
-                        .corner_radius(4.5)
-                        .background(p.scroll_thumb),
-                ),
-        )
-        .child(arrow("M4 5.5h7L7.5 9.5z"))
-        .into()
+/// A page that scrolls.
+pub(crate) fn scroll_page(content: Element) -> ScrollView {
+    ScrollView::new()
+        .width(Size::fill())
+        .height(Size::fill())
+        .child(rect().width(Size::fill()).padding(20.).child(content))
 }

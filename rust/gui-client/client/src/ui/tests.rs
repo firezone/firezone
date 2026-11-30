@@ -646,13 +646,26 @@ impl Window {
 
     /// The centre of the element named `name`, like `getByRole(_, { name })`.
     fn named_at(&self, name: &str) -> Option<(f64, f64)> {
+        let centre = |node: freya_testing::TestingNode| {
+            let centre = node.layout().area.center();
+            (centre.x as f64, centre.y as f64)
+        };
+
         self.t
             .find(|node, element| {
-                Rect::try_downcast(element)
-                    .filter(|rect| rect.accessibility.builder.label() == Some(name))
-                    .map(|_| node.layout().area.center())
+                let accessibility = element.accessibility();
+                let builder = &accessibility.builder;
+                (builder.label() == Some(name) || builder.value() == Some(name))
+                    .then(|| centre(node))
             })
-            .map(|centre| (centre.x as f64, centre.y as f64))
+            .or_else(|| {
+                // Freya's controls are named by the text inside them.
+                self.t.find(|node, element| {
+                    Label::try_downcast(element)
+                        .filter(|label| label.text == name)
+                        .map(|_| centre(node))
+                })
+            })
     }
 
     fn click_named(&mut self, name: &str) {

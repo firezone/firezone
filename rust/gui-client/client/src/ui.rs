@@ -206,6 +206,9 @@ impl Requests {
 pub(crate) fn app() -> impl IntoElement {
     let ui = Ui::get();
     use_hook(|| ui.requests.update_state());
+    let preferred = Platform::get().current_window().preferred_theme;
+    let mut freya_theme = use_init_theme(|| theme::theme(*preferred.peek()));
+    use_side_effect(move || freya_theme.set(theme::theme(*preferred.read())));
 
     let p = pal();
     let view_model = ui.view_model.read().clone();

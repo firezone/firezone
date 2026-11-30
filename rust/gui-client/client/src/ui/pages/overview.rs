@@ -1,9 +1,9 @@
-use freya::{animation::*, prelude::*};
+use freya::prelude::*;
 
 use crate::{
     ui::{
         Ui,
-        components::{Variant, button, pal, text},
+        components::{pal, text},
     },
     view::SessionViewModel,
 };
@@ -34,11 +34,11 @@ impl Component for Overview {
                         .width(Size::fill())
                         .text_align(TextAlign::Center),
                 )
-                .child(button("Sign in", Variant::Primary, move |_| requests.sign_in()))
+                .child(Button::new().filled().on_press(move |_| requests.sign_in()).child("Sign in"))
                 .child(small("Firezone will continue running after this window is closed.\nIt is always available from the taskbar."))
                 .into(),
             Some(SessionViewModel::Loading) => column()
-                .child(Spinner)
+                .child(CircularLoader::new().size(20.))
                 .child(small("Firezone will continue running in the taskbar after this window is closed."))
                 .into(),
             Some(SessionViewModel::SignedIn { account_slug, actor_name }) => column()
@@ -53,7 +53,7 @@ impl Component for Overview {
                         .span(strong(actor_name))
                         .span(".\nClick the Firezone icon in the taskbar to see the list of Resources."),
                 )
-                .child(button("Sign out", Variant::Primary, move |_| requests.sign_out()))
+                .child(Button::new().filled().on_press(move |_| requests.sign_out()).child("Sign out"))
                 .child(small("Firezone will continue running in the taskbar after this window is closed."))
                 .into(),
         };
@@ -78,35 +78,4 @@ fn column() -> Rect {
         .width(Size::fill())
         .cross_align(Alignment::Center)
         .spacing(16.)
-}
-
-/// A spinning loading ring.
-#[derive(PartialEq)]
-struct Spinner;
-
-impl Component for Spinner {
-    fn render(&self) -> impl IntoElement {
-        let p = pal();
-        let animation = use_animation(|conf| {
-            conf.on_creation(OnCreation::Run);
-            conf.on_finish(OnFinish::restart());
-            AnimNum::new(0., 360.).time(1000)
-        });
-        let hex = |c: Color| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-        let svg = format!(
-            r#"<svg viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" fill="none" stroke-width="2">
-<circle cx="10" cy="10" r="9" stroke="{}" stroke-opacity="{}"/>
-<path d="M3.64 3.64A9 9 0 0 1 16.36 3.64" stroke="{}"/></svg>"#,
-            hex(p.brand_muted),
-            p.brand_muted.a() as f32 / 255.,
-            hex(p.brand)
-        );
-
-        SvgViewer::new(Bytes::from(svg))
-            .width(Size::px(20.))
-            .height(Size::px(20.))
-            .show_loader(false)
-            .a11y_role(AccessibilityRole::ProgressIndicator)
-            .rotation(animation.get().value())
-    }
 }

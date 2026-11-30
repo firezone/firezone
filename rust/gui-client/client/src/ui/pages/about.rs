@@ -2,7 +2,7 @@ use freya::prelude::*;
 
 use crate::ui::{
     Build, MONO, Ui,
-    components::{Pressable, pal, text},
+    components::{pal, text},
 };
 
 const DEVELOPER_SETTINGS_UNLOCK_CLICKS: u32 = 7;
@@ -24,21 +24,20 @@ fn about(build: Build) -> impl IntoElement {
     rect().expanded().center().padding(24.).child(
         rect()
             .cross_align(Alignment::Center)
-            .child(Pressable::new(
-                |_| {
-                    rect()
-                        .margin((0., 0., 24., 0.))
-                        .a11y_role(AccessibilityRole::Button)
-                        .a11y_alt("Firezone Logo")
-                        .child(super::logo())
-                },
-                move |_| {
-                    *logo_clicks.write() += 1;
-                    if logo_clicks() == DEVELOPER_SETTINGS_UNLOCK_CLICKS {
-                        requests.set_developer_settings_unlocked(true);
-                    }
-                },
-            ))
+            .child(
+                Button::new()
+                    .flat()
+                    .padding(0.)
+                    .margin((0., 0., 24., 0.))
+                    .hover_background(Color::TRANSPARENT)
+                    .on_press(move |_| {
+                        *logo_clicks.write() += 1;
+                        if logo_clicks() == DEVELOPER_SETTINGS_UNLOCK_CLICKS {
+                            requests.set_developer_settings_unlocked(true);
+                        }
+                    })
+                    .child(super::logo().a11y_builder(|node| node.set_value("Firezone Logo"))),
+            )
             .child(text("Version", 14.).margin((0., 0., 4., 0.)))
             .child(
                 rect()
@@ -48,42 +47,30 @@ fn about(build: Build) -> impl IntoElement {
                     .font_weight(FontWeight::BOLD)
                     .color(p.heading)
                     .child(text(format!("{} (", build.version), 18.))
-                    .child(link(
-                        format!(
+                    .child(
+                        link(format!(
                             "https://github.com/firezone/firezone/commit/{}",
                             build.git_sha
+                        ))
+                        .padding((0., 2.))
+                        .child(
+                            text(build.git_sha[..8].to_owned(), 18.)
+                                .font_family(MONO)
+                                .text_decoration(TextDecoration::Underline),
                         ),
-                        move |hovered| {
-                            rect().child(
-                                text(build.git_sha[..8].to_owned(), 18.)
-                                    .font_family(MONO)
-                                    .text_decoration(TextDecoration::Underline)
-                                    .color(if hovered { p.brand_hover } else { p.brand }),
-                            )
-                        },
-                    ))
+                    )
                     .child(text(")", 18.)),
             )
-            .child(link(
-                "https://www.firezone.dev/kb?utm_source=product".to_owned(),
-                move |hovered| {
-                    rect()
-                        .padding((6., 8.))
-                        .corner_radius(4.)
-                        .maybe(hovered, |r| r.background(p.brand_muted))
-                        .child(
-                            text("Documentation", 14.)
-                                .font_weight(FontWeight::MEDIUM)
-                                .color(if hovered { p.brand_hover } else { p.brand }),
-                        )
-                },
-            )),
+            .child(
+                link("https://www.firezone.dev/kb?utm_source=product".to_owned())
+                    .child(text("Documentation", 14.).font_weight(FontWeight::MEDIUM)),
+            ),
     )
 }
 
-fn link(url: String, mut look: impl FnMut(bool) -> Rect + 'static) -> Pressable {
-    Pressable::new(
-        move |hovered| look(hovered).a11y_role(AccessibilityRole::Link),
-        move |_| Platform::get().open_url(url.clone()),
-    )
+fn link(url: String) -> Button {
+    Button::new()
+        .flat()
+        .color(pal().brand)
+        .on_press(move |_| Platform::get().open_url(url.clone()))
 }

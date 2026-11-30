@@ -5,8 +5,8 @@ use crate::{
     ui::{
         Ui,
         components::{
-            Icon, ScrollPage, Select, TextSetting, Variant, border_top, button, card,
-            confirmation_dialog, managed_notice, note, pal, section, setting_row, toggle,
+            Icon, TextSetting, border_top, card, confirmation_dialog, managed_notice, note, pal,
+            scroll_page, section, select, setting_row, toggle,
         },
     },
     view::ClientSettingsForm,
@@ -139,16 +139,16 @@ impl Component for GeneralSettings {
                 "Control plane",
                 urls_managed,
                 true,
-                Select {
-                    label: "Control plane",
-                    options: CONTROL_PLANE_NAMES,
-                    selected: CONTROL_PLANES
+                select(
+                    "Control plane",
+                    CONTROL_PLANE_NAMES,
+                    CONTROL_PLANES
                         .iter()
                         .position(|c| *c == control_plane)
                         .unwrap_or(2),
-                    managed: urls_managed,
-                    on_change: EventHandler::new(select_control_plane),
-                },
+                    urls_managed,
+                    select_control_plane,
+                ),
                 None,
             ),
         ];
@@ -218,7 +218,7 @@ impl Component for GeneralSettings {
         let p = pal();
         rect()
             .expanded()
-            .child(ScrollPage(
+            .child(scroll_page(
                 rect()
                     .width(Size::fill())
                     .spacing(20.)
@@ -235,9 +235,11 @@ impl Component for GeneralSettings {
                             .main_align(Alignment::End)
                             .padding((13., 0., 0., 0.))
                             .border(border_top(p.border))
-                            .child(button("Reset to Defaults", Variant::Secondary, move |_| {
-                                confirm_reset.set(true)
-                            })),
+                            .child(
+                                Button::new()
+                                    .on_press(move |_| confirm_reset.set(true))
+                                    .child("Reset to Defaults"),
+                            ),
                     )
                     .into(),
             ))

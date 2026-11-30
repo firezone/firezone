@@ -2,7 +2,7 @@ use freya::prelude::*;
 
 use crate::ui::{
     MONO,
-    components::{ScrollPage, border, border_bottom, pal, text},
+    components::{border, border_bottom, pal, scroll_page, text},
 };
 
 const PRIMARY: [u32; 11] = [
@@ -22,7 +22,7 @@ const STEPS: [&str; 11] = [
 ];
 
 pub(crate) fn color_palette() -> impl IntoElement {
-    ScrollPage(
+    scroll_page(
         rect()
             .width(Size::fill())
             .spacing(32.)

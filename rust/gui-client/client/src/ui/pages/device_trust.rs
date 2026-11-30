@@ -3,7 +3,7 @@ use freya::prelude::*;
 use crate::{
     ui::{
         MONO,
-        components::{Icon, ScrollPage, card, divided, icon, pal, text},
+        components::{Icon, card, divided, icon, pal, scroll_page, text},
     },
     view::{X509Certificate, X509DetailField, X509ValidationError},
 };
@@ -55,7 +55,7 @@ pub(crate) fn device_trust(certificate: Option<&X509Certificate>) -> impl IntoEl
         .child(rect().width(Size::fill()).children(divided(rows)))
         .into()]);
 
-    ScrollPage(
+    scroll_page(
         rect()
             .width(Size::fill())
             .spacing(16.)

@@ -6,7 +6,7 @@ use crate::{
     ui::{
         Ui,
         components::{
-            Icon, ScrollPage, TextSetting, card, confirmation_dialog, icon_button, managed_notice,
+            Icon, TextSetting, card, confirmation_dialog, icon_button, managed_notice, scroll_page,
             section, setting_row, text,
         },
     },
@@ -69,7 +69,7 @@ impl Component for Diagnostics {
 
         rect()
             .expanded()
-            .child(ScrollPage(
+            .child(scroll_page(
                 section("Logs", card(rows), managed.then(managed_notice)).into(),
             ))
             .maybe_child(confirm_clear().then(|| {

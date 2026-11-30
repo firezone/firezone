@@ -4,7 +4,7 @@ use crate::{
     settings::DeveloperSettingsViewModel,
     ui::{
         Ui,
-        components::{ScrollPage, Variant, border_top, button, card, pal, setting_row, switch},
+        components::{border_top, card, pal, scroll_page, setting_row, switch},
     },
 };
 
@@ -16,10 +16,12 @@ pub(crate) fn developer_settings(settings: DeveloperSettingsViewModel) -> impl I
             "Reset connlib",
             false,
             false,
-            button("Reset", Variant::Secondary, {
-                let requests = requests.clone();
-                move |_| requests.reset_connlib()
-            }),
+            Button::new()
+                .on_press({
+                    let requests = requests.clone();
+                    move |_| requests.reset_connlib()
+                })
+                .child("Reset"),
             None,
         ),
         setting_row(
@@ -39,7 +41,7 @@ pub(crate) fn developer_settings(settings: DeveloperSettingsViewModel) -> impl I
         ),
     ];
 
-    ScrollPage(
+    scroll_page(
         rect()
             .width(Size::fill())
             .spacing(12.)
@@ -51,11 +53,11 @@ pub(crate) fn developer_settings(settings: DeveloperSettingsViewModel) -> impl I
                     .main_align(Alignment::End)
                     .padding((13., 0., 0., 0.))
                     .border(border_top(p.border))
-                    .child(button(
-                        "Hide Developer Settings",
-                        Variant::Secondary,
-                        move |_| requests.set_developer_settings_unlocked(false),
-                    )),
+                    .child(
+                        Button::new()
+                            .on_press(move |_| requests.set_developer_settings_unlocked(false))
+                            .child("Hide Developer Settings"),
+                    ),
             )
             .into(),
     )
