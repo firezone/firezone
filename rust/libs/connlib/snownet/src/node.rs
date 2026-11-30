@@ -1834,7 +1834,9 @@ where
                         now,
                     );
                 }
-                frostlink::Event::PathValidated { remote, .. } => {
+                frostlink::Event::PathValidated { local, remote } => {
+                    tracing::debug!(%local, %remote, "Validated path");
+
                     validated_paths.insert(cid, remote);
                 }
             }
@@ -2412,11 +2414,15 @@ where
             .on_candidate(cid, &mut self.agent, self.default_ice_config, now)
     }
 
-    /// Drops the remote candidates at a contested `remote` so Frostlink moves its primary away.
+    /// Drops the remote candidates of a Frostlink connection at a contested `remote` so it moves its primary away.
     fn remove_contested_candidates<TId>(&mut self, cid: TId, remote: SocketAddr, now: Instant)
     where
         TId: fmt::Display + Copy,
     {
+        if !self.agent.is_frostlink() {
+            return;
+        }
+
         let candidates = self
             .agent
             .remote_candidates()

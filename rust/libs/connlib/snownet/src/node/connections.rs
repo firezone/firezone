@@ -223,7 +223,7 @@ where
             tracing::debug!(%remote, "Remote address contested by several connections");
             self.contested_addresses.add(1, &[]);
 
-            for (cid, c) in self.established.filter_mut(|c| c.agent.is_frostlink()) {
+            for (cid, c) in self.established.iter_mut() {
                 c.remove_contested_candidates(cid, remote, now);
             }
         }
