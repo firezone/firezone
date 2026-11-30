@@ -53,8 +53,6 @@ fn main() -> Result<()> {
         println!("cargo:rerun-if-changed=win_files/Firezone.exe.manifest.rc");
     }
 
-    println!("cargo:rerun-if-changed=../policy-templates/windows/firezone.admx");
-
     write_wix_package_identity(PACKAGE_FAMILY_NAME)?;
 
     Ok(())

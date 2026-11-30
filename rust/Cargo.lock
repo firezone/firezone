@@ -2609,7 +2609,7 @@ dependencies = [
  "client-ipc",
  "connlib-model",
  "embed-resource",
- "gui-ipc",
+ "gui-ipc-msg",
  "secrecy",
  "tokio",
  "tracing",
@@ -2732,7 +2732,7 @@ dependencies = [
  "embed-resource",
  "firezone-client-tunnel",
  "futures",
- "gui-ipc",
+ "gui-ipc-msg",
  "hex",
  "jiff",
  "keyring-core",
@@ -3592,7 +3592,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gui-ipc"
+name = "gui-ipc-msg"
 version = "0.1.0"
 dependencies = [
  "connlib-model",

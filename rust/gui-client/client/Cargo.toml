@@ -82,7 +82,7 @@ derive_more = { workspace = true, features = ["debug"] }
 desktop-notifications = { workspace = true }
 firezone-client-tunnel = { workspace = true }
 futures = { workspace = true }
-gui-ipc = { workspace = true }
+gui-ipc-msg = { workspace = true }
 hex = { workspace = true }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 keyring-core = { workspace = true }

@@ -33,7 +33,7 @@ linux*)
     rpm="$PWD/$release/firezone-client-gui.rpm"
     cargo deb --package firezone-gui-client --no-build --no-strip --output "$deb"
     # Only finds the workspace's `target` directory when run from the workspace root.
-    (cd .. && cargo generate-rpm --package gui-client/src-tauri --payload-compress gzip --output "$rpm")
+    (cd .. && cargo generate-rpm --package gui-client/client --payload-compress gzip --output "$rpm")
     packages=("$deb" "$rpm")
     ;;
 msys* | cygwin*)
@@ -47,9 +47,9 @@ msys* | cygwin*)
     makeappx=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -maxdepth 3 -iname MakeAppx.exe -path "*/x64/*" | sort -V | tail -n 1)
     staging=$(mktemp -d)
     mkdir "$staging/Assets"
-    cp src-tauri/win_files/AppxManifest.xml "$staging/"
+    cp client/win_files/AppxManifest.xml "$staging/"
     for logo in StoreLogo Square150x150Logo Square44x44Logo; do
-        cp src-tauri/icons/icon.png "$staging/Assets/$logo.png"
+        cp client/icons/icon.png "$staging/Assets/$logo.png"
     done
     # The doubled slashes stop Git Bash from rewriting the flags as paths.
     "$makeappx" pack //d "$staging" //p "$release/firezone.msix" //nv //o
@@ -66,7 +66,7 @@ msys* | cygwin*)
     wix() { env -i SYSTEMROOT="$SYSTEMROOT" TMP="$TMP" TEMP="$TEMP" "$(command -v "$1")" "${@:2}"; }
     wix candle -nologo -arch "$arch" -ext WixUtilExtension \
         -dVersion="${version##*@}" -dTargetDir="$target_dir" -I"$target_dir" \
-        -out "$(cygpath -aw "$wixobj")\\" src-tauri/win_files/*.wxs
+        -out "$(cygpath -aw "$wixobj")\\" client/win_files/*.wxs
     wix light -nologo -ext WixUIExtension -ext WixUtilExtension -cultures:en-us \
         -out "$release/firezone-client-gui.msi" "$wixobj"/*.wixobj
     ../../scripts/build/sign.sh "$release/firezone-client-gui.msi"
