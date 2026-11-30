@@ -415,12 +415,9 @@ fn try_main() -> Result<()> {
         }
 
         let metrics_exporter =
-            otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory))
-                .context("Failed to spawn metrics exporter")?;
+            otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
-        let listen_port =
-            client_shared::free_udp_port().context("Failed to find a free UDP port")?;
-        let config = client_shared::SessionConfig::new(listen_port)
+        let config = client_shared::SessionConfig::default()
             .with_internet_resource_active(cli.activate_internet_resource)
             .with_dns_servers(dns_controller.system_resolvers())
             .with_additional_host_candidates(cli.additional_host_candidates.clone())
@@ -432,8 +429,7 @@ fn try_main() -> Result<()> {
             portal,
             config,
             metrics_exporter,
-        )
-        .context("Failed to start connlib")?;
+        );
 
         analytics::new_session(firezone_id.clone(), cli.api_url.to_string());
 

@@ -41,11 +41,6 @@ const DEFAULT_MAX_PARTITION_TIME: Duration = Duration::from_secs(60 * 60 * 24); 
 /// with 0700/0600 permissions.
 const FLOW_LOGS_DIR: &str = "/var/lib/firezone/flow_logs";
 
-/// The UDP port Gateways listen on. It is fixed so that admins can forward it.
-const LISTEN_PORT: u16 = EPHEMERAL_PORT_RANGE_START + FIRE;
-const EPHEMERAL_PORT_RANGE_START: u16 = 49152;
-const FIRE: u16 = 3473; // "FIRE" when typed on a phone pad.
-
 /// Exit code that tells systemd this failure needs an operator, so restarting cannot fix it.
 ///
 /// `EX_CONFIG` from `sysexits.h`; `firezone-gateway.service` lists it in `RestartPreventExitStatus`.
@@ -237,8 +232,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         }
     });
 
-    let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory))
-        .context("Failed to spawn metrics exporter")?;
+    let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     let login = LoginUrl::gateway(
         cli.api_url,
@@ -284,11 +278,10 @@ async fn try_main(cli: Cli) -> Result<()> {
     let local_flow_logs = cli.flow_logs;
 
     let eventloop = async_runtime::spawn_thread("fz-eventloop", move || async move {
-        let mut clock = Clock::new();
+        let clock = Clock::new();
         let mut tunnel = GatewayTunnel::new(
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
-            LISTEN_PORT,
             nameservers,
             clock.now(),
         )
@@ -316,8 +309,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         .run()
         .await
         .context(EventloopFailed)
-    })
-    .context("Failed to spawn event-loop thread")?;
+    });
 
     tokio::spawn(http_health_check::serve(
         cli.health_check.health_check_addr,

@@ -13,7 +13,7 @@ use crate::crypto::{CommittedBatch, DecapsulateBatch, DecryptedBatch, Encapsulat
 use crate::node::allocations::Allocations;
 use crate::node::buffered_candidates::BufferedCandidates;
 use crate::node::connection_state::{ConnectionState, PeerSocket};
-use crate::node::connections::Connections;
+use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
 use anyhow::{Context, Result, anyhow};
@@ -24,7 +24,7 @@ use is::stun::{StunMessage, StunPacket};
 use is::{Candidate, CandidateKind, IceConnectionState};
 use is::{IceAgent, IceAgentEvent};
 use itertools::Itertools;
-use opentelemetry::metrics::{Gauge, Histogram};
+use opentelemetry::metrics::Histogram;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use relay_client_proto::channel_data::channel_data_packet_buffer;
@@ -107,7 +107,7 @@ pub struct Node<TId, RId> {
     /// them without delay.
     last_now: Instant,
 
-    connection_count: Gauge<u64>,
+    connection_count: Histogram<u64>,
     next_connection_count: Instant,
     connection_setup_duration: Histogram<f64>,
 
@@ -819,9 +819,7 @@ where
                 }
             }
 
-            // Report the current number of connections per network path. Every bucket is
-            // emitted (including `0`) so that a path draining to zero is not stuck at its
-            // last non-zero value.
+            // Every path is recorded, including `0`, so the distribution covers devices without connections on it.
             for (kind, count) in ConnectionPath::KINDS.into_iter().zip(connections_by_path) {
                 self.connection_count
                     .record(count, &[otel_attributes::connection_socket(kind)]);
@@ -1330,6 +1328,9 @@ where
                         c.remove_local_candidate(cid, &candidate, &mut self.pending_events, now);
                     }
                 }
+                relay_client_proto::Event::SocketTaken => {
+                    self.pending_events.push_back(Event::SocketTaken);
+                }
             }
         }
     }
@@ -1523,6 +1524,12 @@ pub enum Event<TId, RId> {
     NoRelays {
         blocked: Vec<RId>,
     },
+
+    /// A relay has an allocation of another device on our socket.
+    ///
+    /// The NAT in front of us maps both of us to the same public socket.
+    /// Upper layers should bind to a different local port and call [`Node::reset`].
+    SocketTaken,
 }
 
 #[derive(Clone, PartialEq, PartialOrd, Eq, Ord)]
@@ -1658,6 +1665,7 @@ where
         transmits: &mut VecDeque<Transmit>,
         pending_events: &mut VecDeque<Event<TId, RId>>,
         inflight_stun_requests: &mut InflightStunRequests<TId>,
+        validated_paths: &mut ValidatedPaths<TId>,
     ) where
         TId: Copy + Ord + fmt::Display,
         RId: Copy + Ord + Hash + fmt::Display,
@@ -1826,22 +1834,36 @@ where
                         now,
                     );
                 }
+                frostlink::Event::PathValidated { local, remote } => {
+                    tracing::debug!(%local, %remote, "Validated path");
+
+                    validated_paths.insert(cid, remote);
+                }
             }
         }
 
-        // Plaintext payloads (probes) need encapsulation; ciphertext
-        // goes straight to the wire.
+        // Probes need encapsulation; WireGuard messages go straight to the wire.
         while let Some(pt) = self.agent.poll_frostlink_transmit() {
-            let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
+            use frostlink::Payload::*;
+
             match pt.payload {
-                frostlink::Payload::Ciphertext(ref bytes) => {
+                ProbeRequest(_) | HandshakeInitiation(_) | Keepalive(_)
+                    if validated_paths.is_contested(pt.remote) =>
+                {
+                    tracing::trace!(local = %pt.local, remote = %pt.remote, "Refusing to initiate traffic to contested remote");
+                }
+                HandshakeInitiation(ref bytes)
+                | HandshakeResponse(ref bytes)
+                | Keepalive(ref bytes) => {
+                    let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
                     if let Some(transmit) =
                         make_owned_transmit(self.relay, peer_socket, bytes, allocations, now)
                     {
                         transmits.push_back(transmit);
                     }
                 }
-                frostlink::Payload::Plaintext(ref ip) => {
+                ProbeRequest(ref ip) | ProbeReply(ref ip) => {
+                    let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
                     if let Ok(Some(batch)) =
                         self.encapsulate(cid, peer_socket, ip, now, allocations)
                         && let Ok(transmit) = batch.encrypt_single(ip)
@@ -2390,6 +2412,26 @@ where
 
         self.state
             .on_candidate(cid, &mut self.agent, self.default_ice_config, now)
+    }
+
+    /// Drops the remote candidates of a Frostlink connection at a contested `remote` so it moves its primary away.
+    fn remove_contested_candidates<TId>(&mut self, cid: TId, remote: SocketAddr, now: Instant)
+    where
+        TId: fmt::Display + Copy,
+    {
+        if !self.agent.is_frostlink() {
+            return;
+        }
+
+        let candidates = self
+            .agent
+            .remote_candidates()
+            .filter(|candidate| candidate.addr() == remote)
+            .collect::<SmallVec<[_; 2]>>();
+
+        for candidate in candidates {
+            self.remove_remote_candidate(cid, candidate, now);
+        }
     }
 
     fn socket(&self) -> Option<PeerSocket> {

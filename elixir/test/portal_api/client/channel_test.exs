@@ -207,14 +207,14 @@ defmodule PortalAPI.Client.ChannelTest do
     end
 
     if constant_time = tags[:device_lookup_constant_time] do
-      Portal.Config.put_env_override(PortalAPI.Client.Channel.Shared,
+      Portal.Config.put_env_override(PortalAPI.Client.Protocol,
         device_lookup_constant_time: constant_time
       )
     end
 
     start_supervised!(
       {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Channel.policy_authorization_queue_opts(),
+       Keyword.merge(PortalAPI.Client.Protocol.policy_authorization_queue_opts(),
          callers: [self()],
          flush_on_terminate: false
        )}
@@ -1786,6 +1786,75 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
+    test "a device with a key replaces its other connections", %{client: client, subject: subject} do
+      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      :ok = PG.join(client.id)
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a 1.6.0 Client without a key closes when it finds a connection already there", %{
+      client: client,
+      subject: subject
+    } do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(client.id)
+      join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
+    test "a 1.6.0 Client without a key stays when an older Client connects", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
+      :ok = PG.join(client.id)
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
+    end
+
+    test "an older Client ends when another older Client connects", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(client, subject, client_version: "1.5.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
+
+      assert_push "disconnect", %{reason: "token_expired"}
+      assert_receive {:EXIT, _pid, _reason}
+    end
+
+    test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      :ok = PG.join(client.id)
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
+    end
+
+    test "a duplicate connection of a device with a key closes", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :duplicate_connection)
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
     test "targeted disconnect stops the channel whose session_ref matches", %{
       client: client,
       subject: subject
@@ -2889,7 +2958,7 @@ defmodule PortalAPI.Client.ChannelTest do
         )
 
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
 
       membership =
         membership_fixture(
@@ -2934,7 +3003,7 @@ defmodule PortalAPI.Client.ChannelTest do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
 
       membership_fixture(account: account, actor: actor, group: group)
 
@@ -2967,7 +3036,7 @@ defmodule PortalAPI.Client.ChannelTest do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
       membership_fixture(account: account, actor: actor, group: group)
 
       socket = join_channel(client, subject, attested?: true)
@@ -4517,7 +4586,7 @@ defmodule PortalAPI.Client.ChannelTest do
     } do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
 
       attested_until = DateTime.add(DateTime.utc_now(), 10, :second)
       socket = join_channel(client, subject, attested?: true, attested_until: attested_until)
@@ -4871,6 +4940,8 @@ defmodule PortalAPI.Client.ChannelTest do
       assert responder_claims["uploads_enabled"] == true
       assert responder_claims["role"] == "responder"
       assert responder_claims["resource_type"] == Atom.to_string(resource.type)
+      assert responder_claims["initiator_actor_email"] == subject.actor.email
+      assert responder_claims["initiator_device_serial"] == client.device_serial
 
       assert responder_claims["initiator_ips"] == [
                Portal.Types.IP.to_string(client.ipv4),
@@ -6892,24 +6963,28 @@ defmodule PortalAPI.Client.ChannelTest do
                     expires_at: target_expires_at
                   } = target_payload
 
-      # The target gets the full resource view (id/type/name/filters/...) and
-      # the initiator's subject (actor) view — mirroring what we send the gateway
-      # in authorize_flow so connlib can enforce filters and surface who's
-      # connecting.
+      # The target gets the full resource view so connlib can enforce filters.
       pool_resource_id = pool_resource.id
       assert %{id: ^pool_resource_id, type: :static_device_pool} = target_payload.resource
       assert is_list(target_payload.resource.filters)
+      refute Map.has_key?(target_payload, :subject)
 
-      assert %{
-               actor_id: actor_id,
-               actor_email: actor_email,
-               actor_name: actor_name,
-               auth_provider_id: _
-             } = target_payload.subject
+      assert {:ok, claims, _account} = Portal.FlowLogToken.verify(target_payload.flow_logs_ingest_token)
+      assert claims["role"] == "responder"
+      assert claims["initiator_actor_id"] == subject.actor.id
+      assert claims["initiator_actor_name"] == subject.actor.name
 
-      assert actor_id == subject.actor.id
-      assert actor_email == subject.actor.email
-      assert actor_name == subject.actor.name
+      for claim <- ~w[initiator_actor_email initiator_auth_provider_id initiator_device_serial
+                      initiator_device_uuid initiator_device_identifier_for_vendor
+                      initiator_device_firebase_installation_id] do
+        refute Map.has_key?(claims, claim)
+      end
+
+      assert {:ok, initiator_claims, _account} =
+               Portal.FlowLogToken.verify(source_payload.flow_logs_ingest_token)
+
+      assert initiator_claims["initiator_actor_email"] == subject.actor.email
+      assert initiator_claims["initiator_device_serial"] == client.device_serial
 
       refute Map.has_key?(target_payload, :client_fqdns)
       assert is_integer(target_expires_at)
@@ -9786,7 +9861,7 @@ defmodule PortalAPI.Client.ChannelTest do
       assert payload.resource.id == pool_resource.id
       assert_receive {:authorized, ^ref, %{receiver_id: receiver_id}}
       assert receiver_id == target_client.id
-      assert payload.subject == rendered_subject
+      refute Map.has_key?(payload, :subject)
       assert payload.expires_at == DateTime.to_unix(expires_at, :second)
       refute Map.has_key?(payload, :policy_authorization_id)
       refute Map.has_key?(payload, :authorization_expires_at)

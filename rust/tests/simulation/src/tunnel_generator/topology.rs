@@ -22,7 +22,9 @@ use crate::dns_records::DnsRecords;
 use crate::fake_portal::{FakePortal, PoolMembers};
 use crate::model_client::ModelClient;
 use crate::model_gateway::ModelGateway;
-use crate::network::{Expiry, FilterMode, Host, HostId, LinkInterface, Mapping, Nat, RoutingTable};
+use crate::network::{
+    Expiry, FilterMode, Host, HostId, LinkInterface, Mapping, Nat, PortAssignment, RoutingTable,
+};
 use crate::os::SimulatedOs;
 use crate::resource::{CidrResource, DevicePoolResource, DnsResource, InternetResource};
 use crate::site_network::{IcmpError, RouteType, Routes};
@@ -35,18 +37,18 @@ pub(super) fn generate(
 ) -> TunnelModel {
     let mut network = RoutingTable::default();
     let hosts = portal.client_tunnel_ips().count() + portal.gateway_tunnel_ips().count();
-    for _ in 0..=hosts {
-        let ok = network.add_nat(arb_nat(g));
+    for i in 0..=hosts {
+        // Keeps a NAT that every host may sit behind, see `arb_nat_ip`.
+        let ok = network.add_nat(arb_nat(g, portal, i == hosts));
         debug_assert!(ok, "NAT IPs must be unique by construction");
     }
-    let nat_ips = network.nat_ips().collect::<Vec<_>>();
 
-    let mut clients = arb_clients(g, portal, &nat_ips, &mut network);
+    let mut clients = arb_clients(g, portal, &mut network);
     let dns_resource_records = arb_dns_resource_records(g, portal, &domain_tree);
     let host_routes = arb_host_routes(g, &dns_resource_records, portal.upstream_do53());
     let sites = arb_sites(g, portal, &host_routes);
     let tcp_services = arb_tcp_services(g, &dns_resource_records, &sites);
-    let mut gateways = arb_gateways(g, portal, &domain_tree, &sites, &nat_ips, &mut network);
+    let mut gateways = arb_gateways(g, portal, &domain_tree, &sites, &mut network);
     let relays = arb_relays(g);
 
     let global_dns_records = merge_dns_records(
@@ -411,14 +413,13 @@ fn arb_search_domain(g: &mut TunnelGenerator, dns_resources: &[DnsResource]) -> 
 fn arb_clients(
     g: &mut TunnelGenerator,
     portal: &FakePortal,
-    nat_ips: &[Ipv4Addr],
     network: &mut RoutingTable,
 ) -> BTreeMap<ClientId, Host<ModelClient>> {
     portal
         .client_tunnel_ips()
         .map(|(id, tun4, tun6)| {
             let host = arb_client_host(g, id, tun4, tun6);
-            let nat = nat_ips[g.choose_index(nat_ips.len())];
+            let nat = arb_nat_ip(g, portal, network, host.ip4.is_some() && host.ip6.is_some());
             let ok = network.add_host(id, &host, nat);
             debug_assert!(ok, "client socket IPs must be unique by construction");
 
@@ -467,7 +468,6 @@ fn arb_gateways(
     portal: &FakePortal,
     domain_tree: &[DomainName],
     sites: &BTreeMap<SiteId, SiteView>,
-    nat_ips: &[Ipv4Addr],
     network: &mut RoutingTable,
 ) -> BTreeMap<GatewayId, Host<ModelGateway>> {
     portal
@@ -487,7 +487,7 @@ fn arb_gateways(
             let latency = g.latency(200);
             let host = Host::new(inner, latency, 52625);
             let host = with_interface(host, Some(g.socket_ip4()), Some(g.socket_ip6()));
-            let nat = nat_ips[g.choose_index(nat_ips.len())];
+            let nat = arb_nat_ip(g, portal, network, true);
             let ok = network.add_host(id, &host, nat);
             debug_assert!(ok, "gateway socket IPs must be unique by construction");
 
@@ -514,10 +514,26 @@ fn arb_simulated_os(g: &mut TunnelGenerator) -> SimulatedOs {
     }
 }
 
-fn arb_nat(g: &mut TunnelGenerator) -> Nat {
-    let ip4 = g.nat_ip4();
+/// Picks the NAT device a host sits behind.
+pub(super) fn arb_nat_ip(
+    g: &mut TunnelGenerator,
+    portal: &FakePortal,
+    network: &RoutingTable,
+    dual_stack: bool,
+) -> Ipv4Addr {
+    // A dual-stack ICE device may allocate over IPv6 and share its IPv4 port undetected.
+    let nat_ips = if !portal.frostlink() && dual_stack {
+        network.compliant_nat_ips().collect::<Vec<_>>()
+    } else {
+        network.nat_ips().collect::<Vec<_>>()
+    };
 
-    match g.choose_index(2) {
+    nat_ips[g.choose_index(nat_ips.len())]
+}
+
+fn arb_nat(g: &mut TunnelGenerator, portal: &FakePortal, ice_compliant: bool) -> Nat {
+    let ip4 = g.nat_ip4();
+    let (mapping, filter) = match g.choose_index(2) {
         0 => {
             let filter = match g.choose_index(3) {
                 0 => FilterMode::Open,
@@ -525,15 +541,23 @@ fn arb_nat(g: &mut TunnelGenerator) -> Nat {
                 _ => FilterMode::PortRestricted,
             };
 
-            Nat::new(ip4, Mapping::EndpointIndependent, filter, arb_expiry(g))
+            (Mapping::EndpointIndependent, filter)
         }
-        _ => Nat::new(
-            ip4,
-            Mapping::EndpointDependent,
-            FilterMode::PortRestricted,
-            arb_expiry(g),
-        ),
-    }
+        _ => (Mapping::EndpointDependent, FilterMode::PortRestricted),
+    };
+    // TODO: Remove with classic ICE.
+    // Classic ICE detects a shared socket only through a relay refusing the second allocation.
+    // Behind an endpoint-independent NAT, a socket shares its public port towards every
+    // destination, including the relays all devices allocate on over IPv4 (see `arb_nat_ip`).
+    let may_overload =
+        portal.frostlink() || (mapping == Mapping::EndpointIndependent && !ice_compliant);
+    let assignment = if may_overload && g.bool() {
+        PortAssignment::Overloading { seed: g.u64() }
+    } else {
+        PortAssignment::Compliant
+    };
+
+    Nat::new(ip4, mapping, filter, arb_expiry(g), assignment)
 }
 
 /// Samples NAT idle timers found in the wild, from netfilter's 30s unreplied
