@@ -7,11 +7,10 @@ use crate::messages::{
 use connlib_model::{ClientId, IceCandidate, RelayId, ResourceId};
 use ip_network::IpNetwork;
 use serde::{Deserialize, Serialize};
-use serde_with::{DurationSeconds, VecSkipError, serde_as};
+use serde_with::{VecSkipError, serde_as};
 use std::{
     collections::BTreeSet,
     net::{Ipv4Addr, Ipv6Addr},
-    time::Duration,
 };
 
 pub use crate::messages::Authorization;
@@ -159,8 +158,8 @@ pub struct CreateAuthorization {
     pub client: Client,
     pub client_ice_credentials: IceCredentials,
 
-    #[serde_as(as = "Option<DurationSeconds<u64>>")]
-    pub expires_at: Option<Duration>,
+    #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
+    pub expires_at: Option<jiff::Timestamp>,
 
     #[serde(default, rename = "use_iceless")]
     pub use_frostlink: bool,
@@ -175,8 +174,8 @@ pub struct CreateAuthorization {
 pub struct AccessAuthorizationExpiryUpdated {
     pub client_id: ClientId,
     pub resource_id: ResourceId,
-    #[serde_as(as = "DurationSeconds<u64>")]
-    pub expires_at: Duration,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    pub expires_at: jiff::Timestamp,
 }
 
 /// A client's ice candidate message.

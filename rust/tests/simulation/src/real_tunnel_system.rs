@@ -781,7 +781,7 @@ impl RealTunnelSystem {
                         receiver.state_mut().update_access_authorization_expiry(
                             client,
                             pool,
-                            Duration::ZERO,
+                            Timestamp::UNIX_EPOCH,
                             now,
                         );
                     }

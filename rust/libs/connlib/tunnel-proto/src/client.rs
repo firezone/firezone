@@ -1222,12 +1222,8 @@ impl ClientState {
             now,
         );
 
-        let authorization = authorization.map(|auth| {
-            let expires_at = auth
-                .expires_at
-                .map(|d| crate::unix_ts::timestamp_at(d, now));
-            (auth.resource_id, auth.filters, expires_at)
-        });
+        let authorization =
+            authorization.map(|auth| (auth.resource_id, auth.filters, auth.expires_at));
 
         let peer = self.clients.upsert(cid, || {
             ClientOnClient::new(
@@ -1343,14 +1339,13 @@ impl ClientState {
         &mut self,
         cid: ClientId,
         resource_id: ResourceId,
-        expires_at: Duration,
+        new_expiry: Timestamp,
         now: Timestamp,
     ) {
         let Some(peer) = self.clients.peer_by_id_mut(&cid) else {
             return;
         };
 
-        let new_expiry = crate::unix_ts::timestamp_at(expires_at, now);
         peer.update_resource_expiry(resource_id, new_expiry, now);
     }
 

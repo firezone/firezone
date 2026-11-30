@@ -391,7 +391,7 @@ impl GatewayState {
         client: Client,
         client_ice: IceCredentials,
         gateway_ice: IceCredentials,
-        expires_at: Option<Duration>,
+        expires_at: Option<Timestamp>,
         resource: ResourceDescription,
         use_frostlink: bool,
         now: Timestamp,
@@ -428,15 +428,13 @@ impl GatewayState {
         &mut self,
         client: &Client,
         flow_logs_ingest_token: IngestToken,
-        expires_at: Option<Duration>,
+        expires_at: Option<Timestamp>,
         resource: ResourceDescription,
         now: Timestamp,
     ) -> Result<()> {
         let gateway_tun = self.tun_ip_config.context("TUN device not configured")?;
 
-        let expires_at = expires_at.map(|d| crate::unix_ts::timestamp_at(d, now));
-        let expires_in =
-            expires_at.map(|e| Duration::try_from(e.duration_since(now)).unwrap_or_default());
+        let expires_in = expires_at.map(|e| e.duration_since(now));
 
         tracing::info!(
             cid = %client.id,
@@ -470,11 +468,10 @@ impl GatewayState {
         &mut self,
         client: ClientId,
         resource: ResourceId,
-        expires_at: Duration,
+        new_expiry: Timestamp,
         now: Timestamp,
     ) -> Result<()> {
-        let new_expiry = crate::unix_ts::timestamp_at(expires_at, now);
-        let expires_in = Duration::try_from(new_expiry.duration_since(now)).unwrap_or_default();
+        let expires_in = new_expiry.duration_since(now);
 
         tracing::info!(
             cid = %client,
