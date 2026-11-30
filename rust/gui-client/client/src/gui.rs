@@ -21,7 +21,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use client_ipc::{self as ipc, ClientRead, ClientWrite, SocketId};
 use futures::SinkExt as _;
-use gui_ipc::{ClientMsg, ServerError, ServerMsg};
+use gui_ipc_msg::{ClientMsg, ServerError, ServerMsg};
 use logging::err_with_src;
 use std::time::Duration;
 use tauri::Manager;

@@ -1,5 +1,5 @@
 [package]
-name = "gui-ipc"
+name = "gui-ipc-msg"
 version = "0.1.0"
 edition = { workspace = true }
 description = "Protocol spoken to a running Firezone GUI over its IPC socket."
