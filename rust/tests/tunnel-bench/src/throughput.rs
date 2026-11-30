@@ -266,16 +266,14 @@ impl EventLoop {
         };
         let thread = match host {
             AnyHost::Client(client) => {
-                let mut tunnel =
-                    ClientTunnel::new(tcp, udp, socket.port(), BTreeSet::new(), false, now, anchor);
+                let mut tunnel = ClientTunnel::new(tcp, udp, BTreeSet::new(), false, now, anchor);
                 *tunnel.state_mut() = client.into_state();
                 tunnel.set_tun(tun);
 
                 run(tunnel, runtime, now)
             }
             AnyHost::Gateway(gateway) => {
-                let mut tunnel =
-                    GatewayTunnel::new(tcp, udp, socket.port(), BTreeSet::new(), now, anchor);
+                let mut tunnel = GatewayTunnel::new(tcp, udp, BTreeSet::new(), now, anchor);
                 *tunnel.state_mut() = gateway.into_state();
                 tunnel.set_tun(tun);
 

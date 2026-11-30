@@ -1479,6 +1479,29 @@ assert site_ids == [site.id]
       refute_push "disconnect", _payload
     end
 
+    test "closes when it finds a connection already there", %{gateway: gateway, site: site, token: token} do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(gateway.id)
+      join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
+    test "a gateway with a key replaces its other connections", %{gateway: gateway, site: site, token: token} do
+      gateway = gateway |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      :ok = PG.join(gateway.id)
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+
+      :ok = PG.join(gateway.id)
+      refute_receive :duplicate_connection
+    end
+
     test "stays connected on leave notifications and self joins", %{
       gateway: gateway,
       site: site,

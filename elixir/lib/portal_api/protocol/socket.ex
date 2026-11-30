@@ -35,6 +35,20 @@ defmodule PortalAPI.Protocol.Socket do
   end
 
   @doc """
+  Tells the device why its session ends, before the protocol stops. A Phoenix channel pushes
+  `disconnect` with the reason. A plain connection closes with a code for the reason.
+  """
+  @spec disconnect(t(), String.t()) :: :ok
+  def disconnect(%__MODULE__{}, reason) do
+    send(self(), {:socket_close, reason})
+    :ok
+  end
+
+  def disconnect(%Phoenix.Socket{} = socket, reason) do
+    Phoenix.Channel.push(socket, "disconnect", %{reason: reason})
+  end
+
+  @doc """
   Closes the WebSocket of a Phoenix channel, as stopping the channel alone leaves it open. A
   plain connection closes when the protocol stops it.
   """

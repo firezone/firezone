@@ -58,6 +58,7 @@ impl ModelGateway {
         self,
         id: GatewayId,
         tcp_services: BTreeMap<DomainName, BTreeSet<u16>>,
+        listen_port: u16,
         now: Timestamp,
         anchor: clock::Anchor,
     ) -> RealGateway {
@@ -78,6 +79,7 @@ impl ModelGateway {
             network,
             self.site_specific_dns_records,
             self.max_dns_domains_per_client,
+            listen_port,
         )
     }
 
