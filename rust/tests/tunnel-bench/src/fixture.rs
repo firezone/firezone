@@ -3,13 +3,13 @@
 
 #![allow(clippy::unwrap_used, clippy::wildcard_enum_match_arm)]
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::collections::{BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::ops::RangeInclusive;
 use std::sync::LazyLock;
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use connlib_model::{ClientId, GatewayId, RelayId, ResourceId, SiteId};
 use dns_types::{Query, RecordType, Response};
@@ -819,8 +819,7 @@ struct Relay {
     server: relay_server_proto::Server<StdRng>,
     /// The ports of its allocations.
     allocations: BTreeSet<u16>,
-    /// When it started, by the simulated and the system clock.
-    started: (Timestamp, SystemTime),
+    started: Timestamp,
     anchor: clock::Anchor,
 }
 
@@ -837,7 +836,7 @@ impl Relay {
         Self {
             server,
             allocations: BTreeSet::new(),
-            started: (now, SystemTime::now()),
+            started: now,
             anchor,
         }
     }
@@ -845,13 +844,10 @@ impl Relay {
     /// Returns the relay as the portal describes it to a Client or Gateway, with credentials for
     /// `user`: the relay keeps one allocation per username.
     fn description(&self, user: &str) -> BTreeSet<(RelayId, RelaySocket, String, String, String)> {
-        let expiry = self.started.1 + Duration::from_secs(24 * 60 * 60);
+        let expiry = self.started + SignedDuration::from_hours(24);
         let username = format!(
             "{}:{}:{user}",
-            expiry
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_secs(),
+            expiry.as_second(),
             relay_server_proto::auth::hash_account_id(&AccountId::from(Uuid::nil()))
         );
         let password =
@@ -881,8 +877,6 @@ impl Relay {
         payload: &[u8],
         now: Timestamp,
     ) -> Vec<(SocketAddr, SocketAddr, Vec<u8>)> {
-        let now_utc = self.started.1
-            + Duration::try_from(now.duration_since(self.started.0)).unwrap_or_default();
         let mut datagrams = Vec::new();
 
         if to == RELAY_SOCKET.into() {
@@ -890,7 +884,7 @@ impl Relay {
                 payload,
                 ClientSocket::new(from),
                 self.anchor.to_instant(now),
-                now_utc,
+                now.into(),
             ) {
                 let from = SocketAddr::new(to.ip(), port.value());
                 datagrams.push((from, peer.into_socket(), payload[4..].to_vec()));
