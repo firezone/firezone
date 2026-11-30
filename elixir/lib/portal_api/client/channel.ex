@@ -19,7 +19,13 @@ defmodule PortalAPI.Client.Channel do
   def handle_in(event, payload, socket), do: Protocol.handle_legacy_in(event, payload, socket)
 
   @impl true
-  defdelegate handle_info(message, socket), to: Protocol
+  def handle_info({tag, %{type: :gateway, id: gateway_id}, candidates}, socket)
+      when tag in [:ice_candidates, :invalidate_ice_candidates] do
+    push(socket, Atom.to_string(tag), %{gateway_id: gateway_id, candidates: candidates})
+    {:noreply, socket}
+  end
+
+  def handle_info(message, socket), do: Protocol.handle_info(message, socket)
 
   @impl true
   defdelegate terminate(reason, socket), to: Protocol
