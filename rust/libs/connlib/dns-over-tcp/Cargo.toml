@@ -16,7 +16,6 @@ rand = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-jiff = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["process", "rt", "macros"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
