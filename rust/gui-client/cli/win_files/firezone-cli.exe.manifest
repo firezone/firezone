@@ -8,7 +8,7 @@
   on every connection.
 
   `publisher` + `packageName` must match the `Identity` element in
-  `src-tauri/win_files/AppxManifest.xml`; `applicationId` must match
+  `client/win_files/AppxManifest.xml`; `applicationId` must match
   the `Id` attribute of an `<Application>` in that manifest, whose
   `Executable` in turn has to name the installed path, not the name
   this binary is built under. See

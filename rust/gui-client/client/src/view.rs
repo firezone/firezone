@@ -471,7 +471,7 @@ pub fn typescript_exporter() -> specta_typescript::Typescript {
 
 /// Where the committed bindings live.
 pub fn bindings_path() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-frontend/generated/bindings.ts")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/generated/bindings.ts")
 }
 
 /// Rewrites the committed bindings from the current view types.

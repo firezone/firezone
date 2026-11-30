@@ -2613,7 +2613,7 @@ dependencies = [
  "client-ipc",
  "connlib-model",
  "embed-resource",
- "gui-ipc",
+ "gui-ipc-msg",
  "secrecy",
  "tokio",
  "tracing",
@@ -2692,7 +2692,7 @@ dependencies = [
  "flow-log-upload",
  "flow-log-writer",
  "futures",
- "gui-ipc",
+ "gui-ipc-msg",
  "hex",
  "ip-packet",
  "ip_network",
@@ -3565,7 +3565,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gui-ipc"
+name = "gui-ipc-msg"
 version = "0.1.0"
 dependencies = [
  "connlib-model",

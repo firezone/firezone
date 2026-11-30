@@ -17,7 +17,7 @@ fn main() {
     // package not registered, the kernel fails `CreateProcess` with
     // `APPMODEL_ERROR_NO_PACKAGE` (15700), which is the normal state of a
     // binary run straight out of `target\<profile>`. Mirrors the same gate in
-    // `src-tauri/build.rs`.
+    // `client/build.rs`.
     println!("cargo:rerun-if-env-changed=PROFILE");
 
     #[cfg(target_os = "windows")]
