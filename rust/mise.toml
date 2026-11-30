@@ -25,7 +25,7 @@ lockfile_platforms = [
 "github:tauri-apps/tauri" = { version = "2.11.2", version_prefix = "tauri-cli-v" }
 "aqua:sigstore/cosign" = { version = "3.1.4", os = ["linux"] }
 "github:cargo-bins/cargo-binstall" = "1.27.0"
-"github:DevinR528/cargo-sort" = "2.1.4"
+"github:DevinR528/cargo-sort" = "2.1.5"
 "github:EmbarkStudios/cargo-deny" = "0.19.4"
 
 # Has to match the `gungraun` version in `Cargo.toml`.

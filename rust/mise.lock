@@ -21,28 +21,33 @@ version = "3.8.0"
 backend = "cargo:cargo-deb"
 
 [[tools."github:DevinR528/cargo-sort"]]
-version = "2.1.4"
+version = "2.1.5"
 backend = "github:DevinR528/cargo-sort"
+unsupported_platforms = [
+    "linux-arm64",
+    "linux-arm64-musl",
+    "windows-arm64",
+]
 
 [tools."github:DevinR528/cargo-sort"."platforms.linux-x64"]
-checksum = "sha256:c35c3df1f2e512890ee2ffd6151aa265fbfe06accbea0d9226e0bb14d821845b"
-url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.4/cargo-sort-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/405268442"
+checksum = "sha256:8df3a48f348720cc359466f93999ea4cfb57c60172fd43d694aed0121895a0af"
+url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.5/cargo-sort-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/769402909"
 
 [tools."github:DevinR528/cargo-sort"."platforms.linux-x64-musl"]
-checksum = "sha256:c35c3df1f2e512890ee2ffd6151aa265fbfe06accbea0d9226e0bb14d821845b"
-url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.4/cargo-sort-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/405268442"
+checksum = "sha256:8df3a48f348720cc359466f93999ea4cfb57c60172fd43d694aed0121895a0af"
+url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.5/cargo-sort-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/769402909"
 
 [tools."github:DevinR528/cargo-sort"."platforms.macos-arm64"]
-checksum = "sha256:8969e3ed1d66d4862beb277b2b827ee8eac624a1e41d025e53e790fa0ed23839"
-url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.4/cargo-sort-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/405268421"
+checksum = "sha256:64bdfb7c0d5408c5d2100e8de739b26b298dac65698af1e8231f37b3561634c1"
+url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.5/cargo-sort-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/769403307"
 
 [tools."github:DevinR528/cargo-sort"."platforms.windows-x64"]
-checksum = "sha256:0c9fcce93c8436b01a486bb699d483b597f345cf6609df7d6a7309a94ba28111"
-url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.4/cargo-sort-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/405268766"
+checksum = "sha256:30c77bb2f4317b0f203afb0c96355ac6b3cf774e11a05483a75f7c5054cb16d4"
+url = "https://github.com/DevinR528/cargo-sort/releases/download/v2.1.5/cargo-sort-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/769403992"
 
 [[tools."github:EmbarkStudios/cargo-deny"]]
 version = "0.19.4"
