@@ -1,4 +1,4 @@
-name: Build Tauri app
+name: Build GUI client
 on:
   workflow_call:
   workflow_dispatch:
