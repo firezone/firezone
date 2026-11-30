@@ -47,6 +47,12 @@ mise run //rust/tests/fuzz:replay ip-packet --repeat 100
 
 Discovery requires `--seconds` and accepts `--workers`; replay reports iterations per second.
 For local discovery, follow AFL++'s startup diagnostics for host configuration.
+The discovery build uses AFL++ LLVM plugins, which need `llvm-config` matching the pinned nightly toolchain's LLVM (23):
+
+```console
+LLVM_CONFIG=llvm-config-23 cargo afl config --update --force --tag v5.03c
+LLVM_CONFIG=llvm-config-23 cargo afl config --build --plugins --force
+```
 
 To minimize and investigate a saved crash:
 
