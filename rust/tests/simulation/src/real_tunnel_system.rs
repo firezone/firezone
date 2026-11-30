@@ -148,18 +148,20 @@ impl RealTunnelSystem {
 
         // Configure client and gateway with the relays.
         for client in clients.values_mut() {
-            let sockets = client.link_sockets();
+            let ips = client.link_ips();
             client.exec_mut(|c| {
-                c.state_mut()
-                    .set_additional_host_candidates(sockets, clock.now());
+                c.tunnel
+                    .inner_mut()
+                    .set_additional_host_candidates(ips, clock.now());
                 c.update_relays(iter::empty(), relays.iter(), clock.now())
             });
         }
         for gateway in gateways.values_mut() {
-            let sockets = gateway.link_sockets();
+            let ips = gateway.link_ips();
             gateway.exec_mut(|g| {
-                g.state_mut()
-                    .set_additional_host_candidates(sockets, clock.now());
+                g.tunnel
+                    .inner_mut()
+                    .set_additional_host_candidates(ips, clock.now());
                 g.update_relays(iter::empty(), relays.iter(), clock.now())
             });
         }
@@ -685,10 +687,12 @@ impl RealTunnelSystem {
                 client.update_interface(ip4, ip6);
                 let added = self.network.add_host(client_id, client, nat_ip4);
                 debug_assert!(added);
-                let sockets = client.link_sockets();
+                let ips = client.link_ips();
                 client.exec_mut(|c| {
                     c.tunnel.inner_mut().reset("roam", now);
-                    c.state_mut().set_additional_host_candidates(sockets, now);
+                    c.tunnel
+                        .inner_mut()
+                        .set_additional_host_candidates(ips, now);
                     c.state_mut().set_portal_connected(false);
                 });
 
@@ -889,10 +893,12 @@ impl RealTunnelSystem {
                 clients,
             } => {
                 let gateway = self.gateways.get_mut(&gateway_id).unwrap();
-                let sockets = gateway.link_sockets();
+                let ips = gateway.link_ips();
                 gateway.exec_mut(|g| {
                     g.crash(key, now, utc_now);
-                    g.state_mut().set_additional_host_candidates(sockets, now);
+                    g.tunnel
+                        .inner_mut()
+                        .set_additional_host_candidates(ips, now);
                     g.update_relays(iter::empty(), self.relays.iter(), now);
                 });
 
@@ -998,9 +1004,11 @@ impl RealTunnelSystem {
             buffered_transmits.push_from(transmit, client, now);
         }
 
-        let sockets = client.link_sockets();
+        let ips = client.link_ips();
         client.exec_mut(|c| {
-            c.state_mut().set_additional_host_candidates(sockets, now);
+            c.tunnel
+                .inner_mut()
+                .set_additional_host_candidates(ips, now);
 
             // Apply to new instance.
             c.state_mut().update_interface_config(Interface {

@@ -418,12 +418,8 @@ impl<T> Host<T> {
         self.link = None;
     }
 
-    pub(crate) fn link_sockets(&self) -> Vec<SocketAddr> {
-        self.link
-            .iter()
-            .flat_map(LinkInterface::ips)
-            .map(|ip| SocketAddr::new(ip, self.port))
-            .collect()
+    pub(crate) fn link_ips(&self) -> Vec<IpAddr> {
+        self.link.iter().flat_map(LinkInterface::ips).collect()
     }
 
     pub(crate) fn update_interface(&mut self, ip4: Option<Ipv4Addr>, ip6: Option<Ipv6Addr>) {
