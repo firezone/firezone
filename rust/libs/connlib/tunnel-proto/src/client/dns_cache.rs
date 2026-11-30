@@ -22,11 +22,11 @@ impl DnsCache {
 
         let records = entry.value.records().map(|r| {
             let original_ttl = r.ttl();
-            let elapsed =
-                Duration::try_from(now.duration_since(entry.inserted_at)).unwrap_or_default();
-            let elapsed_secs = elapsed.as_secs().min(original_ttl.as_secs() as u64);
+            let elapsed = now
+                .duration_since(entry.inserted_at)
+                .max(SignedDuration::ZERO);
             let new_ttl =
-                Ttl::from_secs(original_ttl.as_secs().saturating_sub(elapsed_secs as u32));
+                original_ttl.saturating_sub(Ttl::from_duration_lossy(elapsed.unsigned_abs()));
 
             OwnedRecord::new(
                 r.owner().flatten_into(),
