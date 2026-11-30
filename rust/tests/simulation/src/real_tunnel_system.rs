@@ -23,7 +23,7 @@ use std::net::SocketAddr;
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use tracing::debug_span;
 use tunnel_proto::dns::is_subdomain;
@@ -635,7 +635,7 @@ impl RealTunnelSystem {
                 //    The sockets now pass traffic, but the client has not
                 //    reconnected to the portal yet, so any portal-bound message is
                 //    dropped until the portal window elapses.
-                let now = self.clock.now::<Timestamp>();
+                let now = self.clock.now();
                 let client = self.clients.get_mut(&client_id).unwrap();
                 client.update_interface(ip4, ip6);
                 let added = self.network.add_host(client_id, client, nat_ip4);
@@ -653,7 +653,7 @@ impl RealTunnelSystem {
 
                 // 3. Reconnect to the portal: in prod, we reconnect and receive a
                 //    new `init` message.
-                let now = self.clock.now::<Timestamp>();
+                let now = self.clock.now();
                 let model_client = &model.clients[&client_id];
                 let client = self.clients.get_mut(&client_id).unwrap();
                 client.exec_mut(|c| {
@@ -692,10 +692,10 @@ impl RealTunnelSystem {
                 // Jumping straight between deadlines instead of ticking stops
                 // reaching relay allocation expiry and candidate invalidation.
                 const TICK: Duration = Duration::from_secs(5);
-                let cut_off = self.clock.now::<Timestamp>() + duration;
+                let cut_off = self.clock.now() + duration;
 
-                while self.clock.now::<Timestamp>() < cut_off {
-                    let remaining = cut_off.duration_since(self.clock.now::<Timestamp>());
+                while self.clock.now() < cut_off {
+                    let remaining = cut_off.duration_since(self.clock.now());
                     self.clock
                         .tick(Duration::try_from(remaining).unwrap_or_default().min(TICK));
                     self.advance(model, portal, &mut buffered_transmits);
@@ -1055,7 +1055,7 @@ impl RealTunnelSystem {
         portal: &mut FakePortal,
         buffered_transmits: &mut BufferedTransmits,
     ) {
-        let cut_off = self.clock.now::<Timestamp>() + Duration::from_secs(20);
+        let cut_off = self.clock.now() + Duration::from_secs(20);
         self.advance_to(model, portal, buffered_transmits, cut_off);
     }
 
@@ -1069,9 +1069,8 @@ impl RealTunnelSystem {
     ) {
         let global_dns_records = &model.global_dns_records;
 
-        while self.clock.now::<Timestamp>() < cut_off {
+        while self.clock.now() < cut_off {
             let now = self.clock.now();
-            let now_utc = self.clock.now::<SystemTime>();
 
             while let Some(transmit) = buffered_transmits.pop(now) {
                 self.dispatch_transmit(transmit, now);
@@ -1099,7 +1098,7 @@ impl RealTunnelSystem {
                 })
                 .collect::<Vec<_>>();
             for relay in self.relays.values_mut() {
-                relay.step(buffered_transmits, now, now_utc);
+                relay.step(buffered_transmits, now);
             }
 
             for (id, event) in gateway_events {
@@ -1472,7 +1471,6 @@ impl RealTunnelSystem {
     }
 
     fn deploy_new_relays(&mut self, new_relays: BTreeMap<RelayId, Host<u64>>, now: Timestamp) {
-        let now_utc = self.clock.now::<SystemTime>();
         let disconnected = self
             .relays
             .keys()
@@ -1486,9 +1484,7 @@ impl RealTunnelSystem {
                 (
                     relay_id,
                     relay.map(
-                        |seed, ip4, ip6| {
-                            RealRelay::new(seed, ip4, ip6, now_utc, self.clock.anchor())
-                        },
+                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now, self.clock.anchor()),
                         debug_span!("relay", %relay_id),
                     ),
                 )
@@ -1523,8 +1519,6 @@ impl RealTunnelSystem {
         new_relays: BTreeMap<RelayId, Host<u64>>,
         now: Timestamp,
     ) {
-        let now_utc = self.clock.now::<SystemTime>();
-
         for relay in self.relays.values() {
             self.network.remove_host(relay);
         }
@@ -1535,9 +1529,7 @@ impl RealTunnelSystem {
                 (
                     rid,
                     relay.map(
-                        |seed, ip4, ip6| {
-                            RealRelay::new(seed, ip4, ip6, now_utc, self.clock.anchor())
-                        },
+                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now, self.clock.anchor()),
                         debug_span!("relay", %rid),
                     ),
                 )

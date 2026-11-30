@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     iter, mem,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use bufferpool::Bytes;
@@ -63,7 +63,7 @@ pub(crate) struct RealRelaySystem {
     clock: Clock,
     transmits: BufferedTransmits,
     /// When the credentials expire that the portal hands out.
-    credentials_expire_at: SystemTime,
+    credentials_expire_at: Timestamp,
 
     relay: Host<RealRelay>,
     /// How often the relay rebooted. Every boot has a secret of its own.
@@ -123,13 +123,13 @@ pub(crate) struct Settled {
 }
 
 /// Checks what happened while a transition was applied against what the model expects.
-pub(crate) fn check_applied(model: &RelayModel, applied: &Applied, now: SystemTime) {
+pub(crate) fn check_applied(model: &RelayModel, applied: &Applied, now: Timestamp) {
     check_heartbeats(model, &applied.lost_heartbeats, now);
 }
 
 /// Checks the peers whose data got lost on a heartbeat against the connections that the model
 /// expects to be established.
-fn check_heartbeats(model: &RelayModel, lost: &BTreeSet<SocketAddr>, now: SystemTime) {
+fn check_heartbeats(model: &RelayModel, lost: &BTreeSet<SocketAddr>, now: Timestamp) {
     if model.credentials_expired(now) {
         return;
     }
@@ -142,7 +142,7 @@ fn check_heartbeats(model: &RelayModel, lost: &BTreeSet<SocketAddr>, now: System
 }
 
 /// Checks what the system looked like once it settled against what the model expects.
-pub(crate) fn check_settled(model: &RelayModel, settled: &Settled, now: SystemTime) {
+pub(crate) fn check_settled(model: &RelayModel, settled: &Settled, now: Timestamp) {
     check_heartbeats(model, &settled.lost_heartbeats, now);
 
     if settled.relay_addresses_changed && !model.disrupted(now) {
@@ -186,12 +186,11 @@ impl RealRelaySystem {
     /// Builds the hosts of `model`.
     pub(crate) fn new(model: &RelayModel, clock: Clock) -> Self {
         let start = clock.now();
-        let now_utc = clock.now();
         let (relay_ip4, relay_ip6) = model.relay.interfaces(model.relay.stack);
 
         Self {
             relay: host(
-                RealRelay::new(0, relay_ip4, relay_ip6, now_utc, clock.anchor()),
+                RealRelay::new(0, relay_ip4, relay_ip6, start, clock.anchor()),
                 &model.relay,
             ),
             clock,
@@ -215,7 +214,7 @@ impl RealRelaySystem {
         transition: &Transition,
         interference: &mut Interference,
     ) -> Applied {
-        let now = self.clock.now::<Timestamp>();
+        let now = self.clock.now();
         let mut lost_heartbeats = BTreeSet::new();
 
         match transition {
@@ -235,7 +234,7 @@ impl RealRelaySystem {
                 self.bind_channels();
             }
             Transition::RotateCredentials { lifetime } => {
-                self.credentials_expire_at = self.clock.now::<SystemTime>() + *lifetime;
+                self.credentials_expire_at = self.clock.now() + *lifetime;
                 let (_, username, password, realm) = self.credentials(CLIENT_DEVICE);
                 let username = Username::new(username).expect("username is short enough");
                 let realm = Realm::new(realm).expect("realm is short enough");
@@ -327,7 +326,7 @@ impl RealRelaySystem {
     ///
     /// Data that arrives where nobody sent it to is an error.
     fn exchange(&mut self, interference: &mut Interference) -> BTreeSet<SocketAddr> {
-        let now = self.clock.now::<Timestamp>();
+        let now = self.clock.now();
         let mut to_peers = Vec::new();
         let mut to_client = Vec::new();
 
@@ -530,12 +529,16 @@ impl RealRelaySystem {
     /// Obtains a nonce for `socket` the way a client does: from the relay's answer to a
     /// request without one.
     fn issue_nonce(&mut self, socket: SocketAddr) -> Nonce {
-        let (now, now_utc) = (self.clock.now(), self.clock.now());
+        let now = self.clock.now();
         let request = stun::request(ForeignRequest::Allocate, None).expect("request is valid");
 
         let answer = self.relay.exec_mut(|r| {
-            r.server
-                .handle_client_input(&request, ClientSocket::new(socket), now, now_utc);
+            r.server.handle_client_input(
+                &request,
+                ClientSocket::new(socket),
+                r.anchor.to_instant(now),
+                now.into(),
+            );
             r.server.next_command()
         });
         let Some(Command::SendMessage { payload, .. }) = answer else {
@@ -573,7 +576,7 @@ impl RealRelaySystem {
     ///
     /// Stop once no work is due within a retransmission window.
     fn run_until_settled(&mut self, interference: &mut Interference) {
-        let deadline = self.clock.now::<Timestamp>() + MAX_SETTLE;
+        let deadline = self.clock.now() + MAX_SETTLE;
         let mut allocations = 0;
 
         loop {
@@ -603,13 +606,13 @@ impl RealRelaySystem {
         duration: Duration,
         interference: &mut Interference,
     ) -> BTreeSet<SocketAddr> {
-        let target = self.clock.now::<Timestamp>() + duration;
+        let target = self.clock.now() + duration;
         let mut lost = BTreeSet::new();
 
         while self.next_heartbeat <= target {
             self.run_until(self.next_heartbeat, interference);
             lost.extend(self.heartbeat(interference));
-            self.next_heartbeat = self.clock.now::<Timestamp>() + HEARTBEAT;
+            self.next_heartbeat = self.clock.now() + HEARTBEAT;
         }
 
         self.run_until(target, interference);
@@ -626,13 +629,13 @@ impl RealRelaySystem {
     /// may move with the clock.
     fn run(&mut self, interference: &mut Interference, horizon: impl Fn(Timestamp) -> Timestamp) {
         loop {
-            let now = self.clock.now::<Timestamp>();
+            let now = self.clock.now();
 
             while let Some(transmit) = self.transmits.pop(now) {
                 self.dispatch(transmit, now, interference);
             }
             self.client.step(&mut self.transmits, now);
-            self.relay.step(&mut self.transmits, now, self.clock.now());
+            self.relay.step(&mut self.transmits, now);
 
             let next = iter::empty()
                 .chain(self.transmits.next_transmit())
@@ -877,11 +880,11 @@ impl ExecMutScope for RealAllocation {
 fn new_relay<T>(
     boot: u64,
     like: &Host<T>,
-    now_utc: SystemTime,
+    now: Timestamp,
     anchor: clock::Anchor,
 ) -> Host<RealRelay> {
     let mut relay = Host::new(
-        RealRelay::new(boot, like.ip4, like.ip6, now_utc, anchor),
+        RealRelay::new(boot, like.ip4, like.ip6, now, anchor),
         like.latency(),
         like.port,
     );
