@@ -6,10 +6,9 @@
 
 use fast_random_state::FastRandomState;
 use ip_packet::{Icmpv4Type, Icmpv6Type, IpPacket, Protocol};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::Duration;
 
 #[derive(Default, Debug)]
 pub(crate) struct ConnTrack {
@@ -185,9 +184,7 @@ impl ConnTrack {
 
     pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         for map in [&mut self.initiated, &mut self.received] {
-            for _ in map.extract_if(|key, last_seen| {
-                Duration::try_from(now.duration_since(*last_seen)).unwrap_or_default() >= ttl(key)
-            }) {}
+            for _ in map.extract_if(|key, last_seen| now.duration_since(*last_seen) >= ttl(key)) {}
         }
     }
 }
@@ -205,11 +202,11 @@ struct Key {
 }
 
 // RFC 5382 REQ-5 floor for an established connection: 2h4m (see `nat_table`).
-const TCP_TTL: Duration = Duration::from_secs(60 * 60 * 2 + 60 * 4);
-const UDP_TTL: Duration = Duration::from_secs(60 * 2);
-const ICMP_TTL: Duration = Duration::from_secs(60 * 2);
+const TCP_TTL: SignedDuration = SignedDuration::from_secs(60 * 60 * 2 + 60 * 4);
+const UDP_TTL: SignedDuration = SignedDuration::from_secs(60 * 2);
+const ICMP_TTL: SignedDuration = SignedDuration::from_secs(60 * 2);
 
-fn ttl(key: &Key) -> Duration {
+fn ttl(key: &Key) -> SignedDuration {
     match key.local {
         Protocol::Tcp(_) => TCP_TTL,
         Protocol::Udp(_) => UDP_TTL,
@@ -316,9 +313,9 @@ mod tests {
             .expect("valid packet");
         ct.record_outbound_as_originator(&outbound, start);
 
-        ct.record_outbound_as_originator(&outbound, start + UDP_TTL - Duration::from_secs(1));
+        ct.record_outbound_as_originator(&outbound, start + UDP_TTL - SignedDuration::from_secs(1));
 
-        ct.handle_timeout(start + UDP_TTL + Duration::from_secs(1));
+        ct.handle_timeout(start + UDP_TTL + SignedDuration::from_secs(1));
 
         let reply = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 8080, 53535, &[])
             .expect("valid packet");
@@ -352,7 +349,7 @@ mod tests {
             .expect("valid packet");
         ct.record_outbound_as_originator(&outbound, start);
 
-        ct.handle_timeout(start + UDP_TTL + Duration::from_secs(1));
+        ct.handle_timeout(start + UDP_TTL + SignedDuration::from_secs(1));
 
         let reply = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 8080, 53535, &[])
             .expect("valid packet");

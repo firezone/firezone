@@ -55,7 +55,7 @@ use fast_random_state::FastRandomState;
 use ip_network::{IpNetwork, Ipv4Network, Ipv6Network};
 use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, Protocol};
 use itertools::Itertools;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use logging::{unwrap_or_debug, unwrap_or_warn};
 use secrecy::ExposeSecret as _;
 use snownet::{Node, RelaySocket};
@@ -102,12 +102,12 @@ pub const DNS_SENTINELS_V6: Ipv6Network = match Ipv6Network::new(
 const NUM_CONCURRENT_TCP_DNS_CLIENTS: usize = 10;
 
 /// How long after we reset a site status from "Offline" back to "Unknown".
-const OFFLINE_SITE_STATUS_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const OFFLINE_SITE_STATUS_TIMEOUT: SignedDuration = SignedDuration::from_secs(5 * 60);
 
 /// How long we track the DNS stream of a recursive query before we discard it.
 ///
 /// Our DNS clients time out queries much earlier, so this only ever triggers if one of them drops a query without a result.
-const DNS_STREAM_TIMEOUT: Duration = Duration::from_secs(60);
+const DNS_STREAM_TIMEOUT: SignedDuration = SignedDuration::from_secs(60);
 
 /// Identifies a recursive DNS query we issued to an upstream resolver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -942,9 +942,7 @@ impl ClientState {
             Err(e) => attributes.extend(otel_attributes::error_layers(e)),
         }
         self.dns_lookup_duration.record(
-            Duration::try_from(now.duration_since(response.started_at))
-                .unwrap_or_default()
-                .as_secs_f64(),
+            now.duration_since(response.started_at).as_secs_f64(),
             &attributes,
         );
 
@@ -1906,8 +1904,7 @@ impl ClientState {
         for (query, (local, remote, _)) in
             self.dns_streams_by_upstream_query
                 .extract_if(|_, (_, _, started_at)| {
-                    Duration::try_from(now.duration_since(*started_at)).unwrap_or_default()
-                        >= DNS_STREAM_TIMEOUT
+                    now.duration_since(*started_at) >= DNS_STREAM_TIMEOUT
                 })
         {
             tracing::debug!(?query, %local, %remote, "Discarding stale DNS stream");
@@ -1937,7 +1934,7 @@ impl ClientState {
                 continue;
             };
 
-            let offline_for = Duration::try_from(now.duration_since(*set_at)).unwrap_or_default();
+            let offline_for = now.duration_since(*set_at);
             if offline_for < OFFLINE_SITE_STATUS_TIMEOUT {
                 continue;
             };

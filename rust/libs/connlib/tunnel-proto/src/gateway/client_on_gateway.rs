@@ -1,8 +1,7 @@
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter;
 use std::net::IpAddr;
-use std::time::Duration;
 
 use anyhow::{Context, ErrorExt, Result, bail};
 use connlib_model::{ClientId, ResourceId};
@@ -35,7 +34,7 @@ pub(crate) const DEFAULT_MAX_DNS_DOMAINS: usize = 4096;
 /// How long we keep a domain before we evict it for a new one.
 ///
 /// This is longer than the client needs to send its first packets after we confirm the NAT.
-const MIN_DNS_DOMAIN_AGE: Duration = Duration::from_secs(60);
+const MIN_DNS_DOMAIN_AGE: SignedDuration = SignedDuration::from_secs(60);
 
 /// A domain that [`ClientOnGateway::setup_nat`] evicted, with the resources it was set up for.
 #[derive(Debug, PartialEq, Eq)]
@@ -240,10 +239,7 @@ impl ClientOnGateway {
 
         let (oldest, _) = domains
             .into_iter()
-            .filter(|(_, set_up_at)| {
-                Duration::try_from(now.duration_since(*set_up_at)).unwrap_or_default()
-                    >= MIN_DNS_DOMAIN_AGE
-            })
+            .filter(|(_, set_up_at)| now.duration_since(*set_up_at) >= MIN_DNS_DOMAIN_AGE)
             .min_by_key(|(domain, set_up_at)| (*set_up_at, *domain))
             .ok_or(TooManyDnsDomains)?;
 
@@ -325,10 +321,10 @@ impl ClientOnGateway {
     ) {
         let rid = resource.id();
 
-        // A past `expires_at` collapses to a zero TTL, which causes the
-        // entry to be evicted on the next `handle_timeout` call.
+        // A past `expires_at` causes the entry to be evicted on the next
+        // `handle_timeout` call.
         let ttl = expires_at
-            .map(|e| Duration::try_from(e.duration_since(now)).unwrap_or_default())
+            .map(|e| e.duration_since(now))
             .unwrap_or(NEVER_EXPIRES_TTL);
 
         match self.resources.get_mut(&rid) {

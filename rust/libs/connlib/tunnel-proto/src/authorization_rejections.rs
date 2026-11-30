@@ -2,9 +2,8 @@ use crate::expiring_map::ExpiringMap;
 use crate::p2p_control::no_authorization::{self, NoAuthorization};
 use connlib_model::ClientId;
 use ip_packet::IpPacket;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::net::IpAddr;
-use std::time::Duration;
 
 /// Limits authorization rejection events per client and destination IP.
 #[derive(Default)]
@@ -32,7 +31,7 @@ impl AuthorizationRejections {
             .inspect_err(|e| tracing::trace!("Failed to create `NoAuthorization` event: {e:#}"))
             .ok()?;
         self.recently_notified
-            .insert(key, (), now, Duration::from_secs(2));
+            .insert(key, (), now, SignedDuration::from_secs(2));
 
         Some(event)
     }
@@ -51,6 +50,7 @@ impl AuthorizationRejections {
 mod tests {
     use super::*;
     use crate::p2p_control::no_authorization::Protocol;
+    use std::time::Duration;
 
     #[test_case::test_case(0, false; "same instant")]
     #[test_case::test_case(1999, false; "within two seconds")]

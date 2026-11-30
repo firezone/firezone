@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::time::Duration;
 use std::{fmt, net::IpAddr};
 
@@ -81,6 +81,8 @@ impl DnsCache {
         }
 
         tracing::trace!(%domain, %qtype, records = ?fmt_friendly_records(response), ?ttl, "New entry");
+
+        let ttl = SignedDuration::try_from(ttl).expect("DNS TTLs are at most `u32::MAX` seconds");
 
         self.inner
             .insert((domain, qtype), response.clone(), now, ttl);

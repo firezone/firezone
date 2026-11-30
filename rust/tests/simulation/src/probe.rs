@@ -450,9 +450,7 @@ impl<'a> DnsNatSessions<'a> {
             .flat_map(|(key, observations)| {
                 observations
                     .chunk_by(|previous, current| {
-                        Duration::try_from(current.received.at.duration_since(previous.received.at))
-                            .unwrap_or_default()
-                            < DNS_NAT_SESSION_TTL
+                        current.received.at < previous.received.at + DNS_NAT_SESSION_TTL
                     })
                     .map(move |observations| DnsNatSession {
                         key,

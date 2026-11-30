@@ -7,7 +7,7 @@ use bytecodec::{DecodeExt as _, EncodeExt as _};
 use fast_random_state::FastRandomState;
 use hex_display::HexDisplayExt as _;
 use is::Candidate;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use logging::err_with_src;
 use otel_instruments::Histogram;
 use rand::{SeedableRng as _, rngs::StdRng};
@@ -1159,7 +1159,7 @@ impl Allocation {
             srflx_ip6 = ?self.ip6_srflx_candidate.as_ref().map(|c| c.addr()),
             relay_ip4 = ?self.ip4_allocation.as_ref().map(|c| c.addr()),
             relay_ip6 = ?self.ip6_allocation.as_ref().map(|c| c.addr()),
-            remaining_lifetime = ?self.allocation_lifetime.and_then(|(created_at, d)| d.checked_sub(Duration::try_from(now.duration_since(created_at)).ok()?)),
+            remaining_lifetime = ?self.allocation_lifetime.map(|(created_at, d)| (created_at + d).duration_since(now)),
             "Updated allocation"
         );
     }
@@ -1883,10 +1883,10 @@ struct Channel {
 }
 
 impl Channel {
-    const CHANNEL_LIFETIME: Duration = Duration::from_secs(10 * 60);
+    const CHANNEL_LIFETIME: SignedDuration = SignedDuration::from_secs(10 * 60);
 
     /// Per TURN spec, a client MUST wait for an additional 5 minutes before rebinding a channel.
-    const CHANNEL_REBIND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+    const CHANNEL_REBIND_TIMEOUT: SignedDuration = SignedDuration::from_secs(5 * 60);
 
     /// Check if this channel is connected to the given peer.
     ///
@@ -1933,8 +1933,8 @@ impl Channel {
         self.last_received == self.bound_at
     }
 
-    fn age(&self, now: Timestamp) -> Duration {
-        Duration::try_from(now.duration_since(self.bound_at)).unwrap_or_default()
+    fn age(&self, now: Timestamp) -> SignedDuration {
+        now.duration_since(self.bound_at)
     }
 
     fn set_confirmed(&mut self, now: Timestamp) {

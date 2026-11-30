@@ -1,7 +1,6 @@
 use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
     ops::ControlFlow,
-    time::Duration,
 };
 
 use anyhow::Result;
@@ -9,7 +8,7 @@ use connlib_model::{GatewayId, ResourceId};
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
 use ip_packet::IpPacket;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     dns::resource_stub_resolver::{DnsResourceDomain, DnsResourceDomainId},
@@ -336,7 +335,7 @@ impl DnsResourceNat {
 }
 
 fn should_send_assigned_ips_packet(now: Timestamp, sent_at: Timestamp) -> bool {
-    Duration::try_from(now.duration_since(sent_at)).unwrap_or_default() >= Duration::from_secs(2)
+    now.duration_since(sent_at) >= SignedDuration::from_secs(2)
 }
 
 fn into_iter<T>(option: Option<T>) -> impl IntoIterator<Item = IpPacket>
@@ -663,7 +662,7 @@ mod tests {
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_none());
 
-        now += Duration::from_secs(2);
+        now += SignedDuration::from_secs(2);
 
         dns_resource_nat
             .update(
@@ -695,7 +694,7 @@ mod tests {
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
 
-        now += Duration::from_secs(2);
+        now += SignedDuration::from_secs(2);
 
         let app_packet =
             ip_packet::make::udp_packet(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 0, 0, &[])

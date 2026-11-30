@@ -24,7 +24,7 @@ use is::stun::{StunMessage, StunPacket};
 use is::{Candidate, CandidateKind, IceConnectionState};
 use is::{IceAgent, IceAgentEvent};
 use itertools::Itertools;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use opentelemetry::metrics::Histogram;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -1631,8 +1631,8 @@ where
         )
     }
 
-    fn duration_since_intent(&self, now: Timestamp) -> Duration {
-        Duration::try_from(now.duration_since(self.intent_sent_at)).unwrap_or_default()
+    fn duration_since_intent(&self, now: Timestamp) -> SignedDuration {
+        now.duration_since(self.intent_sent_at)
     }
 
     /// Returns the socket to send application packets on, if the connection can encrypt them.
@@ -1720,8 +1720,7 @@ where
                     let existing = self.disconnected_at.take();
 
                     if let Some(disconnected_at) = existing {
-                        let offline = Duration::try_from(now.duration_since(disconnected_at))
-                            .unwrap_or_default();
+                        let offline = now.duration_since(disconnected_at);
 
                         tracing::debug!(?offline, "ICE agent reconnected");
                     }
@@ -1936,7 +1935,7 @@ where
                     self.first_handshake_completed_at = Some(confirmed_at);
                     self.agent.confirm_session(confirmed_at);
 
-                    tracing::debug!(%cid, duration_since_intent = ?self.duration_since_intent(confirmed_at), handshake_duration = ?Duration::try_from(confirmed_at.duration_since(started_at)).unwrap_or_default(), "Completed wireguard handshake");
+                    tracing::debug!(%cid, duration_since_intent = ?self.duration_since_intent(confirmed_at), handshake_duration = ?confirmed_at.duration_since(started_at), "Completed wireguard handshake");
 
                     // Only signal establishment once we can actually send, i.e. ICE has nominated
                     // a socket. Otherwise, the event is emitted once a socket is nominated.
@@ -2303,9 +2302,10 @@ where
         // If we have sent a handshake in the last 20s, don't bother making a new session.
         // Our re-key timeout is 15s, meaning if more than 20s have passed and we are still
         // here, we have a working connection and can refresh it.
-        if let Some(last_handshake) = self.last_proactive_handshake_sent_at.map(|last_sent_at| {
-            Duration::try_from(now.duration_since(last_sent_at)).unwrap_or_default()
-        }) && last_handshake < Duration::from_secs(20)
+        if let Some(last_handshake) = self
+            .last_proactive_handshake_sent_at
+            .map(|last_sent_at| now.duration_since(last_sent_at))
+            && last_handshake < SignedDuration::from_secs(20)
         {
             tracing::debug!(?last_handshake, "Suppressing repeated handshake");
 

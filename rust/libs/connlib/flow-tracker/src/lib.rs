@@ -33,14 +33,13 @@ use std::{
     hash::Hash,
     mem,
     net::{IpAddr, SocketAddr},
-    time::Duration,
 };
 
 use connlib_model::{ClientId, ClientOrGatewayId, ResourceId};
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
 use ip_packet::{IcmpError, IpPacket, Protocol, TcpFlags, UnsupportedProtocol};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use smallvec::{SmallVec, smallvec};
 
 mod token;
@@ -48,7 +47,7 @@ mod token;
 pub use token::{IngestToken, IngestTokenClaims, IngestTokenRole, TEST_INGEST_TOKEN};
 
 /// A flow is closed if no packet is seen for this long.
-const FLOW_TIMEOUT: Duration = Duration::from_mins(2);
+const FLOW_TIMEOUT: SignedDuration = SignedDuration::from_mins(2);
 
 /// A flow records at most this many outer (transport) tuples.
 ///
@@ -378,19 +377,19 @@ where
     }
 
     pub fn handle_timeout(&mut self, now: Timestamp) {
-        for (key, value) in self.active_tcp_flows.extract_if(|_, value| {
-            Duration::try_from(now.duration_since(value.last_packet)).unwrap_or_default()
-                > FLOW_TIMEOUT
-        }) {
+        for (key, value) in self
+            .active_tcp_flows
+            .extract_if(|_, value| now.duration_since(value.last_packet) > FLOW_TIMEOUT)
+        {
             tracing::debug!(?key, "Terminating TCP flow; timeout");
 
             emit(&Record::tcp_close(key, value, now));
         }
 
-        for (key, value) in self.active_udp_flows.extract_if(|_, value| {
-            Duration::try_from(now.duration_since(value.last_packet)).unwrap_or_default()
-                > FLOW_TIMEOUT
-        }) {
+        for (key, value) in self
+            .active_udp_flows
+            .extract_if(|_, value| now.duration_since(value.last_packet) > FLOW_TIMEOUT)
+        {
             tracing::debug!(?key, "Terminating UDP flow; timeout");
 
             emit(&Record::udp_close(key, value, now));
@@ -1418,10 +1417,7 @@ impl PartialEq for FlowContext {
 
 impl Eq for FlowContext {}
 
-fn serialize_rfc3339<S>(
-    timestamp: &Timestamp,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
+fn serialize_rfc3339<S>(timestamp: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
 {
@@ -1432,11 +1428,7 @@ where
 ///
 /// Callers split the flow before the list would grow past
 /// [`MAX_CONTEXTS_PER_FLOW`], see [`context_overflows`].
-fn push_context(
-    key: &impl Debug,
-    contexts: &mut SmallVec<[FlowContext; 4]>,
-    context: FlowContext,
-) {
+fn push_context(key: &impl Debug, contexts: &mut SmallVec<[FlowContext; 4]>, context: FlowContext) {
     let Some(current) = contexts.last().copied() else {
         contexts.push(context);
         return;
@@ -1457,10 +1449,7 @@ fn push_context(
 
 /// Whether recording `context` would grow the flow's outer tuples past
 /// [`MAX_CONTEXTS_PER_FLOW`].
-fn context_overflows(
-    contexts: &SmallVec<[FlowContext; 4]>,
-    context: FlowContext,
-) -> bool {
+fn context_overflows(contexts: &SmallVec<[FlowContext; 4]>, context: FlowContext) -> bool {
     contexts.last() != Some(&context) && contexts.len() >= MAX_CONTEXTS_PER_FLOW
 }
 

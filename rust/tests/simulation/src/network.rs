@@ -205,10 +205,10 @@ impl Nat {
         }
 
         let timeout = self.expiry.timeout;
-        for _ in self.bindings.extract_if(.., |_, binding| {
-            Duration::try_from(now.duration_since(binding.refreshed_at)).unwrap_or_default()
-                >= timeout
-        }) {}
+        for _ in self
+            .bindings
+            .extract_if(.., |_, binding| now >= binding.refreshed_at + timeout)
+        {}
 
         let destination = match self.mapping {
             Mapping::EndpointIndependent => None,
@@ -258,9 +258,7 @@ impl Nat {
 
     fn ingress(&mut self, src: SocketAddr, dst: SocketAddr, now: Timestamp) -> Result<SocketAddr> {
         let timeout = self.expiry.timeout;
-        let fresh = move |sent_at: &Timestamp| {
-            Duration::try_from(now.duration_since(*sent_at)).unwrap_or_default() < timeout
-        };
+        let fresh = move |sent_at: &Timestamp| now < *sent_at + timeout;
 
         let destination = match dst.ip() {
             IpAddr::V4(ip) => {

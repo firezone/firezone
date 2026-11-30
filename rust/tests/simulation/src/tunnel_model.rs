@@ -11,7 +11,7 @@ use connlib_model::{ClientId, GatewayId, RelayId, ResourceId, StaticSecret};
 use dns_types::{DomainName, RecordType, prelude::*};
 use ip_packet::Protocol;
 use itertools::Itertools;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::time::Duration;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,7 +23,7 @@ use tunnel_proto::dns::is_subdomain;
 use crate::resource as client;
 
 // TODO: Remove with classic ICE.
-const MIN_IDLE_FOR_REKEY_DROP: Duration = Duration::from_secs(180 - 10);
+const MIN_IDLE_FOR_REKEY_DROP: SignedDuration = SignedDuration::from_secs(180 - 10);
 
 /// How long after a relay frees up its ports until no node ignores it anymore: how long a node
 /// ignores a relay that failed its allocation, plus a margin.
@@ -1271,15 +1271,11 @@ impl TunnelModel {
         match remote {
             Remote::Gateway(gateway) => client
                 .last_packet_sent_to_gateway_before(gateway, sent_at)
-                .is_none_or(|previous| {
-                    Duration::try_from(sent_at.duration_since(previous)).unwrap_or_default()
-                        >= MIN_IDLE_FOR_REKEY_DROP
-                }),
+                .is_none_or(|previous| sent_at.duration_since(previous) >= MIN_IDLE_FOR_REKEY_DROP),
             Remote::Client(remote) => client
                 .last_packet_sent_to_client_before(remote, sent_at)
                 .is_some_and(|previous| {
-                    Duration::try_from(sent_at.duration_since(previous)).unwrap_or_default()
-                        >= MIN_IDLE_FOR_REKEY_DROP
+                    sent_at.duration_since(previous) >= MIN_IDLE_FOR_REKEY_DROP
                 }),
         }
     }

@@ -1,6 +1,6 @@
 use fast_random_state::FastRandomState;
-use jiff::Timestamp;
-use std::{collections::HashMap, fmt, hash::Hash, time::Duration};
+use jiff::{SignedDuration, Timestamp};
+use std::{collections::HashMap, fmt, hash::Hash};
 
 /// Remote candidates for connections we have not been told about (yet).
 ///
@@ -15,7 +15,7 @@ impl<TId> BufferedCandidates<TId>
 where
     TId: Copy + Eq + Hash + fmt::Display,
 {
-    const TIMEOUT: Duration = Duration::from_secs(10);
+    const TIMEOUT: SignedDuration = SignedDuration::from_secs(10);
     const MAX_PER_CONNECTION: usize = 32;
 
     pub(crate) fn push(&mut self, cid: TId, candidate: String, now: Timestamp) {
@@ -68,8 +68,7 @@ where
     pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         for (cid, candidates) in self.inner.iter_mut() {
             for (_, candidate) in candidates.extract_if(.., |(received_at, _)| {
-                Duration::try_from(now.duration_since(*received_at)).unwrap_or_default()
-                    >= Self::TIMEOUT
+                now.duration_since(*received_at) >= Self::TIMEOUT
             }) {
                 tracing::debug!(%cid, %candidate, "Discarding buffered candidate for unknown connection");
             }
@@ -113,7 +112,7 @@ mod tests {
         let now = Timestamp::constant(1_700_000_000, 0);
 
         buffer.push(1, "early".to_owned(), now);
-        buffer.push(1, "late".to_owned(), now + Duration::from_secs(5));
+        buffer.push(1, "late".to_owned(), now + SignedDuration::from_secs(5));
 
         let timeout = buffer.poll_timeout().unwrap();
         assert_eq!(timeout, now + BufferedCandidates::<u32>::TIMEOUT);

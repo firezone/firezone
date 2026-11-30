@@ -82,11 +82,8 @@ impl NatTable {
 
             self.expired.insert(outside);
 
-            let last_outgoing =
-                Duration::try_from(now.duration_since(state.last_outgoing)).unwrap_or_default();
-            let last_incoming = state
-                .last_incoming
-                .map(|t| Duration::try_from(now.duration_since(t)).unwrap_or_default());
+            let last_outgoing = now.duration_since(state.last_outgoing);
+            let last_incoming = state.last_incoming.map(|t| now.duration_since(t));
 
             tracing::debug!(
                 ?inside,

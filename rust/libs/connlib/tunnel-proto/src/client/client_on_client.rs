@@ -127,8 +127,7 @@ impl ClientOnClient {
         ingest_token: IngestToken,
         now: Timestamp,
     ) {
-        let expires_in = expires_at
-            .map(|e| std::time::Duration::try_from(e.duration_since(now)).unwrap_or_default());
+        let expires_in = expires_at.map(|e| e.duration_since(now));
 
         tracing::info!(
             %resource_id,

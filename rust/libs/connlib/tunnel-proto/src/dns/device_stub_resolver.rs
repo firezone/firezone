@@ -5,17 +5,16 @@ use crate::{
 };
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use smallvec::{SmallVec, smallvec};
 use std::{
     collections::{HashMap, VecDeque},
     iter,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::Duration,
 };
 
 /// How long to wait for the portal to answer a query before giving up.
-const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+const QUERY_TIMEOUT: SignedDuration = SignedDuration::from_secs(5);
 
 /// TTL used in synthesised DNS responses for device resolutions.
 ///
@@ -472,7 +471,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            now + Duration::from_secs(1),
+            now + SignedDuration::from_secs(1),
         );
         drain(&mut resolver);
 

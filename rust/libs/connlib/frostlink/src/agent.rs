@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::iter;
 use std::net::SocketAddr;
@@ -219,7 +219,7 @@ pub const PRIMARY_KEEPALIVE: Duration = Duration::from_secs(25);
 /// ordinary (it may still be answered); the second is the distress signal.
 pub const REKEY_DISTRESS_ATTEMPTS: u32 = 2;
 
-pub const RESPONDER_DEDUP_TTL: Duration = Duration::from_secs(10);
+pub const RESPONDER_DEDUP_TTL: SignedDuration = SignedDuration::from_secs(10);
 
 const MAX_PEER_REFLEXIVE: usize = 4;
 
@@ -632,9 +632,7 @@ impl Agent {
     fn cached_response(&self, init: InitId, now: Timestamp) -> Option<sanstun::Datagram> {
         let d = self.responder_dedup.as_ref()?;
 
-        if Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default()
-            >= RESPONDER_DEDUP_TTL
-        {
+        if now.duration_since(d.cached_at) >= RESPONDER_DEDUP_TTL {
             return None;
         }
 
@@ -794,8 +792,7 @@ impl Agent {
 
     fn expire_dedup(&mut self, now: Timestamp) {
         if let Some(d) = &self.responder_dedup
-            && Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default()
-                >= RESPONDER_DEDUP_TTL
+            && now.duration_since(d.cached_at) >= RESPONDER_DEDUP_TTL
         {
             self.responder_dedup = None;
         }

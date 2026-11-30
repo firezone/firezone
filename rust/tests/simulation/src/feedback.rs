@@ -848,9 +848,7 @@ fn record_site_network_feedback(model: &TunnelModel, state: &RealTunnelSystem) {
 fn record_live_dns_flow_feedback(model: &TunnelModel, state: &RealTunnelSystem) {
     for observation in state.dns_nat_observations() {
         if observation.response_received_at.is_none()
-            || Duration::try_from(state.now().duration_since(observation.received.at))
-                .unwrap_or_default()
-                >= DNS_NAT_SESSION_TTL
+            || state.now() >= observation.received.at + DNS_NAT_SESSION_TTL
             || !(model.udp_flows.contains_key(&observation.flow_id)
                 || model.icmp_flows.contains_key(&observation.flow_id))
         {
@@ -946,9 +944,7 @@ fn record_dns_refresh_session_feedback<'a>(
                 continue;
             };
             if response_at >= refreshed.at
-                || Duration::try_from(refreshed.at.duration_since(before.received.at))
-                    .unwrap_or_default()
-                    >= DNS_NAT_SESSION_TTL
+                || refreshed.at >= before.received.at + DNS_NAT_SESSION_TTL
             {
                 continue;
             }

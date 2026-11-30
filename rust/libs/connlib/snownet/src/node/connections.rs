@@ -11,7 +11,7 @@ use deadline_map::{DeadlineMap, PollTimeout};
 use fast_random_state::FastRandomState;
 use ip_packet::IpPacket;
 use is::stun::{StunMessage, TransId};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Event,
@@ -64,7 +64,7 @@ where
     TId: Eq + Hash + Copy + Ord + fmt::Display,
     RId: Copy + Eq + Hash + PartialEq + Ord + fmt::Debug + fmt::Display,
 {
-    const RECENT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+    const RECENT_DISCONNECT_TIMEOUT: SignedDuration = SignedDuration::from_secs(5);
 
     pub(crate) fn remove_established(
         &mut self,
@@ -484,22 +484,14 @@ where
             }
         }
 
-        self.disconnected_ids.retain(|_, v| {
-            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
-                < Self::RECENT_DISCONNECT_TIMEOUT
-        });
-        self.disconnected_public_keys.retain(|_, v| {
-            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
-                < Self::RECENT_DISCONNECT_TIMEOUT
-        });
-        self.disconnected_tunnel_ids.retain(|_, v| {
-            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
-                < Self::RECENT_DISCONNECT_TIMEOUT
-        });
-        self.disconnected_ufrags.retain(|_, v| {
-            Duration::try_from(now.duration_since(*v)).unwrap_or_default()
-                < Self::RECENT_DISCONNECT_TIMEOUT
-        });
+        self.disconnected_ids
+            .retain(|_, v| now.duration_since(*v) < Self::RECENT_DISCONNECT_TIMEOUT);
+        self.disconnected_public_keys
+            .retain(|_, v| now.duration_since(*v) < Self::RECENT_DISCONNECT_TIMEOUT);
+        self.disconnected_tunnel_ids
+            .retain(|_, v| now.duration_since(*v) < Self::RECENT_DISCONNECT_TIMEOUT);
+        self.disconnected_ufrags
+            .retain(|_, v| now.duration_since(*v) < Self::RECENT_DISCONNECT_TIMEOUT);
     }
 }
 
@@ -519,7 +511,7 @@ struct Goodbye {
 pub struct UnknownConnection {
     kind: &'static str,
     id: String,
-    disconnected_for: Option<Duration>,
+    disconnected_for: Option<SignedDuration>,
 }
 
 impl UnknownConnection {
@@ -534,9 +526,9 @@ impl UnknownConnection {
         Self {
             id: id.to_string(),
             kind: "id",
-            disconnected_for: disconnected_ids.get(&id).map(|disconnected| {
-                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
-            }),
+            disconnected_for: disconnected_ids
+                .get(&id)
+                .map(|disconnected| now.duration_since(*disconnected)),
         }
     }
 
@@ -548,9 +540,9 @@ impl UnknownConnection {
         Self {
             id: id.to_string(),
             kind: "tunnel id",
-            disconnected_for: disconnected_tunnel_ids.get(&id).map(|disconnected| {
-                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
-            }),
+            disconnected_for: disconnected_tunnel_ids
+                .get(&id)
+                .map(|disconnected| now.duration_since(*disconnected)),
         }
     }
 
@@ -562,9 +554,9 @@ impl UnknownConnection {
         Self {
             id: into_u256(key).to_string(),
             kind: "public key",
-            disconnected_for: disconnected_public_keys.get(&key).map(|disconnected| {
-                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
-            }),
+            disconnected_for: disconnected_public_keys
+                .get(&key)
+                .map(|disconnected| now.duration_since(*disconnected)),
         }
     }
 
@@ -576,9 +568,9 @@ impl UnknownConnection {
         Self {
             id: key.to_owned(),
             kind: "ufrag",
-            disconnected_for: disconnected_ufrags.get(key).map(|disconnected| {
-                Duration::try_from(now.duration_since(*disconnected)).unwrap_or_default()
-            }),
+            disconnected_for: disconnected_ufrags
+                .get(key)
+                .map(|disconnected| now.duration_since(*disconnected)),
         }
     }
 
