@@ -3035,7 +3035,7 @@ mod tests {
     use super::*;
     use crate::messages::PortRange;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn does_not_queue_device_access_intent_for_packet_to_own_tun_ipv4() {
@@ -3047,7 +3047,7 @@ mod tests {
 
         assert_eq!(
             state
-                .handle_out_of_band_ip_packet(packet, NOW)
+                .handle_out_of_band_ip_packet(packet, T0)
                 .unwrap_err()
                 .to_string(),
             "Unroutable packet: Packet destination IP is TUN device"
@@ -3065,7 +3065,7 @@ mod tests {
 
         assert_eq!(
             state
-                .handle_out_of_band_ip_packet(packet, NOW)
+                .handle_out_of_band_ip_packet(packet, T0)
                 .unwrap_err()
                 .to_string(),
             "Unroutable packet: Packet destination IP is TUN device"
@@ -3076,19 +3076,18 @@ mod tests {
     #[test]
     fn packet_to_a_tunnel_address_asks_for_device_access_through_permitting_pools() {
         let mut state = ClientState::for_test();
-        let now = NOW;
         state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
-        state.upsert_resource(device_pool(1, vec![]), now);
-        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), now);
+        state.upsert_resource(device_pool(1, vec![]), T0);
+        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), T0);
         state.upsert_resource(
             device_pool(3, vec![Filter::Udp(PortRange::new(53, 53).unwrap())]),
-            now,
+            T0,
         );
         while state.poll_event().is_some() {}
 
         let packet =
             ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap();
-        state.handle_out_of_band_ip_packet(packet, now).unwrap();
+        state.handle_out_of_band_ip_packet(packet, T0).unwrap();
 
         let request = iter::from_fn(|| state.poll_event()).find_map(|event| {
             if let ClientEvent::RequestAccess {
@@ -3113,15 +3112,14 @@ mod tests {
     #[test]
     fn packet_to_a_tunnel_address_no_pool_permits_is_prohibited_locally() {
         let mut state = ClientState::for_test();
-        let now = NOW;
         state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
-        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), now);
+        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), T0);
         while state.poll_event().is_some() {}
         while state.poll_packets().is_some() {}
 
         let packet =
             ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap();
-        state.handle_out_of_band_ip_packet(packet, now).unwrap();
+        state.handle_out_of_band_ip_packet(packet, T0).unwrap();
 
         assert_no_device_connection_intent(&mut state);
         assert!(
@@ -3133,9 +3131,8 @@ mod tests {
     #[test]
     fn denied_device_flow_is_answered_and_asked_again_on_the_next_packet() {
         let mut state = ClientState::for_test();
-        let now = NOW;
         state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
-        state.upsert_resource(device_pool(1, vec![]), now);
+        state.upsert_resource(device_pool(1, vec![]), T0);
         while state.poll_event().is_some() {}
         while state.poll_packets().is_some() {}
 
@@ -3143,7 +3140,7 @@ mod tests {
             ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap()
         };
 
-        state.handle_out_of_band_ip_packet(packet(), now).unwrap();
+        state.handle_out_of_band_ip_packet(packet(), T0).unwrap();
         while state.poll_event().is_some() {}
 
         state.handle_client_device_access_denied(
@@ -3156,7 +3153,7 @@ mod tests {
             "expected an ICMP error for the buffered packet"
         );
 
-        state.handle_out_of_band_ip_packet(packet(), now).unwrap();
+        state.handle_out_of_band_ip_packet(packet(), T0).unwrap();
         assert!(
             state.poll_packets().is_none(),
             "expected the packet to be buffered for a new request"
@@ -3214,7 +3211,7 @@ mod tests {
             test_ingest_token(),
         );
 
-        state.reset(NOW, "test");
+        state.reset(T0, "test");
         let preferred_gateways = state.preferred_gateways(ResourceId::from_u128(100));
 
         assert_eq!(
@@ -3230,15 +3227,14 @@ mod tests {
 
     #[test]
     fn offline_site_status_resets_after_5_minutes() {
-        let now = NOW;
         let mut state = ClientState::for_test();
         let site = SiteId::from_u128(1);
 
         state
             .sites_status
-            .insert(site, (ResourceStatus::Offline, now));
+            .insert(site, (ResourceStatus::Offline, T0));
 
-        let expires_at = now + OFFLINE_SITE_STATUS_TIMEOUT;
+        let expires_at = T0 + OFFLINE_SITE_STATUS_TIMEOUT;
 
         assert_eq!(state.poll_timeout(), Some(expires_at));
 
@@ -3256,7 +3252,7 @@ mod tests {
 
     #[test]
     fn no_resource_list_update_if_site_status_does_not_change() {
-        let mut now = NOW;
+        let mut now = T0;
         let mut state = ClientState::for_test();
         let site = SiteId::from_u128(1);
 
@@ -3283,9 +3279,9 @@ mod tests {
                 rand::random(),
                 Default::default(),
                 false,
-                NOW,
+                T0,
                 clock::Anchor {
-                    timestamp: NOW,
+                    timestamp: T0,
                     instant: std::time::Instant::now(),
                 },
             )
@@ -3351,7 +3347,7 @@ mod proptests {
     use proptest::prelude::*;
     use resource::{CidrResource, DnsResource};
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test_strategy::proptest]
     fn cidr_resources_are_turned_into_routes(
@@ -3360,8 +3356,8 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
 
-        client_state.upsert_resource(Resource::Cidr(resource1.clone()), NOW);
-        client_state.upsert_resource(Resource::Cidr(resource2.clone()), NOW);
+        client_state.upsert_resource(Resource::Cidr(resource1.clone()), T0);
+        client_state.upsert_resource(Resource::Cidr(resource2.clone()), T0);
 
         assert_eq!(
             hashset(client_state.routes()),
@@ -3377,8 +3373,8 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
 
-        client_state.upsert_resource(Resource::Cidr(resource1.clone()), NOW);
-        client_state.upsert_resource(Resource::Dns(resource2.clone()), NOW);
+        client_state.upsert_resource(Resource::Cidr(resource1.clone()), T0);
+        client_state.upsert_resource(Resource::Dns(resource2.clone()), T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3388,7 +3384,7 @@ mod proptests {
             ])
         );
 
-        client_state.upsert_resource(Resource::Cidr(resource3.clone()), NOW);
+        client_state.upsert_resource(Resource::Cidr(resource3.clone()), T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3406,14 +3402,14 @@ mod proptests {
         #[strategy(any_ip_network(8))] new_address: IpNetwork,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Cidr(resource.clone()), NOW);
+        client_state.upsert_resource(Resource::Cidr(resource.clone()), T0);
 
         let updated_resource = CidrResource {
             address: new_address,
             ..resource
         };
 
-        client_state.upsert_resource(Resource::Cidr(updated_resource.clone()), NOW);
+        client_state.upsert_resource(Resource::Cidr(updated_resource.clone()), T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3433,10 +3429,10 @@ mod proptests {
         #[strategy(cidr_resource())] cidr_resource: CidrResource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Dns(dns_resource.clone()), NOW);
-        client_state.upsert_resource(Resource::Cidr(cidr_resource.clone()), NOW);
+        client_state.upsert_resource(Resource::Dns(dns_resource.clone()), T0);
+        client_state.upsert_resource(Resource::Cidr(cidr_resource.clone()), T0);
 
-        client_state.remove_resource(dns_resource.id, NOW);
+        client_state.remove_resource(dns_resource.id, T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3449,7 +3445,7 @@ mod proptests {
             expected_routes(vec![cidr_resource.address])
         );
 
-        client_state.remove_resource(cidr_resource.id, NOW);
+        client_state.remove_resource(cidr_resource.id, T0);
 
         assert_eq!(hashset(client_state.resources().iter()), hashset(&[]));
         assert_eq!(hashset(client_state.routes()), expected_routes(vec![]));
@@ -3463,15 +3459,15 @@ mod proptests {
         #[strategy(cidr_resource())] cidr_resource2: CidrResource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Dns(dns_resource1), NOW);
-        client_state.upsert_resource(Resource::Cidr(cidr_resource1), NOW);
+        client_state.upsert_resource(Resource::Dns(dns_resource1), T0);
+        client_state.upsert_resource(Resource::Cidr(cidr_resource1), T0);
 
         client_state.replace_resources(
             vec![
                 Resource::Dns(dns_resource2.clone()),
                 Resource::Cidr(cidr_resource2.clone()),
             ],
-            NOW,
+            T0,
         );
 
         assert_eq!(
@@ -3496,7 +3492,7 @@ mod proptests {
         let mut client_state = ClientState::for_test();
 
         for r in resources_online.iter().chain(resources_unknown.iter()) {
-            client_state.upsert_resource(r.clone(), NOW)
+            client_state.upsert_resource(r.clone(), T0)
         }
 
         let first_resource = resources_online.first().unwrap();
@@ -3510,7 +3506,7 @@ mod proptests {
             HashSet::from([gateway]),
         );
 
-        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Online, NOW);
+        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Online, T0);
 
         for resource in resources_online {
             assert_eq!(
@@ -3534,7 +3530,7 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
         for r in &resources {
-            client_state.upsert_resource(r.clone(), NOW);
+            client_state.upsert_resource(r.clone(), T0);
         }
         let first_resources = resources.first().unwrap();
         client_state.outbound_authorizations.authorize_gateway(
@@ -3547,8 +3543,8 @@ mod proptests {
             HashSet::from([gateway]),
         );
 
-        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Online, NOW);
-        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Unknown, NOW);
+        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Online, T0);
+        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Unknown, T0);
 
         for resource in resources {
             assert_eq!(
@@ -3564,12 +3560,12 @@ mod proptests {
         #[strategy(resource())] single_site_resource: Resource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(single_site_resource.clone(), NOW);
+        client_state.upsert_resource(single_site_resource.clone(), T0);
         for r in &multi_site_resources {
-            client_state.upsert_resource(r.clone(), NOW);
+            client_state.upsert_resource(r.clone(), T0);
         }
 
-        client_state.set_resource_offline(single_site_resource.id(), NOW);
+        client_state.set_resource_offline(single_site_resource.id(), T0);
 
         assert_eq!(
             client_state.resource_status(&single_site_resource),

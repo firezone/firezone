@@ -92,16 +92,15 @@ impl<TId> Default for BufferedCandidates<TId> {
 mod tests {
     use super::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn drains_candidates_in_order_of_arrival() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = NOW;
 
-        buffer.push(1, "first".to_owned(), now);
-        buffer.push(1, "second".to_owned(), now);
-        buffer.push(2, "other".to_owned(), now);
+        buffer.push(1, "first".to_owned(), T0);
+        buffer.push(1, "second".to_owned(), T0);
+        buffer.push(2, "other".to_owned(), T0);
 
         assert_eq!(buffer.drain(&1).collect::<Vec<_>>(), ["first", "second"]);
         assert_eq!(buffer.drain(&1).count(), 0);
@@ -111,13 +110,12 @@ mod tests {
     #[test]
     fn expires_candidates_after_timeout() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = NOW;
 
-        buffer.push(1, "early".to_owned(), now);
-        buffer.push(1, "late".to_owned(), now + SignedDuration::from_secs(5));
+        buffer.push(1, "early".to_owned(), T0);
+        buffer.push(1, "late".to_owned(), T0 + SignedDuration::from_secs(5));
 
         let timeout = buffer.poll_timeout().unwrap();
-        assert_eq!(timeout, now + BufferedCandidates::<u32>::TIMEOUT);
+        assert_eq!(timeout, T0 + BufferedCandidates::<u32>::TIMEOUT);
 
         buffer.handle_timeout(timeout);
 
@@ -128,10 +126,9 @@ mod tests {
     #[test]
     fn caps_candidates_per_connection() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = NOW;
 
         for i in 0..=BufferedCandidates::<u32>::MAX_PER_CONNECTION {
-            buffer.push(1, i.to_string(), now);
+            buffer.push(1, i.to_string(), T0);
         }
 
         let candidates = buffer.drain(&1).collect::<Vec<_>>();
@@ -145,9 +142,8 @@ mod tests {
     #[test]
     fn removes_candidate() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = NOW;
 
-        buffer.push(1, "candidate".to_owned(), now);
+        buffer.push(1, "candidate".to_owned(), T0);
 
         assert!(buffer.remove(&1, "candidate"));
         assert!(!buffer.remove(&1, "candidate"));

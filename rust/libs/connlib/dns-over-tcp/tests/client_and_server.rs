@@ -11,7 +11,7 @@ use std::{
 use dns_over_tcp::QueryResult;
 use dns_types::{Query, RecordType, ResponseBuilder, ResponseCode};
 
-const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 #[test]
 fn smoke() {
@@ -24,10 +24,10 @@ fn smoke() {
 
     let resolver_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 1), 53));
 
-    let mut dns_client = dns_over_tcp::Client::new(NOW, Duration::from_secs(10), [0u8; 32]);
+    let mut dns_client = dns_over_tcp::Client::new(T0, Duration::from_secs(10), [0u8; 32]);
     dns_client.set_source_interface(ipv4, ipv6);
 
-    let mut dns_server = dns_over_tcp::Server::new(NOW);
+    let mut dns_server = dns_over_tcp::Server::new(T0);
     dns_server.set_listen_addresses::<1>(BTreeSet::from([resolver_addr]));
 
     for id in 0..5 {
@@ -61,10 +61,10 @@ fn concurrent_queries_with_same_id() {
 
     let resolver_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 1), 53));
 
-    let mut dns_client = dns_over_tcp::Client::new(NOW, Duration::from_secs(10), [0u8; 32]);
+    let mut dns_client = dns_over_tcp::Client::new(T0, Duration::from_secs(10), [0u8; 32]);
     dns_client.set_source_interface(ipv4, ipv6);
 
-    let mut dns_server = dns_over_tcp::Server::new(NOW);
+    let mut dns_server = dns_over_tcp::Server::new(T0);
     dns_server.set_listen_addresses::<1>(BTreeSet::from([resolver_addr]));
 
     // Windows' stub resolver always uses query ID 1 for queries over TCP.
@@ -115,10 +115,10 @@ fn no_panic_after_set_listen_address() {
     let resolver_addr2 = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 2), 53));
     let resolver_addr3 = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 3), 53));
 
-    let mut dns_client = dns_over_tcp::Client::new(NOW, Duration::from_secs(10), [0u8; 32]);
+    let mut dns_client = dns_over_tcp::Client::new(T0, Duration::from_secs(10), [0u8; 32]);
     dns_client.set_source_interface(ipv4, ipv6);
 
-    let mut dns_server = dns_over_tcp::Server::new(NOW);
+    let mut dns_server = dns_over_tcp::Server::new(T0);
     dns_server.set_listen_addresses::<2>(BTreeSet::from([resolver_addr1, resolver_addr2]));
 
     // Feed some queries.
@@ -172,8 +172,8 @@ fn receive_queries<const N: usize>(
             continue;
         }
 
-        dns_client.handle_timeout(NOW);
-        dns_server.handle_timeout(NOW);
+        dns_client.handle_timeout(T0);
+        dns_server.handle_timeout(T0);
 
         if queries.len() == N {
             return queries;
@@ -215,7 +215,7 @@ fn progress(
             return Some(query);
         }
 
-        dns_client.handle_timeout(NOW);
-        dns_server.handle_timeout(NOW);
+        dns_client.handle_timeout(T0);
+        dns_server.handle_timeout(T0);
     }
 }

@@ -2589,7 +2589,7 @@ mod tests {
 
     use super::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn client_default_ice_timeout() {
@@ -2647,12 +2647,11 @@ mod tests {
         let srvflx =
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
-        let now = NOW;
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
-        agent.add_remote_candidate(host, now);
-        agent.add_remote_candidate(srvflx, now);
+        agent.add_remote_candidate(host, T0);
+        agent.add_remote_candidate(srvflx, T0);
 
-        generate_optimistic_candidates(&mut agent, now);
+        generate_optimistic_candidates(&mut agent, T0);
 
         let expected_candidate =
             Candidate::server_reflexive(SocketAddr::new(addr, 52625), base, "udp").unwrap();
@@ -2674,12 +2673,11 @@ mod tests {
         let srvflx =
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
-        let now = NOW;
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
-        agent.add_remote_candidate(host, now);
-        agent.add_remote_candidate(srvflx, now);
+        agent.add_remote_candidate(host, T0);
+        agent.add_remote_candidate(srvflx, T0);
 
-        generate_optimistic_candidates(&mut agent, now);
+        generate_optimistic_candidates(&mut agent, T0);
 
         let unexpected_candidate =
             Candidate::server_reflexive(SocketAddr::new(addr, 52625), base, "udp").unwrap();
@@ -2702,14 +2700,13 @@ mod tests {
         let srflx3 =
             Candidate::server_reflexive(SocketAddr::new(addr3, 40000), base, "udp").unwrap();
 
-        let now = NOW;
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
-        agent.add_remote_candidate(host, now);
-        agent.add_remote_candidate(srflx1, now);
-        agent.add_remote_candidate(srflx2, now);
-        agent.add_remote_candidate(srflx3, now);
+        agent.add_remote_candidate(host, T0);
+        agent.add_remote_candidate(srflx1, T0);
+        agent.add_remote_candidate(srflx2, T0);
+        agent.add_remote_candidate(srflx3, T0);
 
-        generate_optimistic_candidates(&mut agent, now);
+        generate_optimistic_candidates(&mut agent, T0);
 
         let expected_candidate1 =
             Candidate::server_reflexive(SocketAddr::new(addr1, 52625), base, "udp").unwrap();
@@ -2731,9 +2728,8 @@ mod tests {
         let unknown = SocketAddr::from(([192, 0, 2, 1], 52625));
 
         for use_frostlink in [false, true] {
-            let now = NOW;
-            let mut node = Node::<u32, u32>::new([0; 32], now, crate::test_anchor());
-            node.set_additional_host_candidates(BTreeSet::from([host]), now);
+            let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
+            node.set_additional_host_candidates(BTreeSet::from([host]), T0);
             node.update_relays(
                 BTreeSet::new(),
                 &BTreeSet::from([(
@@ -2743,7 +2739,7 @@ mod tests {
                     "pass".to_owned(),
                     "firezone".to_owned(),
                 )]),
-                now,
+                T0,
             );
             node.upsert_connection(
                 1,
@@ -2755,15 +2751,15 @@ mod tests {
                 IceConfig::client_default(),
                 IceConfig::client_idle(),
                 use_frostlink,
-                now,
+                T0,
             );
             let candidate = Candidate::host(peer, "udp").unwrap();
-            node.add_remote_candidate(1, crate::candidate::encode(use_frostlink, &candidate), now);
+            node.add_remote_candidate(1, crate::candidate::encode(use_frostlink, &candidate), T0);
 
-            assert!(is_routing_loop(&mut node, host.port(), relay, now));
-            assert!(is_routing_loop(&mut node, host.port(), peer, now));
-            assert!(!is_routing_loop(&mut node, host.port(), unknown, now));
-            assert!(!is_routing_loop(&mut node, host.port() + 1, relay, now));
+            assert!(is_routing_loop(&mut node, host.port(), relay, T0));
+            assert!(is_routing_loop(&mut node, host.port(), peer, T0));
+            assert!(!is_routing_loop(&mut node, host.port(), unknown, T0));
+            assert!(!is_routing_loop(&mut node, host.port() + 1, relay, T0));
         }
     }
 

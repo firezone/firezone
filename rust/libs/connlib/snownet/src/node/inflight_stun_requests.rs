@@ -67,15 +67,14 @@ where
 mod tests {
     use super::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn add_and_remove_returns_conn_id() {
         let mut requests = InflightStunRequests::default();
-        let now = NOW;
         let id = TransId::new();
 
-        requests.add(42u32, id, now);
+        requests.add(42u32, id, T0);
         let result = requests.remove(id);
 
         assert_eq!(result, Some(42u32));
@@ -94,10 +93,9 @@ mod tests {
     #[test]
     fn remove_is_idempotent() {
         let mut requests = InflightStunRequests::default();
-        let now = NOW;
         let id = TransId::new();
 
-        requests.add(1u32, id, now);
+        requests.add(1u32, id, T0);
         assert_eq!(requests.remove(id), Some(1u32));
         assert_eq!(requests.remove(id), None);
     }
@@ -105,11 +103,10 @@ mod tests {
     #[test]
     fn entry_not_expired_before_ttl() {
         let mut requests = InflightStunRequests::default();
-        let now = NOW;
         let id = TransId::new();
 
-        requests.add(1u32, id, now);
-        requests.handle_timeout(now + TTL - Duration::from_millis(1));
+        requests.add(1u32, id, T0);
+        requests.handle_timeout(T0 + TTL - Duration::from_millis(1));
 
         assert_eq!(requests.remove(id), Some(1u32));
     }
@@ -117,11 +114,10 @@ mod tests {
     #[test]
     fn entry_expired_after_ttl() {
         let mut requests = InflightStunRequests::default();
-        let now = NOW;
         let id = TransId::new();
 
-        requests.add(1u32, id, now);
-        requests.handle_timeout(now + TTL + Duration::from_millis(1));
+        requests.add(1u32, id, T0);
+        requests.handle_timeout(T0 + TTL + Duration::from_millis(1));
 
         assert_eq!(requests.remove(id), None);
     }
@@ -129,13 +125,12 @@ mod tests {
     #[test]
     fn entries_with_same_time_get_cleared_with_handle_timeout() {
         let mut requests = InflightStunRequests::default();
-        let now = NOW;
         let id1 = TransId::new();
         let id2 = TransId::new();
 
-        requests.add(1u32, id1, now);
-        requests.add(2u32, id2, now);
-        requests.handle_timeout(now + TTL + Duration::from_millis(1));
+        requests.add(1u32, id1, T0);
+        requests.add(2u32, id2, T0);
+        requests.handle_timeout(T0 + TTL + Duration::from_millis(1));
 
         assert_eq!(requests.remove(id1), None);
         assert_eq!(requests.remove(id2), None);
@@ -144,15 +139,14 @@ mod tests {
     #[test]
     fn only_expired_entries_are_removed() {
         let mut requests = InflightStunRequests::default();
-        let t0 = NOW;
         let early_id = TransId::new();
         let late_id = TransId::new();
 
-        requests.add(1u32, early_id, t0);
-        requests.add(2u32, late_id, t0 + Duration::from_secs(5));
+        requests.add(1u32, early_id, T0);
+        requests.add(2u32, late_id, T0 + Duration::from_secs(5));
 
         // Advance past the TTL of the first entry only.
-        requests.handle_timeout(t0 + TTL + Duration::from_millis(1));
+        requests.handle_timeout(T0 + TTL + Duration::from_millis(1));
 
         assert_eq!(requests.remove(early_id), None);
         assert_eq!(requests.remove(late_id), Some(2u32));
@@ -161,14 +155,13 @@ mod tests {
     #[test]
     fn remove_by_conn_id_removes_all_matching_entries() {
         let mut requests = InflightStunRequests::default();
-        let now = NOW;
         let id_a = TransId::new();
         let id_b = TransId::new();
         let id_c = TransId::new();
 
-        requests.add(1u32, id_a, now);
-        requests.add(1u32, id_b, now);
-        requests.add(2u32, id_c, now);
+        requests.add(1u32, id_a, T0);
+        requests.add(1u32, id_b, T0);
+        requests.add(2u32, id_c, T0);
 
         requests.remove_by_conn_id(1u32);
 
@@ -180,10 +173,9 @@ mod tests {
     #[test]
     fn remove_by_conn_id_is_noop_for_unknown_id() {
         let mut requests = InflightStunRequests::default();
-        let now = NOW;
         let id = TransId::new();
 
-        requests.add(1u32, id, now);
+        requests.add(1u32, id, T0);
         requests.remove_by_conn_id(99u32);
 
         assert_eq!(requests.remove(id), Some(1u32));

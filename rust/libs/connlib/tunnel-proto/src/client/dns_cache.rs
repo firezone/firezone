@@ -152,12 +152,12 @@ mod tests {
 
     use super::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn cache_hit_decrements_ttl() {
         let mut cache = DnsCache::default();
-        let mut now = NOW;
+        let mut now = T0;
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn cache_with_multiple_ttls_calculates_correctly() {
         let mut cache = DnsCache::default();
-        let mut now = NOW;
+        let mut now = T0;
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -217,7 +217,6 @@ mod tests {
     #[test]
     fn cache_hit_notes_what_the_answer_lists_to_queries_with_edns() {
         let mut cache = DnsCache::default();
-        let now = NOW;
         let domain = DomainName::vec_from_str("all-devices.firezone.network").unwrap();
         let laptop = DomainName::vec_from_str("laptop.firezone.network").unwrap();
         let query = Query::new(domain.clone(), RecordType::PTR);
@@ -225,10 +224,10 @@ mod tests {
             .with_records(iter::once((domain.clone(), 30, records::ptr(laptop))))
             .with_note(Some("Lists 1 of 2 names".to_owned()))
             .build();
-        cache.insert(domain, &response, now);
+        cache.insert(domain, &response, T0);
 
-        let with_edns = cache.try_answer(&query.clone().with_edns(), now).unwrap();
-        let without_edns = cache.try_answer(&query, now).unwrap();
+        let with_edns = cache.try_answer(&query.clone().with_edns(), T0).unwrap();
+        let without_edns = cache.try_answer(&query, T0).unwrap();
 
         assert_eq!(on_the_wire(with_edns).note(), Some("Lists 1 of 2 names"));
         assert_eq!(on_the_wire(without_edns).note(), None);
@@ -250,9 +249,9 @@ mod tests {
         let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
             panic!("Unexpected result")
         };
-        cache.insert("example.com".parse().unwrap(), &response, NOW);
+        cache.insert("example.com".parse().unwrap(), &response, T0);
 
-        let result = cache.try_answer(&query, NOW);
+        let result = cache.try_answer(&query, T0);
 
         assert!(result.is_none());
     }

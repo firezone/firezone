@@ -15,7 +15,7 @@ use flow_tracker::{FlowClose, FlowContext, FlowProtocol, IngestToken, Record, Ro
 use ip_packet::IpPacket;
 use tracing_subscriber::layer::SubscriberExt as _;
 
-const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 /// Guards the field contract between [`flow_tracker::emit`] and the writer's
 /// layer: an emitted record must round-trip losslessly into a spooled report.
@@ -103,7 +103,6 @@ fn spooled_reports_conform_to_the_committed_ingest_contract() {
 
     let authz_id = "aaaaaaaa-1111-2222-3333-444444444444";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
@@ -134,15 +133,15 @@ fn spooled_reports_conform_to_the_committed_ingest_contract() {
         });
 
         // A tracked flow that roams: an open and a close report, two outer paths.
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, t0);
+        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
         drive_tx_from(
             &mut tracker,
             "203.0.113.7:52000",
             &tcp_packet(ack(), &[0; 10]),
             authz_id,
-            t0 + Duration::from_secs(3),
+            T0 + Duration::from_secs(3),
         );
-        tracker.close_all(t0 + Duration::from_secs(5));
+        tracker.close_all(T0 + Duration::from_secs(5));
     });
 
     // The manual close plus the driven flow's open and close reports; a
@@ -165,7 +164,6 @@ fn tracked_packets_spool_open_and_completed_reports() {
     let token = test_token(authz_id, "responder");
 
     let spool = SpoolObserver::new(authz_id);
-    let now = NOW;
     let mut tracker = enabled_tracker::<(ClientId, ResourceId)>();
 
     let client = ClientId::from_u128(1);
@@ -183,7 +181,7 @@ fn tracked_packets_spool_open_and_completed_reports() {
 
     spool.observe(|| {
         {
-            let flow = tracker.begin_network_packet(local, remote, now);
+            let flow = tracker.begin_network_packet(local, remote, T0);
             flow_tracker::record_decrypted_packet(&request);
             flow_tracker::record_peer(client, Role::Responder);
             flow_tracker::record_resource(resource);
@@ -192,14 +190,14 @@ fn tracked_packets_spool_open_and_completed_reports() {
         }
 
         {
-            let flow = tracker.begin_tun_packet(&reply, now);
+            let flow = tracker.begin_tun_packet(&reply, T0);
             flow_tracker::record_peer(client, Role::Responder);
             flow_tracker::record_resource(resource);
             flow_tracker::record_transmit(Some(local), remote);
             drop(flow);
         }
 
-        tracker.close_all(now);
+        tracker.close_all(T0);
     });
 
     let open = spool.report(".start.json");
@@ -228,18 +226,17 @@ fn tracked_packets_spool_open_and_completed_reports() {
 fn syn_retransmit_updates_flow_instead_of_splitting() {
     let authz_id = "33333333-3333-3333-3333-333333333333";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, t0);
+        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
         drive_tx(
             &mut tracker,
             &tcp_packet(syn(), &[]),
             authz_id,
-            t0 + Duration::from_secs(1),
+            T0 + Duration::from_secs(1),
         );
-        tracker.close_all(t0 + Duration::from_secs(2));
+        tracker.close_all(T0 + Duration::from_secs(2));
     });
 
     let flows = spool.completed_flows();
@@ -254,23 +251,22 @@ fn syn_retransmit_updates_flow_instead_of_splitting() {
 fn syn_retransmit_after_syn_ack_updates_flow() {
     let authz_id = "44444444-4444-4444-4444-444444444444";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, t0);
+        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
         drive_rx(
             &mut tracker,
             &tcp_return_packet(syn_ack(), &[]),
-            t0 + Duration::from_secs(1),
+            T0 + Duration::from_secs(1),
         );
         drive_tx(
             &mut tracker,
             &tcp_packet(syn(), &[]),
             authz_id,
-            t0 + Duration::from_secs(2),
+            T0 + Duration::from_secs(2),
         );
-        tracker.close_all(t0 + Duration::from_secs(3));
+        tracker.close_all(T0 + Duration::from_secs(3));
     });
 
     let flows = spool.completed_flows();
@@ -285,29 +281,28 @@ fn syn_retransmit_after_syn_ack_updates_flow() {
 fn syn_after_established_connection_splits_flow() {
     let authz_id = "88888888-8888-8888-8888-888888888888";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, t0);
+        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
         drive_rx(
             &mut tracker,
             &tcp_return_packet(syn_ack(), &[]),
-            t0 + Duration::from_secs(1),
+            T0 + Duration::from_secs(1),
         );
         drive_tx(
             &mut tracker,
             &tcp_packet(ack(), &[]),
             authz_id,
-            t0 + Duration::from_secs(2),
+            T0 + Duration::from_secs(2),
         );
         drive_tx(
             &mut tracker,
             &tcp_packet(syn(), &[]),
             authz_id,
-            t0 + Duration::from_secs(3),
+            T0 + Duration::from_secs(3),
         );
-        tracker.close_all(t0 + Duration::from_secs(4));
+        tracker.close_all(T0 + Duration::from_secs(4));
     });
 
     let flows = spool.completed_flows();
@@ -322,26 +317,25 @@ fn syn_after_established_connection_splits_flow() {
 fn context_change_stamps_the_path_activation_time() {
     let authz_id = "99999999-9999-9999-9999-999999999999";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, t0);
+        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
         // A packet on the unchanged path keeps the original stamp.
         drive_tx(
             &mut tracker,
             &tcp_packet(ack(), &[0; 10]),
             authz_id,
-            t0 + Duration::from_secs(5),
+            T0 + Duration::from_secs(5),
         );
         drive_tx_from(
             &mut tracker,
             "203.0.113.7:52000",
             &tcp_packet(ack(), &[0; 10]),
             authz_id,
-            t0 + Duration::from_secs(9),
+            T0 + Duration::from_secs(9),
         );
-        tracker.close_all(t0 + Duration::from_secs(10));
+        tracker.close_all(T0 + Duration::from_secs(10));
     });
 
     let [flow]: [serde_json::Value; 1] = spool.completed_flows().try_into().unwrap();
@@ -358,7 +352,6 @@ fn context_change_stamps_the_path_activation_time() {
 fn context_change_past_the_cap_splits_flow() {
     let authz_id = "77777777-7777-7777-7777-777777777777";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
@@ -369,10 +362,10 @@ fn context_change_past_the_cap_splits_flow() {
                 &format!("203.0.113.7:{}", 51820 + i),
                 &tcp_packet(ack(), &[0; 10]),
                 authz_id,
-                t0 + Duration::from_secs(u64::from(i)),
+                T0 + Duration::from_secs(u64::from(i)),
             );
         }
-        tracker.close_all(t0 + Duration::from_secs(30));
+        tracker.close_all(T0 + Duration::from_secs(30));
     });
 
     assert_eq!(
@@ -386,12 +379,11 @@ fn context_change_past_the_cap_splits_flow() {
 fn bare_ack_does_not_create_flow() {
     let authz_id = "55555555-5555-5555-5555-555555555555";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(ack(), &[]), authz_id, t0);
-        tracker.close_all(t0 + Duration::from_secs(1));
+        drive_tx(&mut tracker, &tcp_packet(ack(), &[]), authz_id, T0);
+        tracker.close_all(T0 + Duration::from_secs(1));
     });
 
     assert_eq!(packet_counts(&spool.completed_flows()), vec![]);
@@ -401,12 +393,11 @@ fn bare_ack_does_not_create_flow() {
 fn data_packet_creates_flow_without_syn() {
     let authz_id = "66666666-6666-6666-6666-666666666666";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(ack(), &[0; 100]), authz_id, t0);
-        tracker.close_all(t0 + Duration::from_secs(1));
+        drive_tx(&mut tracker, &tcp_packet(ack(), &[0; 100]), authz_id, T0);
+        tracker.close_all(T0 + Duration::from_secs(1));
     });
 
     assert_eq!(packet_counts(&spool.completed_flows()), vec![(1, 0)]);
@@ -416,16 +407,15 @@ fn data_packet_creates_flow_without_syn() {
 fn added_packets_count_towards_one_flow() {
     let authz_id = "77777777-7777-7777-7777-777777777777";
     let spool = SpoolObserver::new(authz_id);
-    let t0 = NOW;
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, t0);
+        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
 
         let mut flow = tracker.begin_network_packet(
             "198.51.100.1:51820".parse().unwrap(),
             "203.0.113.7:51820".parse().unwrap(),
-            t0,
+            T0,
         );
         flow_tracker::record_decrypted_packet(&tcp_packet(ack(), &[0; 100]));
         flow_tracker::record_peer(ClientId::from_u128(1), Role::Responder);
@@ -434,7 +424,7 @@ fn added_packets_count_towards_one_flow() {
         flow.count_packet(&tcp_packet(ack(), &[0; 50]));
         drop(flow);
 
-        tracker.close_all(t0 + Duration::from_secs(1));
+        tracker.close_all(T0 + Duration::from_secs(1));
     });
 
     let flows = spool.completed_flows();

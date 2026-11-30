@@ -714,12 +714,12 @@ mod tests {
 
     use super::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn explicitly_removed_connection() {
         let mut connections = Connections::default();
-        let mut now = NOW;
+        let mut now = T0;
 
         let (id, idx, key) = insert_dummy_connection(&mut connections);
 
@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn failed_connection() {
         let mut connections = Connections::default();
-        let mut now = NOW;
+        let mut now = T0;
 
         let (id, idx, key) = insert_dummy_connection(&mut connections);
 
@@ -775,19 +775,18 @@ mod tests {
     fn connection_without_relay_gets_one_once_available() {
         let mut connections: Connections<u32, u32> = Connections::default();
         let mut allocations: Allocations<u32> = Allocations::for_test();
-        let now = NOW;
 
         let conn = new_connection(Some(1), [1u8; 32]);
         connections.insert_established(1, conn);
 
         connections.clear_relays(std::iter::once(1u32));
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, None);
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, None);
 
-        add_sampleable_allocation(&mut allocations, 2, now);
-        handle_timeout_with_allocations(&mut connections, &mut allocations, now);
+        add_sampleable_allocation(&mut allocations, 2, T0);
+        handle_timeout_with_allocations(&mut connections, &mut allocations, T0);
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, Some(2));
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, Some(2));
     }
 
     #[test]
@@ -796,20 +795,19 @@ mod tests {
         // must not stay pinned to relays that no longer exist.
         let mut connections: Connections<u32, u32> = Connections::default();
         let mut allocations: Allocations<u32> = Allocations::for_test();
-        let now = NOW;
 
         let mut conn = new_connection(Some(1), [1u8; 32]);
         conn.agent = crate::agent::Agent::frostlink();
         connections.insert_established(1, conn);
 
-        connections.reset_for_roam(now);
+        connections.reset_for_roam(T0);
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, None);
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, None);
 
-        add_sampleable_allocation(&mut allocations, 2, now);
-        handle_timeout_with_allocations(&mut connections, &mut allocations, now);
+        add_sampleable_allocation(&mut allocations, 2, T0);
+        handle_timeout_with_allocations(&mut connections, &mut allocations, T0);
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, Some(2));
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, Some(2));
     }
 
     fn add_sampleable_allocation(allocations: &mut Allocations<u32>, rid: u32, now: Timestamp) {
@@ -915,7 +913,7 @@ mod tests {
                 wg_buffer: AllocRingBuffer::new(1),
             },
             disconnected_at: None,
-            intent_sent_at: NOW,
+            intent_sent_at: T0,
             candidate_timeout: None,
             first_handshake_completed_at: None,
             default_ice_config: IceConfig::client_default(),

@@ -310,7 +310,7 @@ mod tests {
     use super::*;
     use std::net::IpAddr;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     const LOCAL: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 53);
     const REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345);
@@ -382,7 +382,7 @@ mod tests {
             LOCAL,
             remote,
             dns::Transport::Tcp,
-            NOW,
+            T0,
         );
         drain(&mut resolver);
 
@@ -460,24 +460,23 @@ mod tests {
     #[test]
     fn pending_query_times_out_with_servfail() {
         let mut resolver = DeviceStubResolver::default();
-        let now = NOW;
         resolver.handle_query(
             &query(DEVICE, dns_types::RecordType::A),
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            now,
+            T0,
         );
         resolver.handle_query(
             &query(DEVICE, dns_types::RecordType::A).with_id(42),
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            now + SignedDuration::from_secs(1),
+            T0 + SignedDuration::from_secs(1),
         );
         drain(&mut resolver);
 
-        resolver.handle_timeout(now + QUERY_TIMEOUT);
+        resolver.handle_timeout(T0 + QUERY_TIMEOUT);
 
         let events = drain(&mut resolver);
         assert_eq!(events.len(), 2);
@@ -558,7 +557,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Tcp,
-            NOW,
+            T0,
         );
         drain(&mut resolver);
         let names = (0..2_000)
@@ -617,7 +616,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            NOW,
+            T0,
         )
     }
 

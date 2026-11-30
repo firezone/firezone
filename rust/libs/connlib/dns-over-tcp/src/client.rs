@@ -677,20 +677,19 @@ fn try_recv_response(socket: &mut l3_tcp::Socket) -> Result<Option<dns_types::Re
 mod tests {
     use super::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn handles_icmp_error_for_pending_query() {
         let _guard = logging::test("trace");
 
-        let now = NOW;
-        let mut client = create_test_client(now);
+        let mut client = create_test_client(T0);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
         let token = client.send_query(server, query.clone()).unwrap();
-        client.handle_timeout(now);
-        client.handle_timeout(now);
+        client.handle_timeout(T0);
+        client.handle_timeout(T0);
 
         let packet = client.poll_outbound().unwrap();
         let icmp_error_response = ip_packet::make::icmp_dest_unreachable_network(&packet).unwrap();
@@ -713,13 +712,12 @@ mod tests {
     fn consumes_icmp_error_for_reset_connection() {
         let _guard = logging::test("trace");
 
-        let now = NOW;
-        let mut client = create_test_client(now);
+        let mut client = create_test_client(T0);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
         client.send_query(server, create_test_query()).unwrap();
-        client.handle_timeout(now);
-        client.handle_timeout(now);
+        client.handle_timeout(T0);
+        client.handle_timeout(T0);
 
         let packet = client.poll_outbound().unwrap();
         let icmp_error_response = ip_packet::make::icmp_dest_unreachable_network(&packet).unwrap();
@@ -738,13 +736,12 @@ mod tests {
     fn consumes_late_packet_for_reset_connection() {
         let _guard = logging::test("trace");
 
-        let now = NOW;
-        let mut client = create_test_client(now);
+        let mut client = create_test_client(T0);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
         client.send_query(server, create_test_query()).unwrap();
-        client.handle_timeout(now);
-        client.handle_timeout(now);
+        client.handle_timeout(T0);
+        client.handle_timeout(T0);
         let local = local_socket(&client.poll_outbound().unwrap());
 
         client.reset();
@@ -767,7 +764,7 @@ mod tests {
         assert!(client.accepts(&late_packet));
 
         client.handle_inbound(late_packet);
-        client.handle_timeout(now);
+        client.handle_timeout(T0);
 
         assert!(client.poll_outbound().is_none()); // In particular, no RST is sent.
     }
@@ -776,15 +773,14 @@ mod tests {
     fn fails_pending_query_with_timeout() {
         let _guard = logging::test("trace");
 
-        let now = NOW;
-        let mut client = create_test_client(now);
+        let mut client = create_test_client(T0);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
         let token = client.send_query(server, query.clone()).unwrap();
 
         // Advance time past the query deadline without ever delivering a TCP reply.
-        client.handle_timeout(now + Duration::from_secs(10) + Duration::from_millis(1));
+        client.handle_timeout(T0 + Duration::from_secs(10) + Duration::from_millis(1));
 
         let query_result = client.poll_query_result().unwrap();
 

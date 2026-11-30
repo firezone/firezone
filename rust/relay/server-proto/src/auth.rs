@@ -356,7 +356,7 @@ mod tests {
     use stun_codec::rfc5389::methods::BINDING;
     use stun_codec::{Message, MessageClass, TransactionId};
 
-    const NOW: Timestamp = Timestamp::constant(1685200000, 0);
+    const T0: Timestamp = Timestamp::constant(1685200000, 0);
 
     const RELAY_SECRET_1: &str = "4c98bf59c99b3e467ecd7cf9d6b3e5279645fca59be67bc5bb4af3cf653761ab";
     const RELAY_SECRET_2: &str = "7e35e34801e766a6a29ecb9e22810ea4e3476c2b37bf75882edf94a68b1d9607";
@@ -399,7 +399,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             "1685200000:account:n23JJ2wKKtt30oXi",
-            NOW - SignedDuration::from_secs(1000),
+            T0 - SignedDuration::from_secs(1000),
         );
 
         assert_eq!(result.unwrap().account.to_string(), account);
@@ -456,7 +456,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             "1685199000:account:n23JJ2wKKtt30oXi",
-            NOW,
+            T0,
         );
 
         assert!(matches!(result.unwrap_err(), Error::Expired))
@@ -506,7 +506,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             &format!("{}:account:{SAMPLE_USERNAME}", u64::MAX),
-            NOW,
+            T0,
         );
 
         assert!(matches!(result.unwrap_err(), Error::InvalidUsername))
@@ -516,17 +516,17 @@ mod tests {
     fn nonce_is_valid_for_the_client_it_was_issued_to() {
         let nonces = Nonces::new([1; 32]);
 
-        let nonce = nonces.issue(client_socket(1), NOW);
+        let nonce = nonces.issue(client_socket(1), T0);
 
-        nonces.verify(client_socket(1), &nonce, NOW).unwrap();
+        nonces.verify(client_socket(1), &nonce, T0).unwrap();
     }
 
     #[test]
     fn issues_the_same_nonce_within_one_window() {
         let nonces = Nonces::new([1; 32]);
 
-        let first = nonces.issue(client_socket(1), NOW);
-        let second = nonces.issue(client_socket(1), NOW + SignedDuration::from_secs(1));
+        let first = nonces.issue(client_socket(1), T0);
+        let second = nonces.issue(client_socket(1), T0 + SignedDuration::from_secs(1));
 
         assert_eq!(first, second);
     }
@@ -535,8 +535,8 @@ mod tests {
     fn issues_distinct_nonces_to_distinct_clients() {
         let nonces = Nonces::new([1; 32]);
 
-        let alice = nonces.issue(client_socket(1), NOW);
-        let bob = nonces.issue(client_socket(2), NOW);
+        let alice = nonces.issue(client_socket(1), T0);
+        let bob = nonces.issue(client_socket(2), T0);
 
         assert_ne!(alice, bob);
     }
@@ -545,21 +545,21 @@ mod tests {
     fn a_nonce_issued_to_one_client_is_invalid_for_another() {
         let nonces = Nonces::new([1; 32]);
 
-        let nonce = nonces.issue(client_socket(1), NOW);
+        let nonce = nonces.issue(client_socket(1), T0);
 
         assert!(matches!(
-            nonces.verify(client_socket(2), &nonce, NOW).unwrap_err(),
+            nonces.verify(client_socket(2), &nonce, T0).unwrap_err(),
             Error::UnknownNonce
         ));
     }
 
     #[test]
     fn a_nonce_issued_with_another_key_is_invalid() {
-        let nonce = Nonces::new([1; 32]).issue(client_socket(1), NOW);
+        let nonce = Nonces::new([1; 32]).issue(client_socket(1), T0);
 
         assert!(matches!(
             Nonces::new([2; 32])
-                .verify(client_socket(1), &nonce, NOW)
+                .verify(client_socket(1), &nonce, T0)
                 .unwrap_err(),
             Error::UnknownNonce
         ));
@@ -571,7 +571,7 @@ mod tests {
 
         for nonce in ["", "foo", "1:", ":00", "x:00", "2808666:zz"] {
             assert!(matches!(
-                nonces.verify(client_socket(1), nonce, NOW).unwrap_err(),
+                nonces.verify(client_socket(1), nonce, T0).unwrap_err(),
                 Error::UnknownNonce
             ));
         }
@@ -581,10 +581,10 @@ mod tests {
     fn a_nonce_stays_valid_in_the_next_window() {
         let nonces = Nonces::new([1; 32]);
 
-        let nonce = nonces.issue(client_socket(1), NOW);
+        let nonce = nonces.issue(client_socket(1), T0);
 
         nonces
-            .verify(client_socket(1), &nonce, NOW + Nonces::WINDOW)
+            .verify(client_socket(1), &nonce, T0 + Nonces::WINDOW)
             .unwrap();
     }
 
@@ -592,11 +592,11 @@ mod tests {
     fn a_nonce_expires_after_two_windows() {
         let nonces = Nonces::new([1; 32]);
 
-        let nonce = nonces.issue(client_socket(1), NOW);
+        let nonce = nonces.issue(client_socket(1), T0);
 
         assert!(matches!(
             nonces
-                .verify(client_socket(1), &nonce, NOW + Nonces::WINDOW * 2)
+                .verify(client_socket(1), &nonce, T0 + Nonces::WINDOW * 2)
                 .unwrap_err(),
             Error::StaleNonce
         ));
@@ -606,10 +606,10 @@ mod tests {
     fn a_nonce_from_a_future_window_is_stale() {
         let nonces = Nonces::new([1; 32]);
 
-        let nonce = nonces.issue(client_socket(1), NOW + Nonces::WINDOW);
+        let nonce = nonces.issue(client_socket(1), T0 + Nonces::WINDOW);
 
         assert!(matches!(
-            nonces.verify(client_socket(1), &nonce, NOW).unwrap_err(),
+            nonces.verify(client_socket(1), &nonce, T0).unwrap_err(),
             Error::StaleNonce
         ));
     }

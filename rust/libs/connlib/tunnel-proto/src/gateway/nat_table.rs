@@ -370,11 +370,11 @@ mod tests {
     use ip_packet::{IpPacket, make::TcpFlags, proptest::*};
     use proptest::prelude::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn rejects_new_entries_when_full() {
-        let mut now = NOW;
+        let mut now = T0;
         let mut table = NatTable::default();
         let outside_dst = IpAddr::from(Ipv4Addr::new(1, 1, 1, 1));
 
@@ -424,7 +424,7 @@ mod tests {
     ) {
         proptest::prop_assume!(packet.destination().is_ipv4() == outside_dst.is_ipv4()); // Required for our test to simulate a response.
 
-        let mut now = NOW;
+        let mut now = T0;
         let mut table = NatTable::default();
         let response_delay = Duration::from_secs(response_delay);
 
@@ -501,7 +501,7 @@ mod tests {
         // Translate out
         let new_src_p_and_dst = packets
             .clone()
-            .map(|(p, d)| table.translate_outgoing(&p, d, NOW).unwrap());
+            .map(|(p, d)| table.translate_outgoing(&p, d, T0).unwrap());
 
         // Pretend we are getting a response.
         for ((p, _), (new_src_p, new_d)) in packets.iter_mut().zip(new_src_p_and_dst) {
@@ -511,7 +511,7 @@ mod tests {
 
         // Translate in
         let responses = packets.map(|(p, _)| {
-            let res = table.translate_incoming(&p, NOW).unwrap();
+            let res = table.translate_incoming(&p, T0).unwrap();
 
             match res {
                 TranslateIncomingResult::Ok { proto, src } => (proto, src),
@@ -540,7 +540,7 @@ mod tests {
         rst.set_dst(req.destination()).unwrap();
 
         let mut table = NatTable::default();
-        let mut now = NOW;
+        let mut now = T0;
 
         let outside = table.translate_outgoing(&req, outside_dst, now).unwrap();
 

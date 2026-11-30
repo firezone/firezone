@@ -436,7 +436,7 @@ mod tests {
 
     use super::*;
 
-    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     #[test]
     fn manual_remove_remembers_address() {
@@ -447,7 +447,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            NOW,
+            T0,
         );
 
         allocations.remove_by_id(&1);
@@ -467,12 +467,12 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            NOW,
+            T0,
         );
         // Drain the initial handshake so a fresh one is observable after the restart.
         while allocations.poll_transmit().is_some() {}
 
-        allocations.restart(NOW);
+        allocations.restart(T0);
 
         // The allocation is kept (still Connected on the same server), not dropped, ...
         assert!(matches!(
@@ -492,7 +492,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            NOW,
+            T0,
         );
 
         allocations.upsert(
@@ -501,7 +501,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            NOW,
+            T0,
         );
 
         assert!(matches!(
@@ -513,17 +513,16 @@ mod tests {
     #[test]
     fn gc_reports_removal_of_last_allocation() {
         let mut allocations = Allocations::for_test();
-        let now = NOW;
         allocations.upsert(
             1,
             RelaySocket::from(SERVER_V4),
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            now,
+            T0,
         );
 
-        let now = fail_allocations(&mut allocations, now);
+        let now = fail_allocations(&mut allocations, T0);
         let gc = allocations.gc(now);
 
         assert_eq!(gc.removed.as_slice(), &[1]);
@@ -533,17 +532,16 @@ mod tests {
     #[test]
     fn gc_does_not_report_last_removal_if_allocations_remain() {
         let mut allocations = Allocations::for_test();
-        let now = NOW;
         allocations.upsert(
             1,
             RelaySocket::from(SERVER_V4),
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            now,
+            T0,
         );
 
-        let now = fail_allocations(&mut allocations, now);
+        let now = fail_allocations(&mut allocations, T0);
         allocations.upsert(
             2,
             RelaySocket::from(SERVER2_V4),
@@ -561,24 +559,18 @@ mod tests {
     #[test]
     fn ignores_failed_relay_until_block_expires() {
         let mut allocations = Allocations::for_test();
-        let now = NOW;
-        upsert(&mut allocations, 1, SERVER_V4, now);
+        upsert(&mut allocations, 1, SERVER_V4, T0);
 
-        reject_allocation(&mut allocations, 1, now);
-        allocations.gc(now);
+        reject_allocation(&mut allocations, 1, T0);
+        allocations.gc(T0);
 
-        assert_eq!(allocations.blocked(now).collect::<Vec<_>>(), [1]);
+        assert_eq!(allocations.blocked(T0).collect::<Vec<_>>(), [1]);
         assert!(matches!(
-            upsert(
-                &mut allocations,
-                1,
-                SERVER_V4,
-                now + Duration::from_secs(59)
-            ),
+            upsert(&mut allocations, 1, SERVER_V4, T0 + Duration::from_secs(59)),
             UpsertResult::Blocked
         ));
         assert!(matches!(
-            upsert(&mut allocations, 1, SERVER_V4, now + BLOCK_DURATION),
+            upsert(&mut allocations, 1, SERVER_V4, T0 + BLOCK_DURATION),
             UpsertResult::Added
         ));
     }
@@ -586,11 +578,10 @@ mod tests {
     #[test]
     fn reports_updated_credentials_only_when_they_change() {
         let mut allocations = Allocations::for_test();
-        let now = NOW;
-        upsert(&mut allocations, 1, SERVER_V4, now);
+        upsert(&mut allocations, 1, SERVER_V4, T0);
 
         assert!(matches!(
-            upsert(&mut allocations, 1, SERVER_V4, now),
+            upsert(&mut allocations, 1, SERVER_V4, T0),
             UpsertResult::Unchanged
         ));
 
@@ -601,7 +592,7 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("new-realm".to_owned()).unwrap(),
-                now,
+                T0,
             ),
             UpsertResult::UpdatedCredentials
         ));
@@ -610,10 +601,9 @@ mod tests {
     #[test]
     fn does_not_block_unresponsive_relay() {
         let mut allocations = Allocations::for_test();
-        let now = NOW;
-        upsert(&mut allocations, 1, SERVER_V4, now);
+        upsert(&mut allocations, 1, SERVER_V4, T0);
 
-        let now = fail_allocations(&mut allocations, now);
+        let now = fail_allocations(&mut allocations, T0);
         allocations.gc(now);
 
         assert!(matches!(
@@ -625,15 +615,14 @@ mod tests {
     #[test]
     fn restart_unblocks_relays() {
         let mut allocations = Allocations::for_test();
-        let now = NOW;
-        upsert(&mut allocations, 1, SERVER_V4, now);
+        upsert(&mut allocations, 1, SERVER_V4, T0);
 
-        reject_allocation(&mut allocations, 1, now);
-        allocations.gc(now);
-        allocations.restart(now);
+        reject_allocation(&mut allocations, 1, T0);
+        allocations.gc(T0);
+        allocations.restart(T0);
 
         assert!(matches!(
-            upsert(&mut allocations, 1, SERVER_V4, now),
+            upsert(&mut allocations, 1, SERVER_V4, T0),
             UpsertResult::Added
         ));
     }
@@ -747,7 +736,6 @@ mod tests {
 
     #[test]
     fn sample_excludes_outlier_relay_among_many_fast_ones() {
-        let now = NOW;
         let mut allocations = Allocations::for_test();
 
         for (rid, port, rtt_ms) in [
@@ -763,9 +751,9 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("firezone".to_owned()).unwrap(),
-                now,
+                T0,
             );
-            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), now);
+            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), T0);
         }
         for _ in 0..1000 {
             let rid = allocations.sample().unwrap();
@@ -775,7 +763,6 @@ mod tests {
 
     #[test]
     fn sample_distributes_load_across_similar_rtt_relays() {
-        let now = NOW;
         let mut allocations = Allocations::for_test();
 
         // 1ms apart: both relays should be picked roughly equally (uniform within bucket).
@@ -786,9 +773,9 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("firezone".to_owned()).unwrap(),
-                now,
+                T0,
             );
-            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), now);
+            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), T0);
         }
         let mut counts = [0u32; 2];
 
@@ -806,7 +793,6 @@ mod tests {
 
     #[test]
     fn sample_excludes_n2_relay_when_much_slower() {
-        let now = NOW;
         let mut allocations = Allocations::for_test();
 
         // 30ms vs 200ms with n=2 ⇒ 200ms is 6.7x the leader, well outside 1.5x.
@@ -817,9 +803,9 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("firezone".to_owned()).unwrap(),
-                now,
+                T0,
             );
-            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), now);
+            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), T0);
         }
         for _ in 0..100 {
             let rid = allocations.sample().unwrap();
@@ -829,7 +815,6 @@ mod tests {
 
     #[test]
     fn sample_falls_back_to_only_remaining_relay_even_if_high_rtt() {
-        let now = NOW;
         let mut allocations = Allocations::for_test();
 
         allocations.upsert(
@@ -838,16 +823,15 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            now,
+            T0,
         );
-        allocations.receive_binding_response(&1, Duration::from_millis(500), now);
+        allocations.receive_binding_response(&1, Duration::from_millis(500), T0);
         let rid = allocations.sample().unwrap();
         assert_eq!(rid, 1);
     }
 
     #[test]
     fn sample_excludes_allocations_without_rtt() {
-        let now = NOW;
         let mut allocations = Allocations::for_test();
 
         allocations.upsert(
@@ -856,7 +840,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            now,
+            T0,
         );
         assert_eq!(allocations.get_by_id(&1).unwrap().rtt(), None);
         assert!(allocations.sample().is_none());

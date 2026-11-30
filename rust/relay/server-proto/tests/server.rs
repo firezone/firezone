@@ -651,7 +651,6 @@ impl TestRelay {
     }
 
     fn with_ports(ports: u16) -> Self {
-        let now = NOW;
         let client = socket(0);
         let account = auth::AccountId::from(Uuid::nil());
         let mut server = Server::new(
@@ -662,7 +661,7 @@ impl TestRelay {
         );
 
         server.set_accounts([(account, None)]);
-        let nonce = issue_nonce(&mut server, client, now);
+        let nonce = issue_nonce(&mut server, client, T0);
         let username = username(account, EXPIRY, DEVICE);
 
         Self {
@@ -671,7 +670,7 @@ impl TestRelay {
             client,
             username,
             nonce,
-            now,
+            now: T0,
             commands: VecDeque::new(),
         }
     }
@@ -827,7 +826,7 @@ fn decode(payload: &[u8]) -> Message<Attribute> {
 
 const EXPIRY: u64 = 2145916800;
 const DEVICE: &str = "credential-salt";
-const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 fn username(account: auth::AccountId, expiry: u64, device: &str) -> Username {
     Username::new(format!(
