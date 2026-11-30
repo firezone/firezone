@@ -2792,14 +2792,13 @@ mod tests {
 
     #[test]
     fn wrong_credentials_without_allocation_means_socket_is_taken() {
-        let now = Timestamp::now();
-        let mut allocation = Allocation::for_test_ip4(now).with_binding_response(PEER1, now);
+        let mut allocation = Allocation::for_test_ip4(T0).with_binding_response(PEER1, T0);
         let _drained_events = iter::from_fn(|| allocation.poll_event()).collect::<Vec<_>>();
 
         let allocate = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(allocation_mismatch(&allocate), now);
+        allocation.handle_test_input_ip4(allocation_mismatch(&allocate), T0);
         let delete = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(wrong_credentials(&delete), now);
+        allocation.handle_test_input_ip4(wrong_credentials(&delete), T0);
 
         assert_eq!(allocation.poll_event(), Some(Event::SocketTaken));
         assert_eq!(allocation.can_be_freed(), None);
@@ -2807,15 +2806,14 @@ mod tests {
 
     #[test]
     fn wrong_credentials_with_allocation_reallocates() {
-        let now = Timestamp::now();
-        let mut allocation = Allocation::for_test_ip4(now)
-            .with_binding_response(PEER1, now)
-            .with_allocate_response(&[RELAY_ADDR_IP4], now);
+        let mut allocation = Allocation::for_test_ip4(T0)
+            .with_binding_response(PEER1, T0)
+            .with_allocate_response(&[RELAY_ADDR_IP4], T0);
         let _drained_events = iter::from_fn(|| allocation.poll_event()).collect::<Vec<_>>();
 
         allocation.refresh_with_same_credentials();
         let refresh = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(wrong_credentials(&refresh), now);
+        allocation.handle_test_input_ip4(wrong_credentials(&refresh), T0);
 
         assert_eq!(allocation.next_message().unwrap().method(), ALLOCATE);
         assert_eq!(
@@ -2828,15 +2826,14 @@ mod tests {
 
     #[test]
     fn wrong_credentials_on_channel_bind_reallocates() {
-        let now = Timestamp::now();
-        let mut allocation = Allocation::for_test_ip4(now)
-            .with_binding_response(PEER1, now)
-            .with_allocate_response(&[RELAY_ADDR_IP4], now);
+        let mut allocation = Allocation::for_test_ip4(T0)
+            .with_binding_response(PEER1, T0)
+            .with_allocate_response(&[RELAY_ADDR_IP4], T0);
         let _drained_events = iter::from_fn(|| allocation.poll_event()).collect::<Vec<_>>();
 
-        allocation.bind_channel(PEER2_IP4, now);
+        allocation.bind_channel(PEER2_IP4, T0);
         let channel_bind = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(wrong_credentials(&channel_bind), now);
+        allocation.handle_test_input_ip4(wrong_credentials(&channel_bind), T0);
 
         assert_eq!(allocation.next_message().unwrap().method(), ALLOCATE);
         assert_eq!(
@@ -2849,11 +2846,10 @@ mod tests {
 
     #[test]
     fn wrong_credentials_on_allocate_is_unhandled() {
-        let now = Timestamp::now();
-        let mut allocation = Allocation::for_test_ip4(now).with_binding_response(PEER1, now);
+        let mut allocation = Allocation::for_test_ip4(T0).with_binding_response(PEER1, T0);
 
         let allocate = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(wrong_credentials(&allocate), now);
+        allocation.handle_test_input_ip4(wrong_credentials(&allocate), T0);
 
         assert_eq!(
             allocation.can_be_freed(),

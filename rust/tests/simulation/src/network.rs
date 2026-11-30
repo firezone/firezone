@@ -802,6 +802,8 @@ mod tests {
         inbound_refreshes: false,
     };
 
+    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn new_mapping_keeps_internal_port() {
         let mut nat = Nat::new(
@@ -812,7 +814,7 @@ mod tests {
             PortAssignment::Compliant,
         );
 
-        let public = nat.egress(HOST_1, SERVER_1, Timestamp::now());
+        let public = nat.egress(HOST_1, SERVER_1, T0);
 
         assert_eq!(public, SocketAddr::new(NAT_IP.into(), HOST_1.port()));
     }
@@ -826,10 +828,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Timestamp::now();
 
-        let first = nat.egress(HOST_1, SERVER_1, now);
-        let second = nat.egress(HOST_2, SERVER_1, now);
+        let first = nat.egress(HOST_1, SERVER_1, T0);
+        let second = nat.egress(HOST_2, SERVER_1, T0);
 
         assert_eq!(first.port(), HOST_1.port());
         assert_ne!(second.port(), HOST_2.port());
@@ -844,10 +845,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Timestamp::now();
 
-        let to_server_1 = nat.egress(HOST_1, SERVER_1, now);
-        let to_server_2 = nat.egress(HOST_1, SERVER_2, now);
+        let to_server_1 = nat.egress(HOST_1, SERVER_1, T0);
+        let to_server_2 = nat.egress(HOST_1, SERVER_2, T0);
 
         assert_eq!(to_server_1, to_server_2);
     }
@@ -861,10 +861,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Timestamp::now();
 
-        let to_server_1 = nat.egress(HOST_1, SERVER_1, now);
-        let to_server_2 = nat.egress(HOST_1, SERVER_2, now);
+        let to_server_1 = nat.egress(HOST_1, SERVER_1, T0);
+        let to_server_2 = nat.egress(HOST_1, SERVER_2, T0);
 
         assert_ne!(to_server_1, to_server_2);
     }
@@ -878,10 +877,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Timestamp::now();
 
-        nat.egress(HOST_1, SERVER_1, now);
-        let public = nat.egress(HOST_2, SERVER_1, now + EXPIRY.timeout);
+        nat.egress(HOST_1, SERVER_1, T0);
+        let public = nat.egress(HOST_2, SERVER_1, T0 + EXPIRY.timeout);
 
         assert_eq!(public.port(), HOST_2.port());
     }
@@ -895,10 +893,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Overloading { seed: SEED },
         );
-        let now = Timestamp::now();
 
-        let first = nat.egress(HOST_1, SERVER_1, now);
-        let second = nat.egress(HOST_2, SERVER_1, now);
+        let first = nat.egress(HOST_1, SERVER_1, T0);
+        let second = nat.egress(HOST_2, SERVER_1, T0);
 
         assert_eq!(first, second);
     }
@@ -912,12 +909,11 @@ mod tests {
             EXPIRY,
             PortAssignment::Overloading { seed: SEED },
         );
-        let now = Timestamp::now();
 
-        let public = nat.egress(HOST_1, SERVER_1, now);
-        nat.egress(HOST_2, SERVER_1, now + Duration::from_secs(1));
+        let public = nat.egress(HOST_1, SERVER_1, T0);
+        nat.egress(HOST_2, SERVER_1, T0 + Duration::from_secs(1));
         let internal = nat
-            .ingress(SERVER_1, public, now + Duration::from_secs(2))
+            .ingress(SERVER_1, public, T0 + Duration::from_secs(2))
             .unwrap();
 
         assert_eq!(internal, HOST_2);
