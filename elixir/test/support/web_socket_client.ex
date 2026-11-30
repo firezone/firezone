@@ -49,7 +49,7 @@ defmodule PortalAPI.WebSocketClient do
 
   @doc """
   Reads the next frame: `{:message, event, payload}` for a text frame, `{:pong, data}`, or
-  `{:close, code}`. Returns `{:error, reason}` when no frame arrives in time.
+  `{:close, code}` (`{:close, code, reason}` with a reason). Returns `{:error, reason}` when no frame arrives in time.
   """
   def recv(socket, timeout \\ 5_000) do
     with {:ok, <<_fin::1, _rsv::3, opcode::4, 0::1, len::7>>} <- :gen_tcp.recv(socket, 2, timeout),
@@ -111,7 +111,8 @@ defmodule PortalAPI.WebSocketClient do
     {:message, event, payload}
   end
 
-  defp decode_frame(0x8, <<code::16, _reason::binary>>), do: {:close, code}
+  defp decode_frame(0x8, <<code::16>>), do: {:close, code}
+  defp decode_frame(0x8, <<code::16, reason::binary>>), do: {:close, code, reason}
   defp decode_frame(0xA, data), do: {:pong, data}
 
   defp recv_headers(socket, acc) do
