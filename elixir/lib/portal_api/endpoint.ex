@@ -33,6 +33,10 @@ defmodule PortalAPI.Endpoint do
   # https://hexdocs.pm/phoenix/Phoenix.Logger.html
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
+  # Shorter than the 30s read deadline of connlib, so a connection that died without a close is
+  # gone before its device reconnects.
+  @plain_socket_timeout :timer.seconds(27)
+
   socket "/gateway", PortalAPI.Gateway.Socket,
     websocket: [
       check_origin: :conn,
@@ -71,7 +75,7 @@ defmodule PortalAPI.Endpoint do
       check_origin: :conn,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
-      timeout: :timer.seconds(37)
+      timeout: @plain_socket_timeout
     ],
     longpoll: false
 
@@ -126,7 +130,7 @@ defmodule PortalAPI.Endpoint do
       check_origin: :conn,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
-      timeout: :timer.seconds(37)
+      timeout: @plain_socket_timeout
     ],
     longpoll: false
 
@@ -157,7 +161,7 @@ defmodule PortalAPI.Endpoint do
       check_origin: :conn,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
-      timeout: :timer.seconds(41)
+      timeout: @plain_socket_timeout
     ],
     longpoll: false
 
