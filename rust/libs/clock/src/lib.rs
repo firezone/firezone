@@ -5,17 +5,45 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jiff::Timestamp;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Alarm {
     /// The current time when the deadline was observed.
-    pub now: Instant,
+    pub now: Timestamp,
     /// Time the alarm was overdue. Zero if the deadline was already due when armed.
     pub late_by: Duration,
 }
 
+/// A [`Timestamp`] and an [`Instant`] captured at the same moment, for converting between the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Anchor {
+    pub timestamp: Timestamp,
+    pub instant: Instant,
+}
+
+impl Anchor {
+    pub fn to_std(&self, timestamp: Timestamp) -> Instant {
+        let offset = timestamp.duration_since(self.timestamp);
+
+        if offset.is_negative() {
+            self.instant - offset.unsigned_abs()
+        } else {
+            self.instant + offset.unsigned_abs()
+        }
+    }
+
+    pub fn from_std(&self, instant: Instant) -> Timestamp {
+        match instant.checked_duration_since(self.instant) {
+            Some(after) => self.timestamp + after,
+            None => self.timestamp - self.instant.duration_since(instant),
+        }
+    }
+}
+
 enum ArmedAlarm {
     Immediate,
-    Scheduled { deadline: Instant },
+    Scheduled { deadline: Timestamp },
 }
 
 /// A monotonic clock that also advances while the system is suspended.
@@ -24,7 +52,7 @@ enum ArmedAlarm {
 /// the suspend-inclusive clock determines when the deadline is due.
 pub struct Clock {
     source: Box<dyn Fn() -> Duration + Send>,
-    instant_at_start: Instant,
+    anchor: Anchor,
     os_clock_at_start: Duration,
     armed_alarm: Option<ArmedAlarm>,
     timer: Option<Pin<Box<tokio::time::Sleep>>>,
@@ -45,7 +73,10 @@ impl Clock {
     /// arbitrary, fixed point, including time spent suspended.
     fn with_source(source: impl Fn() -> Duration + Send + 'static) -> Self {
         Self {
-            instant_at_start: Instant::now(),
+            anchor: Anchor {
+                timestamp: Timestamp::now(),
+                instant: Instant::now(),
+            },
             os_clock_at_start: source(),
             source: Box::new(source),
             armed_alarm: None,
@@ -53,16 +84,20 @@ impl Clock {
         }
     }
 
-    pub fn now(&self) -> Instant {
+    pub fn anchor(&self) -> Anchor {
+        self.anchor
+    }
+
+    pub fn now(&self) -> Timestamp {
         let elapsed_since_start = (self.source)().saturating_sub(self.os_clock_at_start);
 
-        self.instant_at_start + elapsed_since_start
+        self.anchor.timestamp + elapsed_since_start
     }
 
     /// Replaces the alarm and registers the event loop for a wake-up.
     ///
     /// Poll for due alarms before replacing the deadline.
-    pub fn set_alarm(&mut self, cx: &mut Context<'_>, deadline: Option<Instant>) {
+    pub fn set_alarm(&mut self, cx: &mut Context<'_>, deadline: Option<Timestamp>) {
         let Some(at) = deadline else {
             self.armed_alarm = None;
             self.timer = None;
@@ -82,7 +117,7 @@ impl Clock {
         }
 
         self.armed_alarm = Some(ArmedAlarm::Scheduled { deadline: at });
-        self.arm_timer(cx, at.duration_since(now));
+        self.arm_timer(cx, at.duration_since(now).unsigned_abs());
     }
 
     /// Reports the armed deadline once it has passed, including on an I/O wake
@@ -95,11 +130,13 @@ impl Clock {
 
         let late_by = match *armed_alarm {
             ArmedAlarm::Immediate => Duration::ZERO,
-            ArmedAlarm::Scheduled { deadline } if now >= deadline => now.duration_since(deadline),
+            ArmedAlarm::Scheduled { deadline } if now >= deadline => {
+                now.duration_since(deadline).unsigned_abs()
+            }
             ArmedAlarm::Scheduled { deadline } => {
                 let timer = self.timer.as_mut().expect("scheduled alarm has a timer");
                 if timer.as_mut().poll(cx).is_ready() {
-                    self.arm_timer(cx, deadline.duration_since(now));
+                    self.arm_timer(cx, deadline.duration_since(now).unsigned_abs());
                 }
                 return Poll::Pending;
             }
@@ -165,7 +202,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{Alarm, Clock};
+    use super::{Alarm, Anchor, Clock};
 
     /// Simulates the OS clock; advancing it without advancing Tokio's time models a suspend.
     #[derive(Clone, Default)]
@@ -186,6 +223,20 @@ mod tests {
         let source = time.clone();
 
         (Clock::with_source(move || source.now()), time)
+    }
+
+    #[test]
+    fn anchor_converts_both_directions_around_the_anchor() {
+        let anchor = Anchor {
+            timestamp: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+            instant: Instant::now(),
+        };
+
+        for offset in [-1_500_000_000_i64, 0, 2_500_000_000] {
+            let timestamp = anchor.timestamp + jiff::SignedDuration::from_nanos(offset);
+
+            assert_eq!(anchor.from_std(anchor.to_std(timestamp)), timestamp);
+        }
     }
 
     #[test]
@@ -295,7 +346,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
 
         let monotonic_elapsed = monotonic_start.elapsed();
-        let suspend_inclusive_elapsed = clock.now().duration_since(suspend_inclusive_start);
+        let suspend_inclusive_elapsed = clock
+            .now()
+            .duration_since(suspend_inclusive_start)
+            .unsigned_abs();
 
         assert!(
             suspend_inclusive_elapsed.abs_diff(monotonic_elapsed) < Duration::from_millis(100),

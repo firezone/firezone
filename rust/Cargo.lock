@@ -951,6 +951,7 @@ dependencies = [
  "anyhow-ext",
  "dns-types",
  "futures",
+ "jiff",
  "socket-factory",
  "tokio",
  "tracing",
@@ -1462,6 +1463,7 @@ dependencies = [
 name = "clock"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "libc",
  "tokio",
  "windows",
@@ -1974,6 +1976,7 @@ name = "deadline-map"
 version = "0.1.0"
 dependencies = [
  "fast-random-state",
+ "jiff",
 ]
 
 [[package]]
@@ -2233,6 +2236,7 @@ dependencies = [
  "dns-types",
  "ip-packet",
  "ip_network",
+ "jiff",
  "l3-tcp",
  "logging",
  "rand 0.10.4",
@@ -3076,7 +3080,9 @@ dependencies = [
 name = "frostlink"
 version = "0.1.0"
 dependencies = [
+ "clock",
  "ip-packet",
+ "jiff",
  "sanstun",
  "tracing",
  "zeroize",
@@ -4732,6 +4738,7 @@ name = "l3-tcp"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
+ "jiff",
  "smoltcp",
  "tracing",
 ]
@@ -4743,6 +4750,7 @@ dependencies = [
  "anyhow-ext",
  "dns-types",
  "ip-packet",
+ "jiff",
  "rand 0.10.4",
  "tracing",
 ]
@@ -6649,6 +6657,7 @@ dependencies = [
  "hex",
  "hex-display",
  "is",
+ "jiff",
  "logging",
  "otel-attributes",
  "otel-instruments",
@@ -7676,6 +7685,7 @@ dependencies = [
  "ip-packet",
  "is",
  "itertools 0.15.0",
+ "jiff",
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
