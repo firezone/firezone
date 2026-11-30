@@ -290,6 +290,7 @@ async fn try_main(cli: Cli) -> Result<()> {
             LISTEN_PORT,
             nameservers,
             clock.now(),
+            clock.anchor(),
         )
         .context("Failed to create tunnel")?;
         tunnel.set_additional_host_candidates(additional_host_candidates, clock.now());

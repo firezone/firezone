@@ -3,6 +3,7 @@ mod nameserver_set;
 mod tcp_dns;
 mod udp_dns;
 
+use jiff::Timestamp;
 use crate::dns;
 use anyhow::{ErrorExt as _, Result};
 use bootstrap_dns_client::BootstrapDnsClient;
@@ -24,7 +25,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     task::{Context, Poll},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::sync::mpsc;
 
@@ -51,11 +52,11 @@ pub struct ResolverQuery {
     pub remote: SocketAddr,
     pub message: dns_types::Query,
     pub transport: dns::Transport,
-    pub started_at: Instant,
+    pub started_at: Timestamp,
 }
 
 impl ResolverQuery {
-    pub(crate) fn new_gateway(query: tunnel_proto::SiteDnsQuery, started_at: Instant) -> Self {
+    pub(crate) fn new_gateway(query: tunnel_proto::SiteDnsQuery, started_at: Timestamp) -> Self {
         let (local, remote, message, transport) = query.into_parts();
 
         Self {
@@ -68,7 +69,7 @@ impl ResolverQuery {
         }
     }
 
-    pub(crate) fn new(query: dns::RecursiveQuery, started_at: Instant) -> Self {
+    pub(crate) fn new(query: dns::RecursiveQuery, started_at: Timestamp) -> Self {
         Self {
             server: Some(query.server),
             local: query.local,
@@ -228,7 +229,7 @@ struct QueryMetaData {
     local: SocketAddr,
     remote: SocketAddr,
     transport: dns::Transport,
-    started_at: Instant,
+    started_at: Timestamp,
     retried: bool,
 }
 

@@ -198,6 +198,7 @@ impl Eventloop {
             DNS_RESOURCE_RECORDS_CACHE.lock().clone(),
             is_internet_resource_active,
             clock.now(),
+            clock.anchor(),
         )
         .context("Failed to create tunnel")?;
         tunnel.update_system_resolvers(dns_servers.clone());
