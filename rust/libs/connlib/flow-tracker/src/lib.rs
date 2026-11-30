@@ -106,7 +106,7 @@ pub struct Tracker<S> {
 struct TxPacket<'a, S> {
     scope: S,
     /// The outer (transport) 4-tuple this packet was tunneled over.
-    context: FlowContext<Timestamp>,
+    context: FlowContext,
     src_ip: IpAddr,
     dst_ip: IpAddr,
     src_proto: Protocol,
@@ -791,7 +791,7 @@ struct FlowData {
     inner: Option<InnerFlow>,
     /// The outer (transport) 4-tuple a TUN-entry packet was encapsulated to,
     /// in transmit direction. Absence means the packet was never sent.
-    outer_tx: Option<FlowContext<Timestamp>>,
+    outer_tx: Option<FlowContext>,
     /// The peer the packet is tunneled through and our role in the flow.
     peer: Option<(ClientOrGatewayId, Role)>,
     resource: Option<ResourceId>,
@@ -1307,7 +1307,7 @@ struct TcpFlowValue {
     stats: FlowStats,
     /// The outer (transport) tuples the flow has used, appended on every change,
     /// so a tuple the flow returned to appears again.
-    contexts: SmallVec<[FlowContext<Timestamp>; 4]>,
+    contexts: SmallVec<[FlowContext; 4]>,
 
     domain: Option<DomainName>,
 
@@ -1327,7 +1327,7 @@ struct UdpFlowValue {
     stats: FlowStats,
     /// The outer (transport) tuples the flow has used, appended on every change,
     /// so a tuple the flow returned to appears again.
-    contexts: SmallVec<[FlowContext<Timestamp>; 4]>,
+    contexts: SmallVec<[FlowContext; 4]>,
 
     domain: Option<DomainName>,
 
@@ -1367,10 +1367,8 @@ impl FlowStats {
 /// from the serialised tuple. `path_activated_at` is the time of the packet
 /// that revealed the tuple: the flow's first packet for the initial entry of
 /// [`Record::outers`], the first packet after a change for every later one.
-/// A [`Tracker`] keeps it as an [`Timestamp`] until it builds a [`Record`].
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[serde(bound(serialize = "T: Copy + Into<Timestamp>"))]
-pub struct FlowContext<T = Timestamp> {
+pub struct FlowContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub src_ip: Option<IpAddr>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1378,16 +1376,16 @@ pub struct FlowContext<T = Timestamp> {
     pub dst_ip: IpAddr,
     pub dst_port: u16,
     #[serde(serialize_with = "serialize_rfc3339")]
-    pub path_activated_at: T,
+    pub path_activated_at: Timestamp,
 }
 
-impl<T> FlowContext<T> {
+impl FlowContext {
     /// Builds a context from the outer addresses as seen by the initiator: the
     /// initiator side is the source, the responder side the destination.
     pub fn new(
         initiator: impl Into<Option<SocketAddr>>,
         responder: SocketAddr,
-        path_activated_at: T,
+        path_activated_at: Timestamp,
     ) -> Self {
         let initiator = initiator.into();
 
@@ -1403,7 +1401,7 @@ impl<T> FlowContext<T> {
 
 /// Contexts compare by their tuple alone; `path_activated_at` only records when
 /// the flow started using it.
-impl<T> PartialEq for FlowContext<T> {
+impl PartialEq for FlowContext {
     fn eq(&self, other: &Self) -> bool {
         let Self {
             src_ip,
@@ -1418,16 +1416,16 @@ impl<T> PartialEq for FlowContext<T> {
     }
 }
 
-impl<T> Eq for FlowContext<T> {}
+impl Eq for FlowContext {}
 
 fn serialize_rfc3339<S>(
-    timestamp: &(impl Copy + Into<Timestamp>),
+    timestamp: &Timestamp,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
 {
-    serializer.collect_str(&Rfc3339((*timestamp).into()))
+    serializer.collect_str(&Rfc3339(*timestamp))
 }
 
 /// Appends `context` to a flow's outer tuples if it differs from the current one.
@@ -1436,8 +1434,8 @@ where
 /// [`MAX_CONTEXTS_PER_FLOW`], see [`context_overflows`].
 fn push_context(
     key: &impl Debug,
-    contexts: &mut SmallVec<[FlowContext<Timestamp>; 4]>,
-    context: FlowContext<Timestamp>,
+    contexts: &mut SmallVec<[FlowContext; 4]>,
+    context: FlowContext,
 ) {
     let Some(current) = contexts.last().copied() else {
         contexts.push(context);
@@ -1460,8 +1458,8 @@ fn push_context(
 /// Whether recording `context` would grow the flow's outer tuples past
 /// [`MAX_CONTEXTS_PER_FLOW`].
 fn context_overflows(
-    contexts: &SmallVec<[FlowContext<Timestamp>; 4]>,
-    context: FlowContext<Timestamp>,
+    contexts: &SmallVec<[FlowContext; 4]>,
+    context: FlowContext,
 ) -> bool {
     contexts.last() != Some(&context) && contexts.len() >= MAX_CONTEXTS_PER_FLOW
 }
@@ -1475,7 +1473,7 @@ struct FlowContextDiff {
 }
 
 impl FlowContextDiff {
-    fn new<T>(old: FlowContext<T>, new: FlowContext<T>) -> Self {
+    fn new(old: FlowContext, new: FlowContext) -> Self {
         let src_ip_diff = (old.src_ip != new.src_ip).then_some((old.src_ip, new.src_ip));
         let src_port_diff = (old.src_port != new.src_port).then_some((old.src_port, new.src_port));
         let dst_ip_diff = (old.dst_ip != new.dst_ip).then_some((old.dst_ip, new.dst_ip));
