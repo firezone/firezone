@@ -742,6 +742,17 @@ impl Allocation {
                     return true;
                 };
 
+                if now >= sent_at + lifetime {
+                    tracing::debug!("Allocation expired before its response arrived");
+                    self.authenticate_and_queue(
+                        MessagePrototype::allocate(self.software.clone()),
+                        None,
+                        now,
+                    );
+
+                    return true;
+                }
+
                 let maybe_ip4_relay_candidate = message
                     .attributes()
                     .find_map(relay_candidate(local, |s| s.is_ipv4()));
@@ -2695,6 +2706,24 @@ mod tests {
 
         assert_eq!(channel_bind_peer_2.method(), CHANNEL_BIND);
         assert_eq!(peer_address(&channel_bind_peer_2), PEER2_IP4);
+    }
+
+    #[test]
+    fn expired_allocate_response_makes_new_allocation() {
+        let start = Instant::now();
+        let mut allocation = Allocation::for_test_ip4(start).with_binding_response(PEER1, start);
+
+        allocation.bind_channel(PEER1, start);
+
+        let allocate = allocation.next_message().unwrap();
+        allocation.handle_test_input_ip4(
+            allocate_response(&allocate, &[RELAY_ADDR_IP4]),
+            start + ALLOCATION_LIFETIME + Duration::from_secs(1),
+        );
+
+        let next = allocation.next_message().unwrap();
+        assert_eq!(next.method(), ALLOCATE);
+        assert!(allocation.next_message().is_none());
     }
 
     #[test]
