@@ -17,9 +17,13 @@ RUSTFLAGS="${RUSTFLAGS:-} --cfg no_fuzzing -C instrument-coverage -C debuginfo=l
 mkdir -p "coverage/$target"
 temporary="$(mktemp -d "coverage/$target/.profiles.XXXXXX")"
 trap 'rm -rf "$temporary"' EXIT
-# The replay is single-threaded, so spread the corpus over all cores in small batches.
+# The replay is single-threaded, so split the corpus into one batch per core.
+# Inputs are named by their hash, so each batch gets a random mix of slow and fast ones.
+inputs="$(find "corpus/$target" -type f | wc -l)"
+cores="$(nproc)"
 find "corpus/$target" -type f -print0 |
-    LLVM_PROFILE_FILE="$temporary/%p-%m.profraw" xargs -0 -n 100 -P "$(nproc)" "$binary" "$target" --replay
+    LLVM_PROFILE_FILE="$temporary/%p-%m.profraw" \
+        xargs -0 -n "$(((inputs + cores - 1) / cores))" -P "$cores" "$binary" "$target" --replay
 "$llvm_bin/llvm-profdata" merge -sparse "$temporary"/*.profraw -o "$temporary/coverage.profdata"
 
 # Dependencies and generated code are not ours to cover.
