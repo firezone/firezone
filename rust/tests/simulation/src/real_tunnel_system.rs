@@ -92,7 +92,6 @@ impl RealTunnelSystem {
                             portal.upstream_doh().to_vec(),
                             portal.search_domain(),
                             clock.now(),
-                            clock.now(),
                             clock.anchor(),
                         )
                     },
@@ -111,7 +110,6 @@ impl RealTunnelSystem {
                         model_gateway.init(
                             *gid,
                             model.tcp_services.clone(),
-                            clock.now(),
                             clock.now(),
                             clock.anchor(),
                         )
@@ -262,7 +260,6 @@ impl RealTunnelSystem {
     ) -> Self {
         let mut buffered_transmits = BufferedTransmits::default();
         let now = self.clock.now();
-        let utc_now = self.clock.now();
         let anchor = self.clock.anchor();
         let mut application_probe = None;
 
@@ -817,7 +814,7 @@ impl RealTunnelSystem {
                     portal,
                     &mut buffered_transmits,
                     |c, internet_resource_state| {
-                        c.restart(key, internet_resource_state, now, utc_now, anchor)
+                        c.restart(key, internet_resource_state, now, anchor)
                     },
                 );
                 for gateway in self.gateways.values_mut() {
@@ -832,7 +829,7 @@ impl RealTunnelSystem {
                     portal,
                     &mut buffered_transmits,
                     |c, internet_resource_state| {
-                        c.crash(key, internet_resource_state, now, utc_now, anchor);
+                        c.crash(key, internet_resource_state, now, anchor);
 
                         Vec::new()
                     },
@@ -862,7 +859,7 @@ impl RealTunnelSystem {
                 clients,
             } => {
                 self.gateways.get_mut(&gateway_id).unwrap().exec_mut(|g| {
-                    g.crash(key, now, utc_now, anchor);
+                    g.crash(key, now, anchor);
                     g.update_relays(iter::empty(), self.relays.iter(), now);
                 });
 

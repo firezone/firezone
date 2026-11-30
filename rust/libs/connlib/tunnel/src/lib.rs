@@ -27,7 +27,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
     task::{Context, Poll},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use tun::Tun;
 
@@ -273,8 +273,8 @@ impl ClientTunnel {
         is_internet_resource_active: bool,
         now: Timestamp,
         anchor: clock::Anchor,
-    ) -> std::io::Result<Self> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             io: Io::new(
                 Sockets::new(udp_socket_factory.clone(), listen_port),
                 CryptoWorkers::default(),
@@ -291,15 +291,12 @@ impl ClientTunnel {
                 records,
                 is_internet_resource_active,
                 now,
-                SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_err(std::io::Error::other)?,
                 anchor,
             ),
             packet_counter: otel_instruments::network_packets(),
             dropped_tun_packets: DroppedTunPackets::new(),
             needs_timeout: false,
-        })
+        }
     }
 
     pub fn public_key(&self) -> PublicKey {
@@ -556,8 +553,8 @@ impl GatewayTunnel {
         nameservers: BTreeSet<IpAddr>,
         now: Timestamp,
         anchor: clock::Anchor,
-    ) -> std::io::Result<Self> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             io: Io::new(
                 Sockets::new(udp_socket_factory.clone(), listen_port),
                 CryptoWorkers::default(),
@@ -569,18 +566,11 @@ impl GatewayTunnel {
                 tcp_socket_factory,
                 udp_socket_factory,
             ),
-            role_state: GatewayState::new(
-                rand::random(),
-                now,
-                SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_err(std::io::Error::other)?,
-                anchor,
-            ),
+            role_state: GatewayState::new(rand::random(), now, anchor),
             packet_counter: otel_instruments::network_packets(),
             dropped_tun_packets: DroppedTunPackets::new(),
             needs_timeout: false,
-        })
+        }
     }
 
     pub fn public_key(&self) -> PublicKey {

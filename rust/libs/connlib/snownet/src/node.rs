@@ -35,7 +35,7 @@ use smallvec::SmallVec;
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::ControlFlow;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{collections::VecDeque, net::SocketAddr};
 use std::{iter, mem};
 use stun_codec::rfc5389::attributes::{Realm, Username};
@@ -114,11 +114,6 @@ pub struct Node<TId, RId> {
     connection_setup_duration: Histogram<f64>,
 
     rng: StdRng,
-
-    /// The number of seconds since the UNIX epoch.
-    unix_ts: Duration,
-    /// The [`Timestamp`] at the time we read the UNIX epoch above.
-    unix_now: Timestamp,
 }
 
 /// The connection exists but is not yet ready to send application packets because ICE is
@@ -189,10 +184,10 @@ where
     TId: Eq + Hash + Copy + Ord + fmt::Display,
     RId: Copy + Eq + Hash + PartialEq + Ord + fmt::Debug + fmt::Display,
 {
-    pub fn new(seed: [u8; 32], now: Timestamp, unix_ts: Duration, anchor: clock::Anchor) -> Self {
+    pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         let mut rng = StdRng::from_seed(seed);
         let allocations = Allocations::new(&mut rng);
-        let interface = new_interface(&mut rng, anchor.to_instant(now), unix_ts);
+        let interface = new_interface(&mut rng, anchor, now);
 
         Self {
             rng,
@@ -209,8 +204,6 @@ where
             connection_count: otel_instruments::connection_count(),
             next_connection_count: now,
             connection_setup_duration: otel_instruments::connection_setup_duration(),
-            unix_now: now,
-            unix_ts,
         }
     }
 
@@ -268,12 +261,7 @@ where
 
         self.connections.clear();
 
-        self.interface = new_interface(
-            &mut self.rng,
-            self.anchor.to_instant(now),
-            self.unix_ts
-                + Duration::try_from(now.duration_since(self.unix_now)).unwrap_or_default(),
-        );
+        self.interface = new_interface(&mut self.rng, self.anchor, now);
 
         tracing::debug!(%num_connections, "Closed all connections as part of reconnecting");
     }
@@ -2486,11 +2474,16 @@ fn record_connection_failed(reason: &'static str, agent: &'static str) {
     );
 }
 
-fn new_interface(rng: &mut impl Rng, now: Instant, unix_ts: Duration) -> sanstun::Interface {
+fn new_interface(rng: &mut impl Rng, anchor: clock::Anchor, now: Timestamp) -> sanstun::Interface {
     let mut seed = Zeroizing::new([0u8; 32]);
     rng.fill_bytes(&mut seed[..]);
 
-    sanstun::Interface::new(seed, now, unix_ts).with_handshake_limit(HANDSHAKE_RATE_LIMIT)
+    sanstun::Interface::new(
+        seed,
+        anchor.to_instant(now),
+        Duration::try_from(now.as_duration()).unwrap_or_default(),
+    )
+    .with_handshake_limit(HANDSHAKE_RATE_LIMIT)
 }
 
 #[must_use]
@@ -2693,8 +2686,7 @@ mod tests {
 
         for use_frostlink in [false, true] {
             let now = Timestamp::constant(1_700_000_000, 0);
-            let mut node =
-                Node::<u32, u32>::new([0; 32], now, Duration::ZERO, crate::test_anchor());
+            let mut node = Node::<u32, u32>::new([0; 32], now, crate::test_anchor());
             node.set_additional_host_candidates(BTreeSet::from([host]), now);
             node.update_relays(
                 BTreeSet::new(),

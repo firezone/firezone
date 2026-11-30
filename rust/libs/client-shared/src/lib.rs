@@ -103,7 +103,7 @@ impl Session {
                     tun_config_sender,
                     connected_as_sender,
                     user_notification_sender,
-                )?
+                )
                 .run()
                 .await
             },

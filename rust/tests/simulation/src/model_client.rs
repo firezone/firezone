@@ -170,7 +170,6 @@ impl ModelClient {
         upstream_doh: Vec<UpstreamDoH>,
         search_domain: Option<DomainName>,
         now: Timestamp,
-        utc_now: Timestamp,
         anchor: clock::Anchor,
     ) -> RealClient {
         let mut client_state = ClientState::new(
@@ -178,7 +177,6 @@ impl ModelClient {
             Default::default(),
             self.internet_resource_active,
             now,
-            Duration::try_from(utc_now.as_duration()).unwrap(),
             anchor,
         ); // Cheating a bit here by reusing the key as seed.
         client_state.update_interface_config(Interface {

@@ -40,7 +40,6 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::{Peer, PeerStore};
 use crate::portal_connection::PortalConnection;
 use crate::unique_packet_buffer::UniquePacketBuffer;
-use crate::unix_ts::UnixTsClock;
 use crate::unroutable_packet::UnroutablePacket;
 use crate::{ClientEvent, FailedToDecapsulate, otel, packet_kind};
 use crate::{IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, TunConfig, dns, p2p_control};
@@ -201,7 +200,6 @@ pub struct ClientState {
     /// Our connection to the portal, holding back ICE candidates while it is down.
     portal: PortalConnection<ClientOrGatewayId>,
 
-    unix_ts_clock: UnixTsClock,
     buffered_dns_queries: VecDeque<dns::RecursiveQuery>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
 }
@@ -212,7 +210,6 @@ impl ClientState {
         records: BTreeSet<DnsResourceRecord>,
         is_internet_resource_active: bool,
         now: Timestamp,
-        unix_ts: Duration,
         anchor: clock::Anchor,
     ) -> Self {
         Self {
@@ -225,8 +222,8 @@ impl ClientState {
             buffered_events: Default::default(),
             tun_config: Default::default(),
             buffered_packets: Default::default(),
-            node: Node::new(seed, now, unix_ts, anchor),
-            flow_tracker: flow_tracker::Tracker::new(now, unix_ts),
+            node: Node::new(seed, now, anchor),
+            flow_tracker: flow_tracker::Tracker::default(),
             authorization_rejections: Default::default(),
             portal: Default::default(),
             sites_status: Default::default(),
@@ -246,7 +243,6 @@ impl ClientState {
             pending_peer_packets: Default::default(),
             dns_resource_nat: Default::default(),
             resource_list: Default::default(),
-            unix_ts_clock: UnixTsClock::new(now, unix_ts),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
         }
     }
@@ -1231,7 +1227,7 @@ impl ClientState {
         let authorization = authorization.map(|auth| {
             let expires_at = auth
                 .expires_at
-                .map(|d| self.unix_ts_clock.instant_at(d, now));
+                .map(|d| crate::unix_ts::timestamp_at(d, now));
             (auth.resource_id, auth.filters, expires_at)
         });
 
@@ -1356,7 +1352,7 @@ impl ClientState {
             return;
         };
 
-        let new_expiry = self.unix_ts_clock.instant_at(expires_at, now);
+        let new_expiry = crate::unix_ts::timestamp_at(expires_at, now);
         peer.update_resource_expiry(resource_id, new_expiry, now);
     }
 
@@ -3291,7 +3287,6 @@ mod tests {
                 Default::default(),
                 false,
                 Timestamp::constant(1_700_000_000, 0),
-                Duration::ZERO,
                 clock::Anchor {
                     timestamp: Timestamp::constant(1_700_000_000, 0),
                     instant: std::time::Instant::now(),

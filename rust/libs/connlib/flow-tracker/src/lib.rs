@@ -40,7 +40,7 @@ use connlib_model::{ClientId, ClientOrGatewayId, ResourceId};
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
 use ip_packet::{IcmpError, IpPacket, Protocol, TcpFlags, UnsupportedProtocol};
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use smallvec::{SmallVec, smallvec};
 
 mod token;
@@ -98,7 +98,6 @@ pub struct Tracker<S> {
     active_udp_flows: HashMap<UdpFlowKey<S>, UdpFlowValue, FastRandomState>,
 
     enabled: bool,
-    clock: Clock,
 }
 
 /// One packet in the initiator-to-responder direction.
@@ -140,25 +139,18 @@ struct RxPacket<S> {
     bytes: u64,
 }
 
-impl<S> Tracker<S> {
+impl<S> Default for Tracker<S> {
     /// Creates a new tracker; it starts disabled.
-    pub fn new(now: Timestamp, unix_ts: Duration) -> Self {
-        let created_at_utc = SignedDuration::try_from(unix_ts)
-            .ok()
-            .and_then(|unix_ts| Timestamp::from_duration(unix_ts).ok())
-            .unwrap_or(Timestamp::UNIX_EPOCH);
-
+    fn default() -> Self {
         Self {
             active_tcp_flows: HashMap::default(),
             active_udp_flows: HashMap::default(),
             enabled: false,
-            clock: Clock {
-                created_at: now,
-                created_at_utc,
-            },
         }
     }
+}
 
+impl<S> Tracker<S> {
     /// Enables or disables flow tracking at runtime.
     ///
     /// When disabled, no flow data is gathered and no records are emitted.
@@ -378,10 +370,10 @@ where
     /// Pushes a close record for every currently-active flow, e.g. on shutdown.
     pub fn close_all(&mut self, now: Timestamp) {
         for (key, value) in self.active_tcp_flows.drain() {
-            emit(&Record::tcp_close(key, value, now, self.clock));
+            emit(&Record::tcp_close(key, value, now));
         }
         for (key, value) in self.active_udp_flows.drain() {
-            emit(&Record::udp_close(key, value, now, self.clock));
+            emit(&Record::udp_close(key, value, now));
         }
     }
 
@@ -392,7 +384,7 @@ where
         }) {
             tracing::debug!(?key, "Terminating TCP flow; timeout");
 
-            emit(&Record::tcp_close(key, value, now, self.clock));
+            emit(&Record::tcp_close(key, value, now));
         }
 
         for (key, value) in self.active_udp_flows.extract_if(|_, value| {
@@ -401,7 +393,7 @@ where
         }) {
             tracing::debug!(?key, "Terminating UDP flow; timeout");
 
-            emit(&Record::udp_close(key, value, now, self.clock));
+            emit(&Record::udp_close(key, value, now));
         }
 
         for (key, value) in self
@@ -412,7 +404,7 @@ where
 
             tracing::debug!(?key, "Terminating TCP flow; FIN sent & received");
 
-            emit(&Record::tcp_close(key, value, end, self.clock));
+            emit(&Record::tcp_close(key, value, end));
         }
     }
 
@@ -420,7 +412,6 @@ where
     fn record_tx(&mut self, tx: TxPacket<'_, S>, now: Timestamp) {
         debug_assert!(self.enabled, "flow data is only gathered while enabled");
 
-        let clock = self.clock;
         let TxPacket {
             scope,
             context,
@@ -479,7 +470,7 @@ where
                             ingest_token: ingest_token.clone(),
                         };
 
-                        emit(&Record::tcp_open(&key, &value, clock));
+                        emit(&Record::tcp_open(&key, &value));
 
                         vacant.insert(value);
                     }
@@ -493,7 +484,7 @@ where
 
                         tracing::debug!(?key, "Splitting existing TCP flow; context cap reached");
 
-                        emit(&Record::tcp_close(key, value, now, clock));
+                        emit(&Record::tcp_close(key, value, now));
 
                         let value = TcpFlowValue {
                             start: now,
@@ -507,7 +498,7 @@ where
                             ingest_token: ingest_token.clone(),
                         };
 
-                        emit(&Record::tcp_open(&key, &value, clock));
+                        emit(&Record::tcp_open(&key, &value));
 
                         self.active_tcp_flows.insert(key, value);
                     }
@@ -522,7 +513,7 @@ where
 
                         tracing::debug!(?key, "Splitting existing TCP flow; new TCP SYN");
 
-                        emit(&Record::tcp_close(key, value, now, clock));
+                        emit(&Record::tcp_close(key, value, now));
 
                         let value = TcpFlowValue {
                             start: now,
@@ -536,7 +527,7 @@ where
                             ingest_token: ingest_token.clone(),
                         };
 
-                        emit(&Record::tcp_open(&key, &value, clock));
+                        emit(&Record::tcp_open(&key, &value));
 
                         self.active_tcp_flows.insert(key, value);
                     }
@@ -559,7 +550,7 @@ where
 
                             tracing::debug!(?key, "TCP flow completed on outbound RST");
 
-                            emit(&Record::tcp_close(key, value, now, clock));
+                            emit(&Record::tcp_close(key, value, now));
                         }
                     }
                 };
@@ -586,7 +577,7 @@ where
                             ingest_token: ingest_token.clone(),
                         };
 
-                        emit(&Record::udp_open(&key, &value, clock));
+                        emit(&Record::udp_open(&key, &value));
 
                         vacant.insert(value);
                     }
@@ -600,7 +591,7 @@ where
 
                         tracing::debug!(?key, "Splitting existing UDP flow; context cap reached");
 
-                        emit(&Record::udp_close(key, value, now, clock));
+                        emit(&Record::udp_close(key, value, now));
 
                         let value = UdpFlowValue {
                             start: now,
@@ -611,7 +602,7 @@ where
                             ingest_token: ingest_token.clone(),
                         };
 
-                        emit(&Record::udp_open(&key, &value, clock));
+                        emit(&Record::udp_open(&key, &value));
 
                         self.active_udp_flows.insert(key, value);
                     }
@@ -636,7 +627,6 @@ where
     fn record_rx(&mut self, rx: RxPacket<S>, now: Timestamp) {
         debug_assert!(self.enabled, "flow data is only gathered while enabled");
 
-        let clock = self.clock;
         let RxPacket {
             scope,
             src_ip,
@@ -679,7 +669,7 @@ where
 
                             tracing::debug!(?key, "TCP flow completed on inbound RST");
 
-                            emit(&Record::tcp_close(key, value, now, clock));
+                            emit(&Record::tcp_close(key, value, now));
                         }
                     }
                 };
@@ -709,33 +699,6 @@ where
                 tracing::trace!("src and dst protocol must be the same");
             }
         }
-    }
-}
-
-/// Maps the [`Timestamp`]s a [`Tracker`] keeps to the UTC timestamps of its [`Record`]s.
-#[derive(Debug, Clone, Copy)]
-struct Clock {
-    created_at: Timestamp,
-    created_at_utc: Timestamp,
-}
-
-impl Clock {
-    fn to_utc(self, instant: Timestamp) -> Timestamp {
-        self.created_at_utc
-            + Duration::try_from(instant.duration_since(self.created_at)).unwrap_or_default()
-    }
-
-    fn outers_to_utc(self, contexts: &[FlowContext<Timestamp>]) -> Vec<FlowContext> {
-        contexts
-            .iter()
-            .map(|context| FlowContext {
-                src_ip: context.src_ip,
-                src_port: context.src_port,
-                dst_ip: context.dst_ip,
-                dst_port: context.dst_port,
-                path_activated_at: self.to_utc(context.path_activated_at),
-            })
-            .collect()
     }
 }
 
@@ -1093,7 +1056,7 @@ pub struct Record {
 }
 
 impl Record {
-    fn tcp_open<S>(key: &TcpFlowKey<S>, value: &TcpFlowValue, clock: Clock) -> Self {
+    fn tcp_open<S>(key: &TcpFlowKey<S>, value: &TcpFlowValue) -> Self {
         Self::new(
             FlowProtocol::Tcp,
             key.src_ip,
@@ -1102,18 +1065,14 @@ impl Record {
             key.dst_port,
             value.ingest_token.clone(),
             value.domain.clone(),
-            clock.outers_to_utc(&value.contexts),
-            clock.to_utc(value.start),
+            value.contexts.to_vec(),
+            value.start,
             None,
         )
     }
 
-    fn tcp_close<S>(key: TcpFlowKey<S>, value: TcpFlowValue, end: Timestamp, clock: Clock) -> Self {
-        let close = FlowClose::from_stats(
-            &value.stats,
-            clock.to_utc(end),
-            clock.to_utc(value.last_packet),
-        );
+    fn tcp_close<S>(key: TcpFlowKey<S>, value: TcpFlowValue, end: Timestamp) -> Self {
+        let close = FlowClose::from_stats(&value.stats, end, value.last_packet);
 
         Self::new(
             FlowProtocol::Tcp,
@@ -1123,13 +1082,13 @@ impl Record {
             key.dst_port,
             value.ingest_token,
             value.domain,
-            clock.outers_to_utc(&value.contexts),
-            clock.to_utc(value.start),
+            value.contexts.to_vec(),
+            value.start,
             Some(close),
         )
     }
 
-    fn udp_open<S>(key: &UdpFlowKey<S>, value: &UdpFlowValue, clock: Clock) -> Self {
+    fn udp_open<S>(key: &UdpFlowKey<S>, value: &UdpFlowValue) -> Self {
         Self::new(
             FlowProtocol::Udp,
             key.src_ip,
@@ -1138,18 +1097,14 @@ impl Record {
             key.dst_port,
             value.ingest_token.clone(),
             value.domain.clone(),
-            clock.outers_to_utc(&value.contexts),
-            clock.to_utc(value.start),
+            value.contexts.to_vec(),
+            value.start,
             None,
         )
     }
 
-    fn udp_close<S>(key: UdpFlowKey<S>, value: UdpFlowValue, end: Timestamp, clock: Clock) -> Self {
-        let close = FlowClose::from_stats(
-            &value.stats,
-            clock.to_utc(end),
-            clock.to_utc(value.last_packet),
-        );
+    fn udp_close<S>(key: UdpFlowKey<S>, value: UdpFlowValue, end: Timestamp) -> Self {
+        let close = FlowClose::from_stats(&value.stats, end, value.last_packet);
 
         Self::new(
             FlowProtocol::Udp,
@@ -1159,8 +1114,8 @@ impl Record {
             key.dst_port,
             value.ingest_token,
             value.domain,
-            clock.outers_to_utc(&value.contexts),
-            clock.to_utc(value.start),
+            value.contexts.to_vec(),
+            value.start,
             Some(close),
         )
     }

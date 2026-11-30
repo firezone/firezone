@@ -17,7 +17,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     mem,
     net::{IpAddr, SocketAddr},
-    time::Duration,
 };
 use tunnel_proto::{GatewayEvent, GatewayState};
 
@@ -82,24 +81,13 @@ impl RealGateway {
     }
 
     /// Starts a new tunnel as if the Gateway's process died: nothing leaves the old tunnel.
-    pub(crate) fn crash(
-        &mut self,
-        key: PrivateKey,
-        now: Timestamp,
-        utc_now: Timestamp,
-        anchor: clock::Anchor,
-    ) {
+    pub(crate) fn crash(&mut self, key: PrivateKey, now: Timestamp, anchor: clock::Anchor) {
         let ip_config = self
             .state()
             .tunnel_ip_config()
             .expect("Gateway to have a tunnel IP configuration");
 
-        let mut state = GatewayState::new(
-            key.0,
-            now,
-            Duration::try_from(utc_now.as_duration()).unwrap(),
-            anchor,
-        );
+        let mut state = GatewayState::new(key.0, now, anchor);
         state.update_tun_device(ip_config);
         state.set_flow_logs_enabled(true);
         if let Some(max) = self.max_dns_domains_per_client {

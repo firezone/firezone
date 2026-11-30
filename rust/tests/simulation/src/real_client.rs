@@ -126,7 +126,6 @@ impl RealClient {
         key: PrivateKey,
         is_internet_resource_active: bool,
         now: Timestamp,
-        utc_now: Timestamp,
         anchor: clock::Anchor,
     ) -> Vec<Transmit> {
         let dns_resource_records = self.dns_resource_record_cache.clone();
@@ -141,7 +140,6 @@ impl RealClient {
             dns_resource_records,
             is_internet_resource_active,
             now,
-            Duration::try_from(utc_now.as_duration()).unwrap(),
             anchor,
         );
         state.set_flow_logs_enabled(true);
@@ -162,13 +160,12 @@ impl RealClient {
         key: PrivateKey,
         is_internet_resource_active: bool,
         now: Timestamp,
-        utc_now: Timestamp,
         anchor: clock::Anchor,
     ) {
         self.dns_resource_record_cache.clear();
         self.dns_records.clear();
 
-        let _goodbye = self.restart(key, is_internet_resource_active, now, utc_now, anchor);
+        let _goodbye = self.restart(key, is_internet_resource_active, now, anchor);
     }
 
     /// Returns the _effective_ DNS servers that connlib is using.

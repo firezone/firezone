@@ -17,7 +17,6 @@ use crate::messages::{IceCredentials, IngestToken, Key};
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
-use crate::unix_ts::UnixTsClock;
 use crate::unroutable_packet::UnroutablePacket;
 use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control, packet_kind};
 use anyhow::{Context, ErrorExt, Result};
@@ -65,8 +64,6 @@ pub struct GatewayState {
 
     tun_ip_config: Option<IpConfig>,
 
-    unix_ts_clock: UnixTsClock,
-
     /// Drives a 1 Hz wake-up so test harnesses (and any callers without
     /// other near-term work) pump the gateway's internal subsystems
     /// (NAT/flow tracking eviction etc.) at a regular cadence. Lazily
@@ -83,17 +80,16 @@ pub struct GatewayState {
 }
 
 impl GatewayState {
-    pub fn new(seed: [u8; 32], now: Timestamp, unix_ts: Duration, anchor: clock::Anchor) -> Self {
+    pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         Self {
             peers: Default::default(),
-            node: Node::new(seed, now, unix_ts, anchor),
+            node: Node::new(seed, now, anchor),
             portal: Default::default(),
             buffered_events: VecDeque::default(),
             buffered_transmits: VecDeque::default(),
-            flow_tracker: flow_tracker::Tracker::new(now, unix_ts),
+            flow_tracker: flow_tracker::Tracker::default(),
             authorization_rejections: Default::default(),
             tun_ip_config: None,
-            unix_ts_clock: UnixTsClock::new(now, unix_ts),
             next_periodic_tick: None,
             max_dns_domains_per_client: client_on_gateway::DEFAULT_MAX_DNS_DOMAINS,
         }
@@ -438,7 +434,7 @@ impl GatewayState {
     ) -> Result<()> {
         let gateway_tun = self.tun_ip_config.context("TUN device not configured")?;
 
-        let expires_at = expires_at.map(|d| self.unix_ts_clock.instant_at(d, now));
+        let expires_at = expires_at.map(|d| crate::unix_ts::timestamp_at(d, now));
         let expires_in =
             expires_at.map(|e| Duration::try_from(e.duration_since(now)).unwrap_or_default());
 
@@ -477,7 +473,7 @@ impl GatewayState {
         expires_at: Duration,
         now: Timestamp,
     ) -> Result<()> {
-        let new_expiry = self.unix_ts_clock.instant_at(expires_at, now);
+        let new_expiry = crate::unix_ts::timestamp_at(expires_at, now);
         let expires_in = Duration::try_from(new_expiry.duration_since(now)).unwrap_or_default();
 
         tracing::info!(

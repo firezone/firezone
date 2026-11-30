@@ -291,8 +291,7 @@ async fn try_main(cli: Cli) -> Result<()> {
             nameservers,
             clock.now(),
             clock.anchor(),
-        )
-        .context("Failed to create tunnel")?;
+        );
         tunnel.set_additional_host_candidates(additional_host_candidates, clock.now());
 
         let mut tun_device_manager = TunDeviceManager::new(ip_packet::MAX_IP_SIZE)
