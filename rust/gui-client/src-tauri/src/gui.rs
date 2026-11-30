@@ -691,7 +691,7 @@ async fn new_instance_handshake(
 }
 
 pub async fn send_and_await_ack(msg: ClientMsg) -> Result<()> {
-    let response: ServerMsg = ipc::request::<_, _, ServerError>(SocketId::Gui, msg).await?;
+    let response = ipc::request::<_, Result<ServerMsg, ServerError>>(SocketId::Gui, msg).await??;
 
     anyhow::ensure!(response == ServerMsg::Ack);
 

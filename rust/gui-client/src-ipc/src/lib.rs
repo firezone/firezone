@@ -187,15 +187,13 @@ where
 ///
 /// # Errors
 ///
-/// Fails if the server cannot be reached or replies with an `E`.
-pub async fn request<Req, Resp, E>(id: SocketId, msg: Req) -> Result<Resp>
+/// Fails if the server cannot be reached or does not reply.
+pub async fn request<Req, Resp>(id: SocketId, msg: Req) -> Result<Resp>
 where
     Req: Serialize,
     Resp: DeserializeOwned,
-    E: DeserializeOwned + std::error::Error + Send + Sync + 'static,
 {
-    let (mut read, mut write) =
-        connect::<Result<Resp, E>, Req>(id, ConnectOptions::default()).await?;
+    let (mut read, mut write) = connect::<Resp, Req>(id, ConnectOptions::default()).await?;
 
     write.send(&msg).await.context("Failed to send request")?;
 
@@ -203,7 +201,7 @@ where
         .next()
         .await
         .context("No response received")?
-        .context("Failed to receive response")??;
+        .context("Failed to receive response")?;
 
     Ok(response)
 }

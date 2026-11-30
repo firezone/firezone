@@ -321,7 +321,11 @@ fn host_candidates(rt: &Runtime) -> Result<Vec<IpAddr>> {
 }
 
 async fn request(msg: ClientMsg) -> Result<ServerMsg> {
-    client_ipc::request::<_, _, ServerError>(client_ipc::SocketId::Gui, msg).await
+    let reply =
+        client_ipc::request::<_, Result<ServerMsg, ServerError>>(client_ipc::SocketId::Gui, msg)
+            .await??;
+
+    Ok(reply)
 }
 
 fn expect_ack(rt: &Runtime, msg: ClientMsg) -> Result<()> {

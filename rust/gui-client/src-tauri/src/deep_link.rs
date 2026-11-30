@@ -25,11 +25,11 @@ mod imp;
 pub use imp::register;
 
 pub async fn open(url: url::Url) -> Result<()> {
-    let response: ServerMsg = client_ipc::request::<_, _, ServerError>(
+    let response = client_ipc::request::<_, Result<ServerMsg, ServerError>>(
         client_ipc::SocketId::Gui,
         ClientMsg::Deeplink(url),
     )
-    .await?;
+    .await??;
 
     anyhow::ensure!(response == ServerMsg::Ack);
 
