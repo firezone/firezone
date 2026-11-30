@@ -34,10 +34,12 @@ mod tests {
 
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn check_returns_break_if_deadline_not_reached() {
         let mut cache = TimeoutCache::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         cache.update(now + Duration::from_secs(1));
 
@@ -47,7 +49,7 @@ mod tests {
     #[test]
     fn check_returns_continue_if_deadline_reached() {
         let mut cache = TimeoutCache::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         cache.update(now + Duration::from_secs(1));
 
@@ -65,7 +67,7 @@ mod tests {
     #[test]
     fn empty_cache_returns_break() {
         let mut cache = TimeoutCache::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         assert_eq!(cache.check(now), ControlFlow::Break(()));
     }

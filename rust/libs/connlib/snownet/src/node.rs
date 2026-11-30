@@ -2545,6 +2545,8 @@ mod tests {
 
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn client_default_ice_timeout() {
         let mut agent = new_agent(IceRole::Controlling);
@@ -2601,7 +2603,7 @@ mod tests {
         let srvflx =
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
         agent.add_remote_candidate(host, now);
         agent.add_remote_candidate(srvflx, now);
@@ -2628,7 +2630,7 @@ mod tests {
         let srvflx =
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
         agent.add_remote_candidate(host, now);
         agent.add_remote_candidate(srvflx, now);
@@ -2656,7 +2658,7 @@ mod tests {
         let srflx3 =
             Candidate::server_reflexive(SocketAddr::new(addr3, 40000), base, "udp").unwrap();
 
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
         agent.add_remote_candidate(host, now);
         agent.add_remote_candidate(srflx1, now);
@@ -2685,7 +2687,7 @@ mod tests {
         let unknown = SocketAddr::from(([192, 0, 2, 1], 52625));
 
         for use_frostlink in [false, true] {
-            let now = Timestamp::constant(1_700_000_000, 0);
+            let now = NOW;
             let mut node = Node::<u32, u32>::new([0; 32], now, crate::test_anchor());
             node.set_additional_host_candidates(BTreeSet::from([host]), now);
             node.update_relays(

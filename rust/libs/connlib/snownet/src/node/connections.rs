@@ -639,10 +639,12 @@ mod tests {
 
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn explicitly_removed_connection() {
         let mut connections = Connections::default();
-        let mut now = Timestamp::constant(1_700_000_000, 0);
+        let mut now = NOW;
 
         let (id, idx, key) = insert_dummy_connection(&mut connections);
 
@@ -662,7 +664,7 @@ mod tests {
     #[test]
     fn failed_connection() {
         let mut connections = Connections::default();
-        let mut now = Timestamp::constant(1_700_000_000, 0);
+        let mut now = NOW;
 
         let (id, idx, key) = insert_dummy_connection(&mut connections);
 
@@ -698,7 +700,7 @@ mod tests {
     fn connection_without_relay_gets_one_once_available() {
         let mut connections: Connections<u32, u32> = Connections::default();
         let mut allocations: Allocations<u32> = Allocations::for_test();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         let conn = new_connection(Some(1), [1u8; 32]);
         connections.insert_established(1, conn);
@@ -719,7 +721,7 @@ mod tests {
         // must not stay pinned to relays that no longer exist.
         let mut connections: Connections<u32, u32> = Connections::default();
         let mut allocations: Allocations<u32> = Allocations::for_test();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         let mut conn = new_connection(Some(1), [1u8; 32]);
         conn.agent = crate::agent::Agent::frostlink();
@@ -838,7 +840,7 @@ mod tests {
                 wg_buffer: AllocRingBuffer::new(1),
             },
             disconnected_at: None,
-            intent_sent_at: Timestamp::constant(1_700_000_000, 0),
+            intent_sent_at: NOW,
             candidate_timeout: None,
             first_handshake_completed_at: None,
             default_ice_config: IceConfig::client_default(),

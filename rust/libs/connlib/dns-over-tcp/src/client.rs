@@ -677,11 +677,13 @@ fn try_recv_response(socket: &mut l3_tcp::Socket) -> Result<Option<dns_types::Re
 mod tests {
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn handles_icmp_error_for_pending_query() {
         let _guard = logging::test("trace");
 
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
@@ -711,7 +713,7 @@ mod tests {
     fn consumes_icmp_error_for_reset_connection() {
         let _guard = logging::test("trace");
 
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
@@ -736,7 +738,7 @@ mod tests {
     fn consumes_late_packet_for_reset_connection() {
         let _guard = logging::test("trace");
 
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
@@ -774,7 +776,7 @@ mod tests {
     fn fails_pending_query_with_timeout() {
         let _guard = logging::test("trace");
 
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();

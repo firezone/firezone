@@ -310,6 +310,8 @@ mod tests {
     use super::*;
     use std::net::IpAddr;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     const LOCAL: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 53);
     const REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345);
     const DEVICE: &str = "laptop.firezone.network";
@@ -380,7 +382,7 @@ mod tests {
             LOCAL,
             remote,
             dns::Transport::Tcp,
-            Timestamp::constant(1_700_000_000, 0),
+            NOW,
         );
         drain(&mut resolver);
 
@@ -458,7 +460,7 @@ mod tests {
     #[test]
     fn pending_query_times_out_with_servfail() {
         let mut resolver = DeviceStubResolver::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         resolver.handle_query(
             &query(DEVICE, dns_types::RecordType::A),
             LOCAL,
@@ -556,7 +558,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Tcp,
-            Timestamp::constant(1_700_000_000, 0),
+            NOW,
         );
         drain(&mut resolver);
         let names = (0..2_000)
@@ -615,7 +617,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            Timestamp::constant(1_700_000_000, 0),
+            NOW,
         )
     }
 

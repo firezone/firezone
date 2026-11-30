@@ -152,10 +152,12 @@ mod tests {
 
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn cache_hit_decrements_ttl() {
         let mut cache = DnsCache::default();
-        let mut now = Timestamp::constant(1_700_000_000, 0);
+        let mut now = NOW;
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -185,7 +187,7 @@ mod tests {
     #[test]
     fn cache_with_multiple_ttls_calculates_correctly() {
         let mut cache = DnsCache::default();
-        let mut now = Timestamp::constant(1_700_000_000, 0);
+        let mut now = NOW;
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -215,7 +217,7 @@ mod tests {
     #[test]
     fn cache_hit_notes_what_the_answer_lists_to_queries_with_edns() {
         let mut cache = DnsCache::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let domain = DomainName::vec_from_str("all-devices.firezone.network").unwrap();
         let laptop = DomainName::vec_from_str("laptop.firezone.network").unwrap();
         let query = Query::new(domain.clone(), RecordType::PTR);
@@ -248,13 +250,9 @@ mod tests {
         let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
             panic!("Unexpected result")
         };
-        cache.insert(
-            "example.com".parse().unwrap(),
-            &response,
-            Timestamp::constant(1_700_000_000, 0),
-        );
+        cache.insert("example.com".parse().unwrap(), &response, NOW);
 
-        let result = cache.try_answer(&query, Timestamp::constant(1_700_000_000, 0));
+        let result = cache.try_answer(&query, NOW);
 
         assert!(result.is_none());
     }

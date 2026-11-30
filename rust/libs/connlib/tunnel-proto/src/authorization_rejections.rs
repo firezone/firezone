@@ -52,12 +52,14 @@ mod tests {
     use crate::p2p_control::no_authorization::Protocol;
     use std::time::Duration;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test_case::test_case(0, false; "same instant")]
     #[test_case::test_case(1999, false; "within two seconds")]
     #[test_case::test_case(2000, true; "after two seconds")]
     fn retries_on_rejected_traffic(milliseconds: u64, expected: bool) {
         let mut rejections = AuthorizationRejections::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let client = ClientId::from_u128(1);
         let rejection = rejection("10.0.0.1", 443);
 
@@ -72,7 +74,7 @@ mod tests {
     #[test]
     fn limits_each_client_and_ip_independently_of_ports() {
         let mut rejections = AuthorizationRejections::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let client = ClientId::from_u128(1);
         let other_client = ClientId::from_u128(2);
         let first = rejection("10.0.0.1", 443);

@@ -92,10 +92,12 @@ impl<TId> Default for BufferedCandidates<TId> {
 mod tests {
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn drains_candidates_in_order_of_arrival() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         buffer.push(1, "first".to_owned(), now);
         buffer.push(1, "second".to_owned(), now);
@@ -109,7 +111,7 @@ mod tests {
     #[test]
     fn expires_candidates_after_timeout() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         buffer.push(1, "early".to_owned(), now);
         buffer.push(1, "late".to_owned(), now + SignedDuration::from_secs(5));
@@ -126,7 +128,7 @@ mod tests {
     #[test]
     fn caps_candidates_per_connection() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         for i in 0..=BufferedCandidates::<u32>::MAX_PER_CONNECTION {
             buffer.push(1, i.to_string(), now);
@@ -143,7 +145,7 @@ mod tests {
     #[test]
     fn removes_candidate() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         buffer.push(1, "candidate".to_owned(), now);
 

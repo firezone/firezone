@@ -404,6 +404,8 @@ mod tests {
 
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn no_recreate_nat_for_failed_response() {
         let mut dns_resource_nat = DnsResourceNat::default();
@@ -415,7 +417,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -437,7 +439,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_none());
@@ -454,7 +456,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         dns_resource_nat.on_domain_status(
@@ -476,7 +478,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -486,13 +488,7 @@ mod tests {
             ip_packet::make::udp_packet(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 0, 0, &[])
                 .unwrap();
 
-        let control_flow = dns_resource_nat.handle_outgoing(
-            GID,
-            &example_com(),
-            RID,
-            packet,
-            Timestamp::constant(1_700_000_000, 0),
-        );
+        let control_flow = dns_resource_nat.handle_outgoing(GID, &example_com(), RID, packet, NOW);
 
         assert!(control_flow.is_break());
     }
@@ -508,7 +504,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
 
@@ -516,13 +512,8 @@ mod tests {
             ip_packet::make::udp_packet(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 0, 0, &[])
                 .unwrap();
 
-        let control_flow = dns_resource_nat.handle_outgoing(
-            GID,
-            &example_com(),
-            RID,
-            packet.clone(),
-            Timestamp::constant(1_700_000_000, 0),
-        );
+        let control_flow =
+            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, packet.clone(), NOW);
 
         assert!(control_flow.is_break());
 
@@ -550,7 +541,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         dns_resource_nat.on_domain_status(
@@ -571,7 +562,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
 
@@ -579,13 +570,8 @@ mod tests {
             ip_packet::make::udp_packet(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 0, 0, &[])
                 .unwrap();
 
-        let control_flow = dns_resource_nat.handle_outgoing(
-            GID,
-            &example_com(),
-            RID,
-            app_packet,
-            Timestamp::constant(1_700_000_000, 0),
-        );
+        let control_flow =
+            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, app_packet, NOW);
 
         assert!(control_flow.is_continue());
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -602,7 +588,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         dns_resource_nat.on_domain_status(
@@ -626,7 +612,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::from([packet.clone()]),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
 
@@ -636,7 +622,7 @@ mod tests {
     #[test]
     fn resend_intent_after_2_seconds() {
         let mut dns_resource_nat = DnsResourceNat::default();
-        let mut now = Timestamp::constant(1_700_000_000, 0);
+        let mut now = NOW;
 
         dns_resource_nat
             .update(
@@ -680,7 +666,7 @@ mod tests {
     #[test]
     fn resend_intent_on_outgoing_packet_after_2s() {
         let mut dns_resource_nat = DnsResourceNat::default();
-        let mut now = Timestamp::constant(1_700_000_000, 0);
+        let mut now = NOW;
 
         dns_resource_nat
             .update(
@@ -718,7 +704,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -740,7 +726,7 @@ mod tests {
                 RID2,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
@@ -759,20 +745,15 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::from([packet1.clone()]),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         assert!(sendable.is_empty());
         assert!(dns_resource_nat.poll_packet().is_some());
 
         let packet2 = app_packet(2);
-        let control_flow = dns_resource_nat.handle_outgoing(
-            GID,
-            &example_com(),
-            RID,
-            packet2.clone(),
-            Timestamp::constant(1_700_000_000, 0),
-        );
+        let control_flow =
+            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, packet2.clone(), NOW);
         assert!(control_flow.is_break());
 
         let buffered_packets = dns_resource_nat
@@ -795,18 +776,13 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         assert!(dns_resource_nat.poll_packet().is_some());
 
-        let control_flow = dns_resource_nat.handle_outgoing(
-            GID,
-            &example_com(),
-            RID,
-            app_packet(1),
-            Timestamp::constant(1_700_000_000, 0),
-        );
+        let control_flow =
+            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, app_packet(1), NOW);
         assert!(control_flow.is_break());
     }
 
@@ -820,17 +796,12 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         let packet = app_packet(1);
-        let control_flow = dns_resource_nat.handle_outgoing(
-            GID,
-            &example_com(),
-            RID,
-            packet.clone(),
-            Timestamp::constant(1_700_000_000, 0),
-        );
+        let control_flow =
+            dns_resource_nat.handle_outgoing(GID, &example_com(), RID, packet.clone(), NOW);
         assert!(control_flow.is_break());
 
         dns_resource_nat.on_domain_status(GID, example_com(), domain_status(NatStatus::Evicted));
@@ -851,7 +822,7 @@ mod tests {
                 RID,
                 ProxyIps::for_test(),
                 VecDeque::default(),
-                Timestamp::constant(1_700_000_000, 0),
+                NOW,
             )
             .unwrap();
         dns_resource_nat.on_domain_status(GID, example_com(), domain_status(NatStatus::Active));

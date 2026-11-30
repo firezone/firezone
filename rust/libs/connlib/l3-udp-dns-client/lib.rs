@@ -368,10 +368,12 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
 mod tests {
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn test_timeout_multiple_queries() {
         let mut client = create_test_client();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let server1 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let server2 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), 53);
 
@@ -413,7 +415,7 @@ mod tests {
     #[test]
     fn test_reset_times_out_all_pending_queries() {
         let mut client = create_test_client();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let server1 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let server2 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), 53);
         let query1 = create_test_query();
@@ -443,7 +445,7 @@ mod tests {
     #[test]
     fn handles_icmp_error_for_pending_query() {
         let mut client = create_test_client();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
@@ -469,7 +471,7 @@ mod tests {
     #[test]
     fn late_response_to_timed_out_query_is_dropped() {
         let mut client = create_test_client();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
@@ -488,7 +490,7 @@ mod tests {
     #[test]
     fn owns_outbound_matches_only_pending_queries() {
         let mut client = create_test_client();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
         client.send_query(server, create_test_query(), now).unwrap();

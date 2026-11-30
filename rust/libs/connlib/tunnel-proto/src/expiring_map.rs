@@ -208,10 +208,12 @@ pub enum Event<K, V> {
 mod tests {
     use super::*;
 
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
     #[test]
     fn poll_timeout_returns_next_expiration() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key1", "value1", now, SignedDuration::from_secs(1));
         map.insert("key2", "value2", now, SignedDuration::from_secs(2));
@@ -222,7 +224,7 @@ mod tests {
     #[test]
     fn handle_timeout_removes_expired_entries() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key1", "value1", now, SignedDuration::from_secs(1));
         map.insert("key2", "value2", now, SignedDuration::from_secs(2));
@@ -236,7 +238,7 @@ mod tests {
     #[test]
     fn removing_item_updates_expiration() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key1", "value1", now, SignedDuration::from_secs(1));
         map.insert("key2", "value2", now, SignedDuration::from_secs(2));
@@ -249,7 +251,7 @@ mod tests {
     #[test]
     fn expiring_all_items_empties_map() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key1", "value1", now, SignedDuration::from_secs(1));
         map.insert("key2", "value2", now, SignedDuration::from_secs(1));
@@ -267,7 +269,7 @@ mod tests {
     #[test]
     fn can_handle_multiple_items_at_same_timestamp() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key1", "value1", now, SignedDuration::from_secs(1));
         map.insert("key2", "value2", now, SignedDuration::from_secs(1));
@@ -281,7 +283,7 @@ mod tests {
     #[test]
     fn reinsert_with_new_ttl_does_not_evict_early() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key", "v1", now, SignedDuration::from_secs(1));
         // Re-insert the same key with a longer TTL.
@@ -303,7 +305,7 @@ mod tests {
     #[test]
     fn reinsert_with_shorter_ttl_expires_at_new_time() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key", "v1", now, SignedDuration::from_secs(5));
         map.insert("key", "v2", now, SignedDuration::from_secs(1));
@@ -321,7 +323,7 @@ mod tests {
     #[test]
     fn reinsert_with_same_ttl_does_not_duplicate_expiration_entry() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("key", "v1", now, SignedDuration::from_secs(1));
         map.insert("key", "v2", now, SignedDuration::from_secs(1));
@@ -338,7 +340,7 @@ mod tests {
     #[test]
     fn extract_if_removing_everything_leaves_empty_map() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("a", 1, now, SignedDuration::from_secs(1));
         map.insert("b", 2, now, SignedDuration::from_secs(2));
@@ -353,7 +355,7 @@ mod tests {
     #[test]
     fn extract_if_removing_nothing_preserves_all_entries() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("a", 1, now, SignedDuration::from_secs(1));
         map.insert("b", 2, now, SignedDuration::from_secs(2));
@@ -369,7 +371,7 @@ mod tests {
     #[test]
     fn extract_if_multiple_entries_in_same_expiration_bucket() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("keep", 1, now, SignedDuration::from_secs(1));
         map.insert("drop1", 2, now, SignedDuration::from_secs(1));
@@ -389,7 +391,7 @@ mod tests {
     #[test]
     fn extract_if_drops_matching_entries_and_updates_expiration_index() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("keep", "value1", now, SignedDuration::from_secs(1));
         map.insert("drop", "value2", now, SignedDuration::from_secs(2));
@@ -409,7 +411,7 @@ mod tests {
     #[test]
     fn update_expiry_pushes_entry_into_new_bucket() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
         map.insert("k", 1, now, SignedDuration::from_secs(1));
 
         let updated = map.update_expiry(&"k", now, SignedDuration::from_secs(10));
@@ -431,18 +433,14 @@ mod tests {
     #[test]
     fn update_expiry_returns_false_for_unknown_key() {
         let mut map = ExpiringMap::<&'static str, ()>::default();
-        let updated = map.update_expiry(
-            &"nope",
-            Timestamp::constant(1_700_000_000, 0),
-            SignedDuration::from_secs(1),
-        );
+        let updated = map.update_expiry(&"nope", NOW, SignedDuration::from_secs(1));
         assert!(!updated);
     }
 
     #[test]
     fn clear_resets_expiration_index() {
         let mut map = ExpiringMap::default();
-        let now = Timestamp::constant(1_700_000_000, 0);
+        let now = NOW;
 
         map.insert("a", 1, now, SignedDuration::from_secs(1));
         map.insert("b", 2, now, SignedDuration::from_secs(2));
