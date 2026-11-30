@@ -174,7 +174,7 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
         }
         Some(Cmd::OpenTrayMenu) => {
             rt.block_on(gui::send_and_await_ack(
-                ipc_messages::ClientMsg::OpenTrayMenu,
+                gui_ipc_msg::ClientMsg::OpenTrayMenu,
             ))
             .context("Failed to open the running instance's tray menu")?;
 
@@ -182,7 +182,7 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
         }
         Some(Cmd::CloseTrayMenu) => {
             rt.block_on(gui::send_and_await_ack(
-                ipc_messages::ClientMsg::CloseTrayMenu,
+                gui_ipc_msg::ClientMsg::CloseTrayMenu,
             ))
             .context("Failed to close the running instance's tray menu")?;
 

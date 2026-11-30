@@ -12,7 +12,7 @@ anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 client-ipc = { workspace = true }
 connlib-model = { workspace = true }
-ipc-messages = { workspace = true }
+gui-ipc-msg = { workspace = true }
 secrecy = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 tracing = { workspace = true }

@@ -84,10 +84,10 @@ desktop-notifications = { workspace = true }
 flow-log-upload = { workspace = true }
 flow-log-writer = { workspace = true }
 futures = { workspace = true }
+gui-ipc-msg = { workspace = true }
 hex = { workspace = true }
 ip-packet = { workspace = true }
 ip_network = { workspace = true }
-ipc-messages = { workspace = true }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 keyring-core = { workspace = true }
 known-dirs = { workspace = true }

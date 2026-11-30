@@ -4,7 +4,7 @@ use crate::cli::{Cli, Cmd, HostCandidatesCmd, InternetResourceCmd, ResourcesCmd}
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use clap::Parser as _;
 use connlib_model::ResourceView;
-use ipc_messages::{ClientMsg, ServerError, ServerMsg, TunnelStatus};
+use gui_ipc_msg::{ClientMsg, ServerError, ServerMsg, TunnelStatus};
 use secrecy::SecretString;
 use std::{
     io::{BufRead as _, IsTerminal as _},

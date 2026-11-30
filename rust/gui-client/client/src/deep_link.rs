@@ -2,7 +2,7 @@
 
 use crate::{auth, settings::ControlPlane};
 use anyhow::{Context as _, Result, bail};
-use ipc_messages::{ClientMsg, ServerError, ServerMsg};
+use gui_ipc_msg::{ClientMsg, ServerError, ServerMsg};
 use secrecy::SecretString;
 use url::Url;
 
