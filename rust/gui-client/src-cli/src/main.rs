@@ -4,7 +4,7 @@ use crate::cli::{Cli, Cmd, HostCandidatesCmd, InternetResourceCmd, ResourcesCmd}
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use clap::Parser as _;
 use connlib_model::ResourceView;
-use gui_ipc::{ClientMsg, NotRunning, ServerError, ServerMsg, TunnelStatus};
+use gui_ipc::{ClientMsg, ServerError, ServerMsg, TunnelStatus};
 use secrecy::SecretString;
 use std::{
     io::{BufRead as _, IsTerminal as _},
@@ -53,8 +53,8 @@ fn main() -> ExitCode {
 ///
 /// Anything else keeps its cause chain, which is what makes a bug report useful.
 fn expected(error: &anyhow::Error) -> Option<String> {
-    if error.any_is::<NotRunning>() {
-        return Some(NotRunning.to_string());
+    if error.any_is::<client_ipc::NotFound>() {
+        return Some("Firezone is not running.".to_owned());
     }
 
     let server_error = error.any_downcast_ref::<ServerError>()?;
@@ -171,7 +171,7 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command() {
         Cmd::Status => {
             let reply = rt
-                .block_on(gui_ipc::request(ClientMsg::Status))
+                .block_on(request(ClientMsg::Status))
                 .context("Failed to query status")?;
             let ServerMsg::Status(status) = reply else {
                 bail!("Unexpected reply: {reply:?}");
@@ -274,7 +274,7 @@ fn non_empty(value: &str) -> Option<String> {
 
 fn list_resources(rt: &Runtime) -> Result<()> {
     let reply = rt
-        .block_on(gui_ipc::request(ClientMsg::ListResources))
+        .block_on(request(ClientMsg::ListResources))
         .context("Failed to list resources")?;
     let ServerMsg::Resources(resources) = reply else {
         bail!("Unexpected reply: {reply:?}");
@@ -312,7 +312,7 @@ fn remove_host_candidate(rt: &Runtime, ip: IpAddr) -> Result<()> {
 }
 
 fn host_candidates(rt: &Runtime) -> Result<Vec<IpAddr>> {
-    let reply = rt.block_on(gui_ipc::request(ClientMsg::ListAdditionalHostCandidates))?;
+    let reply = rt.block_on(request(ClientMsg::ListAdditionalHostCandidates))?;
     let ServerMsg::AdditionalHostCandidates(ips) = reply else {
         bail!("Unexpected reply: {reply:?}");
     };
@@ -320,8 +320,12 @@ fn host_candidates(rt: &Runtime) -> Result<Vec<IpAddr>> {
     Ok(ips)
 }
 
+async fn request(msg: ClientMsg) -> Result<ServerMsg> {
+    client_ipc::request::<_, _, ServerError>(client_ipc::SocketId::Gui, msg).await
+}
+
 fn expect_ack(rt: &Runtime, msg: ClientMsg) -> Result<()> {
-    let reply = rt.block_on(gui_ipc::request(msg))?;
+    let reply = rt.block_on(request(msg))?;
 
     anyhow::ensure!(reply == ServerMsg::Ack, "Unexpected reply: {reply:?}");
 

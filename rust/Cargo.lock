@@ -2606,6 +2606,7 @@ dependencies = [
  "anyhow-ext",
  "clap",
  "clap_complete",
+ "client-ipc",
  "connlib-model",
  "embed-resource",
  "gui-ipc",
@@ -3560,10 +3561,7 @@ dependencies = [
 name = "gui-ipc"
 version = "0.1.0"
 dependencies = [
- "anyhow-ext",
- "client-ipc",
  "connlib-model",
- "futures",
  "secrecy",
  "serde",
  "thiserror 2.0.21",

@@ -10,6 +10,7 @@ test = [] # APIs only exposed for testing.
 
 [dependencies]
 anyhow = { workspace = true }
+futures = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -43,7 +44,6 @@ features = [
 ]
 
 [dev-dependencies]
-futures = { workspace = true }
 logging = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
