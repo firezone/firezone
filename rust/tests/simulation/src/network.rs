@@ -7,6 +7,7 @@ use itertools::Itertools as _;
 use snownet::Transmit;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    hash::{Hash as _, Hasher as _},
     iter,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::{Duration, Instant},
@@ -169,9 +170,11 @@ pub(crate) enum PortAssignment {
     /// Mappings of several internal sockets share a public port ("port overloading").
     ///
     /// A new mapping keeps its internal port even if other mappings hold it, unless it draws a
-    /// fresh port with [`Nat::FRESH_PORT_PROBABILITY`]. An inbound packet goes to the mapping that
-    /// last sent to its sender, or else to the one that sent last.
-    Overloading(fastrand::Rng),
+    /// fresh port with [`Nat::FRESH_PORT_PROBABILITY`]. The draw is seeded by the mapping's internal
+    /// socket and destination, so a mapping that expires and is re-created keeps or leaves its
+    /// internal port again. An inbound packet goes to the mapping that last sent to its sender, or
+    /// else to the one that sent last.
+    Overloading { seed: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -252,7 +255,7 @@ impl Nat {
             return SocketAddr::new(self.ip4.into(), binding.port);
         }
 
-        let port = self.assign_port(src.port());
+        let port = self.assign_port(src, destination);
         self.bindings.push(Binding {
             port,
             internal: src,
@@ -264,10 +267,16 @@ impl Nat {
         SocketAddr::new(self.ip4.into(), port)
     }
 
-    fn assign_port(&mut self, preferred: u16) -> u16 {
-        let keep = match &mut self.assignment {
+    fn assign_port(&mut self, internal: SocketAddr, destination: Option<SocketAddr>) -> u16 {
+        let preferred = internal.port();
+        let keep = match self.assignment {
             PortAssignment::Compliant => !self.is_held(preferred),
-            PortAssignment::Overloading(rng) => rng.f64() >= Self::FRESH_PORT_PROBABILITY,
+            PortAssignment::Overloading { seed } => {
+                let mut hasher = std::hash::DefaultHasher::new();
+                (seed, internal, destination).hash(&mut hasher);
+
+                fastrand::Rng::with_seed(hasher.finish()).f64() >= Self::FRESH_PORT_PROBABILITY
+            }
         };
 
         if keep {
@@ -604,7 +613,7 @@ impl RoutingTable {
         &self,
     ) -> impl Iterator<Item = (Ipv4Addr, Vec<HostId>)> + '_ {
         self.nats.iter().filter_map(|(ip, nat)| {
-            let PortAssignment::Overloading(_) = nat.assignment else {
+            let PortAssignment::Overloading { .. } = nat.assignment else {
                 return None;
             };
             let hosts = self
@@ -871,7 +880,7 @@ mod tests {
             Mapping::EndpointIndependent,
             FilterMode::Open,
             EXPIRY,
-            PortAssignment::Overloading(fastrand::Rng::with_seed(SEED)),
+            PortAssignment::Overloading { seed: SEED },
         );
         let now = Instant::now();
 
@@ -888,7 +897,7 @@ mod tests {
             Mapping::EndpointIndependent,
             FilterMode::Open,
             EXPIRY,
-            PortAssignment::Overloading(fastrand::Rng::with_seed(SEED)),
+            PortAssignment::Overloading { seed: SEED },
         );
         let now = Instant::now();
 

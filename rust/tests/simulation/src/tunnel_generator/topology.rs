@@ -472,15 +472,7 @@ fn arb_simulated_os(g: &mut TunnelGenerator) -> SimulatedOs {
 
 fn arb_nat(g: &mut TunnelGenerator, portal: &FakePortal) -> Nat {
     let ip4 = g.nat_ip4();
-    // TODO: Remove with classic ICE.
-    // Classic ICE does not handle a socket that two devices share towards a peer.
-    let assignment = if portal.frostlink() && g.bool() {
-        PortAssignment::Overloading(fastrand::Rng::with_seed(g.u64()))
-    } else {
-        PortAssignment::Compliant
-    };
-
-    match g.choose_index(2) {
+    let (mapping, filter) = match g.choose_index(2) {
         0 => {
             let filter = match g.choose_index(3) {
                 0 => FilterMode::Open,
@@ -488,22 +480,22 @@ fn arb_nat(g: &mut TunnelGenerator, portal: &FakePortal) -> Nat {
                 _ => FilterMode::PortRestricted,
             };
 
-            Nat::new(
-                ip4,
-                Mapping::EndpointIndependent,
-                filter,
-                arb_expiry(g),
-                assignment,
-            )
+            (Mapping::EndpointIndependent, filter)
         }
-        _ => Nat::new(
-            ip4,
-            Mapping::EndpointDependent,
-            FilterMode::PortRestricted,
-            arb_expiry(g),
-            assignment,
-        ),
-    }
+        _ => (Mapping::EndpointDependent, FilterMode::PortRestricted),
+    };
+    // TODO: Remove with classic ICE.
+    // Classic ICE detects a shared socket only through a relay refusing the second allocation.
+    // Behind an endpoint-independent NAT, a socket shares its public port towards every
+    // destination, including the relays all devices allocate on.
+    let assignment = if (portal.frostlink() || mapping == Mapping::EndpointIndependent) && g.bool()
+    {
+        PortAssignment::Overloading { seed: g.u64() }
+    } else {
+        PortAssignment::Compliant
+    };
+
+    Nat::new(ip4, mapping, filter, arb_expiry(g), assignment)
 }
 
 /// Samples NAT idle timers found in the wild, from netfilter's 30s unreplied

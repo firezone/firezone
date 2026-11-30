@@ -1029,7 +1029,7 @@ fn record_shared_nat_feedback(model: &TunnelModel) {
             edge.filter == FilterMode::AddressRestricted,
             edge.filter == FilterMode::PortRestricted,
             edge.expiry.inbound_refreshes,
-            matches!(assignment, PortAssignment::Overloading(_)),
+            matches!(assignment, PortAssignment::Overloading { .. }),
         ]);
         record_value!(flags | (edge.expiry.timeout.as_secs() as u16) << 5);
     }
