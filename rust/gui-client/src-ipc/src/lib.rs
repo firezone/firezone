@@ -1,6 +1,7 @@
 //! Defines a reusable, bi-directional, cross-platform IPC framework that uses JSON for message serialisation.
 
 use anyhow::{Context as _, Result};
+use futures::{SinkExt as _, StreamExt as _};
 use platform::ServerStream;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::io::{ReadHalf, WriteHalf};
@@ -180,6 +181,29 @@ where
         }
     }
     Err(last_err.expect("Impossible - Exhausted all retries but didn't get any errors"))
+}
+
+/// Sends one message to the server at `id` and returns its reply.
+///
+/// # Errors
+///
+/// Fails if the server cannot be reached or does not reply.
+pub async fn request<Req, Resp>(id: SocketId, msg: Req) -> Result<Resp>
+where
+    Req: Serialize,
+    Resp: DeserializeOwned,
+{
+    let (mut read, mut write) = connect::<Resp, Req>(id, ConnectOptions::default()).await?;
+
+    write.send(&msg).await.context("Failed to send request")?;
+
+    let response = read
+        .next()
+        .await
+        .context("No response received")?
+        .context("Failed to receive response")?;
+
+    Ok(response)
 }
 
 /// Applies our JSON framing to an already-connected stream.
