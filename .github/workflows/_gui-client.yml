@@ -52,7 +52,6 @@ jobs:
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       - uses: ./.github/actions/setup-gui-deps
-        timeout-minutes: 15
       - run: cargo test -p firezone-gui-client --lib ui::tests::screenshots
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -86,7 +85,6 @@ jobs:
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       - uses: ./.github/actions/setup-gui-deps
-        timeout-minutes: 15
         with:
           runtime: true
       - name: Install GNOME screenshot dependencies
@@ -203,8 +201,6 @@ jobs:
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       - uses: ./.github/actions/setup-gui-deps
-        # Installing new packages can take time
-        timeout-minutes: 15
       - uses: ./.github/actions/setup-mise
         with:
           install_args: --cd rust/gui-client

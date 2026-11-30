@@ -33,7 +33,6 @@ jobs:
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       - uses: ./.github/actions/setup-gui-deps
-        timeout-minutes: 15
       - uses: ./.github/actions/setup-mise
         with:
           install_args: --cd rust
