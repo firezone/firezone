@@ -23,7 +23,7 @@ use freya::{
     winit::{dpi::PhysicalPosition, event_loop::EventLoop, window::WindowId},
 };
 use futures::SinkExt as _;
-use gui_ipc::{ClientMsg, ServerMsg};
+use gui_ipc::{ClientMsg, ServerError, ServerMsg};
 use std::time::Duration;
 use tokio::{runtime::Runtime, sync::mpsc};
 use tokio_stream::StreamExt;
@@ -625,7 +625,7 @@ pub async fn establish_single_instance() -> Result<SingleInstance> {
             tracing::debug!("Encountered existing launch lock, we are not the first GUI instance");
 
             // Hand off to the running instance.
-            let (read, write) = ipc::connect::<ServerMsg, ClientMsg>(
+            let (read, write) = ipc::connect::<Result<ServerMsg, ServerError>, ClientMsg>(
                 SocketId::Gui,
                 ipc::ConnectOptions { num_attempts: 3 },
             )
@@ -656,7 +656,7 @@ pub async fn establish_single_instance() -> Result<SingleInstance> {
 /// accept loop, not one-shot.
 pub async fn accept_one_for_debug(server: &mut ipc::Server) -> Result<ClientMsg> {
     let (mut read, mut write, _pid) = server
-        .next_client_split::<ClientMsg, ServerMsg>()
+        .next_client_split::<ClientMsg, Result<ServerMsg, ServerError>>()
         .await
         .context("Failed to accept GUI IPC client")?;
     let msg = read
@@ -665,14 +665,14 @@ pub async fn accept_one_for_debug(server: &mut ipc::Server) -> Result<ClientMsg>
         .context("No frame received from second instance")?
         .context("Failed to read frame from second instance")?;
     write
-        .send(&ServerMsg::Ack)
+        .send(&Ok(ServerMsg::Ack))
         .await
         .context("Failed to ack second instance")?;
     Ok(msg)
 }
 
 async fn new_instance_handshake(
-    mut read: ClientRead<ServerMsg>,
+    mut read: ClientRead<Result<ServerMsg, ServerError>>,
     mut write: ClientWrite<ClientMsg>,
 ) -> Result<()> {
     write.send(&ClientMsg::NewInstance).await?;
@@ -680,7 +680,7 @@ async fn new_instance_handshake(
         .next()
         .await
         .context("No response received")?
-        .context("Failed to receive response")?;
+        .context("Failed to receive response")??;
 
     anyhow::ensure!(response == ServerMsg::Ack);
 
@@ -688,16 +688,7 @@ async fn new_instance_handshake(
 }
 
 pub async fn send_and_await_ack(msg: ClientMsg) -> Result<()> {
-    let (mut read, mut write) =
-        ipc::connect::<ServerMsg, ClientMsg>(SocketId::Gui, ipc::ConnectOptions::default()).await?;
-
-    write.send(&msg).await.context("Failed to send request")?;
-
-    let response = read
-        .next()
-        .await
-        .context("No response received")?
-        .context("Failed to receive response")?;
+    let response = ipc::request::<_, Result<ServerMsg, ServerError>>(SocketId::Gui, msg).await??;
 
     anyhow::ensure!(response == ServerMsg::Ack);
 

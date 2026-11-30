@@ -69,11 +69,12 @@ pub struct Controller<I: GuiIntegration> {
         'static,
         Result<(
             ipc::ServerRead<gui_ipc::ClientMsg>,
-            ipc::ServerWrite<gui_ipc::ServerMsg>,
+            ipc::ServerWrite<Result<gui_ipc::ServerMsg, gui_ipc::ServerError>>,
         )>,
     >,
     /// CLIs whose `Connect` is answered once the session is up or has failed.
-    pending_connect_replies: Vec<ipc::ServerWrite<gui_ipc::ServerMsg>>,
+    pending_connect_replies:
+        Vec<ipc::ServerWrite<Result<gui_ipc::ServerMsg, gui_ipc::ServerError>>>,
     /// A CLI credential awaiting portal acceptance, leaving Auth's prior state
     /// intact if the candidate is rejected.
     unconfirmed_credential: Option<auth::Credential>,
@@ -198,7 +199,7 @@ enum EventloopTick {
         Option<
             Result<(
                 ipc::ServerRead<gui_ipc::ClientMsg>,
-                ipc::ServerWrite<gui_ipc::ServerMsg>,
+                ipc::ServerWrite<Result<gui_ipc::ServerMsg, gui_ipc::ServerError>>,
             )>,
         >,
     ),
@@ -207,7 +208,7 @@ enum EventloopTick {
 
 /// When the reply to a GUI IPC message is sent.
 enum GuiIpcReply {
-    Now(gui_ipc::ServerMsg),
+    Now(Result<gui_ipc::ServerMsg, gui_ipc::ServerError>),
     /// Once the session reaches [`Status::TunnelReady`] or gives up.
     WhenConnected,
 }
@@ -391,7 +392,7 @@ impl<I: GuiIntegration> Controller<I> {
                         Err(e) => {
                             tracing::debug!("Failed to handle GUI IPC message: {e:#}");
 
-                            gui_ipc::ServerMsg::Error(gui_ipc::ServerError::Other(format!("{e:#}")))
+                            Err(gui_ipc::ServerError::Other(format!("{e:#}")))
                         }
                     };
 
@@ -883,7 +884,8 @@ impl<I: GuiIntegration> Controller<I> {
                 tracing::debug!(len = resources.len(), "Got new Resources");
 
                 self.status = Status::TunnelReady { resources };
-                self.resolve_connect_replies(gui_ipc::ServerMsg::Ack).await;
+                self.resolve_connect_replies(Ok(gui_ipc::ServerMsg::Ack))
+                    .await;
 
                 self.refresh_ui_state();
                 self.update_disabled_resources().await?;
@@ -994,9 +996,7 @@ impl<I: GuiIntegration> Controller<I> {
             }
             gui_ipc::ClientMsg::ListResources => {
                 let Status::TunnelReady { resources } = &self.status else {
-                    return Ok(GuiIpcReply::Now(gui_ipc::ServerMsg::Error(
-                        gui_ipc::ServerError::NotConnected,
-                    )));
+                    return Ok(GuiIpcReply::Now(Err(gui_ipc::ServerError::NotConnected)));
                 };
 
                 gui_ipc::ServerMsg::Resources(resources.clone())
@@ -1052,7 +1052,7 @@ impl<I: GuiIntegration> Controller<I> {
             }
         };
 
-        Ok(GuiIpcReply::Now(reply))
+        Ok(GuiIpcReply::Now(Ok(reply)))
     }
 
     /// Starts a session for the CLI, with `token` or else with the stored one.
@@ -1061,7 +1061,9 @@ impl<I: GuiIntegration> Controller<I> {
     /// a script re-running `connect` must not tear down the tunnel.
     async fn connect_over_gui_ipc(&mut self, token: Option<SecretString>) -> Result<GuiIpcReply> {
         match self.status {
-            Status::TunnelReady { .. } => return Ok(GuiIpcReply::Now(gui_ipc::ServerMsg::Ack)),
+            Status::TunnelReady { .. } => {
+                return Ok(GuiIpcReply::Now(Ok(gui_ipc::ServerMsg::Ack)));
+            }
             Status::WaitingForPortal => return Ok(GuiIpcReply::WhenConnected),
             Status::WaitingForTunnel => return Ok(GuiIpcReply::WhenConnected),
             Status::Disconnected => {}
@@ -1080,11 +1082,9 @@ impl<I: GuiIntegration> Controller<I> {
             }
             None => {
                 let Some(credential) = self.auth.credential().cloned() else {
-                    return Ok(GuiIpcReply::Now(gui_ipc::ServerMsg::Error(
-                        gui_ipc::ServerError::NotSignedIn {
-                            sign_in_url: self.headless_sign_in_url(),
-                        },
-                    )));
+                    return Ok(GuiIpcReply::Now(Err(gui_ipc::ServerError::NotSignedIn {
+                        sign_in_url: self.headless_sign_in_url(),
+                    })));
                 };
 
                 credential
@@ -1123,10 +1123,8 @@ impl<I: GuiIntegration> Controller<I> {
 
                 // `disconnect` answers whatever is still pending with `NotConnected`;
                 // the portal's reason is the more useful one, so it goes out first.
-                self.resolve_connect_replies(gui_ipc::ServerMsg::Error(
-                    gui_ipc::ServerError::Other(error),
-                ))
-                .await;
+                self.resolve_connect_replies(Err(gui_ipc::ServerError::Other(error)))
+                    .await;
                 match self.unconfirmed_credential.take() {
                     Some(_) => self.disconnect().await?,
                     None => self.sign_out().await?,
@@ -1140,7 +1138,10 @@ impl<I: GuiIntegration> Controller<I> {
     /// Sends `reply` to every CLI waiting on `Connect`.
     ///
     /// A CLI that gave up waiting has closed its end, which is not our failure.
-    async fn resolve_connect_replies(&mut self, reply: gui_ipc::ServerMsg) {
+    async fn resolve_connect_replies(
+        &mut self,
+        reply: Result<gui_ipc::ServerMsg, gui_ipc::ServerError>,
+    ) {
         for mut write in self.pending_connect_replies.drain(..) {
             if let Err(e) = write.send(&reply).await {
                 tracing::debug!("Failed to reply to GUI IPC `Connect`: {e:#}");
@@ -1278,10 +1279,8 @@ impl<I: GuiIntegration> Controller<I> {
         self.connected_as = None;
         self.unconfirmed_credential = None;
         self.notify_settings_changed()?;
-        self.resolve_connect_replies(gui_ipc::ServerMsg::Error(
-            gui_ipc::ServerError::NotConnected,
-        ))
-        .await;
+        self.resolve_connect_replies(Err(gui_ipc::ServerError::NotConnected))
+            .await;
         telemetry::set_account_slug(None);
         tracing::debug!("disconnecting connlib");
         // This is redundant if the token is expired, in that case
@@ -1769,7 +1768,7 @@ mod tests {
         let response = gui_rx.next().await.unwrap().unwrap();
 
         assert_eq!(test_controller.integration().shown_overview_page.len(), 2);
-        assert_eq!(response, gui_ipc::ServerMsg::Ack)
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack))
     }
 
     #[tokio::test]
@@ -1786,7 +1785,7 @@ mod tests {
             .await
             .unwrap();
         let response = gui_rx.next().await.unwrap().unwrap();
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
 
         let (mut gui_rx, mut gui_tx) = test_controller.gui_ipc_connect().await;
         gui_tx
@@ -1794,7 +1793,7 @@ mod tests {
             .await
             .unwrap();
         let response = gui_rx.next().await.unwrap().unwrap();
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
 
         assert_eq!(test_controller.integration().tray_menu_opens.len(), 1);
         assert_eq!(test_controller.integration().tray_menu_closes.len(), 1);
@@ -1810,10 +1809,7 @@ mod tests {
         let response = test_controller
             .gui_ipc_request(gui_ipc::ClientMsg::ListResources)
             .await;
-        assert_eq!(
-            response,
-            gui_ipc::ServerMsg::Error(gui_ipc::ServerError::NotConnected)
-        );
+        assert_eq!(response, Err(gui_ipc::ServerError::NotConnected));
 
         test_controller.sign_in().await;
         mock_tunnel.start_ok().await;
@@ -1827,7 +1823,7 @@ mod tests {
             .await;
         assert_eq!(
             response,
-            gui_ipc::ServerMsg::Resources(vec![dns_resource_foo()])
+            Ok(gui_ipc::ServerMsg::Resources(vec![dns_resource_foo()]))
         );
     }
 
@@ -1842,7 +1838,7 @@ mod tests {
             .gui_ipc_request(gui_ipc::ClientMsg::SetInternetResourceEnabled(true))
             .await;
 
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
             matches!(msg, service::ClientMsg::SetInternetResourceState(true)),
@@ -1863,7 +1859,7 @@ mod tests {
 
         assert_eq!(
             response,
-            gui_ipc::ServerMsg::Error(gui_ipc::ServerError::NotSignedIn {
+            Err(gui_ipc::ServerError::NotSignedIn {
                 sign_in_url: format!(
                     "{}?as=headless-client",
                     AdvancedSettings::default().auth_url
@@ -1896,12 +1892,12 @@ mod tests {
             .gui_ipc_request(gui_ipc::ClientMsg::ListAdditionalHostCandidates)
             .await;
 
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
         assert_eq!(applied, candidates);
         assert_eq!(saved.log_filter.as_deref(), Some("debug"));
         assert_eq!(
             listed,
-            gui_ipc::ServerMsg::AdditionalHostCandidates(candidates)
+            Ok(gui_ipc::ServerMsg::AdditionalHostCandidates(candidates))
         );
     }
 
@@ -1947,7 +1943,7 @@ mod tests {
                 test_controller
                     .gui_ipc_request(gui_ipc::ClientMsg::Deeplink(stale_callback))
                     .await,
-                gui_ipc::ServerMsg::Ack
+                Ok(gui_ipc::ServerMsg::Ack)
             );
         }
         assert_eq!(
@@ -1959,7 +1955,7 @@ mod tests {
         mock_tunnel.send_resources(vec![dns_resource_foo()]).await;
 
         let response = rx.next().await.unwrap().unwrap();
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
         // The first resource list also pushes the internet-resource state.
         let msg = mock_tunnel.next_msg().await;
         assert!(
@@ -1970,7 +1966,7 @@ mod tests {
         let response = test_controller
             .gui_ipc_request(gui_ipc::ClientMsg::Disconnect)
             .await;
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
             matches!(msg, service::ClientMsg::Disconnect),
@@ -2011,7 +2007,7 @@ mod tests {
         let response = test_controller
             .gui_ipc_request(gui_ipc::ClientMsg::Disconnect)
             .await;
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
             matches!(msg, service::ClientMsg::Disconnect),
@@ -2046,7 +2042,7 @@ mod tests {
         let response = rx.next().await.unwrap().unwrap();
         assert_eq!(
             response,
-            gui_ipc::ServerMsg::Error(gui_ipc::ServerError::Other("invalid token".to_owned()))
+            Err(gui_ipc::ServerError::Other("invalid token".to_owned()))
         );
         let msg = mock_tunnel.next_msg().await;
         assert!(
@@ -2102,7 +2098,7 @@ mod tests {
         mock_tunnel.send_connect_err("invalid token").await;
         assert_eq!(
             rx.next().await.unwrap().unwrap(),
-            gui_ipc::ServerMsg::Error(gui_ipc::ServerError::Other("invalid token".to_owned()))
+            Err(gui_ipc::ServerError::Other("invalid token".to_owned()))
         );
         assert!(matches!(
             mock_tunnel.next_msg().await,
@@ -2113,7 +2109,7 @@ mod tests {
             test_controller
                 .gui_ipc_request(gui_ipc::ClientMsg::Deeplink(callback))
                 .await,
-            gui_ipc::ServerMsg::Ack
+            Ok(gui_ipc::ServerMsg::Ack)
         );
         let service::ClientMsg::Connect { api_url, .. } = mock_tunnel.next_msg().await else {
             panic!("expected the original browser flow to connect");
@@ -2134,7 +2130,7 @@ mod tests {
             .gui_ipc_request(gui_ipc::ClientMsg::Disconnect)
             .await;
 
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
             matches!(msg, service::ClientMsg::Disconnect),
@@ -2159,7 +2155,9 @@ mod tests {
             .await;
         assert_eq!(
             response,
-            gui_ipc::ServerMsg::Status(gui_ipc::TunnelStatus::Disconnected)
+            Ok(gui_ipc::ServerMsg::Status(
+                gui_ipc::TunnelStatus::Disconnected
+            ))
         );
 
         test_controller.sign_in().await;
@@ -2175,10 +2173,12 @@ mod tests {
             .await;
         assert_eq!(
             response,
-            gui_ipc::ServerMsg::Status(gui_ipc::TunnelStatus::Connected {
-                account_slug: Some("firezone".to_owned()),
-                actor_name: Some("Foo Bar".to_owned()),
-            })
+            Ok(gui_ipc::ServerMsg::Status(
+                gui_ipc::TunnelStatus::Connected {
+                    account_slug: Some("firezone".to_owned()),
+                    actor_name: Some("Foo Bar".to_owned()),
+                }
+            ))
         );
     }
 
@@ -2208,7 +2208,7 @@ mod tests {
         let response = test_controller
             .gui_ipc_request(gui_ipc::ClientMsg::SignOut)
             .await;
-        assert_eq!(response, gui_ipc::ServerMsg::Ack);
+        assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
 
         let msg = mock_tunnel.next_msg().await;
         assert!(
@@ -2221,7 +2221,9 @@ mod tests {
             .await;
         assert_eq!(
             response,
-            gui_ipc::ServerMsg::Status(gui_ipc::TunnelStatus::Disconnected)
+            Ok(gui_ipc::ServerMsg::Status(
+                gui_ipc::TunnelStatus::Disconnected
+            ))
         );
     }
 
@@ -2693,7 +2695,7 @@ mod tests {
             let response = test_controller
                 .gui_ipc_request(gui_ipc::ClientMsg::Deeplink(callback))
                 .await;
-            assert_eq!(response, gui_ipc::ServerMsg::Ack);
+            assert_eq!(response, Ok(gui_ipc::ServerMsg::Ack));
 
             let (auth_url, api_url) = control_plane.urls().unwrap();
             let patch = mock_tunnel.rx_patch_advanced_settings().await;
@@ -2767,7 +2769,7 @@ mod tests {
         let ack = test_controller
             .gui_ipc_request(gui_ipc::ClientMsg::Deeplink(callback))
             .await;
-        assert_eq!(ack, gui_ipc::ServerMsg::Ack);
+        assert_eq!(ack, Ok(gui_ipc::ServerMsg::Ack));
         let service::ClientMsg::Connect { api_url, .. } = mock_tunnel.next_msg().await else {
             panic!("expected the browser flow to connect");
         };
@@ -2890,7 +2892,7 @@ mod tests {
         async fn gui_ipc_connect(
             &mut self,
         ) -> (
-            ipc::ClientRead<gui_ipc::ServerMsg>,
+            ipc::ClientRead<Result<gui_ipc::ServerMsg, gui_ipc::ServerError>>,
             ipc::ClientWrite<gui_ipc::ClientMsg>,
         ) {
             // The pipe only exists once the eventloop reaches its first
@@ -2900,7 +2902,10 @@ mod tests {
                 .unwrap()
         }
 
-        async fn gui_ipc_request(&mut self, msg: gui_ipc::ClientMsg) -> gui_ipc::ServerMsg {
+        async fn gui_ipc_request(
+            &mut self,
+            msg: gui_ipc::ClientMsg,
+        ) -> Result<gui_ipc::ServerMsg, gui_ipc::ServerError> {
             let (mut rx, mut tx) = self.gui_ipc_connect().await;
             tx.send(&msg).await.unwrap();
 
@@ -2912,7 +2917,7 @@ mod tests {
             let ack = self
                 .gui_ipc_request(gui_ipc::ClientMsg::Deeplink(callback))
                 .await;
-            assert_eq!(ack, gui_ipc::ServerMsg::Ack);
+            assert_eq!(ack, Ok(gui_ipc::ServerMsg::Ack));
         }
 
         async fn begin_sign_in(&mut self) -> Url {
