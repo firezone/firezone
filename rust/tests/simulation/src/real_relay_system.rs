@@ -188,7 +188,7 @@ impl RealRelaySystem {
         let now_utc = clock.now();
         let (relay_ip4, relay_ip6) = model.relay.interfaces(model.relay.stack);
 
-        Self {
+        let mut system = Self {
             relay: host(
                 RealRelay::new(0, relay_ip4, relay_ip6, now_utc),
                 &model.relay,
@@ -205,7 +205,10 @@ impl RealRelaySystem {
             injected_data: Vec::new(),
             data_messages: 0,
             next_heartbeat: start,
-        }
+        };
+        system.report_connections();
+
+        system
     }
 
     /// Applies a transition while the network interferes with its control datagrams.
@@ -250,6 +253,7 @@ impl RealRelaySystem {
             Transition::RebootRelay => {
                 self.relay_boots += 1;
                 self.relay = new_relay(self.relay_boots, &self.relay, self.clock.now());
+                self.report_connections();
             }
             Transition::Partition { duration } => {
                 self.client.set_offline();
@@ -266,6 +270,7 @@ impl RealRelaySystem {
             }
             Transition::Connect { peer } => {
                 self.connections.insert(*peer);
+                self.report_connections();
                 self.client
                     .drive(&mut self.transmits, now, |a| a.bind_channel(*peer, now));
             }
@@ -430,6 +435,19 @@ impl RealRelaySystem {
         });
         self.allocation_boot = self.relay_boots;
         self.bind_channels();
+    }
+
+    /// Reports the peers of every connection to the relay, as the portal does when it
+    /// forwards their candidates.
+    fn report_connections(&mut self) {
+        let now = self.clock.now();
+        let ips = self
+            .connections
+            .iter()
+            .map(SocketAddr::ip)
+            .collect::<Vec<_>>();
+
+        self.relay.exec_mut(|r| r.add_known_peers(ips, now));
     }
 
     /// Has the client bind a channel to every peer it is connected to, as it does whenever
