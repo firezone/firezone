@@ -206,9 +206,17 @@ defmodule PortalAPI.Client.Protocol do
   ##### Forwarding replies from the gateway to the client #####
   #############################################################
 
-  def handle_info({tag, %{type: :gateway, id: gateway_id}, candidates}, socket)
-      when tag in [:ice_candidates, :invalidate_ice_candidates] do
-    Protocol.push(socket, gateway_candidates_event(tag, socket), %{gateway_id: gateway_id, candidates: candidates})
+  def handle_info({:ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+    Protocol.push(socket, "gateway_ice_candidates", %{gateway_id: gateway_id, candidates: candidates})
+    {:noreply, socket}
+  end
+
+  def handle_info({:invalidate_ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+    Protocol.push(socket, "invalidate_gateway_ice_candidates", %{
+      gateway_id: gateway_id,
+      candidates: candidates
+    })
+
     {:noreply, socket}
   end
 
@@ -2443,22 +2451,6 @@ Relays.render(relays, relay_owner(socket)),
   end
 
   defp protocol_version(socket), do: socket.assigns.protocol_version
-
-  defp gateway_candidates_event(:ice_candidates, socket) do
-    if protocol_version(socket) >= 4 do
-      "gateway_ice_candidates"
-    else
-      "ice_candidates"
-    end
-  end
-
-  defp gateway_candidates_event(:invalidate_ice_candidates, socket) do
-    if protocol_version(socket) >= 4 do
-      "invalidate_gateway_ice_candidates"
-    else
-      "invalidate_ice_candidates"
-    end
-  end
 
   # A protocol built on this one may add to what every client gets.
   defp protocol_extension(socket, callback, value) do
