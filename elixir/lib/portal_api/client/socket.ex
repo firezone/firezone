@@ -5,6 +5,7 @@ defmodule PortalAPI.Client.Socket do
   alias Portal.Repo.Batch
   alias PortalAPI.Client.DeviceTrust
   alias PortalAPI.Sockets
+  alias PortalAPI.Sockets.DeviceIdentity
   alias Portal.Types.LogId
   alias __MODULE__.Database
   require Logger
@@ -124,10 +125,11 @@ defmodule PortalAPI.Client.Socket do
          {:ok, public_key} <- validate_public_key(attrs),
          changeset = insert_changeset(subject.actor, subject, attrs),
          {:ok, _} <- apply_action(changeset, :validate),
-         {:ok, proof} <- attest_device(proof, connect_info, subject),
-         {:ok, client, attested?} <- Database.resolve_client(changeset, proof, subject),
-         :ok <- check_connected_devices(subject, client) do
-      version = derive_version(subject.context.user_agent)
+         {:ok, identity} <- device_identity(connect_info, subject),
+         {:ok, proof} <- attest_device(proof, identity, connect_info, subject),
+         version = derive_version(subject.context.user_agent),
+         check = &connect_checks(&1, subject, version),
+         {:ok, client, attested?} <- resolve_client(changeset, proof, identity, subject, check) do
       {context, version} = PortalAPI.Sockets.truncate_session_fields(subject.context, version)
       subject = %{subject | context: context}
 
@@ -162,6 +164,11 @@ defmodule PortalAPI.Client.Socket do
         OpenTelemetry.Tracer.set_status(:error, "device_identity_conflict")
         {:error, :device_identity_conflict}
 
+      {:error, reason}
+      when reason in [:device_certificate_invalid, :device_key_conflict, :device_in_use] ->
+        OpenTelemetry.Tracer.set_status(:error, Atom.to_string(reason))
+        {:error, reason}
+
       {:error, :certificate_revoked} ->
         OpenTelemetry.Tracer.set_status(:error, "certificate_revoked")
         {:error, :certificate_revoked}
@@ -174,11 +181,51 @@ defmodule PortalAPI.Client.Socket do
     end
   end
 
+  # A certificate from the account's device CA finds the row by its key. Any other certificate
+  # is for device trust.
+  defp device_identity(nil, _subject), do: {:ok, nil}
+
+  defp device_identity(connect_info, subject) do
+    case DeviceIdentity.verify(connect_info, subject.account.id) do
+      {:error, :not_device_ca_certificate} -> {:ok, nil}
+      result -> result
+    end
+  end
+
+  defp resolve_client(changeset, proof, nil, subject, check) do
+    with {:ok, client, attested?} <- Database.resolve_client(changeset, proof, subject),
+         :ok <- check.(client) do
+      {:ok, client, attested?}
+    end
+  end
+
+  defp resolve_client(changeset, nil, identity, subject, check),
+    do: Database.resolve_keyed_client(changeset, identity, subject, check)
+
+  # The checks that can refuse a connect. A device with a key runs them before its key is
+  # written, with nil for a row that does not exist yet.
+  defp connect_checks(client, subject, version) do
+    with :ok <- ensure_not_in_use(client, version) do
+      check_connected_devices(subject, client)
+    end
+  end
+
+  # Older Clients and Clients with a key keep the newest connection.
+  defp ensure_not_in_use(nil, _version), do: :ok
+
+  defp ensure_not_in_use(client, version) do
+    if Version.client_first_connection_wins?(client, version) and PG.members(client.id) != [] do
+      {:error, :device_in_use}
+    else
+      :ok
+    end
+  end
+
   defp check_connected_devices(subject, client) do
     if Portal.Billing.connected_devices_limit_reached?(
          subject.account,
          subject.actor.id,
-         client.id
+         client && client.id
        ) do
       {:error, :connected_devices_limit_reached}
     else
@@ -204,9 +251,10 @@ defmodule PortalAPI.Client.Socket do
   # silently downgrading to an unattested session. A connect on any other host
   # is unattested and carries on; whether that device may reach a given
   # resource is a policy question, not a socket one.
-  defp attest_device(%{} = proof, _connect_info, _subject), do: {:ok, proof}
+  defp attest_device(%{} = proof, _identity, _connect_info, _subject), do: {:ok, proof}
+  defp attest_device(nil, %{} = _identity, _connect_info, _subject), do: {:ok, nil}
 
-  defp attest_device(nil, connect_info, subject) do
+  defp attest_device(nil, nil, connect_info, subject) do
     case DeviceTrust.attest(connect_info, subject) do
       {:ok, proof} ->
         {:ok, proof}
@@ -610,6 +658,125 @@ defmodule PortalAPI.Client.Socket do
     defp contradicts?(_row_value, nil, :mdm_device_id), do: false
     defp contradicts?(row_value, cert_value, :mdm_device_id), do: row_value != cert_value
 
+    # A device with a key is found by its key. A new key claims the actor's row with the
+    # reported firezone_id and no key, else gets a new row. The claim keeps the row's verification.
+    # `check` runs on the row before the key is written to it, so a refused connect writes nothing.
+    def resolve_keyed_client(changeset, identity, subject, check) do
+      firezone_id = Ecto.Changeset.get_field(changeset, :firezone_id)
+
+      case find_by_key_hash(identity.key_hash, subject) do
+        %Device{type: :client} = client ->
+          with :ok <- check.(client), do: {:ok, merge_hardware_ids(client, changeset), false}
+
+        %Device{} ->
+          {:error, :device_key_conflict}
+
+        nil ->
+          claim_or_insert(Safe.one(claimable(firezone_id, subject)), changeset, identity, subject, check)
+      end
+    end
+
+    defp claim_or_insert(nil, changeset, identity, subject, check) do
+      with :ok <- check.(nil), do: insert_keyed(changeset, identity, subject, check)
+    end
+
+    # A row that is connected without a key stays with that connection.
+    defp claim_or_insert(%Device{} = client, changeset, identity, subject, check) do
+      with :ok <- unconnected(client),
+           :ok <- check.(client) do
+        case claim_client(client, identity) do
+          nil -> resolve_keyed_client(changeset, identity, subject, check)
+          client -> {:ok, merge_hardware_ids(client, changeset), false}
+        end
+      end
+    end
+
+    defp find_by_key_hash(key_hash, subject) do
+      from(d in Device, where: d.key_hash == ^key_hash)
+      |> Safe.scoped(subject)
+      |> Safe.one()
+    end
+
+    defp unconnected(client) do
+      if Portal.PG.members(client.id) == [] do
+        :ok
+      else
+        {:error, :device_in_use}
+      end
+    end
+
+    defp claimable(firezone_id, subject) do
+      from(d in actor_client(firezone_id, subject), where: is_nil(d.key_hash)) |> Safe.scoped(subject)
+    end
+
+    defp claim_client(client, identity) do
+      from(d in Device,
+        where: d.account_id == ^client.account_id,
+        where: d.id == ^client.id,
+        where: is_nil(d.key_hash),
+        select: d,
+        update: [set: [key_hash: ^identity.key_hash]]
+      )
+      |> update_one()
+    end
+
+    defp actor_client(nil, _subject), do: from(d in Device, where: false)
+
+    defp actor_client(firezone_id, subject) do
+      from(d in Device,
+        as: :device,
+        where: d.account_id == ^subject.account.id,
+        where: d.type == :client,
+        where: d.firezone_id == ^firezone_id,
+        where:
+          exists(
+            from(da in Portal.DeviceActor,
+              where: da.account_id == parent_as(:device).account_id,
+              where: da.device_id == parent_as(:device).id,
+              where: da.actor_id == ^subject.actor.id
+            )
+          )
+      )
+    end
+
+    # The row stays unchanged when a racing connect claimed it first, or gave its key to
+    # another row first.
+    defp update_one(query) do
+      case query |> Safe.unscoped() |> Safe.update_all([]) do
+        {1, [client]} -> client
+        {0, []} -> nil
+      end
+    rescue
+      error in Postgrex.Error ->
+        if Device.key_hash_taken?(error) do
+          nil
+        else
+          reraise error, __STACKTRACE__
+        end
+    end
+
+    # A copy of the device that connected at the same time inserted the row first.
+    defp insert_keyed(changeset, identity, subject, check) do
+      with :ok <- Portal.Devices.RegistrationRateLimit.check(subject.account) do
+        changeset
+        |> Ecto.Changeset.put_change(:key_hash, identity.key_hash)
+        |> insert_with_slug(subject)
+        |> keyed_insert_result(changeset, identity, subject, check)
+      end
+    end
+
+    defp keyed_insert_result({:ok, client}, _changeset, _identity, _subject, _check), do: {:ok, client, false}
+
+    defp keyed_insert_result({:error, %Ecto.Changeset{errors: errors}} = error, changeset, identity, subject, check) do
+      if Keyword.has_key?(errors, :key_hash) do
+        resolve_keyed_client(changeset, identity, subject, check)
+      else
+        error
+      end
+    end
+
+    defp keyed_insert_result({:error, _reason} = error, _changeset, _identity, _subject, _check), do: error
+
     defp resolve_unattested(changeset, firezone_id, subject) do
       if client = find_by_firezone_id(firezone_id, subject) do
         {:ok, merge_hardware_ids(client, changeset), false}
@@ -710,11 +877,13 @@ defmodule PortalAPI.Client.Socket do
 
     defp find_by_firezone_id(nil, _subject), do: nil
 
-    # A device is the same machine whoever signs in on it.
+    # A device is the same machine whoever signs in on it. A row with a key is found only by
+    # its key.
     defp find_by_firezone_id(firezone_id, subject) do
       from(d in Device,
         where: d.firezone_id == ^firezone_id,
-        where: d.type == :client
+        where: d.type == :client,
+        where: is_nil(d.key_hash)
       )
       |> Safe.scoped(subject)
       |> Safe.one()

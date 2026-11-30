@@ -407,11 +407,8 @@ defmodule PortalAPI.Gateway.Protocol do
     handle_info(:disconnect, socket)
   end
 
-  # Another channel joined our gateway id group: a duplicate connection raced
-  # past the connect-time check. First wins — we were here first, so tell the
-  # newcomers to close. Two simultaneous cross-node joins can each observe the
-  # other and boot each other, but gateway reconnect backoff jitter settles that
-  # within a round or two.
+  # Another connection joined the group of a gateway without a key: a duplicate raced past the
+  # connect-time check. First wins, so the newcomers close.
   def handle_info({_ref, :join, gateway_id, pids}, socket)
       when gateway_id == socket.assigns.gateway.id do
     for pid <- pids, pid != self() do
@@ -787,19 +784,35 @@ defmodule PortalAPI.Gateway.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = PG.join(socket.assigns.gateway.id)
+        :ok = register_device(socket.assigns.gateway)
         :ok = PG.join(socket.assigns.token_id)
-
-        # Duplicate-connection resolution: watch our gateway id group and
-        # disconnect if a newer connection joins it. Monitors die with the
-        # scope, so this re-arms on every (re-)registration.
-        {_ref, _members} = PG.monitor(socket.assigns.gateway.id)
 
         register_session(socket, previous_pid)
 
       result ->
         result
     end
+  end
+
+  # A gateway without a key keeps its first connection: it watches its group and closes newer
+  # connections, and a connection that finds another already there closes itself. Two that join
+  # at once both close, and reconnect backoff jitter settles it. A gateway with a key replaces
+  # its other connections. Monitors die with the scope, so this re-arms on every registration.
+  defp register_device(%Device{key_hash: nil} = gateway) do
+    :ok = PG.join(gateway.id)
+    {_ref, members} = PG.monitor(gateway.id)
+
+    if Enum.any?(members, &(&1 != self())) do
+      send(self(), :duplicate_connection)
+    end
+
+    :ok
+  end
+
+  defp register_device(%Device{} = gateway) do
+    :ok = PG.join(gateway.id)
+    for pid <- PG.members(gateway.id), pid != self(), do: send(pid, :duplicate_connection)
+    :ok
   end
 
   # Only enqueue + arm on the first successful registration; re-registrations

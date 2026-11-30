@@ -213,6 +213,12 @@ defmodule Portal.Device do
 
   @domain "firezone.network"
 
+  @doc "True when `error` is a unique violation on the index of device keys."
+  def key_hash_taken?(%Postgrex.Error{postgres: %{code: :unique_violation, constraint: constraint}}),
+    do: constraint == "devices_account_id_key_hash_index"
+
+  def key_hash_taken?(_error), do: false
+
   @doc "The domain every client device is reached under, the same in every deployment."
   @spec domain() :: String.t()
   def domain, do: @domain
