@@ -10,7 +10,9 @@ defmodule PortalAPI.Sockets.Connection do
     * The portal sends `init` once the device is connected.
     * The device keeps the connection alive with WebSocket ping frames.
     * The portal closes with 1000 when it ends the session, 1012 when the node drains, 1003 on
-      a binary frame and 1007 on a frame that is not a message.
+      a binary frame and 1007 on a frame that is not a message. When the device must not
+      reconnect with the same credential, it closes with a code in the 4000 range and the
+      reason: 4001 `token_expired` and 4002 `certificate_revoked`.
 
   The connection process runs the protocol module itself, so the device's state, presence and
   `Portal.PG` groups belong to the one process that holds the WebSocket.
@@ -20,6 +22,8 @@ defmodule PortalAPI.Sockets.Connection do
   alias PortalAPI.Protocol.Socket
 
   @registry __MODULE__.Registry
+
+  @close_codes %{"token_expired" => 4001, "certificate_revoked" => 4002}
 
   @doc "Starts the registry that lists the open connections of each socket module."
   def registry_child_spec do
@@ -80,6 +84,10 @@ defmodule PortalAPI.Sockets.Connection do
     {:push, encode(event, payload), state}
   end
 
+  def handle_info({:socket_close, reason}, state) do
+    {:stop, :normal, close(reason), state}
+  end
+
   def handle_info(:drain, state) do
     {:stop, {:shutdown, :restart}, %{state | stop_reason: {:shutdown, :draining}}}
   end
@@ -100,20 +108,24 @@ defmodule PortalAPI.Sockets.Connection do
   defp handle_result({:noreply, socket}, state), do: {:ok, %{state | socket: socket}}
   defp handle_result({:reply, _reply, socket}, state), do: {:ok, %{state | socket: socket}}
 
-  # The protocol stops only to end the session. Pushes made right before the stop are still in
-  # the mailbox.
+  # The protocol stops only to end the session. Pushes and the reason for the close, sent right
+  # before the stop, are still in the mailbox.
   defp handle_result({:stop, reason, socket}, state) do
     state = %{state | socket: socket, stop_reason: reason}
-    {:stop, :normal, 1000, pending_pushes([]), state}
+    {pushes, close} = pending_frames([], 1000)
+    {:stop, :normal, close, pushes, state}
   end
 
-  defp pending_pushes(acc) do
+  defp pending_frames(pushes, close) do
     receive do
-      {:socket_push, event, payload} -> pending_pushes([encode(event, payload) | acc])
+      {:socket_push, event, payload} -> pending_frames([encode(event, payload) | pushes], close)
+      {:socket_close, reason} -> pending_frames(pushes, close(reason))
     after
-      0 -> Enum.reverse(acc)
+      0 -> {Enum.reverse(pushes), close}
     end
   end
+
+  defp close(reason), do: {Map.fetch!(@close_codes, reason), reason}
 
   defp encode(event, payload) do
     {:text, Phoenix.json_library().encode_to_iodata!(%{event: event, payload: payload})}

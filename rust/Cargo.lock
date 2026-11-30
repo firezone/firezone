@@ -2606,6 +2606,7 @@ dependencies = [
  "anyhow-ext",
  "clap",
  "clap_complete",
+ "client-ipc",
  "connlib-model",
  "embed-resource",
  "ipc-messages",
@@ -4329,10 +4330,7 @@ checksum = "8e537132deb99c0eb4b752f0346b6a836200eaaa3516dd7e5514b63930a09e5d"
 name = "ipc-messages"
 version = "0.1.0"
 dependencies = [
- "anyhow-ext",
- "client-ipc",
  "connlib-model",
- "futures",
  "secrecy",
  "serde",
  "thiserror 2.0.21",

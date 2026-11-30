@@ -6,10 +6,7 @@ description = "Protocol spoken to a running Firezone GUI over its IPC socket."
 license = { workspace = true }
 
 [dependencies]
-anyhow = { workspace = true }
-client-ipc = { workspace = true }
 connlib-model = { workspace = true }
-futures = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
