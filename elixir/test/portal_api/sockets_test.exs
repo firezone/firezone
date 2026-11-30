@@ -5,6 +5,22 @@ defmodule PortalAPI.SocketsTest do
 
   alias PortalAPI.Sockets
 
+  describe "socket_versions/0" do
+    test "maps every mounted socket to its type and version" do
+      assert PortalAPI.Sockets.socket_versions() == %{
+               PortalAPI.Client.Socket => {"client", "1"},
+               PortalAPI.Client.V2.Socket => {"client", "2"},
+               PortalAPI.Client.V3.Socket => {"client", "3"},
+               PortalAPI.Client.V4.Socket => {"client", "4"},
+               PortalAPI.Gateway.Socket => {"gateway", "1"},
+               PortalAPI.Gateway.V2.Socket => {"gateway", "2"},
+               PortalAPI.Gateway.V3.Socket => {"gateway", "3"},
+               PortalAPI.Device.Socket => {"device", "1"},
+               PortalAPI.Relay.Socket => {"relay", "1"}
+             }
+    end
+  end
+
   describe "extract_token/2" do
     test "returns token from x-authorization header with Bearer prefix" do
       params = %{}

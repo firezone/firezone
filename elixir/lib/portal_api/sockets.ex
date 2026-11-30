@@ -53,18 +53,6 @@ defmodule PortalAPI.Sockets do
 
   @connected_registry __MODULE__.Connected
 
-  @socket_versions %{
-    PortalAPI.Client.Socket => {"client", "1"},
-    PortalAPI.Client.V2.Socket => {"client", "2"},
-    PortalAPI.Client.V3.Socket => {"client", "3"},
-    PortalAPI.Client.V4.Socket => {"client", "4"},
-    PortalAPI.Gateway.Socket => {"gateway", "1"},
-    PortalAPI.Gateway.V2.Socket => {"gateway", "2"},
-    PortalAPI.Gateway.V3.Socket => {"gateway", "3"},
-    PortalAPI.Device.Socket => {"device", "1"},
-    PortalAPI.Relay.Socket => {"relay", "1"}
-  }
-
   def connected_registry_child_spec do
     {Registry, keys: :duplicate, name: @connected_registry}
   end
@@ -74,7 +62,7 @@ defmodule PortalAPI.Sockets do
   socket's type and version until the calling socket process exits.
   """
   def register_connected({:ok, %Phoenix.Socket{handler: handler}} = result) do
-    {:ok, _} = Registry.register(@connected_registry, Map.fetch!(@socket_versions, handler), nil)
+    {:ok, _} = Registry.register(@connected_registry, Map.fetch!(socket_versions(), handler), nil)
     result
   end
 
@@ -84,9 +72,26 @@ defmodule PortalAPI.Sockets do
   Returns the number of connected sockets for every known socket type and version.
   """
   def connected_counts do
-    for {_handler, {type, version} = key} <- @socket_versions do
+    for {_handler, {type, version} = key} <- socket_versions() do
       {type, version, Registry.count_match(@connected_registry, key, :_)}
     end
+  end
+
+  @doc """
+  Maps every socket handler mounted on `PortalAPI.Endpoint` to its type and
+  version, derived from its path: `/client/v4` is `{"client", "4"}` and an
+  unversioned path such as `/relay` is version 1.
+  """
+  def socket_versions do
+    Map.new(PortalAPI.Endpoint.__sockets__(), fn {path, handler, _opts} ->
+      key =
+        case String.split(path, "/", trim: true) do
+          [type] -> {type, "1"}
+          [type, "v" <> version] -> {type, version}
+        end
+
+      {handler, key}
+    end)
   end
 
   @doc """
