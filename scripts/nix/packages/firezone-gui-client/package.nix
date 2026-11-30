@@ -46,7 +46,7 @@ let
 
     # The workspace Cargo.lock lives at the source root, so cargoRoot stays
     # unset; buildAndTestSubdir picks the package to build.
-    buildAndTestSubdir = "gui-client/src-tauri";
+    buildAndTestSubdir = "gui-client";
 
     env.SKIA_BINARIES_URL = "file://${skiaBinaries}";
 
@@ -80,7 +80,7 @@ fzLib.buildRustPackage (
 
     env = common.env // {
       # The tunnel daemon only accepts IPC connections from this exact
-      # executable path (see gui-client/src-tauri/src/ipc/unix/peer_check).
+      # executable path (see gui-client/src/ipc/unix/peer_check).
       # `wrapProgram` turns bin/firezone-client-gui into a shell wrapper, so
       # /proc/<pid>/exe of the running GUI resolves to the `.…-wrapped` ELF.
       FIREZONE_GUI_PEER_EXE = "${placeholder "out"}/bin/.firezone-client-gui-wrapped";
@@ -105,15 +105,15 @@ fzLib.buildRustPackage (
       mv $out/bin/firezone-gui-client $out/bin/firezone-client-gui
       mv $out/bin/firezone-cli $out/bin/firezone
 
-      install -Dm644 gui-client/src-tauri/icons/32x32.png \
+      install -Dm644 gui-client/icons/32x32.png \
         $out/share/icons/hicolor/32x32/apps/firezone-client-gui.png
-      install -Dm644 gui-client/src-tauri/icons/128x128.png \
+      install -Dm644 gui-client/icons/128x128.png \
         $out/share/icons/hicolor/128x128/apps/firezone-client-gui.png
-      install -Dm644 "gui-client/src-tauri/icons/128x128@2x.png" \
+      install -Dm644 "gui-client/icons/128x128@2x.png" \
         $out/share/icons/hicolor/256x256/apps/firezone-client-gui.png
-      install -Dm644 gui-client/src-tauri/icons/icon.png \
+      install -Dm644 gui-client/icons/icon.png \
         $out/share/icons/hicolor/512x512/apps/firezone-client-gui.png
-      install -Dm644 gui-client/src-tauri/linux_package/dev.firezone.client.metainfo.xml \
+      install -Dm644 gui-client/linux_package/dev.firezone.client.metainfo.xml \
         $out/share/metainfo/dev.firezone.client.metainfo.xml
 
       completions=target/${stdenv.hostPlatform.rust.rustcTarget}/release/completions

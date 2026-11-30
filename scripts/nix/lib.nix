@@ -181,7 +181,7 @@ rec {
   versions = {
     gateway = (lib.importTOML ../../rust/gateway/Cargo.toml).package.version;
     headless = (lib.importTOML ../../rust/headless-client/Cargo.toml).package.version;
-    gui = (lib.importTOML ../../rust/gui-client/src-tauri/Cargo.toml).package.version;
+    gui = (lib.importTOML ../../rust/gui-client/Cargo.toml).package.version;
   };
 
   meta = {

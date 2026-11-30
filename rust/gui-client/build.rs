@@ -46,7 +46,7 @@ fn main() -> Result<()> {
         println!("cargo:rerun-if-changed=win_files/Firezone.exe.manifest.rc");
     }
 
-    println!("cargo:rerun-if-changed=../policy-templates/windows/firezone.admx");
+    println!("cargo:rerun-if-changed=../../policy-templates/windows/firezone.admx");
 
     // `FIREZONE_NO_TELEMETRY` is also a run-time flag, but the MSI runs
     // `register-sparse.exe` with an environment we do not control, so CI stamps the

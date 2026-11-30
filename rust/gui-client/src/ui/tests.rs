@@ -582,7 +582,7 @@ impl Window {
     }
 
     fn screenshot(&mut self, name: &str) {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../screenshots");
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("screenshots");
 
         std::fs::write(
             directory.join(format!("{name}.png")),

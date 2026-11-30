@@ -2,12 +2,12 @@
 members = [
     "client-ffi",
     "gateway",
+    "gui-client",
     "gui-client/src-admx-macro",
     "gui-client/src-cli",
     "gui-client/src-gui-ipc",
     "gui-client/src-ipc",
     "gui-client/src-package-identity",
-    "gui-client/src-tauri",
     "headless-client",
     "libs/anyhow-ext",
     "libs/async-runtime",
