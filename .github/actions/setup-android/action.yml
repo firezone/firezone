@@ -1,4 +1,3 @@
-# From https://tauri.app/v1/guides/getting-started/prerequisites
 name: "Setup Android"
 description: "Sets up the dependencies for building our Android app"
 inputs:

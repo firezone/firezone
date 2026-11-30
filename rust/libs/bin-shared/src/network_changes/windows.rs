@@ -42,19 +42,13 @@
 //!
 //! # Worker thread
 //!
-//! `Listener` must live in a worker thread if used from Tauri.
-//! `
-//! This is because both `Listener` and some feature in Tauri (maybe drag-and-drop) depend on COM.
-//! `Listener` works fine if we initialize COM with COINIT_MULTITHREADED, but
-//! Tauri initializes COM some other way.
+//! `Listener` must live in a worker thread if used from the GUI.
+//!
+//! `Listener` initializes COM with COINIT_MULTITHREADED, but winit calls
+//! `OleInitialize` (single-threaded) on the GUI thread for drag-and-drop.
 //!
 //! In the debug command we don't need a worker thread because we're the only code
 //! in the process using COM.
-//!
-//! I tried disabling file drag-and-drop in tauri.conf.json, that didn't work:
-//! - <https://github.com/tauri-apps/tauri/commit/e0e49d87a200d3681d39ff2dd80bee5d408c943e>
-//! - <https://tauri.app/v1/api/js/window/#filedropenabled>
-//! - <https://tauri.app/v1/api/config/#windowconfig>
 //!
 //! There is some explanation of the COM threading stuff in MSDN here:
 //! - <https://learn.microsoft.com/en-us/windows/win32/api/objbase/ne-objbase-coinit>

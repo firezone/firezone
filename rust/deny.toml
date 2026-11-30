@@ -264,7 +264,7 @@ skip = [
     "darling_core",
     "darling_macro",
     "digest", # See `block-buffer`: pulled by sanstun's crypto crates (0.11 vs 0.10 elsewhere).
-    "dirs", # tauri 2.12 is on dirs 7; native-dialog 0.9 and the workspace are still on 6.
+    "dirs", # native-dialog 0.9 is still on dirs 6; the workspace is on 7.
     "getrandom",
     "hashbrown",
     "hmac", # See `block-buffer`: pulled by sanstun's crypto crates (0.13 vs 0.12 elsewhere).

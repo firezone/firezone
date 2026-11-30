@@ -67,8 +67,7 @@ pub struct Cli {
 
 #[derive(clap::Subcommand, Default)]
 enum Cmd {
-    /// Needed to test the Tunnel service on aarch64 Windows,
-    /// where the Tauri MSI bundler doesn't work yet
+    /// Installs the Tunnel service without the MSI.
     Install,
     #[default]
     Run,
