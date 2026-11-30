@@ -112,6 +112,7 @@ pub struct Tunnel<TRoleState> {
     io: Io,
 
     packet_counter: opentelemetry::metrics::Counter<u64>,
+    socket_rebinds: opentelemetry::metrics::Counter<u64>,
     dropped_tun_packets: DroppedTunPackets,
 
     /// The local IPs advertised as host candidates on our UDP port.
@@ -148,6 +149,7 @@ impl<TRoleState> Tunnel<TRoleState> {
                 udp,
             ),
             packet_counter: otel_instruments::network_packets(),
+            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
@@ -300,6 +302,7 @@ impl<R: Role> Tunnel<R> {
 
     /// Binds our UDP sockets to a new port that the OS picks and resets.
     pub fn reset_on_new_port(&mut self, now: Instant) {
+        self.socket_rebinds.add(1, &[]);
         self.io.reset_on_new_port();
         let ips = mem::take(&mut self.additional_host_candidates);
         self.set_additional_host_candidates(ips, now);
@@ -349,6 +352,7 @@ impl ClientTunnel {
                     .map_err(std::io::Error::other)?,
             ),
             packet_counter: otel_instruments::network_packets(),
+            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
@@ -615,6 +619,7 @@ impl GatewayTunnel {
                     .map_err(std::io::Error::other)?,
             ),
             packet_counter: otel_instruments::network_packets(),
+            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
