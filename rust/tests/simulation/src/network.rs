@@ -593,6 +593,13 @@ impl RoutingTable {
         self.nats.keys().copied()
     }
 
+    pub(crate) fn compliant_nat_ips(&self) -> impl Iterator<Item = Ipv4Addr> + '_ {
+        self.nats
+            .iter()
+            .filter(|(_, nat)| matches!(nat.assignment, PortAssignment::Compliant))
+            .map(|(ip, _)| *ip)
+    }
+
     /// The edge and port assignment of each NAT device that two or more Clients sit behind.
     pub(crate) fn edges_shared_by_clients(
         &self,
