@@ -67,40 +67,16 @@ fn main() -> Result<()> {
 fn embed_icon_and_version() -> Result<()> {
     let version = std::env::var("CARGO_PKG_VERSION")?;
     let numeric = version.replace('.', ",");
-    let icon = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("icons/icon.ico");
-    let rc = PathBuf::from(std::env::var("OUT_DIR")?).join("resources.rc");
 
-    fs::write(
-        &rc,
-        format!(
-            r#"1 ICON "{icon}"
-1 VERSIONINFO
-FILEVERSION {numeric},0
-PRODUCTVERSION {numeric},0
-BEGIN
-  BLOCK "StringFileInfo"
-  BEGIN
-    BLOCK "040904b0"
-    BEGIN
-      VALUE "CompanyName", "Firezone"
-      VALUE "FileDescription", "Firezone"
-      VALUE "FileVersion", "{version}"
-      VALUE "ProductName", "Firezone"
-      VALUE "ProductVersion", "{version}"
-    END
-  END
-  BLOCK "VarFileInfo"
-  BEGIN
-    VALUE "Translation", 0x409, 1200
-  END
-END
-"#,
-            icon = icon.display().to_string().replace('\\', "\\\\"),
-        ),
+    embed_resource::compile(
+        "win_files/version.rc",
+        [
+            format!("VERSION={version}"),
+            format!("VERSION_NUMERIC={numeric},0"),
+        ],
     )
-    .context("write resource script")?;
-
-    embed_resource::compile(&rc, embed_resource::NONE).manifest_required()?;
+    .manifest_required()?;
+    println!("cargo:rerun-if-changed=win_files/version.rc");
     println!("cargo:rerun-if-changed=icons/icon.ico");
 
     Ok(())
