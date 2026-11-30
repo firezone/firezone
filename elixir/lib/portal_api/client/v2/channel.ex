@@ -1,29 +1,24 @@
 defmodule PortalAPI.Client.V2.Channel do
   use PortalAPI, :channel
-  alias PortalAPI.Client.Channel.Shared
+  alias PortalAPI.Client.Protocol
 
   @impl true
-  def join(topic, payload, socket) do
-    socket
-    |> assign(:channel_protocol, __MODULE__)
-    |> then(&Shared.join(topic, payload, &1))
+  def join("client", _payload, socket) do
+    {:ok, socket |> assign(:protocol_version, 2) |> Protocol.start()}
   end
 
   @impl true
-  defdelegate terminate(reason, socket), to: Shared
+  defdelegate handle_in(event, payload, socket), to: Protocol, as: :handle_legacy_in
 
   @impl true
-  defdelegate handle_info(message, socket), to: Shared
+  def handle_info({tag, %{type: :gateway, id: gateway_id}, candidates}, socket)
+      when tag in [:ice_candidates, :invalidate_ice_candidates] do
+    push(socket, Atom.to_string(tag), %{gateway_id: gateway_id, candidates: candidates})
+    {:noreply, socket}
+  end
+
+  def handle_info(message, socket), do: Protocol.handle_info(message, socket)
 
   @impl true
-  defdelegate handle_in(message, payload, socket), to: Shared
-
-  @doc false
-  def protocol_version, do: 2
-
-  @doc false
-  def authorization_created_event, do: "authorization_created"
-
-  @doc false
-  def authorization_creation_failed_event, do: "authorization_creation_failed"
+  defdelegate terminate(reason, socket), to: Protocol
 end

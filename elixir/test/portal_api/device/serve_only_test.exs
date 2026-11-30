@@ -25,7 +25,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
     end
 
     queues = [
-      {:policy_authorization_queue, PortalAPI.Client.Channel.policy_authorization_queue_opts()},
+      {:policy_authorization_queue, PortalAPI.Client.Protocol.policy_authorization_queue_opts()},
       {:client_session_queue, PortalAPI.Client.Socket.client_session_queue_opts()},
       {:gateway_session_queue, PortalAPI.Gateway.Socket.gateway_session_queue_opts()}
     ]

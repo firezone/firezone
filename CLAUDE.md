@@ -33,6 +33,9 @@ connlib spawns these components and its other IO on threads named `fz-*`, connec
 For guidelines on generating or reviewing specific parts of the codebase, check for an `AGENT.md` file in the corresponding sub-directory.
 For example, for Rust code, check `rust/AGENT.md`; for Elixir code, check `elixir/AGENT.md`, etc.
 
+Comments describe the code as it is.
+Don't explain what it replaced or how it used to work; that belongs in the commit message.
+
 ## Code review guidelines
 
 - Assume that code compiles and is syntactically correct.

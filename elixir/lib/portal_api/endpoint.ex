@@ -33,6 +33,10 @@ defmodule PortalAPI.Endpoint do
   # https://hexdocs.pm/phoenix/Phoenix.Logger.html
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
+  # Shorter than the 30s read deadline of connlib, so a connection that died without a close is
+  # gone before its device reconnects.
+  @plain_socket_timeout :timer.seconds(27)
+
   socket "/gateway", PortalAPI.Gateway.Socket,
     websocket: [
       check_origin: :conn,
@@ -65,6 +69,15 @@ defmodule PortalAPI.Endpoint do
     ],
     longpoll: false,
     drainer: false
+
+  socket "/gateway/v4", PortalAPI.Gateway.V4.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
 
   # Client sockets take `:uri` so device trust can tell a connect on the
   # mutual-TLS origin from one on the plain API origin.
@@ -112,6 +125,15 @@ defmodule PortalAPI.Endpoint do
     longpoll: false,
     drainer: false
 
+  socket "/client/v5", PortalAPI.Client.V5.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
+
   socket "/device/v1", PortalAPI.Device.Socket,
     websocket: [
       check_origin: :conn,
@@ -133,6 +155,15 @@ defmodule PortalAPI.Endpoint do
     ],
     longpoll: false,
     drainer: false
+
+  socket "/relay/v2", PortalAPI.Relay.V2.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
 
   plug :fetch_user_agent
 

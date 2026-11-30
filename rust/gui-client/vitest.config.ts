@@ -27,7 +27,7 @@ export default mergeConfig(
     },
 
     test: {
-      include: ["src-frontend/**/*.test.tsx"],
+      include: ["frontend/**/*.test.tsx"],
       browser: {
         enabled: true,
         headless: true,
