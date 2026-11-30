@@ -32,13 +32,13 @@ runs:
       # here keeps the non-GUI jobs on a single apt transaction.
       uses: ./.github/actions/apt-install
       with:
-        packages: build-essential curl file libdbus-1-dev libegl-dev libfontconfig-dev libfreetype-dev libgl-dev libgles-dev libssl-dev libwayland-dev wget gnome-keyring
+        packages: build-essential curl file libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev wget gnome-keyring
 
     - name: Install GUI runtime deps
       if: ${{ runner.os == 'Linux' && inputs.runtime == 'true' }}
       uses: ./.github/actions/apt-install
       with:
-        packages: at-spi2-core libgl1-mesa-dri libxkbcommon-x11-0 xvfb
+        packages: at-spi2-core libxkbcommon-x11-0 xvfb
         update: "false"
 
     - name: Save apt packages to cache

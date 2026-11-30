@@ -11,15 +11,12 @@
   dbus,
   fontconfig,
   freetype,
-  libGL,
   libX11,
-  libXcursor,
+  libXfixes,
   libXi,
-  libXrender,
   libxcb,
   libxkbcommon,
   openssl,
-  vulkan-loader,
   wayland,
   zenity,
   kdePackages,
@@ -30,11 +27,11 @@ let
   # The version and the features in the name follow `freya-skia-bindings` in
   # `rust/Cargo.lock`.
   skiaBinaries = fetchurl {
-    url = "https://github.com/marc2332/rust-skia/releases/download/0.105.0-beta.5/skia-binaries-6a7e5d76555788b351d5-${stdenv.hostPlatform.rust.rustcTarget}-egl-ganesh-gl-jpegd-jpege-svg-textlayout-vulkan-wayland-webpd-webpe-x11.tar.gz";
+    url = "https://github.com/marc2332/rust-skia/releases/download/0.105.0-beta.5/skia-binaries-6a7e5d76555788b351d5-${stdenv.hostPlatform.rust.rustcTarget}-jpegd-jpege-svg-textlayout-webpd-webpe.tar.gz";
     hash =
       {
-        x86_64-linux = "sha256-xjHgsLCRicol7ywiXUHg1A5hjvfoQ75xg8e6+HJgwFw=";
-        aarch64-linux = "sha256-WmvkJb5ianDLRTzbmNtbp1ugetBq8cqfp7G/cLne2VM=";
+        x86_64-linux = "sha256-SrriiHhf2PXWeSOSDKjbgeLKqarvTMkoZR8omfR64vY=";
+        aarch64-linux = "sha256-7EaqPzIF7WeR+59MSFVngEkuG02Hmx2oSjhyBx5GwWA=";
       }
       .${stdenv.hostPlatform.system};
   };
@@ -59,9 +56,7 @@ let
       dbus
       fontconfig
       freetype
-      libGL
       openssl
-      wayland
     ];
   };
 in
@@ -141,15 +136,13 @@ fzLib.buildRustPackage (
           ]
         } \
         --prefix LD_LIBRARY_PATH : ${
-          # winit and the Vulkan renderer load these at run time.
+          # winit loads these at run time.
           lib.makeLibraryPath [
             libX11
-            libXcursor
+            libXfixes
             libXi
-            libXrender
             libxcb
             libxkbcommon
-            vulkan-loader
             wayland
           ]
         } \

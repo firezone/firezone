@@ -7,7 +7,7 @@ This crate houses a GUI client for Linux and Windows.
 To compile natively for x86_64 Linux:
 
 1. [Install rustup](https://rustup.rs/)
-1. `sudo apt-get install build-essential curl file pkg-config libdbus-1-dev libegl-dev libfontconfig-dev libfreetype-dev libgl-dev libgles-dev libssl-dev libwayland-dev wget`
+1. `sudo apt-get install build-essential curl file pkg-config libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev wget`
 1. The `firezone-client` group, which the installer creates in production. The GUI checks
    for membership at startup and the Tunnel service's socket is group-readable only:
 

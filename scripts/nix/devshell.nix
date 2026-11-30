@@ -8,9 +8,7 @@
   dbus,
   fontconfig,
   freetype,
-  libGL,
   openssl,
-  wayland,
 }:
 
 mkShell {
@@ -23,8 +21,6 @@ mkShell {
     dbus
     fontconfig
     freetype
-    libGL
     openssl
-    wayland
   ];
 }
