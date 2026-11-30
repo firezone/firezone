@@ -24,7 +24,7 @@ use itertools::Itertools as _;
 use logging::err_with_src;
 use problem_details::ProblemDetails;
 use secrecy::{ExposeSecret as _, SecretString};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use socket_factory::{SocketFactory, TcpSocket, TcpStream};
 use std::task::{Context, Poll, Waker};
 use tokio_tungstenite::tungstenite::http::header::RETRY_AFTER;
@@ -46,7 +46,7 @@ const INITIAL_CONNECT_MAX_ELAPSED_TIME: Duration = Duration::from_secs(15);
 const INITIAL_CONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How often we send a WebSocket ping. The portal closes a connection that sends nothing for 37s.
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
+const PING_INTERVAL: Duration = Duration::from_secs(10);
 
 /// We reconnect when this many pings in a row are unanswered.
 const MAX_UNANSWERED_PINGS: usize = 3;
@@ -54,10 +54,7 @@ const MAX_UNANSWERED_PINGS: usize = 3;
 /// Overall timeout for a single connection attempt (TCP + TLS + WebSocket handshake).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// A connection to the portal over a plain WebSocket.
-///
-/// Every frame is a JSON text frame `{"event": name, "payload": object}`, in both directions.
-/// There is no topic, join or reply: the portal sends `init` once the connection is up.
+/// The WebSocket connection to the portal.
 pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     state: State<TOutboundMsg>,
     waker: Option<Waker>,
@@ -69,9 +66,7 @@ pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     url_prototype: LoginUrl<TFinish>,
     last_url: Option<Url>,
     user_agent: String,
-    /// The optional authentication token, sent via X-Authorization when present.
-    token: Option<SecretString>,
-    /// More secret headers for the upgrade request.
+    /// Secret headers for the upgrade request, such as the authentication token.
     headers: Vec<(&'static str, SecretString)>,
     make_initial_backoff: Box<dyn Fn() -> ExponentialBackoff + Send>,
     make_reconnect_backoff: Box<dyn Fn() -> ExponentialBackoff + Send>,
@@ -102,7 +97,6 @@ async fn create_and_connect_websocket(
     addresses: Vec<SocketAddr>,
     host: String,
     user_agent: String,
-    token: Option<SecretString>,
     headers: Vec<(&'static str, SecretString)>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     connect_timeout: Duration,
@@ -125,7 +119,7 @@ async fn create_and_connect_websocket(
 
         let connector = tls_client_config.map(Connector::Rustls);
         let (stream, _) = client_async_tls_with_config(
-            make_request(url, host, user_agent, token.as_ref(), &headers),
+            make_request(url, host, user_agent, &headers),
             socket,
             None,
             connector,
@@ -274,6 +268,18 @@ impl Error {
     /// 409 rather than 401. A 401 without a specific code maps to
     /// [`Error::AuthenticationFailed`], as does one without problem details at all,
     /// e.g. an error page from an intermediary proxy.
+    /// Classifies a close frame by its code. The portal closes with a code in the 4000 range when
+    /// the device must not reconnect with the same credential.
+    fn from_close_frame(frame: &CloseFrame) -> Option<Self> {
+        match u16::from(frame.code) {
+            4001 => Some(Error::InvalidToken),
+            4002 => Some(Error::CertificateRejected(
+                "This device's certificate has been revoked".to_owned(),
+            )),
+            _ => None,
+        }
+    }
+
     fn from_rejection(response: &tungstenite::handshake::client::Response) -> Option<Self> {
         let problem = ProblemDetails::from_response(response).unwrap_or_default();
         let detail = problem
@@ -454,8 +460,11 @@ where
             was_connected: false,
             url_prototype: url,
             user_agent,
-            token: token.into(),
-            headers: Vec::new(),
+            headers: token
+                .into()
+                .map(|token| ("X-Authorization", bearer(&token)))
+                .into_iter()
+                .collect(),
             state: State::Closed,
             socket_factory,
             waker: None,
@@ -509,7 +518,6 @@ where
                 .collect();
             let host = self.host();
             let user_agent = self.user_agent.clone();
-            let token = self.token.clone();
             let headers = self.headers.clone();
             let socket_factory = self.socket_factory.clone();
             let tls_client_config = self.url_prototype.tls_client_config();
@@ -525,7 +533,6 @@ where
                     addresses,
                     host,
                     user_agent,
-                    token,
                     headers,
                     socket_factory,
                     CONNECT_TIMEOUT,
@@ -606,8 +613,8 @@ where
                         self.state = State::Connected(Connected {
                             stream,
                             heartbeat: tokio::time::interval_at(
-                                tokio::time::Instant::now() + HEARTBEAT_INTERVAL,
-                                HEARTBEAT_INTERVAL,
+                                tokio::time::Instant::now() + PING_INTERVAL,
+                                PING_INTERVAL,
                             ),
                             unanswered_pings: 0,
                             pending_messages: VecDeque::with_capacity(MAX_BUFFERED_MESSAGES),
@@ -744,6 +751,11 @@ where
                         }
                     };
 
+                    if let Some(error) = frame.as_ref().and_then(Error::from_close_frame) {
+                        self.state = State::Closing(close_websocket(stream).boxed());
+                        return Poll::Ready(Err(error));
+                    }
+
                     // If an endpoint receives a Close frame and did not previously send a Close frame,
                     // the endpoint MUST send a Close frame in response.
                     // See <https://datatracker.ietf.org/doc/html/rfc6455#section-5.5.1>.
@@ -762,14 +774,9 @@ where
                 Poll::Ready(Some(Ok(Message::Text(message)))) => {
                     tracing::trace!(target: "wire::api::recv", %message);
 
-                    match serde_json::from_str::<Inbound<TInboundMsg>>(&message) {
-                        Ok(Inbound::Message(msg)) => {
+                    match serde_json::from_str::<TInboundMsg>(&message) {
+                        Ok(msg) => {
                             return Poll::Ready(Ok(Event::Message { msg }));
-                        }
-                        Ok(Inbound::Disconnect {
-                            reason: DisconnectReason::TokenExpired,
-                        }) => {
-                            return Poll::Ready(Err(Error::InvalidToken));
                         }
                         Err(e) if e.is_io() || e.is_eof() => {
                             self.handle_internal_error(InternalError::Serde(e));
@@ -844,20 +851,10 @@ pub enum Event<TInboundMsg> {
     Connected,
 }
 
-/// A message from the portal.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "event", content = "payload")]
-enum Inbound<T> {
-    #[serde(rename = "disconnect")]
-    Disconnect { reason: DisconnectReason },
-    #[serde(untagged)]
-    Message(T),
-}
+fn bearer(token: &SecretString) -> SecretString {
+    let token = token.expose_secret().replace(char::is_whitespace, "");
 
-#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum DisconnectReason {
-    TokenExpired,
+    SecretString::from(format!("Bearer {token}"))
 }
 
 // This is basically the same as tungstenite does but we add some new headers (namely user-agent)
@@ -865,7 +862,6 @@ fn make_request(
     url: Url,
     host: String,
     user_agent: String,
-    token: Option<&SecretString>,
     headers: &[(&'static str, SecretString)],
 ) -> Request {
     let r: [u8; 16] = rand::random();
@@ -881,19 +877,8 @@ fn make_request(
         .header("Sec-WebSocket-Key", key)
         .header("User-Agent", user_agent);
 
-    if let Some(token) = token {
-        let token = token
-            .expose_secret()
-            .replace(|c: char| c.is_whitespace(), "");
-
-        builder = builder.header("X-Authorization", format!("Bearer {token}"));
-    }
-
     for (name, value) in headers {
-        builder = builder.header(
-            *name,
-            value.expose_secret().replace(char::is_whitespace, ""),
-        );
+        builder = builder.header(*name, value.expose_secret().replace(char::is_control, ""));
     }
 
     builder
@@ -904,6 +889,7 @@ fn make_request(
 
 #[cfg(test)]
 mod tests {
+    use serde::Deserialize;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     #[test]
@@ -990,28 +976,33 @@ mod tests {
     fn can_deserialize_inbound_message() {
         let msg = r#"{"event": "shout", "payload": {"hello": "world"}}"#;
 
-        let msg = serde_json::from_str::<Inbound<Msg>>(msg).unwrap();
+        let msg = serde_json::from_str::<Msg>(msg).unwrap();
 
         assert_eq!(
             msg,
-            Inbound::Message(Msg::Shout {
+            Msg::Shout {
                 hello: "world".to_owned()
-            })
+            }
         );
     }
 
     #[test]
-    fn token_expired() {
-        let msg = r#"{"event": "disconnect", "payload": {"reason": "token_expired"}}"#;
+    fn close_codes_for_a_credential_are_terminal() {
+        let close = |code: u16| CloseFrame {
+            code: code.into(),
+            reason: Default::default(),
+        };
 
-        let msg = serde_json::from_str::<Inbound<Msg>>(msg).unwrap();
-
-        assert_eq!(
-            msg,
-            Inbound::Disconnect {
-                reason: DisconnectReason::TokenExpired
-            }
-        );
+        assert!(matches!(
+            Error::from_close_frame(&close(4001)),
+            Some(Error::InvalidToken)
+        ));
+        assert!(matches!(
+            Error::from_close_frame(&close(4002)),
+            Some(Error::CertificateRejected(_))
+        ));
+        assert!(Error::from_close_frame(&close(1000)).is_none());
+        assert!(Error::from_close_frame(&close(1012)).is_none());
     }
 
     #[tokio::test]
@@ -1105,7 +1096,6 @@ mod tests {
             vec![addr],
             "127.0.0.1".to_string(),
             "test-agent".to_string(),
-            Some(SecretString::from("test-token".to_string())),
             Vec::new(),
             Arc::new(socket_factory::tcp),
             Duration::from_secs(2),
@@ -1125,10 +1115,12 @@ mod tests {
             Url::parse("ws://example.com/websocket").unwrap(),
             "example.com".to_string(),
             "test-agent".to_string(),
-            Some(&SecretString::from(
-                "valid-token-part\ninjected".to_string(),
-            )),
-            &[],
+            &[(
+                "X-Authorization",
+                bearer(&SecretString::from(
+                    "valid-token-part\ninjected".to_string(),
+                )),
+            )],
         );
 
         assert_eq!(
@@ -1143,10 +1135,12 @@ mod tests {
             Url::parse("ws://example.com/websocket").unwrap(),
             "example.com".to_string(),
             "test-agent".to_string(),
-            Some(&SecretString::from(
-                "valid-token-part\rinjected".to_string(),
-            )),
-            &[],
+            &[(
+                "X-Authorization",
+                bearer(&SecretString::from(
+                    "valid-token-part\rinjected".to_string(),
+                )),
+            )],
         );
 
         assert_eq!(
@@ -1156,28 +1150,17 @@ mod tests {
     }
 
     #[test]
-    fn make_request_omits_authorization_without_token() {
-        let request = make_request(
-            Url::parse("ws://example.com/websocket").unwrap(),
-            "example.com".to_string(),
-            "test-agent".to_string(),
-            None,
-            &[],
-        );
-
-        assert!(!request.headers().contains_key("X-Authorization"));
-    }
-
-    #[test]
     fn make_request_accepts_valid_token() {
         let request = make_request(
             Url::parse("ws://example.com/websocket").unwrap(),
             "example.com".to_string(),
             "test-agent".to_string(),
-            Some(&SecretString::from(
-                "a-perfectly-valid.token_123".to_string(),
-            )),
-            &[],
+            &[(
+                "X-Authorization",
+                bearer(&SecretString::from(
+                    "a-perfectly-valid.token_123".to_string(),
+                )),
+            )],
         );
 
         assert_eq!(

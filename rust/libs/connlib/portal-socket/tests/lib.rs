@@ -16,6 +16,7 @@ use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::task::JoinError;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
 use tokio_tungstenite::tungstenite::{Message, http};
 
 #[tokio::test]
@@ -82,21 +83,33 @@ async fn sends_secret_headers_with_the_upgrade_request() {
 }
 
 #[tokio::test]
-async fn token_expired_disconnect_requires_sign_in() {
+async fn token_expired_close_requires_sign_in() {
     let _guard = logging::test("debug,wire::api=trace");
 
-    let (server, port) = spawn_websocket_server(|text| match text {
-        BAR_REQUEST => r#"{"event":"disconnect","payload":{"reason":"token_expired"}}"#,
-        other => panic!("Unexpected message: {other}"),
-    })
-    .await;
+    let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+        ws.close(Some(CloseFrame {
+            code: CloseCode::from(4001),
+            reason: "token_expired".into(),
+        }))
+        .await
+        .unwrap();
+
+        while ws.next().await.is_some() {}
+    });
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
 
     connect(&mut channel, Duration::ZERO);
-    poll_until_connected(&mut channel).await;
-    channel.send(OutboundMsg::Bar).unwrap();
 
-    let error = future::poll_fn(|cx| channel.poll(cx)).await.unwrap_err();
+    let error = loop {
+        if let Err(e) = future::poll_fn(|cx| channel.poll(cx)).await {
+            break e;
+        }
+    };
 
     assert!(error.requires_sign_in(), "got {error:?}");
     server.abort();
