@@ -412,7 +412,7 @@ defmodule Portal.Telemetry do
     meter = :opentelemetry_experimental.get_meter()
     node_attrs = %{"node_name" => System.get_env("NODE_NAME", to_string(node()))}
     register_vm_instruments(meter, node_attrs)
-    register_socket_instruments(meter, node_attrs)
+    register_socket_instruments(meter, %{"node_name" => to_string(node())})
     register_application_instruments(meter)
   end
 

@@ -73,6 +73,7 @@ defmodule PortalAPI.Client.Socket do
         {:error, reason} ->
           handle_certificate_authentication_error(reason)
       end
+      |> PortalAPI.Sockets.register_connected()
     end
   end
 

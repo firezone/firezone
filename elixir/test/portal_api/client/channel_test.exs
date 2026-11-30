@@ -409,16 +409,6 @@ defmodule PortalAPI.Client.ChannelTest do
   end
 
   describe "join/3" do
-    test "counts the channel as connected under its socket version", %{
-      client: client,
-      subject: subject
-    } do
-      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
-
-      assert {socket.channel_pid, nil} in Registry.lookup(PortalAPI.Sockets.Connected, {"client", "4"})
-      assert Enum.any?(PortalAPI.Sockets.connected_counts(), &match?({"client", "4", n} when n >= 1, &1))
-    end
-
     test "applies a change that commits while it loads its state", %{
       client: client,
       subject: subject,

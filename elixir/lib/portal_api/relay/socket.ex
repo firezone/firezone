@@ -44,6 +44,7 @@ defmodule PortalAPI.Relay.Socket do
            :ok <- PortalAPI.Sockets.RateLimit.check(connect_info, token: encoded_token) do
         do_connect(encoded_token, attrs, socket, connect_info)
       end
+      |> PortalAPI.Sockets.register_connected()
     end
   end
 
