@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use client_ipc::{self as ipc, ClientRead, ClientWrite, SocketId};
 use freya::{
     prelude::*,
-    winit::{event_loop::EventLoop, window::WindowId},
+    winit::{dpi::PhysicalPosition, event_loop::EventLoop, window::WindowId},
 };
 use futures::SinkExt as _;
 use gui_ipc::{ClientMsg, ServerMsg};
@@ -118,6 +118,27 @@ fn window_config() -> WindowConfig {
         .with_transparency(true)
         .with_background(Color::TRANSPARENT)
         .with_resizable(false)
+        .with_window_attributes(|attributes, event_loop| {
+            let Some(monitor) = event_loop
+                .primary_monitor()
+                .or_else(|| event_loop.available_monitors().next())
+            else {
+                return attributes;
+            };
+            let (Some(origin), Some(mode)) = (monitor.position(), monitor.current_video_mode())
+            else {
+                return attributes;
+            };
+            let scale = monitor.scale_factor();
+            let centre = |origin: i32, screen: u32, window: f64| {
+                origin + (f64::from(screen) - window * scale) as i32 / 2
+            };
+
+            attributes.with_position(PhysicalPosition::new(
+                centre(origin.x, mode.size().width, ui::WINDOW_SIZE.0),
+                centre(origin.y, mode.size().height, ui::WINDOW_SIZE.1),
+            ))
+        })
 }
 
 impl GuiIntegration for FreyaIntegration {
