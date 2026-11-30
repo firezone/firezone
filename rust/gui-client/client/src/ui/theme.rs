@@ -139,6 +139,17 @@ pub(crate) fn theme(preferred: PreferredTheme) -> Theme {
         },
     );
     theme.set_theme(
+        "button_layout",
+        ButtonLayoutThemePreference {
+            font_size: Preference::Reference(TextRole::Control.key()),
+            padding: Gaps::new(9., 14., 9., 14.).into(),
+            margin: Gaps::new_all(0.).into(),
+            corner_radius: Preference::Reference(CornerRadiusRole::Md.key()),
+            width: Size::Inner.into(),
+            height: Size::Inner.into(),
+        },
+    );
+    theme.set_theme(
         "circular_loader",
         CircularLoaderThemePreference {
             primary_color: p.brand.into(),
