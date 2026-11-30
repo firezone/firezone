@@ -11,7 +11,7 @@ license = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 connlib-model = { workspace = true }
-gui-ipc = { workspace = true }
+ipc-messages = { workspace = true }
 secrecy = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 tracing = { workspace = true }

@@ -2608,7 +2608,7 @@ dependencies = [
  "clap_complete",
  "connlib-model",
  "embed-resource",
- "gui-ipc",
+ "ipc-messages",
  "secrecy",
  "tokio",
  "tracing",
@@ -2687,10 +2687,10 @@ dependencies = [
  "flow-log-upload",
  "flow-log-writer",
  "futures",
- "gui-ipc",
  "hex",
  "ip-packet",
  "ip_network",
+ "ipc-messages",
  "jiff",
  "keyring-core",
  "known-dirs",
@@ -3557,20 +3557,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gui-ipc"
-version = "0.1.0"
-dependencies = [
- "anyhow-ext",
- "client-ipc",
- "connlib-model",
- "futures",
- "secrecy",
- "serde",
- "thiserror 2.0.21",
- "url",
-]
-
-[[package]]
 name = "gui-smoke-test"
 version = "0.1.0"
 dependencies = [
@@ -4338,6 +4324,20 @@ name = "ip_network_table-deps-treebitmap"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e537132deb99c0eb4b752f0346b6a836200eaaa3516dd7e5514b63930a09e5d"
+
+[[package]]
+name = "ipc-messages"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "client-ipc",
+ "connlib-model",
+ "futures",
+ "secrecy",
+ "serde",
+ "thiserror 2.0.21",
+ "url",
+]
 
 [[package]]
 name = "ipconfig"

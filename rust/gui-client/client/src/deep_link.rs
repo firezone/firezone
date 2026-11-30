@@ -2,7 +2,7 @@
 
 use crate::{auth, settings::ControlPlane};
 use anyhow::{Context as _, Result, bail};
-use gui_ipc::{ClientMsg, ServerMsg};
+use ipc_messages::{ClientMsg, ServerMsg};
 use secrecy::SecretString;
 use url::Url;
 
@@ -25,7 +25,7 @@ mod imp;
 pub use imp::register;
 
 pub async fn open(url: url::Url) -> Result<()> {
-    let response = gui_ipc::request(ClientMsg::Deeplink(url)).await?;
+    let response = ipc_messages::request(ClientMsg::Deeplink(url)).await?;
 
     anyhow::ensure!(response == ServerMsg::Ack);
 

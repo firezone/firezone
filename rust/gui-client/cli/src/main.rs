@@ -4,7 +4,7 @@ use crate::cli::{Cli, Cmd, HostCandidatesCmd, InternetResourceCmd, ResourcesCmd}
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use clap::Parser as _;
 use connlib_model::ResourceView;
-use gui_ipc::{ClientMsg, NotRunning, ServerError, ServerMsg, TunnelStatus};
+use ipc_messages::{ClientMsg, NotRunning, ServerError, ServerMsg, TunnelStatus};
 use secrecy::SecretString;
 use std::{
     io::{BufRead as _, IsTerminal as _},
@@ -171,7 +171,7 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command() {
         Cmd::Status => {
             let reply = rt
-                .block_on(gui_ipc::request(ClientMsg::Status))
+                .block_on(ipc_messages::request(ClientMsg::Status))
                 .context("Failed to query status")?;
             let ServerMsg::Status(status) = reply else {
                 bail!("Unexpected reply: {reply:?}");
@@ -274,7 +274,7 @@ fn non_empty(value: &str) -> Option<String> {
 
 fn list_resources(rt: &Runtime) -> Result<()> {
     let reply = rt
-        .block_on(gui_ipc::request(ClientMsg::ListResources))
+        .block_on(ipc_messages::request(ClientMsg::ListResources))
         .context("Failed to list resources")?;
     let ServerMsg::Resources(resources) = reply else {
         bail!("Unexpected reply: {reply:?}");
@@ -312,7 +312,9 @@ fn remove_host_candidate(rt: &Runtime, ip: IpAddr) -> Result<()> {
 }
 
 fn host_candidates(rt: &Runtime) -> Result<Vec<IpAddr>> {
-    let reply = rt.block_on(gui_ipc::request(ClientMsg::ListAdditionalHostCandidates))?;
+    let reply = rt.block_on(ipc_messages::request(
+        ClientMsg::ListAdditionalHostCandidates,
+    ))?;
     let ServerMsg::AdditionalHostCandidates(ips) = reply else {
         bail!("Unexpected reply: {reply:?}");
     };
@@ -321,7 +323,7 @@ fn host_candidates(rt: &Runtime) -> Result<Vec<IpAddr>> {
 }
 
 fn expect_ack(rt: &Runtime, msg: ClientMsg) -> Result<()> {
-    let reply = rt.block_on(gui_ipc::request(msg))?;
+    let reply = rt.block_on(ipc_messages::request(msg))?;
 
     anyhow::ensure!(reply == ServerMsg::Ack, "Unexpected reply: {reply:?}");
 
