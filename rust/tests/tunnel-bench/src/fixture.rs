@@ -423,7 +423,7 @@ impl Network {
             instant: std::time::Instant::now(),
         };
         let now = anchor.timestamp;
-        let relay = Relay::new(now, anchor);
+        let relay = Relay::new(now);
 
         let mut gateway = Host::new(
             GatewayState::new([2; 32], now, anchor),
@@ -826,11 +826,10 @@ struct Relay {
     /// The ports of its allocations.
     allocations: BTreeSet<u16>,
     started: Timestamp,
-    anchor: clock::Anchor,
 }
 
 impl Relay {
-    fn new(now: Timestamp, anchor: clock::Anchor) -> Self {
+    fn new(now: Timestamp) -> Self {
         let mut server = relay_server_proto::Server::new(
             IpAddr::V4(*RELAY_SOCKET.ip()),
             StdRng::seed_from_u64(0),
@@ -843,7 +842,6 @@ impl Relay {
             server,
             allocations: BTreeSet::new(),
             started: now,
-            anchor,
         }
     }
 
@@ -886,12 +884,10 @@ impl Relay {
         let mut datagrams = Vec::new();
 
         if to == RELAY_SOCKET.into() {
-            if let Some((port, peer)) = self.server.handle_client_input(
-                payload,
-                ClientSocket::new(from),
-                self.anchor.to_instant(now),
-                now.into(),
-            ) {
+            if let Some((port, peer)) =
+                self.server
+                    .handle_client_input(payload, ClientSocket::new(from), now)
+            {
                 let from = SocketAddr::new(to.ip(), port.value());
                 datagrams.push((from, peer.into_socket(), payload[4..].to_vec()));
             }
@@ -899,7 +895,7 @@ impl Relay {
             payload,
             PeerSocket::new(from),
             AllocationPort::new(to.port()),
-            self.anchor.to_instant(now),
+            now,
         ) {
             let mut message = vec![0; 4];
             let len = u16::try_from(payload.len()).unwrap();

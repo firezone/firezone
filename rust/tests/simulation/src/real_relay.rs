@@ -33,7 +33,6 @@ pub(crate) struct RealRelay {
     pub(crate) out_of_capacity: bool,
 
     created_at: Timestamp,
-    pub(crate) anchor: clock::Anchor,
 }
 
 /// How long the credentials are valid that the tunnel simulation hands out.
@@ -66,7 +65,6 @@ impl RealRelay {
         ip4: Option<Ipv4Addr>,
         ip6: Option<Ipv6Addr>,
         created_at: Timestamp,
-        anchor: clock::Anchor,
     ) -> Self {
         let mut server = relay_server_proto::Server::new(
             IpStack::from((ip4, ip6)),
@@ -81,7 +79,6 @@ impl RealRelay {
             allocations: Default::default(),
             out_of_capacity: false,
             created_at,
-            anchor,
         }
     }
 
@@ -160,12 +157,7 @@ impl RealRelay {
             });
         }
 
-        let (port, peer) = self.server.handle_client_input(
-            &payload,
-            client,
-            self.anchor.to_instant(now),
-            now.into(),
-        )?;
+        let (port, peer) = self.server.handle_client_input(&payload, client, now)?;
 
         let payload = Bytes::copied_from(
             ChannelData::parse(&payload)
@@ -250,9 +242,7 @@ impl RealRelay {
         port: AllocationPort,
         now: Timestamp,
     ) -> Option<Transmit> {
-        let (client, channel) =
-            self.server
-                .handle_peer_traffic(&payload, peer, port, self.anchor.to_instant(now))?;
+        let (client, channel) = self.server.handle_peer_traffic(&payload, peer, port, now)?;
 
         let mut header = [0; 4];
         relay_server_proto::ChannelData::encode_header_to_slice(
@@ -301,7 +291,6 @@ impl Host<RealRelay> {
     /// Steps the relay with what is due at `now` and puts what it sent onto the network.
     pub(crate) fn step(&mut self, transmits: &mut BufferedTransmits, now: Timestamp) {
         self.exec_mut(|r| {
-            let now = r.anchor.to_instant(now);
             if r.server.poll_timeout().is_some_and(|t| t <= now) {
                 r.server.handle_timeout(now)
             }

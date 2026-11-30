@@ -38,13 +38,13 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD_NO_PAD;
 use bytecodec::Encode;
 use hmac::{Hmac, KeyInit as _, Mac as _};
+use jiff::{SignedDuration, Timestamp};
 use once_cell::sync::Lazy;
 use secrecy::{ExposeSecret, SecretString};
 use sha2::digest::FixedOutput;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::net::IpAddr;
-use std::time::{Duration, SystemTime};
 use stun_codec::Message;
 use stun_codec::rfc5389::attributes::{MessageIntegrity, Realm, Username};
 use uuid::Uuid;
@@ -60,7 +60,7 @@ pub(crate) trait MessageIntegrityExt {
         &self,
         relay_secret: &SecretString,
         username: &str,
-        now: SystemTime,
+        now: Timestamp,
     ) -> Result<AllocationKey, Error>;
 }
 
@@ -69,11 +69,14 @@ impl MessageIntegrityExt for MessageIntegrity {
         &self,
         relay_secret: &SecretString,
         username: &str,
-        now: SystemTime,
+        now: Timestamp,
     ) -> Result<AllocationKey, Error> {
         let username = parse_username(username)?;
         let expiry = username.expiry();
-        let expires_at = systemtime_from_unix(expiry).ok_or(Error::InvalidUsername)?;
+        let expires_at = i64::try_from(expiry)
+            .ok()
+            .and_then(|s| Timestamp::from_second(s).ok())
+            .ok_or(Error::InvalidUsername)?;
 
         if expires_at < now {
             return Err(Error::Expired);
@@ -176,14 +179,14 @@ impl fmt::Debug for Nonces {
 
 impl Nonces {
     /// How long a single time window is.
-    pub(crate) const WINDOW: Duration = Duration::from_secs(10 * 60);
+    pub(crate) const WINDOW: SignedDuration = SignedDuration::from_secs(10 * 60);
 
     pub(crate) fn new(key: [u8; 32]) -> Self {
         Self { key }
     }
 
     /// Returns a valid nonce for the given client.
-    pub(crate) fn issue(&self, client: ClientSocket, now: SystemTime) -> String {
+    pub(crate) fn issue(&self, client: ClientSocket, now: Timestamp) -> String {
         let window = window_at(now);
         let tag = self.mac(client, window).finalize().into_bytes();
 
@@ -195,7 +198,7 @@ impl Nonces {
         &self,
         client: ClientSocket,
         nonce: &str,
-        now: SystemTime,
+        now: Timestamp,
     ) -> Result<(), Error> {
         let (window, tag) = nonce.split_once(':').ok_or(Error::UnknownNonce)?;
         let window = window.parse::<u64>().map_err(|_| Error::UnknownNonce)?;
@@ -230,11 +233,8 @@ impl Nonces {
     }
 }
 
-fn window_at(now: SystemTime) -> u64 {
-    now.duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        / Nonces::WINDOW.as_secs()
+fn window_at(now: Timestamp) -> u64 {
+    now.as_second().max(0) as u64 / Nonces::WINDOW.as_secs() as u64
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -348,13 +348,6 @@ fn generate_password_for_username(
     generate_password(relay_secret, username.as_str())
 }
 
-/// Converts a UNIX timestamp in seconds to a [`SystemTime`].
-///
-/// Returns [`None`] if the timestamp is too far in the future to be represented as a [`SystemTime`].
-pub(crate) fn systemtime_from_unix(seconds: u64) -> Option<SystemTime> {
-    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +355,8 @@ mod tests {
     use std::net::SocketAddr;
     use stun_codec::rfc5389::methods::BINDING;
     use stun_codec::{Message, MessageClass, TransactionId};
+
+    const NOW: Timestamp = Timestamp::constant(1685200000, 0);
 
     const RELAY_SECRET_1: &str = "4c98bf59c99b3e467ecd7cf9d6b3e5279645fca59be67bc5bb4af3cf653761ab";
     const RELAY_SECRET_2: &str = "7e35e34801e766a6a29ecb9e22810ea4e3476c2b37bf75882edf94a68b1d9607";
@@ -404,7 +399,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             "1685200000:account:n23JJ2wKKtt30oXi",
-            systemtime_from_unix(1685200000 - 1000).unwrap(),
+            NOW - SignedDuration::from_secs(1000),
         );
 
         assert_eq!(result.unwrap().account.to_string(), account);
@@ -430,7 +425,7 @@ mod tests {
                 .verify(
                     &RELAY_SECRET_1.into(),
                     &username,
-                    systemtime_from_unix(expiry - 1_000).unwrap(),
+                    Timestamp::from_second(expiry - 1_000).unwrap(),
                 )
                 .unwrap()
                 .account
@@ -443,7 +438,7 @@ mod tests {
             message_integrity.verify(
                 &RELAY_SECRET_1.into(),
                 &different_account,
-                systemtime_from_unix(expiry - 1_000).unwrap(),
+                Timestamp::from_second(expiry - 1_000).unwrap(),
             ),
             Err(Error::InvalidPassword)
         ));
@@ -461,7 +456,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             "1685199000:account:n23JJ2wKKtt30oXi",
-            systemtime_from_unix(1685200000).unwrap(),
+            NOW,
         );
 
         assert!(matches!(result.unwrap_err(), Error::Expired))
@@ -479,7 +474,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             "1685200000:account:n23JJ2wKKtt30oXi",
-            systemtime_from_unix(168520000 + 1000).unwrap(),
+            Timestamp::from_second(168520000 + 1000).unwrap(),
         );
 
         assert!(matches!(result.unwrap_err(), Error::InvalidPassword))
@@ -497,7 +492,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             "foobar",
-            systemtime_from_unix(168520000 + 1000).unwrap(),
+            Timestamp::from_second(168520000 + 1000).unwrap(),
         );
 
         assert!(matches!(result.unwrap_err(), Error::InvalidUsername))
@@ -511,7 +506,7 @@ mod tests {
         let result = message_integrity.verify(
             &RELAY_SECRET_1.into(),
             &format!("{}:account:{SAMPLE_USERNAME}", u64::MAX),
-            systemtime_from_unix(1685200000).unwrap(),
+            NOW,
         );
 
         assert!(matches!(result.unwrap_err(), Error::InvalidUsername))
@@ -520,20 +515,18 @@ mod tests {
     #[test]
     fn nonce_is_valid_for_the_client_it_was_issued_to() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
-        let nonce = nonces.issue(client_socket(1), now);
+        let nonce = nonces.issue(client_socket(1), NOW);
 
-        nonces.verify(client_socket(1), &nonce, now).unwrap();
+        nonces.verify(client_socket(1), &nonce, NOW).unwrap();
     }
 
     #[test]
     fn issues_the_same_nonce_within_one_window() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
-        let first = nonces.issue(client_socket(1), now);
-        let second = nonces.issue(client_socket(1), now + Duration::from_secs(1));
+        let first = nonces.issue(client_socket(1), NOW);
+        let second = nonces.issue(client_socket(1), NOW + SignedDuration::from_secs(1));
 
         assert_eq!(first, second);
     }
@@ -541,10 +534,9 @@ mod tests {
     #[test]
     fn issues_distinct_nonces_to_distinct_clients() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
-        let alice = nonces.issue(client_socket(1), now);
-        let bob = nonces.issue(client_socket(2), now);
+        let alice = nonces.issue(client_socket(1), NOW);
+        let bob = nonces.issue(client_socket(2), NOW);
 
         assert_ne!(alice, bob);
     }
@@ -552,25 +544,22 @@ mod tests {
     #[test]
     fn a_nonce_issued_to_one_client_is_invalid_for_another() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
-        let nonce = nonces.issue(client_socket(1), now);
+        let nonce = nonces.issue(client_socket(1), NOW);
 
         assert!(matches!(
-            nonces.verify(client_socket(2), &nonce, now).unwrap_err(),
+            nonces.verify(client_socket(2), &nonce, NOW).unwrap_err(),
             Error::UnknownNonce
         ));
     }
 
     #[test]
     fn a_nonce_issued_with_another_key_is_invalid() {
-        let now = systemtime_from_unix(1685200000).unwrap();
-
-        let nonce = Nonces::new([1; 32]).issue(client_socket(1), now);
+        let nonce = Nonces::new([1; 32]).issue(client_socket(1), NOW);
 
         assert!(matches!(
             Nonces::new([2; 32])
-                .verify(client_socket(1), &nonce, now)
+                .verify(client_socket(1), &nonce, NOW)
                 .unwrap_err(),
             Error::UnknownNonce
         ));
@@ -579,11 +568,10 @@ mod tests {
     #[test]
     fn malformed_nonces_are_invalid() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
         for nonce in ["", "foo", "1:", ":00", "x:00", "2808666:zz"] {
             assert!(matches!(
-                nonces.verify(client_socket(1), nonce, now).unwrap_err(),
+                nonces.verify(client_socket(1), nonce, NOW).unwrap_err(),
                 Error::UnknownNonce
             ));
         }
@@ -592,25 +580,23 @@ mod tests {
     #[test]
     fn a_nonce_stays_valid_in_the_next_window() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
-        let nonce = nonces.issue(client_socket(1), now);
+        let nonce = nonces.issue(client_socket(1), NOW);
 
         nonces
-            .verify(client_socket(1), &nonce, now + Nonces::WINDOW)
+            .verify(client_socket(1), &nonce, NOW + Nonces::WINDOW)
             .unwrap();
     }
 
     #[test]
     fn a_nonce_expires_after_two_windows() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
-        let nonce = nonces.issue(client_socket(1), now);
+        let nonce = nonces.issue(client_socket(1), NOW);
 
         assert!(matches!(
             nonces
-                .verify(client_socket(1), &nonce, now + Nonces::WINDOW * 2)
+                .verify(client_socket(1), &nonce, NOW + Nonces::WINDOW * 2)
                 .unwrap_err(),
             Error::StaleNonce
         ));
@@ -619,12 +605,11 @@ mod tests {
     #[test]
     fn a_nonce_from_a_future_window_is_stale() {
         let nonces = Nonces::new([1; 32]);
-        let now = systemtime_from_unix(1685200000).unwrap();
 
-        let nonce = nonces.issue(client_socket(1), now + Nonces::WINDOW);
+        let nonce = nonces.issue(client_socket(1), NOW + Nonces::WINDOW);
 
         assert!(matches!(
-            nonces.verify(client_socket(1), &nonce, now).unwrap_err(),
+            nonces.verify(client_socket(1), &nonce, NOW).unwrap_err(),
             Error::StaleNonce
         ));
     }

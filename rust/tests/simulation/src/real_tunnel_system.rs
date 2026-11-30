@@ -130,7 +130,7 @@ impl RealTunnelSystem {
             .iter()
             .map(|(rid, relay)| {
                 let relay = relay.map(
-                    |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, clock.now(), clock.anchor()),
+                    |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, clock.now()),
                     debug_span!("relay", %rid),
                 );
 
@@ -1533,7 +1533,7 @@ impl RealTunnelSystem {
                 (
                     relay_id,
                     relay.map(
-                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now, self.clock.anchor()),
+                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now),
                         debug_span!("relay", %relay_id),
                     ),
                 )
@@ -1578,7 +1578,7 @@ impl RealTunnelSystem {
                 (
                     rid,
                     relay.map(
-                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now, self.clock.anchor()),
+                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now),
                         debug_span!("relay", %rid),
                     ),
                 )

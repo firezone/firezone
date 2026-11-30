@@ -189,10 +189,7 @@ impl RealRelaySystem {
         let (relay_ip4, relay_ip6) = model.relay.interfaces(model.relay.stack);
 
         Self {
-            relay: host(
-                RealRelay::new(0, relay_ip4, relay_ip6, start, clock.anchor()),
-                &model.relay,
-            ),
+            relay: host(RealRelay::new(0, relay_ip4, relay_ip6, start), &model.relay),
             clock,
             transmits: BufferedTransmits::default(),
             credentials_expire_at: model.credentials_expire_at,
@@ -249,12 +246,7 @@ impl RealRelaySystem {
             }
             Transition::RebootRelay => {
                 self.relay_boots += 1;
-                self.relay = new_relay(
-                    self.relay_boots,
-                    &self.relay,
-                    self.clock.now(),
-                    self.clock.anchor(),
-                );
+                self.relay = new_relay(self.relay_boots, &self.relay, self.clock.now());
             }
             Transition::Partition { duration } => {
                 self.client.set_offline();
@@ -533,12 +525,8 @@ impl RealRelaySystem {
         let request = stun::request(ForeignRequest::Allocate, None).expect("request is valid");
 
         let answer = self.relay.exec_mut(|r| {
-            r.server.handle_client_input(
-                &request,
-                ClientSocket::new(socket),
-                r.anchor.to_instant(now),
-                now.into(),
-            );
+            r.server
+                .handle_client_input(&request, ClientSocket::new(socket), now);
             r.server.next_command()
         });
         let Some(Command::SendMessage { payload, .. }) = answer else {
@@ -878,14 +866,9 @@ impl ExecMutScope for RealAllocation {
 }
 
 /// A relay that boots with the interfaces, latency and port of `like`.
-fn new_relay<T>(
-    boot: u64,
-    like: &Host<T>,
-    now: Timestamp,
-    anchor: clock::Anchor,
-) -> Host<RealRelay> {
+fn new_relay<T>(boot: u64, like: &Host<T>, now: Timestamp) -> Host<RealRelay> {
     let mut relay = Host::new(
-        RealRelay::new(boot, like.ip4, like.ip6, now, anchor),
+        RealRelay::new(boot, like.ip4, like.ip6, now),
         like.latency(),
         like.port,
     );

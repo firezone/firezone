@@ -9,13 +9,14 @@ use anyhow::{Context, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{http_health_check, signals};
 use clap::Parser;
+use clock::Clock;
 use eventloop_budget::Budget;
 use firezone_relay::sockets::Sockets;
 use firezone_relay::{
     AddressFamily, AllocationPort, ChannelData, ClientSocket, Command, IpStack, PeerSocket, Server,
-    Sleep, ThroughputLimit, auth::AccountId, ebpf, sockets,
+    ThroughputLimit, auth::AccountId, ebpf, sockets,
 };
-use futures::{FutureExt, future};
+use futures::future;
 use logging::{FilterReloadHandle, err_with_src, sentry_layer};
 use phoenix_channel::{Event, LoginUrl, NoParams, PhoenixChannel, get_user_agent};
 use rand::rngs::StdRng;
@@ -26,12 +27,11 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Poll, ready};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 use stun_codec::rfc5766::attributes::ChannelNumber;
 use telemetry::RELAY_DSN;
 use tokio::sync::mpsc;
@@ -500,7 +500,7 @@ struct Eventloop<R> {
 
     server: Server<R>,
     event_rx: mpsc::Receiver<Result<IngressMessages, phoenix_channel::Error>>,
-    sleep: Sleep,
+    clock: Clock,
 
     ebpf: Option<ebpf::Program>,
 
@@ -561,7 +561,7 @@ where
         Ok(Self {
             server,
             event_rx,
-            sleep: Sleep::default(),
+            clock: Clock::new(),
             stats_log_interval: tokio::time::interval(STATS_LOG_INTERVAL),
             last_num_bytes_relayed: 0,
             last_rate_limited_packets: ebpf::RateLimitedPackets::default(),
@@ -694,8 +694,7 @@ where
                     if let Some((port, peer)) = self.server.handle_client_input(
                         packet,
                         ClientSocket::new(from),
-                        Instant::now(),
-                        SystemTime::now(),
+                        self.clock.now(),
                     ) {
                         // Re-parse as `ChannelData` if we should relay it.
                         let payload = ChannelData::parse(packet)
@@ -722,7 +721,7 @@ where
                         packet,
                         PeerSocket::new(from),
                         AllocationPort::new(port),
-                        Instant::now(),
+                        self.clock.now(),
                     ) {
                         let total_length = ChannelData::encode_header_to_slice(
                             channel,
@@ -750,18 +749,15 @@ where
                 Poll::Pending => {}
             }
 
-            // Priority 3: Check when we need to next be woken. This needs to happen after all state modifications.
-            if let Some(timeout) = self.server.poll_timeout() {
-                Pin::new(&mut self.sleep).reset(timeout);
-                // Purposely no `tick.want_continue()` because we just change the state of `sleep` and we poll it below.
-            }
-
-            // Priority 4: Handle time-sensitive tasks:
-            if let Poll::Ready(deadline) = self.sleep.poll_unpin(cx) {
-                self.server.handle_timeout(deadline);
+            // Priority 3: Handle time-sensitive tasks:
+            if let Poll::Ready(alarm) = self.clock.poll_alarm(cx) {
+                self.server.handle_timeout(alarm.now);
 
                 tick.want_continue();
             }
+
+            // Priority 4: Check when we need to next be woken. This needs to happen after all state modifications.
+            self.clock.set_alarm(cx, self.server.poll_timeout());
 
             // Priority 5: Handle portal messages
             match self.event_rx.poll_recv(cx) {

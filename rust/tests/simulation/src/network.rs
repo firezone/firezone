@@ -471,9 +471,7 @@ impl PollTimeout for RealGateway {
 
 impl PollTimeout for RealRelay {
     fn poll_timeout(&mut self) -> Option<Timestamp> {
-        self.server
-            .poll_timeout()
-            .map(|t| self.anchor.to_timestamp(t))
+        self.server.poll_timeout()
     }
 }
 
