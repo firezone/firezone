@@ -808,7 +808,7 @@ impl Allocation {
                     return true;
                 };
 
-                if !self.channel_bindings.set_confirmed(channel, now) {
+                if !self.channel_bindings.set_confirmed(channel, sent_at) {
                     tracing::warn!(%channel, "Unknown channel");
                 }
             }
@@ -1863,12 +1863,12 @@ impl ChannelBindings {
         }
     }
 
-    fn set_confirmed(&mut self, c: u16, now: Instant) -> bool {
+    fn set_confirmed(&mut self, c: u16, bound_at: Instant) -> bool {
         let Some(channel) = self.inner.get_mut(&c) else {
             return false;
         };
 
-        channel.set_confirmed(now);
+        channel.set_confirmed(bound_at);
 
         tracing::debug!(channel = %c, peer = %channel.peer, "Bound channel");
 
@@ -1948,10 +1948,10 @@ impl Channel {
         now.duration_since(self.bound_at)
     }
 
-    fn set_confirmed(&mut self, now: Instant) {
+    fn set_confirmed(&mut self, bound_at: Instant) {
         self.bound = true;
-        self.bound_at = now;
-        self.last_received = now;
+        self.bound_at = bound_at;
+        self.last_received = bound_at;
     }
 
     /// Record when we last received data on this channel.
