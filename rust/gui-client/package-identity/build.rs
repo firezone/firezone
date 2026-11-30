@@ -1,12 +1,12 @@
 use sha2::{Digest as _, Sha256};
 
 /// `Name` half of the Package Family Name. Must match
-/// `<Identity Name="…"/>` in `src-tauri/win_files/AppxManifest.xml`.
+/// `<Identity Name="…"/>` in `client/win_files/AppxManifest.xml`.
 const PACKAGE_NAME: &str = "Firezone.Client.GUI";
 
 /// Publisher cert Subject DN (canonical form, post-XML-entity-decoding).
 /// Must match `<Identity Publisher="…"/>` in
-/// `src-tauri/win_files/AppxManifest.xml` after `&quot;` -> `"` decoding.
+/// `client/win_files/AppxManifest.xml` after `&quot;` -> `"` decoding.
 const PUBLISHER_DN: &str = "CN=\"Firezone, Inc.\", \
     O=\"Firezone, Inc.\", \
     STREET=\"2261 Market Street, Suite 4574\", \
