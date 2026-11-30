@@ -7,13 +7,13 @@ mod tests;
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::time::Instant;
+use jiff::Timestamp;
 
 use fast_random_state::FastRandomState;
 
 /// A value whose next deadline [`DeadlineMap`] caches.
 pub trait PollTimeout {
-    fn poll_timeout(&mut self) -> Option<Instant>;
+    fn poll_timeout(&mut self) -> Option<Timestamp>;
 }
 
 /// A hash map that caches the [`PollTimeout::poll_timeout`] of each value.
@@ -31,7 +31,7 @@ where
     V: PollTimeout,
 {
     value: V,
-    deadline: Option<Instant>,
+    deadline: Option<Timestamp>,
     dirty: bool,
 }
 
@@ -155,14 +155,14 @@ where
     }
 
     /// Polls the marked entries again and returns the earliest deadline.
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.reindex(|_, _| {});
 
         self.entries.values().filter_map(|e| e.deadline).min()
     }
 
     /// Hands out and marks the marked entries and those due at `now`.
-    pub fn due_mut(&mut self, now: Instant) -> impl Iterator<Item = (K, &mut V)> {
+    pub fn due_mut(&mut self, now: Timestamp) -> impl Iterator<Item = (K, &mut V)> {
         self.entries
             .iter_mut()
             .filter(move |(_, e)| e.dirty || e.deadline.is_some_and(|d| d <= now))

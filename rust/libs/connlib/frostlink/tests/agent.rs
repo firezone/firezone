@@ -8,7 +8,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use jiff::Timestamp;
 
 use frostlink::{
     Agent, Candidate, CandidateKind, Event, PROBE_BUDGET, PROBE_BURST_GAPS, PROBE_DST, PROBE_SRC,
@@ -22,7 +23,7 @@ use zeroize::Zeroizing;
 #[test]
 fn outbound_handshake_init_fans_out_on_every_relay_pair() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
     let init = handshake_init_bytes();
     a.send_handshake_initiation(init.clone(), now);
     a.handle_timeout(now);
@@ -38,7 +39,7 @@ fn outbound_handshake_init_fans_out_on_every_relay_pair() {
 #[test]
 fn outbound_handshake_init_arms_retransmits_with_initial_50ms_deadline() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
     a.send_handshake_initiation(handshake_init_bytes(), now);
     a.handle_timeout(now);
     let _ = a.transmits();
@@ -49,7 +50,7 @@ fn outbound_handshake_init_arms_retransmits_with_initial_50ms_deadline() {
 #[test]
 fn retransmit_ladder_runs_once_then_stops() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
 
     a.send_handshake_initiation(handshake_init_bytes(), now);
     a.handle_timeout(now);
@@ -81,7 +82,7 @@ fn retransmit_ladder_runs_once_then_stops() {
 #[test]
 fn a_wireguard_reinit_refans_once_without_re_arming_the_ladder() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
 
     // First init arms the one-time fast ladder on each relay pair.
     a.send_handshake_initiation(handshake_init_bytes(), now);
@@ -121,7 +122,7 @@ fn a_wireguard_reinit_refans_once_without_re_arming_the_ladder() {
 #[test]
 fn inbound_handshake_response_stops_the_fanout() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
 
     a.send_handshake_initiation(handshake_init_bytes(), now);
     a.handle_timeout(now);
@@ -152,7 +153,7 @@ fn inbound_handshake_response_stops_the_fanout() {
 #[test]
 fn an_inbound_init_keeps_the_fanout_until_the_session_is_confirmed() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
     let init = handshake_init_bytes();
     a.send_handshake_initiation(init.clone(), now);
 
@@ -188,7 +189,7 @@ fn an_inbound_init_keeps_the_fanout_until_the_session_is_confirmed() {
 #[test]
 fn rejected_handshake_leaves_state_untouched() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
     let mut hs = Handshake::new(now);
 
     let _ = a.receive(
@@ -207,7 +208,7 @@ fn rejected_handshake_leaves_state_untouched() {
 #[test]
 fn responder_dedup_replays_within_window_then_expires() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
     let mut hs = Handshake::new(now);
     let path = (addr(2), addr(4));
 
@@ -264,7 +265,7 @@ fn establishing_init_adopts_its_relay_path_as_the_primary() {
     // its connection carries data before the first probe reply. Probing then
     // promotes away from the relay.
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
+    let now = T0;
     let mut hs = Handshake::new(now);
 
     let _ = a.receive(
@@ -291,7 +292,7 @@ fn establishing_init_adopts_its_relay_path_as_the_primary() {
 #[test]
 fn handshake_response_seeds_preliminary_primary_by_tier() {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
+    let t0 = T0;
 
     // A response on the relay pair adopts it (no other primary yet).
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
@@ -328,7 +329,7 @@ fn the_confirming_keepalive_goes_back_on_the_responses_path() {
 fn probe_reply_promotes_to_a_better_tier() {
     // Relay preliminary, then a host probe reply promotes (host beats relay).
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
+    let t0 = T0;
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
     assert_eq!(a.primary(), Some((addr(2), addr(4))));
     a.drain_events();
@@ -348,8 +349,8 @@ fn a_higher_priority_pair_wins_the_same_tier_when_rtts_are_a_wash_out() {
     let mut a = agent_with_relay_pairs();
     let preferred =
         Candidate::from_sdp_string("candidate:1 1 udp 2130706431 127.0.0.1 5 typ host").unwrap();
-    a.add_remote_candidate(preferred, Instant::now());
-    let t0 = Instant::now();
+    a.add_remote_candidate(preferred, T0);
+    let t0 = T0;
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
 
     let probes = a.tick(t0);
@@ -364,8 +365,8 @@ fn a_clearly_faster_pair_wins_the_same_tier_despite_a_lower_priority() {
     let mut a = agent_with_relay_pairs();
     let preferred =
         Candidate::from_sdp_string("candidate:1 1 udp 2130706431 127.0.0.1 5 typ host").unwrap();
-    a.add_remote_candidate(preferred, Instant::now());
-    let t0 = Instant::now();
+    a.add_remote_candidate(preferred, T0);
+    let t0 = T0;
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
 
     let probes = a.tick(t0);
@@ -390,8 +391,8 @@ fn a_worse_tier_probe_never_demotes_the_primary() {
 #[test]
 fn a_primary_reply_does_not_promote_a_quiet_pair_on_its_stale_rtt() {
     let mut a = agent_with_relay_pairs();
-    a.add_remote_candidate(Candidate::host(addr(5)), Instant::now());
-    let t0 = Instant::now();
+    a.add_remote_candidate(Candidate::host(addr(5)), T0);
+    let t0 = T0;
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
 
     let probes = a.tick(t0);
@@ -416,7 +417,7 @@ fn a_primary_reply_does_not_promote_a_quiet_pair_on_its_stale_rtt() {
 #[test]
 fn a_non_primary_pair_goes_quiet_after_its_probe_budget() {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
+    let t0 = T0;
     // Adopt (2,4) as primary so the budget applies to the other pairs.
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
     a.drain_events();
@@ -437,7 +438,7 @@ fn a_pathless_agent_probes_forever() {
     // Establish (adopting the init's relay path), then lose the primary by
     // dropping its remote candidate, with nothing else answering.
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
+    let t0 = T0;
     let mut hs = Handshake::new(t0);
     let _ = a.receive(
         &mut hs.responder,
@@ -465,7 +466,7 @@ fn a_pathless_agent_probes_forever() {
 #[test]
 fn a_reply_with_a_stale_pair_id_is_ignored() {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
+    let t0 = T0;
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
     a.drain_events();
 
@@ -551,7 +552,7 @@ fn a_primary_change_resets_the_distress_count() {
     // Distress is scoped to the current primary: a count that climbed on the
     // previous primary must not carry over and trip distress early on the next.
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
+    let t0 = T0;
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
     assert_eq!(a.primary(), Some((addr(2), addr(4))));
 
@@ -685,7 +686,7 @@ fn a_new_candidate_clears_the_primary_and_reprobes() {
 #[test]
 fn roam_recovers_the_data_path_via_probes_without_a_handshake() {
     let mut a = Agent::new();
-    let t0 = Instant::now();
+    let t0 = T0;
     a.add_local_candidate(Candidate::host(addr(1)), t0);
     a.add_remote_candidate(Candidate::host(addr(9)), t0);
     bootstrap_primary(&mut a, (addr(1), addr(9)), t0);
@@ -727,7 +728,7 @@ fn roam_recovers_the_data_path_via_probes_without_a_handshake() {
 #[test]
 fn invalidated_relay_primary_fails_over_to_remote_relay_and_back() {
     let mut a = Agent::new();
-    let t0 = Instant::now();
+    let t0 = T0;
 
     let local_relay = Candidate::relayed(addr(2), addr(2));
     a.add_local_candidate(Candidate::host(addr(1)), t0);
@@ -813,7 +814,7 @@ fn signaled_candidate_promotes_a_peer_reflexive_remote_in_place() {
     // existing pair in place — keeping its primary/RTT/schedule — not treat it
     // as new, which would overwrite the pair's `PairState` and re-probe.
     let mut a = Agent::new();
-    let t0 = Instant::now();
+    let t0 = T0;
     a.add_local_candidate(Candidate::host(addr(1)), t0);
 
     // An inbound init from an unadvertised address registers it peer-reflexive
@@ -854,7 +855,7 @@ fn signaled_candidate_promotes_a_peer_reflexive_remote_in_place() {
 #[test]
 fn a_peer_reflexive_remote_stays_peer_reflexive_until_signaled() {
     let mut a = Agent::new();
-    let t0 = Instant::now();
+    let t0 = T0;
     a.add_local_candidate(Candidate::host(addr(1)), t0);
 
     let mut hs = Handshake::new(t0);
@@ -951,7 +952,7 @@ fn extract_probe_for(transmits: &[Transmit], pair: Pair) -> ProbeFields {
 
 /// The probe send times of one burst starting at `start`.
 #[allow(dead_code)]
-fn burst_ladder(start: Instant) -> Vec<Instant> {
+fn burst_ladder(start: Timestamp) -> Vec<Timestamp> {
     std::iter::once(start)
         .chain(PROBE_BURST_GAPS.iter().scan(start, |at, gap| {
             *at += *gap;
@@ -961,7 +962,7 @@ fn burst_ladder(start: Instant) -> Vec<Instant> {
 }
 
 struct Activity {
-    transmits: Vec<(Instant, Transmit)>,
+    transmits: Vec<(Timestamp, Transmit)>,
     #[allow(dead_code)]
     events: Vec<Event>,
 }
@@ -980,6 +981,15 @@ impl Activity {
     }
 }
 
+const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
+fn anchor() -> clock::Anchor {
+    clock::Anchor {
+        timestamp: T0,
+        instant: std::time::Instant::now(),
+    }
+}
+
 trait AgentExt {
     fn receive(
         &mut self,
@@ -987,13 +997,13 @@ trait AgentExt {
         interface: &mut sanstun::Interface,
         bytes: &[u8],
         path: Pair,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(), sanstun::Error>;
     fn transmits(&mut self) -> Vec<Transmit>;
     fn drain_events(&mut self);
-    fn tick(&mut self, now: Instant) -> Vec<Transmit>;
-    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Instant);
-    fn advance(&mut self, start: Instant, end: Instant) -> Activity;
+    fn tick(&mut self, now: Timestamp) -> Vec<Transmit>;
+    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Timestamp);
+    fn advance(&mut self, start: Timestamp, end: Timestamp) -> Activity;
 }
 
 impl AgentExt for Agent {
@@ -1003,21 +1013,21 @@ impl AgentExt for Agent {
         interface: &mut sanstun::Interface,
         bytes: &[u8],
         path: Pair,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(), sanstun::Error> {
-        let Ok(sanstun::Received::Message(packet)) = interface.receive(path.1, bytes, now) else {
+        let Ok(sanstun::Received::Message(packet)) = interface.receive(path.1, bytes, anchor().to_std(now)) else {
             panic!("expected a verified packet");
         };
         match packet {
             sanstun::ReceivedMessage::HandshakeInitiation(init) => {
-                self.handle_handshake_initiation(tunnel, init, path, now)
+                self.handle_handshake_initiation(tunnel, init, path, now, &anchor())
             }
             sanstun::ReceivedMessage::HandshakeResponse(response) => {
-                self.handle_handshake_response(tunnel, response, bytes, path, now)
+                self.handle_handshake_response(tunnel, response, bytes, path, now, &anchor())
             }
-            sanstun::ReceivedMessage::CookieReply(reply) => tunnel.handle_cookie_reply(reply, now),
+            sanstun::ReceivedMessage::CookieReply(reply) => tunnel.handle_cookie_reply(reply, anchor().to_std(now)),
             sanstun::ReceivedMessage::TransportData(data) => {
-                tunnel.begin_decapsulate(data, now).map(drop)
+                tunnel.begin_decapsulate(data, anchor().to_std(now)).map(drop)
             }
         }
     }
@@ -1030,17 +1040,17 @@ impl AgentExt for Agent {
         while self.poll_event().is_some() {}
     }
 
-    fn tick(&mut self, now: Instant) -> Vec<Transmit> {
+    fn tick(&mut self, now: Timestamp) -> Vec<Transmit> {
         self.handle_timeout(now);
         self.transmits()
     }
 
-    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Instant) {
+    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Timestamp) {
         let probe = extract_probe_for(transmits, pair);
         self.handle_probe(echo_reply(probe.id, probe.seq), pair, reply_at);
     }
 
-    fn advance(&mut self, start: Instant, end: Instant) -> Activity {
+    fn advance(&mut self, start: Timestamp, end: Timestamp) -> Activity {
         let mut activity = Activity {
             transmits: Vec::new(),
             events: Vec::new(),
@@ -1070,7 +1080,7 @@ impl AgentExt for Agent {
 
 fn agent_with_relay_pairs() -> Agent {
     let mut a = Agent::new();
-    let now = Instant::now();
+    let now = T0;
     a.add_local_candidate(Candidate::host(addr(1)), now);
     a.add_local_candidate(Candidate::relayed(addr(2), addr(2)), now);
     a.add_remote_candidate(Candidate::host(addr(3)), now);
@@ -1080,9 +1090,9 @@ fn agent_with_relay_pairs() -> Agent {
 
 /// A host↔host primary at `(1, 3)` (promoted over a relay preliminary) with a
 /// relay pair `(2, 4)` as the fail-over target.
-fn direct_primary_with_relay_fallback() -> (Agent, Instant) {
+fn direct_primary_with_relay_fallback() -> (Agent, Timestamp) {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
+    let t0 = T0;
     bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
 
     let probes = a.tick(t0);
@@ -1096,7 +1106,7 @@ fn direct_primary_with_relay_fallback() -> (Agent, Instant) {
 
 /// Simulate the peer probing us on `pair` and us measuring it: the inbound
 /// request triggers a probe back, which we then answer.
-fn prove_pair_alive(a: &mut Agent, pair: Pair, now: Instant) {
+fn prove_pair_alive(a: &mut Agent, pair: Pair, now: Timestamp) {
     a.handle_probe(echo_request(0, 999), pair, now);
     let _ = a.transmits();
 
@@ -1106,7 +1116,7 @@ fn prove_pair_alive(a: &mut Agent, pair: Pair, now: Instant) {
 }
 
 fn handshake_init_bytes() -> sanstun::Datagram {
-    Handshake::new(Instant::now()).init
+    Handshake::new(T0).init
 }
 
 /// Synthetic data packet: only the type byte and a length past the data
@@ -1117,7 +1127,7 @@ fn data_packet_bytes() -> Vec<u8> {
     bytes
 }
 
-fn bootstrap_primary(a: &mut Agent, recv_path: Pair, now: Instant) {
+fn bootstrap_primary(a: &mut Agent, recv_path: Pair, now: Timestamp) {
     let mut hs = Handshake::new(now).with_response(now);
     let _ = a.receive(
         &mut hs.initiator,
@@ -1140,13 +1150,13 @@ struct Handshake {
 }
 
 impl Handshake {
-    fn new(now: Instant) -> Self {
+    fn new(now: Timestamp) -> Self {
         Self::new_seeded(now, 0)
     }
 
     /// `seed` varies the initiator's ephemeral so distinct handshakes produce
     /// distinct init bytes (else they'd be dropped as duplicates).
-    fn new_seeded(now: Instant, seed: u8) -> Self {
+    fn new_seeded(now: Timestamp, seed: u8) -> Self {
         let mut initiator_interface = interface(now, seed * 2, 1);
         let mut responder_interface = interface(now, seed * 2 + 1, 2);
 
@@ -1154,18 +1164,18 @@ impl Handshake {
             .new_tunnel(
                 responder_interface.static_public(),
                 sanstun::TunnelConfig::default(),
-                now,
+                anchor().to_std(now),
             )
             .unwrap();
         let responder = responder_interface
             .new_tunnel(
                 initiator_interface.static_public(),
                 sanstun::TunnelConfig::default(),
-                now,
+                anchor().to_std(now),
             )
             .unwrap();
 
-        let init = initiator.restart_handshake(now).expect("expected init");
+        let init = initiator.restart_handshake(anchor().to_std(now)).expect("expected init");
 
         Self {
             initiator,
@@ -1177,24 +1187,32 @@ impl Handshake {
         }
     }
 
-    fn with_response(mut self, now: Instant) -> Self {
+    fn with_response(mut self, now: Timestamp) -> Self {
         let Ok(sanstun::Received::Message(sanstun::ReceivedMessage::HandshakeInitiation(init))) =
             self.responder_interface
-                .receive("127.0.0.1:1".parse().unwrap(), &self.init, now)
+                .receive(
+                    "127.0.0.1:1".parse().unwrap(),
+                    &self.init,
+                    anchor().to_std(now),
+                )
         else {
             panic!("expected init");
         };
         let response = self
             .responder
-            .handle_handshake_initiation(init, now)
+            .handle_handshake_initiation(init, anchor().to_std(now))
             .unwrap();
         self.response = response.to_vec();
         self
     }
 }
 
-fn interface(now: Instant, seed: u8, static_private: u8) -> sanstun::Interface {
-    sanstun::Interface::new(Zeroizing::new([seed; 32]), now, Duration::from_secs(1))
+fn interface(now: Timestamp, seed: u8, static_private: u8) -> sanstun::Interface {
+    sanstun::Interface::new(
+        Zeroizing::new([seed; 32]),
+        anchor().to_std(now),
+        Duration::from_secs(1),
+    )
         .with_static_private(sanstun::StaticSecret::from(Zeroizing::new(
             [static_private; 32],
         )))
@@ -1202,11 +1220,11 @@ fn interface(now: Instant, seed: u8, static_private: u8) -> sanstun::Interface {
 
 /// Mismatched keypair: every message is rejected.
 fn reject_all() -> sanstun::Tunnel {
-    let now = Instant::now();
+    let now = T0;
     let peer = interface(now, 98, 4).static_public();
 
     interface(now, 99, 3)
-        .new_tunnel(peer, sanstun::TunnelConfig::default(), now)
+        .new_tunnel(peer, sanstun::TunnelConfig::default(), anchor().to_std(now))
         .unwrap()
 }
 

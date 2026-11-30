@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::iter;
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use jiff::Timestamp;
 
 use crate::candidate::{Candidate, CandidateKind};
 use crate::event::{Event, Payload, Transmit};
@@ -41,7 +42,7 @@ pub struct Agent {
     pending_transmits: VecDeque<Transmit>,
     /// The most recent `now` we saw; [`Self::poll_timeout`] returns it while
     /// transmits or events are queued so the driver drains them without delay.
-    last_now: Option<Instant>,
+    last_now: Option<Timestamp>,
     events: VecDeque<Event>,
 
     next_pair_id: u16,
@@ -74,7 +75,7 @@ pub(crate) struct PairState {
 impl PairState {
     /// (Re)opens a probing window: a fresh burst, cleared count, cleared RTT and
     /// no stale inflight probes. The pair re-earns its measurement.
-    fn restart(&mut self, at: Instant) {
+    fn restart(&mut self, at: Timestamp) {
         self.probes.hunt(at);
         self.probes_sent = 0;
         self.rtt = None;
@@ -107,7 +108,7 @@ fn probe_gaps() -> ProbeGaps {
 /// `stop` ends it (budget spent while a primary exists). The gaps are endless,
 /// so a pathless agent keeps probing until WireGuard retires the connection.
 struct Probes {
-    next: Option<Instant>,
+    next: Option<Timestamp>,
     gaps: ProbeGaps,
 }
 
@@ -121,7 +122,7 @@ impl Default for Probes {
 }
 
 impl Probes {
-    fn hunt(&mut self, at: Instant) {
+    fn hunt(&mut self, at: Timestamp) {
         self.next = Some(at);
         self.gaps = probe_gaps();
     }
@@ -132,15 +133,15 @@ impl Probes {
 
     /// Slow cadence the primary keeps after its discovery budget is spent, so an
     /// idle connection's NAT bindings and tunnel stay alive.
-    fn keepalive(&mut self, now: Instant) {
+    fn keepalive(&mut self, now: Timestamp) {
         self.next = Some(now + PRIMARY_KEEPALIVE);
     }
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self) -> Option<Timestamp> {
         self.next
     }
 
-    fn fire(&mut self, now: Instant) {
+    fn fire(&mut self, now: Timestamp) {
         let gap = self.gaps.next().expect("probe gaps are endless");
         self.next = Some(now + gap);
     }
@@ -154,7 +155,7 @@ pub(crate) struct Rtt {
 #[derive(Debug, Clone, Copy)]
 struct InflightProbe {
     seq: u16,
-    sent_at: Instant,
+    sent_at: Timestamp,
 }
 
 struct OutboundInit {
@@ -168,11 +169,11 @@ struct OutboundInit {
     ladder: BTreeMap<(SocketAddr, SocketAddr), PairRetransmit>,
     /// When bootstrap began; wakes `poll_timeout` to fan a relay pair that
     /// arrives after the initial fan-out.
-    started_at: Instant,
+    started_at: Timestamp,
 }
 
 impl OutboundInit {
-    fn new(bytes: sanstun::Datagram, started_at: Instant) -> Self {
+    fn new(bytes: sanstun::Datagram, started_at: Timestamp) -> Self {
         Self {
             bytes,
             fanned: BTreeSet::new(),
@@ -185,7 +186,7 @@ impl OutboundInit {
 struct ResponderDedup {
     init: InitId,
     response_bytes: sanstun::Datagram,
-    cached_at: Instant,
+    cached_at: Timestamp,
 }
 
 /// Front-loaded gaps before a pair settles into the steady [`PROBE_INTERVAL`]:
@@ -258,7 +259,7 @@ impl Agent {
     }
 
     /// Returns whether the candidate was newly added (`false` if already known).
-    pub fn add_local_candidate(&mut self, c: Candidate, now: Instant) -> bool {
+    pub fn add_local_candidate(&mut self, c: Candidate, now: Timestamp) -> bool {
         self.last_now = Some(now);
 
         if self.locals.contains(&c) {
@@ -277,7 +278,7 @@ impl Agent {
         true
     }
 
-    pub fn add_remote_candidate(&mut self, c: Candidate, now: Instant) {
+    pub fn add_remote_candidate(&mut self, c: Candidate, now: Timestamp) {
         self.last_now = Some(now);
 
         // Promote a previously-registered peer-reflexive in place so the
@@ -330,7 +331,7 @@ impl Agent {
     /// Creates a pair. It probes once there is a session to ride: if one is
     /// confirmed it starts hunting now, otherwise `confirm_session` starts it
     /// when the session is confirmed. Cross-family pairs are unusable.
-    fn add_pair(&mut self, local: Candidate, remote: Candidate, now: Instant) {
+    fn add_pair(&mut self, local: Candidate, remote: Candidate, now: Timestamp) {
         let pair = (local.local(), remote.addr());
 
         if pair.0.is_ipv4() != pair.1.is_ipv4() {
@@ -358,7 +359,7 @@ impl Agent {
         self.pairs.insert(pair, state);
     }
 
-    pub fn remove_local_candidate(&mut self, c: &Candidate, now: Instant) -> bool {
+    pub fn remove_local_candidate(&mut self, c: &Candidate, now: Timestamp) -> bool {
         self.last_now = Some(now);
 
         let Some(i) = self.locals.iter().position(|x| x == c) else {
@@ -375,7 +376,7 @@ impl Agent {
         true
     }
 
-    pub fn remove_remote_candidate(&mut self, c: &Candidate, now: Instant) -> bool {
+    pub fn remove_remote_candidate(&mut self, c: &Candidate, now: Timestamp) -> bool {
         self.last_now = Some(now);
 
         let Some(i) = self.remotes.iter().position(|x| x == c) else {
@@ -409,7 +410,7 @@ impl Agent {
     ///
     /// The session survives (the WireGuard key is kept), so probing resumes as
     /// soon as pairs exist again — no handshake required.
-    pub fn rebuild(&mut self, mut drop_local: impl FnMut(&Candidate) -> bool, now: Instant) {
+    pub fn rebuild(&mut self, mut drop_local: impl FnMut(&Candidate) -> bool, now: Timestamp) {
         self.last_now = Some(now);
 
         let locals: Vec<Candidate> = self
@@ -455,7 +456,7 @@ impl Agent {
             .any(|c| c.addr() == addr && c.is_relayed())
     }
 
-    pub fn send_handshake_initiation(&mut self, init: sanstun::Datagram, now: Instant) {
+    pub fn send_handshake_initiation(&mut self, init: sanstun::Datagram, now: Timestamp) {
         self.last_now = Some(now);
 
         // Before the session is confirmed we cannot probe: fan the init out
@@ -510,11 +511,12 @@ impl Agent {
         tunnel: &mut sanstun::Tunnel,
         init: sanstun::HandshakeInitiation,
         path: (SocketAddr, SocketAddr),
-        now: Instant,
+        now: Timestamp,
+        anchor: &clock::Anchor,
     ) -> Result<(), sanstun::Error> {
         let init_id = (init.sender_index(), init.timestamp());
 
-        let response = match tunnel.handle_handshake_initiation(init, now) {
+        let response = match tunnel.handle_handshake_initiation(init, anchor.to_std(now)) {
             Ok(response) => response,
             Err(sanstun::Error::ReplayedHandshakeInitiation) => {
                 self.last_now = Some(now);
@@ -594,7 +596,8 @@ impl Agent {
         response: sanstun::HandshakeResponse,
         datagram: &[u8],
         path: (SocketAddr, SocketAddr),
-        now: Instant,
+        now: Timestamp,
+        anchor: &clock::Anchor,
     ) -> Result<(), sanstun::Error> {
         if self.forwarded_response.as_deref() == Some(datagram) {
             tracing::trace!(local = %path.0, remote = %path.1, "Dropped duplicate HandshakeResponse");
@@ -602,7 +605,7 @@ impl Agent {
             return Ok(());
         }
 
-        let keepalive = tunnel.handle_handshake_response(response, now)?;
+        let keepalive = tunnel.handle_handshake_response(response, anchor.to_std(now))?;
         self.last_now = Some(now);
 
         tracing::debug!(local = %path.0, remote = %path.1, "Inbound HandshakeResponse accepted");
@@ -626,10 +629,10 @@ impl Agent {
         Ok(())
     }
 
-    fn cached_response(&self, init: InitId, now: Instant) -> Option<sanstun::Datagram> {
+    fn cached_response(&self, init: InitId, now: Timestamp) -> Option<sanstun::Datagram> {
         let d = self.responder_dedup.as_ref()?;
 
-        if now.duration_since(d.cached_at) >= RESPONDER_DEDUP_TTL {
+        if Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default() >= RESPONDER_DEDUP_TTL {
             return None;
         }
 
@@ -649,14 +652,14 @@ impl Agent {
     }
 
     /// Records that data from the peer decrypted.
-    pub fn handle_inbound_data(&mut self, now: Instant) {
+    pub fn handle_inbound_data(&mut self, now: Timestamp) {
         self.last_now = Some(now);
         // Decrypted peer data proves the peer is hearing us: not in distress.
         self.peer_rekeys = 0;
     }
 
     /// Answers a probe request or measures the pair a probe reply arrived on.
-    pub fn handle_probe(&mut self, probe: Probe, pair: (SocketAddr, SocketAddr), now: Instant) {
+    pub fn handle_probe(&mut self, probe: Probe, pair: (SocketAddr, SocketAddr), now: Timestamp) {
         self.handle_inbound_data(now);
 
         match probe.kind {
@@ -698,7 +701,7 @@ impl Agent {
                 };
 
                 let inflight = state.inflight.remove(i);
-                let rtt = now.saturating_duration_since(inflight.sent_at);
+                let rtt = Duration::try_from(now.duration_since(inflight.sent_at)).unwrap_or_default();
 
                 state.rtt = Some(Rtt {
                     smoothed: match state.rtt {
@@ -721,7 +724,7 @@ impl Agent {
     /// [`Self::handle_handshake_response`] detects an answered init itself; the
     /// caller reports the other case: the peer's transport data decrypting
     /// under a session we answered.
-    pub fn confirm_session(&mut self, now: Instant) {
+    pub fn confirm_session(&mut self, now: Timestamp) {
         self.last_now = Some(now);
 
         if self.session_confirmed {
@@ -737,7 +740,7 @@ impl Agent {
         }
     }
 
-    pub fn poll_timeout(&self) -> Option<Instant> {
+    pub fn poll_timeout(&self) -> Option<Timestamp> {
         let next_retransmit = self
             .outbound_init
             .as_ref()
@@ -778,7 +781,7 @@ impl Agent {
             .min()
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.last_now = Some(now);
 
         self.drive_bootstrap_fanout(now);
@@ -786,9 +789,9 @@ impl Agent {
         self.expire_dedup(now);
     }
 
-    fn expire_dedup(&mut self, now: Instant) {
+    fn expire_dedup(&mut self, now: Timestamp) {
         if let Some(d) = &self.responder_dedup
-            && now.duration_since(d.cached_at) >= RESPONDER_DEDUP_TTL
+            && Duration::try_from(now.duration_since(d.cached_at)).unwrap_or_default() >= RESPONDER_DEDUP_TTL
         {
             self.responder_dedup = None;
         }
@@ -797,7 +800,7 @@ impl Agent {
     /// Fans the buffered init out over relay pairs — bootstrap only. Once
     /// confirmed the re-key rides the primary, and a distress-cleared primary
     /// is recovered by probing over the still-valid session, not a fan-out.
-    fn drive_bootstrap_fanout(&mut self, now: Instant) {
+    fn drive_bootstrap_fanout(&mut self, now: Timestamp) {
         if self.session_confirmed {
             return;
         }
@@ -853,7 +856,7 @@ impl Agent {
         }
     }
 
-    fn drive_probes(&mut self, now: Instant) {
+    fn drive_probes(&mut self, now: Timestamp) {
         // Probes ride the session, so they wait until it is confirmed.
         if !self.session_confirmed {
             return;
@@ -908,7 +911,7 @@ impl Agent {
         }
     }
 
-    fn clear_and_reprobe(&mut self, now: Instant) {
+    fn clear_and_reprobe(&mut self, now: Timestamp) {
         let former = self.primary.take();
         // Before the session is confirmed there is nothing to probe;
         // `confirm_session` starts every pair once it is.
@@ -924,7 +927,7 @@ impl Agent {
         }
     }
 
-    fn register_peer_reflexive(&mut self, pair: (SocketAddr, SocketAddr), now: Instant) {
+    fn register_peer_reflexive(&mut self, pair: (SocketAddr, SocketAddr), now: Timestamp) {
         // The peer reached us from a mapping they didn't advertise (symmetric
         // NAT). Registering it is a new candidate, which re-probes.
         let peer_reflexive = self
@@ -1029,7 +1032,7 @@ mod tests {
             "127.0.0.1:1".parse().unwrap(),
             "127.0.0.1:2".parse().unwrap(),
         );
-        let t0 = Instant::now();
+        let t0 = Timestamp::now();
         let mut state = PairState {
             kinds: (CandidateKind::Host, CandidateKind::Host),
             priorities: (0, 0),
