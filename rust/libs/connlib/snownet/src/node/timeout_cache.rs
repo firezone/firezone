@@ -1,18 +1,19 @@
-use std::{ops::ControlFlow, time::Instant};
+use jiff::Timestamp;
+use std::ops::ControlFlow;
 
 #[derive(Debug, Default)]
 pub struct TimeoutCache {
-    inner: Option<Instant>,
+    inner: Option<Timestamp>,
 }
 
 impl TimeoutCache {
-    pub fn update(&mut self, value: impl Into<Option<Instant>>) -> Option<Instant> {
+    pub fn update(&mut self, value: impl Into<Option<Timestamp>>) -> Option<Timestamp> {
         self.inner = value.into();
 
         self.inner
     }
 
-    pub fn check(&mut self, now: Instant) -> ControlFlow<()> {
+    pub fn check(&mut self, now: Timestamp) -> ControlFlow<()> {
         let Some(timeout) = self.inner else {
             return ControlFlow::Break(());
         };
@@ -36,7 +37,7 @@ mod tests {
     #[test]
     fn check_returns_break_if_deadline_not_reached() {
         let mut cache = TimeoutCache::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         cache.update(now + Duration::from_secs(1));
 
@@ -46,7 +47,7 @@ mod tests {
     #[test]
     fn check_returns_continue_if_deadline_reached() {
         let mut cache = TimeoutCache::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         cache.update(now + Duration::from_secs(1));
 
@@ -64,7 +65,7 @@ mod tests {
     #[test]
     fn empty_cache_returns_break() {
         let mut cache = TimeoutCache::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
 
         assert_eq!(cache.check(now), ControlFlow::Break(()));
     }

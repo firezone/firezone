@@ -1,8 +1,9 @@
 use std::{
     collections::{BTreeSet, HashMap},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use jiff::Timestamp;
 use is::stun::TransId;
 
 /// For how long we will at most keep around an inflight STUN request ID.
@@ -10,7 +11,7 @@ const TTL: Duration = Duration::from_secs(10);
 
 pub struct InflightStunRequests<TId> {
     inner: HashMap<TransId, TId>,
-    expires_at: BTreeSet<(Instant, TransId)>,
+    expires_at: BTreeSet<(Timestamp, TransId)>,
 }
 
 impl<TId> Default for InflightStunRequests<TId> {
@@ -26,7 +27,7 @@ impl<TId> InflightStunRequests<TId>
 where
     TId: PartialEq,
 {
-    pub fn add(&mut self, conn_id: TId, id: TransId, now: Instant) {
+    pub fn add(&mut self, conn_id: TId, id: TransId, now: Timestamp) {
         self.inner.insert(id, conn_id);
         self.expires_at.insert((now + TTL, id));
     }
@@ -45,7 +46,7 @@ where
         // We purposely don't clean up `expires_at` because it will get cleaned up in `handle_timeout` anyway.
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         while let Some((expires, trans_id)) = self.expires_at.first() {
             if expires > &now {
                 break;
@@ -69,7 +70,7 @@ mod tests {
     #[test]
     fn add_and_remove_returns_conn_id() {
         let mut requests = InflightStunRequests::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let id = TransId::new();
 
         requests.add(42u32, id, now);
@@ -91,7 +92,7 @@ mod tests {
     #[test]
     fn remove_is_idempotent() {
         let mut requests = InflightStunRequests::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let id = TransId::new();
 
         requests.add(1u32, id, now);
@@ -102,7 +103,7 @@ mod tests {
     #[test]
     fn entry_not_expired_before_ttl() {
         let mut requests = InflightStunRequests::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let id = TransId::new();
 
         requests.add(1u32, id, now);
@@ -114,7 +115,7 @@ mod tests {
     #[test]
     fn entry_expired_after_ttl() {
         let mut requests = InflightStunRequests::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let id = TransId::new();
 
         requests.add(1u32, id, now);
@@ -126,7 +127,7 @@ mod tests {
     #[test]
     fn entries_with_same_time_get_cleared_with_handle_timeout() {
         let mut requests = InflightStunRequests::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let id1 = TransId::new();
         let id2 = TransId::new();
 
@@ -141,7 +142,7 @@ mod tests {
     #[test]
     fn only_expired_entries_are_removed() {
         let mut requests = InflightStunRequests::default();
-        let t0 = Instant::now();
+        let t0 = Timestamp::constant(1_700_000_000, 0);
         let early_id = TransId::new();
         let late_id = TransId::new();
 
@@ -158,7 +159,7 @@ mod tests {
     #[test]
     fn remove_by_conn_id_removes_all_matching_entries() {
         let mut requests = InflightStunRequests::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let id_a = TransId::new();
         let id_b = TransId::new();
         let id_c = TransId::new();
@@ -177,7 +178,7 @@ mod tests {
     #[test]
     fn remove_by_conn_id_is_noop_for_unknown_id() {
         let mut requests = InflightStunRequests::default();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let id = TransId::new();
 
         requests.add(1u32, id, now);

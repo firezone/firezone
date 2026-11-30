@@ -3,9 +3,10 @@ use std::{
     fmt,
     hash::Hash,
     net::{IpAddr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use jiff::Timestamp;
 use fast_random_state::FastRandomState;
 use ip_packet::Ecn;
 use is::Candidate;
@@ -26,7 +27,7 @@ pub(crate) struct Allocations<RId> {
     inner: HashMap<RId, Allocation, FastRandomState>,
     previous_relays_by_ip: AllocRingBuffer<IpAddr>,
     /// Relays we freed an allocation of because of a failure, and until when we ignore them.
-    blocked: HashMap<RId, Instant, FastRandomState>,
+    blocked: HashMap<RId, Timestamp, FastRandomState>,
     freed: Counter<u64>,
 
     rng: StdRng,
@@ -56,7 +57,7 @@ where
 
     /// Answers the pending BINDING request of the given relay, `rtt` after `sent_at`.
     #[cfg(test)]
-    pub(crate) fn receive_binding_response(&mut self, id: &RId, rtt: Duration, sent_at: Instant) {
+    pub(crate) fn receive_binding_response(&mut self, id: &RId, rtt: Duration, sent_at: Timestamp) {
         use std::net::Ipv4Addr;
         use stun_codec::{
             Message, MessageClass,
@@ -85,7 +86,7 @@ where
     /// Used on a network reset: the credentials outlive the reset, so we re-allocate
     /// immediately instead of waiting for the portal to re-deliver the relay list. We also stop
     /// ignoring relays that failed us, as their failures may have been specific to the old network.
-    pub(crate) fn restart(&mut self, now: Instant) {
+    pub(crate) fn restart(&mut self, now: Timestamp) {
         self.blocked.clear();
 
         let ids = self.inner.keys().copied().collect::<SmallVec<[RId; 2]>>();
@@ -175,7 +176,7 @@ where
         username: Username,
         password: String,
         realm: Realm,
-        now: Instant,
+        now: Timestamp,
     ) -> UpsertResult {
         if self.blocked.get(&rid).is_some_and(|until| now < *until) {
             return UpsertResult::Blocked;
@@ -244,7 +245,7 @@ where
             .map(|(id, _)| *id)
     }
 
-    pub(crate) fn poll_timeout(&mut self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.inner
             .values_mut()
             .filter_map(|a| a.poll_timeout())
@@ -252,7 +253,7 @@ where
     }
 
     /// The relays we currently ignore.
-    pub(crate) fn blocked(&self, now: Instant) -> impl Iterator<Item = RId> + '_ {
+    pub(crate) fn blocked(&self, now: Timestamp) -> impl Iterator<Item = RId> + '_ {
         self.blocked
             .iter()
             .filter(move |(_, until)| now < **until)
@@ -266,7 +267,7 @@ where
             .next()
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         for allocation in self.inner.values_mut() {
             allocation.handle_timeout(now);
         }
@@ -288,7 +289,7 @@ where
     }
 
     /// Performs garbage-collection across all our allocations.
-    pub(crate) fn gc(&mut self, now: Instant) -> Gc<RId> {
+    pub(crate) fn gc(&mut self, now: Timestamp) -> Gc<RId> {
         let removed = self
             .inner
             .extract_if(|rid, allocation| match allocation.can_be_freed() {
@@ -444,7 +445,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         allocations.remove_by_id(&1);
@@ -464,12 +465,12 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
         // Drain the initial handshake so a fresh one is observable after the restart.
         while allocations.poll_transmit().is_some() {}
 
-        allocations.restart(Instant::now());
+        allocations.restart(Timestamp::constant(1_700_000_000, 0));
 
         // The allocation is kept (still Connected on the same server), not dropped, ...
         assert!(matches!(
@@ -489,7 +490,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         allocations.upsert(
@@ -498,7 +499,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         assert!(matches!(
@@ -510,7 +511,7 @@ mod tests {
     #[test]
     fn gc_reports_removal_of_last_allocation() {
         let mut allocations = Allocations::for_test();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         allocations.upsert(
             1,
             RelaySocket::from(SERVER_V4),
@@ -530,7 +531,7 @@ mod tests {
     #[test]
     fn gc_does_not_report_last_removal_if_allocations_remain() {
         let mut allocations = Allocations::for_test();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         allocations.upsert(
             1,
             RelaySocket::from(SERVER_V4),
@@ -558,7 +559,7 @@ mod tests {
     #[test]
     fn ignores_failed_relay_until_block_expires() {
         let mut allocations = Allocations::for_test();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         upsert(&mut allocations, 1, SERVER_V4, now);
 
         reject_allocation(&mut allocations, 1, now);
@@ -583,7 +584,7 @@ mod tests {
     #[test]
     fn reports_updated_credentials_only_when_they_change() {
         let mut allocations = Allocations::for_test();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         upsert(&mut allocations, 1, SERVER_V4, now);
 
         assert!(matches!(
@@ -607,7 +608,7 @@ mod tests {
     #[test]
     fn does_not_block_unresponsive_relay() {
         let mut allocations = Allocations::for_test();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         upsert(&mut allocations, 1, SERVER_V4, now);
 
         let now = fail_allocations(&mut allocations, now);
@@ -622,7 +623,7 @@ mod tests {
     #[test]
     fn restart_unblocks_relays() {
         let mut allocations = Allocations::for_test();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         upsert(&mut allocations, 1, SERVER_V4, now);
 
         reject_allocation(&mut allocations, 1, now);
@@ -639,7 +640,7 @@ mod tests {
         allocations: &mut Allocations<u64>,
         rid: u64,
         server: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> UpsertResult {
         allocations.upsert(
             rid,
@@ -652,7 +653,7 @@ mod tests {
     }
 
     /// Rejects the allocation's ALLOCATE request with an unhandled error.
-    fn reject_allocation(allocations: &mut Allocations<u64>, rid: u64, now: Instant) {
+    fn reject_allocation(allocations: &mut Allocations<u64>, rid: u64, now: Timestamp) {
         allocations.receive_binding_response(&rid, Duration::ZERO, now);
 
         let allocation = allocations.get_mut_by_id(&rid).unwrap();
@@ -680,7 +681,7 @@ mod tests {
     }
 
     /// Advances time without ever answering the relays, failing all current allocations.
-    fn fail_allocations(allocations: &mut Allocations<u64>, mut now: Instant) -> Instant {
+    fn fail_allocations(allocations: &mut Allocations<u64>, mut now: Timestamp) -> Timestamp {
         for _ in 0..60 {
             now += Duration::from_secs(1);
             allocations.handle_timeout(now);
@@ -744,7 +745,7 @@ mod tests {
 
     #[test]
     fn sample_excludes_outlier_relay_among_many_fast_ones() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocations = Allocations::for_test();
 
         for (rid, port, rtt_ms) in [
@@ -772,7 +773,7 @@ mod tests {
 
     #[test]
     fn sample_distributes_load_across_similar_rtt_relays() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocations = Allocations::for_test();
 
         // 1ms apart: both relays should be picked roughly equally (uniform within bucket).
@@ -803,7 +804,7 @@ mod tests {
 
     #[test]
     fn sample_excludes_n2_relay_when_much_slower() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocations = Allocations::for_test();
 
         // 30ms vs 200ms with n=2 ⇒ 200ms is 6.7x the leader, well outside 1.5x.
@@ -826,7 +827,7 @@ mod tests {
 
     #[test]
     fn sample_falls_back_to_only_remaining_relay_even_if_high_rtt() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocations = Allocations::for_test();
 
         allocations.upsert(
@@ -844,7 +845,7 @@ mod tests {
 
     #[test]
     fn sample_excludes_allocations_without_rtt() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocations = Allocations::for_test();
 
         allocations.upsert(
