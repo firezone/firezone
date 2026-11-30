@@ -3904,6 +3904,21 @@ defmodule PortalAPI.Client.ChannelTest do
       end
     end
 
+    test "names candidates from a gateway after the gateway from version 4", %{
+      client: client,
+      gateway: gateway,
+      subject: subject
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+
+      send(socket.channel_pid, {:ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
+
+      send(socket.channel_pid, {:invalidate_ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "invalidate_gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
+    end
+
     test "pushes candidates from a client", %{client: client, subject: subject} do
       socket = join_channel(client, subject)
       assert_push "init", _
