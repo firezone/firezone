@@ -275,7 +275,11 @@ pub(crate) fn select(
         rect().padding((0., 12.)).opacity(0.4).child(value).into()
     } else {
         Select::new()
-            .theme(SelectThemePartial::new().width(Size::fill()))
+            .theme(
+                SelectThemePartial::new()
+                    .width(Size::fill())
+                    .padding(Gaps::new(8., 12., 8., 12.)),
+            )
             .list_match_width(true)
             .selected_item(value.width(Size::flex(1.)))
             .children(options.iter().enumerate().map(|(i, &option)| {
