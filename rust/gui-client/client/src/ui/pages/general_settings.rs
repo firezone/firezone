@@ -140,6 +140,7 @@ impl Component for GeneralSettings {
                 urls_managed,
                 true,
                 Select {
+                    label: "Control plane",
                     options: CONTROL_PLANE_NAMES,
                     selected: CONTROL_PLANES
                         .iter()

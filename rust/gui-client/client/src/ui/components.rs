@@ -32,6 +32,11 @@ pub(crate) fn border(color: Color) -> Border {
         .alignment(BorderAlignment::Inner)
 }
 
+/// Marks the control that keyboard input goes to.
+fn focus_ring(r: Rect) -> Rect {
+    r.border(border(pal().focus).width(2.))
+}
+
 pub(crate) fn border_bottom(color: Color) -> Border {
     border(color).width(BorderWidth::default().bottom(1.))
 }
@@ -106,9 +111,14 @@ impl Pressable {
 impl Component for Pressable {
     fn render(&self) -> impl IntoElement {
         let mut hovering = use_state(|| false);
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
 
         self.look
             .call(hovering())
+            .a11y_id(a11y_id)
+            .a11y_focusable(true)
+            .maybe(focus() == Focus::Keyboard, focus_ring)
             .cursor(CursorIcon::Pointer)
             .on_press(self.on_press.clone())
             .on_pointer_enter(move |_| hovering.set_if_modified(true))
@@ -348,6 +358,8 @@ impl Component for Switch {
     fn render(&self) -> impl IntoElement {
         let p = pal();
         let checked = self.checked;
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let animation = use_animation_with_dependencies(&checked, |conf, checked| {
             conf.on_creation(OnCreation::Finish);
             conf.on_change(OnChange::Rerun);
@@ -374,9 +386,12 @@ impl Component for Switch {
             .corner_radius(10.)
             .background(Color::lerp(p.raised, p.brand, progress))
             .border(border(Color::lerp(p.border_emphasis, p.brand, progress)))
+            .a11y_id(a11y_id)
+            .a11y_focusable(!self.managed)
             .a11y_role(AccessibilityRole::Switch)
             .a11y_alt(self.label)
             .a11y_enabled(!self.managed)
+            .maybe(focus() == Focus::Keyboard, focus_ring)
             .a11y_builder(move |node| node.set_toggled(accesskit::Toggled::from(checked)))
             .maybe(self.managed, |r| {
                 r.opacity(0.4).cursor(CursorIcon::NotAllowed)
@@ -394,6 +409,7 @@ impl Component for Switch {
 /// Freya's `Select` fixes its padding, radius and arrow.
 #[derive(PartialEq)]
 pub(crate) struct Select {
+    pub(crate) label: &'static str,
     pub(crate) options: &'static [&'static str],
     pub(crate) selected: usize,
     pub(crate) managed: bool,
@@ -405,7 +421,10 @@ impl Component for Select {
         let p = pal();
         let mut open = use_state(|| false);
         let mut hovering = use_state(|| false);
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let on_change = self.on_change.clone();
+        let selected = self.options[self.selected];
         let item = |(i, &option): (usize, &&'static str)| {
             let on_change = on_change.clone();
 
@@ -445,8 +464,12 @@ impl Component for Select {
                     } else {
                         p.control_border
                     }))
+                    .a11y_id(a11y_id)
+                    .a11y_focusable(!self.managed)
                     .a11y_role(AccessibilityRole::ComboBox)
-                    .a11y_alt(self.options[self.selected])
+                    .a11y_alt(self.label)
+                    .a11y_builder(move |node| node.set_value(selected))
+                    .maybe(focus() == Focus::Keyboard, focus_ring)
                     .maybe(self.managed, |r| {
                         r.opacity(0.4).cursor(CursorIcon::NotAllowed)
                     })
@@ -461,11 +484,7 @@ impl Component for Select {
                             })
                             .on_global_pointer_up(move |_| open.set_if_modified(false))
                     })
-                    .child(
-                        text(self.options[self.selected], 14.)
-                            .color(p.heading)
-                            .width(Size::flex(1.)),
-                    )
+                    .child(text(selected, 14.).color(p.heading).width(Size::flex(1.)))
                     .child(icon(Icon::ArrowDown, 16., p.subtle)),
             )
             .maybe_child(open().then(|| {
@@ -546,7 +565,7 @@ impl Component for TextSetting {
         };
 
         // Freya's `Input` has no blur event, so a focus change that leaves the field saves it.
-        let a11y_id = use_hook(AccessibilityId::new_unique);
+        let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let mut was_focused = use_state(|| false);
         let mut commit_on_blur = commit.clone();

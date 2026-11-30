@@ -152,7 +152,7 @@ fn picking_custom_shows_the_url_fields() {
     );
     assert!(!window.shows("Auth URL"));
 
-    window.click_named("Firezone Cloud (US)");
+    window.click_named("Control plane");
     window.click_named("Custom");
 
     let ControllerRequest::ApplyClientSettings(form) = window.next_request() else {
