@@ -220,6 +220,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_CODESIGNING_TENANT_ID }}
       - name: Build release exe and MSI / deb
         env:
+          CARGO_PROFILE_RELEASE_LTO: thin # Fat LTO is too slow / RAM-hungry on GUI client builds
           # For Sentry. Ends up in the pdb on Windows and a `.debug` file on Linux.
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
           FIREZONE_NO_TELEMETRY: "${{ github.event_name != 'workflow_dispatch' || github.ref_name != 'main' }}"
