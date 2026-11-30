@@ -2,6 +2,7 @@ use crate::{
     backoff::{self, ExponentialBackoff},
     channel_data,
 };
+use jiff::Timestamp;
 use bufferpool::Bytes;
 use bytecodec::{DecodeExt as _, EncodeExt as _};
 use fast_random_state::FastRandomState;
@@ -16,7 +17,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fmt, iter,
     net::{SocketAddr, SocketAddrV4, SocketAddrV6},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use stun_codec::{
     DecodedMessage, Message, MessageClass, MessageDecoder, MessageEncoder, TransactionId,
@@ -85,7 +86,7 @@ pub struct Allocation {
     ip6_allocation: Option<Candidate>,
 
     /// When we received the allocation and how long it is valid.
-    allocation_lifetime: Option<(Instant, Duration)>,
+    allocation_lifetime: Option<(Timestamp, Duration)>,
 
     buffered_transmits: VecDeque<Transmit>,
     events: VecDeque<Event>,
@@ -111,7 +112,7 @@ pub struct Allocation {
 #[debug("{addr}")]
 struct ActiveSocket {
     addr: SocketAddr,
-    next_binding: Instant,
+    next_binding: Timestamp,
 }
 
 #[derive(Debug, PartialEq)]
@@ -272,7 +273,7 @@ impl Allocation {
         username: Username,
         password: String,
         realm: Realm,
-        now: Instant,
+        now: Timestamp,
         seed: [u8; 32],
     ) -> Self {
         let mut allocation = Self {
@@ -317,7 +318,7 @@ impl Allocation {
     /// The username/password/realm, however, are minted by the portal per session and stay
     /// valid, so we keep them and re-allocate immediately instead of waiting for the portal
     /// to re-issue them.
-    pub fn restart(&mut self, now: Instant, seed: [u8; 32]) {
+    pub fn restart(&mut self, now: Timestamp, seed: [u8; 32]) {
         let Some(Credentials {
             username,
             password,
@@ -365,7 +366,7 @@ impl Allocation {
         username: Username,
         password: String,
         realm: Realm,
-        now: Instant,
+        now: Timestamp,
     ) -> CredentialUpdate {
         if self.matches_credentials(&username, &password, &realm) {
             self.refresh_or_restart(now);
@@ -390,7 +391,7 @@ impl Allocation {
         from: SocketAddr,
         local: SocketAddr,
         message: Message<Attribute>,
-        now: Instant,
+        now: Timestamp,
     ) -> bool {
         debug_assert_eq!(
             from.is_ipv4(),
@@ -460,7 +461,7 @@ impl Allocation {
         };
 
         let sent_at = backoff.start_time();
-        let rtt = now.duration_since(sent_at);
+        let rtt = Duration::try_from(now.duration_since(sent_at)).unwrap_or_default();
         Span::current().record("rtt", field::debug(rtt));
 
         self.update_rtt(rtt);
@@ -812,7 +813,7 @@ impl Allocation {
         &mut self,
         from: SocketAddr,
         packet: channel_data::Packet<'p>,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<(SocketAddr, Socket)> {
         if !self.server.matches(from) {
             tracing::trace!(?self.server, "Packet is not for this allocation");
@@ -836,7 +837,7 @@ impl Allocation {
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(active_socket = ?self.active_socket))]
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.reallocate_if_expired(now);
 
         if self.has_allocation()
@@ -942,7 +943,7 @@ impl Allocation {
         self.buffered_transmits.pop_front()
     }
 
-    pub fn poll_timeout(&self) -> Option<Instant> {
+    pub fn poll_timeout(&self) -> Option<Timestamp> {
         let next_refresh = if !self.refresh_in_flight() {
             self.refresh_allocation_at()
         } else {
@@ -969,7 +970,7 @@ impl Allocation {
     }
 
     #[tracing::instrument(level = "debug", skip(self, now), fields(active_socket = ?self.active_socket))]
-    pub fn bind_channel(&mut self, peer: SocketAddr, now: Instant) {
+    pub fn bind_channel(&mut self, peer: SocketAddr, now: Timestamp) {
         self.reallocate_if_expired(now);
 
         if self.is_suspended() {
@@ -1021,7 +1022,7 @@ impl Allocation {
         &mut self,
         peer: SocketAddr,
         buffer: &mut [u8],
-        now: Instant,
+        now: Timestamp,
     ) -> Option<EncodeOk> {
         let payload_length = buffer.len() - 4;
         let (channel_number, socket) = self.channel_to_peer(peer, now)?;
@@ -1038,7 +1039,7 @@ impl Allocation {
     /// Returns the channel number for sending data to `peer` and the relay socket to send it to.
     ///
     /// Binds a new channel if there is none yet.
-    pub fn channel_to_peer(&mut self, peer: SocketAddr, now: Instant) -> Option<(u16, SocketAddr)> {
+    pub fn channel_to_peer(&mut self, peer: SocketAddr, now: Timestamp) -> Option<(u16, SocketAddr)> {
         let active_socket = self.active_socket.as_mut()?;
 
         let connected_channel_to_peer = self.channel_bindings.connected_channel_to_peer(peer, now);
@@ -1108,7 +1109,7 @@ impl Allocation {
             .is_some_and(|c| &c.username == username && c.password == password && &c.realm == realm)
     }
 
-    fn refresh_or_restart(&mut self, now: Instant) {
+    fn refresh_or_restart(&mut self, now: Timestamp) {
         if !self.has_allocation() && self.allocate_in_flight() {
             tracing::debug!("Not refreshing allocation because we are already making one");
             return;
@@ -1146,7 +1147,7 @@ impl Allocation {
         });
     }
 
-    fn log_update(&self, now: Instant) {
+    fn log_update(&self, now: Timestamp) {
         tracing::debug!(
             host_ip4 = ?self.ip4_host_candidate.as_ref().map(|c| c.addr()),
             host_ip6 = ?self.ip6_host_candidate.as_ref().map(|c| c.addr()),
@@ -1154,12 +1155,12 @@ impl Allocation {
             srflx_ip6 = ?self.ip6_srflx_candidate.as_ref().map(|c| c.addr()),
             relay_ip4 = ?self.ip4_allocation.as_ref().map(|c| c.addr()),
             relay_ip6 = ?self.ip6_allocation.as_ref().map(|c| c.addr()),
-            remaining_lifetime = ?self.allocation_lifetime.and_then(|(created_at, d)| d.checked_sub(now.checked_duration_since(created_at)?)),
+            remaining_lifetime = ?self.allocation_lifetime.and_then(|(created_at, d)| d.checked_sub(Duration::try_from(now.duration_since(created_at)).ok()?)),
             "Updated allocation"
         );
     }
 
-    fn refresh_allocation_at(&self) -> Option<Instant> {
+    fn refresh_allocation_at(&self) -> Option<Timestamp> {
         let (requested_at, lifetime) = self.allocation_lifetime?;
 
         let refresh_after = lifetime / 2;
@@ -1167,7 +1168,7 @@ impl Allocation {
         Some(requested_at + refresh_after)
     }
 
-    fn allocation_expires_at(&self) -> Option<Instant> {
+    fn allocation_expires_at(&self) -> Option<Timestamp> {
         let (requested_at, lifetime) = self.allocation_lifetime?;
 
         Some(requested_at + lifetime)
@@ -1177,7 +1178,7 @@ impl Allocation {
     ///
     /// The lifetime only passes if the host slept through the refresh, so whatever the
     /// allocation is asked to do first after waking up may find it expired.
-    fn reallocate_if_expired(&mut self, now: Instant) {
+    fn reallocate_if_expired(&mut self, now: Timestamp) {
         if self
             .allocation_expires_at()
             .is_none_or(|expires_at| now < expires_at)
@@ -1295,7 +1296,7 @@ impl Allocation {
         no_allocation && nothing_in_flight && nothing_buffered && waiting_on_nothing
     }
 
-    fn send_binding_requests(&mut self, now: Instant) {
+    fn send_binding_requests(&mut self, now: Timestamp) {
         tracing::debug!(relay_socket = ?self.server, "Sending BINDING requests to pick active socket");
 
         if let Some(v4) = self.server.as_v4() {
@@ -1315,7 +1316,7 @@ impl Allocation {
         &mut self,
         request: MessagePrototype,
         backoff: Option<ExponentialBackoff>,
-        now: Instant,
+        now: Timestamp,
     ) -> bool {
         let Some(active_socket) = self.active_socket else {
             tracing::debug!(
@@ -1350,7 +1351,7 @@ impl Allocation {
         message: Message<Attribute>,
         credentials: Option<Credentials>,
         backoff: Option<ExponentialBackoff>,
-        now: Instant,
+        now: Timestamp,
     ) -> bool {
         let backoff = backoff.unwrap_or(backoff::new(now, REQUEST_TIMEOUT, REQUEST_MAX_ELAPSED));
         let id = message.transaction_id();
@@ -1419,7 +1420,7 @@ pub struct EncodeOk {
 }
 
 impl ActiveSocket {
-    fn new(addr: SocketAddr, now: Instant) -> Self {
+    fn new(addr: SocketAddr, now: Timestamp) -> Self {
         Self {
             addr,
             next_binding: now + BINDING_INTERVAL,
@@ -1430,7 +1431,7 @@ impl ActiveSocket {
         self.addr.is_ipv4() == dst.is_ipv4()
     }
 
-    fn handle_timeout(&mut self, now: Instant) -> Option<SocketAddr> {
+    fn handle_timeout(&mut self, now: Timestamp) -> Option<SocketAddr> {
         if now < self.next_binding {
             return None;
         }
@@ -1440,7 +1441,7 @@ impl ActiveSocket {
         Some(self.addr)
     }
 
-    fn reset(&mut self, now: Instant) {
+    fn reset(&mut self, now: Timestamp) {
         tracing::trace!("Resetting keepalive binding");
 
         self.next_binding = now + BINDING_INTERVAL;
@@ -1700,7 +1701,7 @@ struct ChannelBindings {
     inner: HashMap<u16, Channel, FastRandomState>,
     next_channel: u16,
     /// No channel is due for a refresh before this.
-    next_refresh: Option<Instant>,
+    next_refresh: Option<Timestamp>,
 }
 
 impl Default for ChannelBindings {
@@ -1722,7 +1723,7 @@ impl ChannelBindings {
     fn try_handle_packet<'p>(
         &mut self,
         packet: channel_data::Packet<'p>,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<(SocketAddr, &'p [u8])> {
         let channel_number = packet.channel();
 
@@ -1748,7 +1749,7 @@ impl ChannelBindings {
         Some((channel.peer, packet.payload()))
     }
 
-    fn new_channel_to_peer(&mut self, peer: SocketAddr, now: Instant) -> Option<u16> {
+    fn new_channel_to_peer(&mut self, peer: SocketAddr, now: Timestamp) -> Option<u16> {
         if let Some(number) = self.bound_channel_to_peer(peer, now) {
             return Some(number);
         }
@@ -1775,7 +1776,7 @@ impl ChannelBindings {
     }
 
     /// Picks the next channel number to use.
-    fn next_channel_number(&self, now: Instant) -> Option<u16> {
+    fn next_channel_number(&self, now: Timestamp) -> Option<u16> {
         // Cycle through all channel numbers, starting with `self.next_channel`.
         let candidates =
             (self.next_channel..=Self::LAST_CHANNEL).chain(Self::FIRST_CHANNEL..self.next_channel);
@@ -1793,7 +1794,7 @@ impl ChannelBindings {
 
     fn channels_to_refresh<'s>(
         &'s self,
-        now: Instant,
+        now: Timestamp,
         is_inflight: impl Fn(u16) -> bool + 's,
     ) -> impl Iterator<Item = (u16, SocketAddr)> + 's {
         self.inner
@@ -1806,7 +1807,7 @@ impl ChannelBindings {
     /// Looks for the next channel that is due for a refresh after `now`.
     ///
     /// Must be called after refreshing the channels returned from [`ChannelBindings::channels_to_refresh`].
-    fn schedule_next_refresh(&mut self, now: Instant) {
+    fn schedule_next_refresh(&mut self, now: Timestamp) {
         if self.next_refresh.is_none_or(|at| now < at) {
             return;
         }
@@ -1820,21 +1821,21 @@ impl ChannelBindings {
             .min();
     }
 
-    fn connected_channel_to_peer(&self, peer: SocketAddr, now: Instant) -> Option<u16> {
+    fn connected_channel_to_peer(&self, peer: SocketAddr, now: Timestamp) -> Option<u16> {
         self.inner
             .iter()
             .find(|(_, c)| c.connected_to_peer(peer, now))
             .map(|(n, _)| *n)
     }
 
-    fn inflight_channel_to_peer(&self, peer: SocketAddr, now: Instant) -> Option<u16> {
+    fn inflight_channel_to_peer(&self, peer: SocketAddr, now: Timestamp) -> Option<u16> {
         self.inner
             .iter()
             .find(|(_, c)| c.inflight_to_peer(peer, now))
             .map(|(n, _)| *n)
     }
 
-    fn bound_channel_to_peer(&self, peer: SocketAddr, now: Instant) -> Option<u16> {
+    fn bound_channel_to_peer(&self, peer: SocketAddr, now: Timestamp) -> Option<u16> {
         self.inner
             .iter()
             .find(|(_, c)| c.bound_to_peer(peer, now))
@@ -1847,7 +1848,7 @@ impl ChannelBindings {
         }
     }
 
-    fn set_confirmed(&mut self, c: u16, now: Instant) -> bool {
+    fn set_confirmed(&mut self, c: u16, now: Timestamp) -> bool {
         let Some(channel) = self.inner.get_mut(&c) else {
             return false;
         };
@@ -1873,8 +1874,8 @@ struct Channel {
     bound: bool,
 
     /// When the channel was created or last refreshed.
-    bound_at: Instant,
-    last_received: Instant,
+    bound_at: Timestamp,
+    last_received: Timestamp,
 }
 
 impl Channel {
@@ -1886,25 +1887,25 @@ impl Channel {
     /// Check if this channel is connected to the given peer.
     ///
     /// In case the channel is older than its lifetime (10 minutes), this returns false because the relay will have de-allocated the channel.
-    fn connected_to_peer(&self, peer: SocketAddr, now: Instant) -> bool {
+    fn connected_to_peer(&self, peer: SocketAddr, now: Timestamp) -> bool {
         self.peer == peer && self.age(now) < Self::CHANNEL_LIFETIME && self.bound
     }
 
     /// Check if this channel is to-be-bound to the given peer.
     ///
     /// In case the channel is older than its lifetime (10 minutes), this returns false because the relay will have de-allocated the channel.
-    fn inflight_to_peer(&self, peer: SocketAddr, now: Instant) -> bool {
+    fn inflight_to_peer(&self, peer: SocketAddr, now: Timestamp) -> bool {
         self.peer == peer && self.age(now) < Self::CHANNEL_LIFETIME
     }
 
     /// Check if this channel is bound to the given peer.
-    fn bound_to_peer(&self, peer: SocketAddr, now: Instant) -> bool {
+    fn bound_to_peer(&self, peer: SocketAddr, now: Timestamp) -> bool {
         self.peer == peer
             && self.age(now) < Self::CHANNEL_LIFETIME + Self::CHANNEL_REBIND_TIMEOUT
             && self.bound
     }
 
-    fn can_rebind(&self, now: Instant) -> bool {
+    fn can_rebind(&self, now: Timestamp) -> bool {
         self.no_activity()
             && (self.age(now) >= Self::CHANNEL_LIFETIME + Self::CHANNEL_REBIND_TIMEOUT)
     }
@@ -1914,12 +1915,12 @@ impl Channel {
     /// We will refresh all channels that:
     /// - are older than 5 minutes
     /// - we have received data on since we created / refreshed them
-    fn needs_refresh(&self, now: Instant) -> bool {
+    fn needs_refresh(&self, now: Timestamp) -> bool {
         !self.no_activity() && now >= self.refresh_at()
     }
 
     /// Returns when this channel is due for a refresh, if it received data by then.
-    fn refresh_at(&self) -> Instant {
+    fn refresh_at(&self) -> Timestamp {
         self.bound_at + Self::CHANNEL_LIFETIME / 2
     }
 
@@ -1928,11 +1929,11 @@ impl Channel {
         self.last_received == self.bound_at
     }
 
-    fn age(&self, now: Instant) -> Duration {
-        now.duration_since(self.bound_at)
+    fn age(&self, now: Timestamp) -> Duration {
+        Duration::try_from(now.duration_since(self.bound_at)).unwrap_or_default()
     }
 
-    fn set_confirmed(&mut self, now: Instant) {
+    fn set_confirmed(&mut self, now: Timestamp) {
         self.bound = true;
         self.bound_at = now;
         self.last_received = now;
@@ -1942,7 +1943,7 @@ impl Channel {
     ///
     /// This is used for keeping channels alive.
     /// We will keep all channels alive that we have received data on since we created them.
-    fn record_received(&mut self, now: Instant) {
+    fn record_received(&mut self, now: Timestamp) {
         self.last_received = now;
     }
 }
@@ -2002,7 +2003,7 @@ mod tests {
         let mut channel_bindings = ChannelBindings::default();
 
         let channel = channel_bindings
-            .new_channel_to_peer(PEER1, Instant::now())
+            .new_channel_to_peer(PEER1, Timestamp::constant(1_700_000_000, 0))
             .unwrap();
 
         assert_eq!(channel, ChannelBindings::FIRST_CHANNEL);
@@ -2011,7 +2012,7 @@ mod tests {
     #[test]
     fn recycles_channels_in_case_they_are_not_in_use() {
         let mut channel_bindings = ChannelBindings::default();
-        let start = Instant::now();
+        let start = Timestamp::constant(1_700_000_000, 0);
 
         for channel in ChannelBindings::FIRST_CHANNEL..=ChannelBindings::LAST_CHANNEL {
             let allocated_channel = channel_bindings.new_channel_to_peer(PEER1, start).unwrap();
@@ -2034,7 +2035,7 @@ mod tests {
     #[test]
     fn uses_unused_channels_first_before_reusing_expired_one() {
         let mut channel_bindings = ChannelBindings::default();
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         for n in 0..100 {
             let allocated_channel = channel_bindings
@@ -2053,7 +2054,7 @@ mod tests {
     #[test]
     fn uses_next_channel_as_long_as_its_available_before_reusing() {
         let mut channel_bindings = ChannelBindings::default();
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         for n in 0..=4095 {
             let allocated_channel = channel_bindings
@@ -2081,7 +2082,7 @@ mod tests {
     #[test]
     fn channel_with_activity_is_due_for_a_refresh_after_half_its_lifetime() {
         let mut channel_bindings = ChannelBindings::default();
-        let start = Instant::now();
+        let start = Timestamp::constant(1_700_000_000, 0);
         let bound_at = start + Duration::from_secs(1);
 
         let channel = channel_bindings.new_channel_to_peer(PEER1, start).unwrap();
@@ -2100,7 +2101,7 @@ mod tests {
     #[test]
     fn channel_without_activity_is_not_refreshed() {
         let mut channel_bindings = ChannelBindings::default();
-        let start = Instant::now();
+        let start = Timestamp::constant(1_700_000_000, 0);
 
         let channel = channel_bindings.new_channel_to_peer(PEER1, start).unwrap();
         channel_bindings.set_confirmed(channel, start + Duration::from_secs(1));
@@ -2114,7 +2115,7 @@ mod tests {
 
     #[test]
     fn channel_that_is_less_than_5_min_old_should_not_be_refreshed() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let channel = ch(PEER1, now);
 
         let four_minutes_later = now + 4 * MINUTE;
@@ -2125,7 +2126,7 @@ mod tests {
 
     #[test]
     fn channel_with_received_data_but_less_than_5_min_old_should_not_be_refreshed() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut channel = ch(PEER1, now);
 
         let three_minutes_later = now + 3 * MINUTE;
@@ -2139,7 +2140,7 @@ mod tests {
 
     #[test]
     fn channel_with_no_activity_and_older_than_5_minutes_should_not_be_refreshed() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let channel = ch(PEER1, now);
 
         let six_minutes_later = now + 6 * MINUTE;
@@ -2150,7 +2151,7 @@ mod tests {
 
     #[test]
     fn when_just_expires_channel_cannot_be_rebound() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let channel = ch(PEER1, now);
 
         let ten_minutes_one_second = now + 10 * MINUTE + Duration::from_secs(1);
@@ -2161,7 +2162,7 @@ mod tests {
 
     #[test]
     fn when_just_expires_plus_5_minutes_channel_can_be_rebound() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let channel = ch(PEER1, now);
 
         let fiveteen_minutes = now + 10 * MINUTE + 5 * MINUTE;
@@ -2173,12 +2174,12 @@ mod tests {
     #[test]
     fn buffer_channel_bind_requests_until_we_have_allocation() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         assert_eq!(allocate.method(), ALLOCATE);
 
-        allocation.bind_channel(PEER1, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
         assert!(
             allocation.next_message().is_none(),
             "no messages to be sent if we don't have an allocation"
@@ -2186,7 +2187,7 @@ mod tests {
 
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let message = allocation.next_message().unwrap();
@@ -2195,29 +2196,29 @@ mod tests {
 
     #[test]
     fn relays_to_inflight_channel() {
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP4], Instant::now());
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP4], Timestamp::constant(1_700_000_000, 0));
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
 
         let mut buffer = channel_data_packet_buffer(b"foobar");
         let encode_ok =
-            allocation.encode_channel_data_header(PEER2_IP4, &mut buffer, Instant::now());
+            allocation.encode_channel_data_header(PEER2_IP4, &mut buffer, Timestamp::constant(1_700_000_000, 0));
 
         assert!(encode_ok.is_some())
     }
 
     #[test]
     fn failed_channel_binding_removes_state() {
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP4], Instant::now());
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP4], Timestamp::constant(1_700_000_000, 0));
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
 
         let channel_bind_msg = allocation.next_message().unwrap();
 
         allocation
-            .handle_test_input_ip4(channel_bind_bad_request(&channel_bind_msg), Instant::now());
+            .handle_test_input_ip4(channel_bind_bad_request(&channel_bind_msg), Timestamp::constant(1_700_000_000, 0));
 
         // TODO: Not the best assertion because we are reaching into private state but better than nothing for now.
         let channel = allocation
@@ -2231,15 +2232,15 @@ mod tests {
 
     #[test]
     fn rebinding_existing_channel_send_no_message() {
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP4], Instant::now());
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP4], Timestamp::constant(1_700_000_000, 0));
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
 
         let channel_bind_msg = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(channel_bind_success(&channel_bind_msg), Instant::now());
+        allocation.handle_test_input_ip4(channel_bind_success(&channel_bind_msg), Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
         let next_msg = allocation.next_message();
 
         assert!(next_msg.is_none())
@@ -2247,7 +2248,7 @@ mod tests {
 
     #[test]
     fn retries_requests_using_backoff_and_gives_up_eventually() {
-        let start = Instant::now();
+        let start = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(start);
 
         let mut expected_backoffs = VecDeque::from(backoff::steps(start));
@@ -2266,11 +2267,11 @@ mod tests {
 
     #[test]
     fn given_no_ip6_allocation_does_not_attempt_to_bind_channel_to_ip6_address() {
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP4], Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP4], Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER2_IP6, Instant::now());
+        allocation.bind_channel(PEER2_IP6, Timestamp::constant(1_700_000_000, 0));
         let next_msg = allocation.next_message();
 
         assert!(next_msg.is_none());
@@ -2278,10 +2279,10 @@ mod tests {
 
     #[test]
     fn given_no_ip4_allocation_does_not_attempt_to_bind_channel_to_ip4_address() {
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP6], Instant::now());
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP6], Timestamp::constant(1_700_000_000, 0));
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
 
         let next_msg = allocation.next_message();
         assert!(next_msg.is_none());
@@ -2290,14 +2291,14 @@ mod tests {
     #[test]
     fn given_only_ip4_allocation_when_binding_channel_to_ip6_does_not_emit_buffered_binding() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         // Attempt to allocate
         let allocate = allocation.next_message().unwrap();
         assert_eq!(allocate.method(), ALLOCATE);
 
         // No response yet, try to bind channel to an IPv6 peer.
-        allocation.bind_channel(PEER2_IP6, Instant::now());
+        allocation.bind_channel(PEER2_IP6, Timestamp::constant(1_700_000_000, 0));
         assert!(
             allocation.next_message().is_none(),
             "no messages to be sent if we don't have an allocation"
@@ -2306,7 +2307,7 @@ mod tests {
         // Allocation succeeds but only for IPv4
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let next_msg = allocation.next_message();
@@ -2316,7 +2317,7 @@ mod tests {
     #[test]
     fn initial_allocate_has_username_realm_and_message_integrity_set() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
 
@@ -2334,7 +2335,7 @@ mod tests {
     #[test]
     fn initial_allocate_is_missing_nonce() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
 
@@ -2344,12 +2345,12 @@ mod tests {
     #[test]
     fn upon_stale_nonce_reauthorizes_using_new_nonce() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             stale_nonce_response(&allocate, Nonce::new("nonce2".to_owned()).unwrap()),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         assert_eq!(
@@ -2364,7 +2365,7 @@ mod tests {
 
     #[test]
     fn uses_nonce_from_success_response_for_next_request() {
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(now).with_binding_response(PEER1, now);
 
         let allocate = allocation.next_message().unwrap();
@@ -2386,7 +2387,7 @@ mod tests {
 
     #[test]
     fn ignores_error_response_to_binding_request() {
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(now)
             .with_binding_response(PEER1, now)
             .with_allocate_response(&[RELAY_ADDR_IP4], now);
@@ -2407,12 +2408,12 @@ mod tests {
     #[test]
     fn given_a_request_with_nonce_and_we_are_unauthorized_dont_retry() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         // Attempt to authenticate without a nonce
         let allocate = allocation.next_message().unwrap();
         allocation
-            .handle_test_input_ip4(unauthorized_response(&allocate, "nonce1"), Instant::now());
+            .handle_test_input_ip4(unauthorized_response(&allocate, "nonce1"), Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         assert_eq!(
@@ -2422,7 +2423,7 @@ mod tests {
         );
 
         allocation
-            .handle_test_input_ip4(unauthorized_response(&allocate, "nonce2"), Instant::now());
+            .handle_test_input_ip4(unauthorized_response(&allocate, "nonce2"), Timestamp::constant(1_700_000_000, 0));
 
         assert!(
             allocation.next_message().is_none(),
@@ -2433,12 +2434,12 @@ mod tests {
     #[test]
     fn returns_new_candidates_on_successful_allocation() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let next_event = allocation.poll_event();
@@ -2467,19 +2468,19 @@ mod tests {
     #[test]
     fn failed_refresh_will_invalidate_relay_candiates() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4, RELAY_ADDR_IP6]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
         let _ = iter::from_fn(|| allocation.poll_event()).collect::<Vec<_>>(); // Drain events.
 
         allocation.refresh_with_same_credentials();
 
         let refresh = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(allocation_mismatch(&refresh), Instant::now());
+        allocation.handle_test_input_ip4(allocation_mismatch(&refresh), Timestamp::constant(1_700_000_000, 0));
 
         assert_eq!(
             allocation.poll_event(),
@@ -2503,36 +2504,36 @@ mod tests {
     #[test]
     fn failed_refresh_clears_all_channel_bindings() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4, RELAY_ADDR_IP6]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
         let channel_bind_msg = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(channel_bind_success(&channel_bind_msg), Instant::now());
+        allocation.handle_test_input_ip4(channel_bind_success(&channel_bind_msg), Timestamp::constant(1_700_000_000, 0));
 
         let mut packet = channel_data_packet_buffer(b"foobar");
-        let msg = allocation.encode_channel_data_header(PEER2_IP4, &mut packet, Instant::now());
+        let msg = allocation.encode_channel_data_header(PEER2_IP4, &mut packet, Timestamp::constant(1_700_000_000, 0));
         assert!(msg.is_some(), "expect to have a channel to peer");
 
         allocation.refresh_with_same_credentials();
 
         let refresh = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(allocation_mismatch(&refresh), Instant::now());
+        allocation.handle_test_input_ip4(allocation_mismatch(&refresh), Timestamp::constant(1_700_000_000, 0));
 
         let mut packet = channel_data_packet_buffer(b"foobar");
-        let msg = allocation.encode_channel_data_header(PEER2_IP4, &mut packet, Instant::now());
+        let msg = allocation.encode_channel_data_header(PEER2_IP4, &mut packet, Timestamp::constant(1_700_000_000, 0));
         assert!(msg.is_none(), "expect to no longer have a channel to peer");
     }
 
     #[test]
     fn refresh_does_nothing_if_we_dont_have_an_allocation_yet() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let _allocate = allocation.next_message().unwrap();
 
@@ -2545,12 +2546,12 @@ mod tests {
     #[test]
     fn allocation_is_refreshed_only_once() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4, RELAY_ADDR_IP6]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let refresh_at = allocation.poll_timeout().unwrap();
@@ -2563,16 +2564,16 @@ mod tests {
     #[test]
     fn when_refreshed_with_no_allocation_after_failed_response_tries_to_allocate() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(server_error(&allocate), Instant::now());
+        allocation.handle_test_input_ip4(server_error(&allocate), Timestamp::constant(1_700_000_000, 0));
 
         allocation.refresh_with_same_credentials();
 
         let binding = allocation.next_message().unwrap();
         assert_eq!(binding.method(), BINDING);
-        allocation.handle_test_input_ip4(binding_response(&binding, PEER1), Instant::now());
+        allocation.handle_test_input_ip4(binding_response(&binding, PEER1), Timestamp::constant(1_700_000_000, 0));
 
         let next_msg = allocation.next_message().unwrap();
         assert_eq!(next_msg.method(), ALLOCATE)
@@ -2581,23 +2582,23 @@ mod tests {
     #[test]
     fn failed_allocation_clears_buffered_channel_bindings() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER1, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(server_error(&allocate), Instant::now()); // This should clear the buffered channel bindings.
+        allocation.handle_test_input_ip4(server_error(&allocate), Timestamp::constant(1_700_000_000, 0)); // This should clear the buffered channel bindings.
 
         allocation.refresh_with_same_credentials();
 
         let binding = allocation.next_message().unwrap();
         assert_eq!(binding.method(), BINDING);
-        allocation.handle_test_input_ip4(binding_response(&binding, PEER1), Instant::now());
+        allocation.handle_test_input_ip4(binding_response(&binding, PEER1), Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4, RELAY_ADDR_IP6]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let next_msg = allocation.next_message();
@@ -2608,14 +2609,14 @@ mod tests {
     fn allocation_mismatch_in_channel_binding_clears_and_reallocates() {
         let _guard = logging::test("debug");
 
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP4, RELAY_ADDR_IP6], Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP4, RELAY_ADDR_IP6], Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER1, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let channel_bind = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(allocation_mismatch(&channel_bind), Instant::now());
+        allocation.handle_test_input_ip4(allocation_mismatch(&channel_bind), Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         assert_eq!(
@@ -2625,7 +2626,7 @@ mod tests {
         );
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4, RELAY_ADDR_IP6]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let channel_bind = allocation.next_message().unwrap();
@@ -2639,15 +2640,15 @@ mod tests {
     #[test]
     fn dont_buffer_channel_bindings_twice() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER1, Instant::now());
-        allocation.bind_channel(PEER1, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let channel_bind = allocation.next_message().unwrap();
@@ -2660,15 +2661,15 @@ mod tests {
     #[test]
     fn buffered_channel_bindings_to_different_peers_work() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER1, Instant::now());
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
         allocation.handle_test_input_ip4(
             allocate_response(&allocate, &[RELAY_ADDR_IP4]),
-            Instant::now(),
+            Timestamp::constant(1_700_000_000, 0),
         );
 
         let channel_bind_peer_1 = allocation.next_message().unwrap();
@@ -2683,32 +2684,32 @@ mod tests {
 
     #[test]
     fn dont_send_channel_binding_if_inflight() {
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP4], Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP4], Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER1, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let channel_bind = allocation.next_message().unwrap();
         assert_eq!(channel_bind.method(), CHANNEL_BIND);
 
-        allocation.bind_channel(PEER1, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         assert!(allocation.next_message().is_none());
     }
 
     #[test]
     fn send_channel_binding_to_second_peer_if_inflight_for_other() {
-        let mut allocation = Allocation::for_test_ip4(Instant::now())
-            .with_binding_response(PEER1, Instant::now())
-            .with_allocate_response(&[RELAY_ADDR_IP4], Instant::now());
+        let mut allocation = Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0))
+            .with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0))
+            .with_allocate_response(&[RELAY_ADDR_IP4], Timestamp::constant(1_700_000_000, 0));
 
-        allocation.bind_channel(PEER1, Instant::now());
+        allocation.bind_channel(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let channel_bind = allocation.next_message().unwrap();
         assert_eq!(channel_bind.method(), CHANNEL_BIND);
 
-        allocation.bind_channel(PEER2_IP4, Instant::now());
+        allocation.bind_channel(PEER2_IP4, Timestamp::constant(1_700_000_000, 0));
         let channel_bind_peer_2 = allocation.next_message().unwrap();
 
         assert_eq!(channel_bind_peer_2.method(), CHANNEL_BIND);
@@ -2718,17 +2719,17 @@ mod tests {
     #[test]
     fn failed_allocation_is_suspended() {
         let mut allocation =
-            Allocation::for_test_ip4(Instant::now()).with_binding_response(PEER1, Instant::now());
+            Allocation::for_test_ip4(Timestamp::constant(1_700_000_000, 0)).with_binding_response(PEER1, Timestamp::constant(1_700_000_000, 0));
 
         let allocate = allocation.next_message().unwrap();
-        allocation.handle_test_input_ip4(server_error(&allocate), Instant::now());
+        allocation.handle_test_input_ip4(server_error(&allocate), Timestamp::constant(1_700_000_000, 0));
 
         assert!(allocation.is_suspended())
     }
 
     #[test]
     fn expires_allocation_invalidates_candidates() {
-        let start = Instant::now();
+        let start = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(start)
             .with_binding_response(PEER1, start)
             .with_allocate_response(&[RELAY_ADDR_IP4, RELAY_ADDR_IP6], start);
@@ -2748,7 +2749,7 @@ mod tests {
 
     #[test]
     fn invalid_credentials_invalidates_existing_allocation() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(now)
             .with_binding_response(PEER1, now)
             .with_allocate_response(&[RELAY_ADDR_IP4, RELAY_ADDR_IP6], now);
@@ -2791,7 +2792,7 @@ mod tests {
         response: fn(&Message<Attribute>) -> Message<Attribute>,
         reason: FreeReason,
     ) {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(now).with_binding_response(PEER1, now);
 
         let allocate = allocation.next_message().unwrap();
@@ -2802,7 +2803,7 @@ mod tests {
 
     #[test]
     fn unhandled_refresh_error_frees_allocation() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(now)
             .with_binding_response(PEER1, now)
             .with_allocate_response(&[RELAY_ADDR_IP4], now);
@@ -2882,7 +2883,7 @@ mod tests {
 
     #[test]
     fn rtt_is_tracked_after_response() {
-        let start = Instant::now();
+        let start = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(start);
 
         assert_eq!(allocation.rtt(), None);
@@ -2896,7 +2897,7 @@ mod tests {
 
     #[test]
     fn rtt_is_smoothed_over_multiple_responses() {
-        let start = Instant::now();
+        let start = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_ip4(start);
 
         // First response: BINDING (40ms)
@@ -2916,7 +2917,7 @@ mod tests {
 
     #[test]
     fn first_binding_response_sets_socket_to_use() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_dual(now);
 
         let _ = allocation.next_message().unwrap(); // Discard the first one.
@@ -2934,7 +2935,7 @@ mod tests {
 
     #[test]
     fn both_stun_responses_are_returned_as_candidates() {
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut allocation = Allocation::for_test_dual(now);
 
         let binding = allocation.next_message().unwrap();
@@ -2969,7 +2970,7 @@ mod tests {
 
     #[test]
     fn sends_binding_request_on_nominated_socket() {
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         let mut allocation = Allocation::for_test_ip4(now)
             .with_binding_response(PEER1, now)
@@ -2990,7 +2991,7 @@ mod tests {
     fn skips_binding_request_on_outbound_channel_data_message() {
         let _guard = logging::test("trace");
 
-        let mut now = Instant::now();
+        let mut now = Timestamp::constant(1_700_000_000, 0);
 
         let mut allocation = Allocation::for_test_ip4(now)
             .with_binding_response(PEER1, now)
@@ -3013,7 +3014,7 @@ mod tests {
         assert_eq!(maybe_transmit, None);
     }
 
-    fn ch(peer: SocketAddr, now: Instant) -> Channel {
+    fn ch(peer: SocketAddr, now: Timestamp) -> Channel {
         Channel {
             peer,
             bound: true,
@@ -3140,7 +3141,7 @@ mod tests {
     }
 
     impl Allocation {
-        fn for_test_ip4(start: Instant) -> Self {
+        fn for_test_ip4(start: Timestamp) -> Self {
             Allocation::new(
                 RelaySocket::V4(RELAY_V4),
                 Username::new("foobar".to_owned()).unwrap(),
@@ -3151,7 +3152,7 @@ mod tests {
             )
         }
 
-        fn for_test_dual(start: Instant) -> Self {
+        fn for_test_dual(start: Timestamp) -> Self {
             Allocation::new(
                 RelaySocket::Dual {
                     v4: RELAY_V4,
@@ -3165,14 +3166,14 @@ mod tests {
             )
         }
 
-        fn with_binding_response(mut self, srflx_addr: SocketAddr, now: Instant) -> Self {
+        fn with_binding_response(mut self, srflx_addr: SocketAddr, now: Timestamp) -> Self {
             let binding = self.next_message().unwrap();
             self.handle_test_input_ip4(binding_response(&binding, srflx_addr), now);
 
             self
         }
 
-        fn with_allocate_response(mut self, relay_addrs: &[SocketAddr], now: Instant) -> Self {
+        fn with_allocate_response(mut self, relay_addrs: &[SocketAddr], now: Timestamp) -> Self {
             let allocate = self.next_message().unwrap();
             self.handle_test_input_ip4(allocate_response(&allocate, relay_addrs), now);
 
@@ -3186,7 +3187,7 @@ mod tests {
         }
 
         /// Wrapper around `handle_input` that always sets `RELAY` and `PEER1`.
-        fn handle_test_input_ip4(&mut self, packet: Message<Attribute>, now: Instant) -> bool {
+        fn handle_test_input_ip4(&mut self, packet: Message<Attribute>, now: Timestamp) -> bool {
             self.handle_input(RELAY_V4.into(), PEER1, packet, now)
         }
 
@@ -3195,7 +3196,7 @@ mod tests {
                 Username::new("foobar".to_owned()).unwrap(),
                 "baz".to_owned(),
                 Realm::new("firezone".to_owned()).unwrap(),
-                Instant::now(),
+                Timestamp::constant(1_700_000_000, 0),
             );
         }
     }

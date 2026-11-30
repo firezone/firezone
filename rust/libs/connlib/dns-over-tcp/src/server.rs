@@ -1,9 +1,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     net::SocketAddr,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use jiff::Timestamp;
 use crate::codec;
 use anyhow::{Context as _, Result};
 use ip_packet::IpPacket;
@@ -28,8 +29,8 @@ pub struct Server {
 
     received_queries: VecDeque<Query>,
 
-    created_at: Instant,
-    last_now: Instant,
+    created_at: Timestamp,
+    last_now: Timestamp,
 }
 
 pub struct Query {
@@ -41,7 +42,7 @@ pub struct Query {
 }
 
 impl Server {
-    pub fn new(now: Instant) -> Self {
+    pub fn new(now: Timestamp) -> Self {
         let mut device = InMemoryDevice::default();
         let interface = create_interface(&mut device);
 
@@ -168,7 +169,7 @@ impl Server {
     /// Inform the server that time advanced.
     ///
     /// Typical for a sans-IO design, `handle_timeout` will work through all local buffers and process them as much as possible.
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.last_now = now;
 
         let result = self.interface.poll(
@@ -215,7 +216,7 @@ impl Server {
         }
     }
 
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         let now = l3_tcp::now(self.created_at, self.last_now);
 
         let poll_in = self.interface.poll_delay(now, &self.sockets)?;

@@ -1,12 +1,13 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+use jiff::Timestamp;
 use std::{
     collections::{
         BTreeMap, VecDeque,
         btree_map::{Entry, OccupiedEntry},
     },
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -34,7 +35,7 @@ pub struct Client<const MIN_PORT: u16 = 49152, const MAX_PORT: u16 = 65535> {
 
 struct PendingQuery {
     message: dns_types::Query,
-    expires_at: Instant,
+    expires_at: Timestamp,
     server: SocketAddr,
     local: SocketAddr,
     token: QueryToken,
@@ -93,7 +94,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         &mut self,
         server: SocketAddr,
         message: dns_types::Query,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<QueryToken> {
         self.make_room_for_new_query()?;
 
@@ -263,7 +264,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         self.query_results.pop_front()
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         for pending in self.pending_queries_by_local_port.values_mut() {
             if pending.timed_out || now < pending.expires_at {
                 continue;
@@ -279,7 +280,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         }
     }
 
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.pending_queries_by_local_port
             .values()
             .filter(|p| !p.timed_out)
@@ -370,7 +371,7 @@ mod tests {
     #[test]
     fn test_timeout_multiple_queries() {
         let mut client = create_test_client();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let server1 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let server2 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), 53);
 
@@ -412,7 +413,7 @@ mod tests {
     #[test]
     fn test_reset_times_out_all_pending_queries() {
         let mut client = create_test_client();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let server1 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let server2 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), 53);
         let query1 = create_test_query();
@@ -442,7 +443,7 @@ mod tests {
     #[test]
     fn handles_icmp_error_for_pending_query() {
         let mut client = create_test_client();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
@@ -468,7 +469,7 @@ mod tests {
     #[test]
     fn late_response_to_timed_out_query_is_dropped() {
         let mut client = create_test_client();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
@@ -487,7 +488,7 @@ mod tests {
     #[test]
     fn owns_outbound_matches_only_pending_queries() {
         let mut client = create_test_client();
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
         client.send_query(server, create_test_query(), now).unwrap();

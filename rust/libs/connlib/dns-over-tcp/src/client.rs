@@ -2,9 +2,10 @@ use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     iter,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use jiff::Timestamp;
 use crate::codec;
 use anyhow::{Context as _, Result, anyhow, bail};
 use ip_packet::{IpPacket, Layer4Protocol};
@@ -55,8 +56,8 @@ pub struct Client<const MIN_PORT: u16 = 49152, const MAX_PORT: u16 = 65535> {
 
     query_timeout: Duration,
 
-    created_at: Instant,
-    last_now: Instant,
+    created_at: Timestamp,
+    last_now: Timestamp,
 }
 
 #[derive(Debug)]
@@ -67,7 +68,7 @@ struct PendingQuery {
     /// Unique per connection, unlike the ID of the original query.
     wire_id: u16,
     token: QueryToken,
-    deadline: Instant,
+    deadline: Timestamp,
 }
 
 /// Identifies a query issued through a [`Client`].
@@ -86,7 +87,7 @@ pub struct QueryResult {
 }
 
 impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
-    pub fn new(now: Instant, query_timeout: Duration, seed: [u8; 32]) -> Self {
+    pub fn new(now: Timestamp, query_timeout: Duration, seed: [u8; 32]) -> Self {
         // Sadly, these can't be compile-time assertions :(
         assert!(MIN_PORT >= 49152, "Must use ephemeral port range");
         assert!(MIN_PORT < MAX_PORT, "Port range must not have length 0");
@@ -331,7 +332,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
     /// Inform the client that time advanced.
     ///
     /// Typical for a sans-IO design, `handle_timeout` will work through all local buffers and process them as much as possible.
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.last_now = now;
         self.fail_expired_queries(now);
 
@@ -411,7 +412,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         }
     }
 
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         let now = l3_tcp::now(self.created_at, self.last_now);
 
         let interface_timeout = self
@@ -434,7 +435,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
             .min()
     }
 
-    fn fail_expired_queries(&mut self, now: Instant) {
+    fn fail_expired_queries(&mut self, now: Timestamp) {
         for ((server, _), queries) in self.pending_queries_by_remote_and_local.iter_mut() {
             while let Some(queued) = queries.pop_front_if(|pq| pq.deadline <= now) {
                 let res = QueryResult {
@@ -680,7 +681,7 @@ mod tests {
     fn handles_icmp_error_for_pending_query() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
@@ -710,7 +711,7 @@ mod tests {
     fn consumes_icmp_error_for_reset_connection() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
@@ -735,7 +736,7 @@ mod tests {
     fn consumes_late_packet_for_reset_connection() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
@@ -773,7 +774,7 @@ mod tests {
     fn fails_pending_query_with_timeout() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
+        let now = Timestamp::constant(1_700_000_000, 0);
         let mut client = create_test_client(now);
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
@@ -800,7 +801,7 @@ mod tests {
         SocketAddr::new(packet.source(), tcp.source_port())
     }
 
-    fn create_test_client(now: Instant) -> Client {
+    fn create_test_client(now: Timestamp) -> Client {
         let seed = [0u8; 32];
         let mut client = Client::new(now, Duration::from_secs(10), seed);
         client.set_source_interface(Ipv4Addr::new(10, 0, 0, 1), Ipv6Addr::LOCALHOST);

@@ -951,7 +951,6 @@ dependencies = [
  "anyhow-ext",
  "dns-types",
  "futures",
- "jiff",
  "socket-factory",
  "tokio",
  "tracing",
