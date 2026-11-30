@@ -7577,6 +7577,7 @@ dependencies = [
  "arbitrary",
  "bufferpool",
  "bytecodec",
+ "clock",
  "connlib-model",
  "derive_more",
  "dns-over-tcp",

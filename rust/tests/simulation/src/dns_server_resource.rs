@@ -2,9 +2,9 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     iter,
     net::SocketAddr,
-    time::Instant,
 };
 
+use jiff::Timestamp;
 use dns_types::ResponseCode;
 use dns_types::prelude::*;
 use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, UdpSlice};
@@ -59,7 +59,7 @@ impl DnsServers {
     }
 
     /// Answers the queries received so far.
-    pub(crate) fn poll_answers(&mut self, records: &DnsRecords, now: Instant) -> Vec<IpPacket> {
+    pub(crate) fn poll_answers(&mut self, records: &DnsRecords, now: Timestamp) -> Vec<IpPacket> {
         let udp = self.udp.values_mut().flat_map(|server| {
             server.handle_timeout(records);
 
@@ -103,7 +103,7 @@ impl TcpDnsServerResource {
         }
     }
 
-    pub fn handle_input(&mut self, packet: IpPacket, now: Instant) {
+    pub fn handle_input(&mut self, packet: IpPacket, now: Timestamp) {
         let server = self.server.get_or_insert_with(|| {
             let mut server = dns_over_tcp::Server::new(now);
             // Each simulated client maintains at most one connection to a DNS
@@ -115,7 +115,7 @@ impl TcpDnsServerResource {
         server.handle_inbound(packet);
     }
 
-    pub fn handle_timeout(&mut self, global_dns_records: &DnsRecords, now: Instant) {
+    pub fn handle_timeout(&mut self, global_dns_records: &DnsRecords, now: Timestamp) {
         let Some(server) = self.server.as_mut() else {
             return;
         };

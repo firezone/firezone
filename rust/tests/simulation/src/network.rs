@@ -1,4 +1,5 @@
 use crate::buffered_transmits::BufferedTransmits;
+use jiff::Timestamp;
 use anyhow::{Context as _, Result, bail};
 use connlib_model::{ClientId, GatewayId, RelayId};
 use ip_network::IpNetwork;
@@ -8,7 +9,7 @@ use std::{
     collections::BTreeMap,
     iter,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tracing::Span;
 
@@ -157,7 +158,7 @@ pub(crate) struct Nat {
     next_port: u16,
     bindings: BTreeMap<u16, Binding>,
     /// IPv6 destinations each host has sent to; the state backing [`FilterMode`] for IPv6.
-    sent_to6: BTreeMap<(IpAddr, SocketAddr), Instant>,
+    sent_to6: BTreeMap<(IpAddr, SocketAddr), Timestamp>,
 }
 
 #[derive(Debug, Clone)]
@@ -166,9 +167,9 @@ struct Binding {
     /// The destination of an endpoint-dependent mapping.
     destination: Option<SocketAddr>,
     /// Destinations this binding has sent to and when it last did; the state backing [`FilterMode`].
-    sent_to: BTreeMap<SocketAddr, Instant>,
+    sent_to: BTreeMap<SocketAddr, Timestamp>,
     /// When the binding last carried traffic that refreshes it.
-    refreshed_at: Instant,
+    refreshed_at: Timestamp,
 }
 
 impl Nat {
@@ -196,7 +197,7 @@ impl Nat {
         }
     }
 
-    fn egress(&mut self, src: SocketAddr, dst: SocketAddr, now: Instant) -> SocketAddr {
+    fn egress(&mut self, src: SocketAddr, dst: SocketAddr, now: Timestamp) -> SocketAddr {
         if dst.is_ipv6() {
             self.sent_to6.insert((src.ip(), dst), now);
 
@@ -205,7 +206,7 @@ impl Nat {
 
         let timeout = self.expiry.timeout;
         for _ in self.bindings.extract_if(.., |_, binding| {
-            now.duration_since(binding.refreshed_at) >= timeout
+            Duration::try_from(now.duration_since(binding.refreshed_at)).unwrap_or_default() >= timeout
         }) {}
 
         let destination = match self.mapping {
@@ -254,9 +255,9 @@ impl Nat {
         }
     }
 
-    fn ingress(&mut self, src: SocketAddr, dst: SocketAddr, now: Instant) -> Result<SocketAddr> {
+    fn ingress(&mut self, src: SocketAddr, dst: SocketAddr, now: Timestamp) -> Result<SocketAddr> {
         let timeout = self.expiry.timeout;
-        let fresh = move |sent_at: &Instant| now.duration_since(*sent_at) < timeout;
+        let fresh = move |sent_at: &Timestamp| Duration::try_from(now.duration_since(*sent_at)).unwrap_or_default() < timeout;
 
         let destination = match dst.ip() {
             IpAddr::V4(ip) => {
@@ -377,11 +378,11 @@ impl<T> Host<T> {
         self.latency
     }
 
-    pub(crate) fn receive(&mut self, transmit: Transmit, now: Instant) {
+    pub(crate) fn receive(&mut self, transmit: Transmit, now: Timestamp) {
         self.inbox.push(transmit, self.latency, now);
     }
 
-    pub(crate) fn poll_inbox(&mut self, now: Instant) -> Option<Transmit> {
+    pub(crate) fn poll_inbox(&mut self, now: Timestamp) -> Option<Transmit> {
         self.inbox.pop(now)
     }
 }
@@ -390,7 +391,7 @@ impl<T> Host<T>
 where
     T: PollTimeout,
 {
-    pub(crate) fn poll_timeout(&mut self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&mut self) -> Option<Timestamp> {
         if self.is_asleep() {
             return None;
         }
@@ -403,11 +404,11 @@ where
 }
 
 pub(crate) trait PollTimeout {
-    fn poll_timeout(&mut self) -> Option<Instant>;
+    fn poll_timeout(&mut self) -> Option<Timestamp>;
 }
 
 impl PollTimeout for RealClient {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         iter::empty()
             .chain(self.tunnel.alarm)
             .chain(self.tcp_dns_client.poll_timeout())
@@ -416,14 +417,14 @@ impl PollTimeout for RealClient {
 }
 
 impl PollTimeout for RealGateway {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.tunnel.alarm
     }
 }
 
 impl PollTimeout for RealRelay {
-    fn poll_timeout(&mut self) -> Option<Instant> {
-        self.server.poll_timeout()
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
+        self.server.poll_timeout().map(|t| self.anchor.from_std(t))
     }
 }
 
@@ -569,7 +570,7 @@ impl RoutingTable {
     ///
     /// Returns the receiving host and the packet with the source it sees and the address it is
     /// delivered to, or `None` if the network drops the packet.
-    pub(crate) fn route(&mut self, transmit: Transmit, now: Instant) -> Option<(HostId, Transmit)> {
+    pub(crate) fn route(&mut self, transmit: Transmit, now: Timestamp) -> Option<(HostId, Transmit)> {
         let src = transmit
             .src
             .expect("`src` should always be set in these tests");
@@ -606,7 +607,7 @@ impl RoutingTable {
         &mut self,
         src: SocketAddr,
         dst: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<(HostId, SocketAddr)>> {
         let nat_at_dst = match dst.ip() {
             IpAddr::V4(ip) => self.nats.get_mut(&ip),
@@ -708,7 +709,7 @@ mod tests {
             EXPIRY,
         );
 
-        let public = nat.egress(HOST_1, SERVER_1, Instant::now());
+        let public = nat.egress(HOST_1, SERVER_1, Timestamp::now());
 
         assert_eq!(public, SocketAddr::new(NAT_IP.into(), HOST_1.port()));
     }
@@ -721,7 +722,7 @@ mod tests {
             FilterMode::Open,
             EXPIRY,
         );
-        let now = Instant::now();
+        let now = Timestamp::now();
 
         let first = nat.egress(HOST_1, SERVER_1, now);
         let second = nat.egress(HOST_2, SERVER_1, now);
@@ -738,7 +739,7 @@ mod tests {
             FilterMode::Open,
             EXPIRY,
         );
-        let now = Instant::now();
+        let now = Timestamp::now();
 
         let to_server_1 = nat.egress(HOST_1, SERVER_1, now);
         let to_server_2 = nat.egress(HOST_1, SERVER_2, now);
@@ -754,7 +755,7 @@ mod tests {
             FilterMode::PortRestricted,
             EXPIRY,
         );
-        let now = Instant::now();
+        let now = Timestamp::now();
 
         let to_server_1 = nat.egress(HOST_1, SERVER_1, now);
         let to_server_2 = nat.egress(HOST_1, SERVER_2, now);
@@ -770,7 +771,7 @@ mod tests {
             FilterMode::Open,
             EXPIRY,
         );
-        let now = Instant::now();
+        let now = Timestamp::now();
 
         nat.egress(HOST_1, SERVER_1, now);
         let public = nat.egress(HOST_2, SERVER_1, now + EXPIRY.timeout);

@@ -10,6 +10,7 @@ use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 #[derive(Debug, Clone)]
 pub struct Clock {
     start: Instant,
+    utc_start: Timestamp,
     now: Arc<Mutex<(Instant, Timestamp)>>,
 }
 
@@ -24,7 +25,15 @@ impl Clock {
     pub fn new(start: Instant, utc_start: Timestamp) -> Self {
         Self {
             start,
+            utc_start,
             now: Arc::new(Mutex::new((start, utc_start))),
+        }
+    }
+
+    pub fn anchor(&self) -> clock::Anchor {
+        clock::Anchor {
+            timestamp: self.utc_start,
+            instant: self.start,
         }
     }
 
@@ -48,8 +57,9 @@ impl Clock {
     /// single step. The landing point is identical to repeatedly calling
     /// `tick(Self::LARGE_TICK)` until `now >= target`, so this only skips
     /// intermediate stops at which nothing is due.
-    pub(crate) fn advance_until(&self, target: Instant) {
-        let elapsed = target.saturating_duration_since(self.now::<Instant>());
+    pub(crate) fn advance_until(&self, target: Timestamp) {
+        let elapsed =
+            Duration::try_from(target.duration_since(self.now::<Timestamp>())).unwrap_or_default();
         let ticks = elapsed
             .as_nanos()
             .div_ceil(Self::LARGE_TICK.as_nanos())
@@ -62,8 +72,9 @@ impl Clock {
     /// Jump straight to `target`, landing exactly on it, or do nothing if we are
     /// already at or past it. Unlike [`Self::advance_until`] this never advances
     /// when the target has already been reached and does not round to the grid.
-    pub(crate) fn skip_to(&self, target: Instant) {
-        let remaining = target.saturating_duration_since(self.now::<Instant>());
+    pub(crate) fn skip_to(&self, target: Timestamp) {
+        let remaining =
+            Duration::try_from(target.duration_since(self.now::<Timestamp>())).unwrap_or_default();
 
         if !remaining.is_zero() {
             self.tick(remaining);

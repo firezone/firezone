@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{Ipv4Addr, Ipv6Addr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tunnel_proto::{GatewayState, IpConfig};
 
@@ -59,13 +59,15 @@ impl ModelGateway {
         self,
         id: GatewayId,
         tcp_services: BTreeMap<DomainName, BTreeSet<u16>>,
-        now: Instant,
+        now: Timestamp,
         utc_now: Timestamp,
+        anchor: clock::Anchor,
     ) -> RealGateway {
         let mut state = GatewayState::new(
             self.key.0,
             now,
             Duration::try_from(utc_now.as_duration()).unwrap(),
+            anchor,
         ); // Cheating a bit here by reusing the key as seed.
         if let Some(max) = self.max_dns_domains_per_client {
             state.set_max_dns_domains_per_client(max);

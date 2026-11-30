@@ -4,9 +4,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Wake, Waker},
-    time::Instant,
 };
 
+use jiff::Timestamp;
 use ip_packet::IpPacket;
 use itertools::Itertools as _;
 use snownet::Transmit;
@@ -21,7 +21,7 @@ pub(crate) struct RealTunnel<R> {
     /// The packets the TUN device reads on the next poll.
     pending_tun_reads: Vec<IpPacket>,
     /// The deadline the tunnel asked to be woken at when it last went idle.
-    pub(crate) alarm: Option<Instant>,
+    pub(crate) alarm: Option<Timestamp>,
     /// Whether the last poll found nothing to do and nothing has touched the tunnel since.
     idle: bool,
     /// Set by any waker the tunnel was ever handed.
@@ -108,7 +108,7 @@ impl<R: Role> RealTunnel<R> {
     /// Handles a deadline that has passed and polls the tunnel once.
     ///
     /// Returns the event it emitted and whether it has more to do at `now`.
-    pub(crate) fn poll_event(&mut self, now: Instant) -> (Option<R::Event>, bool) {
+    pub(crate) fn poll_event(&mut self, now: Timestamp) -> (Option<R::Event>, bool) {
         self.flush_tun_reads();
 
         if self.alarm.is_some_and(|alarm| alarm <= now) {
@@ -182,7 +182,7 @@ impl<R: Role> RealTunnel<R> {
 
 impl RealTunnel<ClientState> {
     /// Shuts the tunnel down, returning the datagrams it sent on the way out.
-    pub(crate) fn shut_down(mut self, now: Instant) -> Vec<Transmit> {
+    pub(crate) fn shut_down(mut self, now: Timestamp) -> Vec<Transmit> {
         self.inner_mut().state_mut().shut_down(now);
         while self.poll_event(now).1 {}
 

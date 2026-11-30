@@ -2,6 +2,7 @@ use super::{
     buffered_transmits::BufferedTransmits,
     network::{ExecMutScope, Host},
 };
+use jiff::Timestamp;
 use bufferpool::Bytes;
 use bytecodec::{DecodeExt as _, EncodeExt as _};
 use connlib_model::RelayId;
@@ -15,7 +16,7 @@ use snownet::{RelaySocket, Transmit};
 use std::{
     collections::HashSet,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 use stun_codec::rfc5389::attributes::{ErrorCode, MessageIntegrity, Nonce, Realm, Username};
 use stun_codec::rfc5766::{errors::InsufficientCapacity, methods::ALLOCATE};
@@ -32,6 +33,7 @@ pub(crate) struct RealRelay {
     pub(crate) out_of_capacity: bool,
 
     created_at: SystemTime,
+    pub(crate) anchor: clock::Anchor,
 }
 
 /// How long the credentials are valid that the tunnel simulation hands out.
@@ -64,6 +66,7 @@ impl RealRelay {
         ip4: Option<Ipv4Addr>,
         ip6: Option<Ipv6Addr>,
         created_at: SystemTime,
+        anchor: clock::Anchor,
     ) -> Self {
         let mut server = relay_server_proto::Server::new(
             IpStack::from((ip4, ip6)),
@@ -78,6 +81,7 @@ impl RealRelay {
             allocations: Default::default(),
             out_of_capacity: false,
             created_at,
+            anchor,
         }
     }
 
@@ -119,7 +123,7 @@ impl RealRelay {
     pub(crate) fn receive(
         &mut self,
         transmit: Transmit,
-        now: Instant,
+        now: Timestamp,
         now_utc: SystemTime,
     ) -> Option<Transmit> {
         let dst = transmit.dst;
@@ -145,7 +149,7 @@ impl RealRelay {
         &mut self,
         mut payload: Bytes,
         client: ClientSocket,
-        now: Instant,
+        now: Timestamp,
         now_utc: SystemTime,
     ) -> Option<Transmit> {
         if self.out_of_capacity
@@ -164,7 +168,7 @@ impl RealRelay {
 
         let (port, peer) = self
             .server
-            .handle_client_input(&payload, client, now, now_utc)?;
+            .handle_client_input(&payload, client, self.anchor.to_std(now), now_utc)?;
 
         let payload = Bytes::copied_from(
             ChannelData::parse(&payload)
@@ -247,9 +251,11 @@ impl RealRelay {
         payload: Bytes,
         peer: PeerSocket,
         port: AllocationPort,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<Transmit> {
-        let (client, channel) = self.server.handle_peer_traffic(&payload, peer, port, now)?;
+        let (client, channel) = self
+            .server
+            .handle_peer_traffic(&payload, peer, port, self.anchor.to_std(now))?;
 
         let mut header = [0; 4];
         relay_server_proto::ChannelData::encode_header_to_slice(
@@ -302,10 +308,11 @@ impl Host<RealRelay> {
     pub(crate) fn step(
         &mut self,
         transmits: &mut BufferedTransmits,
-        now: Instant,
+        now: Timestamp,
         now_utc: SystemTime,
     ) {
         self.exec_mut(|r| {
+            let now = r.anchor.to_std(now);
             if r.server.poll_timeout().is_some_and(|t| t <= now) {
                 r.server.handle_timeout(now)
             }

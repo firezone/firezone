@@ -15,6 +15,7 @@ use super::{
     tunnel_model::TunnelModel,
     tunnel_transition::Destination,
 };
+use jiff::{SignedDuration, Timestamp};
 use connlib_model::{ClientId, GatewayId, ResourceId, ResourceStatus, ResourceView};
 use ip_packet::{Icmpv4Type, Icmpv6Type, IpPacket, Layer4Protocol};
 use itertools::Itertools;
@@ -24,7 +25,6 @@ use std::{
     marker::PhantomData,
     net::IpAddr,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
 };
 use tracing::{Level, Subscriber};
 use tracing_subscriber::Layer;
@@ -458,12 +458,12 @@ fn assert_flows_keep_their_dns_nat(observations: &[DnsNatObservation]) {
 }
 
 /// Asserts that the portal does not hand a node relays in a loop.
-fn assert_relays_are_not_handed_out_in_a_loop(node: impl fmt::Display, handed_out_at: &[Instant]) {
+fn assert_relays_are_not_handed_out_in_a_loop(node: impl fmt::Display, handed_out_at: &[Timestamp]) {
     const MAX_HANDOUTS_PER_MINUTE: usize = 10;
 
     if handed_out_at
         .windows(MAX_HANDOUTS_PER_MINUTE + 1)
-        .any(|w| w[MAX_HANDOUTS_PER_MINUTE] - w[0] < Duration::from_secs(60))
+        .any(|w| w[MAX_HANDOUTS_PER_MINUTE].duration_since(w[0]) < SignedDuration::from_secs(60))
     {
         tracing::error!(target: "assertions", %node, "Portal handed the node relays more than {MAX_HANDOUTS_PER_MINUTE} times within a minute");
     }

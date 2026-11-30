@@ -1,9 +1,10 @@
 use super::network::Host;
+use jiff::Timestamp;
 use snownet::Transmit;
 use std::{
     cmp::Reverse,
     collections::BinaryHeap,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// A buffer for network packets that need to be handled at a certain point in time.
@@ -15,7 +16,7 @@ pub(crate) struct BufferedTransmits {
 
 #[derive(Clone, Debug, PartialEq, PartialOrd, Eq, Ord)]
 struct ByTime<T> {
-    at: Instant,
+    at: Timestamp,
     value: T,
 }
 
@@ -25,7 +26,7 @@ impl BufferedTransmits {
         &mut self,
         transmit: impl Into<Option<Transmit>>,
         sending_host: &mut Host<T>,
-        now: Instant,
+        now: Timestamp,
     ) {
         let Some(transmit) = transmit.into() else {
             return;
@@ -66,7 +67,7 @@ impl BufferedTransmits {
         &mut self,
         transmit: impl Into<Option<Transmit>>,
         latency: Duration,
-        now: Instant,
+        now: Timestamp,
     ) {
         let Some(transmit) = transmit.into() else {
             return;
@@ -80,7 +81,7 @@ impl BufferedTransmits {
         }));
     }
 
-    pub(crate) fn pop(&mut self, now: Instant) -> Option<Transmit> {
+    pub(crate) fn pop(&mut self, now: Timestamp) -> Option<Transmit> {
         if self.next_transmit()? > now {
             return None;
         }
@@ -92,11 +93,11 @@ impl BufferedTransmits {
         Some(next.value)
     }
 
-    pub(crate) fn next_transmit(&self) -> Option<Instant> {
+    pub(crate) fn next_transmit(&self) -> Option<Timestamp> {
         Some(self.inner.peek()?.0.at)
     }
 
-    pub(crate) fn drain(&mut self) -> impl Iterator<Item = (Transmit, Instant)> + '_ {
+    pub(crate) fn drain(&mut self) -> impl Iterator<Item = (Transmit, Timestamp)> + '_ {
         self.inner
             .drain()
             .map(|Reverse(ByTime { at, value })| (value, at))

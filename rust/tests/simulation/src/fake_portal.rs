@@ -1,4 +1,5 @@
 use connlib_model::{ClientId, ClientOrGatewayId, GatewayId, RelayId, ResourceId, Site, SiteId};
+use jiff::Timestamp;
 use dns_types::DomainName;
 use ip_packet::Protocol;
 use itertools::Itertools;
@@ -7,7 +8,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     iter,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    time::Instant,
 };
 use tunnel_proto::dns;
 use tunnel_proto::messages::client::FailReason;
@@ -63,7 +63,7 @@ pub struct FakePortal {
     load_balanced_requests: BTreeMap<(ClientId, SiteId), u32>,
     /// When the portal handed each node relays.
     #[debug(skip)]
-    relay_handouts: BTreeMap<ClientOrGatewayId, Vec<Instant>>,
+    relay_handouts: BTreeMap<ClientOrGatewayId, Vec<Timestamp>>,
 
     // TODO: Remove with classic ICE.
     /// Whether the portal hands out Frostlink flows. Sampled once per test case
@@ -806,7 +806,7 @@ impl FakePortal {
         node: ClientOrGatewayId,
         excluded_relay_ids: &[RelayId],
         relays: &'a BTreeMap<RelayId, Host<RealRelay>>,
-        now: Instant,
+        now: Timestamp,
     ) -> Vec<(&'a RelayId, &'a Host<RealRelay>)> {
         let relays = relays
             .iter()
@@ -820,7 +820,7 @@ impl FakePortal {
         relays
     }
 
-    pub(crate) fn relay_handouts(&self) -> &BTreeMap<ClientOrGatewayId, Vec<Instant>> {
+    pub(crate) fn relay_handouts(&self) -> &BTreeMap<ClientOrGatewayId, Vec<Timestamp>> {
         &self.relay_handouts
     }
 

@@ -1,9 +1,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use jiff::Timestamp;
 use connlib_model::{ClientId, GatewayId, ResourceId};
 use ip_packet::{IpPacket, Protocol, UnsupportedProtocol};
 
@@ -57,7 +58,7 @@ pub(crate) struct IcmpFlow {
     pub(crate) identifier: Identifier,
     pub(crate) next_seq: Seq,
     pub(crate) route: Route,
-    pub(crate) last_round_trip: Instant,
+    pub(crate) last_round_trip: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -68,7 +69,7 @@ pub(crate) struct UdpFlow {
     pub(crate) sport: SPort,
     pub(crate) dport: DPort,
     pub(crate) route: Route,
-    pub(crate) last_round_trip: Instant,
+    pub(crate) last_round_trip: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -252,7 +253,7 @@ pub(crate) enum KnownLoss {
 pub(crate) struct ExpectedProbe {
     pub(crate) id: ProbeId,
     pub(crate) origin: ClientId,
-    pub(crate) sent_at: Instant,
+    pub(crate) sent_at: Timestamp,
     pub(crate) request: ProbeRequest,
     pub(crate) outcome: ExpectedOutcome,
     pub(crate) trace_requirement: TraceRequirement,
@@ -310,7 +311,7 @@ pub(crate) fn remote_response(
 #[derive(Debug, Clone)]
 pub(crate) struct SubmittedRequest {
     pub(crate) id: ProbeId,
-    pub(crate) at: Instant,
+    pub(crate) at: Timestamp,
     pub(crate) client: ClientId,
     pub(crate) packet: IpPacket,
 }
@@ -319,7 +320,7 @@ pub(crate) struct SubmittedRequest {
 pub(crate) struct ReceivedRequest {
     /// The probe ID in the request's payload, or `None` for a TCP SYN.
     pub(crate) id: Option<ProbeId>,
-    pub(crate) at: Instant,
+    pub(crate) at: Timestamp,
     pub(crate) remote: Remote,
     pub(crate) gateway_order: Option<u64>,
     pub(crate) dns_nat_generation: Option<u64>,
@@ -329,7 +330,7 @@ pub(crate) struct ReceivedRequest {
 #[derive(Debug, Clone)]
 pub(crate) struct ReceivedResponse {
     pub(crate) id: ProbeId,
-    pub(crate) at: Instant,
+    pub(crate) at: Timestamp,
     pub(crate) client: ClientId,
     pub(crate) packet: IpPacket,
 }
@@ -355,7 +356,7 @@ pub(crate) struct DnsNatObservation {
     pub(crate) flow_id: FlowId,
     pub(crate) submitted: SubmittedRequest,
     pub(crate) received: ReceivedRequest,
-    pub(crate) response_received_at: Option<Instant>,
+    pub(crate) response_received_at: Option<Timestamp>,
     pub(crate) dns_addresses: BTreeSet<IpAddr>,
 }
 
@@ -449,10 +450,8 @@ impl<'a> DnsNatSessions<'a> {
             .flat_map(|(key, observations)| {
                 observations
                     .chunk_by(|previous, current| {
-                        current
-                            .received
-                            .at
-                            .saturating_duration_since(previous.received.at)
+                        Duration::try_from(current.received.at.duration_since(previous.received.at))
+                            .unwrap_or_default()
                             < DNS_NAT_SESSION_TTL
                     })
                     .map(move |observations| DnsNatSession {

@@ -16,9 +16,10 @@
 //! Recording needs the `ijon` feature and a build for discovery. Every other
 //! build, replay included, evaluates the observations without recording feedback.
 
+use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use connlib_model::{ClientId, ClientOrGatewayId, GatewayId, IpStack, ResourceId};
@@ -117,7 +118,7 @@ pub struct Recorder {
 
 impl Recorder {
     /// Logs changes whose recovery can be demonstrated by later traffic.
-    pub fn observe(&mut self, transition: &Transition, model: &TunnelModel, now: Instant) {
+    pub fn observe(&mut self, transition: &Transition, model: &TunnelModel, now: Timestamp) {
         self.current_probe_on_idled_flow = None;
         self.current_dns_queries.clear();
         self.current_tcp_flow = None;
@@ -847,7 +848,7 @@ fn record_site_network_feedback(model: &TunnelModel, state: &RealTunnelSystem) {
 fn record_live_dns_flow_feedback(model: &TunnelModel, state: &RealTunnelSystem) {
     for observation in state.dns_nat_observations() {
         if observation.response_received_at.is_none()
-            || state.now().duration_since(observation.received.at) >= DNS_NAT_SESSION_TTL
+            || Duration::try_from(state.now().duration_since(observation.received.at)).unwrap_or_default() >= DNS_NAT_SESSION_TTL
             || !(model.udp_flows.contains_key(&observation.flow_id)
                 || model.icmp_flows.contains_key(&observation.flow_id))
         {
@@ -943,7 +944,7 @@ fn record_dns_refresh_session_feedback<'a>(
                 continue;
             };
             if response_at >= refreshed.at
-                || refreshed.at.duration_since(before.received.at) >= DNS_NAT_SESSION_TTL
+                || Duration::try_from(refreshed.at.duration_since(before.received.at)).unwrap_or_default() >= DNS_NAT_SESSION_TTL
             {
                 continue;
             }

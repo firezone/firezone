@@ -1,9 +1,10 @@
 use std::{
     collections::BTreeMap,
     iter,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use jiff::Timestamp;
 use connlib_model::{ClientOrGatewayId, Site};
 use dns_types::DomainName;
 use itertools::Itertools as _;
@@ -94,7 +95,7 @@ pub(super) fn generate(
     g: &mut TunnelGenerator,
     state: &TunnelModel,
     portal: &FakePortal,
-    now: Instant,
+    now: Timestamp,
 ) -> Transition {
     let addable_resources = state.resources_unknown_to_all_clients(portal);
     let editable_resources = state.editable_resources_on_any_client(portal);
