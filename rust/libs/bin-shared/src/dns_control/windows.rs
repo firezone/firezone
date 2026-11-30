@@ -18,7 +18,7 @@ use crate::windows::{CREATE_NO_WINDOW, TUNNEL_UUID, error::EPT_S_NOT_REGISTERED}
 use anyhow::{Context as _, ErrorExt as _, Result};
 use dns_types::DomainName;
 use std::{io, net::IpAddr, os::windows::process::CommandExt, path::Path, process::Command};
-use windows::Win32::System::GroupPolicy::{RP_FORCE, RefreshPolicyEx};
+use windows::Win32::{Foundation::WIN32_ERROR, System::GroupPolicy::GenerateGPNotification};
 
 // Unique magic number that we can use to delete our well-known NRPT rule.
 // Copied from the deep link schema
@@ -51,7 +51,7 @@ impl DnsController {
             tracing::warn!("Failed to delete group NRPT: {error:#}");
         }
 
-        match refresh_group_policy() {
+        match notify_group_policy_change() {
             Ok(()) => {}
             Err(e)
                 if e.any_downcast_ref::<windows::core::Error>()
@@ -184,7 +184,7 @@ fn activate(dns_config: &[IpAddr], search_domain: Option<DomainName>) -> Result<
             .create_subkey(group_nrpt_path().join(NRPT_REG_KEY))
             .context("Failed to create group NRPT registry key")?;
         set_nrpt_rule(&key, &dns_config_string).context("Failed to set group NRPT rule")?;
-        refresh_group_policy()?;
+        notify_group_policy_change()?;
     }
 
     tracing::info!("DNS control active.");
@@ -253,9 +253,15 @@ fn group_nrpt_path() -> &'static Path {
     Path::new(r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig")
 }
 
-fn refresh_group_policy() -> Result<()> {
-    // SAFETY: No pointers involved, and the docs say nothing about threads.
-    unsafe { RefreshPolicyEx(true, RP_FORCE) }.context("Failed to refresh group policy")?;
+/// Tells the subscribers of machine policy changes, including the DNS client, to re-read their settings.
+///
+/// Unlike a Group Policy refresh, this does not need to reach a domain controller.
+fn notify_group_policy_change() -> Result<()> {
+    // SAFETY: The product name is a static, NUL-terminated string, and the docs say nothing about threads.
+    let code = unsafe { GenerateGPNotification(true, windows::core::w!("Firezone"), 0) };
+    WIN32_ERROR(code)
+        .ok()
+        .context("Failed to send group policy notification")?;
 
     Ok(())
 }
