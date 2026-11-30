@@ -16,7 +16,7 @@ pub(crate) fn developer_settings(settings: DeveloperSettingsViewModel) -> impl I
             "Reset connlib",
             false,
             false,
-            button("Reset", Variant::Secondary).on_press({
+            button("Reset", Variant::Secondary, {
                 let requests = requests.clone();
                 move |_| requests.reset_connlib()
             }),
@@ -51,10 +51,11 @@ pub(crate) fn developer_settings(settings: DeveloperSettingsViewModel) -> impl I
                     .main_align(Alignment::End)
                     .padding((13., 0., 0., 0.))
                     .border(border_top(p.border))
-                    .child(
-                        button("Hide Developer Settings", Variant::Secondary)
-                            .on_press(move |_| requests.set_developer_settings_unlocked(false)),
-                    ),
+                    .child(button(
+                        "Hide Developer Settings",
+                        Variant::Secondary,
+                        move |_| requests.set_developer_settings_unlocked(false),
+                    )),
             )
             .into(),
     )

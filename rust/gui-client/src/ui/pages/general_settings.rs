@@ -234,10 +234,9 @@ impl Component for GeneralSettings {
                             .main_align(Alignment::End)
                             .padding((13., 0., 0., 0.))
                             .border(border_top(p.border))
-                            .child(
-                                button("Reset to Defaults", Variant::Secondary)
-                                    .on_press(move |_| confirm_reset.set(true)),
-                            ),
+                            .child(button("Reset to Defaults", Variant::Secondary, move |_| {
+                                confirm_reset.set(true)
+                            })),
                     )
                     .into(),
             ))

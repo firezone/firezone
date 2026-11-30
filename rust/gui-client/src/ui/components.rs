@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, time::Duration};
 
-use freya::prelude::*;
+use freya::{animation::*, prelude::*};
 
 use super::{MONO, Page, theme};
 
@@ -84,15 +84,59 @@ pub(crate) fn icon(icon: Icon, size: f32, color: Color) -> SvgViewer {
         .show_loader(false)
 }
 
-pub(crate) fn icon_button(child: impl IntoElement, name: &'static str) -> Rect {
-    rect()
-        .width(Size::px(32.))
-        .height(Size::px(32.))
-        .center()
-        .corner_radius(4.)
-        .a11y_role(AccessibilityRole::Button)
-        .a11y_alt(name)
-        .child(child)
+/// Something to press, drawn by `look` with whether the pointer is over it.
+#[derive(PartialEq)]
+pub(crate) struct Pressable {
+    look: Callback<bool, Rect>,
+    on_press: EventHandler<Event<PressEventData>>,
+}
+
+impl Pressable {
+    pub(crate) fn new(
+        look: impl FnMut(bool) -> Rect + 'static,
+        on_press: impl Into<EventHandler<Event<PressEventData>>>,
+    ) -> Self {
+        Self {
+            look: Callback::new(look),
+            on_press: on_press.into(),
+        }
+    }
+}
+
+impl Component for Pressable {
+    fn render(&self) -> impl IntoElement {
+        let mut hovering = use_state(|| false);
+
+        self.look
+            .call(hovering())
+            .cursor(CursorIcon::Pointer)
+            .on_press(self.on_press.clone())
+            .on_pointer_enter(move |_| hovering.set_if_modified(true))
+            .on_pointer_leave(move |_| hovering.set_if_modified(false))
+    }
+}
+
+pub(crate) fn icon_button(
+    with: Icon,
+    name: &'static str,
+    on_press: impl Into<EventHandler<Event<PressEventData>>>,
+) -> Pressable {
+    Pressable::new(
+        move |hovered| {
+            let p = pal();
+
+            rect()
+                .width(Size::px(32.))
+                .height(Size::px(32.))
+                .center()
+                .corner_radius(4.)
+                .maybe(hovered, |r| r.background(p.raised))
+                .a11y_role(AccessibilityRole::Button)
+                .a11y_alt(name)
+                .child(icon(with, 16., if hovered { p.heading } else { p.body }))
+        },
+        on_press,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -102,23 +146,35 @@ pub(crate) enum Variant {
     Danger,
 }
 
-pub(crate) fn button(label: &'static str, variant: Variant) -> Rect {
-    let p = pal();
-    let (background, outline, color) = match variant {
-        Variant::Primary => (p.brand, p.brand, Color::WHITE),
-        Variant::Secondary => (p.surface, p.border_strong, p.body),
-        Variant::Danger => (p.surface, p.danger.with_a(102), p.danger),
-    };
+pub(crate) fn button(
+    label: &'static str,
+    variant: Variant,
+    on_press: impl Into<EventHandler<Event<PressEventData>>>,
+) -> Pressable {
+    Pressable::new(
+        move |hovered| {
+            let p = pal();
+            let (background, outline, color) = match (variant, hovered) {
+                (Variant::Primary, false) => (p.brand, p.brand, Color::WHITE),
+                (Variant::Primary, true) => (p.brand_hover, p.brand_hover, Color::WHITE),
+                (Variant::Secondary, false) => (p.surface, p.border_strong, p.body),
+                (Variant::Secondary, true) => (p.raised, p.border_strong, p.heading),
+                (Variant::Danger, false) => (p.surface, p.danger.with_a(102), p.danger),
+                (Variant::Danger, true) => (p.danger.with_a(26), p.danger.with_a(102), p.danger),
+            };
 
-    rect()
-        .padding((9., 13.))
-        .corner_radius(4.)
-        .background(background)
-        .border(border(outline))
-        .color(color)
-        .a11y_role(AccessibilityRole::Button)
-        .a11y_alt(label)
-        .child(text(label, 14.).font_weight(FontWeight::MEDIUM))
+            rect()
+                .padding((9., 13.))
+                .corner_radius(4.)
+                .background(background)
+                .border(border(outline))
+                .color(color)
+                .a11y_role(AccessibilityRole::Button)
+                .a11y_alt(label)
+                .child(text(label, 14.).font_weight(FontWeight::MEDIUM))
+        },
+        on_press,
+    )
 }
 
 /// A panel whose rows are divided by lines.
@@ -270,32 +326,67 @@ pub(crate) fn switch(
     label: &'static str,
     checked: bool,
     managed: bool,
-    mut on_change: impl FnMut(bool) + 'static,
-) -> Rect {
-    let p = pal();
-    let thumb = rect()
-        .width(Size::px(16.))
-        .height(Size::px(16.))
-        .corner_radius(8.)
-        .background(Color::WHITE)
-        .shadow((0., 1., 3., 0., Color::from_argb(26, 0, 0, 0)))
-        .shadow((0., 1., 2., -1., Color::from_argb(26, 0, 0, 0)))
-        .margin((0., 0., 0., if checked { 14. } else { 0. }));
-    rect()
-        .width(Size::px(36.))
-        .height(Size::px(20.))
-        .padding((0., 3.))
-        .main_align(Alignment::Center)
-        .corner_radius(10.)
-        .background(if checked { p.brand } else { p.raised })
-        .border(border(if checked { p.brand } else { p.border_emphasis }))
-        .a11y_role(AccessibilityRole::Switch)
-        .a11y_alt(label)
-        .a11y_enabled(!managed)
-        .a11y_builder(move |node| node.set_toggled(accesskit::Toggled::from(checked)))
-        .maybe(managed, |r| r.opacity(0.4))
-        .maybe(!managed, |r| r.on_press(move |_| on_change(!checked)))
-        .child(thumb)
+    on_change: impl FnMut(bool) + 'static,
+) -> Switch {
+    Switch {
+        label,
+        checked,
+        managed,
+        on_change: EventHandler::new(on_change),
+    }
+}
+
+#[derive(PartialEq)]
+pub(crate) struct Switch {
+    label: &'static str,
+    checked: bool,
+    managed: bool,
+    on_change: EventHandler<bool>,
+}
+
+impl Component for Switch {
+    fn render(&self) -> impl IntoElement {
+        let p = pal();
+        let checked = self.checked;
+        let animation = use_animation_with_dependencies(&checked, |conf, checked| {
+            conf.on_creation(OnCreation::Finish);
+            conf.on_change(OnChange::Rerun);
+            let anim = AnimNum::new(0., 1.).time(150).ease(Ease::InOut);
+
+            if *checked { anim } else { anim.into_reversed() }
+        });
+        let progress = animation.get().value();
+        let thumb = rect()
+            .width(Size::px(16.))
+            .height(Size::px(16.))
+            .corner_radius(8.)
+            .background(Color::WHITE)
+            .shadow((0., 1., 3., 0., Color::from_argb(26, 0, 0, 0)))
+            .shadow((0., 1., 2., -1., Color::from_argb(26, 0, 0, 0)))
+            .margin((0., 0., 0., 14. * progress));
+        let on_change = self.on_change.clone();
+
+        rect()
+            .width(Size::px(36.))
+            .height(Size::px(20.))
+            .padding((0., 3.))
+            .main_align(Alignment::Center)
+            .corner_radius(10.)
+            .background(Color::lerp(p.raised, p.brand, progress))
+            .border(border(Color::lerp(p.border_emphasis, p.brand, progress)))
+            .a11y_role(AccessibilityRole::Switch)
+            .a11y_alt(self.label)
+            .a11y_enabled(!self.managed)
+            .a11y_builder(move |node| node.set_toggled(accesskit::Toggled::from(checked)))
+            .maybe(self.managed, |r| {
+                r.opacity(0.4).cursor(CursorIcon::NotAllowed)
+            })
+            .maybe(!self.managed, |r| {
+                r.cursor(CursorIcon::Pointer)
+                    .on_press(move |_| on_change.call(!checked))
+            })
+            .child(thumb)
+    }
 }
 
 /// A closed box that opens the list of its options under itself.
@@ -313,22 +404,28 @@ impl Component for Select {
     fn render(&self) -> impl IntoElement {
         let p = pal();
         let mut open = use_state(|| false);
+        let mut hovering = use_state(|| false);
         let on_change = self.on_change.clone();
-        let item = |(i, option): (usize, &&'static str)| {
+        let item = |(i, &option): (usize, &&'static str)| {
             let on_change = on_change.clone();
 
-            rect()
-                .width(Size::fill())
-                .padding((6., 8.))
-                .corner_radius(3.)
-                .a11y_role(AccessibilityRole::ListBoxOption)
-                .a11y_alt(*option)
-                .on_press(move |_| {
+            Pressable::new(
+                move |hovered| {
+                    rect()
+                        .width(Size::fill())
+                        .padding((6., 8.))
+                        .corner_radius(3.)
+                        .maybe(hovered, |r| r.background(p.raised))
+                        .a11y_role(AccessibilityRole::ListBoxOption)
+                        .a11y_alt(option)
+                        .child(text(option, 14.).color(p.heading))
+                },
+                move |_| {
                     open.set(false);
                     on_change.call(i);
-                })
-                .child(text(*option, 14.).color(p.heading))
-                .into_element()
+                },
+            )
+            .into_element()
         };
 
         rect()
@@ -343,17 +440,26 @@ impl Component for Select {
                     .cross_align(Alignment::Center)
                     .corner_radius(4.)
                     .background(p.control_bg)
-                    .border(border(p.control_border))
+                    .border(border(if hovering() && !self.managed {
+                        p.border_emphasis
+                    } else {
+                        p.control_border
+                    }))
                     .a11y_role(AccessibilityRole::ComboBox)
                     .a11y_alt(self.options[self.selected])
-                    .maybe(self.managed, |r| r.opacity(0.4))
+                    .maybe(self.managed, |r| {
+                        r.opacity(0.4).cursor(CursorIcon::NotAllowed)
+                    })
                     .maybe(!self.managed, |r| {
-                        r.on_press(move |e: Event<PressEventData>| {
-                            e.prevent_default();
-                            e.stop_propagation();
-                            open.toggle();
-                        })
-                        .on_global_pointer_up(move |_| open.set_if_modified(false))
+                        r.cursor(CursorIcon::Pointer)
+                            .on_pointer_enter(move |_| hovering.set_if_modified(true))
+                            .on_pointer_leave(move |_| hovering.set_if_modified(false))
+                            .on_press(move |e: Event<PressEventData>| {
+                                e.prevent_default();
+                                e.stop_propagation();
+                                open.toggle();
+                            })
+                            .on_global_pointer_up(move |_| open.set_if_modified(false))
                     })
                     .child(
                         text(self.options[self.selected], 14.)
@@ -593,10 +699,10 @@ pub(crate) fn confirmation_dialog(
                         .horizontal()
                         .main_align(Alignment::End)
                         .spacing(8.)
-                        .child(button("Cancel", Variant::Secondary).on_press(move |_| cancel()))
-                        .child(
-                            button(confirm_label, Variant::Danger).on_press(move |_| on_confirm()),
-                        ),
+                        .child(button("Cancel", Variant::Secondary, move |_| cancel()))
+                        .child(button(confirm_label, Variant::Danger, move |_| {
+                            on_confirm()
+                        })),
                 ),
         )
 }
@@ -610,26 +716,37 @@ pub(crate) fn sidebar(
     let p = pal();
     let item = |with: Icon, label: &'static str, target: Page| {
         let active = current == target;
-        let color = if active { p.brand } else { p.body };
 
-        rect()
-            .width(Size::fill())
-            .horizontal()
-            .cross_align(Alignment::Center)
-            .spacing(10.)
-            .padding((6., 8.))
-            .corner_radius(4.)
-            .color(color)
-            .maybe(active, |r| r.background(p.brand_muted))
-            .a11y_role(AccessibilityRole::Link)
-            .a11y_alt(label)
-            .on_press(move |_| page.set(target))
-            .child(icon(with, 16., color))
-            .child(text(label, 14.).font_weight(if active {
-                FontWeight::MEDIUM
-            } else {
-                FontWeight::NORMAL
-            }))
+        Pressable::new(
+            move |hovered| {
+                let p = pal();
+                let color = match (active, hovered) {
+                    (true, _) => p.brand,
+                    (false, true) => p.heading,
+                    (false, false) => p.body,
+                };
+
+                rect()
+                    .width(Size::fill())
+                    .horizontal()
+                    .cross_align(Alignment::Center)
+                    .spacing(10.)
+                    .padding((6., 8.))
+                    .corner_radius(4.)
+                    .color(color)
+                    .maybe(active, |r| r.background(p.brand_muted))
+                    .maybe(hovered && !active, |r| r.background(p.raised))
+                    .a11y_role(AccessibilityRole::Link)
+                    .a11y_alt(label)
+                    .child(icon(with, 16., color))
+                    .child(text(label, 14.).font_weight(if active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    }))
+            },
+            move |_| page.set(target),
+        )
     };
 
     rect()

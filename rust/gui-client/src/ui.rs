@@ -19,7 +19,7 @@ mod theme;
 #[cfg(test)]
 mod tests;
 
-use components::{Icon, icon, icon_button, pal, text};
+use components::{Icon, icon_button, pal, text};
 
 pub(crate) const SANS: &str = "Roboto";
 const MONO: &str = "Roboto Mono";
@@ -308,8 +308,7 @@ fn titlebar(title: &'static str) -> impl IntoElement {
                 .font_weight(FontWeight::SEMI_BOLD)
                 .color(p.heading),
         )
-        .child(
-            icon_button(icon(Icon::Close, 16., p.body), "Close window")
-                .on_press(|_| Platform::get().close_window(Platform::window_id())),
-        )
+        .child(icon_button(Icon::Close, "Close window", |_| {
+            Platform::get().close_window(Platform::window_id())
+        }))
 }

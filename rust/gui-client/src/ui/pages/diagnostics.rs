@@ -6,8 +6,8 @@ use crate::{
     ui::{
         Ui,
         components::{
-            Icon, ScrollPage, TextSetting, card, confirmation_dialog, icon, icon_button,
-            managed_notice, pal, section, setting_row, text,
+            Icon, ScrollPage, TextSetting, card, confirmation_dialog, icon_button, managed_notice,
+            section, setting_row, text,
         },
     },
 };
@@ -21,7 +21,6 @@ pub(crate) struct Diagnostics {
 impl Component for Diagnostics {
     fn render(&self) -> impl IntoElement {
         let requests = Ui::get().requests;
-        let p = pal();
         let mut confirm_clear = use_state(|| false);
         let filter_text = use_state(String::new);
         let bytes = self.log_count.as_ref().map_or(0, |c| c.bytes);
@@ -42,17 +41,15 @@ impl Component for Diagnostics {
                     .font_tabular()
                     .margin((0., 8., 0., 0.)),
             )
-            .child(
-                icon_button(icon(Icon::ShareForward, 16., p.body), "Export Logs").on_press({
-                    let requests = requests.clone();
-                    move |_| requests.export_logs()
-                }),
-            )
-            .child(
-                icon_button(icon(Icon::DeleteBin, 16., p.body), "Clear Logs")
-                    .offset_x(4.)
-                    .on_press(move |_| confirm_clear.set(true)),
-            );
+            .child(icon_button(Icon::ShareForward, "Export Logs", {
+                let requests = requests.clone();
+                move |_| requests.export_logs()
+            }))
+            .child(rect().offset_x(4.).child(icon_button(
+                Icon::DeleteBin,
+                "Clear Logs",
+                move |_| confirm_clear.set(true),
+            )));
         let rows = [
             TextSetting {
                 label: "Log Filter",

@@ -34,7 +34,7 @@ impl Component for Overview {
                         .width(Size::fill())
                         .text_align(TextAlign::Center),
                 )
-                .child(button("Sign in", Variant::Primary).on_press(move |_| requests.sign_in()))
+                .child(button("Sign in", Variant::Primary, move |_| requests.sign_in()))
                 .child(small("Firezone will continue running after this window is closed.\nIt is always available from the taskbar."))
                 .into(),
             Some(SessionViewModel::Loading) => column()
@@ -53,7 +53,7 @@ impl Component for Overview {
                         .span(strong(actor_name))
                         .span(".\nClick the Firezone icon in the taskbar to see the list of Resources."),
                 )
-                .child(button("Sign out", Variant::Primary).on_press(move |_| requests.sign_out()))
+                .child(button("Sign out", Variant::Primary, move |_| requests.sign_out()))
                 .child(small("Firezone will continue running in the taskbar after this window is closed."))
                 .into(),
         };
