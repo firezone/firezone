@@ -436,8 +436,6 @@ mod tests {
 
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test]
     fn manual_remove_remembers_address() {
         let mut allocations = Allocations::for_test();
@@ -447,7 +445,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
         allocations.remove_by_id(&1);
@@ -467,12 +465,12 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         // Drain the initial handshake so a fresh one is observable after the restart.
         while allocations.poll_transmit().is_some() {}
 
-        allocations.restart(T0);
+        allocations.restart(Timestamp::UNIX_EPOCH);
 
         // The allocation is kept (still Connected on the same server), not dropped, ...
         assert!(matches!(
@@ -492,7 +490,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
         allocations.upsert(
@@ -501,7 +499,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
         assert!(matches!(
@@ -519,10 +517,10 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
-        let now = fail_allocations(&mut allocations, T0);
+        let now = fail_allocations(&mut allocations, Timestamp::UNIX_EPOCH);
         let gc = allocations.gc(now);
 
         assert_eq!(gc.removed.as_slice(), &[1]);
@@ -538,10 +536,10 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
-        let now = fail_allocations(&mut allocations, T0);
+        let now = fail_allocations(&mut allocations, Timestamp::UNIX_EPOCH);
         allocations.upsert(
             2,
             RelaySocket::from(SERVER2_V4),
@@ -559,18 +557,33 @@ mod tests {
     #[test]
     fn ignores_failed_relay_until_block_expires() {
         let mut allocations = Allocations::for_test();
-        upsert(&mut allocations, 1, SERVER_V4, T0);
+        upsert(&mut allocations, 1, SERVER_V4, Timestamp::UNIX_EPOCH);
 
-        reject_allocation(&mut allocations, 1, T0);
-        allocations.gc(T0);
+        reject_allocation(&mut allocations, 1, Timestamp::UNIX_EPOCH);
+        allocations.gc(Timestamp::UNIX_EPOCH);
 
-        assert_eq!(allocations.blocked(T0).collect::<Vec<_>>(), [1]);
+        assert_eq!(
+            allocations
+                .blocked(Timestamp::UNIX_EPOCH)
+                .collect::<Vec<_>>(),
+            [1]
+        );
         assert!(matches!(
-            upsert(&mut allocations, 1, SERVER_V4, T0 + Duration::from_secs(59)),
+            upsert(
+                &mut allocations,
+                1,
+                SERVER_V4,
+                Timestamp::UNIX_EPOCH + Duration::from_secs(59)
+            ),
             UpsertResult::Blocked
         ));
         assert!(matches!(
-            upsert(&mut allocations, 1, SERVER_V4, T0 + BLOCK_DURATION),
+            upsert(
+                &mut allocations,
+                1,
+                SERVER_V4,
+                Timestamp::UNIX_EPOCH + BLOCK_DURATION
+            ),
             UpsertResult::Added
         ));
     }
@@ -578,10 +591,10 @@ mod tests {
     #[test]
     fn reports_updated_credentials_only_when_they_change() {
         let mut allocations = Allocations::for_test();
-        upsert(&mut allocations, 1, SERVER_V4, T0);
+        upsert(&mut allocations, 1, SERVER_V4, Timestamp::UNIX_EPOCH);
 
         assert!(matches!(
-            upsert(&mut allocations, 1, SERVER_V4, T0),
+            upsert(&mut allocations, 1, SERVER_V4, Timestamp::UNIX_EPOCH),
             UpsertResult::Unchanged
         ));
 
@@ -592,7 +605,7 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("new-realm".to_owned()).unwrap(),
-                T0,
+                Timestamp::UNIX_EPOCH,
             ),
             UpsertResult::UpdatedCredentials
         ));
@@ -601,9 +614,9 @@ mod tests {
     #[test]
     fn does_not_block_unresponsive_relay() {
         let mut allocations = Allocations::for_test();
-        upsert(&mut allocations, 1, SERVER_V4, T0);
+        upsert(&mut allocations, 1, SERVER_V4, Timestamp::UNIX_EPOCH);
 
-        let now = fail_allocations(&mut allocations, T0);
+        let now = fail_allocations(&mut allocations, Timestamp::UNIX_EPOCH);
         allocations.gc(now);
 
         assert!(matches!(
@@ -615,14 +628,14 @@ mod tests {
     #[test]
     fn restart_unblocks_relays() {
         let mut allocations = Allocations::for_test();
-        upsert(&mut allocations, 1, SERVER_V4, T0);
+        upsert(&mut allocations, 1, SERVER_V4, Timestamp::UNIX_EPOCH);
 
-        reject_allocation(&mut allocations, 1, T0);
-        allocations.gc(T0);
-        allocations.restart(T0);
+        reject_allocation(&mut allocations, 1, Timestamp::UNIX_EPOCH);
+        allocations.gc(Timestamp::UNIX_EPOCH);
+        allocations.restart(Timestamp::UNIX_EPOCH);
 
         assert!(matches!(
-            upsert(&mut allocations, 1, SERVER_V4, T0),
+            upsert(&mut allocations, 1, SERVER_V4, Timestamp::UNIX_EPOCH),
             UpsertResult::Added
         ));
     }
@@ -751,9 +764,13 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("firezone".to_owned()).unwrap(),
-                T0,
+                Timestamp::UNIX_EPOCH,
             );
-            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), T0);
+            allocations.receive_binding_response(
+                &rid,
+                Duration::from_millis(rtt_ms),
+                Timestamp::UNIX_EPOCH,
+            );
         }
         for _ in 0..1000 {
             let rid = allocations.sample().unwrap();
@@ -773,9 +790,13 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("firezone".to_owned()).unwrap(),
-                T0,
+                Timestamp::UNIX_EPOCH,
             );
-            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), T0);
+            allocations.receive_binding_response(
+                &rid,
+                Duration::from_millis(rtt_ms),
+                Timestamp::UNIX_EPOCH,
+            );
         }
         let mut counts = [0u32; 2];
 
@@ -803,9 +824,13 @@ mod tests {
                 Username::new("test".to_owned()).unwrap(),
                 "password".to_owned(),
                 Realm::new("firezone".to_owned()).unwrap(),
-                T0,
+                Timestamp::UNIX_EPOCH,
             );
-            allocations.receive_binding_response(&rid, Duration::from_millis(rtt_ms), T0);
+            allocations.receive_binding_response(
+                &rid,
+                Duration::from_millis(rtt_ms),
+                Timestamp::UNIX_EPOCH,
+            );
         }
         for _ in 0..100 {
             let rid = allocations.sample().unwrap();
@@ -823,9 +848,9 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
-        allocations.receive_binding_response(&1, Duration::from_millis(500), T0);
+        allocations.receive_binding_response(&1, Duration::from_millis(500), Timestamp::UNIX_EPOCH);
         let rid = allocations.sample().unwrap();
         assert_eq!(rid, 1);
     }
@@ -840,7 +865,7 @@ mod tests {
             Username::new("test".to_owned()).unwrap(),
             "password".to_owned(),
             Realm::new("firezone".to_owned()).unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         assert_eq!(allocations.get_by_id(&1).unwrap().rtt(), None);
         assert!(allocations.sample().is_none());

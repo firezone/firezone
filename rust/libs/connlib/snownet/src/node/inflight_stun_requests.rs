@@ -67,14 +67,12 @@ where
 mod tests {
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test]
     fn add_and_remove_returns_conn_id() {
         let mut requests = InflightStunRequests::default();
         let id = TransId::new();
 
-        requests.add(42u32, id, T0);
+        requests.add(42u32, id, Timestamp::UNIX_EPOCH);
         let result = requests.remove(id);
 
         assert_eq!(result, Some(42u32));
@@ -95,7 +93,7 @@ mod tests {
         let mut requests = InflightStunRequests::default();
         let id = TransId::new();
 
-        requests.add(1u32, id, T0);
+        requests.add(1u32, id, Timestamp::UNIX_EPOCH);
         assert_eq!(requests.remove(id), Some(1u32));
         assert_eq!(requests.remove(id), None);
     }
@@ -105,8 +103,8 @@ mod tests {
         let mut requests = InflightStunRequests::default();
         let id = TransId::new();
 
-        requests.add(1u32, id, T0);
-        requests.handle_timeout(T0 + TTL - Duration::from_millis(1));
+        requests.add(1u32, id, Timestamp::UNIX_EPOCH);
+        requests.handle_timeout(Timestamp::UNIX_EPOCH + TTL - Duration::from_millis(1));
 
         assert_eq!(requests.remove(id), Some(1u32));
     }
@@ -116,8 +114,8 @@ mod tests {
         let mut requests = InflightStunRequests::default();
         let id = TransId::new();
 
-        requests.add(1u32, id, T0);
-        requests.handle_timeout(T0 + TTL + Duration::from_millis(1));
+        requests.add(1u32, id, Timestamp::UNIX_EPOCH);
+        requests.handle_timeout(Timestamp::UNIX_EPOCH + TTL + Duration::from_millis(1));
 
         assert_eq!(requests.remove(id), None);
     }
@@ -128,9 +126,9 @@ mod tests {
         let id1 = TransId::new();
         let id2 = TransId::new();
 
-        requests.add(1u32, id1, T0);
-        requests.add(2u32, id2, T0);
-        requests.handle_timeout(T0 + TTL + Duration::from_millis(1));
+        requests.add(1u32, id1, Timestamp::UNIX_EPOCH);
+        requests.add(2u32, id2, Timestamp::UNIX_EPOCH);
+        requests.handle_timeout(Timestamp::UNIX_EPOCH + TTL + Duration::from_millis(1));
 
         assert_eq!(requests.remove(id1), None);
         assert_eq!(requests.remove(id2), None);
@@ -142,11 +140,15 @@ mod tests {
         let early_id = TransId::new();
         let late_id = TransId::new();
 
-        requests.add(1u32, early_id, T0);
-        requests.add(2u32, late_id, T0 + Duration::from_secs(5));
+        requests.add(1u32, early_id, Timestamp::UNIX_EPOCH);
+        requests.add(
+            2u32,
+            late_id,
+            Timestamp::UNIX_EPOCH + Duration::from_secs(5),
+        );
 
         // Advance past the TTL of the first entry only.
-        requests.handle_timeout(T0 + TTL + Duration::from_millis(1));
+        requests.handle_timeout(Timestamp::UNIX_EPOCH + TTL + Duration::from_millis(1));
 
         assert_eq!(requests.remove(early_id), None);
         assert_eq!(requests.remove(late_id), Some(2u32));
@@ -159,9 +161,9 @@ mod tests {
         let id_b = TransId::new();
         let id_c = TransId::new();
 
-        requests.add(1u32, id_a, T0);
-        requests.add(1u32, id_b, T0);
-        requests.add(2u32, id_c, T0);
+        requests.add(1u32, id_a, Timestamp::UNIX_EPOCH);
+        requests.add(1u32, id_b, Timestamp::UNIX_EPOCH);
+        requests.add(2u32, id_c, Timestamp::UNIX_EPOCH);
 
         requests.remove_by_conn_id(1u32);
 
@@ -175,7 +177,7 @@ mod tests {
         let mut requests = InflightStunRequests::default();
         let id = TransId::new();
 
-        requests.add(1u32, id, T0);
+        requests.add(1u32, id, Timestamp::UNIX_EPOCH);
         requests.remove_by_conn_id(99u32);
 
         assert_eq!(requests.remove(id), Some(1u32));

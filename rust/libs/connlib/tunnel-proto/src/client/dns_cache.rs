@@ -152,12 +152,10 @@ mod tests {
 
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test]
     fn cache_hit_decrements_ttl() {
         let mut cache = DnsCache::default();
-        let mut now = T0;
+        let mut now = Timestamp::UNIX_EPOCH;
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -187,7 +185,7 @@ mod tests {
     #[test]
     fn cache_with_multiple_ttls_calculates_correctly() {
         let mut cache = DnsCache::default();
-        let mut now = T0;
+        let mut now = Timestamp::UNIX_EPOCH;
 
         let domain = DomainName::vec_from_str("example.com").unwrap();
         let query1 = Query::new(domain.clone(), RecordType::A);
@@ -224,10 +222,12 @@ mod tests {
             .with_records(iter::once((domain.clone(), 30, records::ptr(laptop))))
             .with_note(Some("Lists 1 of 2 names".to_owned()))
             .build();
-        cache.insert(domain, &response, T0);
+        cache.insert(domain, &response, Timestamp::UNIX_EPOCH);
 
-        let with_edns = cache.try_answer(&query.clone().with_edns(), T0).unwrap();
-        let without_edns = cache.try_answer(&query, T0).unwrap();
+        let with_edns = cache
+            .try_answer(&query.clone().with_edns(), Timestamp::UNIX_EPOCH)
+            .unwrap();
+        let without_edns = cache.try_answer(&query, Timestamp::UNIX_EPOCH).unwrap();
 
         assert_eq!(on_the_wire(with_edns).note(), Some("Lists 1 of 2 names"));
         assert_eq!(on_the_wire(without_edns).note(), None);
@@ -249,9 +249,13 @@ mod tests {
         let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
             panic!("Unexpected result")
         };
-        cache.insert("example.com".parse().unwrap(), &response, T0);
+        cache.insert(
+            "example.com".parse().unwrap(),
+            &response,
+            Timestamp::UNIX_EPOCH,
+        );
 
-        let result = cache.try_answer(&query, T0);
+        let result = cache.try_answer(&query, Timestamp::UNIX_EPOCH);
 
         assert!(result.is_none());
     }

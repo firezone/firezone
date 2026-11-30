@@ -208,26 +208,47 @@ pub enum Event<K, V> {
 mod tests {
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test]
     fn poll_timeout_returns_next_expiration() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key1", "value1", T0, SignedDuration::from_secs(1));
-        map.insert("key2", "value2", T0, SignedDuration::from_secs(2));
+        map.insert(
+            "key1",
+            "value1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key2",
+            "value2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(2),
+        );
 
-        assert_eq!(map.poll_timeout(), Some(T0 + SignedDuration::from_secs(1)));
+        assert_eq!(
+            map.poll_timeout(),
+            Some(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1))
+        );
     }
 
     #[test]
     fn handle_timeout_removes_expired_entries() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key1", "value1", T0, SignedDuration::from_secs(1));
-        map.insert("key2", "value2", T0, SignedDuration::from_secs(2));
+        map.insert(
+            "key1",
+            "value1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key2",
+            "value2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(2),
+        );
 
-        map.handle_timeout(T0 + SignedDuration::from_secs(1));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1));
 
         assert_eq!(map.get(&"key1"), None);
         assert_eq!(map.get(&"key2").unwrap().value, "value2");
@@ -237,23 +258,61 @@ mod tests {
     fn removing_item_updates_expiration() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key1", "value1", T0, SignedDuration::from_secs(1));
-        map.insert("key2", "value2", T0, SignedDuration::from_secs(2));
+        map.insert(
+            "key1",
+            "value1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key2",
+            "value2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(2),
+        );
 
         map.remove(&"key1");
 
-        assert_eq!(map.poll_timeout(), Some(T0 + SignedDuration::from_secs(2)));
+        assert_eq!(
+            map.poll_timeout(),
+            Some(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(2))
+        );
     }
 
     #[test]
     fn expiring_all_items_empties_map() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key1", "value1", T0, SignedDuration::from_secs(1));
-        map.insert("key2", "value2", T0, SignedDuration::from_secs(1));
-        map.insert("key3", "value3", T0, SignedDuration::from_secs(1));
-        map.insert("key4", "value4", T0, SignedDuration::from_secs(1));
-        map.insert("key5", "value5", T0, SignedDuration::from_secs(1));
+        map.insert(
+            "key1",
+            "value1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key2",
+            "value2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key3",
+            "value3",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key4",
+            "value4",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key5",
+            "value5",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
 
         while let Some(timeout) = map.poll_timeout() {
             map.handle_timeout(timeout);
@@ -266,11 +325,26 @@ mod tests {
     fn can_handle_multiple_items_at_same_timestamp() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key1", "value1", T0, SignedDuration::from_secs(1));
-        map.insert("key2", "value2", T0, SignedDuration::from_secs(1));
-        map.insert("key3", "value3", T0, SignedDuration::from_secs(1));
+        map.insert(
+            "key1",
+            "value1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key2",
+            "value2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key3",
+            "value3",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
 
-        map.handle_timeout(T0 + SignedDuration::from_secs(1));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1));
 
         assert!(map.is_empty())
     }
@@ -279,12 +353,22 @@ mod tests {
     fn reinsert_with_new_ttl_does_not_evict_early() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key", "v1", T0, SignedDuration::from_secs(1));
+        map.insert(
+            "key",
+            "v1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
         // Re-insert the same key with a longer TTL.
-        map.insert("key", "v2", T0, SignedDuration::from_secs(3));
+        map.insert(
+            "key",
+            "v2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(3),
+        );
 
         // When the original expiration fires, the entry must survive.
-        map.handle_timeout(T0 + SignedDuration::from_secs(1));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1));
         assert_eq!(
             map.get(&"key").unwrap().value,
             "v2",
@@ -292,7 +376,7 @@ mod tests {
         );
 
         // It should expire at the new TTL.
-        map.handle_timeout(T0 + SignedDuration::from_secs(3));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(3));
         assert!(map.get(&"key").is_none());
     }
 
@@ -300,10 +384,20 @@ mod tests {
     fn reinsert_with_shorter_ttl_expires_at_new_time() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key", "v1", T0, SignedDuration::from_secs(5));
-        map.insert("key", "v2", T0, SignedDuration::from_secs(1));
+        map.insert(
+            "key",
+            "v1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(5),
+        );
+        map.insert(
+            "key",
+            "v2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
 
-        map.handle_timeout(T0 + SignedDuration::from_secs(1));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1));
         assert!(
             map.get(&"key").is_none(),
             "entry must expire at the shorter TTL"
@@ -317,10 +411,20 @@ mod tests {
     fn reinsert_with_same_ttl_does_not_duplicate_expiration_entry() {
         let mut map = ExpiringMap::default();
 
-        map.insert("key", "v1", T0, SignedDuration::from_secs(1));
-        map.insert("key", "v2", T0, SignedDuration::from_secs(1));
+        map.insert(
+            "key",
+            "v1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "key",
+            "v2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
 
-        map.handle_timeout(T0 + SignedDuration::from_secs(1));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1));
         assert!(map.get(&"key").is_none());
         assert_eq!(
             map.poll_timeout(),
@@ -333,8 +437,8 @@ mod tests {
     fn extract_if_removing_everything_leaves_empty_map() {
         let mut map = ExpiringMap::default();
 
-        map.insert("a", 1, T0, SignedDuration::from_secs(1));
-        map.insert("b", 2, T0, SignedDuration::from_secs(2));
+        map.insert("a", 1, Timestamp::UNIX_EPOCH, SignedDuration::from_secs(1));
+        map.insert("b", 2, Timestamp::UNIX_EPOCH, SignedDuration::from_secs(2));
 
         let removed = map.extract_if(|_, _| true).count();
 
@@ -347,24 +451,42 @@ mod tests {
     fn extract_if_removing_nothing_preserves_all_entries() {
         let mut map = ExpiringMap::default();
 
-        map.insert("a", 1, T0, SignedDuration::from_secs(1));
-        map.insert("b", 2, T0, SignedDuration::from_secs(2));
+        map.insert("a", 1, Timestamp::UNIX_EPOCH, SignedDuration::from_secs(1));
+        map.insert("b", 2, Timestamp::UNIX_EPOCH, SignedDuration::from_secs(2));
 
         let removed = map.extract_if(|_, _| false).count();
 
         assert_eq!(removed, 0);
         assert_eq!(map.get(&"a").unwrap().value, 1);
         assert_eq!(map.get(&"b").unwrap().value, 2);
-        assert_eq!(map.poll_timeout(), Some(T0 + SignedDuration::from_secs(1)));
+        assert_eq!(
+            map.poll_timeout(),
+            Some(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1))
+        );
     }
 
     #[test]
     fn extract_if_multiple_entries_in_same_expiration_bucket() {
         let mut map = ExpiringMap::default();
 
-        map.insert("keep", 1, T0, SignedDuration::from_secs(1));
-        map.insert("drop1", 2, T0, SignedDuration::from_secs(1));
-        map.insert("drop2", 3, T0, SignedDuration::from_secs(1));
+        map.insert(
+            "keep",
+            1,
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "drop1",
+            2,
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "drop2",
+            3,
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
 
         let removed = map.extract_if(|k, _| *k != "keep").count();
 
@@ -374,15 +496,28 @@ mod tests {
         assert_eq!(map.get(&"drop2"), None);
 
         // The bucket should still exist for "keep".
-        assert_eq!(map.poll_timeout(), Some(T0 + SignedDuration::from_secs(1)));
+        assert_eq!(
+            map.poll_timeout(),
+            Some(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1))
+        );
     }
 
     #[test]
     fn extract_if_drops_matching_entries_and_updates_expiration_index() {
         let mut map = ExpiringMap::default();
 
-        map.insert("keep", "value1", T0, SignedDuration::from_secs(1));
-        map.insert("drop", "value2", T0, SignedDuration::from_secs(2));
+        map.insert(
+            "keep",
+            "value1",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(1),
+        );
+        map.insert(
+            "drop",
+            "value2",
+            Timestamp::UNIX_EPOCH,
+            SignedDuration::from_secs(2),
+        );
 
         let removed = map.extract_if(|k, _| *k == "drop").collect::<Vec<_>>();
 
@@ -391,7 +526,7 @@ mod tests {
         assert_eq!(map.get(&"drop"), None);
         assert_eq!(
             map.poll_timeout(),
-            Some(T0 + SignedDuration::from_secs(1)),
+            Some(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1)),
             "expiration index must drop the removed entry"
         );
     }
@@ -399,28 +534,29 @@ mod tests {
     #[test]
     fn update_expiry_pushes_entry_into_new_bucket() {
         let mut map = ExpiringMap::default();
-        map.insert("k", 1, T0, SignedDuration::from_secs(1));
+        map.insert("k", 1, Timestamp::UNIX_EPOCH, SignedDuration::from_secs(1));
 
-        let updated = map.update_expiry(&"k", T0, SignedDuration::from_secs(10));
+        let updated = map.update_expiry(&"k", Timestamp::UNIX_EPOCH, SignedDuration::from_secs(10));
         assert!(updated);
         assert_eq!(
             map.get(&"k").unwrap().expires_at,
-            T0 + SignedDuration::from_secs(10)
+            Timestamp::UNIX_EPOCH + SignedDuration::from_secs(10)
         );
 
         // Original 1s expiry no longer evicts the entry.
-        map.handle_timeout(T0 + SignedDuration::from_secs(1));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1));
         assert!(map.contains_key(&"k"));
 
         // It expires at the new bucket.
-        map.handle_timeout(T0 + SignedDuration::from_secs(10));
+        map.handle_timeout(Timestamp::UNIX_EPOCH + SignedDuration::from_secs(10));
         assert!(!map.contains_key(&"k"));
     }
 
     #[test]
     fn update_expiry_returns_false_for_unknown_key() {
         let mut map = ExpiringMap::<&'static str, ()>::default();
-        let updated = map.update_expiry(&"nope", T0, SignedDuration::from_secs(1));
+        let updated =
+            map.update_expiry(&"nope", Timestamp::UNIX_EPOCH, SignedDuration::from_secs(1));
         assert!(!updated);
     }
 
@@ -428,8 +564,8 @@ mod tests {
     fn clear_resets_expiration_index() {
         let mut map = ExpiringMap::default();
 
-        map.insert("a", 1, T0, SignedDuration::from_secs(1));
-        map.insert("b", 2, T0, SignedDuration::from_secs(2));
+        map.insert("a", 1, Timestamp::UNIX_EPOCH, SignedDuration::from_secs(1));
+        map.insert("b", 2, Timestamp::UNIX_EPOCH, SignedDuration::from_secs(2));
 
         map.clear();
 

@@ -52,8 +52,6 @@ mod tests {
     use crate::p2p_control::no_authorization::Protocol;
     use std::time::Duration;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test_case::test_case(0, false; "same instant")]
     #[test_case::test_case(1999, false; "within two seconds")]
     #[test_case::test_case(2000, true; "after two seconds")]
@@ -62,10 +60,21 @@ mod tests {
         let client = ClientId::from_u128(1);
         let rejection = rejection("10.0.0.1", 443);
 
-        assert!(rejections.on_rejected(client, rejection, T0).is_some());
-        assert!(rejections.on_rejected(client, rejection, T0).is_none());
-        let retry =
-            rejections.on_rejected(client, rejection, T0 + Duration::from_millis(milliseconds));
+        assert!(
+            rejections
+                .on_rejected(client, rejection, Timestamp::UNIX_EPOCH)
+                .is_some()
+        );
+        assert!(
+            rejections
+                .on_rejected(client, rejection, Timestamp::UNIX_EPOCH)
+                .is_none()
+        );
+        let retry = rejections.on_rejected(
+            client,
+            rejection,
+            Timestamp::UNIX_EPOCH + Duration::from_millis(milliseconds),
+        );
 
         assert_eq!(retry.is_some(), expected);
     }
@@ -79,18 +88,38 @@ mod tests {
         let other_port = rejection("10.0.0.1", 80);
         let other_ip = rejection("10.0.0.2", 443);
 
-        assert!(rejections.on_rejected(client, first, T0).is_some());
-        assert!(rejections.on_rejected(client, other_port, T0).is_none());
-        assert!(rejections.on_rejected(client, other_ip, T0).is_some());
-        assert!(rejections.on_rejected(other_client, first, T0).is_some());
+        assert!(
+            rejections
+                .on_rejected(client, first, Timestamp::UNIX_EPOCH)
+                .is_some()
+        );
+        assert!(
+            rejections
+                .on_rejected(client, other_port, Timestamp::UNIX_EPOCH)
+                .is_none()
+        );
+        assert!(
+            rejections
+                .on_rejected(client, other_ip, Timestamp::UNIX_EPOCH)
+                .is_some()
+        );
+        assert!(
+            rejections
+                .on_rejected(other_client, first, Timestamp::UNIX_EPOCH)
+                .is_some()
+        );
 
         assert!(
             rejections
-                .on_rejected(client, first, T0 + Duration::from_secs(1))
+                .on_rejected(
+                    client,
+                    first,
+                    Timestamp::UNIX_EPOCH + Duration::from_secs(1)
+                )
                 .is_none()
         );
         let expires_at = rejections.poll_timeout().unwrap();
-        assert_eq!(expires_at, T0 + Duration::from_secs(2));
+        assert_eq!(expires_at, Timestamp::UNIX_EPOCH + Duration::from_secs(2));
         rejections.handle_timeout(expires_at);
         assert_eq!(rejections.poll_timeout(), None);
 

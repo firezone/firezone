@@ -413,8 +413,6 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test_case::test_case(true; "inbound_authorization_first")]
     #[test_case::test_case(false; "outbound_authorization_first")]
     fn ingest_tokens_are_separate_for_each_direction(inbound_first: bool) {
@@ -425,11 +423,23 @@ mod tests {
         let mut authorizations = OutboundAuthorizations::default();
 
         if inbound_first {
-            peer.add_resource(rid, udp_port(80), None, inbound.clone(), T0);
+            peer.add_resource(
+                rid,
+                udp_port(80),
+                None,
+                inbound.clone(),
+                Timestamp::UNIX_EPOCH,
+            );
             authorizations.authorize_client(rid, peer.id(), outbound.clone());
         } else {
             authorizations.authorize_client(rid, peer.id(), outbound.clone());
-            peer.add_resource(rid, udp_port(80), None, inbound.clone(), T0);
+            peer.add_resource(
+                rid,
+                udp_port(80),
+                None,
+                inbound.clone(),
+                Timestamp::UNIX_EPOCH,
+            );
         }
 
         assert_eq!(peer.ingest_token_for_inbound(&udp_to(80)), Some(&inbound));
@@ -471,7 +481,7 @@ mod tests {
             vec![],
             None,
             ingest_token(Responder),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
         let spoofed = make::udp_packet(
@@ -483,7 +493,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.ensure_allowed_inbound(spoofed, T0).is_err());
+        assert!(
+            peer.ensure_allowed_inbound(spoofed, Timestamp::UNIX_EPOCH)
+                .is_err()
+        );
     }
 
     #[test]
@@ -494,7 +507,7 @@ mod tests {
             vec![],
             None,
             ingest_token(Responder),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
         let spoofed = make::udp_packet(
@@ -506,7 +519,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.ensure_allowed_inbound(spoofed, T0).is_err());
+        assert!(
+            peer.ensure_allowed_inbound(spoofed, Timestamp::UNIX_EPOCH)
+                .is_err()
+        );
     }
 
     #[test]
@@ -514,10 +530,13 @@ mod tests {
         let mut peer = peer();
 
         let outbound = make::udp_packet(our_v4(), peer_v4(), 8080, 80, &[]).unwrap();
-        peer.record_outbound_as_originator(&outbound, T0);
+        peer.record_outbound_as_originator(&outbound, Timestamp::UNIX_EPOCH);
         let icmp = make::icmp_dest_unreachable_prohibited(&outbound).unwrap();
 
-        assert!(is_send(peer.ensure_allowed_inbound(icmp, T0).unwrap()));
+        assert!(is_send(
+            peer.ensure_allowed_inbound(icmp, Timestamp::UNIX_EPOCH)
+                .unwrap()
+        ));
     }
 
     #[test]
@@ -527,23 +546,34 @@ mod tests {
         let stray = make::udp_packet(our_v4(), peer_v4(), 8080, 80, &[]).unwrap();
         let icmp = make::icmp_dest_unreachable_prohibited(&stray).unwrap();
 
-        assert!(peer.ensure_allowed_inbound(icmp, T0).is_err());
+        assert!(
+            peer.ensure_allowed_inbound(icmp, Timestamp::UNIX_EPOCH)
+                .is_err()
+        );
     }
 
     #[test]
     fn peer_opened_flow_is_re_filtered_after_revocation() {
         let rid = ResourceId::from_u128(1);
         let mut peer = peer();
-        peer.add_resource(rid, udp_port(80), None, ingest_token(Responder), T0);
+        peer.add_resource(
+            rid,
+            udp_port(80),
+            None,
+            ingest_token(Responder),
+            Timestamp::UNIX_EPOCH,
+        );
 
         assert!(is_send(
-            peer.ensure_allowed_inbound(udp_to(80), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(80), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
 
         peer.remove_resource(&rid);
 
         assert!(is_filtered(
-            peer.ensure_allowed_inbound(udp_to(80), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(80), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
     }
 
@@ -552,10 +582,13 @@ mod tests {
         let mut peer = peer();
 
         let outbound = make::udp_packet(our_v4(), peer_v4(), 8080, 80, &[]).unwrap();
-        peer.record_outbound_as_originator(&outbound, T0);
+        peer.record_outbound_as_originator(&outbound, Timestamp::UNIX_EPOCH);
 
         let reply = make::udp_packet(peer_v4(), our_v4(), 80, 8080, &[]).unwrap();
-        assert!(is_send(peer.ensure_allowed_inbound(reply, T0).unwrap()));
+        assert!(is_send(
+            peer.ensure_allowed_inbound(reply, Timestamp::UNIX_EPOCH)
+                .unwrap()
+        ));
     }
 
     #[test]
@@ -565,19 +598,23 @@ mod tests {
         peer.add_resource(
             rid,
             udp_port(80),
-            Some(T0 + Duration::from_secs(60)),
+            Some(Timestamp::UNIX_EPOCH + Duration::from_secs(60)),
             ingest_token(Responder),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
         assert!(is_send(
-            peer.ensure_allowed_inbound(udp_to(80), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(80), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
-        assert_eq!(peer.poll_timeout(), Some(T0 + Duration::from_secs(60)));
+        assert_eq!(
+            peer.poll_timeout(),
+            Some(Timestamp::UNIX_EPOCH + Duration::from_secs(60))
+        );
         let mut authorizations = OutboundAuthorizations::default();
         authorizations.authorize_client(rid, peer.id(), ingest_token(Initiator));
 
-        let later = T0 + Duration::from_secs(61);
+        let later = Timestamp::UNIX_EPOCH + Duration::from_secs(61);
         peer.handle_timeout(later);
 
         assert_eq!(peer.poll_timeout(), None);
@@ -596,14 +633,28 @@ mod tests {
         let keep = ResourceId::from_u128(1);
         let drop = ResourceId::from_u128(2);
         let mut peer = peer();
-        peer.add_resource(keep, udp_port(80), None, ingest_token(Responder), T0);
-        peer.add_resource(drop, udp_port(90), None, ingest_token(Responder), T0);
+        peer.add_resource(
+            keep,
+            udp_port(80),
+            None,
+            ingest_token(Responder),
+            Timestamp::UNIX_EPOCH,
+        );
+        peer.add_resource(
+            drop,
+            udp_port(90),
+            None,
+            ingest_token(Responder),
+            Timestamp::UNIX_EPOCH,
+        );
 
         assert!(is_send(
-            peer.ensure_allowed_inbound(udp_to(80), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(80), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
         assert!(is_send(
-            peer.ensure_allowed_inbound(udp_to(90), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(90), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
 
         let mut authorizations = OutboundAuthorizations::default();
@@ -616,10 +667,12 @@ mod tests {
         );
 
         assert!(is_send(
-            peer.ensure_allowed_inbound(udp_to(80), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(80), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
         assert!(is_filtered(
-            peer.ensure_allowed_inbound(udp_to(90), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(90), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
     }
 
@@ -630,16 +683,17 @@ mod tests {
         peer.add_resource(
             rid,
             udp_port(80),
-            Some(T0 + Duration::from_secs(600)),
+            Some(Timestamp::UNIX_EPOCH + Duration::from_secs(600)),
             ingest_token(Responder),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
-        peer.update_resource_expiry(rid, T0, T0);
-        peer.handle_timeout(T0);
+        peer.update_resource_expiry(rid, Timestamp::UNIX_EPOCH, Timestamp::UNIX_EPOCH);
+        peer.handle_timeout(Timestamp::UNIX_EPOCH);
 
         assert!(is_filtered(
-            peer.ensure_allowed_inbound(udp_to(80), T0).unwrap()
+            peer.ensure_allowed_inbound(udp_to(80), Timestamp::UNIX_EPOCH)
+                .unwrap()
         ));
     }
 
@@ -658,7 +712,7 @@ mod tests {
                 filters: tcp_443.clone(),
                 ingest_token: ingest_token(Responder),
             },
-            T0,
+            Timestamp::UNIX_EPOCH,
             NEVER_EXPIRES_TTL,
         );
         resources.insert(
@@ -667,7 +721,7 @@ mod tests {
                 filters: vec![],
                 ingest_token: ingest_token(Responder),
             },
-            T0,
+            Timestamp::UNIX_EPOCH,
             NEVER_EXPIRES_TTL,
         );
 
@@ -686,7 +740,7 @@ mod tests {
                 filters: tcp_443,
                 ingest_token: ingest_token(Responder),
             },
-            T0,
+            Timestamp::UNIX_EPOCH,
             NEVER_EXPIRES_TTL,
         );
 

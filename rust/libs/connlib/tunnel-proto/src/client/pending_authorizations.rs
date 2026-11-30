@@ -285,14 +285,16 @@ mod tests {
 
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test]
     fn no_authorization_requests_access_without_buffering_traffic() {
         let mut pending = PendingAuthorizations::default();
         let rid = ResourceId::from_u128(1);
 
-        pending.on_not_authorized(resource_request(rid), Trigger::NoAuthorization, T0);
+        pending.on_not_authorized(
+            resource_request(rid),
+            Trigger::NoAuthorization,
+            Timestamp::UNIX_EPOCH,
+        );
         assert_eq!(
             pending.poll_authorization_requests(),
             Some(resource_request(rid))
@@ -300,13 +302,13 @@ mod tests {
         pending.on_not_authorized(
             resource_request(rid),
             Trigger::NoAuthorization,
-            T0 + Duration::from_secs(1),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(1),
         );
         assert_eq!(pending.poll_authorization_requests(), None);
         pending.on_not_authorized(
             resource_request(rid),
             Trigger::NoAuthorization,
-            T0 + Duration::from_secs(2),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(2),
         );
         assert_eq!(
             pending.poll_authorization_requests(),
@@ -322,7 +324,7 @@ mod tests {
     #[test]
     fn skips_authorization_request_if_sent_within_last_two_seconds() {
         let mut pending = PendingAuthorizations::default();
-        let mut now = T0;
+        let mut now = Timestamp::UNIX_EPOCH;
         let rid = ResourceId::from_u128(1);
 
         pending.on_not_authorized(resource_request(rid), udp_trigger(1), now);
@@ -340,7 +342,7 @@ mod tests {
     #[test]
     fn sends_new_request_after_two_seconds() {
         let mut pending = PendingAuthorizations::default();
-        let mut now = T0;
+        let mut now = Timestamp::UNIX_EPOCH;
         let rid = ResourceId::from_u128(1);
 
         pending.on_not_authorized(resource_request(rid), udp_trigger(1), now);
@@ -368,7 +370,7 @@ mod tests {
         pending.on_not_authorized(
             AuthorizationRequest::Resources(resource_ids.clone()),
             udp_trigger(1),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
 
         assert_eq!(
@@ -390,7 +392,7 @@ mod tests {
             pending.on_not_authorized(
                 AuthorizationRequest::Resources(candidates.clone()),
                 udp_trigger(1),
-                T0,
+                Timestamp::UNIX_EPOCH,
             );
             assert_eq!(
                 pending.poll_authorization_requests(),
@@ -400,7 +402,7 @@ mod tests {
             pending.on_not_authorized(
                 AuthorizationRequest::Resources(candidates),
                 udp_trigger(2),
-                T0 + Duration::from_secs(1),
+                Timestamp::UNIX_EPOCH + Duration::from_secs(1),
             );
             assert_eq!(pending.poll_authorization_requests(), None);
         }
@@ -417,19 +419,23 @@ mod tests {
         pending.on_not_authorized(
             AuthorizationRequest::Resources(vec![a, b]),
             first_packet.clone(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         pending.on_not_authorized(
             AuthorizationRequest::Resources(vec![c, b]),
             second_packet.clone(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         pending.on_not_authorized(
             AuthorizationRequest::Resources(vec![a, c]),
             udp_trigger(3),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
-        pending.on_not_authorized(device_request(device_ip()), udp_trigger(4), T0);
+        pending.on_not_authorized(
+            device_request(device_ip()),
+            udp_trigger(4),
+            Timestamp::UNIX_EPOCH,
+        );
 
         let drained = pending.remove_resource_authorizations(b);
         let packets = drained
@@ -450,12 +456,20 @@ mod tests {
         let rid1 = ResourceId::from_u128(1);
         let rid2 = ResourceId::from_u128(2);
 
-        pending.on_not_authorized(resource_request(rid1), udp_trigger(1), T0);
+        pending.on_not_authorized(
+            resource_request(rid1),
+            udp_trigger(1),
+            Timestamp::UNIX_EPOCH,
+        );
         assert_eq!(
             pending.poll_authorization_requests(),
             Some(resource_request(rid1))
         );
-        pending.on_not_authorized(resource_request(rid2), udp_trigger(2), T0);
+        pending.on_not_authorized(
+            resource_request(rid2),
+            udp_trigger(2),
+            Timestamp::UNIX_EPOCH,
+        );
         assert_eq!(
             pending.poll_authorization_requests(),
             Some(resource_request(rid2))
@@ -465,7 +479,7 @@ mod tests {
     #[test]
     fn skips_device_authorization_request_if_sent_within_last_two_seconds() {
         let mut pending = PendingAuthorizations::default();
-        let mut now = T0;
+        let mut now = Timestamp::UNIX_EPOCH;
         let ip = device_ip();
 
         pending.on_not_authorized(device_request(ip), udp_trigger(1), now);
@@ -480,7 +494,7 @@ mod tests {
     #[test]
     fn sends_new_device_request_after_two_seconds() {
         let mut pending = PendingAuthorizations::default();
-        let mut now = T0;
+        let mut now = Timestamp::UNIX_EPOCH;
         let ip = device_ip();
 
         pending.on_not_authorized(device_request(ip), udp_trigger(1), now);
@@ -500,12 +514,20 @@ mod tests {
         let ip_foo = device_ip();
         let ip_bar = other_device_ip();
 
-        pending.on_not_authorized(device_request(ip_foo), udp_trigger(1), T0);
+        pending.on_not_authorized(
+            device_request(ip_foo),
+            udp_trigger(1),
+            Timestamp::UNIX_EPOCH,
+        );
         assert_eq!(
             pending.poll_authorization_requests(),
             Some(device_request(ip_foo))
         );
-        pending.on_not_authorized(device_request(ip_bar), udp_trigger(2), T0);
+        pending.on_not_authorized(
+            device_request(ip_bar),
+            udp_trigger(2),
+            Timestamp::UNIX_EPOCH,
+        );
         assert_eq!(
             pending.poll_authorization_requests(),
             Some(device_request(ip_bar))
@@ -515,7 +537,7 @@ mod tests {
     #[test]
     fn remove_device_authorizations_leaves_resource_entries() {
         let mut pending = PendingAuthorizations::default();
-        let mut now = T0;
+        let mut now = Timestamp::UNIX_EPOCH;
         let rid = ResourceId::from_u128(1);
         let ip = device_ip();
 
@@ -566,10 +588,10 @@ mod tests {
             pools: vec![remaining_pool],
         };
 
-        pending.on_not_authorized(first_request.clone(), udp_trigger(1), T0);
+        pending.on_not_authorized(first_request.clone(), udp_trigger(1), Timestamp::UNIX_EPOCH);
         assert_eq!(pending.poll_authorization_requests(), Some(first_request));
 
-        let later = T0 + Duration::from_secs(3);
+        let later = Timestamp::UNIX_EPOCH + Duration::from_secs(3);
         pending.on_not_authorized(updated_request.clone(), udp_trigger(2), later);
         pending.on_not_authorized(other_request.clone(), udp_trigger(3), later);
 

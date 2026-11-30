@@ -15,8 +15,6 @@ use flow_tracker::{FlowClose, FlowContext, FlowProtocol, IngestToken, Record, Ro
 use ip_packet::IpPacket;
 use tracing_subscriber::layer::SubscriberExt as _;
 
-const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
 /// Guards the field contract between [`flow_tracker::emit`] and the writer's
 /// layer: an emitted record must round-trip losslessly into a spooled report.
 #[test]
@@ -133,15 +131,20 @@ fn spooled_reports_conform_to_the_committed_ingest_contract() {
         });
 
         // A tracked flow that roams: an open and a close report, two outer paths.
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(syn(), &[]),
+            authz_id,
+            Timestamp::UNIX_EPOCH,
+        );
         drive_tx_from(
             &mut tracker,
             "203.0.113.7:52000",
             &tcp_packet(ack(), &[0; 10]),
             authz_id,
-            T0 + Duration::from_secs(3),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(3),
         );
-        tracker.close_all(T0 + Duration::from_secs(5));
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(5));
     });
 
     // The manual close plus the driven flow's open and close reports; a
@@ -181,7 +184,7 @@ fn tracked_packets_spool_open_and_completed_reports() {
 
     spool.observe(|| {
         {
-            let flow = tracker.begin_network_packet(local, remote, T0);
+            let flow = tracker.begin_network_packet(local, remote, Timestamp::UNIX_EPOCH);
             flow_tracker::record_decrypted_packet(&request);
             flow_tracker::record_peer(client, Role::Responder);
             flow_tracker::record_resource(resource);
@@ -190,14 +193,14 @@ fn tracked_packets_spool_open_and_completed_reports() {
         }
 
         {
-            let flow = tracker.begin_tun_packet(&reply, T0);
+            let flow = tracker.begin_tun_packet(&reply, Timestamp::UNIX_EPOCH);
             flow_tracker::record_peer(client, Role::Responder);
             flow_tracker::record_resource(resource);
             flow_tracker::record_transmit(Some(local), remote);
             drop(flow);
         }
 
-        tracker.close_all(T0);
+        tracker.close_all(Timestamp::UNIX_EPOCH);
     });
 
     let open = spool.report(".start.json");
@@ -209,7 +212,7 @@ fn tracked_packets_spool_open_and_completed_reports() {
     assert_eq!(
         open["outers"],
         serde_json::json!([
-            {"src_ip": "198.51.100.1", "src_port": 45000, "dst_ip": "203.0.113.1", "dst_port": 51820, "path_activated_at": "2023-11-14T22:13:20Z"}
+            {"src_ip": "198.51.100.1", "src_port": 45000, "dst_ip": "203.0.113.1", "dst_port": 51820, "path_activated_at": "1970-01-01T00:00:00Z"}
         ])
     );
     assert!(open.get("flow_end").is_none());
@@ -229,14 +232,19 @@ fn syn_retransmit_updates_flow_instead_of_splitting() {
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
         drive_tx(
             &mut tracker,
             &tcp_packet(syn(), &[]),
             authz_id,
-            T0 + Duration::from_secs(1),
+            Timestamp::UNIX_EPOCH,
         );
-        tracker.close_all(T0 + Duration::from_secs(2));
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(syn(), &[]),
+            authz_id,
+            Timestamp::UNIX_EPOCH + Duration::from_secs(1),
+        );
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(2));
     });
 
     let flows = spool.completed_flows();
@@ -254,19 +262,24 @@ fn syn_retransmit_after_syn_ack_updates_flow() {
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(syn(), &[]),
+            authz_id,
+            Timestamp::UNIX_EPOCH,
+        );
         drive_rx(
             &mut tracker,
             &tcp_return_packet(syn_ack(), &[]),
-            T0 + Duration::from_secs(1),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(1),
         );
         drive_tx(
             &mut tracker,
             &tcp_packet(syn(), &[]),
             authz_id,
-            T0 + Duration::from_secs(2),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(2),
         );
-        tracker.close_all(T0 + Duration::from_secs(3));
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(3));
     });
 
     let flows = spool.completed_flows();
@@ -284,25 +297,30 @@ fn syn_after_established_connection_splits_flow() {
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(syn(), &[]),
+            authz_id,
+            Timestamp::UNIX_EPOCH,
+        );
         drive_rx(
             &mut tracker,
             &tcp_return_packet(syn_ack(), &[]),
-            T0 + Duration::from_secs(1),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(1),
         );
         drive_tx(
             &mut tracker,
             &tcp_packet(ack(), &[]),
             authz_id,
-            T0 + Duration::from_secs(2),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(2),
         );
         drive_tx(
             &mut tracker,
             &tcp_packet(syn(), &[]),
             authz_id,
-            T0 + Duration::from_secs(3),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(3),
         );
-        tracker.close_all(T0 + Duration::from_secs(4));
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(4));
     });
 
     let flows = spool.completed_flows();
@@ -320,30 +338,35 @@ fn context_change_stamps_the_path_activation_time() {
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(syn(), &[]),
+            authz_id,
+            Timestamp::UNIX_EPOCH,
+        );
         // A packet on the unchanged path keeps the original stamp.
         drive_tx(
             &mut tracker,
             &tcp_packet(ack(), &[0; 10]),
             authz_id,
-            T0 + Duration::from_secs(5),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(5),
         );
         drive_tx_from(
             &mut tracker,
             "203.0.113.7:52000",
             &tcp_packet(ack(), &[0; 10]),
             authz_id,
-            T0 + Duration::from_secs(9),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(9),
         );
-        tracker.close_all(T0 + Duration::from_secs(10));
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(10));
     });
 
     let [flow]: [serde_json::Value; 1] = spool.completed_flows().try_into().unwrap();
     assert_eq!(
         flow["outers"],
         serde_json::json!([
-            {"src_ip": "203.0.113.7", "src_port": 51820, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "2023-11-14T22:13:20Z"},
-            {"src_ip": "203.0.113.7", "src_port": 52000, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "2023-11-14T22:13:29Z"},
+            {"src_ip": "203.0.113.7", "src_port": 51820, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "1970-01-01T00:00:00Z"},
+            {"src_ip": "203.0.113.7", "src_port": 52000, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "1970-01-01T00:00:09Z"},
         ])
     );
 }
@@ -362,10 +385,10 @@ fn context_change_past_the_cap_splits_flow() {
                 &format!("203.0.113.7:{}", 51820 + i),
                 &tcp_packet(ack(), &[0; 10]),
                 authz_id,
-                T0 + Duration::from_secs(u64::from(i)),
+                Timestamp::UNIX_EPOCH + Duration::from_secs(u64::from(i)),
             );
         }
-        tracker.close_all(T0 + Duration::from_secs(30));
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(30));
     });
 
     assert_eq!(
@@ -382,8 +405,13 @@ fn bare_ack_does_not_create_flow() {
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(ack(), &[]), authz_id, T0);
-        tracker.close_all(T0 + Duration::from_secs(1));
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(ack(), &[]),
+            authz_id,
+            Timestamp::UNIX_EPOCH,
+        );
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(1));
     });
 
     assert_eq!(packet_counts(&spool.completed_flows()), vec![]);
@@ -396,8 +424,13 @@ fn data_packet_creates_flow_without_syn() {
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(ack(), &[0; 100]), authz_id, T0);
-        tracker.close_all(T0 + Duration::from_secs(1));
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(ack(), &[0; 100]),
+            authz_id,
+            Timestamp::UNIX_EPOCH,
+        );
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(1));
     });
 
     assert_eq!(packet_counts(&spool.completed_flows()), vec![(1, 0)]);
@@ -410,12 +443,17 @@ fn added_packets_count_towards_one_flow() {
     let mut tracker = enabled_tracker();
 
     spool.observe(|| {
-        drive_tx(&mut tracker, &tcp_packet(syn(), &[]), authz_id, T0);
+        drive_tx(
+            &mut tracker,
+            &tcp_packet(syn(), &[]),
+            authz_id,
+            Timestamp::UNIX_EPOCH,
+        );
 
         let mut flow = tracker.begin_network_packet(
             "198.51.100.1:51820".parse().unwrap(),
             "203.0.113.7:51820".parse().unwrap(),
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         flow_tracker::record_decrypted_packet(&tcp_packet(ack(), &[0; 100]));
         flow_tracker::record_peer(ClientId::from_u128(1), Role::Responder);
@@ -424,7 +462,7 @@ fn added_packets_count_towards_one_flow() {
         flow.count_packet(&tcp_packet(ack(), &[0; 50]));
         drop(flow);
 
-        tracker.close_all(T0 + Duration::from_secs(1));
+        tracker.close_all(Timestamp::UNIX_EPOCH + Duration::from_secs(1));
     });
 
     let flows = spool.completed_flows();

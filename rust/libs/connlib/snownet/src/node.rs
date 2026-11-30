@@ -2589,8 +2589,6 @@ mod tests {
 
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     #[test]
     fn client_default_ice_timeout() {
         let mut agent = new_agent(IceRole::Controlling);
@@ -2648,10 +2646,10 @@ mod tests {
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
-        agent.add_remote_candidate(host, T0);
-        agent.add_remote_candidate(srvflx, T0);
+        agent.add_remote_candidate(host, Timestamp::UNIX_EPOCH);
+        agent.add_remote_candidate(srvflx, Timestamp::UNIX_EPOCH);
 
-        generate_optimistic_candidates(&mut agent, T0);
+        generate_optimistic_candidates(&mut agent, Timestamp::UNIX_EPOCH);
 
         let expected_candidate =
             Candidate::server_reflexive(SocketAddr::new(addr, 52625), base, "udp").unwrap();
@@ -2674,10 +2672,10 @@ mod tests {
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
-        agent.add_remote_candidate(host, T0);
-        agent.add_remote_candidate(srvflx, T0);
+        agent.add_remote_candidate(host, Timestamp::UNIX_EPOCH);
+        agent.add_remote_candidate(srvflx, Timestamp::UNIX_EPOCH);
 
-        generate_optimistic_candidates(&mut agent, T0);
+        generate_optimistic_candidates(&mut agent, Timestamp::UNIX_EPOCH);
 
         let unexpected_candidate =
             Candidate::server_reflexive(SocketAddr::new(addr, 52625), base, "udp").unwrap();
@@ -2701,12 +2699,12 @@ mod tests {
             Candidate::server_reflexive(SocketAddr::new(addr3, 40000), base, "udp").unwrap();
 
         let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
-        agent.add_remote_candidate(host, T0);
-        agent.add_remote_candidate(srflx1, T0);
-        agent.add_remote_candidate(srflx2, T0);
-        agent.add_remote_candidate(srflx3, T0);
+        agent.add_remote_candidate(host, Timestamp::UNIX_EPOCH);
+        agent.add_remote_candidate(srflx1, Timestamp::UNIX_EPOCH);
+        agent.add_remote_candidate(srflx2, Timestamp::UNIX_EPOCH);
+        agent.add_remote_candidate(srflx3, Timestamp::UNIX_EPOCH);
 
-        generate_optimistic_candidates(&mut agent, T0);
+        generate_optimistic_candidates(&mut agent, Timestamp::UNIX_EPOCH);
 
         let expected_candidate1 =
             Candidate::server_reflexive(SocketAddr::new(addr1, 52625), base, "udp").unwrap();
@@ -2728,8 +2726,9 @@ mod tests {
         let unknown = SocketAddr::from(([192, 0, 2, 1], 52625));
 
         for use_frostlink in [false, true] {
-            let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
-            node.set_additional_host_candidates(BTreeSet::from([host]), T0);
+            let mut node =
+                Node::<u32, u32>::new([0; 32], Timestamp::UNIX_EPOCH, crate::test_anchor());
+            node.set_additional_host_candidates(BTreeSet::from([host]), Timestamp::UNIX_EPOCH);
             node.update_relays(
                 BTreeSet::new(),
                 &BTreeSet::from([(
@@ -2739,7 +2738,7 @@ mod tests {
                     "pass".to_owned(),
                     "firezone".to_owned(),
                 )]),
-                T0,
+                Timestamp::UNIX_EPOCH,
             );
             node.upsert_connection(
                 1,
@@ -2751,15 +2750,39 @@ mod tests {
                 IceConfig::client_default(),
                 IceConfig::client_idle(),
                 use_frostlink,
-                T0,
+                Timestamp::UNIX_EPOCH,
             );
             let candidate = Candidate::host(peer, "udp").unwrap();
-            node.add_remote_candidate(1, crate::candidate::encode(use_frostlink, &candidate), T0);
+            node.add_remote_candidate(
+                1,
+                crate::candidate::encode(use_frostlink, &candidate),
+                Timestamp::UNIX_EPOCH,
+            );
 
-            assert!(is_routing_loop(&mut node, host.port(), relay, T0));
-            assert!(is_routing_loop(&mut node, host.port(), peer, T0));
-            assert!(!is_routing_loop(&mut node, host.port(), unknown, T0));
-            assert!(!is_routing_loop(&mut node, host.port() + 1, relay, T0));
+            assert!(is_routing_loop(
+                &mut node,
+                host.port(),
+                relay,
+                Timestamp::UNIX_EPOCH
+            ));
+            assert!(is_routing_loop(
+                &mut node,
+                host.port(),
+                peer,
+                Timestamp::UNIX_EPOCH
+            ));
+            assert!(!is_routing_loop(
+                &mut node,
+                host.port(),
+                unknown,
+                Timestamp::UNIX_EPOCH
+            ));
+            assert!(!is_routing_loop(
+                &mut node,
+                host.port() + 1,
+                relay,
+                Timestamp::UNIX_EPOCH
+            ));
         }
     }
 

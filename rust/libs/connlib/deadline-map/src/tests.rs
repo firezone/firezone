@@ -2,8 +2,6 @@ use std::time::Duration;
 
 use super::*;
 
-const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
 struct Value(Option<Timestamp>);
 
 impl PollTimeout for Value {
@@ -23,19 +21,37 @@ fn reindexed(map: &mut DeadlineMap<u32, Value>) -> Vec<u32> {
 #[test]
 fn poll_timeout_follows_deadline_moving_earlier_and_later() {
     let mut map = DeadlineMap::default();
-    map.insert(1, Value(Some(T0 + Duration::from_secs(5))));
-    map.insert(2, Value(Some(T0 + Duration::from_secs(3))));
+    map.insert(
+        1,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(5))),
+    );
+    map.insert(
+        2,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(3))),
+    );
 
-    assert_eq!(map.poll_timeout(), Some(T0 + Duration::from_secs(3)));
+    assert_eq!(
+        map.poll_timeout(),
+        Some(Timestamp::UNIX_EPOCH + Duration::from_secs(3))
+    );
 
-    map.get_mut(&1).unwrap().0 = Some(T0 + Duration::from_secs(1));
-    assert_eq!(map.poll_timeout(), Some(T0 + Duration::from_secs(1)));
+    map.get_mut(&1).unwrap().0 = Some(Timestamp::UNIX_EPOCH + Duration::from_secs(1));
+    assert_eq!(
+        map.poll_timeout(),
+        Some(Timestamp::UNIX_EPOCH + Duration::from_secs(1))
+    );
 
-    map.get_mut(&1).unwrap().0 = Some(T0 + Duration::from_secs(10));
-    assert_eq!(map.poll_timeout(), Some(T0 + Duration::from_secs(3)));
+    map.get_mut(&1).unwrap().0 = Some(Timestamp::UNIX_EPOCH + Duration::from_secs(10));
+    assert_eq!(
+        map.poll_timeout(),
+        Some(Timestamp::UNIX_EPOCH + Duration::from_secs(3))
+    );
 
     map.get_mut(&2).unwrap().0 = None;
-    assert_eq!(map.poll_timeout(), Some(T0 + Duration::from_secs(10)));
+    assert_eq!(
+        map.poll_timeout(),
+        Some(Timestamp::UNIX_EPOCH + Duration::from_secs(10))
+    );
 }
 
 #[test]
@@ -63,15 +79,27 @@ fn only_mutable_access_marks() {
 #[test]
 fn due_mut_hands_out_marked_and_due() {
     let mut map = DeadlineMap::default();
-    map.insert(1, Value(Some(T0 + Duration::from_secs(2))));
-    map.insert(2, Value(Some(T0 + Duration::from_secs(1))));
-    map.insert(3, Value(Some(T0 + Duration::from_secs(3))));
-    map.insert(4, Value(Some(T0 + Duration::from_secs(10))));
+    map.insert(
+        1,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(2))),
+    );
+    map.insert(
+        2,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(1))),
+    );
+    map.insert(
+        3,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(3))),
+    );
+    map.insert(
+        4,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(10))),
+    );
     map.reindex(|_, _| {});
 
     let _ = map.get_mut(&4);
     let mut due = map
-        .due_mut(T0 + Duration::from_secs(3))
+        .due_mut(Timestamp::UNIX_EPOCH + Duration::from_secs(3))
         .map(|(k, _)| k)
         .collect::<Vec<_>>();
     due.sort();
@@ -82,33 +110,49 @@ fn due_mut_hands_out_marked_and_due() {
 #[test]
 fn due_mut_marks_handed_out_entries() {
     let mut map = DeadlineMap::default();
-    map.insert(1, Value(Some(T0)));
-    map.insert(2, Value(Some(T0 + Duration::from_secs(1))));
+    map.insert(1, Value(Some(Timestamp::UNIX_EPOCH)));
+    map.insert(
+        2,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(1))),
+    );
     map.reindex(|_, _| {});
 
-    for (k, v) in map.due_mut(T0) {
+    for (k, v) in map.due_mut(Timestamp::UNIX_EPOCH) {
         assert_eq!(k, 1);
         v.0 = None;
     }
 
     assert_eq!(reindexed(&mut map), vec![1]);
-    assert_eq!(map.poll_timeout(), Some(T0 + Duration::from_secs(1)));
+    assert_eq!(
+        map.poll_timeout(),
+        Some(Timestamp::UNIX_EPOCH + Duration::from_secs(1))
+    );
 }
 
 #[test]
 fn removal_forgets_deadline() {
     let mut map = DeadlineMap::default();
-    map.insert(1, Value(Some(T0)));
-    map.insert(2, Value(Some(T0 + Duration::from_secs(1))));
+    map.insert(1, Value(Some(Timestamp::UNIX_EPOCH)));
+    map.insert(
+        2,
+        Value(Some(Timestamp::UNIX_EPOCH + Duration::from_secs(1))),
+    );
     map.reindex(|_, _| {});
 
     map.remove(&1);
-    assert_eq!(map.poll_timeout(), Some(T0 + Duration::from_secs(1)));
+    assert_eq!(
+        map.poll_timeout(),
+        Some(Timestamp::UNIX_EPOCH + Duration::from_secs(1))
+    );
 
     let removed = map.extract_if(|k, _| *k == 2);
     assert_eq!(removed.len(), 1);
     assert_eq!(map.poll_timeout(), None);
-    assert_eq!(map.due_mut(T0 + Duration::from_secs(1)).count(), 0);
+    assert_eq!(
+        map.due_mut(Timestamp::UNIX_EPOCH + Duration::from_secs(1))
+            .count(),
+        0
+    );
 }
 
 #[test]

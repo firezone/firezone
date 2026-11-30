@@ -661,7 +661,7 @@ impl TestRelay {
         );
 
         server.set_accounts([(account, None)]);
-        let nonce = issue_nonce(&mut server, client, T0);
+        let nonce = issue_nonce(&mut server, client, Timestamp::UNIX_EPOCH);
         let username = username(account, EXPIRY, DEVICE);
 
         Self {
@@ -670,7 +670,7 @@ impl TestRelay {
             client,
             username,
             nonce,
-            now: T0,
+            now: Timestamp::UNIX_EPOCH,
             commands: VecDeque::new(),
         }
     }
@@ -826,7 +826,6 @@ fn decode(payload: &[u8]) -> Message<Attribute> {
 
 const EXPIRY: u64 = 2145916800;
 const DEVICE: &str = "credential-salt";
-const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 fn username(account: auth::AccountId, expiry: u64, device: &str) -> Username {
     Username::new(format!(

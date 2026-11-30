@@ -310,8 +310,6 @@ mod tests {
     use super::*;
     use std::net::IpAddr;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
     const LOCAL: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 53);
     const REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345);
     const DEVICE: &str = "laptop.firezone.network";
@@ -382,7 +380,7 @@ mod tests {
             LOCAL,
             remote,
             dns::Transport::Tcp,
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         drain(&mut resolver);
 
@@ -465,18 +463,18 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         resolver.handle_query(
             &query(DEVICE, dns_types::RecordType::A).with_id(42),
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            T0 + SignedDuration::from_secs(1),
+            Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1),
         );
         drain(&mut resolver);
 
-        resolver.handle_timeout(T0 + QUERY_TIMEOUT);
+        resolver.handle_timeout(Timestamp::UNIX_EPOCH + QUERY_TIMEOUT);
 
         let events = drain(&mut resolver);
         assert_eq!(events.len(), 2);
@@ -557,7 +555,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Tcp,
-            T0,
+            Timestamp::UNIX_EPOCH,
         );
         drain(&mut resolver);
         let names = (0..2_000)
@@ -616,7 +614,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            T0,
+            Timestamp::UNIX_EPOCH,
         )
     }
 
