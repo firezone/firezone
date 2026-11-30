@@ -1265,7 +1265,7 @@ where
         match control_flow {
             ControlFlow::Continue(batch) => ControlFlow::Continue(DecapsulateBatch::new(
                 &mut self.interface,
-                self.anchor,
+                self.anchor.to_instant(now),
                 tunnel,
                 from,
                 destination,
