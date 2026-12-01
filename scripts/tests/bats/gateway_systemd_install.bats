@@ -23,7 +23,7 @@ set -euo pipefail
 
 map_path() {
     case "$1" in
-        /etc/* | /usr/local/*)
+        /etc/* | /usr/local/* | /var/lib/*)
             printf '%s%s' "$TEST_ROOT" "$1"
             ;;
         *)
@@ -48,8 +48,11 @@ case "$cmd" in
         ;;
     install)
         if [ "${1:-}" = "-d" ]; then
-            dest="${*: -1}"
-            mkdir -p "$(map_path "$dest")"
+            dest=$(map_path "${*: -1}")
+            mkdir -p "$dest"
+            if [ "${2:-}" = "-m" ]; then
+                chmod "$3" "$dest"
+            fi
         else
             echo "unexpected install command: install $*" >&2
             exit 1
@@ -75,6 +78,9 @@ case "$cmd" in
         dest=$(map_path "$1")
         mkdir -p "$(dirname "$dest")"
         cat >"$dest"
+        ;;
+    chown)
+        echo "chown $*" >>"$TEST_ROOT/sudo-chown.log"
         ;;
     chmod)
         mode=$1
@@ -192,6 +198,18 @@ refute_file_contains() {
 
     grep -q '^StateDirectory=firezone$' "$(service_file)"
     grep -q '^StateDirectoryMode=0700$' "$(service_file)"
+}
+
+@test "gateway-systemd-install: repairs state directory ownership" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [ -d "$TEST_ROOT/var/lib/firezone" ]
+    [ "$(file_mode "$TEST_ROOT/var/lib/firezone")" = "700" ]
+    grep -q '^chown -R firezone:firezone /var/lib/firezone$' "$TEST_ROOT/sudo-chown.log"
+    grep -q '^chown -R firezone:firezone /var/lib/firezone$' "$(init_script)"
 }
 
 @test "gateway-systemd-install: generated init script uses hardcoded artifact URL and verifies checksums" {
