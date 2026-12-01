@@ -46,7 +46,6 @@ impl Exporter {
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
             tokio::spawn(sample_memory_usage());
-            tokio::spawn(count_uptime());
             run(rx, socket_factory).await;
         });
 
@@ -140,6 +139,7 @@ async fn run(
     let mut last_export = Instant::now();
     let mut retry_at = Instant::now();
     let export_duration = otel_instruments::metrics_export_duration();
+    let mut uptime = Uptime::new();
 
     loop {
         let Some(current) = config.borrow_and_update().clone() else {
@@ -162,6 +162,7 @@ async fn run(
         }
 
         last_export = Instant::now();
+        uptime.record();
 
         let response = match export(&current, &mut connection).await {
             Ok(Some(response)) => response,
@@ -217,16 +218,28 @@ async fn sample_memory_usage() {
     }
 }
 
-/// Counts in whole ticks rather than measuring elapsed time, so a suspended process does not
-/// accrue uptime on clocks that keep running while it sleeps.
-async fn count_uptime() {
-    const TICK: Duration = Duration::from_secs(10);
+/// Counts wall-clock time, so time spent asleep is part of the session's uptime.
+struct Uptime {
+    counter: opentelemetry::metrics::Counter<u64>,
+    counted_until: jiff::Timestamp,
+}
 
-    let uptime = otel_instruments::uptime();
+impl Uptime {
+    fn new() -> Self {
+        Self {
+            counter: otel_instruments::uptime(),
+            counted_until: jiff::Timestamp::now(),
+        }
+    }
 
-    loop {
-        tokio::time::sleep(TICK).await;
-        uptime.add(TICK.as_secs(), &[]);
+    fn record(&mut self) {
+        let secs = jiff::Timestamp::now()
+            .duration_since(self.counted_until)
+            .as_secs()
+            .max(0);
+
+        self.counter.add(secs as u64, &[]);
+        self.counted_until += jiff::SignedDuration::from_secs(secs);
     }
 }
 
