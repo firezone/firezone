@@ -917,6 +917,7 @@ async fn portal_socket_event_loop(
                 backoff,
                 max_elapsed_time,
                 error,
+                ..
             }) => {
                 is_connected.store(false, Ordering::Relaxed);
                 tracing::info!(

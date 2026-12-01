@@ -81,6 +81,15 @@ pub fn error_type(value: impl Into<Value>) -> KeyValue {
     KeyValue::new("error.type", value)
 }
 
+/// The `error.type` of the first [`io::Error`] in the chain, or `_OTHER` if there is none.
+pub fn io_error_type_in_chain(error: &anyhow::Error) -> KeyValue {
+    error
+        .chain()
+        .find_map(|e| e.downcast_ref::<io::Error>())
+        .map(io_error_type)
+        .unwrap_or_else(|| error_type("_OTHER"))
+}
+
 pub fn queue_item_ip_packet_batch() -> KeyValue {
     KeyValue::new("queue.item", "ip-packet-batch")
 }
@@ -150,13 +159,7 @@ const ERROR_TYPE_KEYS: [&str; MAX_ERROR_LAYERS] = [
 
 /// Encodes an error's source chain into per-layer `error.type.{N}` attributes.
 ///
-/// Each layer is the error's `Display` string with variable substrings (IP addresses,
-/// UUIDs) replaced by static placeholders to keep metric cardinality low.
-pub fn error_layers(error: &anyhow::Error) -> Vec<KeyValue> {
-    error_layers_with(error, |_| None)
-}
-
-/// Like [`error_layers`] but `classify` can map a layer to a fixed label instead of its `Display` string.
+/// `classify` can map a layer to a fixed label instead of its `Display` string.
 ///
 /// Use this for errors whose `Display` contains values chosen by a remote peer.
 pub fn error_layers_with(
@@ -289,6 +292,20 @@ mod tests {
     }
 
     #[test]
+    fn io_error_type_in_chain_finds_wrapped_io_error() {
+        let error = anyhow::Error::new(io::Error::from(io::ErrorKind::TimedOut)).context("Failed");
+
+        assert_eq!(
+            io_error_type_in_chain(&error),
+            KeyValue::new("error.type", "io::ErrorKind::TimedOut")
+        );
+        assert_eq!(
+            io_error_type_in_chain(&anyhow::anyhow!("1.2.3.4 is bad")),
+            KeyValue::new("error.type", "_OTHER")
+        );
+    }
+
+    #[test]
     fn maps_network_types() {
         for (version, expected) in [(4, "ipv4"), (6, "ipv6"), (0, "unknown")] {
             assert_eq!(
@@ -315,6 +332,10 @@ mod tests {
 #[cfg(test)]
 mod error_layer_tests {
     use super::*;
+
+    fn error_layers(error: &anyhow::Error) -> Vec<KeyValue> {
+        error_layers_with(error, |_| None)
+    }
 
     #[test]
     fn io_error_uses_error_kind() {

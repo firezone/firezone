@@ -1120,6 +1120,7 @@ async fn portal_socket_event_loop(
                 Ok(portal_socket::Event::Hiccup {
                     backoff,
                     max_elapsed_time,
+                    reason,
                     error,
                 }),
                 _,
@@ -1130,7 +1131,7 @@ async fn portal_socket_event_loop(
                     body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
-                hiccups.add(1, &otel_attributes::error_layers(&error));
+                hiccups.add(1, &[opentelemetry::KeyValue::new("reason", reason)]);
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 

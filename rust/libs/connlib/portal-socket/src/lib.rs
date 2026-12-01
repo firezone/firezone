@@ -698,6 +698,7 @@ where
 
                         return Poll::Ready(Ok(Event::Hiccup {
                             backoff,
+                            reason: e.disconnect_reason(),
                             max_elapsed_time: self
                                 .backoff
                                 .as_ref()
@@ -889,6 +890,8 @@ pub enum Event<TInboundMsg> {
     Hiccup {
         backoff: Duration,
         max_elapsed_time: Option<Duration>,
+        /// Same values as the `reason` of `connlib.portal.connection.duration`.
+        reason: &'static str,
         error: anyhow::Error,
     },
     /// The connection was closed successfully.
