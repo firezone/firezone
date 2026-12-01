@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{fmt, future, marker::PhantomData};
 use std::{io, mem};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -70,6 +70,17 @@ pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     make_reconnect_backoff: Box<dyn Fn() -> ExponentialBackoff + Send>,
     backoff: Option<ExponentialBackoff>,
     was_connected: bool,
+
+    device_certificate: Option<Arc<dyn DeviceCertificate>>,
+    /// Set when the portal refused the device certificate, so the next connect gets a new one first.
+    certificate_refused: bool,
+    renewal: Option<Renewal>,
+}
+
+/// The background renewal of the device certificate.
+enum Renewal {
+    Waiting(Pin<Box<tokio::time::Sleep>>),
+    Running(BoxFuture<'static, Result<(), EnrollmentError>>),
 }
 
 enum State<TOutboundMsg> {
@@ -179,13 +190,47 @@ async fn connect(
     Err(InternalError::SocketConnection(errors))
 }
 
+/// How long to wait after a renewal failed for a reason that retrying cannot fix.
+const FAILED_RENEWAL_RETRY: Duration = Duration::from_secs(60 * 60);
+
+/// Keeps the Firezone device certificate that a [`PortalSocket`] presents valid.
+pub trait DeviceCertificate: Send + Sync {
+    /// Gets a certificate when there is no valid one, or when `refused` says the portal refused the current one.
+    ///
+    /// Transient failures are retried with backoff, so this only fails for a reason that retrying cannot fix.
+    fn ensure_valid(&self, refused: bool) -> BoxFuture<'static, Result<(), EnrollmentError>>;
+
+    /// Returns when the certificate is due for renewal, or `None` without a certificate.
+    fn renew_at(&self) -> Option<SystemTime>;
+
+    /// Renews the certificate if it is due.
+    ///
+    /// The current certificate stays in use until the new one is stored. Transient failures are retried with backoff.
+    fn renew(&self) -> BoxFuture<'static, Result<(), EnrollmentError>>;
+}
+
+/// Why a device could not get a certificate, for a reason that retrying cannot fix.
+#[derive(Debug, thiserror::Error)]
+pub enum EnrollmentError {
+    #[error("The portal refused the token")]
+    InvalidToken,
+    /// The portal refused the request, in its own words.
+    #[error("{0}")]
+    Rejected(String),
+}
+
+/// The problem code of the portal when the certificate is not from the account's current device CA, or expired.
+const DEVICE_CERTIFICATE_INVALID: &str = "device_certificate_invalid";
+
 /// The problem codes the portal reports when it refuses the certificate we presented.
 ///
 /// None of them can be retried into success: the certificate has to be replaced, or the portal
 /// reconfigured, before another attempt means anything.
 const CERTIFICATE_REJECTION_CODES: &[&str] = &[
     "certificate_revoked",
+    "device_certificate_required",
     "device_identity_conflict",
+    "device_key_conflict",
     "device_untrusted",
     "invalid_certificate",
     "invalid_x509_identity",
@@ -228,6 +273,9 @@ pub enum Error {
     /// It words its rejections for the user, so anything we wrap around one only repeats it.
     #[error("{0}")]
     CertificateRejected(String),
+    /// The portal would not issue a device certificate, in its own words.
+    #[error("This device could not get its certificate: {0}")]
+    EnrollmentFailed(String),
     #[error("The connection to the Firezone Portal was lost and could not be restored")]
     MaxRetriesReached {
         #[source]
@@ -252,6 +300,7 @@ impl Error {
             Error::ClientCertificateSigningFailed(_) => false,
             // The certificate is the credential the portal refused, so a new token cannot help.
             Error::CertificateRejected(_) => false,
+            Error::EnrollmentFailed(_) => false,
             Error::MaxRetriesReached { .. } => false,
             Error::FatalIo(_) => false,
         }
@@ -306,9 +355,21 @@ enum InternalError {
     NoAddresses,
     ConnectTimeout,
     ReadTimeout,
+    Enrollment(EnrollmentError),
 }
 
 impl InternalError {
+    /// Whether the portal refused the device certificate as not from its current CA, or expired.
+    fn is_device_certificate_invalid(&self) -> bool {
+        let InternalError::WebSocket(tungstenite::Error::Http(response)) = self else {
+            return false;
+        };
+
+        ProblemDetails::from_response(response)
+            .and_then(|problem| problem.code)
+            .is_some_and(|code| code == DEVICE_CERTIFICATE_INVALID)
+    }
+
     /// Extracts the message of a client-certificate signing failure that happened during the TLS handshake.
     ///
     /// Signing with a platform key can fail for good, e.g. because the user declined the keystore prompt.
@@ -395,6 +456,7 @@ impl fmt::Display for InternalError {
                     READ_TIMEOUT.as_secs()
                 )
             }
+            InternalError::Enrollment(_) => write!(f, "failed to get a device certificate"),
         }
     }
 }
@@ -410,6 +472,7 @@ impl std::error::Error for InternalError {
             InternalError::NoAddresses => None,
             InternalError::ConnectTimeout => None,
             InternalError::ReadTimeout => None,
+            InternalError::Enrollment(e) => Some(e),
         }
     }
 }
@@ -467,7 +530,18 @@ where
             waker: None,
             _phantom: PhantomData,
             last_url: None,
+            device_certificate: None,
+            certificate_refused: false,
+            renewal: None,
         }
+    }
+
+    /// Gets and renews the Firezone device certificate that the [`LoginUrl`] presents.
+    ///
+    /// Every connect first makes sure that the certificate is valid, and gets a new one when the portal refused it.
+    pub fn with_device_certificate(mut self, certificate: Arc<dyn DeviceCertificate>) -> Self {
+        self.device_certificate = Some(certificate);
+        self
     }
 
     /// Sends a secret header with every upgrade request.
@@ -518,6 +592,8 @@ where
             let headers = self.headers.clone();
             let socket_factory = self.socket_factory.clone();
             let tls_client_config = self.url_prototype.tls_client_config();
+            let device_certificate = self.device_certificate.clone();
+            let certificate_refused = mem::take(&mut self.certificate_refused);
 
             async move {
                 if let Err(e) = closing.await {
@@ -525,6 +601,14 @@ where
                 }
 
                 tokio::time::sleep(backoff).await;
+
+                if let Some(device_certificate) = device_certificate {
+                    device_certificate
+                        .ensure_valid(certificate_refused)
+                        .await
+                        .map_err(InternalError::Enrollment)?;
+                }
+
                 create_and_connect_websocket(
                     url,
                     addresses,
@@ -581,6 +665,8 @@ where
     }
 
     pub fn poll(&mut self, cx: &mut Context) -> Poll<Result<Event<TInboundMsg>, Error>> {
+        self.poll_renewal(cx);
+
         loop {
             // First, check if we are connected.
             let Connected {
@@ -625,6 +711,14 @@ where
                         self.state = State::Closed;
                         return Poll::Ready(Err(error));
                     }
+                    Poll::Ready(Err(InternalError::Enrollment(e))) => {
+                        self.state = State::Closed;
+
+                        return Poll::Ready(Err(match e {
+                            EnrollmentError::InvalidToken => Error::InvalidToken,
+                            EnrollmentError::Rejected(reason) => Error::EnrollmentFailed(reason),
+                        }));
+                    }
                     Poll::Ready(Err(e))
                         if let Some(message) = e.client_certificate_signing_error() =>
                     {
@@ -634,6 +728,10 @@ where
                         )));
                     }
                     Poll::Ready(Err(e)) => {
+                        if e.is_device_certificate_invalid() {
+                            self.certificate_refused = true;
+                        }
+
                         let backoff = match e.parse_retry_after_header() {
                             Some(duration) => duration,
                             None => {
@@ -794,6 +892,51 @@ where
             }
 
             return Poll::Pending;
+        }
+    }
+
+    /// Renews the device certificate in the background once it is due.
+    fn poll_renewal(&mut self, cx: &mut Context) {
+        let Some(device_certificate) = self.device_certificate.clone() else {
+            return;
+        };
+
+        loop {
+            match &mut self.renewal {
+                None => {
+                    let Some(renew_at) = device_certificate.renew_at() else {
+                        return;
+                    };
+                    let delay = renew_at
+                        .duration_since(SystemTime::now())
+                        .unwrap_or_default();
+
+                    self.renewal = Some(Renewal::Waiting(Box::pin(tokio::time::sleep(delay))));
+                }
+                Some(Renewal::Waiting(sleep)) => {
+                    if sleep.poll_unpin(cx).is_pending() {
+                        return;
+                    }
+
+                    self.renewal = Some(Renewal::Running(device_certificate.renew()));
+                }
+                Some(Renewal::Running(renewal)) => {
+                    let Poll::Ready(result) = renewal.poll_unpin(cx) else {
+                        return;
+                    };
+
+                    self.renewal = match result {
+                        Ok(()) => None,
+                        Err(e) => {
+                            tracing::warn!("Failed to renew the device certificate: {e}");
+
+                            Some(Renewal::Waiting(Box::pin(tokio::time::sleep(
+                                FAILED_RENEWAL_RETRY,
+                            ))))
+                        }
+                    };
+                }
+            }
         }
     }
 
