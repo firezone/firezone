@@ -157,6 +157,7 @@ async fn run(
     let mut last_export = Instant::now();
     let mut retry_at = Instant::now();
     let export_duration = otel_instruments::metrics_export_duration();
+    let mut uptime = Uptime::new();
 
     loop {
         let Some(current) = config.borrow_and_update().clone() else {
@@ -189,6 +190,7 @@ async fn run(
         }
 
         last_export = Instant::now();
+        uptime.record();
 
         let response = match export(&current, &mut connection).await {
             Ok(Some(response)) => response,
@@ -241,6 +243,31 @@ async fn sample_memory_usage() {
         }
 
         tokio::time::sleep(MEMORY_SAMPLE_INTERVAL).await;
+    }
+}
+
+/// Counts wall-clock time, so time spent asleep is part of the session's uptime.
+struct Uptime {
+    counter: opentelemetry::metrics::Counter<u64>,
+    counted_until: jiff::Timestamp,
+}
+
+impl Uptime {
+    fn new() -> Self {
+        Self {
+            counter: otel_instruments::uptime(),
+            counted_until: jiff::Timestamp::now(),
+        }
+    }
+
+    fn record(&mut self) {
+        let secs = jiff::Timestamp::now()
+            .duration_since(self.counted_until)
+            .as_secs()
+            .max(0);
+
+        self.counter.add(secs as u64, &[]);
+        self.counted_until += jiff::SignedDuration::from_secs(secs);
     }
 }
 

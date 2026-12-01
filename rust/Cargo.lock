@@ -5896,6 +5896,7 @@ dependencies = [
  "futures",
  "http",
  "http-client",
+ "jiff 1.0.3",
  "opentelemetry",
  "opentelemetry-proto",
  "opentelemetry_sdk",
