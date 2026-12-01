@@ -54,7 +54,7 @@ rec {
     ln -s ${craneVendorDir}/config.toml $out/.cargo/config.toml
   '';
 
-  # `system_certs` switches phoenix-channel to the platform TLS verifier
+  # `system_certs` switches portal-socket to the platform TLS verifier
   # (NixOS provides roots via security.pki). Frame pointers match the
   # official release builds (rust/.cargo/config.toml, which the derivations
   # delete because its per-target rustflags conflict with buildRustPackage).
@@ -181,7 +181,7 @@ rec {
   versions = {
     gateway = (lib.importTOML ../../rust/gateway/Cargo.toml).package.version;
     headless = (lib.importTOML ../../rust/headless-client/Cargo.toml).package.version;
-    gui = (lib.importTOML ../../rust/gui-client/src-tauri/Cargo.toml).package.version;
+    gui = (lib.importTOML ../../rust/gui-client/client/Cargo.toml).package.version;
   };
 
   meta = {

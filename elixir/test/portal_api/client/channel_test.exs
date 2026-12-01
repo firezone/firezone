@@ -207,14 +207,14 @@ defmodule PortalAPI.Client.ChannelTest do
     end
 
     if constant_time = tags[:device_lookup_constant_time] do
-      Portal.Config.put_env_override(PortalAPI.Client.Channel.Shared,
+      Portal.Config.put_env_override(PortalAPI.Client.Protocol,
         device_lookup_constant_time: constant_time
       )
     end
 
     start_supervised!(
       {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Channel.policy_authorization_queue_opts(),
+       Keyword.merge(PortalAPI.Client.Protocol.policy_authorization_queue_opts(),
          callers: [self()],
          flush_on_terminate: false
        )}
@@ -1784,6 +1784,75 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_push "disconnect", %{reason: "token_expired"}
       assert_receive {:EXIT, _pid, :shutdown}
+    end
+
+    test "a device with a key replaces its other connections", %{client: client, subject: subject} do
+      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      :ok = PG.join(client.id)
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a 1.6.0 Client without a key closes when it finds a connection already there", %{
+      client: client,
+      subject: subject
+    } do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(client.id)
+      join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
+    test "a 1.6.0 Client without a key stays when an older Client connects", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
+      :ok = PG.join(client.id)
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
+    end
+
+    test "an older Client ends when another older Client connects", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(client, subject, client_version: "1.5.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
+
+      assert_push "disconnect", %{reason: "token_expired"}
+      assert_receive {:EXIT, _pid, _reason}
+    end
+
+    test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      :ok = PG.join(client.id)
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
+    end
+
+    test "a duplicate connection of a device with a key closes", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :duplicate_connection)
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
     end
 
     test "targeted disconnect stops the channel whose session_ref matches", %{
@@ -3833,6 +3902,21 @@ defmodule PortalAPI.Client.ChannelTest do
         assert_push ^event, payload
         assert payload == %{gateway_id: gateway.id, candidates: ["cand1"]}
       end
+    end
+
+    test "names candidates from a gateway after the gateway from version 4", %{
+      client: client,
+      gateway: gateway,
+      subject: subject
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+
+      send(socket.channel_pid, {:ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
+
+      send(socket.channel_pid, {:invalidate_ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "invalidate_gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
     end
 
     test "pushes candidates from a client", %{client: client, subject: subject} do

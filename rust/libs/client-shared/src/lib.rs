@@ -12,13 +12,12 @@ use connlib_model::{ResourceId, ResourceView};
 use eventloop::{Command, Eventloop};
 use futures::StreamExt;
 use futures::future::{MaybeDone, maybe_done};
-use phoenix_channel::{PhoenixChannel, PublicKeyParam};
+use portal_socket::{PortalSocket, PublicKeyParam};
 use serde::{Deserialize, Serialize};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::collections::HashSet;
 use std::future;
-use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket as StdUdpSocket};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -31,8 +30,6 @@ use tun::Tun;
 use crate::eventloop::UserNotification;
 
 mod eventloop;
-
-const PHOENIX_TOPIC: &str = "client";
 
 /// A session is the entry-point for connlib, maintains the runtime and the tunnel.
 ///
@@ -82,7 +79,7 @@ impl Session {
     pub fn connect(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        portal: PhoenixChannel<(), EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
     ) -> (Self, EventStream) {
@@ -103,7 +100,7 @@ impl Session {
                     tun_config_sender,
                     connected_as_sender,
                     user_notification_sender,
-                )?
+                )
                 .run()
                 .await
             },
@@ -282,8 +279,8 @@ impl EventStream {
 }
 
 /// The settings a [`Session`] starts with.
+#[derive(Default)]
 pub struct SessionConfig {
-    pub(crate) listen_port: u16,
     pub(crate) is_internet_resource_active: bool,
     pub(crate) dns_servers: Vec<IpAddr>,
     pub(crate) additional_host_candidates: Vec<IpAddr>,
@@ -292,18 +289,6 @@ pub struct SessionConfig {
 }
 
 impl SessionConfig {
-    /// Creates the settings of a session whose UDP sockets listen on `listen_port`.
-    pub fn new(listen_port: u16) -> Self {
-        Self {
-            listen_port,
-            is_internet_resource_active: false,
-            dns_servers: Vec::new(),
-            additional_host_candidates: Vec::new(),
-            flow_logs_dir: None,
-            local_flow_logs: false,
-        }
-    }
-
     pub fn with_internet_resource_active(mut self, active: bool) -> Self {
         self.is_internet_resource_active = active;
         self
@@ -328,31 +313,6 @@ impl SessionConfig {
         self.local_flow_logs = enabled;
         self
     }
-}
-
-/// Finds a UDP port that is free on both IP stacks.
-///
-/// Clients listen on a port of their own instead of a well-known one, so that several of them
-/// behind the same NAT don't compete for its mapping.
-pub fn free_udp_port() -> io::Result<u16> {
-    const ATTEMPTS: usize = 5;
-
-    for _ in 0..ATTEMPTS {
-        let port = StdUdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?
-            .local_addr()?
-            .port();
-
-        match StdUdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)) {
-            Err(e) if e.kind() == io::ErrorKind::AddrInUse => continue,
-            // Anything else means there is no IPv6 stack to collide on.
-            Ok(_) | Err(_) => return Ok(port),
-        }
-    }
-
-    Err(io::Error::new(
-        io::ErrorKind::AddrInUse,
-        "Failed to find a UDP port that is free for IPv4 and IPv6",
-    ))
 }
 
 #[cfg(test)]

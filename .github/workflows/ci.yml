@@ -30,7 +30,7 @@ jobs:
         run: |
           set -e
 
-          jobs="elixir,rust,tauri,kotlin,swift,codeql,control-plane,data-plane,loadtest,nix";
+          jobs="elixir,rust,gui-client,kotlin,swift,codeql,control-plane,data-plane,loadtest,nix";
 
           # For workflow_dispatch or workflow_call, run all jobs
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "workflow_call" ]; then
@@ -111,7 +111,7 @@ jobs:
           # (rust/gui-client for Tauri, rust/client-ffi for the Swift/Kotlin FFI)
           # are leaf crates that nothing in the data plane depends on, so a change
           # confined to them only needs the workspace `rust` job above plus the
-          # tauri / kotlin / swift jobs. Run the data-plane chain only for rust
+          # gui-client / kotlin / swift jobs. Run the data-plane chain only for rust
           # changes outside those shims.
           if grep '^rust/' changed_files.txt | grep -qEv '^rust/(gui-client|client-ffi)/'; then
             jobs="${jobs},control-plane,data-plane,loadtest"
@@ -137,15 +137,15 @@ jobs:
             jobs="${jobs},kotlin,swift"
           fi
           if grep -q '^rust/gui-client/' changed_files.txt; then
-            jobs="${jobs},tauri"
+            jobs="${jobs},gui-client"
           fi
           if grep -q '^rust/tests/gui-smoke-test/' changed_files.txt; then
-            jobs="${jobs},tauri"
+            jobs="${jobs},gui-client"
           fi
           # The install canary (scripts/tests/gui-client-install-*) runs inside
-          # the tauri build, so re-run that build when the canary changes.
+          # the gui-client build, so re-run that build when the canary changes.
           if grep -q '^scripts/tests/gui-client-install' changed_files.txt; then
-            jobs="${jobs},tauri"
+            jobs="${jobs},gui-client"
           fi
           if grep -q '^elixir/' changed_files.txt; then
             jobs="${jobs},elixir,codeql,control-plane,data-plane"
@@ -171,7 +171,7 @@ jobs:
         swift,
         elixir,
         rust,
-        tauri,
+        gui-client,
         codeql,
         control-plane,
         headless-client,
@@ -204,7 +204,7 @@ jobs:
   # is never an error.
   commit-screenshots:
     name: commit-screenshots
-    needs: [kotlin, swift, tauri]
+    needs: [kotlin, swift, gui-client]
     # Release PRs publish a QA'd snapshot; keep its screenshots unchanged.
     if: "!cancelled() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'chore/publish-') && github.event.pull_request.head.repo.full_name == github.repository"
     runs-on: ubuntu-24.04
@@ -292,7 +292,7 @@ jobs:
             kotlin/android/screenshots/*.png
             swift/apple/screenshots/*.png
       # Dependabot's runs cannot read Actions secrets, so they comment as GitHub Actions.
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         if: steps.push.outputs.sha != '' && github.actor != 'dependabot[bot]'
         with:
@@ -322,7 +322,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: bats-core/bats-action@77d6fb60505b4d0d1d73e48bd035b55074bbfb43 # v4.0.0
+      - uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # v4.1.0
         id: setup-bats
         with:
           # The action downloads each library from GitHub and only authenticates
@@ -378,10 +378,10 @@ jobs:
       id-token: write # OIDC auth
       security-events: write # trivy SARIF upload from setup-mise
 
-  tauri:
+  gui-client:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'tauri')
-    uses: ./.github/workflows/_tauri.yml
+    if: contains(needs.planner.outputs.jobs_to_run, 'gui-client')
+    uses: ./.github/workflows/_gui-client.yml
     secrets: inherit
     permissions:
       contents: write # release draft and build artifact uploads

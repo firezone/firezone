@@ -15,8 +15,8 @@ use rustls::{
 
 /// An X.509 client certificate presented to the portal during the TLS handshake.
 ///
-/// Constructing a `phoenix_channel::LoginUrl` with a certificate dials the portal's mTLS endpoint instead of the regular one.
-/// This carries the client identity alone: how the portal's own certificate is verified belongs to `phoenix-channel`, so presenting a certificate cannot change it.
+/// Constructing a `portal_socket::LoginUrl` with a certificate dials the portal's mTLS endpoint instead of the regular one.
+/// This carries the client identity alone: how the portal's own certificate is verified belongs to `portal-socket`, so presenting a certificate cannot change it.
 #[derive(Debug, Clone)]
 pub struct ClientCertificate(Arc<CertifiedKey>);
 
@@ -65,7 +65,7 @@ pub trait PrivateKey: fmt::Debug + Send + Sync {
 
 /// A platform keystore failed to sign a TLS handshake message.
 ///
-/// [`rustls::Error::Other`] carries this error through the TLS stack with its type intact, allowing `phoenix-channel` to downcast it back out.
+/// [`rustls::Error::Other`] carries this error through the TLS stack with its type intact, allowing `portal-socket` to downcast it back out.
 /// The concrete type is what makes a failed client signature distinguishable from a failed server certificate verification, which rustls reports as [`rustls::Error::General`] or as [`rustls::Error::Other`] depending on the verifier.
 ///
 /// Variants name the cause as the platform reports it, so that the decision of which causes are terminal is made once here rather than separately by each keystore implementation.
