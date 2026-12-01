@@ -18,8 +18,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     import Ecto.Query
     alias Portal.{Safe, TrustAnchor}
 
+    # The system anchor is Firezone's, so it never counts against the account's limits.
     def count_trust_anchors(subject) do
-      from(t in TrustAnchor)
+      from(t in TrustAnchor, where: not t.system)
       |> Safe.scoped(subject)
       |> Safe.aggregate(:count)
     end
@@ -28,7 +29,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     # whole bundle. The anchor being edited is excluded so its own rows are
     # not counted twice against the certificates replacing them.
     def count_trust_anchor_certificates(subject, except_trust_anchor_id) do
-      from(c in Portal.TrustAnchorCertificate)
+      from(c in Portal.TrustAnchorCertificate, where: not c.system)
       |> then(fn queryable ->
         if except_trust_anchor_id do
           where(queryable, [c], c.trust_anchor_id != ^except_trust_anchor_id)
@@ -41,7 +42,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     end
 
     def list_trust_anchors(subject) do
-      from(t in TrustAnchor, order_by: [asc: t.inserted_at, asc: t.id])
+      from(t in TrustAnchor, order_by: [desc: t.system, asc: t.inserted_at, asc: t.id])
       |> Safe.scoped(subject)
       |> Safe.all()
       |> Safe.preload(:certificates)
@@ -184,15 +185,13 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
   end
 
   def handle_params(%{"id" => id}, _uri, %{assigns: %{live_action: :edit}} = socket) do
-    trust_anchor = Database.get_trust_anchor!(id, socket.assigns.subject)
-    changeset = build_edit_changeset(trust_anchor, %{}, socket.assigns.subject)
+    case Database.get_trust_anchor!(id, socket.assigns.subject) do
+      %TrustAnchor{system: true} ->
+        {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/trust_anchors/#{id}")}
 
-    socket =
-      socket
-      |> assign(selected_trust_anchor: trust_anchor, input_mode: :paste, confirm_delete?: false)
-      |> assign(form: to_form(changeset, as: "trust_anchor"), pending_update: nil)
-
-    {:noreply, socket}
+      trust_anchor ->
+        edit_trust_anchor(socket, trust_anchor)
+    end
   end
 
   def handle_params(%{"id" => id}, _uri, %{assigns: %{live_action: :show}} = socket) do
@@ -483,9 +482,13 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
       <td class="px-6 py-3">
         <div class="flex items-center gap-1.5 min-w-0">
           <div class="text-sm font-medium text-heading truncate">{@trust_anchor.name}</div>
-          <.revocation_warning_icon health={@health} />
+          <Core.badge :if={@trust_anchor.system} type="neutral" size="xs" class="shrink-0">System</Core.badge>
+          <.revocation_warning_icon :if={not @trust_anchor.system} health={@health} />
         </div>
-        <div class="font-mono text-[10px] text-subtle mt-0.5 truncate">
+        <div :if={@trust_anchor.system} class="text-xs text-subtle truncate">
+          Powers Firezone-managed device trust on Clients 1.6.0+ and Gateways 1.6.6+
+        </div>
+        <div :if={not @trust_anchor.system} class="font-mono text-[10px] text-subtle mt-0.5 truncate">
           {@trust_anchor.id}
         </div>
       </td>
@@ -643,6 +646,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <Navigation.link
+              :if={not @trust_anchor.system}
               patch={~p"/#{@account}/settings/trust_anchors/#{@trust_anchor.id}/edit"}
               class="flex items-center gap-1 px-2.5 py-1 rounded text-xs border border-border-strong text-body hover:text-heading hover:border-border-emphasis bg-surface transition-colors"
             >
@@ -664,6 +668,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
           active={@panel_tab}
         />
         <.panel_tab
+          :if={not @trust_anchor.system}
           label={"Revocation (#{length(@revocation)})"}
           tab={:revocation}
           active={@panel_tab}
@@ -673,6 +678,11 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
       <div class="flex-1 overflow-y-auto px-5 py-4 space-y-5">
         <section :if={@panel_tab == :overview}>
+          <p :if={@trust_anchor.system} class="text-xs text-subtle mb-4">
+            Your built-in device trust CA. Firezone gives every device its own certificate, so each
+            machine proves who it is every time it connects. No setup, no upkeep: Firezone runs it
+            for you.
+          </p>
           <h3 class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-3">
             Details
           </h3>
@@ -781,9 +791,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
           </div>
         </section>
 
-        <div class="border-t border-border"></div>
+        <div :if={not @trust_anchor.system} class="border-t border-border"></div>
 
-        <section>
+        <section :if={not @trust_anchor.system}>
           <h3 class="text-[10px] font-semibold tracking-widest uppercase text-error mb-3">
             Danger Zone
           </h3>
@@ -1068,6 +1078,10 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
   def handle_event("cancel_delete_trust_anchor", _params, socket) do
     {:noreply, assign(socket, confirm_delete?: false)}
+  end
+
+  def handle_event("delete_trust_anchor", _params, %{assigns: %{selected_trust_anchor: %TrustAnchor{system: true}}} = socket) do
+    {:noreply, put_flash(socket, :error, "Firezone manages this trust anchor, so it can't be deleted.")}
   end
 
   def handle_event("delete_trust_anchor", _params, socket) do
@@ -1580,4 +1594,15 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     do: true
 
   defp stale_event?(_event, _assigns), do: false
+
+  defp edit_trust_anchor(socket, trust_anchor) do
+    changeset = build_edit_changeset(trust_anchor, %{}, socket.assigns.subject)
+
+    socket =
+      socket
+      |> assign(selected_trust_anchor: trust_anchor, input_mode: :paste, confirm_delete?: false)
+      |> assign(form: to_form(changeset, as: "trust_anchor"), pending_update: nil)
+
+    {:noreply, socket}
+  end
 end

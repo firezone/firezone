@@ -90,6 +90,71 @@ defmodule Portal.Devices do
     end
   end
 
+  @doc "The Gateway `id` in `site`."
+  @spec fetch_gateway(Ecto.UUID.t(), Site.t(), Authentication.Subject.t()) ::
+          {:ok, Device.t()} | {:error, :not_found} | {:error, :unauthorized}
+  defdelegate fetch_gateway(id, site, subject), to: Database
+
+  @doc "Renames `gateway`, validating only the name so a Gateway that never connected can be renamed too."
+  @spec rename_gateway(Device.t(), String.t(), Authentication.Subject.t()) ::
+          {:ok, Device.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+  defdelegate rename_gateway(gateway, name, subject), to: Database
+
+  @doc "Mints a new single-owner token for `gateway` and returns it with its encoded secret."
+  @spec rotate_gateway_token(Device.t(), Authentication.Subject.t()) ::
+          {:ok, DeviceToken.t(), binary()} | {:error, term()}
+  def rotate_gateway_token(%Device{} = gateway, %Authentication.Subject{} = subject) do
+    with {:ok, token} <- Authentication.rotate_gateway_token(gateway, subject) do
+      {:ok, %{token | secret_fragment: nil}, Authentication.encode_fragment!(token)}
+    end
+  end
+
+  @doc "Deletes the Gateway `id` in `site`, with its single-owner tokens."
+  @spec delete_gateway_by_id(Ecto.UUID.t(), Site.t(), Authentication.Subject.t()) ::
+          {non_neg_integer(), nil} | {:error, :unauthorized}
+  defdelegate delete_gateway_by_id(id, site, subject), to: Database
+
+  @doc "The single-owner tokens of the Gateways in the site `site_id`."
+  @spec list_gateway_tokens_for_devices_in_site(Ecto.UUID.t(), Authentication.Subject.t()) ::
+          [DeviceToken.t()]
+  defdelegate list_gateway_tokens_for_devices_in_site(site_id, subject), to: Database
+
+  @doc "The legacy tokens of the site `site_id`, newest first."
+  @spec list_gateway_tokens_for_site(Ecto.UUID.t(), Authentication.Subject.t()) :: [DeviceToken.t()]
+  defdelegate list_gateway_tokens_for_site(site_id, subject), to: Database
+
+  @doc """
+  Takes `device` out of the site it serves, with the authorizations toward it for
+  that site's resources.
+  """
+  @spec remove_from_site(Device.t(), Authentication.Subject.t()) :: {:ok, Device.t()} | {:error, term()}
+  def remove_from_site(%Device{} = device, %Authentication.Subject{} = subject) do
+    Database.transact(fn ->
+      with {deleted, _} when is_integer(deleted) <- Database.delete_site_authorizations(device, subject),
+           {count, _} when is_integer(count) <- Database.delete_site_device(device, subject) do
+        {:ok, device}
+      end
+    end)
+  end
+
+  @doc """
+  Inserts the device that a connect makes. A connect with a token records the token on the
+  device and is refused once the token has enrolled as many devices as its limit. The count
+  and the insert run under a lock on the token, so two racing connects cannot both take the
+  last place.
+  """
+  @spec enroll(Ecto.Changeset.t(), Authentication.Subject.t()) ::
+          {:ok, Device.t()} | {:error, term()}
+  def enroll(%Ecto.Changeset{} = changeset, %Authentication.Subject{} = subject) do
+    case enrolling_token_id(subject.credential) do
+      nil ->
+        Database.insert_device(changeset, subject)
+
+      token_id ->
+        Database.transact(fn -> enroll_with_token(changeset, token_id, subject) end)
+    end
+  end
+
   @doc """
   Puts the actor who connected each device most recently, from
   `device_actors`, in its `actor` and `actor_id`. A device nobody has
@@ -103,6 +168,29 @@ defmodule Portal.Devices do
       actor = Map.get(actors, device.id)
       %{device | actor: actor, actor_id: actor && actor.id}
     end)
+  end
+
+  defp enrolling_token_id(%Authentication.Credential.ClientToken{id: id}), do: id
+  defp enrolling_token_id(%Authentication.Credential.GatewayToken{id: id}), do: id
+  defp enrolling_token_id(_credential), do: nil
+
+  defp enroll_with_token(changeset, token_id, subject) do
+    with {:ok, limit} <- Database.lock_enrollment_limit(subject.account.id, token_id),
+         :ok <- check_enrollment_limit(limit, subject.account.id, token_id) do
+      changeset
+      |> Ecto.Changeset.put_change(:enrolled_token_id, token_id)
+      |> Database.insert_device(subject)
+    end
+  end
+
+  defp check_enrollment_limit(nil, _account_id, _token_id), do: :ok
+
+  defp check_enrollment_limit(limit, account_id, token_id) do
+    if Database.count_enrolled(account_id, token_id) < limit do
+      :ok
+    else
+      {:error, :enrollment_limit_reached}
+    end
   end
 
   defmodule Database do
@@ -129,9 +217,126 @@ defmodule Portal.Devices do
       end
     end
 
+    def delete_site_authorizations(device, subject) do
+      from(pa in Portal.PolicyAuthorization, as: :policy_authorizations)
+      |> join(:inner, [policy_authorizations: pa], r in Portal.Resource,
+        on: r.account_id == pa.account_id and r.id == pa.resource_id,
+        as: :resources
+      )
+      |> join(:inner, [resources: r], sd in Portal.SiteDevice,
+        on: sd.account_id == r.account_id and sd.site_id == r.site_id,
+        as: :site_device
+      )
+      |> where([policy_authorizations: pa], pa.receiving_device_id == ^device.id)
+      |> where([site_device: sd], sd.device_id == ^device.id)
+      |> Safe.scoped(subject)
+      |> Safe.delete_all()
+    end
+
+    def delete_site_device(device, subject) do
+      from(sd in Portal.SiteDevice, where: sd.device_id == ^device.id)
+      |> Safe.scoped(subject)
+      |> Safe.delete_all()
+    end
+
+    def fetch_gateway(id, site, subject) do
+      result =
+        from(d in Device, as: :devices)
+        |> where([devices: d], d.id == ^id and d.type == :gateway)
+        |> join(:inner, [devices: d], sd in Portal.SiteDevice,
+          on: sd.account_id == d.account_id and sd.device_id == d.id,
+          as: :site_device
+        )
+        |> where([site_device: sd], sd.site_id == ^site.id)
+        |> Safe.scoped(subject)
+        |> Safe.one()
+
+      case result do
+        nil -> {:error, :not_found}
+        {:error, :unauthorized} -> {:error, :unauthorized}
+        gateway -> {:ok, gateway}
+      end
+    end
+
+    def rename_gateway(gateway, name, subject) do
+      # Device.changeset/1 requires firezone_id, which deploy-created
+      # gateways don't have until first connect, so validate only the name
+      gateway
+      |> Ecto.Changeset.cast(%{name: name}, [:name])
+      |> Portal.Changeset.trim_change([:name])
+      |> Ecto.Changeset.validate_required([:name])
+      |> Ecto.Changeset.validate_length(:name, min: 1, max: 255)
+      |> Safe.scoped(subject)
+      |> Safe.update()
+    end
+
+    def delete_gateway_by_id(id, site, subject) do
+      from(d in Device, as: :devices)
+      |> where([devices: d], d.id == ^id and d.type == :gateway)
+      |> join(:inner, [devices: d], sd in Portal.SiteDevice,
+        on: sd.account_id == d.account_id and sd.device_id == d.id,
+        as: :site_device
+      )
+      |> where([site_device: sd], sd.site_id == ^site.id)
+      |> Safe.scoped(subject)
+      |> Safe.delete_all()
+    end
+
+    def list_gateway_tokens_for_devices_in_site(site_id, subject) do
+      from(t in Portal.DeviceToken, as: :gateway_tokens)
+      |> join(:inner, [gateway_tokens: t], d in Device,
+        on: d.account_id == t.account_id and d.id == t.device_id,
+        as: :devices
+      )
+      |> where([devices: d], d.type == :gateway)
+      |> join(:inner, [devices: d], sd in Portal.SiteDevice,
+        on: sd.account_id == d.account_id and sd.device_id == d.id,
+        as: :site_device
+      )
+      |> where([site_device: sd], sd.site_id == ^site_id)
+      |> Safe.scoped(subject)
+      |> Safe.all()
+    end
+
+    def list_gateway_tokens_for_site(site_id, subject) do
+      from(t in Portal.DeviceToken, as: :gateway_tokens)
+      |> where([gateway_tokens: t], t.site_id == ^site_id)
+      |> order_by([gateway_tokens: t], desc: t.inserted_at)
+      |> Safe.scoped(subject)
+      |> Safe.all()
+    end
+
     # Repo.transact/1 rolls the transaction back when fun returns
     # {:error, _}, which is what makes provision_gateway/3 all-or-nothing.
     def transact(fun), do: Safe.transact(fun)
+
+    # FOR NO KEY UPDATE serializes enrollments with the token without blocking the foreign
+    # key checks of devices that reference it.
+    def lock_enrollment_limit(account_id, token_id) do
+      from(t in DeviceToken,
+        where: t.account_id == ^account_id and t.id == ^token_id,
+        select: %{enrollment_limit: t.enrollment_limit},
+        lock: "FOR NO KEY UPDATE"
+      )
+      |> Safe.unscoped()
+      |> Safe.one()
+      |> case do
+        nil -> {:error, :invalid_token}
+        %{enrollment_limit: limit} -> {:ok, limit}
+      end
+    end
+
+    def count_enrolled(account_id, token_id) do
+      from(d in Device, where: d.account_id == ^account_id and d.enrolled_token_id == ^token_id)
+      |> Safe.unscoped()
+      |> Safe.aggregate(:count)
+    end
+
+    def insert_device(changeset, subject) do
+      changeset
+      |> Safe.scoped(subject)
+      |> Safe.insert()
+    end
 
     # Builds a changeset rather than a bare struct on purpose: Safe.insert/1
     # only applies the schema's own changeset/1 to changesets, not to structs

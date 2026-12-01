@@ -12,13 +12,12 @@ use connlib_model::{ResourceId, ResourceView};
 use eventloop::{Command, Eventloop};
 use futures::StreamExt;
 use futures::future::{MaybeDone, maybe_done};
-use phoenix_channel::{PhoenixChannel, PublicKeyParam};
+use portal_socket::{PortalSocket, PublicKeyParam};
 use serde::{Deserialize, Serialize};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::collections::HashSet;
 use std::future;
-use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket as StdUdpSocket};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -31,8 +30,6 @@ use tun::Tun;
 use crate::eventloop::UserNotification;
 
 mod eventloop;
-
-const PHOENIX_TOPIC: &str = "client";
 
 /// A session is the entry-point for connlib, maintains the runtime and the tunnel.
 ///
@@ -82,9 +79,10 @@ impl Session {
     pub fn connect(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        portal: PhoenixChannel<(), EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         config: SessionConfig,
-    ) -> io::Result<(Self, EventStream)> {
+        metrics_exporter: otel_metrics_export::Exporter,
+    ) -> (Self, EventStream) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let event_stream = EventStream::new(
             move |resource_list_sender,
@@ -95,19 +93,20 @@ impl Session {
                     tcp_socket_factory,
                     udp_socket_factory,
                     config,
+                    metrics_exporter,
                     portal,
                     cmd_rx,
                     resource_list_sender,
                     tun_config_sender,
                     connected_as_sender,
                     user_notification_sender,
-                )?
+                )
                 .run()
                 .await
             },
-        )?;
+        );
 
-        Ok((Self { channel: cmd_tx }, event_stream))
+        (Self { channel: cmd_tx }, event_stream)
     }
 
     /// Reset a [`Session`].
@@ -250,7 +249,7 @@ impl EventStream {
         ) -> E
         + Send
         + 'static,
-    ) -> io::Result<Self>
+    ) -> Self
     where
         E: Future<Output = Result<(), DisconnectError>>,
     {
@@ -266,22 +265,22 @@ impl EventStream {
                 connected_as_sender,
                 user_notification_sender,
             )
-        })?;
+        });
 
-        Ok(Self {
+        Self {
             eventloop: maybe_done(eventloop),
             resource_list_receiver: WatchStream::from_changes(resource_list_receiver),
             tun_config_receiver: WatchStream::from_changes(tun_config_receiver),
             connected_as_receiver: WatchStream::from_changes(connected_as_receiver),
             user_notification_receiver,
             seen_notifications: Default::default(),
-        })
+        }
     }
 }
 
 /// The settings a [`Session`] starts with.
+#[derive(Default)]
 pub struct SessionConfig {
-    pub(crate) listen_port: u16,
     pub(crate) is_internet_resource_active: bool,
     pub(crate) dns_servers: Vec<IpAddr>,
     pub(crate) additional_host_candidates: Vec<IpAddr>,
@@ -290,18 +289,6 @@ pub struct SessionConfig {
 }
 
 impl SessionConfig {
-    /// Creates the settings of a session whose UDP sockets listen on `listen_port`.
-    pub fn new(listen_port: u16) -> Self {
-        Self {
-            listen_port,
-            is_internet_resource_active: false,
-            dns_servers: Vec::new(),
-            additional_host_candidates: Vec::new(),
-            flow_logs_dir: None,
-            local_flow_logs: false,
-        }
-    }
-
     pub fn with_internet_resource_active(mut self, active: bool) -> Self {
         self.is_internet_resource_active = active;
         self
@@ -328,38 +315,13 @@ impl SessionConfig {
     }
 }
 
-/// Finds a UDP port that is free on both IP stacks.
-///
-/// Clients listen on a port of their own instead of a well-known one, so that several of them
-/// behind the same NAT don't compete for its mapping.
-pub fn free_udp_port() -> io::Result<u16> {
-    const ATTEMPTS: usize = 5;
-
-    for _ in 0..ATTEMPTS {
-        let port = StdUdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?
-            .local_addr()?
-            .port();
-
-        match StdUdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)) {
-            Err(e) if e.kind() == io::ErrorKind::AddrInUse => continue,
-            // Anything else means there is no IPv6 stack to collide on.
-            Ok(_) | Err(_) => return Ok(port),
-        }
-    }
-
-    Err(io::Error::new(
-        io::ErrorKind::AddrInUse,
-        "Failed to find a UDP port that is free for IPv4 and IPv6",
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[tokio::test]
     async fn event_stream_turn_panic_into_disconnected() {
-        let mut stream = EventStream::new(|_, _, _, _| async move { panic!("Boom!") }).unwrap();
+        let mut stream = EventStream::new(|_, _, _, _| async move { panic!("Boom!") });
 
         let Event::Disconnected(error) = stream.next().await.unwrap() else {
             panic!("Unexpected event!");
@@ -370,7 +332,7 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_polls_dont_panic() {
-        let mut stream = EventStream::new(|_, _, _, _| async move { panic!("Boom!") }).unwrap();
+        let mut stream = EventStream::new(|_, _, _, _| async move { panic!("Boom!") });
 
         let _next = stream.next().await.unwrap();
         let poll = stream.poll_next(&mut Context::from_waker(futures::task::noop_waker_ref()));
@@ -382,8 +344,7 @@ mod tests {
     async fn stream_ends_after_disconnect() {
         let mut stream = EventStream::new(|_, _, _, _| async move {
             Err(DisconnectError::from(anyhow::anyhow!("Boom!")))
-        })
-        .unwrap();
+        });
 
         let Event::Disconnected(_) = stream.next().await.unwrap() else {
             panic!("Unexpected event!");
@@ -407,8 +368,7 @@ mod tests {
             resource_list.send(Vec::default()).unwrap();
 
             Ok(())
-        })
-        .unwrap();
+        });
 
         let Event::ConnectedToPortal(connected) = stream.next().await.unwrap() else {
             panic!("Unexpected event")
@@ -435,8 +395,7 @@ mod tests {
                 .unwrap();
 
             Ok(())
-        })
-        .unwrap();
+        });
 
         let Event::AllGatewaysOffline { resource_id } = stream.next().await.unwrap() else {
             panic!("Unexpected event")
@@ -466,8 +425,7 @@ mod tests {
                 .unwrap();
 
             Ok(())
-        })
-        .unwrap();
+        });
 
         let Event::GatewayVersionMismatch { resource_id } = stream.next().await.unwrap() else {
             panic!("Unexpected event")

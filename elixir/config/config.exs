@@ -55,6 +55,7 @@ config :portal, run_manual_migrations: false
 
 config :portal, data_residency_region: :on_prem
 config :portal, slug_registry_table_url: nil
+config :portal, device_ca_key_storage: :db, device_ca_key_vault_url: nil
 config :portal, region_transfer_outbox_url: nil, region_transfer_inbox_url: nil
 config :portal, avatars_container_url: nil
 
@@ -181,6 +182,7 @@ config :portal, Portal.Changes.Consumer,
   table_subscriptions: ~w[
     accounts
     account_slugs
+    metrics_rules
     actors
     groups
     memberships
@@ -287,6 +289,13 @@ config :portal, Portal.Avatars.Picture,
 config :portal, Portal.Avatars.Storage,
   req_opts: [
     receive_timeout: 15_000,
+    retry: :transient
+  ]
+
+config :portal, Portal.DeviceCA.KeyVault,
+  req_opts: [
+    connect_options: [timeout: 2_000],
+    receive_timeout: 10_000,
     retry: :transient
   ]
 
@@ -605,6 +614,11 @@ config :portal,
   flow_logs_api_url: nil,
   flow_logs_upload_interval_secs: 60
 
+config :portal,
+  otlp_metrics_ingest_url: nil,
+  otlp_metrics_export_interval_secs: 60,
+  otel_ingest_jwt_private_key: nil
+
 config :portal, country_code_blocklist: []
 
 config :portal, PortalWeb.Plugs.PutSecurityHeaders,
@@ -685,6 +699,14 @@ config :portal, PortalAPI.Plugs.MCPRateLimit,
 config :portal, PortalAPI.Sockets.RateLimit,
   refill_rate: 1,
   capacity: 1
+
+# Device certificates per token and per account. Each one is a Key Vault signature, and the
+# vault's limit is shared by every account in the region. A device asks about every two months.
+config :portal, PortalAPI.DeviceCertificateController,
+  token_refill_rate: 1,
+  token_capacity: 60,
+  account_refill_rate: 20,
+  account_capacity: 600
 
 # Flow-log requests per source IP, checked before the ingest token. Uploaders
 # send one request per policy authorization, so a Gateway serving many clients,

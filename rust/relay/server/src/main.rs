@@ -9,28 +9,29 @@ use anyhow::{Context, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{http_health_check, signals};
 use clap::Parser;
+use clock::Clock;
 use eventloop_budget::Budget;
 use firezone_relay::sockets::Sockets;
 use firezone_relay::{
     AddressFamily, AllocationPort, ChannelData, ClientSocket, Command, IpStack, PeerSocket, Server,
-    Sleep, ThroughputLimit, auth::AccountId, control_endpoint, ebpf, sockets,
+    ThroughputLimit, auth::AccountId, ebpf, sockets,
 };
-use futures::{FutureExt, future};
+use futures::future;
 use logging::{FilterReloadHandle, err_with_src, sentry_layer};
-use phoenix_channel::{Event, LoginUrl, NoParams, PhoenixChannel, get_user_agent};
+use portal_socket::{Event, LoginUrl, NoParams, PortalSocket, get_user_agent};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroUsize;
-use std::pin::Pin;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Poll, ready};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 use stun_codec::rfc5766::attributes::ChannelNumber;
 use telemetry::RELAY_DSN;
 use tokio::sync::mpsc;
@@ -118,9 +119,11 @@ struct Args {
     #[command(flatten)]
     health_check: http_health_check::HealthCheckArgs,
 
-    /// The address of the local interface where we should serve our control endpoint.
-    #[arg(long, env, hide = true, default_value = "127.0.0.1:9999")]
-    control_endpoint: SocketAddr,
+    /// File with log filter directives, applied on SIGHUP.
+    ///
+    /// If the file is missing or empty, SIGHUP restores the `RUST_LOG` directives.
+    #[arg(long, env, hide = true)]
+    log_filter_file: Option<PathBuf>,
 
     /// How many worker threads to use.
     #[arg(long, env, hide = true, default_value = "2")]
@@ -252,10 +255,11 @@ async fn try_main(args: Args) -> Result<()> {
         )
     });
 
-    tokio::spawn(control_endpoint::serve(
-        args.control_endpoint,
+    tokio::spawn(reload_log_filter_on_sighup(
+        args.log_filter_file.clone(),
+        directives.clone(),
         filter_reload_handle,
-    ));
+    )?);
 
     let login = LoginUrl::relay(
         args.api_url.clone(),
@@ -265,22 +269,18 @@ async fn try_main(args: Args) -> Result<()> {
         args.public_ip6_addr,
     )?;
 
-    let channel = PhoenixChannel::disconnected(
+    let channel = PortalSocket::disconnected(
         login,
         args.token.clone(),
         get_user_agent("relay", env!("CARGO_PKG_VERSION")),
-        "relay",
-        JoinMessage {
-            stamp_secret: server.auth_secret().expose_secret().to_string(),
-            turn_account_validation: true,
-        },
         || {
             ExponentialBackoffBuilder::default()
                 .with_max_elapsed_time(Some(MAX_PARTITION_TIME))
                 .build()
         },
         Arc::new(socket_factory::tcp),
-    );
+    )
+    .with_header("X-Stamp-Secret", server.auth_secret().clone());
 
     let mut eventloop = Eventloop::new(
         server,
@@ -327,6 +327,41 @@ fn ebpf_log_level(directives: &str) -> Result<LevelFilter> {
     });
 
     Ok(level)
+}
+
+/// Applies the directives in `file` on every SIGHUP, or `default_directives` if the file is missing or empty.
+fn reload_log_filter_on_sighup(
+    file: Option<PathBuf>,
+    default_directives: String,
+    handle: FilterReloadHandle,
+) -> Result<impl Future<Output = ()>> {
+    let mut hangup = signals::Hangup::new()?;
+
+    Ok(async move {
+        loop {
+            hangup.recv().await;
+
+            let Some(file) = file.as_deref() else {
+                tracing::info!("Ignoring SIGHUP: LOG_FILTER_FILE is not set");
+                continue;
+            };
+
+            let directives = match std::fs::read_to_string(file) {
+                Ok(contents) if !contents.trim().is_empty() => contents.trim().to_owned(),
+                Ok(_) => default_directives.clone(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => default_directives.clone(),
+                Err(e) => {
+                    tracing::warn!(file = %file.display(), "Failed to read log filter file: {e}");
+                    continue;
+                }
+            };
+
+            match handle.reload(&directives) {
+                Ok(()) => tracing::info!(%directives, "Applied new log filter"),
+                Err(e) => tracing::warn!(%directives, "Failed to apply log filter: {e:#}"),
+            }
+        }
+    })
 }
 
 /// Sets up our tracing infrastructure.
@@ -395,12 +430,9 @@ enum IngressMessages {
 
 #[derive(serde::Deserialize, Debug)]
 struct Init {
-    #[serde(default)]
     account_ids: Vec<AccountId>,
     /// Throughput limits in bits per second; absent accounts are unlimited.
-    #[serde(default)]
     throughput_limits_bps: HashMap<AccountId, u64>,
-    #[serde(default)]
     allocation_limits: HashMap<AccountId, NonZeroUsize>,
 }
 
@@ -436,12 +468,6 @@ impl Account {
     }
 }
 
-#[derive(serde::Serialize, PartialEq, Debug, Clone)]
-struct JoinMessage {
-    stamp_secret: String,
-    turn_account_validation: bool,
-}
-
 fn make_rng(seed: Option<u64>) -> StdRng {
     let Some(seed) = seed else {
         return StdRng::from_seed(rand::random());
@@ -460,8 +486,8 @@ struct Eventloop<R> {
     sockets: Sockets,
 
     server: Server<R>,
-    event_rx: mpsc::Receiver<Result<IngressMessages, phoenix_channel::Error>>,
-    sleep: Sleep,
+    event_rx: mpsc::Receiver<Result<IngressMessages, portal_socket::Error>>,
+    clock: Clock,
 
     ebpf: Option<ebpf::Program>,
 
@@ -487,7 +513,7 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal: PhoenixChannel<JoinMessage, (), IngressMessages, NoParams>,
+        portal: PortalSocket<(), IngressMessages, NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
         bind_ip6: Ipv6Addr,
@@ -517,12 +543,12 @@ where
         }
 
         let (event_tx, event_rx) = mpsc::channel(128);
-        tokio::spawn(phoenix_channel_event_loop(portal, event_tx, is_connected));
+        tokio::spawn(portal_socket_event_loop(portal, event_tx, is_connected));
 
         Ok(Self {
             server,
             event_rx,
-            sleep: Sleep::default(),
+            clock: Clock::new(),
             stats_log_interval: tokio::time::interval(STATS_LOG_INTERVAL),
             last_num_bytes_relayed: 0,
             last_rate_limited_packets: ebpf::RateLimitedPackets::default(),
@@ -655,8 +681,7 @@ where
                     if let Some((port, peer)) = self.server.handle_client_input(
                         packet,
                         ClientSocket::new(from),
-                        Instant::now(),
-                        SystemTime::now(),
+                        self.clock.now(),
                     ) {
                         // Re-parse as `ChannelData` if we should relay it.
                         let payload = ChannelData::parse(packet)
@@ -683,7 +708,7 @@ where
                         packet,
                         PeerSocket::new(from),
                         AllocationPort::new(port),
-                        Instant::now(),
+                        self.clock.now(),
                     ) {
                         let total_length = ChannelData::encode_header_to_slice(
                             channel,
@@ -711,18 +736,15 @@ where
                 Poll::Pending => {}
             }
 
-            // Priority 3: Check when we need to next be woken. This needs to happen after all state modifications.
-            if let Some(timeout) = self.server.poll_timeout() {
-                Pin::new(&mut self.sleep).reset(timeout);
-                // Purposely no `tick.want_continue()` because we just change the state of `sleep` and we poll it below.
-            }
-
-            // Priority 4: Handle time-sensitive tasks:
-            if let Poll::Ready(deadline) = self.sleep.poll_unpin(cx) {
-                self.server.handle_timeout(deadline);
+            // Priority 3: Handle time-sensitive tasks:
+            if let Poll::Ready(alarm) = self.clock.poll_alarm(cx) {
+                self.server.handle_timeout(alarm.now);
 
                 tick.want_continue();
             }
+
+            // Priority 4: Check when we need to next be woken. This needs to happen after all state modifications.
+            self.clock.set_alarm(cx, self.server.poll_timeout());
 
             // Priority 5: Handle portal messages
             match self.event_rx.poll_recv(cx) {
@@ -871,9 +893,9 @@ where
     }
 }
 
-async fn phoenix_channel_event_loop(
-    mut portal: PhoenixChannel<JoinMessage, (), IngressMessages, NoParams>,
-    event_tx: mpsc::Sender<Result<IngressMessages, phoenix_channel::Error>>,
+async fn portal_socket_event_loop(
+    mut portal: PortalSocket<(), IngressMessages, NoParams>,
+    event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
     let ips = resolve_portal_host_ips(portal.host()).await;
@@ -883,7 +905,7 @@ async fn phoenix_channel_event_loop(
         match std::future::poll_fn(|cx| portal.poll(cx)).await {
             Ok(Event::Message { msg, .. }) => {
                 if event_tx.send(Ok(msg)).await.is_err() {
-                    tracing::debug!("Event channel closed: exiting phoenix-channel event-loop");
+                    tracing::debug!("Event channel closed: exiting portal-socket event-loop");
                     break;
                 }
             }
@@ -900,7 +922,7 @@ async fn phoenix_channel_event_loop(
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
-                    body = phoenix_channel::http_error_body(&error).map(tracing::field::display),
+                    body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "{error:#}"
                 );
 
@@ -1014,35 +1036,13 @@ mod tests {
         assert!(invalid.is_err());
     }
 
-    // Portals without throughput limits must keep working, e.g. while deploying.
-    #[test]
-    fn accounts_without_throughput_limits_are_unlimited() {
-        let account_id = "00000000-0000-0000-0000-000000000001";
-
-        let init = parse(&format!(
-            r#"{{"event":"init","payload":{{"account_ids":["{account_id}"]}}}}"#
-        ));
-        let added = parse(&format!(
-            r#"{{"event":"account_added","payload":{{"account_id":"{account_id}"}}}}"#
-        ));
-
-        let IngressMessages::Init(init) = init else {
-            panic!("expected init");
-        };
-        let IngressMessages::AccountAdded(added) = added else {
-            panic!("expected account_added");
-        };
-        assert_eq!(init.accounts().next().unwrap().1, None);
-        assert_eq!(added.throughput_limit(), None);
-    }
-
     #[test]
     fn parses_throughput_limits_from_portal() {
         let limited = "00000000-0000-0000-0000-000000000001";
         let unlimited = "00000000-0000-0000-0000-000000000002";
 
         let init = parse(&format!(
-            r#"{{"event":"init","payload":{{"account_ids":["{limited}","{unlimited}"],"throughput_limits_bps":{{"{limited}":5000000}}}}}}"#
+            r#"{{"event":"init","payload":{{"account_ids":["{limited}","{unlimited}"],"throughput_limits_bps":{{"{limited}":5000000}},"allocation_limits":{{}}}}}}"#
         ));
         let added = parse(&format!(
             r#"{{"event":"account_added","payload":{{"account_id":"{unlimited}","throughput_limit_bps":null}}}}"#

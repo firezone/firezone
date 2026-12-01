@@ -1,7 +1,6 @@
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
-use std::time::Instant;
 
 use anyhow::Result;
 use bufferpool::Bytes;
@@ -185,6 +184,7 @@ fn channel_data_overhead(channel: Option<u16>) -> usize {
 #[must_use = "the data messages are not decrypted until the batch is finished"]
 pub struct DecapsulateBatch<'n> {
     interface: &'n mut sanstun::Interface,
+    now: jiff::Timestamp,
     tunnel: sanstun::TunnelId,
     src: SocketAddr,
     dst: SocketAddr,
@@ -196,6 +196,7 @@ pub struct DecapsulateBatch<'n> {
 impl<'n> DecapsulateBatch<'n> {
     pub(crate) fn new(
         interface: &'n mut sanstun::Interface,
+        now: jiff::Timestamp,
         tunnel: sanstun::TunnelId,
         src: SocketAddr,
         dst: SocketAddr,
@@ -204,6 +205,7 @@ impl<'n> DecapsulateBatch<'n> {
     ) -> Self {
         Self {
             interface,
+            now,
             tunnel,
             src,
             dst,
@@ -216,7 +218,7 @@ impl<'n> DecapsulateBatch<'n> {
     ///
     /// Returns `false` without changing the batch otherwise; finish the batch and pass the
     /// segment to [`Node::begin_decapsulate`](crate::Node::begin_decapsulate) then.
-    pub fn push(&mut self, segment: &[u8], now: Instant) -> bool {
+    pub fn push(&mut self, segment: &[u8]) -> bool {
         let message = match self.channel {
             Some(channel) => match relay_client_proto::channel_data::decode(segment) {
                 Ok(cd) if cd.channel() == channel => cd.payload(),
@@ -231,7 +233,7 @@ impl<'n> DecapsulateBatch<'n> {
         }
 
         let Ok(sanstun::Received::Message(sanstun::ReceivedMessage::TransportData(data))) =
-            self.interface.receive(self.src, message, now)
+            self.interface.receive(self.src, message, self.now)
         else {
             return false;
         };

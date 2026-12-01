@@ -15,6 +15,7 @@ use bimap::BiMap;
 use bytecodec::EncodeExt;
 use core::fmt;
 use ebpf_shared::{RateLimiter, Verdict};
+use jiff::{SignedDuration, Timestamp};
 use logging::err_with_src;
 use otel_attributes::KeyValue;
 use otel_instruments::{Counter, Histogram, UpDownCounter};
@@ -26,7 +27,6 @@ use std::hash::Hash;
 use std::net::{IpAddr, SocketAddr};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::RangeInclusive;
-use std::time::{Duration, Instant, SystemTime};
 use stun_codec::rfc5389::attributes::{
     ErrorCode, MessageIntegrity, Nonce, Realm, Software, Username, XorMappedAddress,
 };
@@ -97,7 +97,12 @@ pub struct Server<R> {
     nonces: Nonces,
 
     /// The instant that rate limiters measure time from.
-    rate_limit_epoch: Option<Instant>,
+    rate_limit_epoch: Option<Timestamp>,
+
+    /// When each client's next authenticated request is due if it sends at [`REQUEST_INTERVAL`].
+    ///
+    /// Only clients with a valid nonce get an entry, so spoofed source addresses cannot grow it.
+    request_budgets: HashMap<ClientSocket, Timestamp>,
 
     allocations_up_down_counter: UpDownCounter<i64>,
     data_relayed: u64, // Tracked separately because OTel instruments don't expose their current value :(
@@ -105,6 +110,7 @@ pub struct Server<R> {
     relayed_bytes_counter: Counter<u64>,
     responses_counter: Counter<u64>,
     rate_limited_packets_counter: Counter<u64>,
+    rate_limited_requests_counter: Counter<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -214,12 +220,18 @@ const UDP_TRANSPORT: u8 = 17;
 /// The duration of a channel binding.
 ///
 /// See <https://www.rfc-editor.org/rfc/rfc8656#name-channels-2>.
-const CHANNEL_BINDING_DURATION: Duration = Duration::from_secs(600);
+const CHANNEL_BINDING_DURATION: SignedDuration = SignedDuration::from_secs(600);
 
 /// The timeout before a channel be rebound.
 ///
 /// See <https://www.rfc-editor.org/rfc/rfc8656#section-12-14>.
-const CHANNEL_REBIND_TIMEOUT: Duration = Duration::from_secs(300);
+const CHANNEL_REBIND_TIMEOUT: SignedDuration = SignedDuration::from_secs(300);
+
+/// The sustained rate of authenticated requests a single client may send: 200 per second.
+const REQUEST_INTERVAL: SignedDuration = SignedDuration::from_millis(5);
+
+/// How far a client may run ahead of [`REQUEST_INTERVAL`]: a burst of 1000 requests.
+const REQUEST_BURST: SignedDuration = SignedDuration::from_secs(5);
 
 impl<R> Server<R>
 where
@@ -262,6 +274,7 @@ where
             accounts_by_hash: Default::default(),
             nonces: Nonces::new(rng.random()),
             rate_limit_epoch: None,
+            request_budgets: HashMap::default(),
             rng,
             allocations_up_down_counter,
             responses_counter,
@@ -269,6 +282,7 @@ where
             relayed_packet_size_histogram,
             relayed_bytes_counter: otel_instruments::relay_bytes(),
             rate_limited_packets_counter,
+            rate_limited_requests_counter: otel_instruments::relay_rate_limited_requests(),
             channel_and_client_by_port_and_peer: Default::default(),
         }
     }
@@ -438,8 +452,7 @@ where
         &mut self,
         bytes: &[u8],
         sender: ClientSocket,
-        now: Instant,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Option<(AllocationPort, PeerSocket)> {
         tracing::trace!(target: "wire", num_bytes = %bytes.len());
 
@@ -450,9 +463,17 @@ where
             return None;
         }
 
+        // STUN messages start with 0 to 3; drop them from clients over budget before we spend anything on them.
+        if bytes.first().is_some_and(|b| *b <= 3) && self.is_over_request_budget(sender, now) {
+            tracing::debug!(target: "relay", %sender, "Dropping STUN message: client exceeds its request rate");
+            self.rate_limited_requests_counter.add(1, &[]);
+
+            return None;
+        }
+
         match client_message::decode(bytes) {
             Ok(Ok(message)) => {
-                return self.handle_client_message(message, sender, now, now_utc);
+                return self.handle_client_message(message, sender, now);
             }
             // Could parse the bytes but message was semantically invalid (like missing attribute).
             Ok(Err(error_response)) => {
@@ -485,21 +506,16 @@ where
         &mut self,
         message: ClientMessage,
         sender: ClientSocket,
-        now: Instant,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Option<(AllocationPort, PeerSocket)> {
         let result = match &message {
-            ClientMessage::Allocate(request) => {
-                self.handle_allocate_request(request, sender, now, now_utc)
-            }
-            ClientMessage::Refresh(request) => {
-                self.handle_refresh_request(request, sender, now, now_utc)
-            }
+            ClientMessage::Allocate(request) => self.handle_allocate_request(request, sender, now),
+            ClientMessage::Refresh(request) => self.handle_refresh_request(request, sender, now),
             ClientMessage::ChannelBind(request) => {
-                self.handle_channel_bind_request(request, sender, now, now_utc)
+                self.handle_channel_bind_request(request, sender, now)
             }
             ClientMessage::CreatePermission(request) => {
-                self.handle_create_permission_request(request, sender, now_utc)
+                self.handle_create_permission_request(request, sender, now)
             }
             ClientMessage::Binding(request) => {
                 self.handle_binding_request(request, sender);
@@ -524,7 +540,7 @@ where
         // In case of a 401 or 438 response, attach a realm and nonce.
         if is_auth_error {
             error_response.add_attribute((*FIREZONE).clone());
-            error_response.add_attribute(self.new_nonce_attribute(sender, now_utc));
+            error_response.add_attribute(self.new_nonce_attribute(sender, now));
         }
 
         let message = match message.username() {
@@ -560,7 +576,7 @@ where
         msg: &[u8],
         sender: PeerSocket,
         allocation: AllocationPort,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<(ClientSocket, ChannelNumber)> {
         let now_ns = self.rate_limit_clock(now);
 
@@ -617,7 +633,7 @@ where
     }
 
     // TODO: It might be worth to do some caching here?
-    pub fn poll_timeout(&self) -> Option<Instant> {
+    pub fn poll_timeout(&self) -> Option<Timestamp> {
         let channel_expiries = self.channels_by_client_and_number.values().map(|c| {
             if c.bound {
                 c.expiry
@@ -626,13 +642,20 @@ where
             }
         });
         let allocation_expiries = self.allocations.values().map(|a| a.expires_at);
+        let request_budget_expiries = self.request_budgets.values().copied();
 
         channel_expiries
             .chain(allocation_expiries)
+            .chain(request_budget_expiries)
             .fold(None, |current, next| earliest(current, Some(next)))
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
+        for _ in self
+            .request_budgets
+            .extract_if(|_, next_request| *next_request <= now)
+        {}
+
         let expired_allocations = self
             .allocations
             .values()
@@ -698,10 +721,9 @@ where
         &mut self,
         request: &Allocate,
         sender: ClientSocket,
-        now: Instant,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Result<(), Message<Attribute>> {
-        let verified_username = self.verify_auth(sender, request, now_utc)?;
+        let verified_username = self.verify_auth(sender, request, now)?;
         let username = verified_username.username;
 
         if let Some(allocation) = self.allocations.get(&sender) {
@@ -786,7 +808,7 @@ where
                 family: second_relay_addr.family(),
             });
         }
-        self.authenticate_and_send(&username, request, message, sender, now_utc);
+        self.authenticate_and_send(&username, request, message, sender, now);
 
         if let Some(second_relay_addr) = maybe_second_relay_addr {
             tracing::info!(
@@ -825,10 +847,9 @@ where
         &mut self,
         request: &Refresh,
         sender: ClientSocket,
-        now: Instant,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Result<(), Message<Attribute>> {
-        let verified_username = self.verify_auth(sender, request, now_utc)?;
+        let verified_username = self.verify_auth(sender, request, now)?;
         let username = verified_username.username;
 
         // TODO: Verify that this is the correct error code.
@@ -859,7 +880,7 @@ where
                 request,
                 refresh_success_response(effective_lifetime, request.transaction_id()),
                 sender,
-                now_utc,
+                now,
             );
 
             return Ok(());
@@ -874,7 +895,7 @@ where
             request,
             refresh_success_response(effective_lifetime, request.transaction_id()),
             sender,
-            now_utc,
+            now,
         );
 
         Ok(())
@@ -887,10 +908,9 @@ where
         &mut self,
         request: &ChannelBind,
         sender: ClientSocket,
-        now: Instant,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Result<(), Message<Attribute>> {
-        let verified_username = self.verify_auth(sender, request, now_utc)?;
+        let verified_username = self.verify_auth(sender, request, now)?;
         let username = verified_username.username;
 
         let Some(allocation) = self.allocations.get(&sender) else {
@@ -933,7 +953,7 @@ where
                 request,
                 channel_bind_success_response(request.transaction_id()),
                 sender,
-                now_utc,
+                now,
             );
 
             return Ok(());
@@ -967,22 +987,25 @@ where
 
             // Binding requests for existing channels act as a refresh for the binding.
 
+            let was_bound = channel.bound;
             channel.refresh(now);
 
-            // Update the fast-path map in case the binding expired in the cooldown period and got removed.
-            self.channel_and_client_by_port_and_peer.insert(
-                (channel.allocation, channel.peer_address),
-                (sender, requested_channel),
-            );
+            // Only re-install a binding that expired in the cooldown period; replacing a live one resets its rate limiters.
+            if !was_bound {
+                self.channel_and_client_by_port_and_peer.insert(
+                    (channel.allocation, channel.peer_address),
+                    (sender, requested_channel),
+                );
 
-            self.pending_commands
-                .push_back(Command::CreateChannelBinding {
-                    client: sender,
-                    channel_number: requested_channel,
-                    peer: channel.peer_address,
-                    allocation_port: channel.allocation,
-                    throughput_limit: allocation.throughput_limit,
-                });
+                self.pending_commands
+                    .push_back(Command::CreateChannelBinding {
+                        client: sender,
+                        channel_number: requested_channel,
+                        peer: channel.peer_address,
+                        allocation_port: channel.allocation,
+                        throughput_limit: allocation.throughput_limit,
+                    });
+            }
 
             tracing::info!(target: "relay", %sender, allocation = %allocation.port, peer = %peer_address, channel = %requested_channel.value(), "Refreshed channel binding");
 
@@ -991,7 +1014,7 @@ where
                 request,
                 channel_bind_success_response(request.transaction_id()),
                 sender,
-                now_utc,
+                now,
             );
 
             return Ok(());
@@ -1016,7 +1039,7 @@ where
             request,
             channel_bind_success_response(request.transaction_id()),
             sender,
-            now_utc,
+            now,
         );
 
         tracing::info!(target: "relay", %sender, allocation = %port, peer = %peer_address, channel = %requested_channel.value(), "Successfully bound channel");
@@ -1034,9 +1057,9 @@ where
         &mut self,
         request: &CreatePermission,
         sender: ClientSocket,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Result<(), Message<Attribute>> {
-        let username = self.verify_auth(sender, request, now_utc)?.username;
+        let username = self.verify_auth(sender, request, now)?.username;
 
         if let Some(peer) = request
             .peer_addresses()
@@ -1055,7 +1078,7 @@ where
             request,
             create_permission_success_response(request.transaction_id()),
             sender,
-            now_utc,
+            now,
         );
 
         Ok(())
@@ -1085,7 +1108,7 @@ where
         &mut self,
         message: &ChannelData,
         sender: ClientSocket,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<(AllocationPort, PeerSocket)> {
         let channel_number = message.channel();
         let data = message.data();
@@ -1138,7 +1161,7 @@ where
         &mut self,
         sender: ClientSocket,
         request: &(impl StunRequest + ProtectedRequest),
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Result<VerifiedUsername, Message<Attribute>> {
         let message_integrity = request.message_integrity().ok_or_else(|| {
             let (error_response, msg) = make_error_response(Unauthorized, request);
@@ -1162,15 +1185,17 @@ where
             })?
             .value();
 
-        self.nonces.verify(sender, nonce, now_utc).map_err(|e| {
+        self.nonces.verify(sender, nonce, now).map_err(|e| {
             let (error_response, msg) = make_error_response(StaleNonce, request);
             tracing::debug!(target: "relay", "{msg}: Nonce is invalid: {e}");
 
             error_response
         })?;
 
+        self.charge_request_budget(sender, now);
+
         let allocation_key = message_integrity
-            .verify(&self.auth_secret, username.name(), now_utc)
+            .verify(&self.auth_secret, username.name(), now)
             .map_err(|e| {
                 let (error_response, msg) = make_error_response(Unauthorized, request);
 
@@ -1202,7 +1227,7 @@ where
 
     fn create_new_allocation(
         &mut self,
-        now: Instant,
+        now: Timestamp,
         lifetime: &Lifetime,
         first_relay_addr: IpAddr,
         second_relay_addr: Option<IpAddr>,
@@ -1277,7 +1302,7 @@ where
         peer: PeerSocket,
         id: AllocationPort,
         throughput_limit: Option<ThroughputLimit>,
-        now: Instant,
+        now: Timestamp,
     ) {
         let expiry = now + CHANNEL_BINDING_DURATION;
 
@@ -1322,9 +1347,9 @@ where
         request: &impl StunRequest,
         mut message: Message<Attribute>,
         recipient: ClientSocket,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) {
-        message.add_attribute(self.new_nonce_attribute(recipient, now_utc));
+        message.add_attribute(self.new_nonce_attribute(recipient, now));
 
         let authenticated_message = match AuthenticatedMessage::new(
             &self.auth_secret,
@@ -1433,11 +1458,25 @@ where
         }
     }
 
+    /// Charges a request with a valid nonce against the sender's budget.
+    fn charge_request_budget(&mut self, sender: ClientSocket, now: Timestamp) {
+        let next_request = self.request_budgets.entry(sender).or_insert(now);
+
+        *next_request = std::cmp::max(*next_request, now) + REQUEST_INTERVAL;
+    }
+
+    /// Whether the sender has used up its burst; never creates an entry, so spoofed senders cost nothing.
+    fn is_over_request_budget(&self, sender: ClientSocket, now: Timestamp) -> bool {
+        self.request_budgets
+            .get(&sender)
+            .is_some_and(|next_request| next_request.duration_since(now) > REQUEST_BURST)
+    }
+
     /// Returns nanoseconds on the monotonic clock that rate limiters use.
-    fn rate_limit_clock(&mut self, now: Instant) -> u64 {
+    fn rate_limit_clock(&mut self, now: Timestamp) -> u64 {
         let epoch = *self.rate_limit_epoch.get_or_insert(now);
 
-        now.saturating_duration_since(epoch).as_nanos() as u64
+        now.duration_since(epoch).as_nanos().max(0) as u64
     }
 
     fn count_rate_limited_drop(&self) {
@@ -1533,8 +1572,8 @@ where
         tracing::info!(target: "relay", channel = %chan.value(), %client, %peer, %allocation, "Channel binding is now deleted (and can be rebound)");
     }
 
-    fn new_nonce_attribute(&self, sender: ClientSocket, now_utc: SystemTime) -> Nonce {
-        Nonce::new(self.nonces.issue(sender, now_utc))
+    fn new_nonce_attribute(&self, sender: ClientSocket, now: Timestamp) -> Nonce {
+        Nonce::new(self.nonces.issue(sender, now))
             .expect("our nonces are valid because they are less than 128 characters long")
     }
 }
@@ -1581,7 +1620,7 @@ fn create_permission_success_response(transaction_id: TransactionId) -> Message<
 struct Allocation {
     /// Data arriving on this port will be forwarded to the client iff there is an active data channel.
     port: AllocationPort,
-    expires_at: Instant,
+    expires_at: Timestamp,
 
     first_relay_addr: IpAddr,
     second_relay_addr: Option<IpAddr>,
@@ -1592,7 +1631,7 @@ struct Allocation {
 #[derive(Debug, Clone)]
 struct Channel {
     /// When the channel expires.
-    expiry: Instant,
+    expiry: Timestamp,
 
     /// The address of the peer that the channel is bound to.
     peer_address: PeerSocket,
@@ -1616,16 +1655,16 @@ struct Channel {
 }
 
 impl Channel {
-    fn refresh(&mut self, now: Instant) {
+    fn refresh(&mut self, now: Timestamp) {
         self.expiry = now + CHANNEL_BINDING_DURATION;
         self.bound = true;
     }
 
-    fn is_expired(&self, now: Instant) -> bool {
+    fn is_expired(&self, now: Timestamp) -> bool {
         self.expiry <= now
     }
 
-    fn can_be_deleted(&self, now: Instant) -> bool {
+    fn can_be_deleted(&self, now: Timestamp) -> bool {
         self.expiry + CHANNEL_REBIND_TIMEOUT <= now
     }
 }
@@ -1647,7 +1686,7 @@ impl Allocation {
 }
 
 impl Allocation {
-    fn is_expired(&self, now: Instant) -> bool {
+    fn is_expired(&self, now: Timestamp) -> bool {
         self.expires_at <= now
     }
 }
@@ -1835,7 +1874,7 @@ fn error_response(
     message
 }
 
-fn earliest(left: Option<Instant>, right: Option<Instant>) -> Option<Instant> {
+fn earliest(left: Option<Timestamp>, right: Option<Timestamp>) -> Option<Timestamp> {
     match (left, right) {
         (None, None) => None,
         (Some(left), Some(right)) => Some(std::cmp::min(left, right)),

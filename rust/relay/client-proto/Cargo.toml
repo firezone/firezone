@@ -13,7 +13,10 @@ fast-random-state = { workspace = true }
 hex = { workspace = true }
 hex-display = { workspace = true }
 is = { workspace = true }
+jiff = { workspace = true }
 logging = { workspace = true }
+otel-attributes = { workspace = true }
+otel-instruments = { workspace = true }
 rand = { workspace = true }
 ringbuffer = { workspace = true }
 smallvec = { workspace = true }

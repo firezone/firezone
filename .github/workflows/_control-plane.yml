@@ -107,7 +107,7 @@ jobs:
           severity: CRITICAL,HIGH
       - name: Upload Trivy scan results to GitHub Security tab
         if: ${{ matrix.image_name == 'portal' }}
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
           category: trivy-portal
@@ -154,6 +154,7 @@ jobs:
           target: runtime
           no-cache-filters: runtime
           context: elixir
+          build-contexts: otel-instruments=rust/libs/connlib/otel-instruments/src
           # The compiler stage is the same as the portal image's, so reuse its cache.
           cache-from: |
             type=gha,scope=portal-ops:${{ env.CACHE_TAG }}

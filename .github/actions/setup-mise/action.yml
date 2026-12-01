@@ -5,7 +5,7 @@ inputs:
   version:
     description: "mise version to install"
     required: false
-    default: "2026.7.7"
+    default: "2026.11.10"
   install_args:
     description: "Arguments to pass to `mise install`"
     required: false
@@ -29,7 +29,7 @@ runs:
       if: ${{ runner.os != 'Windows' }}
       run: echo "MISE_SCAN_PATH=$HOME/.local/share/mise/installs" >> "$GITHUB_ENV"
 
-    - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+    - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       id: mise-1
       continue-on-error: true
       with:
@@ -40,7 +40,7 @@ runs:
         cache_key_prefix: "mise-v2"
         monorepo: false
 
-    - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+    - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       if: ${{ steps.mise-1.outcome == 'failure' }}
       id: mise-2
       continue-on-error: true
@@ -52,7 +52,7 @@ runs:
         cache_key_prefix: "mise-v2"
         monorepo: false
 
-    - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+    - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       if: ${{ steps.mise-2.outcome == 'failure' }}
       with:
         version: ${{ inputs.version }}
@@ -92,7 +92,7 @@ runs:
       if: ${{ inputs.install == 'true' }}
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       with:
-        scan-type: fs
+        scan-type: rootfs
         scan-ref: ${{ env.MISE_SCAN_PATH }}
         scanners: vuln # secrets/misconfig produce noise on bundled stdlib trees
         severity: HIGH,CRITICAL
@@ -100,9 +100,10 @@ runs:
         format: sarif
         output: trivy-mise.sarif
 
+    # Code scanning on a private repository needs Code Security, which portal-ops does not have.
     - name: Upload results to GitHub Security tab
-      if: ${{ always() && inputs.install == 'true' }}
-      uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+      if: ${{ always() && inputs.install == 'true' && !github.event.repository.private }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: trivy-mise.sarif
         category: trivy-mise

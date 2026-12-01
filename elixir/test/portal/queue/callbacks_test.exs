@@ -730,7 +730,7 @@ defmodule Portal.Queue.CallbacksTest do
       :ok = PG.register(ctx.gateway.id)
 
       attrs = policy_authorization_attrs(ctx, %{id: authorization_id})
-      on_flush = Keyword.fetch!(PortalAPI.Client.Channel.policy_authorization_queue_opts(), :on_flush)
+      on_flush = Keyword.fetch!(PortalAPI.Client.Protocol.policy_authorization_queue_opts(), :on_flush)
 
       assert 1 = on_flush.([{attrs, nil}])
       assert Repo.get_by(PolicyAuthorization, id: authorization_id, account_id: ctx.account.id)
@@ -747,7 +747,7 @@ defmodule Portal.Queue.CallbacksTest do
           policy_id: Ecto.UUID.generate()
         })
 
-      on_flush = Keyword.fetch!(PortalAPI.Client.Channel.policy_authorization_queue_opts(), :on_flush)
+      on_flush = Keyword.fetch!(PortalAPI.Client.Protocol.policy_authorization_queue_opts(), :on_flush)
 
       assert 0 = on_flush.([{attrs, nil}])
       refute Repo.get_by(PolicyAuthorization, id: authorization_id, account_id: ctx.account.id)

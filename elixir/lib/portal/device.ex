@@ -22,7 +22,6 @@ defmodule Portal.Device do
     last_seen_remote_ip_location_lat
     last_seen_remote_ip_location_lon
     last_seen_version
-    last_seen_device_v1
     last_seen_at
     last_attested_at
     token_id
@@ -32,7 +31,7 @@ defmodule Portal.Device do
 
   @type t :: %__MODULE__{
           id: Ecto.UUID.t(),
-          type: :client | :gateway,
+          type: :client | :gateway | nil,
           # nil for pre-created gateways until they first connect and report one
           firezone_id: String.t() | nil,
           name: String.t(),
@@ -53,7 +52,6 @@ defmodule Portal.Device do
           last_seen_remote_ip_location_lat: float() | nil,
           last_seen_remote_ip_location_lon: float() | nil,
           last_seen_version: String.t() | nil,
-          last_seen_device_v1: boolean(),
           last_seen_at: DateTime.t() | nil,
           token_id: Ecto.UUID.t() | nil,
           account_id: Ecto.UUID.t(),
@@ -71,6 +69,8 @@ defmodule Portal.Device do
           last_attested_cert_issuer: binary() | nil,
           last_attested_at: DateTime.t() | nil,
           verified_at: DateTime.t() | nil,
+          key_hash: binary() | nil,
+          enrolled_token_id: Ecto.UUID.t() | nil,
           inserted_at: DateTime.t(),
           updated_at: DateTime.t()
         }
@@ -79,6 +79,8 @@ defmodule Portal.Device do
     belongs_to :account, Portal.Account, primary_key: true
     field :id, :binary_id, primary_key: true, autogenerate: true
 
+    # Legacy: a client or gateway record from a binary older than 1.7. A device that a 1.7 or
+    # later binary enrolled has no type.
     field :type, Ecto.Enum, values: [:client, :gateway]
 
     field :firezone_id, :string
@@ -123,6 +125,11 @@ defmodule Portal.Device do
     field :last_attested_at, :utc_datetime_usec
     field :verified_at, :utc_datetime_usec
 
+    # Device identity: the SHA-256 of the key that the device's certificates carry.
+    field :key_hash, :binary
+    # The token whose connect made this row. Counts against that token's enrollment limit.
+    field :enrolled_token_id, :binary_id
+
     # Gateway-only
     has_one :site_device, Portal.SiteDevice, foreign_key: :device_id, references: :id
     has_one :site, through: [:site_device, :site]
@@ -138,8 +145,6 @@ defmodule Portal.Device do
     field :last_seen_remote_ip_location_lat, :float
     field :last_seen_remote_ip_location_lon, :float
     field :last_seen_version, :string
-    # Whether the latest connection used `/device/v1`, which every new device feature requires.
-    field :last_seen_device_v1, :boolean, default: false
     field :last_seen_at, :utc_datetime_usec
     field :token_id, :binary_id
 
@@ -193,8 +198,9 @@ defmodule Portal.Device do
     |> validate_identifiers()
     |> validate_type_rules()
     |> check_constraint(:type, name: :devices_type_check)
-    |> unique_constraint(:firezone_id, name: :devices_account_id_client_firezone_id_index)
-    |> unique_constraint(:firezone_id, name: :devices_account_id_firezone_id_index)
+    |> unique_constraint(:firezone_id, name: :devices_account_id_unkeyed_client_firezone_id_index)
+    |> unique_constraint(:firezone_id, name: :devices_account_id_unkeyed_gateway_firezone_id_index)
+    |> unique_constraint(:key_hash, name: :devices_account_id_key_hash_index)
     |> unique_constraint(:ipv4, name: :devices_account_id_ipv4_index)
     |> unique_constraint(:ipv6, name: :devices_account_id_ipv6_index)
     |> unique_constraint(:hostname, name: :devices_account_id_hostname_index)
@@ -206,6 +212,12 @@ defmodule Portal.Device do
   end
 
   @domain "firezone.network"
+
+  @doc "True when `error` is a unique violation on the index of device keys."
+  def key_hash_taken?(%Postgrex.Error{postgres: %{code: :unique_violation, constraint: constraint}}),
+    do: constraint == "devices_account_id_key_hash_index"
+
+  def key_hash_taken?(_error), do: false
 
   @doc "The domain every client device is reached under, the same in every deployment."
   @spec domain() :: String.t()

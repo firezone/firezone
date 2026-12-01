@@ -183,9 +183,13 @@ impl<'a, 'cx> PollState<'a, 'cx> {
     }
 
     fn poll_dns_responses(&mut self) {
-        self.io
+        if let Err(e) = self
+            .io
             .resolver
-            .poll_responses(self.cx, &mut self.input.dns_responses);
+            .poll_responses(self.cx, &mut self.input.dns_responses)
+        {
+            self.input.error.push(e);
+        }
     }
 
     fn into_input(self) -> Poll<Input> {
@@ -332,6 +336,14 @@ impl Io {
         self.tcp_socket_factory.reset();
         self.udp_socket_factory.reset();
         self.sockets.rebind();
+        self.resolver.send_control(ResolverControl::Reset);
+    }
+
+    /// Like [`Io::reset`] but binds the UDP sockets to a new port that the OS picks.
+    pub fn reset_on_new_port(&mut self) {
+        self.tcp_socket_factory.reset();
+        self.udp_socket_factory.reset();
+        self.sockets.rebind_to_new_port();
         self.resolver.send_control(ResolverControl::Reset);
     }
 
