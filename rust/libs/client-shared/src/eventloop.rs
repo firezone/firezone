@@ -251,7 +251,7 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
                     self.shut_down_tunnel().await?;
-                    self.export_final_metrics().await;
+                    self.into_shutdown_fn().await;
 
                     return Ok(());
                 }
@@ -262,7 +262,7 @@ impl Eventloop {
 
                     // Ignore error from shutdown to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
-                    self.export_final_metrics().await;
+                    self.into_shutdown_fn().await;
 
                     return Err(e);
                 }
@@ -270,22 +270,15 @@ impl Eventloop {
         }
     }
 
-    async fn export_final_metrics(self) {
-        // Close the portal connection first so its final observations are exported too.
-        let (portal_thread, metrics_exporter) = self.into_portal_thread_and_exporter();
-        let _ = portal_thread.await;
+    /// Drops everything else, which closes the portal connection, so its final observations are part of the last metrics export.
+    fn into_shutdown_fn(self) -> impl Future<Output = ()> {
+        let portal_thread = self.portal_thread;
+        let metrics_exporter = self.metrics_exporter;
 
-        metrics_exporter.await;
-    }
-
-    /// Drops everything else, which closes the portal connection.
-    fn into_portal_thread_and_exporter(
-        self,
-    ) -> (
-        async_runtime::ThreadOutput<()>,
-        otel_metrics_export::Exporter,
-    ) {
-        (self.portal_thread, self.metrics_exporter)
+        async move {
+            let _ = portal_thread.await;
+            metrics_exporter.await;
+        }
     }
 
     async fn tick(&mut self) -> Result<ControlFlow<(), ()>, DisconnectError> {
