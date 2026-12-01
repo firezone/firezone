@@ -257,14 +257,6 @@ impl Error {
         }
     }
 
-    /// Classifies a rejected connection attempt by the reason the portal reported.
-    ///
-    /// Returns `None` when nothing in the response marks the failure as permanent, so the
-    /// caller keeps retrying. The portal names permanent rejections with a problem code:
-    /// an unusable token, or a refused client certificate, which it answers with 403 and
-    /// 409 rather than 401. A 401 without a specific code maps to
-    /// [`Error::AuthenticationFailed`], as does one without problem details at all,
-    /// e.g. an error page from an intermediary proxy.
     /// Classifies a close frame by its code. The portal closes with a code in the 4000 range when
     /// the device must not reconnect with the same credential.
     fn from_close_frame(frame: &CloseFrame) -> Option<Self> {
@@ -277,6 +269,14 @@ impl Error {
         }
     }
 
+    /// Classifies a rejected connection attempt by the reason the portal reported.
+    ///
+    /// Returns `None` when nothing in the response marks the failure as permanent, so the
+    /// caller keeps retrying. The portal names permanent rejections with a problem code:
+    /// an unusable token, or a refused client certificate, which it answers with 403 and
+    /// 409 rather than 401. A 401 without a specific code maps to
+    /// [`Error::AuthenticationFailed`], as does one without problem details at all,
+    /// e.g. an error page from an intermediary proxy.
     fn from_rejection(response: &tungstenite::handshake::client::Response) -> Option<Self> {
         let problem = ProblemDetails::from_response(response).unwrap_or_default();
         let detail = problem
