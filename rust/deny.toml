@@ -274,6 +274,7 @@ skip = [
     "indexmap",
     "inout", # See `block-buffer`: cipher 0.5 (chacha20 0.10) uses 0.2; cipher 0.4 (aes, cbc) uses 0.1.
     "itertools", # ingot-macros 0.2 uses itertools 0.15; our crates are on 0.14. Build-time only, as ingot-macros is a proc-macro.
+    "jiff", # `domain` still depends on jiff 0.2; our crates are on 1.x.
     "jni", # hickory 0.26 uses jni 0.22 for Android DNS; tauri/tao/wry/rustls-platform-verifier/ndk still on 0.21. not a problem as they land in different binaries (Android client vs gateway)
     "jni-sys",
     "libloading",
