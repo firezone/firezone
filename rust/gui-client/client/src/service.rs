@@ -459,7 +459,9 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
     ) -> Result<Self> {
-        dns_controller.deactivate()?;
+        if let Err(error) = dns_controller.deactivate() {
+            tracing::warn!("Failed to deactivate DNS control: {error:#}");
+        }
 
         tunnel_bypass_resolver::configure(
             Arc::new(tcp_socket_factory),
@@ -1132,7 +1134,9 @@ pub fn run_smoke_test() -> Result<()> {
     };
     // Deactivate Firezone DNS control in case the system or Tunnel service crashed
     // and we need to recover. <https://github.com/firezone/firezone/issues/4899>
-    dns_controller.deactivate()?;
+    if let Err(error) = dns_controller.deactivate() {
+        tracing::warn!("Failed to deactivate DNS control: {error:#}");
+    }
     let mut signals = signals::Terminate::new()?;
 
     // Couldn't get the loop to work here yet, so SIGHUP is not implemented
