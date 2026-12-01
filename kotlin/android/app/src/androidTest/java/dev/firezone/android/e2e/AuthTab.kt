@@ -15,7 +15,6 @@ import dev.firezone.android.features.auth.AUTH_HTTPS_CALLBACK_PATH
 import dev.firezone.android.features.auth.nonceHash
 import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
-import org.hamcrest.Matchers.anyOf
 import java.util.concurrent.atomic.AtomicReference
 
 private const val AUTH_CALLBACK_HOST = "handle_client_sign_in_callback"
@@ -35,10 +34,13 @@ internal data class AuthAttempt(
 
 // Stands in for the browser: answers the AuthTab with [resultCode] the moment it is launched and
 // records what it was launched with. Needs Espresso Intents to be initialised.
-internal fun stubAuthTab(resultCode: Int): AtomicReference<AuthAttempt> {
+internal fun stubAuthTab(
+    resultCode: Int,
+    callback: AuthCallback = AuthCallback.CUSTOM_SCHEME,
+): AtomicReference<AuthAttempt> {
     val captured = AtomicReference<AuthAttempt>()
 
-    intending(authTabIntent()).respondWithFunction(
+    intending(authTabIntent(callback)).respondWithFunction(
         ActivityResultFunction { intent ->
             val url = checkNotNull(intent.data)
             val attempt =
@@ -48,10 +50,14 @@ internal fun stubAuthTab(resultCode: Int): AtomicReference<AuthAttempt> {
                 )
             captured.set(attempt)
 
-            val httpsHost = intent.getStringExtra(AuthTabIntent.EXTRA_HTTPS_REDIRECT_HOST)
             val result =
                 if (resultCode == Activity.RESULT_OK) {
-                    Intent().setData(if (httpsHost != null) httpsCallbackUri(httpsHost, attempt.state) else callbackUri(attempt.state))
+                    Intent().setData(
+                        when (callback) {
+                            AuthCallback.CUSTOM_SCHEME -> callbackUri(attempt.state)
+                            AuthCallback.HTTPS -> httpsCallbackUri(intent, attempt.state)
+                        },
+                    )
                 } else {
                     null
                 }
@@ -72,30 +78,25 @@ internal fun callbackUri(state: String): Uri =
         .build()
 
 private fun httpsCallbackUri(
-    host: String,
+    authTab: Intent,
     state: String,
 ): Uri =
     Uri
         .Builder()
         .scheme("https")
-        .authority(host)
+        .authority(checkNotNull(authTab.getStringExtra(AuthTabIntent.EXTRA_HTTPS_REDIRECT_HOST)))
         .path(AUTH_HTTPS_CALLBACK_PATH)
-        .encodedFragment(
-            Uri
-                .Builder()
-                .appendQueryParameter("state", state)
-                .appendQueryParameter("fragment", AUTH_FRAGMENT)
-                .build()
-                .encodedQuery,
-        ).build()
+        .encodedFragment(callbackUri(state).encodedQuery)
+        .build()
 
-// Whether the emulator's browser supports Auth Tab decides which redirect the app asks for.
-internal fun authTabIntent(): Matcher<Intent> =
+internal enum class AuthCallback { CUSTOM_SCHEME, HTTPS }
+
+internal fun authTabIntent(callback: AuthCallback = AuthCallback.CUSTOM_SCHEME): Matcher<Intent> =
     allOf(
         hasAction(Intent.ACTION_VIEW),
         hasExtra(AuthTabIntent.EXTRA_LAUNCH_AUTH_TAB, true),
-        anyOf(
-            hasExtra(AuthTabIntent.EXTRA_REDIRECT_SCHEME, AUTH_CALLBACK_SCHEME),
-            hasExtra(AuthTabIntent.EXTRA_HTTPS_REDIRECT_PATH, AUTH_HTTPS_CALLBACK_PATH),
-        ),
+        when (callback) {
+            AuthCallback.CUSTOM_SCHEME -> hasExtra(AuthTabIntent.EXTRA_REDIRECT_SCHEME, AUTH_CALLBACK_SCHEME)
+            AuthCallback.HTTPS -> hasExtra(AuthTabIntent.EXTRA_HTTPS_REDIRECT_PATH, AUTH_HTTPS_CALLBACK_PATH)
+        },
     )

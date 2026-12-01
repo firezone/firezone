@@ -31,6 +31,7 @@ import kotlinx.coroutines.withTimeout
 import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.not
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,10 +69,25 @@ class AuthFlowE2eTest {
         TestRestrictions.bundle.clear()
     }
 
+    @After
+    fun tearDown() {
+        setFakeBrowserEnabled(false)
+    }
+
     @Test
-    fun authTabResultCompletesSignIn() =
+    fun authTabResultCompletesSignInWithCustomSchemeCallback() = authTabResultCompletesSignIn(AuthCallback.CUSTOM_SCHEME)
+
+    @Test
+    fun authTabResultCompletesSignInWithHttpsCallback() {
+        setFakeBrowserEnabled(true)
+        preferences.edit().putString("authUrl", "https://app.firezone.dev").commit()
+
+        authTabResultCompletesSignIn(AuthCallback.HTTPS)
+    }
+
+    private fun authTabResultCompletesSignIn(callback: AuthCallback) =
         runBlocking {
-            val attempt = stubAuthTab(Activity.RESULT_OK)
+            val attempt = stubAuthTab(Activity.RESULT_OK, callback)
 
             launchAuthActivity()
 
@@ -80,7 +96,7 @@ class AuthFlowE2eTest {
             assertTrue(captured.isToken(tokenStore.get()))
             assertEquals(tokenStore.get(), session.config.token)
             assertFalse(pendingAuthSession.hasPendingRequest())
-            intended(authTabIntent())
+            intended(authTabIntent(callback))
             intended(mainActivityHandoffIntent())
             awaitSessionScreen()
         }
