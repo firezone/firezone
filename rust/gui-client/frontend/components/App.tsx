@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import About from "./AboutPage";
-import ColorPalette from "./ColorPalettePage";
 import DeveloperSettingsPage from "./DeveloperSettingsPage";
 import DeviceTrustPage from "./DeviceTrustPage";
 import Diagnostics from "./DiagnosticsPage";
@@ -86,8 +85,6 @@ export default function App() {
     };
   }, []);
 
-  const isDev = import.meta.env.DEV;
-
   return (
     <div className="app-shell">
       <Routes>
@@ -110,10 +107,6 @@ export default function App() {
           element={
             developerSettings?.unlocked ? <Titlebar title="Developer" /> : null
           }
-        />
-        <Route
-          path="/colour-palette"
-          element={<Titlebar title="Colour Palette" />}
         />
       </Routes>
 
@@ -169,13 +162,6 @@ export default function App() {
                     href="/developer-settings"
                   >
                     Developer
-                  </ReactRouterSidebarItem>
-                </li>
-              )}
-              {isDev && (
-                <li className="mt-3 border-t border-border pt-3">
-                  <ReactRouterSidebarItem icon="palette" href="/colour-palette">
-                    Color Palette
                   </ReactRouterSidebarItem>
                 </li>
               )}
@@ -271,7 +257,6 @@ export default function App() {
                 )
               }
             />
-            <Route path="/colour-palette" element={<ColorPalette />} />
           </Routes>
         </main>
       </div>

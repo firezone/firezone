@@ -1,6 +1,5 @@
 import React from "react";
 import home from "remixicon/icons/Buildings/home-line.svg";
-import palette from "remixicon/icons/Design/palette-line.svg";
 import computer from "remixicon/icons/Device/computer-line.svg";
 import database from "remixicon/icons/Device/database-2-line.svg";
 import server from "remixicon/icons/Device/server-line.svg";
@@ -36,7 +35,6 @@ const icons = {
   home,
   information,
   lock,
-  palette,
   search,
   server,
   settings,

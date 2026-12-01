@@ -92,6 +92,16 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert log =~ "Unknown client message"
     end
 
+    test "sends WebSocket pings", ctx do
+      {ws, firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+      [pid] = PG.members(client_id(firezone_id))
+
+      send(pid, :socket_ping)
+
+      assert WebSocketClient.recv_control(ws) == {:ping, ""}
+    end
+
     test "answers WebSocket pings", ctx do
       {ws, _firezone_id} = connect_client(ctx)
       {:ok, _init} = WebSocketClient.recv_message(ws, "init")

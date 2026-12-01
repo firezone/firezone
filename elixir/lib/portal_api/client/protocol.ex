@@ -206,9 +206,17 @@ defmodule PortalAPI.Client.Protocol do
   ##### Forwarding replies from the gateway to the client #####
   #############################################################
 
-  def handle_info({tag, %{type: :gateway, id: gateway_id}, candidates}, socket)
-      when tag in [:ice_candidates, :invalidate_ice_candidates] do
-    Protocol.push(socket, Atom.to_string(tag), %{gateway_id: gateway_id, candidates: candidates})
+  def handle_info({:ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+    Protocol.push(socket, "gateway_ice_candidates", %{gateway_id: gateway_id, candidates: candidates})
+    {:noreply, socket}
+  end
+
+  def handle_info({:invalidate_ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+    Protocol.push(socket, "invalidate_gateway_ice_candidates", %{
+      gateway_id: gateway_id,
+      candidates: candidates
+    })
+
     {:noreply, socket}
   end
 
