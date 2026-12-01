@@ -16,6 +16,7 @@ public struct NetworkSettings: Equatable, Sendable {
   private var dnsResources: [String] = []
   private var matchDomains: [String] = [""]
   private var searchDomain: String?
+  private var captivePortal = false
 
   public init() {}
 
@@ -42,9 +43,15 @@ public struct NetworkSettings: Equatable, Sendable {
     // All properties are fileprivate, so Swift synthesizes a fileprivate memberwise init.
     // This enforces that Payload can only be created within this file (via NetworkSettings methods).
     fileprivate let searchDomain: String?
+    fileprivate let captivePortal: Bool
 
     /// Build NEPacketTunnelNetworkSettings from this payload.
     public func build() -> NEPacketTunnelNetworkSettings {
+      // Behind a captive portal, the interface carries no routes and no DNS servers so the
+      // sign-in page loads on the physical network.
+      let routes4 = captivePortal ? [] : routes4
+      let routes6 = captivePortal ? [] : routes6
+
       // Set tunnel addresses and routes
       let ipv4Settings = NEIPv4Settings(
         addresses: [tunnelAddressIPv4], subnetMasks: ["255.255.255.255"])
@@ -78,7 +85,7 @@ public struct NetworkSettings: Equatable, Sendable {
 
       tunnelNetworkSettings.ipv4Settings = ipv4Settings
       tunnelNetworkSettings.ipv6Settings = ipv6Settings
-      tunnelNetworkSettings.dnsSettings = dnsSettings
+      tunnelNetworkSettings.dnsSettings = captivePortal ? nil : dnsSettings
       tunnelNetworkSettings.mtu = 1280
 
       return tunnelNetworkSettings
@@ -136,6 +143,18 @@ public struct NetworkSettings: Equatable, Sendable {
     return makePayload()
   }
 
+  /// Pause or resume the tunnel for a captive portal
+  /// Returns Payload if settings changed, nil if unchanged or missing required fields
+  public mutating func updateCaptivePortal(_ captivePortal: Bool) -> Payload? {
+    if self.captivePortal == captivePortal {
+      return nil
+    }
+
+    self.captivePortal = captivePortal
+
+    return makePayload()
+  }
+
   // MARK: - Private Helpers
 
   /// Create a Payload from current state, if tunnel addresses are present.
@@ -154,7 +173,8 @@ public struct NetworkSettings: Equatable, Sendable {
       routes4: routes4,
       routes6: routes6,
       matchDomains: matchDomains,
-      searchDomain: searchDomain
+      searchDomain: searchDomain,
+      captivePortal: captivePortal
     )
   }
 }

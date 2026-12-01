@@ -355,6 +355,31 @@ struct NetworkSettingsTests {
 
   // MARK: - Payload Encapsulation Tests
 
+  @Test("Captive portal drops routes and DNS until it clears")
+  func captivePortalPausesTunnel() async throws {
+    var settings = NetworkSettings()
+    _ = settings.updateTunInterface(
+      ipv4: "10.0.0.1",
+      ipv6: "fd00::1",
+      dnsServers: ["1.1.1.1"],
+      searchDomain: nil,
+      routes4: [NetworkSettings.Cidr(address: "0.0.0.0", prefix: 0)],
+      routes6: [NetworkSettings.Cidr(address: "::", prefix: 0)]
+    )
+
+    let paused = settings.updateCaptivePortal(true)?.build()
+    #expect(paused?.ipv4Settings?.includedRoutes?.isEmpty == true)
+    #expect(paused?.ipv6Settings?.includedRoutes?.isEmpty == true)
+    #expect(paused?.dnsSettings == nil)
+
+    #expect(settings.updateCaptivePortal(true) == nil, "Should not emit settings when unchanged")
+
+    let resumed = settings.updateCaptivePortal(false)?.build()
+    #expect(resumed?.ipv4Settings?.includedRoutes?.count == 1)
+    #expect(resumed?.ipv6Settings?.includedRoutes?.count == 1)
+    #expect(resumed?.dnsSettings?.servers == ["1.1.1.1"])
+  }
+
   @Test("Payload cannot be constructed directly - only via NetworkSettings methods")
   func payloadEncapsulation() {
     // Uncomment to verify fileprivate encapsulation (should fail to compile):
