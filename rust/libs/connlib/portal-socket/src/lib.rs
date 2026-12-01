@@ -449,7 +449,7 @@ where
     /// The provided URL must contain a host.
     pub fn disconnected(
         url: LoginUrl<TFinish>,
-        token: impl Into<Option<SecretString>>,
+        token: SecretString,
         user_agent: String,
         make_reconnect_backoff: impl Fn() -> ExponentialBackoff + Send + 'static,
         socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
@@ -461,11 +461,7 @@ where
             was_connected: false,
             url_prototype: url,
             user_agent,
-            headers: token
-                .into()
-                .map(|token| ("X-Authorization", bearer(&token)))
-                .into_iter()
-                .collect(),
+            headers: [("X-Authorization", bearer(&token))].into_iter().collect(),
             state: State::Closed,
             socket_factory,
             waker: None,
