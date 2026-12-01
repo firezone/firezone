@@ -37,7 +37,6 @@ use codec::{CommandCode, Fault, Request};
 #[error("The TPM refuses the device key")]
 pub struct Refused;
 
-/// A P-256 signing key held by the TPM.
 pub struct TpmKey {
     tpm: Box<dyn Connect>,
     private: Vec<u8>,
@@ -177,17 +176,14 @@ impl DeviceKey for TpmKey {
     }
 }
 
-/// Opens connections to a TPM.
 trait Connect: Send + Sync {
     fn connect(&self) -> Result<Box<dyn Transport>>;
 }
 
-/// Sends one command to a TPM and returns its response.
 trait Transport: Send {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>>;
 }
 
-/// A TPM device such as `/dev/tpmrm0`.
 struct Device(PathBuf);
 
 impl Connect for Device {

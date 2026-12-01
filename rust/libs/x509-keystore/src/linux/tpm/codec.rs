@@ -6,7 +6,6 @@
 /// The largest response we accept. `TPM2_Create` returns the biggest one, well below this.
 pub(crate) const MAX_RESPONSE: usize = 4096;
 
-/// A command to the TPM.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Request<'a> {
     /// `TPM2_CreatePrimary` of the owner hierarchy's storage key, with the template of TCG's SRK guidance.
@@ -48,7 +47,6 @@ pub(crate) enum Error {
     Malformed(&'static str),
 }
 
-/// What kind of failure a response code reports.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Fault {
     /// An error about one of the command's handles, sessions or parameters.

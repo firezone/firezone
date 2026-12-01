@@ -303,7 +303,6 @@ const TPM_RC_AUTH_FAIL: u32 = 0x98E;
 const TPM_RC_INTEGRITY: u32 = 0x1DF;
 const TPM_RC_RETRY: u32 = 0x922;
 
-/// What the scripted TPM answers a command with.
 #[derive(Clone)]
 enum Reply {
     Response(Vec<u8>),
@@ -331,7 +330,6 @@ impl Script {
         self.state().sent.clone()
     }
 
-    /// Returns the code and the first handle of each command sent.
     fn commands(&self) -> Vec<(u32, u32)> {
         self.sent()
             .iter()
