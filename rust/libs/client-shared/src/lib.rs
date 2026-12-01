@@ -64,6 +64,10 @@ pub enum Event {
     AllGatewaysOffline { resource_id: ResourceId },
     /// Establishing a tunnel for a resource failed because there are no version-compatible Gateways in the corresponding site.
     GatewayVersionMismatch { resource_id: ResourceId },
+    /// An attempt to reach the portal failed and connlib keeps retrying.
+    ///
+    /// Emitted on every failed attempt, e.g. when a captive portal starts to block the network.
+    PortalUnreachable,
     /// Connlib has been permanently disconnected from the portal and the tunnel has been shut down.
     Disconnected(DisconnectError),
 }
@@ -202,6 +206,9 @@ impl EventStream {
                     }
 
                     return Poll::Ready(Some(Event::GatewayVersionMismatch { resource_id }));
+                }
+                Poll::Ready(Some(UserNotification::PortalUnreachable)) => {
+                    return Poll::Ready(Some(Event::PortalUnreachable));
                 }
                 Poll::Ready(None) | Poll::Pending => {}
             }

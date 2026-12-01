@@ -770,6 +770,7 @@ impl<'a> Handler<'a> {
                 self.send_ipc(ServerMsg::ConnectedToPortal(connected))
                     .await?;
             }
+            client_shared::Event::PortalUnreachable => {}
         }
         Ok(())
     }

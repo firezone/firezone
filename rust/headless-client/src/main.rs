@@ -515,7 +515,7 @@ fn try_main() -> Result<()> {
 
                     analytics::identify(RELEASE.to_owned(), connected.account_slug, None, None);
                 }
-                client_shared::Event::GatewayVersionMismatch { .. } | client_shared::Event::AllGatewaysOffline { .. } => {},
+                client_shared::Event::GatewayVersionMismatch { .. } | client_shared::Event::AllGatewaysOffline { .. } | client_shared::Event::PortalUnreachable => {},
             }
         };
 

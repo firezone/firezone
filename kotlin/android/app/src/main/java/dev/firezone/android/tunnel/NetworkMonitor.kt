@@ -34,6 +34,12 @@ class NetworkMonitor(
         super.onCapabilitiesChanged(network, networkCapabilities)
     }
 
+    // Android checks a network for a captive portal only when it connects. A sign-in that expires
+    // later goes unnoticed until something reports that the network stopped working.
+    fun reportUnreachable(connectivityManager: ConnectivityManager) {
+        lastNetwork?.let { connectivityManager.reportNetworkConnectivity(it, false) }
+    }
+
     override fun onLinkPropertiesChanged(
         network: Network,
         linkProperties: LinkProperties,
