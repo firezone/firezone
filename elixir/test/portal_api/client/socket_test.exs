@@ -1433,6 +1433,65 @@ defmodule PortalAPI.Client.SocketTest do
     end
   end
 
+  describe "connect/3 enrollment limit" do
+    setup do
+      Portal.Config.put_env_override(:portal, PortalAPI.Sockets.RateLimit,
+        refill_rate: 100_000,
+        capacity: 100_000
+      )
+
+      account = account_fixture(limits: %{users_count: 6, connected_devices_per_actor: 10})
+      actor = actor_fixture(account: account, type: :service_account)
+      token = client_token_fixture(account: account, actor: actor, enrollment_limit: 1)
+      %{account: account, token: token, encoded: encode_token(token)}
+    end
+
+    test "records the token on the devices it enrolls", %{token: token, encoded: encoded} do
+      assert {:ok, socket} = connect(Socket, connect_attrs(token: encoded), connect_info: build_connect_info(token: encoded))
+      assert Repo.get_by!(Portal.Device, id: socket.assigns.client.id).enrolled_token_id == token.id
+    end
+
+    test "refuses a new device at the limit and keeps the enrolled one", %{encoded: encoded} do
+      info = build_connect_info(token: encoded)
+      attrs = connect_attrs(external_id: "fz-1")
+      assert {:ok, first} = connect(Socket, attrs, connect_info: info)
+
+      assert connect(Socket, connect_attrs(external_id: "fz-2"), connect_info: info) ==
+               {:error, :enrollment_limit_reached}
+
+      assert {:ok, again} = connect(Socket, attrs, connect_info: info)
+      assert again.assigns.client.id == first.assigns.client.id
+    end
+
+    test "deleting a device frees its place", %{encoded: encoded} do
+      info = build_connect_info(token: encoded)
+      assert {:ok, first} = connect(Socket, connect_attrs(external_id: "fz-1"), connect_info: info)
+      Repo.delete!(first.assigns.client)
+
+      assert {:ok, _socket} = connect(Socket, connect_attrs(external_id: "fz-2"), connect_info: info)
+    end
+
+    test "counts devices with a key", %{account: account, encoded: encoded} do
+      Portal.Config.put_env_override(:portal, :mtls_external_url, "https://mtls.firezone.test/")
+      key = Portal.DeviceCAFixtures.device_key()
+      assert {:ok, _socket} = connect(Socket, connect_attrs([]), connect_info: key_connect_info(account, key, encoded))
+
+      next_key = Portal.DeviceCAFixtures.device_key()
+
+      assert connect(Socket, connect_attrs([]), connect_info: key_connect_info(account, next_key, encoded)) ==
+               {:error, :enrollment_limit_reached}
+    end
+
+    test "a token without a limit enrolls any number of devices", %{account: account} do
+      encoded = client_token_fixture(account: account) |> encode_token()
+      info = build_connect_info(token: encoded)
+
+      for id <- ["fz-1", "fz-2", "fz-3"] do
+        assert {:ok, _socket} = connect(Socket, connect_attrs(external_id: id), connect_info: info)
+      end
+    end
+  end
+
   describe "connect/3 posture rows" do
     setup do
       account = Portal.DevicePostureFixtures.device_posture_account_fixture()

@@ -379,8 +379,9 @@ defmodule Portal.Authentication do
     end
   end
 
+  # A sign-in token belongs to the one device that signed in.
   defp interactive_client_token_changeset(attrs) do
-    %Portal.DeviceToken{}
+    %Portal.DeviceToken{enrollment_limit: 1}
     |> cast(attrs, ~w[secret_nonce nonce_hash account_id actor_id auth_provider_id expires_at]a)
     |> validate_required([:account_id, :actor_id, :auth_provider_id, :expires_at])
     |> validate_length(:secret_nonce, max: 128)

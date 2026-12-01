@@ -168,7 +168,8 @@ defmodule PortalAPI.SocketsTest do
             device_certificate_required: 403,
             device_key_conflict: 409,
             device_key_in_use: 409,
-            device_in_use: 409
+            device_in_use: 409,
+            enrollment_limit_reached: 409
           ] do
         result = Sockets.handle_error(Plug.Test.conn(:get, "/"), reason)
 

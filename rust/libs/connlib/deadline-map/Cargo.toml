@@ -6,6 +6,7 @@ license = { workspace = true }
 
 [dependencies]
 fast-random-state = { workspace = true }
+jiff = { workspace = true }
 
 [lints]
 workspace = true
