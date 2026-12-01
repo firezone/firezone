@@ -13,6 +13,7 @@ use crate::resource as client;
 use crate::tunnel_transition::Transition;
 use connlib_model::{ClientId, ClientOrGatewayId, GatewayId, PublicKey, RelayId, StaticSecret};
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 use rand::SeedableRng;
 use rand::distr::SampleString;
 use sha2::Digest;
@@ -22,7 +23,7 @@ use std::net::SocketAddr;
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
-    time::{Duration, Instant, SystemTime},
+    time::Duration,
 };
 use tracing::debug_span;
 use tunnel_proto::dns::is_subdomain;
@@ -44,7 +45,7 @@ pub struct RealTunnelSystem {
     /// While set and `now` is before the deadline, this client's messages to the
     /// portal are dropped, simulating a client that has not yet reconnected to
     /// the portal after a roam.
-    client_portal_offline_until: Option<(ClientId, Instant)>,
+    client_portal_offline_until: Option<(ClientId, Timestamp)>,
     network: RoutingTable,
     icmp_flows: BTreeMap<FlowId, ResolvedIcmpFlow>,
     udp_flows: BTreeMap<FlowId, ResolvedUdpFlow>,
@@ -93,7 +94,7 @@ impl RealTunnelSystem {
                             portal.search_domain(),
                             listen_port,
                             clock.now(),
-                            clock.now(),
+                            clock.anchor(),
                         )
                     },
                     debug_span!("client", cid = %client_id),
@@ -114,7 +115,7 @@ impl RealTunnelSystem {
                             model.tcp_services.clone(),
                             listen_port,
                             clock.now(),
-                            clock.now(),
+                            clock.anchor(),
                         )
                     },
                     debug_span!("gateway", %gid),
@@ -176,7 +177,7 @@ impl RealTunnelSystem {
         this
     }
 
-    pub(crate) fn now(&self) -> Instant {
+    pub(crate) fn now(&self) -> Timestamp {
         self.clock.now()
     }
 
@@ -263,7 +264,7 @@ impl RealTunnelSystem {
     ) -> Self {
         let mut buffered_transmits = BufferedTransmits::default();
         let now = self.clock.now();
-        let utc_now = self.clock.now();
+        let anchor = self.clock.anchor();
         let mut application_probe = None;
 
         // Act: Apply the transition
@@ -635,7 +636,7 @@ impl RealTunnelSystem {
                 //    The sockets now pass traffic, but the client has not
                 //    reconnected to the portal yet, so any portal-bound message is
                 //    dropped until the portal window elapses.
-                let now = self.clock.now::<Instant>();
+                let now = self.clock.now();
                 let client = self.clients.get_mut(&client_id).unwrap();
                 client.update_interface(ip4, ip6);
                 let added = self.network.add_host(client_id, client, nat_ip4);
@@ -653,7 +654,7 @@ impl RealTunnelSystem {
 
                 // 3. Reconnect to the portal: in prod, we reconnect and receive a
                 //    new `init` message.
-                let now = self.clock.now::<Instant>();
+                let now = self.clock.now();
                 let model_client = &model.clients[&client_id];
                 let client = self.clients.get_mut(&client_id).unwrap();
                 client.exec_mut(|c| {
@@ -691,11 +692,12 @@ impl RealTunnelSystem {
                 // Jumping straight between deadlines instead of ticking stops
                 // reaching relay allocation expiry and candidate invalidation.
                 const TICK: Duration = Duration::from_secs(5);
-                let cut_off = self.clock.now::<Instant>() + duration;
+                let cut_off = self.clock.now() + duration;
 
-                while self.clock.now::<Instant>() < cut_off {
-                    let remaining = cut_off - self.clock.now::<Instant>();
-                    self.clock.tick(remaining.min(TICK));
+                while self.clock.now() < cut_off {
+                    let remaining = cut_off.duration_since(self.clock.now());
+                    self.clock
+                        .tick(Duration::try_from(remaining).unwrap_or_default().min(TICK));
                     self.advance(model, portal, &mut buffered_transmits);
                 }
             }
@@ -779,7 +781,7 @@ impl RealTunnelSystem {
                         receiver.state_mut().update_access_authorization_expiry(
                             client,
                             pool,
-                            Duration::ZERO,
+                            Timestamp::UNIX_EPOCH,
                             now,
                         );
                     }
@@ -812,7 +814,7 @@ impl RealTunnelSystem {
                     portal,
                     &mut buffered_transmits,
                     |c, internet_resource_state| {
-                        c.restart(key, internet_resource_state, now, utc_now)
+                        c.restart(key, internet_resource_state, now, anchor)
                     },
                 );
                 for gateway in self.gateways.values_mut() {
@@ -827,7 +829,7 @@ impl RealTunnelSystem {
                     portal,
                     &mut buffered_transmits,
                     |c, internet_resource_state| {
-                        c.crash(key, internet_resource_state, now, utc_now);
+                        c.crash(key, internet_resource_state, now, anchor);
 
                         Vec::new()
                     },
@@ -841,7 +843,7 @@ impl RealTunnelSystem {
                 clients,
             } => {
                 self.gateways.get_mut(&gateway_id).unwrap().exec_mut(|g| {
-                    g.crash(key, now, utc_now);
+                    g.crash(key, now, anchor);
                     g.update_relays(iter::empty(), self.relays.iter(), now);
                 });
 
@@ -901,7 +903,7 @@ impl RealTunnelSystem {
         &mut self,
         client_id: ClientId,
         portal: &FakePortal,
-        now: Instant,
+        now: Timestamp,
     ) {
         let public_key = self.clients[&client_id].inner().state().public_key();
         for peer in portal.authorized_peers_of(client_id) {
@@ -968,7 +970,7 @@ impl RealTunnelSystem {
         flow: ResolvedIcmpFlow,
         seq: Seq,
         probe_id: ProbeId,
-        now: Instant,
+        now: Timestamp,
     ) {
         let packet = ip_packet::make::icmp_request_packet(
             flow.src,
@@ -985,7 +987,7 @@ impl RealTunnelSystem {
             .exec_mut(|sim| sim.send_probe(probe_id, packet, now));
     }
 
-    fn send_udp_probe(&mut self, flow: ResolvedUdpFlow, probe_id: ProbeId, now: Instant) {
+    fn send_udp_probe(&mut self, flow: ResolvedUdpFlow, probe_id: ProbeId, now: Timestamp) {
         let packet = ip_packet::make::udp_packet(
             flow.src,
             flow.dst,
@@ -1067,7 +1069,7 @@ impl RealTunnelSystem {
         portal: &mut FakePortal,
         buffered_transmits: &mut BufferedTransmits,
     ) {
-        let cut_off = self.clock.now::<Instant>() + Duration::from_secs(20);
+        let cut_off = self.clock.now() + Duration::from_secs(20);
         self.advance_to(model, portal, buffered_transmits, cut_off);
     }
 
@@ -1077,13 +1079,12 @@ impl RealTunnelSystem {
         model: &TunnelModel,
         portal: &mut FakePortal,
         buffered_transmits: &mut BufferedTransmits,
-        cut_off: Instant,
+        cut_off: Timestamp,
     ) {
         let global_dns_records = &model.global_dns_records;
 
-        while self.clock.now::<Instant>() < cut_off {
+        while self.clock.now() < cut_off {
             let now = self.clock.now();
-            let now_utc = self.clock.now::<SystemTime>();
 
             while let Some(transmit) = buffered_transmits.pop(now) {
                 self.dispatch_transmit(transmit, now);
@@ -1111,7 +1112,7 @@ impl RealTunnelSystem {
                 })
                 .collect::<Vec<_>>();
             for relay in self.relays.values_mut() {
-                relay.step(buffered_transmits, now, now_utc);
+                relay.step(buffered_transmits, now);
             }
 
             for (id, event) in gateway_events {
@@ -1154,7 +1155,7 @@ impl RealTunnelSystem {
         }
     }
 
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         iter::empty()
             .chain(self.clients.values_mut().flat_map(|c| c.poll_timeout()))
             .chain(self.gateways.values_mut().flat_map(|g| g.poll_timeout()))
@@ -1167,7 +1168,7 @@ impl RealTunnelSystem {
     /// This function is basically the "network layer" of our tests.
     /// The [`RoutingTable`] passes the packet through the NAT devices on its
     /// way, which may translate or drop it.
-    fn dispatch_transmit(&mut self, transmit: Transmit, at: Instant) {
+    fn dispatch_transmit(&mut self, transmit: Transmit, at: Timestamp) {
         let Some((host, transmit)) = self.network.route(transmit, at) else {
             return;
         };
@@ -1513,8 +1514,7 @@ impl RealTunnelSystem {
         }
     }
 
-    fn deploy_new_relays(&mut self, new_relays: BTreeMap<RelayId, Host<u64>>, now: Instant) {
-        let now_utc = self.clock.now::<SystemTime>();
+    fn deploy_new_relays(&mut self, new_relays: BTreeMap<RelayId, Host<u64>>, now: Timestamp) {
         let disconnected = self
             .relays
             .keys()
@@ -1528,7 +1528,7 @@ impl RealTunnelSystem {
                 (
                     relay_id,
                     relay.map(
-                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now_utc),
+                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now),
                         debug_span!("relay", %relay_id),
                     ),
                 )
@@ -1561,10 +1561,8 @@ impl RealTunnelSystem {
     fn reboot_relays_while_partitioned(
         &mut self,
         new_relays: BTreeMap<RelayId, Host<u64>>,
-        now: Instant,
+        now: Timestamp,
     ) {
-        let now_utc = self.clock.now::<SystemTime>();
-
         for relay in self.relays.values() {
             self.network.remove_host(relay);
         }
@@ -1575,7 +1573,7 @@ impl RealTunnelSystem {
                 (
                     rid,
                     relay.map(
-                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now_utc),
+                        |seed, ip4, ip6| RealRelay::new(seed, ip4, ip6, now),
                         debug_span!("relay", %rid),
                     ),
                 )
@@ -1681,7 +1679,7 @@ fn on_gateway_event(
     relays: &BTreeMap<RelayId, Host<RealRelay>>,
     portal: &mut FakePortal,
     model: &TunnelModel,
-    now: Instant,
+    now: Timestamp,
 ) {
     match event {
         GatewayEvent::AddedIceCandidates {

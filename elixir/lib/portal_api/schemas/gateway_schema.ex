@@ -10,6 +10,7 @@ defmodule PortalAPI.Schemas.Gateway do
              internal: [
                :account_id,
                :key_hash,
+               :enrolled_token_id,
                :actor,
                :actor_id,
                :attested?,

@@ -30,9 +30,9 @@ pub fn is_in_device_domain(domain: &dns_types::DomainName) -> bool {
 use crate::dns::pattern::Candidate;
 use anyhow::Result;
 use dns_types::DoHUrl;
+use jiff::Timestamp;
 use logging::err_with_src;
 use std::net::SocketAddr;
-use std::time::Instant;
 
 pub const DNS_PORT: u16 = 53;
 
@@ -77,7 +77,7 @@ pub struct RecursiveResponse {
     pub transport: Transport,
 
     /// When we sent the query, used to measure the lookup duration on completion.
-    pub started_at: Instant,
+    pub started_at: Timestamp,
 
     /// Whether the query was recursed locally or through the tunnel.
     pub recursion: Recursion,

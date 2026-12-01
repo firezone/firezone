@@ -165,7 +165,13 @@ defmodule PortalAPI.Client.Socket do
         {:error, :device_identity_conflict}
 
       {:error, reason}
-      when reason in [:device_certificate_invalid, :device_key_conflict, :device_in_use] ->
+      when reason in [
+             :device_certificate_invalid,
+             :device_key_conflict,
+             :device_in_use,
+             :enrollment_limit_reached,
+             :invalid_token
+           ] ->
         OpenTelemetry.Tracer.set_status(:error, Atom.to_string(reason))
         {:error, reason}
 
@@ -805,8 +811,7 @@ defmodule PortalAPI.Client.Socket do
 
       changeset
       |> Portal.Devices.put_free_slug(subject.account.id, Portal.Devices.owner_name(subject.actor))
-      |> Safe.scoped(subject)
-      |> Safe.insert()
+      |> Portal.Devices.enroll(subject)
       |> case do
         {:error, %Ecto.Changeset{errors: errors} = failed} when attempt < 3 ->
           if Keyword.has_key?(errors, :slug) do

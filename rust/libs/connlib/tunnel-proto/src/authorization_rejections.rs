@@ -2,8 +2,8 @@ use crate::expiring_map::ExpiringMap;
 use crate::p2p_control::no_authorization::{self, NoAuthorization};
 use connlib_model::ClientId;
 use ip_packet::IpPacket;
+use jiff::{SignedDuration, Timestamp};
 use std::net::IpAddr;
-use std::time::{Duration, Instant};
 
 /// Limits authorization rejection events per client and destination IP.
 #[derive(Default)]
@@ -16,7 +16,7 @@ impl AuthorizationRejections {
         &mut self,
         client: ClientId,
         rejection: NoAuthorization,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<IpPacket> {
         let key = (client, rejection.dst);
         if self
@@ -31,16 +31,16 @@ impl AuthorizationRejections {
             .inspect_err(|e| tracing::trace!("Failed to create `NoAuthorization` event: {e:#}"))
             .ok()?;
         self.recently_notified
-            .insert(key, (), now, Duration::from_secs(2));
+            .insert(key, (), now, SignedDuration::from_secs(2));
 
         Some(event)
     }
 
-    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self) -> Option<Timestamp> {
         self.recently_notified.poll_timeout()
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         self.recently_notified.handle_timeout(now);
         while self.recently_notified.poll_event().is_some() {}
     }
@@ -50,20 +50,22 @@ impl AuthorizationRejections {
 mod tests {
     use super::*;
     use crate::p2p_control::no_authorization::Protocol;
+    use std::time::Duration;
+
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test_case::test_case(0, false; "same instant")]
     #[test_case::test_case(1999, false; "within two seconds")]
     #[test_case::test_case(2000, true; "after two seconds")]
     fn retries_on_rejected_traffic(milliseconds: u64, expected: bool) {
         let mut rejections = AuthorizationRejections::default();
-        let now = Instant::now();
         let client = ClientId::from_u128(1);
         let rejection = rejection("10.0.0.1", 443);
 
-        assert!(rejections.on_rejected(client, rejection, now).is_some());
-        assert!(rejections.on_rejected(client, rejection, now).is_none());
+        assert!(rejections.on_rejected(client, rejection, T0).is_some());
+        assert!(rejections.on_rejected(client, rejection, T0).is_none());
         let retry =
-            rejections.on_rejected(client, rejection, now + Duration::from_millis(milliseconds));
+            rejections.on_rejected(client, rejection, T0 + Duration::from_millis(milliseconds));
 
         assert_eq!(retry.is_some(), expected);
     }
@@ -71,25 +73,24 @@ mod tests {
     #[test]
     fn limits_each_client_and_ip_independently_of_ports() {
         let mut rejections = AuthorizationRejections::default();
-        let now = Instant::now();
         let client = ClientId::from_u128(1);
         let other_client = ClientId::from_u128(2);
         let first = rejection("10.0.0.1", 443);
         let other_port = rejection("10.0.0.1", 80);
         let other_ip = rejection("10.0.0.2", 443);
 
-        assert!(rejections.on_rejected(client, first, now).is_some());
-        assert!(rejections.on_rejected(client, other_port, now).is_none());
-        assert!(rejections.on_rejected(client, other_ip, now).is_some());
-        assert!(rejections.on_rejected(other_client, first, now).is_some());
+        assert!(rejections.on_rejected(client, first, T0).is_some());
+        assert!(rejections.on_rejected(client, other_port, T0).is_none());
+        assert!(rejections.on_rejected(client, other_ip, T0).is_some());
+        assert!(rejections.on_rejected(other_client, first, T0).is_some());
 
         assert!(
             rejections
-                .on_rejected(client, first, now + Duration::from_secs(1))
+                .on_rejected(client, first, T0 + Duration::from_secs(1))
                 .is_none()
         );
         let expires_at = rejections.poll_timeout().unwrap();
-        assert_eq!(expires_at, now + Duration::from_secs(2));
+        assert_eq!(expires_at, T0 + Duration::from_secs(2));
         rejections.handle_timeout(expires_at);
         assert_eq!(rejections.poll_timeout(), None);
 
