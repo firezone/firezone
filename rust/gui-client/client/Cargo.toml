@@ -88,7 +88,7 @@ gui-ipc-msg = { workspace = true }
 hex = { workspace = true }
 ip-packet = { workspace = true }
 ip_network = { workspace = true }
-jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+jiff = { workspace = true, features = ["tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 keyring-core = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }
@@ -97,8 +97,8 @@ otel-attributes = { workspace = true }
 otel-metrics-export = { workspace = true }
 output_vt100 = { workspace = true }
 parking_lot = { workspace = true }
-phoenix-channel = { workspace = true }
 png = { workspace = true } # `png` is mostly free since we already need it for Tauri
+portal-socket = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 rustls = { workspace = true, features = ["ring"] }

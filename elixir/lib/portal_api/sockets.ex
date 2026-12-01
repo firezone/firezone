@@ -180,6 +180,16 @@ defmodule PortalAPI.Sockets do
           "machine, clear its state directory."
       )
 
+  def handle_error(conn, :enrollment_limit_reached),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :enrollment_limit_reached,
+        "This token has enrolled as many devices as its limit allows. Delete a device or " <>
+          "use another token."
+      )
+
   def handle_error(conn, :device_in_use),
     do:
       ProblemDetails.send_with_code(

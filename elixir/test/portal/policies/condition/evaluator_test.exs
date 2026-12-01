@@ -1035,10 +1035,14 @@ defmodule Portal.Policies.EvaluatorTest do
     test "combines expiries from conditions and postures", ctx do
       always = Enum.map(~w[M T W R F S U], &"#{&1}/00:00-23:59/UTC")
       timed = %{property: :current_utc_datetime, operator: :is_in_day_of_week_time_ranges, values: always}
+      now = ~U[2026-06-03 12:00:00Z]
+      Portal.Config.put_env_override(:portal, :current_time_fn, fn -> now end)
+      fresh = %Portal.Intune.Device{last_sync_at: DateTime.add(now, -600)}
+      client = %{ctx.verified | posture: %{intune: [fresh]}}
 
-      assert {:ok, %DateTime{} = from_conditions} = ensure_policy_conforms(%{device_trust: :none, conditions: [timed], postures: nil}, ctx.verified, nil)
-      assert {:ok, %DateTime{} = from_postures} = ensure_policy_conforms(%{device_trust: :none, conditions: [], postures: ctx.postures}, ctx.verified, nil)
-      assert {:ok, combined} = ensure_policy_conforms(%{device_trust: :none, conditions: [timed], postures: ctx.postures}, ctx.verified, nil)
+      assert {:ok, %DateTime{} = from_conditions} = ensure_policy_conforms(%{device_trust: :none, conditions: [timed], postures: nil}, client, nil)
+      assert {:ok, %DateTime{} = from_postures} = ensure_policy_conforms(%{device_trust: :none, conditions: [], postures: ctx.postures}, client, nil)
+      assert {:ok, combined} = ensure_policy_conforms(%{device_trust: :none, conditions: [timed], postures: ctx.postures}, client, nil)
       assert combined == Enum.min([from_conditions, from_postures], DateTime)
     end
 
@@ -1081,13 +1085,15 @@ defmodule Portal.Policies.EvaluatorTest do
       timed = %{property: :current_utc_datetime, operator: :is_in_day_of_week_time_ranges, values: always}
       policy = %{device_trust: :organization, conditions: [timed], postures: nil}
       client = %{ctx.verified | attested?: true}
+      now = ~U[2026-06-03 12:00:00Z]
+      Portal.Config.put_env_override(:portal, :current_time_fn, fn -> now end)
 
       assert {:ok, %DateTime{} = window_end} = ensure_policy_conforms(%{policy | device_trust: :none}, client, nil)
 
-      sooner = DateTime.add(DateTime.utc_now(), 1, :second)
+      sooner = DateTime.add(now, 1, :second)
       assert ensure_policy_conforms(policy, %{client | attested_until: sooner}, nil) == {:ok, sooner}
 
-      later = DateTime.add(DateTime.utc_now(), 2, :day)
+      later = DateTime.add(now, 2, :day)
       assert ensure_policy_conforms(policy, %{client | attested_until: later}, nil) == {:ok, window_end}
     end
 

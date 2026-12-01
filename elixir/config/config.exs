@@ -701,8 +701,7 @@ config :portal, PortalAPI.Sockets.RateLimit,
   capacity: 1
 
 # Device certificates per token and per account. Each one is a Key Vault signature, and the
-# vault's limit is shared by every account in the region. A device asks about every two months,
-# and ephemeral devices that share a token ask at every start.
+# vault's limit is shared by every account in the region. A device asks about every two months.
 config :portal, PortalAPI.DeviceCertificateController,
   token_refill_rate: 1,
   token_capacity: 60,

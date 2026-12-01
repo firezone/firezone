@@ -558,7 +558,7 @@ defmodule PortalAPI.Gateway.Connection do
     @dialyzer {:no_opaque, [insert_gateway: 2]}
     defp insert_gateway(changeset, subject) do
       with :ok <- Portal.Devices.RegistrationRateLimit.check(subject.account) do
-        changeset |> Safe.scoped(subject) |> Safe.insert()
+        Portal.Devices.enroll(changeset, subject)
       end
     end
 

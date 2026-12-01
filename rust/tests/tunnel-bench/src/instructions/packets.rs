@@ -1,5 +1,5 @@
+use jiff::Timestamp;
 use std::collections::VecDeque;
-use std::time::Instant;
 
 use crate::callgrind;
 use crate::fixture::{AnyHost, Host, Resource, connect, tun_batches};
@@ -26,7 +26,7 @@ pub enum Direction {
 pub struct Packets {
     host: AnyHost,
     inputs: VecDeque<Input>,
-    now: Instant,
+    now: Timestamp,
 }
 
 enum Input {
@@ -97,7 +97,7 @@ fn send<R: tunnel::Role>(
     host: &mut Host<R>,
     inputs: &mut VecDeque<Input>,
     count: usize,
-    now: Instant,
+    now: Timestamp,
 ) {
     let mut delivered = 0;
 

@@ -6,14 +6,14 @@
 
 use fast_random_state::FastRandomState;
 use ip_packet::{Icmpv4Type, Icmpv6Type, IpPacket, Protocol};
+use jiff::{SignedDuration, Timestamp};
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::{Duration, Instant};
 
 #[derive(Default, Debug)]
 pub(crate) struct ConnTrack {
-    initiated: HashMap<Key, Instant, FastRandomState>,
-    received: HashMap<Key, Instant, FastRandomState>,
+    initiated: HashMap<Key, Timestamp, FastRandomState>,
+    received: HashMap<Key, Timestamp, FastRandomState>,
 }
 
 /// Which side opened a tracked flow.
@@ -29,7 +29,7 @@ impl ConnTrack {
     /// Remembers the packet's flow as one that we opened. Replies to flows
     /// that the peer opened are ignored: those flows must keep passing the
     /// inbound filter, so that they stop once their authorization is gone.
-    pub(crate) fn record_outbound_as_originator(&mut self, packet: &IpPacket, now: Instant) {
+    pub(crate) fn record_outbound_as_originator(&mut self, packet: &IpPacket, now: Timestamp) {
         if is_echo_reply(packet) {
             return;
         }
@@ -59,7 +59,7 @@ impl ConnTrack {
     }
 
     /// Record an inbound packet of a flow the *peer* opened to us.
-    pub(crate) fn record_inbound(&mut self, packet: &IpPacket, now: Instant) {
+    pub(crate) fn record_inbound(&mut self, packet: &IpPacket, now: Timestamp) {
         if is_echo_reply(packet) {
             return;
         }
@@ -182,12 +182,9 @@ impl ConnTrack {
         None
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         for map in [&mut self.initiated, &mut self.received] {
-            for _ in map
-                .extract_if(|key, last_seen| now.saturating_duration_since(*last_seen) >= ttl(key))
-            {
-            }
+            for _ in map.extract_if(|key, last_seen| now.duration_since(*last_seen) >= ttl(key)) {}
         }
     }
 }
@@ -205,11 +202,11 @@ struct Key {
 }
 
 // RFC 5382 REQ-5 floor for an established connection: 2h4m (see `nat_table`).
-const TCP_TTL: Duration = Duration::from_secs(60 * 60 * 2 + 60 * 4);
-const UDP_TTL: Duration = Duration::from_secs(60 * 2);
-const ICMP_TTL: Duration = Duration::from_secs(60 * 2);
+const TCP_TTL: SignedDuration = SignedDuration::from_secs(60 * 60 * 2 + 60 * 4);
+const UDP_TTL: SignedDuration = SignedDuration::from_secs(60 * 2);
+const ICMP_TTL: SignedDuration = SignedDuration::from_secs(60 * 2);
 
-fn ttl(key: &Key) -> Duration {
+fn ttl(key: &Key) -> SignedDuration {
     match key.local {
         Protocol::Tcp(_) => TCP_TTL,
         Protocol::Udp(_) => UDP_TTL,
@@ -241,14 +238,15 @@ mod tests {
     use ip_packet::make;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test]
     fn records_outbound_admits_reply() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let outbound = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 53535, 8080, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&outbound, now);
+        ct.record_outbound_as_originator(&outbound, T0);
 
         let reply = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 8080, 53535, &[])
             .expect("valid packet");
@@ -258,11 +256,10 @@ mod tests {
     #[test]
     fn unrelated_inbound_is_not_return_traffic() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let outbound = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 53535, 8080, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&outbound, now);
+        ct.record_outbound_as_originator(&outbound, T0);
 
         // Different source port — not the reply we expected.
         let unrelated = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 9999, 53535, &[])
@@ -273,11 +270,10 @@ mod tests {
     #[test]
     fn peer_opened_flow_is_not_return_traffic() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let inbound = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 40000, 80, &[])
             .expect("valid packet");
-        ct.record_inbound(&inbound, now);
+        ct.record_inbound(&inbound, T0);
 
         let next = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 40000, 80, &[1])
             .expect("valid packet");
@@ -295,11 +291,10 @@ mod tests {
     #[test]
     fn an_error_we_may_send_is_not_one_we_would_accept() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let inbound = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 40000, 80, &[])
             .expect("valid packet");
-        ct.record_inbound(&inbound, now);
+        ct.record_inbound(&inbound, T0);
 
         let error = make::icmp_dest_unreachable_network(&inbound).expect("valid packet");
 
@@ -310,15 +305,14 @@ mod tests {
     #[test]
     fn continued_traffic_keeps_initiated_flow_alive() {
         let mut ct = ConnTrack::default();
-        let start = Instant::now();
 
         let outbound = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 53535, 8080, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&outbound, start);
+        ct.record_outbound_as_originator(&outbound, T0);
 
-        ct.record_outbound_as_originator(&outbound, start + UDP_TTL - Duration::from_secs(1));
+        ct.record_outbound_as_originator(&outbound, T0 + UDP_TTL - SignedDuration::from_secs(1));
 
-        ct.handle_timeout(start + UDP_TTL + Duration::from_secs(1));
+        ct.handle_timeout(T0 + UDP_TTL + SignedDuration::from_secs(1));
 
         let reply = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 8080, 53535, &[])
             .expect("valid packet");
@@ -328,15 +322,14 @@ mod tests {
     #[test]
     fn reply_to_peer_opened_flow_does_not_create_exemption() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let inbound = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 40000, 80, &[])
             .expect("valid packet");
-        ct.record_inbound(&inbound, now);
+        ct.record_inbound(&inbound, T0);
 
         let reply = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 80, 40000, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&reply, now);
+        ct.record_outbound_as_originator(&reply, T0);
 
         let next = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 40000, 80, &[1])
             .expect("valid packet");
@@ -346,13 +339,12 @@ mod tests {
     #[test]
     fn entries_expire_after_ttl() {
         let mut ct = ConnTrack::default();
-        let start = Instant::now();
 
         let outbound = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 53535, 8080, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&outbound, start);
+        ct.record_outbound_as_originator(&outbound, T0);
 
-        ct.handle_timeout(start + UDP_TTL + Duration::from_secs(1));
+        ct.handle_timeout(T0 + UDP_TTL + SignedDuration::from_secs(1));
 
         let reply = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 8080, 53535, &[])
             .expect("valid packet");
@@ -362,11 +354,10 @@ mod tests {
     #[test]
     fn icmp_echo_reply_admitted_via_identifier() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let request =
             make::icmp_request_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 1, 42, &[]).expect("valid");
-        ct.record_outbound_as_originator(&request, now);
+        ct.record_outbound_as_originator(&request, T0);
 
         let reply =
             make::icmp_reply_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 1, 42, &[]).expect("valid");
@@ -379,15 +370,14 @@ mod tests {
         let local = local.parse::<IpAddr>().unwrap();
         let peer = peer.parse::<IpAddr>().unwrap();
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
         let inbound = make::icmp_request_packet(peer, local, 1, 42, &[]).unwrap();
         let outbound = make::icmp_request_packet(local, peer, 2, 42, &[]).unwrap();
         let our_reply = make::icmp_reply_packet(local, peer, 1, 42, &[]).unwrap();
         let peer_reply = make::icmp_reply_packet(peer, local, 2, 42, &[]).unwrap();
-        ct.record_inbound(&inbound, now);
+        ct.record_inbound(&inbound, T0);
 
         assert_eq!(ct.outbound_flow_originator(&outbound), None);
-        ct.record_outbound_as_originator(&outbound, now);
+        ct.record_outbound_as_originator(&outbound, T0);
 
         assert_eq!(ct.outbound_flow_originator(&outbound), Some(Originator::Us));
         assert_eq!(
@@ -411,12 +401,11 @@ mod tests {
         let local = local.parse::<IpAddr>().unwrap();
         let peer = peer.parse::<IpAddr>().unwrap();
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
         let outbound = make::icmp_reply_packet(local, peer, 1, 42, &[]).unwrap();
         let inbound = make::icmp_reply_packet(peer, local, 1, 42, &[]).unwrap();
 
-        ct.record_outbound_as_originator(&outbound, now);
-        ct.record_inbound(&inbound, now);
+        ct.record_outbound_as_originator(&outbound, T0);
+        ct.record_inbound(&inbound, T0);
 
         assert!(!ct.is_return_traffic(&inbound));
         assert_eq!(ct.outbound_flow_originator(&outbound), None);
@@ -425,11 +414,10 @@ mod tests {
     #[test]
     fn ipv4_and_ipv6_flows_with_same_ports_do_not_alias() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let v4_outbound = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 5353, 5353, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&v4_outbound, now);
+        ct.record_outbound_as_originator(&v4_outbound, T0);
 
         // A v6 reply on the same port pair must NOT count as return traffic.
         let v6_reply = make::udp_packet(
@@ -446,21 +434,20 @@ mod tests {
     #[test]
     fn outbound_originator_follows_who_opened_the_flow() {
         let mut ct = ConnTrack::default();
-        let now = Instant::now();
 
         let ours = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 53535, 8080, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&ours, now);
+        ct.record_outbound_as_originator(&ours, T0);
         assert_eq!(ct.outbound_flow_originator(&ours), Some(Originator::Us));
 
         let inbound = make::udp_packet(ip(10, 0, 0, 2), ip(10, 0, 0, 1), 40000, 80, &[])
             .expect("valid packet");
-        ct.record_inbound(&inbound, now);
+        ct.record_inbound(&inbound, T0);
 
         // Our reply belongs to the peer's flow, not to one we opened.
         let reply = make::udp_packet(ip(10, 0, 0, 1), ip(10, 0, 0, 2), 80, 40000, &[])
             .expect("valid packet");
-        ct.record_outbound_as_originator(&reply, now);
+        ct.record_outbound_as_originator(&reply, T0);
         assert_eq!(ct.outbound_flow_originator(&reply), Some(Originator::Peer));
     }
 

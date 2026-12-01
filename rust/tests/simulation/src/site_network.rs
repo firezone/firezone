@@ -9,11 +9,11 @@ use dns_types::DomainName;
 use ip_network::IpNetwork;
 use ip_network_table::IpNetworkTable;
 use ip_packet::{IcmpEchoHeader, Icmpv4Type, Icmpv6Type, IpPacket};
+use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter,
     net::{IpAddr, SocketAddr},
-    time::Instant,
 };
 
 /// The routing table of the network behind a site's Gateways.
@@ -82,7 +82,7 @@ impl SiteNetwork {
     pub(crate) fn new(
         routes: Routes,
         tcp_services: BTreeMap<DomainName, BTreeSet<u16>>,
-        now: Instant,
+        now: Timestamp,
     ) -> Self {
         let tcp_services = tcp_services
             .into_iter()
@@ -125,7 +125,7 @@ impl SiteNetwork {
         &mut self,
         packet: IpPacket,
         resolved_to: impl Fn(&DomainName, IpAddr) -> bool,
-        now: Instant,
+        now: Timestamp,
     ) -> Delivery {
         let request_received = is_request(&packet);
 
@@ -216,12 +216,12 @@ impl SiteNetwork {
     pub(crate) fn poll_dns_answers(
         &mut self,
         global_dns_records: &DnsRecords,
-        now: Instant,
+        now: Timestamp,
     ) -> Vec<IpPacket> {
         self.dns_servers.poll_answers(global_dns_records, now)
     }
 
-    pub(crate) fn poll_tcp_servers(&mut self, now: Instant) -> Vec<IpPacket> {
+    pub(crate) fn poll_tcp_servers(&mut self, now: Timestamp) -> Vec<IpPacket> {
         self.tcp_services
             .values_mut()
             .chain([&mut self.closed_tcp_ports])
