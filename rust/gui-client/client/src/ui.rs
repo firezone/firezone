@@ -117,10 +117,6 @@ impl Requests {
         self.send(ControllerRequest::SignOut);
     }
 
-    fn update_state(&self) {
-        self.send(ControllerRequest::UpdateState);
-    }
-
     fn reset_client_settings(&self) {
         self.send(ControllerRequest::ResetClientSettings);
     }
@@ -204,7 +200,6 @@ impl Requests {
 /// The root of the window.
 pub(crate) fn app() -> impl IntoElement {
     let ui = Ui::get();
-    use_hook(|| ui.requests.update_state());
     let preferred = Platform::get().current_window().preferred_theme;
     let mut freya_theme = use_init_theme(|| theme::theme(*preferred.peek()));
     use_side_effect(move || freya_theme.set(theme::theme(*preferred.read())));

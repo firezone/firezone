@@ -591,33 +591,22 @@ impl Window {
         .unwrap();
     }
 
-    /// The next request, skipping the state refresh every window asks for when it opens.
     fn next_request(&mut self) -> ControllerRequest {
-        loop {
-            let request = self
-                .rt
-                .block_on(async {
-                    tokio::time::timeout(Duration::from_secs(1), self.requests.recv()).await
-                })
-                .expect("no request within 1s")
-                .unwrap();
-
-            if !matches!(request, ControllerRequest::UpdateState) {
-                return request;
-            }
-        }
+        self.rt
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(1), self.requests.recv()).await
+            })
+            .expect("no request within 1s")
+            .unwrap()
     }
 
     fn no_request(&mut self) -> bool {
-        loop {
-            match self.rt.block_on(async {
+        !matches!(
+            self.rt.block_on(async {
                 tokio::time::timeout(Duration::from_millis(200), self.requests.recv()).await
-            }) {
-                Ok(Some(ControllerRequest::UpdateState)) => continue,
-                Ok(Some(_)) => return false,
-                Ok(None) | Err(_) => return true,
-            }
-        }
+            }),
+            Ok(Some(_))
+        )
     }
 
     fn texts(&self) -> Vec<String> {
