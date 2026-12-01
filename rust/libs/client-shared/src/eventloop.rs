@@ -281,9 +281,9 @@ impl Eventloop {
 
         // Close the portal connection first so its final observations are exported too.
         drop((portal_cmd_tx, portal_event_rx));
-        let _ = tokio::time::timeout(Duration::from_secs(1), portal_thread).await;
+        let _ = portal_thread.await;
 
-        metrics_exporter.shutdown().await;
+        metrics_exporter.await;
     }
 
     async fn tick(&mut self) -> Result<ControlFlow<(), ()>, DisconnectError> {
