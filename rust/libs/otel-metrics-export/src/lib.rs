@@ -33,7 +33,7 @@ const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Handle to the thread exporting metrics to the portal.
 ///
-/// Dropping it stops the thread.
+/// Dropping it makes the thread export once more and stop; awaiting it also waits for that.
 pub struct Exporter {
     config: watch::Sender<Option<Config>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
@@ -97,6 +97,24 @@ impl Exporter {
     }
 }
 
+impl IntoFuture for Exporter {
+    type Output = ();
+    type IntoFuture = futures::future::BoxFuture<'static, ()>;
+
+    fn into_future(mut self) -> Self::IntoFuture {
+        let thread = self.thread.take();
+        drop(self);
+
+        Box::pin(async move {
+            let Some(thread) = thread else { return };
+
+            if let Err(e) = thread.await {
+                tracing::debug!("Metrics export thread failed: {e:#}");
+            }
+        })
+    }
+}
+
 #[derive(Clone)]
 struct Config {
     endpoint: Url,
@@ -157,7 +175,17 @@ async fn run(
         match wait_until(deadline, &mut config).await {
             Wake::Deadline => {}
             Wake::ConfigChanged => continue,
-            Wake::Closed => return,
+            Wake::Closed => {
+                match export(&current, &mut connection).await {
+                    Ok(Some(response)) if !response.status().is_success() => {
+                        tracing::debug!(status = %response.status(), "Failed to export metrics on shutdown");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!("Failed to export metrics on shutdown: {e:#}"),
+                }
+
+                return;
+            }
         }
 
         last_export = Instant::now();
