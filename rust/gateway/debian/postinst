@@ -6,12 +6,16 @@ systemd-sysusers firezone-gateway.conf
 
 #DEBHELPER#
 
+# The tests run this script against a scratch directory.
+STATE_DIR="${FIREZONE_GATEWAY_STATE_DIR:-/var/lib/firezone}"
+CONFIG_DIR="${FIREZONE_GATEWAY_CONFIG_DIR:-/etc/firezone}"
+
 # The Gateway's ID, derived from `/etc/machine-id`. It goes into the state directory rather than
 # FIREZONE_ID, which is left for operators who run a Gateway without a device key. Older versions
 # set FIREZONE_ID, so the ID is written again when the preset file still has it.
-GATEWAY_ID_FILE=/var/lib/firezone/gateway_id
-if [ ! -s "$GATEWAY_ID_FILE" ] || grep -q '^FIREZONE_ID=' /etc/firezone/gateway-preset-env 2>/dev/null; then
-    install -d -m 0700 -o firezone -g firezone /var/lib/firezone
+GATEWAY_ID_FILE="$STATE_DIR/gateway_id"
+if [ ! -s "$GATEWAY_ID_FILE" ] || grep -q '^FIREZONE_ID=' "$CONFIG_DIR/gateway-preset-env" 2>/dev/null; then
+    install -d -m 0700 -o firezone -g firezone "$STATE_DIR"
     printf '{"id":"%s"}' "$(systemd-id128 --app-specific=753b38f9f96947ef8083802d5909a372 machine-id)" >"$GATEWAY_ID_FILE"
     chown firezone:firezone "$GATEWAY_ID_FILE"
     chmod 0640 "$GATEWAY_ID_FILE"
@@ -19,4 +23,4 @@ fi
 
 # We fully overwrite the `gateway-present-env` file on every run.
 # Maintainer scripts need to be deterministic and that seems to be the easiest way.
-printf "# This file is managed by maintainer scripts. Do not touch!\n# Use \`etc/firezone/gateway-env\` for custom configuration.\n" >/etc/firezone/gateway-preset-env
+printf "# This file is managed by maintainer scripts. Do not touch!\n# Use \`etc/firezone/gateway-env\` for custom configuration.\n" >"$CONFIG_DIR/gateway-preset-env"
