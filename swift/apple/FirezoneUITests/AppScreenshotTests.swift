@@ -454,9 +454,11 @@
             continue
           }
 
-          let channels = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
+          let red = pixel.redComponent
+          let green = pixel.greenComponent
+          let blue = pixel.blueComponent
 
-          if channels.max()! - channels.min()! > 0.3 { return true }
+          if max(red, green, blue) - min(red, green, blue) > 0.3 { return true }
         }
       }
 
