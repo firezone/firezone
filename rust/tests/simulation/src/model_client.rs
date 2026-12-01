@@ -28,7 +28,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     iter, mem,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Model of a particular client.
@@ -94,19 +94,19 @@ pub struct ModelClient {
 
     // TODO: Remove with classic ICE.
     #[debug(skip)]
-    connection_resets: Vec<Instant>,
+    connection_resets: Vec<Timestamp>,
 
     // TODO: Remove with classic ICE.
     /// Per Gateway, the instants at which this client sent a packet on that
     /// connection.
     #[debug(skip)]
-    gateway_send_times: BTreeMap<GatewayId, BTreeSet<Instant>>,
+    gateway_send_times: BTreeMap<GatewayId, BTreeSet<Timestamp>>,
 
     // TODO: Remove with classic ICE.
     /// Per peer Client, the instants at which this client sent a packet on that
     /// connection.
     #[debug(skip)]
-    client_send_times: BTreeMap<ClientId, BTreeSet<Instant>>,
+    client_send_times: BTreeMap<ClientId, BTreeSet<Timestamp>>,
 
     /// Per peer, the pools the portal authorised us to reach it through.
     #[debug(skip)]
@@ -170,15 +170,15 @@ impl ModelClient {
         upstream_doh: Vec<UpstreamDoH>,
         search_domain: Option<DomainName>,
         listen_port: u16,
-        now: Instant,
-        utc_now: Timestamp,
+        now: Timestamp,
+        anchor: clock::Anchor,
     ) -> RealClient {
         let mut client_state = ClientState::new(
             self.key.0,
             Default::default(),
             self.internet_resource_active,
             now,
-            Duration::try_from(utc_now.as_duration()).unwrap(),
+            anchor,
         ); // Cheating a bit here by reusing the key as seed.
         client_state.update_interface_config(Interface {
             ipv4: self.tunnel_ip4,
@@ -418,7 +418,7 @@ impl ModelClient {
         self.authorizations.keys().copied()
     }
 
-    pub(crate) fn restart(&mut self, key: PrivateKey, now: Instant) {
+    pub(crate) fn restart(&mut self, key: PrivateKey, now: Timestamp) {
         self.routes.clear();
         self.gateways_by_site.clear();
 
@@ -435,7 +435,7 @@ impl ModelClient {
     pub(crate) fn fail_connections_to_gateways(
         &mut self,
         gateways: &BTreeSet<GatewayId>,
-        now: Instant,
+        now: Timestamp,
     ) {
         // TODO: Remove with classic ICE.
         for gateway in gateways {
@@ -505,7 +505,7 @@ impl ModelClient {
         }
     }
 
-    pub(crate) fn reset_connections(&mut self, now: Instant) {
+    pub(crate) fn reset_connections(&mut self, now: Timestamp) {
         // TODO: Remove with classic ICE: the reset instant and the send times only serve the loss windows.
         self.connection_resets.push(now);
 
@@ -626,7 +626,7 @@ impl ModelClient {
     }
 
     // TODO: Remove with classic ICE, together with its callers.
-    pub(crate) fn note_sent(&mut self, remote: Option<Remote>, now: Instant) {
+    pub(crate) fn note_sent(&mut self, remote: Option<Remote>, now: Timestamp) {
         match remote {
             Some(Remote::Gateway(gateway)) => {
                 self.gateway_send_times
@@ -1410,8 +1410,8 @@ impl ModelClient {
     pub(crate) fn last_packet_sent_to_gateway_before(
         &self,
         gateway: GatewayId,
-        at: Instant,
-    ) -> Option<Instant> {
+        at: Timestamp,
+    ) -> Option<Timestamp> {
         self.gateway_send_times
             .get(&gateway)?
             .range(..at)
@@ -1423,8 +1423,8 @@ impl ModelClient {
     pub(crate) fn last_packet_sent_to_client_before(
         &self,
         client: ClientId,
-        at: Instant,
-    ) -> Option<Instant> {
+        at: Timestamp,
+    ) -> Option<Timestamp> {
         self.client_send_times
             .get(&client)?
             .range(..at)
@@ -1434,7 +1434,7 @@ impl ModelClient {
 
     // TODO: Remove with classic ICE.
     /// Checks whether the given instant falls within a time period T .. T + ICE_TIMEOUT where T marks every point in time where we reset all our connections.
-    pub(crate) fn has_reset_connections_within_ice_timeout(&self, at: Instant) -> bool {
+    pub(crate) fn has_reset_connections_within_ice_timeout(&self, at: Timestamp) -> bool {
         let ice_timeout = Duration::from_millis(22_000); // TODO: Figure out why this isn't exactly ICE timeout but longer?
 
         self.connection_resets
