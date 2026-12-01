@@ -8,9 +8,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
-use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_socket::{
+    DeviceCertificate, DeviceInfo, EnrollmentError, Error, Event, LoginUrl, PortalSocket,
+    PublicKeyParam,
+};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -517,6 +522,67 @@ async fn rejected_certificate_does_not_require_sign_in(problem_details: &str) {
 
     // A new token cannot replace the credential the portal refused.
     assert!(!error.requires_sign_in());
+}
+
+#[tokio::test]
+async fn refused_device_certificate_is_replaced_before_reconnecting() {
+    let port = http_problem_details_server(
+        r#"{"status":403,"detail":"Get a new certificate.","code":"device_certificate_invalid"}"#,
+    )
+    .await;
+    let certificate = Arc::new(FakeDeviceCertificate::default());
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(certificate.clone());
+
+    connect(&mut channel, Duration::ZERO);
+    expect_hiccup(future::poll_fn(|cx| channel.poll(cx)).await);
+    connect(&mut channel, Duration::ZERO);
+    expect_hiccup(future::poll_fn(|cx| channel.poll(cx)).await);
+
+    assert_eq!(*certificate.refused.lock().unwrap(), vec![false, true]);
+}
+
+#[tokio::test]
+async fn refused_token_during_enrollment_requires_sign_in() {
+    let (_server, port) = spawn_echo_server().await;
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Arc::new(FakeDeviceCertificate {
+            invalid_token: true,
+            ..Default::default()
+        }));
+
+    connect(&mut channel, Duration::ZERO);
+    let error = expect_error(future::poll_fn(|cx| channel.poll(cx)).await);
+
+    assert!(error.requires_sign_in());
+}
+
+#[derive(Default)]
+struct FakeDeviceCertificate {
+    refused: std::sync::Mutex<Vec<bool>>,
+    invalid_token: bool,
+}
+
+impl DeviceCertificate for FakeDeviceCertificate {
+    fn ensure_valid(&self, refused: bool) -> BoxFuture<'static, Result<(), EnrollmentError>> {
+        self.refused.lock().unwrap().push(refused);
+
+        let result = if self.invalid_token {
+            Err(EnrollmentError::InvalidToken)
+        } else {
+            Ok(())
+        };
+
+        future::ready(result).boxed()
+    }
+
+    fn renew_at(&self) -> Option<std::time::SystemTime> {
+        None
+    }
+
+    fn renew(&self) -> BoxFuture<'static, Result<(), EnrollmentError>> {
+        future::ready(Ok(())).boxed()
+    }
 }
 
 /// Connects the channel to localhost after waiting for `backoff`.
