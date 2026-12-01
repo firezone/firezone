@@ -45,6 +45,36 @@ impl ClientCertificate {
     }
 }
 
+/// The private key a device holds for its Firezone device certificate.
+///
+/// The portal's device CA issues certificates only for P-256 keys, so every implementation is an ECDSA P-256 key that signs with SHA-256.
+/// The key belongs to the machine: implementations keep it where only the Firezone service can use it.
+pub trait DeviceKey: PrivateKey {
+    /// Returns where the key is kept.
+    fn kind(&self) -> KeyKind;
+
+    /// Returns the public key as an uncompressed SEC1 point (`04 || x || y`).
+    fn public_point(&self) -> &[u8];
+}
+
+/// Where a [`DeviceKey`] is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyKind {
+    /// A hardware key store, such as a TPM, that never releases the key.
+    Hardware,
+    /// A key that the operating system protects in software.
+    Software,
+}
+
+impl fmt::Display for KeyKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KeyKind::Hardware => f.write_str("hardware"),
+            KeyKind::Software => f.write_str("software"),
+        }
+    }
+}
+
 /// A private key that is held by a platform keystore.
 ///
 /// Implementations sign by asking the keystore to do so; the key material itself never becomes available to us.
