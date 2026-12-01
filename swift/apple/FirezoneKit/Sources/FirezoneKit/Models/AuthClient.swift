@@ -37,7 +37,9 @@ enum AuthClientError: LocalizedError {
 
 struct AuthClient {
   static let httpsCallbackPath = "/sign_in/client_callback"
-  private static let httpsCallbackHosts: Set<String> = ["app.firezone.dev", "eu.app.firezone.dev"]
+  private static let httpsCallbackHosts: Set<String> = [
+    "app.firezone.dev", "eu.app.firezone.dev", "app.firez.one",
+  ]
 
   static var isHTTPSCallbackSupported: Bool {
     if #available(iOS 17.4, macOS 14.4, *) { return true }

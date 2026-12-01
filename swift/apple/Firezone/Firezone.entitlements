@@ -6,8 +6,10 @@
 	<array>
 		<string>webcredentials:app.firezone.dev</string>
 		<string>webcredentials:eu.app.firezone.dev</string>
+		<string>webcredentials:app.firez.one</string>
 		<string>applinks:app.firezone.dev</string>
 		<string>applinks:eu.app.firezone.dev</string>
+		<string>applinks:app.firez.one</string>
 	</array>
 	<key>com.apple.developer.networking.networkextension</key>
 	<array>
