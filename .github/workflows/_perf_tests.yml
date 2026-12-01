@@ -93,7 +93,8 @@ jobs:
         with:
           overwrite: true
           name: ${{ matrix.flavour }}-${{ matrix.test }}-${{ github.sha }}-perf-results
-          path: ./${{ matrix.flavour }}-${{ matrix.test }}.bmf.json
+          path: ./${{ matrix.flavour }}-${{ matrix.test }}*.json
+          if-no-files-found: error
       - uses: ./.github/actions/show-compose-logs
         if: "!cancelled()"
         with:
@@ -142,17 +143,27 @@ jobs:
           pattern: "*-${{ github.sha }}-perf-results"
           merge-multiple: true
           path: ./${{ github.sha }}
-      - name: Merge benchmarks results into one report
-        run: jq -s 'reduce .[] as $item ({}; . * $item)' ./${{ github.sha }}/*.bmf.json > bmf.json
       - name: Report results to bencher
+        working-directory: ./${{ github.sha }}
         run: |
-          bencher run \
-            --project firezone-1l75jv1z \
-            --testbed github-actions \
-            --file bmf.json \
-            --adapter json_v1 \
-            --branch "${{ env.BRANCH }}" \
-            --github-actions ${{ secrets.GITHUB_TOKEN }}
+          set -euo pipefail
+
+          report() {
+            bencher run \
+              --project firezone-1l75jv1z \
+              --testbed github-actions \
+              --branch "$BRANCH" \
+              --github-actions "$GH_TOKEN" \
+              "$@"
+          }
+
+          iperf3=()
+          for f in ./*-tcp-*.json ./*-udp-*.json; do iperf3+=(--file "$f"); done
+          report --adapter network_iperf3 "${iperf3[@]}"
+
+          jq -s 'reduce .[] as $item ({}; . * $item)' ./*-quic-*.bmf.json >quic.bmf.json
+          report --adapter json_v1 --file quic.bmf.json
         env:
           BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
-          BRANCH: "${{ github.ref_name }}"
+          BRANCH: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
