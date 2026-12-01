@@ -679,7 +679,7 @@ fn connect(
 
     let portal = PortalSocket::disconnected(
         url,
-        Some(token),
+        token,
         get_user_agent(platform::COMPONENT, platform::VERSION),
         || {
             ExponentialBackoffBuilder::default()
