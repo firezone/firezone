@@ -53,10 +53,14 @@ impl DnsController {
             tracing::warn!("Failed to delete group NRPT: {error:#}");
         }
 
-        if hklm.open_subkey(group_nrpt_path()).is_ok()
-            && let Err(error) = notify_group_policy_change()
-        {
-            tracing::error!("{error:#}");
+        if hklm.open_subkey(group_nrpt_path()).is_ok() {
+            match notify_group_policy_change() {
+                Ok(()) => tracing::debug!("Sent group policy notification"),
+                Err(error) => {
+                    tracing::error!("{error:#}");
+                    return;
+                }
+            }
         }
 
         tracing::info!("Deactivated DNS control");
