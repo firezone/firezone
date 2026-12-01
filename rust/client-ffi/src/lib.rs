@@ -237,6 +237,7 @@ pub enum Event {
     GatewayVersionMismatch {
         resource_id: String,
     },
+    PortalUnreachable,
     Disconnected {
         error: Arc<DisconnectError>,
     },
@@ -577,6 +578,7 @@ impl EventStream {
                     resource_id: resource_id.to_string(),
                 })
             }
+            client_shared::Event::PortalUnreachable => Some(Event::PortalUnreachable),
             client_shared::Event::Disconnected(error) => Some(Event::Disconnected {
                 error: Arc::new(DisconnectError(error)),
             }),

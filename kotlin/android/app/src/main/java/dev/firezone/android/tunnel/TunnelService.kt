@@ -889,6 +889,12 @@ class TunnelService : VpnService() {
                                     tunnelActorName = event.actorName
                                 }
 
+                                is Event.PortalUnreachable -> {
+                                    networkCallback?.reportUnreachable(
+                                        getSystemService(ConnectivityManager::class.java) as ConnectivityManager,
+                                    )
+                                }
+
                                 is Event.Disconnected -> {
                                     Log.i(TAG, "Disconnected by connlib: ${event.error.logMessage()}")
 
