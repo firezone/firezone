@@ -36,7 +36,7 @@ cmd=$1
 shift
 
 case "$cmd" in
-    groupadd | useradd | systemctl)
+    groupadd | useradd | usermod | systemctl)
         exit 0
         ;;
     test)
