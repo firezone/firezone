@@ -6,15 +6,34 @@ FIREZONE_ID=${FIREZONE_ID:-}
 FIREZONE_TOKEN=${FIREZONE_TOKEN:-}
 FIREZONE_API_URL=${FIREZONE_API_URL:-wss://api.firezone.dev}
 RUST_LOG=${RUST_LOG:-info}
+FIREZONE_VERSION=${FIREZONE_VERSION:-latest}
 
-# mark:current-gateway-version
-GATEWAY_VERSION="1.6.5"
-# mark:gateway-x86_64-sha256
-GATEWAY_X86_64_SHA256="61257e30246fba6b67bc2029a71c52b3ea2969112a6ce104692c7696e7e57799"
-# mark:gateway-aarch64-sha256
-GATEWAY_AARCH64_SHA256="156104333bea8c4ca942257b1d7be02bd096aa582aaa88968afb74c37e7681fc"
-# mark:gateway-armv7-sha256
-GATEWAY_ARMV7_SHA256="9c565b4c6501ca3d2e6f3820e39247a686c71754fb0bd7c9c8039bc6f5cbcc9c"
+# The Gateway versions this script can install, newest first. Each row is the
+# version and the SHA-256 of its x86_64, aarch64 and armv7 binaries. Release CI
+# adds a row for every Gateway release.
+GATEWAY_CHECKSUMS="
+1.6.5 61257e30246fba6b67bc2029a71c52b3ea2969112a6ce104692c7696e7e57799 156104333bea8c4ca942257b1d7be02bd096aa582aaa88968afb74c37e7681fc 9c565b4c6501ca3d2e6f3820e39247a686c71754fb0bd7c9c8039bc6f5cbcc9c
+1.6.4 3af25c212aaea6f6b9a7b9789d96a84a6f8315e6bee60a4de11e989d8879ed3c 1110976293bb7398b9f287e8b283bc1e600b8a07254519e638e9cfdb2e2544e2 4422d00afdfd1c7a7377fcac24cb2339e7af444297db6dcbb4f91a9b0bf803df
+1.6.3 c8e774118539c784b07d3b79217bf3a70913a5a6923ae185f44c0cb19f857cc6 8f8ea894db3f4e2bbd8b79957f1075382e0863c220c82263563d0eb6d436bd1f 7dce114a1b6035412289958a1b1a14f224d03700dc541a249a580f37d96c3988
+1.6.2 a5a4e2c3c0ca5571297324bacfc83f7163b1c1909003468bb9a522b5961f8390 e103d6eae61e11d65786d20d930224607b6c2812d7fbaa700995ad9f5ed2bdae 84e127633f04134f3f94d55fcebf381fce07d235c867cb6a9109f80769d174cd
+1.6.1 fa9972a38e0c49da5265759d8fe4b0ce7d168b03c1968d9bf432e49d18bc3ee2 d16d35d4af6a3ac951befd939be4a629557ccb47abe5fe1915982c3a0008b01f f21ede3549989ad6757e3fde169009ad92683218e069c5989fe89c92aa17c15f
+1.6.0 eb3f69a9c510da31b29ef3eca9c1f14bdfcab76665cf450ef1a453677414c521 3e47e7235ea347a2e05a2a9ab991a2ab5f52a21b8cc5be5bd88c0e7cbd91b63f 99d7226daa5a23dc63a51562530b961a2f5e707ca9b9d19c1b62fdb67c21776e
+1.5.2 1f1d7e575a01e592d64aa93ea9c6025ee33e7b77dc9c507c18695600c1c41cc0 0772158376371a16d773ecfc1e5cffc6c7f0b92418df6623d6aed61945dda82b 57db065b1ac89e55c2d3be436164f1674130136419e242736ad9ddbf0b2b1fb1
+"
+
+if [ "$FIREZONE_VERSION" = "latest" ]; then
+    checksum_row=$(printf '%s\n' "$GATEWAY_CHECKSUMS" | awk 'NF == 4 { print; exit }')
+else
+    checksum_row=$(printf '%s\n' "$GATEWAY_CHECKSUMS" | awk -v version="$FIREZONE_VERSION" 'NF == 4 && $1 == version { print; exit }')
+fi
+
+if [ -z "$checksum_row" ]; then
+    echo "This script cannot install Firezone Gateway $FIREZONE_VERSION. It can install:"
+    printf '%s\n' "$GATEWAY_CHECKSUMS" | awk 'NF == 4 { print "  " $1 }'
+    exit 1
+fi
+
+read -r GATEWAY_VERSION GATEWAY_X86_64_SHA256 GATEWAY_AARCH64_SHA256 GATEWAY_ARMV7_SHA256 <<<"$checksum_row"
 
 # Optional environment variables to configure logging and tracing
 FIREZONE_OTLP_GRPC_ENDPOINT=${OTLP_GRPC_ENDPOINT:-}
@@ -38,6 +57,11 @@ fi
 
 if [ -z "$FIREZONE_ID" ]; then
     FIREZONE_ID=$(legacy_unit_environment FIREZONE_ID)
+fi
+
+log_format_environment=""
+if [ -n "$FIREZONE_LOG_FORMAT" ]; then
+    log_format_environment="Environment=\"FIREZONE_LOG_FORMAT=$FIREZONE_LOG_FORMAT\""
 fi
 
 # FIREZONE_ID is optional. Without one the Gateway generates an ID and keeps it in
@@ -122,7 +146,7 @@ $firezone_id_environment
 Environment="FIREZONE_API_URL=$FIREZONE_API_URL"
 Environment="RUST_LOG=$RUST_LOG"
 Environment="RUST_LOG_STYLE=never"
-Environment="LOG_FORMAT=$FIREZONE_LOG_FORMAT"
+$log_format_environment
 Environment="GOOGLE_CLOUD_PROJECT_ID=$FIREZONE_GOOGLE_CLOUD_PROJECT_ID"
 Environment="OTLP_GRPC_ENDPOINT=$FIREZONE_OTLP_GRPC_ENDPOINT"
 
