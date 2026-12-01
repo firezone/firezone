@@ -95,7 +95,7 @@ where
     D: Device,
 {
     let batch_count = otel_instruments::network_packets_batch_count();
-    let dropped_packets = otel_instruments::network_packet_dropped();
+    let dropped_packets = otel_instruments::DroppedPackets::new();
 
     let mut coalescer = match max_coalesced_len {
         Some(max) => {
@@ -147,7 +147,7 @@ where
                                 .iter()
                                 .map(CoalescedPacket::num_segments)
                                 .sum::<usize>();
-                            dropped_packets.add(dropped as u64, &drop_attributes(&e));
+                            record_drop(&dropped_packets, &e, dropped as u64);
 
                             if e.raw_os_error() == Some(libc::ENOSPC) {
                                 // The TUN queue is full; like any congested device, dropping is by design.
@@ -371,15 +371,23 @@ unsafe fn recv_batch(
     Ok(n)
 }
 
-/// Attributes for a dropped packet, mirroring `tun::unix`'s so the metric is uniform
+/// Records a dropped packet, mirroring `tun::unix`'s so the metric is uniform
 /// across platforms.
-fn drop_attributes(e: &io::Error) -> [opentelemetry::KeyValue; 4] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
-        KeyValue::new("error.type", drop_reason(e)),
-    ]
+fn record_drop(
+    dropped_packets: &otel_instruments::DroppedPackets,
+    e: &io::Error,
+    num_packets: u64,
+) {
+    dropped_packets.record(
+        otel_instruments::Interface::Tun,
+        otel_instruments::Direction::Transmit,
+        drop_reason(e),
+        num_packets,
+        &[KeyValue::new(
+            "error.code",
+            e.raw_os_error().unwrap_or_default() as i64,
+        )],
+    );
 }
 
 fn drop_reason(e: &io::Error) -> otel_instruments::DropReason {

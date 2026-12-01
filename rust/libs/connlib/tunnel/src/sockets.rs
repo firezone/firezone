@@ -120,7 +120,7 @@ pub(crate) struct Sockets {
     /// Shared with the send task of every socket, so it outlives [`Sockets::rebind`].
     force_relayed_connections: Arc<AtomicBool>,
     packet_counter: Counter<u64>,
-    dropped_packets: Counter<u64>,
+    dropped_packets: otel_instruments::DroppedPackets,
 
     /// The vector to receive the next batches into, unless it is lent out to a [`ReceivedDatagrams`].
     recv_batches: Option<Vec<DatagramBatch>>,
@@ -148,7 +148,7 @@ impl Sockets {
             bind_errors: VecDeque::new(),
             force_relayed_connections: Arc::default(),
             packet_counter: otel_instruments::network_packets(),
-            dropped_packets: otel_instruments::network_packet_dropped(),
+            dropped_packets: otel_instruments::DroppedPackets::new(),
             recv_batches: Some(Vec::with_capacity(2 * UDP_RECV_BATCH_LIMIT)),
             returned_recv_batches: Arc::default(),
         }
@@ -262,14 +262,12 @@ impl Sockets {
         };
 
         if overflow.len() >= QUEUE_SIZE {
-            self.dropped_packets.add(
+            self.dropped_packets.record(
+                otel_instruments::Interface::Udp(transmit.dst),
+                otel_instruments::Direction::Transmit,
+                tunnel_proto::DropReason::QueueFull,
                 1,
-                &[
-                    otel::attr::network_transport_udp(),
-                    otel::attr::network_io_direction_transmit(),
-                    otel::attr::network_type_for_addr(transmit.dst),
-                    otel::attr::error_type(tunnel_proto::DropReason::QueueFull),
-                ],
+                &[],
             );
             tracing::trace!(dst = %transmit.dst, "UDP socket is full; dropping datagram");
             return;

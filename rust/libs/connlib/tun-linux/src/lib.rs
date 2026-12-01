@@ -193,7 +193,7 @@ where
     D: Device,
 {
     let batch_size_histogram = otel_instruments::network_packets_batch_count();
-    let dropped_packets_counter = otel_instruments::network_packet_dropped();
+    let dropped_packets_counter = otel_instruments::DroppedPackets::new();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -247,7 +247,7 @@ async fn write_all<D>(
     device: &D,
     ready: &[CoalescedPacket],
     batch_size_histogram: &opentelemetry::metrics::Histogram<u64>,
-    dropped_packets_counter: &opentelemetry::metrics::Counter<u64>,
+    dropped_packets_counter: &otel_instruments::DroppedPackets,
 ) -> bool
 where
     D: Device,
@@ -265,12 +265,12 @@ where
                 }
             }
             Err(e) if num_segments > 1 && e.raw_os_error() == Some(libc::EINVAL) => {
-                dropped_packets_counter.add(num_segments as u64, &drop_attributes(&e));
+                record_drop(dropped_packets_counter, &e, num_segments as u64);
 
                 gso_failed = true;
             }
             Err(e) => {
-                dropped_packets_counter.add(num_segments as u64, &drop_attributes(&e));
+                record_drop(dropped_packets_counter, &e, num_segments as u64);
                 tracing::warn!("Failed to write to TUN FD: {e}");
             }
         }
@@ -398,11 +398,19 @@ fn recv_metric_attributes() -> [KeyValue; 2] {
     ]
 }
 
-fn drop_attributes(e: &io::Error) -> [KeyValue; 4] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
-        KeyValue::new("error.type", otel_instruments::DropReason::TunWriteFailed),
-    ]
+fn record_drop(
+    dropped_packets: &otel_instruments::DroppedPackets,
+    e: &io::Error,
+    num_packets: u64,
+) {
+    dropped_packets.record(
+        otel_instruments::Interface::Tun,
+        otel_instruments::Direction::Transmit,
+        otel_instruments::DropReason::TunWriteFailed,
+        num_packets,
+        &[KeyValue::new(
+            "error.code",
+            e.raw_os_error().unwrap_or_default() as i64,
+        )],
+    );
 }

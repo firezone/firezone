@@ -37,6 +37,8 @@ pub enum DropReason {
     BufferFull,
     #[error("TUN write failed")]
     TunWriteFailed,
+    #[error("Destination unreachable")]
+    DestinationUnreachable,
     #[error("Unclassified")]
     Unclassified,
 }
@@ -68,6 +70,7 @@ impl DropReason {
             DropReason::QueueFull => "QueueFull",
             DropReason::BufferFull => "BufferFull",
             DropReason::TunWriteFailed => "TunWriteFailed",
+            DropReason::DestinationUnreachable => "DestinationUnreachable",
             DropReason::Unclassified => "Unclassified",
         }
     }

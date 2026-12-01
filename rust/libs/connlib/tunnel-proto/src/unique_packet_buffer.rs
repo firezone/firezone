@@ -1,5 +1,4 @@
 use ip_packet::IpPacket;
-use opentelemetry::KeyValue;
 use ringbuffer::{AllocRingBuffer, RingBuffer};
 
 use crate::otel;
@@ -8,7 +7,7 @@ pub struct UniquePacketBuffer {
     buffer: AllocRingBuffer<IpPacket>,
     tag: &'static str,
 
-    num_dropped_packets: opentelemetry::metrics::Counter<u64>,
+    num_dropped_packets: otel_instruments::DroppedPackets,
 }
 
 impl UniquePacketBuffer {
@@ -16,7 +15,7 @@ impl UniquePacketBuffer {
         Self {
             buffer: AllocRingBuffer::with_capacity_power_of_2(capacity),
             tag,
-            num_dropped_packets: otel_instruments::network_packet_dropped(),
+            num_dropped_packets: otel_instruments::DroppedPackets::new(),
         }
     }
 
@@ -39,14 +38,12 @@ impl UniquePacketBuffer {
         tracing::debug!(tag = %self.tag, is_full = %self.buffer.is_full(), packet = ?new, "Buffering packet");
 
         if self.buffer.is_full() {
-            self.num_dropped_packets.add(
+            self.num_dropped_packets.record(
+                otel_instruments::Interface::Buffer(self.tag),
+                otel_instruments::Direction::Transmit,
+                crate::DropReason::BufferFull,
                 1,
-                &[
-                    otel::attr::network_type_for_packet(&new),
-                    otel::attr::network_io_direction_transmit(),
-                    KeyValue::new("system.buffer.pool.name", self.tag),
-                    otel::attr::error_type(crate::DropReason::BufferFull),
-                ],
+                &[otel::attr::network_type_for_packet(&new)],
             );
         }
 

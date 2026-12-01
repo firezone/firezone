@@ -17,7 +17,7 @@ use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
 use io::{CryptoWorkers, Io};
 use jiff::Timestamp;
-use otel_instruments::DroppedPackets;
+use otel_instruments::{Direction, DroppedPackets, Interface};
 use packet_counts::{TunPacketCounts, UdpPacketCounts};
 use prefetch::IteratorExt as _;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
@@ -481,7 +481,12 @@ impl ClientTunnel {
                             Ok(Some(tun_batch)) => tun_batch,
                             Ok(None) => continue,
                             Err(e) => {
-                                self.dropped_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                                 continue;
                             }
@@ -496,7 +501,12 @@ impl ClientTunnel {
                         match tun_batch.finish() {
                             Ok((encapsulation, packets)) => jobs.add(encapsulation, packets),
                             Err(e) => {
-                                self.dropped_packets.record(&e, num_packets);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    num_packets,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                             }
                         }
@@ -529,7 +539,12 @@ impl ClientTunnel {
                                 continue;
                             }
                             Err(e) => {
-                                self.dropped_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e);
                                 continue;
                             }
@@ -560,7 +575,12 @@ impl ClientTunnel {
                         {
                             Ok(batch) => batch,
                             Err(e) => {
-                                self.dropped_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context(FailedToHandleNetworkPacket { local, from }));
                                 continue;
                             }
@@ -576,7 +596,12 @@ impl ClientTunnel {
                                 }
                                 Ok(None) => self.needs_timeout = true,
                                 Err(e) => {
-                                    self.dropped_packets.record(&e, 1);
+                                    self.dropped_packets.record_error(
+                                        Interface::Udp(from),
+                                        Direction::Receive,
+                                        &e,
+                                        1,
+                                    );
                                     error.push(
                                         e.context(FailedToHandleNetworkPacket { local, from }),
                                     );
@@ -735,7 +760,12 @@ impl GatewayTunnel {
                             Ok(Some(tun_batch)) => tun_batch,
                             Ok(None) => continue,
                             Err(e) => {
-                                self.dropped_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                                 continue;
                             }
@@ -750,7 +780,12 @@ impl GatewayTunnel {
                         match tun_batch.finish() {
                             Ok((encapsulation, packets)) => jobs.add(encapsulation, packets),
                             Err(e) => {
-                                self.dropped_packets.record(&e, num_packets);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    num_packets,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                             }
                         }
@@ -783,7 +818,12 @@ impl GatewayTunnel {
                                 continue;
                             }
                             Err(e) => {
-                                self.dropped_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e);
                                 continue;
                             }
@@ -814,7 +854,12 @@ impl GatewayTunnel {
                         {
                             Ok(batch) => batch,
                             Err(e) => {
-                                self.dropped_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context(FailedToHandleNetworkPacket { local, from }));
                                 continue;
                             }
@@ -830,7 +875,12 @@ impl GatewayTunnel {
                                 }
                                 Ok(None) => self.needs_timeout = true,
                                 Err(e) => {
-                                    self.dropped_packets.record(&e, 1);
+                                    self.dropped_packets.record_error(
+                                        Interface::Udp(from),
+                                        Direction::Receive,
+                                        &e,
+                                        1,
+                                    );
                                     error.push(
                                         e.context(FailedToHandleNetworkPacket { local, from }),
                                     );

@@ -8,7 +8,7 @@ mod drop_reason;
 mod dropped_packets;
 
 pub use drop_reason::DropReason;
-pub use dropped_packets::DroppedPackets;
+pub use dropped_packets::{Direction, DroppedPackets, Interface};
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 
 use opentelemetry::KeyValue;
@@ -19,15 +19,6 @@ pub fn network_packets() -> Counter<u64> {
     connlib_meter()
         .u64_counter("connlib.network.packets")
         .with_description("The number of packets processed.")
-        .with_unit("{packet}")
-        .build()
-}
-
-/// How many packets were dropped or discarded.
-pub fn network_packet_dropped() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.network.dropped")
-        .with_description("Count of packets that are dropped or discarded")
         .with_unit("{packet}")
         .build()
 }
