@@ -365,19 +365,14 @@ fn try_main() -> Result<()> {
 
     let user_agent = get_user_agent("headless-client", env!("CARGO_PKG_VERSION"));
 
-    // One handshake presents one certificate: a managed device uses its MDM identity.
-    let device_identity = match (&mdm_certificate, device_key) {
-        (None, Some(key)) => bin_shared::device_key::identity(
-            key,
-            &state_dir,
-            &cli.api_url,
-            token.clone(),
-            user_agent.clone(),
-        ),
-        (Some(_), _) | (None, None) => None,
-    };
-    let certificate =
-        mdm_certificate.or_else(|| device_identity.as_ref().map(|i| i.client_certificate()));
+    let credential = bin_shared::device_key::credential(
+        mdm_certificate,
+        device_key,
+        &state_dir,
+        &cli.api_url,
+        token.clone(),
+        user_agent.clone(),
+    );
 
     let url = LoginUrl::client(
         cli.api_url.clone(),
@@ -388,7 +383,7 @@ fn try_main() -> Result<()> {
             device_uuid: device_info::uuid(),
             ..Default::default()
         },
-        certificate,
+        credential.certificate,
     )?;
 
     if cli.check {
@@ -431,7 +426,7 @@ fn try_main() -> Result<()> {
             },
             Arc::new(tcp_socket_factory),
         );
-        let portal = match device_identity {
+        let portal = match credential.device_certificate {
             Some(identity) => portal.with_device_certificate(Arc::new(identity)),
             None => portal,
         };

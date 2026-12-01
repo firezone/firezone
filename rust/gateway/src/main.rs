@@ -245,24 +245,22 @@ async fn try_main(cli: Cli) -> Result<()> {
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     let user_agent = get_user_agent("gateway", env!("CARGO_PKG_VERSION"));
-    let device_identity = device_key.and_then(|key| {
-        bin_shared::device_key::identity(
-            key,
-            &state_dir,
-            &cli.api_url,
-            token.clone(),
-            user_agent.clone(),
-        )
-    });
+    // A Gateway has no MDM certificate.
+    let credential = bin_shared::device_key::credential(
+        None,
+        device_key,
+        &state_dir,
+        &cli.api_url,
+        token.clone(),
+        user_agent.clone(),
+    );
 
     let login = LoginUrl::gateway(
         cli.api_url,
         firezone_id,
         device_info::serial(),
         device_info::uuid(),
-        device_identity
-            .as_ref()
-            .map(|identity| identity.client_certificate()),
+        credential.certificate,
     )
     .context("Failed to construct URL for logging into portal")?;
 
@@ -295,7 +293,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         },
         Arc::new(tcp_socket_factory),
     );
-    let portal = match device_identity {
+    let portal = match credential.device_certificate {
         Some(identity) => portal.with_device_certificate(Arc::new(identity)),
         None => portal,
     };

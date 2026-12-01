@@ -973,19 +973,14 @@ impl<'a> Handler<'a> {
 
         let user_agent = get_user_agent("gui-client", env!("CARGO_PKG_VERSION"));
 
-        // One handshake presents one certificate: a managed device uses its MDM identity.
-        let device_identity = match (&mdm_certificate, self.device_key.clone()) {
-            (None, Some(key)) => bin_shared::device_key::identity(
-                key,
-                &bin_shared::device_key::client_dir()?,
-                &api_url,
-                token.clone(),
-                user_agent.clone(),
-            ),
-            (Some(_), _) | (None, None) => None,
-        };
-        let certificate =
-            mdm_certificate.or_else(|| device_identity.as_ref().map(|i| i.client_certificate()));
+        let credential = bin_shared::device_key::credential(
+            mdm_certificate,
+            self.device_key.clone(),
+            &bin_shared::device_key::client_dir()?,
+            &api_url,
+            token.clone(),
+            user_agent.clone(),
+        );
 
         // The settings may have moved since the GUI last asked us to start telemetry.
         self.point_telemetry_at_api_url(api_url.as_str());
@@ -998,7 +993,7 @@ impl<'a> Handler<'a> {
                 device_uuid: device_info::uuid(),
                 ..Default::default()
             },
-            certificate,
+            credential.certificate,
         )
         .context("Failed to create `LoginUrl`")?;
 
@@ -1013,7 +1008,7 @@ impl<'a> Handler<'a> {
             },
             Arc::new(tcp_socket_factory),
         );
-        let portal = match device_identity {
+        let portal = match credential.device_certificate {
             Some(identity) => portal.with_device_certificate(Arc::new(identity)),
             None => portal,
         };

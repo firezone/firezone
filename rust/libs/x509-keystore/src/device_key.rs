@@ -78,21 +78,22 @@ mod platform {
             return Ok(Some(Arc::new(SoftwareKey::load(&software_path)?)));
         }
 
-        match TpmKey::create(&tpm_path) {
+        let tpm_error = match TpmKey::create(&tpm_path) {
             Ok(key) => {
                 tracing::info!("Created the device key in the TPM");
 
                 return Ok(Some(Arc::new(key)));
             }
             Err(e) => {
-                tracing::debug!("Cannot create the device key in the TPM: {e}");
-
                 let _ = std::fs::remove_file(&tpm_path);
+
+                e
             }
-        }
+        };
 
         let key = SoftwareKey::create(&software_path)?;
-        tracing::info!("Created a software device key");
+        // The software key stays for good, so say why the TPM was not used.
+        tracing::info!("Created a software device key, the TPM cannot be used: {tpm_error}");
 
         Ok(Some(Arc::new(key)))
     }
