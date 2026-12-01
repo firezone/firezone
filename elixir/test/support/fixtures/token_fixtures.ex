@@ -53,7 +53,8 @@ defmodule Portal.TokenFixtures do
         :secret_fragment,
         :secret_salt,
         :secret_hash,
-        :expires_at
+        :expires_at,
+        :enrollment_limit
       ])
       |> Ecto.Changeset.put_assoc(:account, account)
       |> Ecto.Changeset.put_assoc(:actor, actor)
