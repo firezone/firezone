@@ -251,7 +251,7 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
                     self.shut_down_tunnel().await?;
-                    self.final_metrics_export().await;
+                    self.flush_metrics().await;
 
                     return Ok(());
                 }
@@ -262,7 +262,7 @@ impl Eventloop {
 
                     // Ignore error from shutdown to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
-                    self.final_metrics_export().await;
+                    self.flush_metrics().await;
 
                     return Err(e);
                 }
@@ -270,8 +270,12 @@ impl Eventloop {
         }
     }
 
-    /// Drops everything else, which closes the portal connection, so its final observations are part of the last metrics export.
-    fn final_metrics_export(self) -> impl Future<Output = ()> {
+    /// Performs a final flush of all metrics recorded up until now.
+    ///
+    /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
+    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
+    /// The returned future waits until that flush has completed.
+    fn flush_metrics(self) -> impl Future<Output = ()> {
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
 
