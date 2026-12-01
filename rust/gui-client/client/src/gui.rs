@@ -29,6 +29,8 @@ use tokio::{runtime::Runtime, sync::mpsc};
 use tokio_stream::StreamExt;
 use tracing::instrument;
 
+// macOS has no tray, only enough of the app to develop the UI.
+#[cfg_attr(target_os = "macos", expect(dead_code))]
 pub mod system_tray;
 
 #[cfg(target_os = "linux")]
