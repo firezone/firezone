@@ -23,7 +23,7 @@ use snownet::Transmit;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     net::{IpAddr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tunnel_proto::{
     ClientEvent, ClientState, DNS_SENTINELS_V4, DNS_SENTINELS_V6, DnsMapping, DnsResourceRecord,
@@ -86,7 +86,7 @@ impl RealClient {
         malicious_behaviour: MaliciousBehaviour,
         os: crate::os::SimulatedOs,
         listen_port: u16,
-        now: Instant,
+        now: Timestamp,
     ) -> Self {
         state.set_flow_logs_enabled(true);
 
@@ -126,8 +126,8 @@ impl RealClient {
         &mut self,
         key: PrivateKey,
         is_internet_resource_active: bool,
-        now: Instant,
-        utc_now: Timestamp,
+        now: Timestamp,
+        anchor: clock::Anchor,
     ) -> Vec<Transmit> {
         let dns_resource_records = self.dns_resource_record_cache.clone();
 
@@ -141,7 +141,7 @@ impl RealClient {
             dns_resource_records,
             is_internet_resource_active,
             now,
-            Duration::try_from(utc_now.as_duration()).unwrap(),
+            anchor,
         );
         state.set_flow_logs_enabled(true);
         let listen_port = self.tunnel.inner().listen_port();
@@ -161,13 +161,13 @@ impl RealClient {
         &mut self,
         key: PrivateKey,
         is_internet_resource_active: bool,
-        now: Instant,
-        utc_now: Timestamp,
+        now: Timestamp,
+        anchor: clock::Anchor,
     ) {
         self.dns_resource_record_cache.clear();
         self.dns_records.clear();
 
-        let _goodbye = self.restart(key, is_internet_resource_active, now, utc_now);
+        let _goodbye = self.restart(key, is_internet_resource_active, now, anchor);
     }
 
     /// Returns the _effective_ DNS servers that connlib is using.
@@ -286,7 +286,7 @@ impl RealClient {
         self.tunnel.read_from_tun(packet);
     }
 
-    pub(crate) fn send_probe(&mut self, id: ProbeId, packet: IpPacket, now: Instant) {
+    pub(crate) fn send_probe(&mut self, id: ProbeId, packet: IpPacket, now: Timestamp) {
         let protocol = probe_protocol_from_request(&packet)
             .expect("probe packets must be ICMP echo requests, UDP or TCP packets");
         assert!(
@@ -308,7 +308,7 @@ impl RealClient {
 
     /// Hands what the simulated applications send to the TUN device and records the TCP DNS
     /// responses they received.
-    fn drive_apps(&mut self, now: Instant) {
+    fn drive_apps(&mut self, now: Timestamp) {
         while let Some(result) = self.tcp_dns_client.poll_query_result() {
             match result.result {
                 Ok(message) => {
@@ -400,7 +400,7 @@ impl RealClient {
     }
 
     /// Process an IP packet received on the client.
-    fn on_received_packet(&mut self, packet: IpPacket, now: Instant) {
+    fn on_received_packet(&mut self, packet: IpPacket, now: Timestamp) {
         match packet.icmp_error() {
             Ok(Some((failed_packet, _))) => {
                 match failed_packet.layer4_protocol() {
@@ -587,7 +587,7 @@ impl RealClient {
         &mut self,
         to_remove: impl Iterator<Item = RelayId>,
         to_add: impl Iterator<Item = (&'a RelayId, &'a Host<RealRelay>)> + 'a,
-        now: Instant,
+        now: Timestamp,
     ) {
         let to_add = map_explode(to_add, format!("client_{}", self.id)).collect();
         self.state_mut()
@@ -665,7 +665,7 @@ impl RealClient {
         self.send(reply);
     }
 
-    fn record_received_request(&mut self, id: ProbeId, packet: IpPacket, at: Instant) {
+    fn record_received_request(&mut self, id: ProbeId, packet: IpPacket, at: Timestamp) {
         self.probe_observations
             .push(ProbeObservation::RequestReceived(ReceivedRequest {
                 id: Some(id),
@@ -677,7 +677,7 @@ impl RealClient {
             }));
     }
 
-    fn record_received_response(&mut self, id: ProbeId, packet: IpPacket, at: Instant) {
+    fn record_received_response(&mut self, id: ProbeId, packet: IpPacket, at: Timestamp) {
         self.probe_observations
             .push(ProbeObservation::ResponseReceived(ReceivedResponse {
                 id,
@@ -687,7 +687,7 @@ impl RealClient {
             }));
     }
 
-    fn record_tcp_responses(&mut self, at: Instant) {
+    fn record_tcp_responses(&mut self, at: Timestamp) {
         while let Some(response) = self.tcp_client.poll_response() {
             match response {
                 crate::tcp::Response::Packet { probe, packet } => {
@@ -767,7 +767,7 @@ impl Host<RealClient> {
         &mut self,
         global_dns_records: &DnsRecords,
         transmits: &mut BufferedTransmits,
-        now: Instant,
+        now: Timestamp,
     ) -> (Option<ClientEvent>, bool) {
         let arrived = std::iter::from_fn(|| self.poll_inbox(now)).collect::<Vec<_>>();
         let (event, busy) = self.exec_mut(|c| {

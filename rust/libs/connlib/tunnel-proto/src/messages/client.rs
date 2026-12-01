@@ -9,9 +9,8 @@ use connlib_model::{
 };
 use ip_network::IpNetwork;
 use serde::{Deserialize, Serialize};
-use serde_with::{DurationSeconds, VecSkipError, serde_as};
+use serde_with::{VecSkipError, serde_as};
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::time::Duration;
 
 pub use crate::messages::Authorization;
 
@@ -178,11 +177,10 @@ pub struct ClientDeviceAccessAuthorized {
     #[serde(default)]
     pub resource: Option<AuthorizedResource>,
 
-    /// When the authorization expires, as a unix timestamp. `None` when it
+    /// When the authorization expires. `None` when it
     /// never expires or on the initiating side.
-    #[serde_as(as = "Option<DurationSeconds<u64>>")]
-    #[serde(default)]
-    pub expires_at: Option<Duration>,
+    #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
+    pub expires_at: Option<jiff::Timestamp>,
 
     /// This device's ingest token: the initiator token on the initiating side,
     /// the responder token on the receiving side.
@@ -212,8 +210,8 @@ pub struct ResourceAuthorization {
     /// send to us through this resource.
     pub filters: Vec<Filter>,
 
-    /// When the authorization expires, measured from the unix epoch.
-    pub expires_at: Option<Duration>,
+    /// When the authorization expires.
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 /// Sent by the portal when a resource's filters change while access remains
@@ -727,7 +725,10 @@ mod tests {
         };
         assert_eq!(authorized.flow_logs_ingest_token.as_str(), token);
         assert_eq!(authorized.client_slug, "test-device");
-        assert_eq!(authorized.expires_at, Some(Duration::from_secs(1729813989)));
+        assert_eq!(
+            authorized.expires_at,
+            Some(jiff::Timestamp::constant(1729813989, 0))
+        );
         assert_eq!(
             authorized.resource,
             Some(AuthorizedResource {

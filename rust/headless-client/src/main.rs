@@ -399,7 +399,7 @@ fn try_main() -> Result<()> {
         // When running interactively, it is useful for the user to see that we can't reach the portal.
         let portal = PortalSocket::disconnected(
             url,
-            Some(token),
+            token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
             move || {
                 ExponentialBackoffBuilder::default()

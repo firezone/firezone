@@ -1,17 +1,18 @@
-use std::time::{Duration, Instant};
+use jiff::Timestamp;
+use std::time::Duration;
 
 const MULTIPLIER: f32 = 1.5;
 
 #[derive(Debug)]
 pub struct ExponentialBackoff {
-    start_time: Instant,
+    start_time: Timestamp,
     max_elapsed: Duration,
-    next_trigger: Instant,
+    next_trigger: Timestamp,
     interval: Duration,
 }
 
 impl ExponentialBackoff {
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         if self.is_expired(now) {
             return;
         }
@@ -24,11 +25,11 @@ impl ExponentialBackoff {
         self.next_trigger += self.interval;
     }
 
-    pub(crate) fn next_trigger(&self) -> Instant {
+    pub(crate) fn next_trigger(&self) -> Timestamp {
         self.next_trigger
     }
 
-    pub(crate) fn is_expired(&self, at: Instant) -> bool {
+    pub(crate) fn is_expired(&self, at: Timestamp) -> bool {
         at >= self.start_time + self.max_elapsed
     }
 
@@ -36,12 +37,12 @@ impl ExponentialBackoff {
         self.interval
     }
 
-    pub(crate) fn start_time(&self) -> Instant {
+    pub(crate) fn start_time(&self) -> Timestamp {
         self.start_time
     }
 }
 
-pub fn new(now: Instant, interval: Duration, max_elapsed: Duration) -> ExponentialBackoff {
+pub fn new(now: Timestamp, interval: Duration, max_elapsed: Duration) -> ExponentialBackoff {
     ExponentialBackoff {
         interval,
         start_time: now,
@@ -50,11 +51,11 @@ pub fn new(now: Instant, interval: Duration, max_elapsed: Duration) -> Exponenti
     }
 }
 
-/// Calculates our backoff times, starting from the given [`Instant`].
+/// Calculates our backoff times, starting from the given [`Timestamp`].
 ///
 /// The current strategy is multiplying the previous interval by 1.5 and adding them up.
 #[cfg(test)]
-pub fn steps(start: Instant) -> [Instant; 4] {
+pub fn steps(start: Timestamp) -> [Timestamp; 4] {
     fn secs(secs: f64) -> Duration {
         Duration::from_nanos((secs * 1_000_000_000.0) as u64)
     }
@@ -74,7 +75,7 @@ mod tests {
 
     #[test]
     fn backoff_steps() {
-        let mut now = Instant::now();
+        let mut now = Timestamp::UNIX_EPOCH;
 
         let steps = Vec::from_iter(
             iter::from_fn({

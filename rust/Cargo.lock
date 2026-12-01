@@ -1677,6 +1677,7 @@ dependencies = [
  "flow-log-upload",
  "flow-log-writer",
  "futures",
+ "jiff 1.0.3",
  "logging",
  "opentelemetry",
  "otel-attributes",
@@ -1709,6 +1710,7 @@ dependencies = [
 name = "clock"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.0.3",
  "libc",
  "tokio",
  "windows",
@@ -2189,6 +2191,7 @@ name = "deadline-map"
 version = "0.1.0"
 dependencies = [
  "fast-random-state",
+ "jiff 1.0.3",
 ]
 
 [[package]]
@@ -2434,6 +2437,7 @@ dependencies = [
  "dns-types",
  "ip-packet",
  "ip_network",
+ "jiff 1.0.3",
  "l3-tcp",
  "logging",
  "rand 0.10.4",
@@ -3131,6 +3135,7 @@ dependencies = [
  "backoff",
  "bin-shared",
  "clap",
+ "clock",
  "ebpf-shared",
  "eventloop-budget",
  "futures",
@@ -3555,6 +3560,7 @@ name = "frostlink"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
+ "jiff 1.0.3",
  "sanstun",
  "tracing",
  "zeroize",
@@ -5026,6 +5032,7 @@ name = "l3-tcp"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
+ "jiff 1.0.3",
  "smoltcp",
  "tracing",
 ]
@@ -5037,6 +5044,7 @@ dependencies = [
  "anyhow-ext",
  "dns-types",
  "ip-packet",
+ "jiff 1.0.3",
  "rand 0.10.4",
  "tracing",
 ]
@@ -5084,9 +5092,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "libc"
-version = "0.2.189"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libdbus-sys"
@@ -7283,6 +7291,7 @@ dependencies = [
  "hex",
  "hex-display",
  "is",
+ "jiff 1.0.3",
  "logging",
  "otel-attributes",
  "otel-instruments",
@@ -7308,6 +7317,7 @@ dependencies = [
  "git-sha",
  "hex",
  "hmac 0.13.0",
+ "jiff 1.0.3",
  "logging",
  "once_cell",
  "otel-attributes",
@@ -7659,11 +7669,12 @@ dependencies = [
 [[package]]
 name = "sanstun"
 version = "0.2.0"
-source = "git+https://github.com/firezone/sanstun?branch=main#35cb1932948bd0776ef7d590329c1fdc0b1b9718"
+source = "git+https://github.com/firezone/sanstun?branch=main#446578f81e807ad6a12f9dde2dc29c5f3a287320"
 dependencies = [
  "blake2",
  "chacha20",
  "hmac 0.13.0",
+ "jiff 1.0.3",
  "rand 0.10.4",
  "ring",
  "subtle",
@@ -8167,6 +8178,7 @@ dependencies = [
  "arbitrary",
  "bufferpool",
  "bytecodec",
+ "clock",
  "connlib-model",
  "derive_more",
  "dns-over-tcp",
@@ -8301,6 +8313,7 @@ dependencies = [
  "anyhow-ext",
  "bnum",
  "bufferpool",
+ "clock",
  "deadline-map",
  "derive_more",
  "fast-random-state",
@@ -8309,6 +8322,7 @@ dependencies = [
  "ip-packet",
  "is",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
@@ -9512,6 +9526,7 @@ dependencies = [
  "async-runtime",
  "bootstrap-dns-client",
  "bufferpool",
+ "clock",
  "connlib-model",
  "dns-types",
  "doh-test-server",
@@ -9522,6 +9537,7 @@ dependencies = [
  "http-client",
  "ip-packet",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "l4-tcp-dns-server",
  "l4-udp-dns-server",
  "logging",
@@ -9546,12 +9562,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "bufferpool",
+ "clock",
  "connlib-model",
  "criterion",
  "dns-types",
  "flow-tracker",
  "gungraun",
  "ip-packet",
+ "jiff 1.0.3",
  "libc",
  "mimalloc",
  "otel-metrics-export",
@@ -9591,6 +9609,7 @@ dependencies = [
  "anyhow-ext",
  "base64 0.23.1",
  "bimap",
+ "clock",
  "connlib-model",
  "deadline-map",
  "derive_more",

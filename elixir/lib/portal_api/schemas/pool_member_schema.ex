@@ -47,7 +47,8 @@ defmodule PortalAPI.Schemas.PoolMember do
                :type,
                :updated_at,
                :verified_at,
-               :key_hash
+               :key_hash,
+               :enrolled_token_id
              ]}
     OpenApiSpex.schema(%{
       title: "PoolMember",
