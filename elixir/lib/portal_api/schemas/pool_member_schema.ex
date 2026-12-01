@@ -47,7 +47,6 @@ defmodule PortalAPI.Schemas.PoolMember do
                :type,
                :updated_at,
                :verified_at,
-               :ephemeral,
                :key_hash
              ]}
     OpenApiSpex.schema(%{
