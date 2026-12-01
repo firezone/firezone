@@ -43,7 +43,7 @@ impl DnsController {
     /// Deactivate any control Firezone has over the computer's DNS
     ///
     /// Must be `sync` so we can call it from `Drop`
-    pub fn deactivate(&mut self) -> Result<()> {
+    pub fn deactivate(&mut self) {
         let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
 
         if let Err(error) = delete_subkey(&hklm, local_nrpt_path().join(NRPT_REG_KEY)) {
@@ -53,13 +53,13 @@ impl DnsController {
             tracing::warn!("Failed to delete group NRPT: {error:#}");
         }
 
-        if hklm.open_subkey(group_nrpt_path()).is_ok() {
-            notify_group_policy_change()?;
+        if hklm.open_subkey(group_nrpt_path()).is_ok()
+            && let Err(error) = notify_group_policy_change()
+        {
+            tracing::error!("{error:#}");
         }
 
         tracing::info!("Deactivated DNS control");
-
-        Ok(())
     }
 
     /// Set the computer's system-wide DNS servers
