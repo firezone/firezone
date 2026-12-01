@@ -706,8 +706,6 @@ async fn portal_socket_event_loop(
     let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
     portal.connect(ips, Duration::ZERO, public_key.clone());
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
             Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
@@ -724,7 +722,6 @@ async fn portal_socket_event_loop(
                 Ok(portal_socket::Event::Hiccup {
                     backoff,
                     max_elapsed_time,
-                    reason,
                     error,
                 }),
                 _,
@@ -735,7 +732,6 @@ async fn portal_socket_event_loop(
                     body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
-                hiccups.add(1, &[opentelemetry::KeyValue::new("reason", reason)]);
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 

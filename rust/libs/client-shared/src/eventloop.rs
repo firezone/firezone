@@ -1076,8 +1076,6 @@ async fn portal_socket_event_loop(
     let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
     portal.connect(ips, Duration::ZERO, public_key.clone());
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
         // This allows `Hiccup` events to use the updated `BootstrapDnsClient` to resolve the domain.
@@ -1120,7 +1118,6 @@ async fn portal_socket_event_loop(
                 Ok(portal_socket::Event::Hiccup {
                     backoff,
                     max_elapsed_time,
-                    reason,
                     error,
                 }),
                 _,
@@ -1131,7 +1128,6 @@ async fn portal_socket_event_loop(
                     body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
-                hiccups.add(1, &[opentelemetry::KeyValue::new("reason", reason)]);
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 

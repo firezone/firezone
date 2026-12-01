@@ -696,9 +696,16 @@ where
                         };
                         self.state = State::Closed;
 
+                        otel_instruments::portal_connection_hiccups().add(
+                            1,
+                            &[opentelemetry::KeyValue::new(
+                                "reason",
+                                e.disconnect_reason(),
+                            )],
+                        );
+
                         return Poll::Ready(Ok(Event::Hiccup {
                             backoff,
-                            reason: e.disconnect_reason(),
                             max_elapsed_time: self
                                 .backoff
                                 .as_ref()
@@ -890,8 +897,6 @@ pub enum Event<TInboundMsg> {
     Hiccup {
         backoff: Duration,
         max_elapsed_time: Option<Duration>,
-        /// Same values as the `reason` of `connlib.portal.connection.duration`.
-        reason: &'static str,
         error: anyhow::Error,
     },
     /// The connection was closed successfully.
