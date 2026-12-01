@@ -2560,16 +2560,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "filetime"
-version = "0.2.29"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
-dependencies = [
- "cfg-if",
- "libc",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2923,7 +2913,6 @@ dependencies = [
  "backoff",
  "base64 0.23.1",
  "bytes",
- "filetime",
  "flow-log-spool",
  "http",
  "http-client",
@@ -4934,7 +4923,6 @@ name = "logging"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
- "filetime",
  "nu-ansi-term",
  "output_vt100",
  "parking_lot",
