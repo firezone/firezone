@@ -1,3 +1,5 @@
 # Declarative configuration for sysusers.d, creating a locked down system user named `firezone` and a corresponding group.
 
 u firezone
+# Lets the Gateway keep its device key in the TPM.
+m firezone tss

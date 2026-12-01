@@ -9,6 +9,8 @@
 //! crate only talks to the keystores. Private-key material never leaves them: every handshake
 //! signature is delegated back to the keystore.
 
+#![cfg_attr(test, allow(clippy::unwrap_used))]
+
 use std::{fmt, sync::Arc};
 
 use rustls::pki_types::CertificateDer;
@@ -20,6 +22,8 @@ use x509_credential::PrivateKey;
 pub use x509_claims::{Claim, DetailField, ParsedCertificate, ValidationError};
 /// Re-exported because [`Identity::client_certificate`] hands out a [`ClientCertificate`].
 pub use x509_credential::ClientCertificate;
+
+pub mod device_key;
 
 #[cfg(target_os = "linux")]
 mod linux;

@@ -4,21 +4,26 @@
 //! Adapting that interface to rustls happens here, which keeps the keystore backends and the portal connection unaware of each other.
 //! Backends implement [`PrivateKey`]: the Apple clients through UniFFI, Windows through CNG and Linux through PKCS#11.
 
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    sync::{Arc, PoisonError, RwLock},
+};
 
 use rustls::{
     SignatureAlgorithm, SignatureScheme,
     client::ResolvesClientCert,
     pki_types::CertificateDer,
-    sign::{CertifiedKey, Signer, SigningKey, SingleCertAndKey},
+    sign::{CertifiedKey, Signer, SigningKey},
 };
 
 /// An X.509 client certificate presented to the portal during the TLS handshake.
 ///
 /// Constructing a `portal_socket::LoginUrl` with a certificate dials the portal's mTLS endpoint instead of the regular one.
 /// This carries the client identity alone: how the portal's own certificate is verified belongs to `portal-socket`, so presenting a certificate cannot change it.
+///
+/// Clones share one slot: a certificate stored with [`ClientCertificate::replace`] is presented by every clone from the next handshake on.
 #[derive(Debug, Clone)]
-pub struct ClientCertificate(Arc<CertifiedKey>);
+pub struct ClientCertificate(Arc<RwLock<Option<Arc<CertifiedKey>>>>);
 
 impl ClientCertificate {
     /// Builds a client identity from a DER-encoded certificate chain and a platform-held key.
@@ -30,18 +35,104 @@ impl ClientCertificate {
         chain: Vec<CertificateDer<'static>>,
         key: Arc<dyn PrivateKey>,
     ) -> Result<Self, EmptyCertificateChain> {
+        let certificate = Self::pending();
+        certificate.replace(chain, key)?;
+
+        Ok(certificate)
+    }
+
+    /// Creates a slot that holds no certificate yet.
+    ///
+    /// Until [`ClientCertificate::replace`] fills it, a handshake presents no certificate.
+    pub fn pending() -> Self {
+        Self(Arc::new(RwLock::new(None)))
+    }
+
+    /// Presents `chain` and `key` from the next handshake on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EmptyCertificateChain`] if the chain has no elements, and keeps the current certificate.
+    pub fn replace(
+        &self,
+        chain: Vec<CertificateDer<'static>>,
+        key: Arc<dyn PrivateKey>,
+    ) -> Result<(), EmptyCertificateChain> {
         if chain.is_empty() {
             return Err(EmptyCertificateChain);
         }
 
         let certified_key = CertifiedKey::new(chain, Arc::new(PlatformSigningKey(key)));
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(certified_key));
 
-        Ok(Self(Arc::new(certified_key)))
+        Ok(())
     }
 
     /// Offers this certificate whenever the portal asks for a client identity.
     pub fn resolver(&self) -> Arc<dyn ResolvesClientCert> {
-        Arc::new(SingleCertAndKey::from(self.0.clone()))
+        Arc::new(SlotResolver(self.0.clone()))
+    }
+
+    #[cfg(test)]
+    fn current(&self) -> Option<Arc<CertifiedKey>> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Resolves to whatever certificate the slot holds when the portal asks.
+#[derive(Debug)]
+struct SlotResolver(Arc<RwLock<Option<Arc<CertifiedKey>>>>);
+
+impl ResolvesClientCert for SlotResolver {
+    fn resolve(
+        &self,
+        _root_hint_subjects: &[&[u8]],
+        _sigschemes: &[SignatureScheme],
+    ) -> Option<Arc<CertifiedKey>> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn has_certs(&self) -> bool {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+}
+
+/// The private key a device holds for its Firezone device certificate.
+///
+/// The portal's device CA issues certificates only for P-256 keys, so every implementation is an ECDSA P-256 key that signs with SHA-256.
+/// The key belongs to the machine: implementations keep it where only the Firezone service can use it.
+pub trait DeviceKey: PrivateKey {
+    /// Returns where the key is kept.
+    fn kind(&self) -> KeyKind;
+
+    /// Returns the public key as an uncompressed SEC1 point (`04 || x || y`).
+    fn public_point(&self) -> &[u8];
+}
+
+/// Where a [`DeviceKey`] is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyKind {
+    /// A hardware key store, such as a TPM, that never releases the key.
+    Hardware,
+    /// A key that the operating system protects in software.
+    Software,
+}
+
+impl fmt::Display for KeyKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KeyKind::Hardware => f.write_str("hardware"),
+            KeyKind::Software => f.write_str("software"),
+        }
     }
 }
 
@@ -151,7 +242,8 @@ mod tests {
         .expect("mock key should produce a client certificate");
 
         let signer = certificate
-            .0
+            .current()
+            .expect("a certificate should be stored")
             .key
             .choose_scheme(&[
                 SignatureScheme::ECDSA_NISTP256_SHA256,
@@ -202,6 +294,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_certificate_offers_nothing_until_replaced() {
+        let certificate = ClientCertificate::pending();
+        let resolver = certificate.resolver();
+
+        assert!(!resolver.has_certs());
+
+        certificate
+            .clone()
+            .replace(
+                vec![CertificateDer::from(vec![7])],
+                Arc::new(MockKey {
+                    schemes: vec![SignatureScheme::RSA_PSS_SHA256],
+                }),
+            )
+            .expect("a chain with a certificate should be stored");
+
+        assert!(resolver.has_certs());
+        assert_eq!(
+            resolver
+                .resolve(&[], &[SignatureScheme::RSA_PSS_SHA256])
+                .expect("the stored certificate should be offered")
+                .cert,
+            vec![CertificateDer::from(vec![7])]
+        );
+    }
+
+    #[test]
     fn reports_signing_failures_as_a_downcastable_other_error() {
         let certificate = ClientCertificate::new(
             vec![CertificateDer::from(vec![1, 2, 3])],
@@ -209,7 +328,8 @@ mod tests {
         )
         .expect("failing key should produce a client certificate");
         let signer = certificate
-            .0
+            .current()
+            .expect("a certificate should be stored")
             .key
             .choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256])
             .expect("ECDSA NIST P-256 should be mutually supported");

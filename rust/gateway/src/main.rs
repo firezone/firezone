@@ -196,6 +196,16 @@ async fn try_main(cli: Cli) -> Result<()> {
     let firezone_id = get_firezone_id(cli.firezone_id.clone())
         .context("Couldn't read FIREZONE_ID or write it to disk: Please provide it through the env variable or provide rw access to /var/lib/firezone/")?;
 
+    // A Gateway with `FIREZONE_ID` connects with its token and that ID alone.
+    let state_dir = bin_shared::device_key::gateway_dir();
+    let device_key = if cli.firezone_id.as_deref().is_none_or(str::is_empty) {
+        bin_shared::device_key::load(&state_dir).context(
+            "Couldn't load or save the device key: Please provide rw access to /var/lib/firezone/ or set FIREZONE_ID",
+        )?
+    } else {
+        None
+    };
+
     let token = match cli.token.clone() {
         Some(token) => token,
         None => read_systemd_credential("FIREZONE_TOKEN")
@@ -234,11 +244,23 @@ async fn try_main(cli: Cli) -> Result<()> {
 
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
+    let user_agent = get_user_agent("gateway", env!("CARGO_PKG_VERSION"));
+    // A Gateway has no MDM certificate.
+    let credential = bin_shared::device_key::credential(
+        None,
+        device_key,
+        &state_dir,
+        &cli.api_url,
+        token.clone(),
+        user_agent.clone(),
+    );
+
     let login = LoginUrl::gateway(
         cli.api_url,
         firezone_id,
         device_info::serial(),
         device_info::uuid(),
+        credential.certificate,
     )
     .context("Failed to construct URL for logging into portal")?;
 
@@ -262,7 +284,7 @@ async fn try_main(cli: Cli) -> Result<()> {
     let portal = PortalSocket::disconnected(
         login,
         token,
-        get_user_agent("gateway", env!("CARGO_PKG_VERSION")),
+        user_agent,
         move || {
             ExponentialBackoffBuilder::default()
                 .with_max_interval(Duration::from_secs(60))
@@ -271,6 +293,10 @@ async fn try_main(cli: Cli) -> Result<()> {
         },
         Arc::new(tcp_socket_factory),
     );
+    let portal = match credential.device_certificate {
+        Some(identity) => portal.with_device_certificate(Arc::new(identity)),
+        None => portal,
+    };
 
     let additional_host_candidates = cli.additional_host_candidates;
     let local_flow_logs = cli.flow_logs;

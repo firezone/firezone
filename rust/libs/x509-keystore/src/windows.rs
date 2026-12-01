@@ -1,5 +1,6 @@
 //! X.509 client identities from the Windows certificate stores, signed through CNG.
 
+pub(crate) mod device_key;
 #[cfg(test)]
 mod tests;
 

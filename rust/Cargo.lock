@@ -785,6 +785,7 @@ dependencies = [
  "bufferpool",
  "clap",
  "dashmap",
+ "device-identity",
  "dns-types",
  "futures",
  "hex",
@@ -805,6 +806,7 @@ dependencies = [
  "resolv-conf",
  "ring",
  "rtnetlink",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -819,6 +821,7 @@ dependencies = [
  "tun-ioctl",
  "tun-linux",
  "tun-windows",
+ "url",
  "uuid",
  "windows",
  "windows-core",
@@ -826,6 +829,8 @@ dependencies = [
  "windows-security",
  "winreg",
  "wintun",
+ "x509-credential",
+ "x509-keystore",
  "zbus",
 ]
 
@@ -2098,6 +2103,35 @@ dependencies = [
  "url",
  "windows",
  "zbus",
+]
+
+[[package]]
+name = "device-identity"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "base64 0.23.1",
+ "bytes",
+ "futures",
+ "http",
+ "http-client",
+ "portal-socket",
+ "rand 0.10.4",
+ "rcgen",
+ "ring",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "socket-factory",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tunnel-bypass-resolver",
+ "url",
+ "x509-credential",
+ "x509-parser",
 ]
 
 [[package]]
@@ -10869,16 +10903,21 @@ name = "x509-keystore"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
+ "atomicfs",
  "base64 0.23.1",
  "cryptoki",
+ "libc",
  "ring",
  "rustls",
  "secrecy",
  "serde",
  "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
  "tracing",
  "windows",
  "windows-core",
+ "windows-security",
  "x509-claims",
  "x509-credential",
  "x509-parser",
