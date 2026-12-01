@@ -45,7 +45,7 @@ impl UniquePacketBuffer {
                     otel::attr::network_type_for_packet(&new),
                     otel::attr::network_io_direction_transmit(),
                     KeyValue::new("system.buffer.pool.name", self.tag),
-                    otel::attr::error_type("BufferFull"),
+                    otel::attr::error_type(crate::DropReason::BufferFull),
                 ],
             );
         }

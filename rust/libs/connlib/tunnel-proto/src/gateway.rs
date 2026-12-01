@@ -6,6 +6,7 @@ use peer_batch::{Decision, PeerBatch};
 
 pub(crate) use crate::gateway::client_on_gateway::ClientOnGateway;
 
+use crate::DropReason;
 use crate::authorization_rejections::AuthorizationRejections;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::gateway::client_on_gateway::{
@@ -203,7 +204,17 @@ impl GatewayState {
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
         match self.node.begin_decapsulate(local, from, packet, now) {
             Ok(decapsulation) => Ok(decapsulation),
-            Err(e) => Err(e.context(FailedToDecapsulate(packet_kind::classify(packet)))),
+            Err(e) => {
+                let reason = if e.any_is::<snownet::UnknownConnection>() {
+                    DropReason::UnknownConnection
+                } else {
+                    DropReason::DecapsulationFailed
+                };
+
+                Err(e
+                    .context(reason)
+                    .context(FailedToDecapsulate(packet_kind::classify(packet))))
+            }
         }
     }
 
@@ -223,6 +234,7 @@ impl GatewayState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
+            .context(DropReason::DecapsulationFailed)
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))

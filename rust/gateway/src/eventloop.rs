@@ -63,7 +63,6 @@ pub struct Eventloop {
 
     logged_permission_denied: bool,
 
-    tunnel_errors: opentelemetry::metrics::Counter<u64>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
 }
 
@@ -122,7 +121,6 @@ impl Eventloop {
                 1000,
             ),
             logged_permission_denied: false,
-            tunnel_errors: otel_instruments::tunnel_errors(),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
             portal_event_rx,
             portal_thread,
@@ -364,11 +362,6 @@ impl Eventloop {
 
     fn handle_tunnel_error(&mut self, mut e: TunnelError) -> Result<()> {
         for e in e.drain() {
-            self.tunnel_errors.add(
-                1,
-                &otel_attributes::error_layers_with(&e, tunnel_error_label),
-            );
-
             if e.any_downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
             {
@@ -776,9 +769,4 @@ async fn resolve_portal_host_ips(resolver: &TokioResolver, host: String) -> Vec<
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .map(|ips| ips.iter().collect())
         .unwrap_or_default()
-}
-
-fn tunnel_error_label(e: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    e.downcast_ref::<tunnel::UnknownConnection>()
-        .map(|e| e.metric_label())
 }

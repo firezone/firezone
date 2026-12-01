@@ -124,15 +124,6 @@ pub fn relay_allocations_freed() -> Counter<u64> {
         .build()
 }
 
-/// Number of errors encountered while processing a packet batch.
-pub fn tunnel_errors() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("tunnel.error")
-        .with_description("Number of errors encountered while processing a packet batch.")
-        .with_unit("{error}")
-        .build()
-}
-
 /// Number of portal connection hiccups by cause.
 pub fn portal_connection_hiccups() -> Counter<u64> {
     connlib_meter()

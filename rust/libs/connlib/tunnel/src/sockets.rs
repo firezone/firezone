@@ -268,7 +268,7 @@ impl Sockets {
                     otel::attr::network_transport_udp(),
                     otel::attr::network_io_direction_transmit(),
                     otel::attr::network_type_for_addr(transmit.dst),
-                    otel::attr::error_type("QueueFull"),
+                    otel::attr::error_type(tunnel_proto::DropReason::QueueFull),
                 ],
             );
             tracing::trace!(dst = %transmit.dst, "UDP socket is full; dropping datagram");

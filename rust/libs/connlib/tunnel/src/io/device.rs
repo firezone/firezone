@@ -114,7 +114,7 @@ impl Device {
                 &[
                     KeyValue::new("system.device", "tun"),
                     KeyValue::new("network.io.direction", "transmit"),
-                    KeyValue::new("error.type", "QueueFull"),
+                    crate::otel::attr::error_type(tunnel_proto::DropReason::QueueFull),
                 ],
             );
             tracing::trace!(

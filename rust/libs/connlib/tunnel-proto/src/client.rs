@@ -17,6 +17,7 @@ use crate::authorization_rejections::AuthorizationRejections;
 use peer_batch::{Decision, PeerBatch};
 use resource::{DevicePoolResource, InternetResource, Resource};
 
+use crate::DropReason;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::client::client_on_client::InboundResult;
 use crate::client::dns_cache::DnsCache;
@@ -759,7 +760,17 @@ impl ClientState {
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
         match self.node.begin_decapsulate(local, from, packet, now) {
             Ok(decapsulation) => Ok(decapsulation),
-            Err(e) => Err(e.context(FailedToDecapsulate(packet_kind::classify(packet)))),
+            Err(e) => {
+                let reason = if e.any_is::<snownet::UnknownConnection>() {
+                    DropReason::UnknownConnection
+                } else {
+                    DropReason::DecapsulationFailed
+                };
+
+                Err(e
+                    .context(reason)
+                    .context(FailedToDecapsulate(packet_kind::classify(packet))))
+            }
         }
     }
 
@@ -779,6 +790,7 @@ impl ClientState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
+            .context(DropReason::DecapsulationFailed)
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))

@@ -4,6 +4,8 @@ use std::iter;
 use std::net::IpAddr;
 
 use anyhow::{Context, ErrorExt, Result, bail};
+
+use crate::DropReason;
 use connlib_model::{ClientId, ResourceId};
 use dns_types::{DomainName, Query, RecordType};
 use fast_random_state::FastRandomState;
@@ -521,7 +523,8 @@ impl ClientOnGateway {
 
         let rewrite = self.transform_tun_to_network(packet, now)?;
 
-        self.ensure_client_ip(packet.destination())?;
+        self.ensure_client_ip(packet.destination())
+            .context(DropReason::NotClientIp)?;
         ensure_not_peer_ip(packet.source())
             .with_context(|| UnroutablePacket::not_allowed(packet))?;
 
@@ -911,12 +914,12 @@ mod tests {
     use ip_packet::make::TcpFlags;
 
     use crate::{
+        DropReason,
         gateway::nat_table,
         messages::{
             Filter, PortRange,
             gateway::{ResourceDescriptionCidr, ResourceDescriptionDns},
         },
-        unroutable_packet::RoutingError,
     };
 
     const T0: Timestamp = Timestamp::UNIX_EPOCH;
@@ -1311,7 +1314,7 @@ mod tests {
             .downcast::<UnroutablePacket>()
             .unwrap();
 
-        assert_eq!(error.reason(), RoutingError::NotAllowed);
+        assert_eq!(error.reason(), DropReason::NotAllowed);
     }
 
     #[test]
@@ -1384,7 +1387,7 @@ mod tests {
             .downcast::<UnroutablePacket>()
             .unwrap();
 
-        assert_eq!(err.reason(), RoutingError::ExpiredNatSession);
+        assert_eq!(err.reason(), DropReason::ExpiredNatSession);
     }
 
     #[test]

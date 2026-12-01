@@ -5,85 +5,87 @@ use std::{
 
 use ip_packet::{IpNumber, IpPacket, Protocol};
 
+use crate::DropReason;
+
 #[derive(Debug, thiserror::Error)]
 #[error("Unroutable packet: {error}")]
 pub struct UnroutablePacket {
     five_tuple: FiveTuple,
-    error: RoutingError,
+    error: DropReason,
 }
 
 impl UnroutablePacket {
     pub fn not_allowed(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::NotAllowed,
+            error: DropReason::NotAllowed,
         }
     }
 
     pub fn expired_nat_session(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::ExpiredNatSession,
+            error: DropReason::ExpiredNatSession,
         }
     }
 
     pub fn not_a_peer(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::NotAPeer,
+            error: DropReason::NotAPeer,
         }
     }
 
     pub fn no_peer_state(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::NoPeerState,
+            error: DropReason::NoPeerState,
         }
     }
 
     pub fn not_connected(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::NotConnected,
+            error: DropReason::NotConnected,
         }
     }
 
     pub fn outbound_icmp_error(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::OutboundIcmpError,
+            error: DropReason::OutboundIcmpError,
         }
     }
 
     pub fn not_tunnel_source_ip(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::NotTunnelSourceIp,
+            error: DropReason::NotTunnelSourceIp,
         }
     }
 
     pub fn packet_to_self(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::PacketToSelf,
+            error: DropReason::PacketToSelf,
         }
     }
 
     pub fn unknown_resource(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::UnknownResource,
+            error: DropReason::UnknownResource,
         }
     }
 
     pub fn routing_loop(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: RoutingError::RoutingLoop,
+            error: DropReason::RoutingLoop,
         }
     }
 
-    pub fn reason(&self) -> RoutingError {
+    pub fn reason(&self) -> DropReason {
         self.error
     }
 
@@ -143,50 +145,6 @@ impl FiveTuple {
                 dst: IpOrSocket::Ip(dst_ip),
                 proto: p.next_header(),
             },
-        }
-    }
-}
-
-#[derive(Debug, derive_more::Display, Clone, Copy, PartialEq, Eq)]
-pub enum RoutingError {
-    #[display("Not allowed")]
-    NotAllowed,
-    #[display("Expired NAT session")]
-    ExpiredNatSession,
-    #[display("Not a Firezone peer")]
-    NotAPeer,
-    #[display("No peer state")]
-    NoPeerState,
-    #[display("No connection")]
-    NotConnected,
-    #[display("OutboundIcmpError")]
-    OutboundIcmpError,
-    #[display("Packet source IP does not match TUN device")]
-    NotTunnelSourceIp,
-    #[display("Packet destination IP is TUN device")]
-    PacketToSelf,
-    #[display("Unknown resource")]
-    UnknownResource,
-    #[display("Routing loop")]
-    RoutingLoop,
-    #[display("Other")]
-    Other,
-}
-
-impl From<RoutingError> for opentelemetry::Value {
-    fn from(value: RoutingError) -> Self {
-        match value {
-            RoutingError::NotAllowed => opentelemetry::Value::from("NotAllowed"),
-            RoutingError::ExpiredNatSession => opentelemetry::Value::from("ExpiredNatSession"),
-            RoutingError::NotAPeer => opentelemetry::Value::from("NotAPeer"),
-            RoutingError::NoPeerState => opentelemetry::Value::from("NoPeerState"),
-            RoutingError::NotConnected => opentelemetry::Value::from("NotConnected"),
-            RoutingError::OutboundIcmpError => opentelemetry::Value::from("OutboundIcmpError"),
-            RoutingError::NotTunnelSourceIp => opentelemetry::Value::from("NotTunnelSourceIp"),
-            RoutingError::PacketToSelf => opentelemetry::Value::from("PacketToSelf"),
-            RoutingError::UnknownResource => opentelemetry::Value::from("UnknownResource"),
-            RoutingError::RoutingLoop => opentelemetry::Value::from("RoutingLoop"),
-            RoutingError::Other => opentelemetry::Value::from("Other"),
         }
     }
 }
