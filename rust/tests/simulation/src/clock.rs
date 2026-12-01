@@ -106,6 +106,8 @@ impl PickNow for Timestamp {
 
 impl PickNow for SystemTime {
     fn pick_now(_: Instant, utc_now: Timestamp) -> Self {
-        utc_now.into()
+        utc_now
+            .try_into()
+            .expect("simulated time fits into `SystemTime`")
     }
 }
