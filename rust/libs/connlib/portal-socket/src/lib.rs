@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{fmt, future, marker::PhantomData};
 use std::{io, mem};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -88,13 +88,15 @@ struct Connected<TOutboundMsg> {
 
     pending_messages: VecDeque<TOutboundMsg>,
 
-    connected_at: Instant,
+    connected_at: jiff::Timestamp,
 }
 
 impl<T> Connected<T> {
     fn record_end(&self, reason: &'static str) {
         otel_instruments::portal_connection_duration().record(
-            self.connected_at.elapsed().as_secs_f64(),
+            jiff::Timestamp::now()
+                .duration_since(self.connected_at)
+                .as_secs_f64(),
             &[opentelemetry::KeyValue::new("reason", reason)],
         );
     }
@@ -648,7 +650,7 @@ where
                             stream,
                             read_deadline: Box::pin(tokio::time::sleep(READ_TIMEOUT)),
                             pending_messages: VecDeque::with_capacity(MAX_BUFFERED_MESSAGES),
-                            connected_at: Instant::now(),
+                            connected_at: jiff::Timestamp::now(),
                         });
                         self.backoff = None;
                         self.was_connected = true;
