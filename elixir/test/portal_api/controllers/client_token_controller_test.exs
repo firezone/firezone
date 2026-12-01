@@ -281,41 +281,6 @@ defmodule PortalAPI.ClientTokenControllerTest do
       refute Map.has_key?(listed_token, "token")
     end
 
-    test "creates a client token with an enrollment limit", %{conn: conn, account: account, actor: actor} do
-      service_account = service_account_fixture(account: account)
-      expires_at = DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
-
-      conn =
-        conn
-        |> authorize_conn(actor)
-        |> put_req_header("content-type", "application/json")
-        |> post("/actors/#{service_account.id}/client_tokens",
-          client_token: %{expires_at: expires_at, enrollment_limit: 3}
-        )
-
-      assert %{"data" => %{"id" => id, "enrollment_limit" => 3}} = json_response(conn, 201)
-      assert Repo.get_by!(DeviceToken, id: id).enrollment_limit == 3
-    end
-
-    test "returns validation error when the enrollment limit is not positive", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      service_account = service_account_fixture(account: account)
-      expires_at = DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
-
-      conn =
-        conn
-        |> authorize_conn(actor)
-        |> put_req_header("content-type", "application/json")
-        |> post("/actors/#{service_account.id}/client_tokens",
-          client_token: %{expires_at: expires_at, enrollment_limit: 0}
-        )
-
-      assert %{"status" => 422} = json_response(conn, 422)
-    end
-
     test "returns validation error when expires_at is missing", %{conn: conn, account: account, actor: actor} do
       service_account = service_account_fixture(account: account)
 

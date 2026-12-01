@@ -41,6 +41,7 @@ defmodule Portal.AuthenticationTest do
       assert db_token.account_id == account.id
       assert db_token.actor_id == service_account.id
       assert DateTime.truncate(db_token.expires_at, :second) == one_day
+      assert db_token.enrollment_limit == nil
     end
 
     test "token can be used multiple times" do
@@ -523,6 +524,7 @@ defmodule Portal.AuthenticationTest do
       assert token.secret_salt != nil
       assert token.secret_hash != nil
       assert token.secret_fragment != nil
+      assert token.enrollment_limit == 1
     end
 
     test "fails to create client token without actor_id" do

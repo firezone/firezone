@@ -13,6 +13,7 @@ defmodule PortalAPI.Schemas.ClientToken do
                :auth_provider_name,
                :auth_provider_type,
                :device_id,
+               :enrollment_limit,
                :last_used_device,
                :online?,
                :rotated_at,
@@ -35,14 +36,6 @@ defmodule PortalAPI.Schemas.ClientToken do
           type: :string,
           format: :uuid,
           description: "Actor ID"
-        },
-        enrollment_limit: %Schema{
-          example: 5,
-          type: :integer,
-          minimum: 1,
-          description:
-            "How many devices the token may enroll. Deleting a device frees its place. " <>
-              "Omitted when the token has no limit."
         },
         expires_at: %Schema{
           example: "2025-01-15T12:34:56.789Z",
@@ -76,15 +69,6 @@ defmodule PortalAPI.Schemas.ClientToken do
       description: "Client Token attributes",
       type: :object,
       properties: %{
-        enrollment_limit: %Schema{
-          example: 5,
-          type: :integer,
-          minimum: 1,
-          nullable: true,
-          description:
-            "How many devices the token may enroll. Deleting a device frees its place. " <>
-              "Omit it or send null for no limit."
-        },
         expires_at: %Schema{
           example: "2025-01-15T12:34:56.789Z",
           type: :string,
@@ -109,6 +93,7 @@ defmodule PortalAPI.Schemas.ClientToken do
                :auth_provider_name,
                :auth_provider_type,
                :device_id,
+               :enrollment_limit,
                :last_used_device,
                :online?,
                :rotated_at,
@@ -133,14 +118,6 @@ defmodule PortalAPI.Schemas.ClientToken do
           type: :string,
           format: :uuid,
           description: "Actor ID"
-        },
-        enrollment_limit: %Schema{
-          example: 5,
-          type: :integer,
-          minimum: 1,
-          description:
-            "How many devices the token may enroll. Deleting a device frees its place. " <>
-              "Omitted when the token has no limit."
         },
         expires_at: %Schema{
           example: "2025-01-15T12:34:56.789Z",
