@@ -1,41 +1,32 @@
 defmodule PortalAPI.Client.Channel do
   use PortalAPI, :channel
-  alias PortalAPI.Client.Channel.Shared
-
-  defdelegate policy_authorization_queue_opts(), to: Shared
+  alias PortalAPI.Client.Protocol
 
   @impl true
-  def join(topic, payload, socket) do
-    socket
-    |> assign(:channel_protocol, __MODULE__)
-    |> then(&Shared.join(topic, payload, &1))
+  def join("client", _payload, socket) do
+    {:ok, socket |> assign(:protocol_version, 1) |> Protocol.start()}
   end
-
-  @impl true
-  defdelegate terminate(reason, socket), to: Shared
-
-  @impl true
-  defdelegate handle_info(message, socket), to: Shared
 
   @impl true
   def handle_in("create_flow", payload, socket) do
-    Shared.handle_in("request_authorization", payload, socket)
+    Protocol.handle_legacy_in("request_authorization", payload, socket)
   end
 
-  def handle_in("request_authorization" = message, payload, socket) do
-    Shared.unknown_message(message, payload, socket)
+  def handle_in("request_authorization" = event, payload, socket) do
+    Protocol.unknown_message(event, payload, socket)
   end
 
-  def handle_in(message, payload, socket) do
-    Shared.handle_in(message, payload, socket)
+  def handle_in(event, payload, socket), do: Protocol.handle_legacy_in(event, payload, socket)
+
+  @impl true
+  def handle_info({tag, %{type: :gateway, id: gateway_id}, candidates}, socket)
+      when tag in [:ice_candidates, :invalidate_ice_candidates] do
+    push(socket, Atom.to_string(tag), %{gateway_id: gateway_id, candidates: candidates})
+    {:noreply, socket}
   end
 
-  @doc false
-  def protocol_version, do: 1
+  def handle_info(message, socket), do: Protocol.handle_info(message, socket)
 
-  @doc false
-  def authorization_created_event, do: "flow_created"
-
-  @doc false
-  def authorization_creation_failed_event, do: "flow_creation_failed"
+  @impl true
+  defdelegate terminate(reason, socket), to: Protocol
 end

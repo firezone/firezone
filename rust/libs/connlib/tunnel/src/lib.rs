@@ -16,6 +16,7 @@ use connlib_model::PublicKey;
 use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
 use io::{CryptoWorkers, Io};
+use jiff::Timestamp;
 use packet_counts::{DroppedTunPackets, TunPacketCounts, UdpPacketCounts};
 use prefetch::IteratorExt as _;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
@@ -26,7 +27,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
     task::{Context, Poll},
-    time::{Duration, Instant, SystemTime},
+    time::Duration,
 };
 use tun::Tun;
 
@@ -112,7 +113,11 @@ pub struct Tunnel<TRoleState> {
     io: Io,
 
     packet_counter: opentelemetry::metrics::Counter<u64>,
+    socket_rebinds: opentelemetry::metrics::Counter<u64>,
     dropped_tun_packets: DroppedTunPackets,
+
+    /// The local IPs advertised as host candidates on our UDP port.
+    additional_host_candidates: Vec<IpAddr>,
 
     /// Set when the last poll handled IO whose effects only `handle_timeout` completes.
     ///
@@ -126,9 +131,9 @@ impl<TRoleState> Tunnel<TRoleState> {
     /// crypto jobs as they are submitted, the TUN device's, the IPv4 and IPv6 sockets' and the
     /// recursive DNS resolver's through the returned [`FakeTunnelEnds`].
     ///
-    /// Nothing else can bind a socket.
-    pub fn fake(role_state: TRoleState) -> (Self, FakeTunnelEnds) {
-        let (sockets, socket_v4, socket_v6) = Sockets::fake();
+    /// The sockets listen on `listen_port`. Nothing else can bind a socket.
+    pub fn fake(role_state: TRoleState, listen_port: u16) -> (Self, FakeTunnelEnds) {
+        let (sockets, socket_v4, socket_v6) = Sockets::fake(listen_port);
         let (tun, tun_inbound, tun_outbound) = tun::fake(tun::CHANNEL_CAPACITY);
         let (resolver, dns) = resolver::channels();
         let tcp: Arc<dyn SocketFactory<TcpSocket>> =
@@ -145,7 +150,9 @@ impl<TRoleState> Tunnel<TRoleState> {
                 udp,
             ),
             packet_counter: otel_instruments::network_packets(),
+            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
+            additional_host_candidates: Vec::new(),
             needs_timeout: false,
         };
 
@@ -192,10 +199,12 @@ pub trait Role: Sized {
     fn poll_next_event(
         tunnel: &mut Tunnel<Self>,
         cx: &mut Context<'_>,
-        now: Instant,
+        now: Timestamp,
     ) -> Poll<Result<Self::Event, TunnelError>>;
-    fn poll_timeout(&mut self) -> Option<Instant>;
-    fn handle_timeout(&mut self, now: Instant);
+    fn poll_timeout(&mut self) -> Option<Timestamp>;
+    fn handle_timeout(&mut self, now: Timestamp);
+    fn reset(&mut self, now: Timestamp, reason: &str);
+    fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Timestamp);
 }
 
 impl Role for ClientState {
@@ -204,17 +213,25 @@ impl Role for ClientState {
     fn poll_next_event(
         tunnel: &mut Tunnel<Self>,
         cx: &mut Context<'_>,
-        now: Instant,
+        now: Timestamp,
     ) -> Poll<Result<Self::Event, TunnelError>> {
         tunnel.poll_client_event(cx, now)
     }
 
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         ClientState::poll_timeout(self)
     }
 
-    fn handle_timeout(&mut self, now: Instant) {
+    fn handle_timeout(&mut self, now: Timestamp) {
         ClientState::handle_timeout(self, now);
+    }
+
+    fn reset(&mut self, now: Timestamp, reason: &str) {
+        ClientState::reset(self, now, reason);
+    }
+
+    fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Timestamp) {
+        ClientState::set_additional_host_candidates(self, sockets, now);
     }
 }
 
@@ -224,17 +241,25 @@ impl Role for GatewayState {
     fn poll_next_event(
         tunnel: &mut Tunnel<Self>,
         cx: &mut Context<'_>,
-        now: Instant,
+        now: Timestamp,
     ) -> Poll<Result<Self::Event, TunnelError>> {
         tunnel.poll_gateway_event(cx, now)
     }
 
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         GatewayState::poll_timeout(self)
     }
 
-    fn handle_timeout(&mut self, now: Instant) {
+    fn handle_timeout(&mut self, now: Timestamp) {
         GatewayState::handle_timeout(self, now);
+    }
+
+    fn reset(&mut self, now: Timestamp, reason: &str) {
+        GatewayState::reset(self, now, reason);
+    }
+
+    fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Timestamp) {
+        GatewayState::set_additional_host_candidates(self, sockets, now);
     }
 }
 
@@ -242,7 +267,7 @@ impl<R: Role> Tunnel<R> {
     pub fn poll_next_event(
         &mut self,
         cx: &mut Context<'_>,
-        now: Instant,
+        now: Timestamp,
     ) -> Poll<Result<R::Event, TunnelError>> {
         R::poll_next_event(self, cx, now)
     }
@@ -250,7 +275,7 @@ impl<R: Role> Tunnel<R> {
     /// The instant by which the event loop must poll again.
     ///
     /// Asks the state once, so call this right before suspending rather than on every wake-up.
-    pub fn next_timeout(&mut self, now: Instant) -> Option<Instant> {
+    pub fn next_timeout(&mut self, now: Timestamp) -> Option<Timestamp> {
         if mem::take(&mut self.needs_timeout) {
             return Some(now);
         }
@@ -258,8 +283,43 @@ impl<R: Role> Tunnel<R> {
         self.role_state.poll_timeout()
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.role_state.handle_timeout(now);
+    }
+
+    /// The local port our UDP sockets are bound to.
+    pub fn listen_port(&self) -> u16 {
+        self.io.listen_port()
+    }
+
+    /// Advertises the given local IPs as additional host candidates on our UDP port.
+    pub fn set_additional_host_candidates(&mut self, ips: Vec<IpAddr>, now: Timestamp) {
+        self.role_state.set_additional_host_candidates(
+            listen_sockets(ips.clone(), self.io.listen_port()),
+            now,
+        );
+        self.additional_host_candidates = ips;
+    }
+
+    /// Binds our UDP sockets to a new port that the OS picks and resets.
+    pub fn reset_on_new_port(&mut self, now: Timestamp) {
+        self.socket_rebinds.add(1, &[]);
+        self.io.reset_on_new_port();
+        let ips = mem::take(&mut self.additional_host_candidates);
+        self.set_additional_host_candidates(ips, now);
+        self.handle_overdue_timeout(now);
+        self.role_state
+            .reset(now, "socket is taken by another device");
+    }
+
+    fn handle_overdue_timeout(&mut self, now: Timestamp) {
+        if self
+            .role_state
+            .poll_timeout()
+            .is_some_and(|timeout| timeout <= now)
+        {
+            self.role_state.handle_timeout(now);
+        }
     }
 }
 
@@ -267,14 +327,14 @@ impl ClientTunnel {
     pub fn new(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        listen_port: u16,
         records: BTreeSet<DnsResourceRecord>,
         is_internet_resource_active: bool,
-        now: Instant,
-    ) -> std::io::Result<Self> {
-        Ok(Self {
+        now: Timestamp,
+        anchor: clock::Anchor,
+    ) -> Self {
+        Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone(), listen_port),
+                Sockets::new(udp_socket_factory.clone()),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
@@ -289,37 +349,24 @@ impl ClientTunnel {
                 records,
                 is_internet_resource_active,
                 now,
-                SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_err(std::io::Error::other)?,
+                anchor,
             ),
             packet_counter: otel_instruments::network_packets(),
+            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
+            additional_host_candidates: Vec::new(),
             needs_timeout: false,
-        })
+        }
     }
 
     pub fn public_key(&self) -> PublicKey {
         self.role_state.public_key()
     }
 
-    pub fn reset(&mut self, reason: &str, now: Instant) {
-        if self
-            .role_state
-            .poll_timeout()
-            .is_some_and(|timeout| timeout <= now)
-        {
-            self.role_state.handle_timeout(now);
-        }
-
+    pub fn reset(&mut self, reason: &str, now: Timestamp) {
+        self.handle_overdue_timeout(now);
         self.role_state.reset(now, reason);
         self.io.reset();
-    }
-
-    /// Advertises the given local IPs as additional host candidates on our UDP port.
-    pub fn set_additional_host_candidates(&mut self, ips: Vec<IpAddr>, now: Instant) {
-        self.role_state
-            .set_additional_host_candidates(listen_sockets(ips, self.io.listen_port()), now);
     }
 
     /// Drops every datagram sent directly to a peer while `enabled`, forcing connections through a relay.
@@ -336,7 +383,7 @@ impl ClientTunnel {
     }
 
     /// Shut down the Client tunnel.
-    pub fn shut_down(mut self, now: Instant) -> BoxFuture<'static, Result<()>> {
+    pub fn shut_down(mut self, now: Timestamp) -> BoxFuture<'static, Result<()>> {
         // Initiate shutdown.
         self.role_state.shut_down(now);
 
@@ -362,7 +409,7 @@ impl ClientTunnel {
     fn poll_client_event(
         &mut self,
         cx: &mut Context<'_>,
-        now: Instant,
+        now: Timestamp,
     ) -> Poll<Result<ClientEvent, TunnelError>> {
         let mut budget = Budget::new(cx.waker(), MAX_EVENTLOOP_ITERS, "client-tunnel");
 
@@ -486,7 +533,7 @@ impl ClientTunnel {
                         };
 
                         while segments
-                            .next_if(|next| next.may_join(&segment) && batch.push(next, now))
+                            .next_if(|next| next.may_join(&segment) && batch.push(next))
                             .is_some()
                         {}
 
@@ -549,13 +596,13 @@ impl GatewayTunnel {
     pub fn new(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        listen_port: u16,
         nameservers: BTreeSet<IpAddr>,
-        now: Instant,
-    ) -> std::io::Result<Self> {
-        Ok(Self {
+        now: Timestamp,
+        anchor: clock::Anchor,
+    ) -> Self {
+        Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone(), listen_port),
+                Sockets::new(udp_socket_factory.clone()),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
@@ -565,31 +612,21 @@ impl GatewayTunnel {
                 tcp_socket_factory,
                 udp_socket_factory,
             ),
-            role_state: GatewayState::new(
-                rand::random(),
-                now,
-                SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_err(std::io::Error::other)?,
-            ),
+            role_state: GatewayState::new(rand::random(), now, anchor),
             packet_counter: otel_instruments::network_packets(),
+            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
+            additional_host_candidates: Vec::new(),
             needs_timeout: false,
-        })
+        }
     }
 
     pub fn public_key(&self) -> PublicKey {
         self.role_state.public_key()
     }
 
-    /// Advertises the given local IPs as additional host candidates on our UDP port.
-    pub fn set_additional_host_candidates(&mut self, ips: Vec<IpAddr>, now: Instant) {
-        self.role_state
-            .set_additional_host_candidates(listen_sockets(ips, self.io.listen_port()), now);
-    }
-
     /// Shut down the Gateway tunnel.
-    pub fn shut_down(mut self, now: Instant) -> BoxFuture<'static, Result<()>> {
+    pub fn shut_down(mut self, now: Timestamp) -> BoxFuture<'static, Result<()>> {
         // Initiate shutdown.
         self.role_state.shut_down(now);
 
@@ -615,7 +652,7 @@ impl GatewayTunnel {
     fn poll_gateway_event(
         &mut self,
         cx: &mut Context<'_>,
-        now: Instant,
+        now: Timestamp,
     ) -> Poll<Result<GatewayEvent, TunnelError>> {
         let mut budget = Budget::new(cx.waker(), MAX_EVENTLOOP_ITERS, "gateway-tunnel");
 
@@ -743,7 +780,7 @@ impl GatewayTunnel {
                         };
 
                         while segments
-                            .next_if(|next| next.may_join(&segment) && batch.push(next, now))
+                            .next_if(|next| next.may_join(&segment) && batch.push(next))
                             .is_some()
                         {}
 

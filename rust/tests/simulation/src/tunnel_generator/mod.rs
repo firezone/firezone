@@ -6,7 +6,7 @@
 //! construction; transition preconditions are encoded by the transition
 //! generator rather than checked after generation.
 
-use std::time::Instant;
+use jiff::Timestamp;
 
 use dns_types::DomainName;
 
@@ -41,7 +41,7 @@ impl TunnelGenerator<'_> {
         &mut self,
         state: &TunnelModel,
         portal: &FakePortal,
-        now: Instant,
+        now: Timestamp,
     ) -> Transition {
         transitions::generate(self, state, portal, now)
     }

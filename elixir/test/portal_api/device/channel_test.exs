@@ -22,7 +22,7 @@ defmodule PortalAPI.Device.ChannelTest do
 
     start_supervised!(
       {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Channel.policy_authorization_queue_opts(),
+       Keyword.merge(PortalAPI.Client.Protocol.policy_authorization_queue_opts(),
          callers: [self()],
          flush_on_terminate: false
        )}

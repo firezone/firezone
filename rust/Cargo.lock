@@ -166,7 +166,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -177,14 +177,14 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "anyhow"
-version = "1.0.104"
+version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "anyhow-ext"
@@ -216,7 +216,7 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -795,7 +795,7 @@ dependencies = [
  "ip_network",
  "ipconfig",
  "itertools 0.15.0",
- "jiff",
+ "jiff 1.0.3",
  "known-dirs",
  "libc",
  "logging",
@@ -1169,7 +1169,7 @@ checksum = "82f4b26e751e711a5302649417f2da046dce6391b2ea30a4820f37462314f0b9"
 dependencies = [
  "semver",
  "serde",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -1378,7 +1378,7 @@ dependencies = [
  "oslog",
  "otel-metrics-export",
  "parking_lot",
- "phoenix-channel",
+ "portal-socket",
  "rustls",
  "secrecy",
  "socket-factory",
@@ -1430,13 +1430,14 @@ dependencies = [
  "flow-log-upload",
  "flow-log-writer",
  "futures",
+ "jiff 1.0.3",
  "logging",
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
  "otel-metrics-export",
  "parking_lot",
- "phoenix-channel",
+ "portal-socket",
  "serde",
  "socket-factory",
  "telemetry",
@@ -1462,6 +1463,7 @@ dependencies = [
 name = "clock"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.0.3",
  "libc",
  "tokio",
  "windows",
@@ -1818,9 +1820,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -1974,6 +1976,7 @@ name = "deadline-map"
 version = "0.1.0"
 dependencies = [
  "fast-random-state",
+ "jiff 1.0.3",
 ]
 
 [[package]]
@@ -2150,7 +2153,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2233,6 +2236,7 @@ dependencies = [
  "dns-types",
  "ip-packet",
  "ip_network",
+ "jiff 1.0.3",
  "l3-tcp",
  "logging",
  "rand 0.10.4",
@@ -2291,29 +2295,47 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b68712c02bff2348323c1441ab2e8528e32af4f8f9edf29356356290328c8e6"
+checksum = "86baea5a64d74dca9f2a58eb8a49ac9a6ddc8031cffe310eaefda4941419724d"
 dependencies = [
- "bumpalo",
  "bytes",
- "domain-macros",
+ "domain-new",
  "hashbrown 0.17.0",
- "jiff",
+ "jiff 1.0.3",
  "octseq",
  "rand 0.10.4",
  "serde",
 ]
 
 [[package]]
-name = "domain-macros"
-version = "0.12.3"
+name = "domain-base"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fba8fbc4580c745dfeab102232dcb729f030ac3e2c9ff5374a9dfd6dc9ddf8e"
+checksum = "1019f917b1856142688bcc894d76b3cf74516e6758ce0f826595b9c113625845"
+dependencies = [
+ "domain-macros",
+ "serde",
+]
+
+[[package]]
+name = "domain-macros"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa78f7a3286cf87edf6354c4dd5960cf03298b972c3c8d1e25b8ed19ba4e49a4"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "domain-new"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d48f379b48195c92c6f625086d338ea21f630c4a37b3a96771a2865a94eededb"
+dependencies = [
+ "domain-base",
 ]
 
 [[package]]
@@ -2409,7 +2431,7 @@ dependencies = [
  "cc",
  "memchr",
  "rustc_version",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "vswhom",
  "winreg",
 ]
@@ -2476,7 +2498,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2606,9 +2628,10 @@ dependencies = [
  "anyhow-ext",
  "clap",
  "clap_complete",
+ "client-ipc",
  "connlib-model",
  "embed-resource",
- "gui-ipc",
+ "gui-ipc-msg",
  "secrecy",
  "tokio",
  "tracing",
@@ -2645,7 +2668,7 @@ dependencies = [
  "otel-attributes",
  "otel-instruments",
  "otel-metrics-export",
- "phoenix-channel",
+ "portal-socket",
  "resolv-conf",
  "rpassword",
  "rustls",
@@ -2687,11 +2710,11 @@ dependencies = [
  "flow-log-upload",
  "flow-log-writer",
  "futures",
- "gui-ipc",
+ "gui-ipc-msg",
  "hex",
  "ip-packet",
  "ip_network",
- "jiff",
+ "jiff 1.0.3",
  "keyring-core",
  "known-dirs",
  "ksni",
@@ -2703,8 +2726,8 @@ dependencies = [
  "otel-metrics-export",
  "output_vt100",
  "parking_lot",
- "phoenix-channel",
  "png 0.18.1",
+ "portal-socket",
  "rand 0.10.4",
  "reqwest",
  "rustls",
@@ -2774,7 +2797,7 @@ dependencies = [
  "opentelemetry-otlp",
  "otel-attributes",
  "otel-metrics-export",
- "phoenix-channel",
+ "portal-socket",
  "rpassword",
  "rustls",
  "sd-notify",
@@ -2802,7 +2825,7 @@ dependencies = [
  "ip-packet",
  "known-dirs",
  "logging",
- "phoenix-channel",
+ "portal-socket",
  "rand 0.10.4",
  "reqwest",
  "rustls",
@@ -2813,7 +2836,7 @@ dependencies = [
  "stun_codec",
  "tokio",
  "tokio-tungstenite",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -2873,6 +2896,7 @@ dependencies = [
  "backoff",
  "bin-shared",
  "clap",
+ "clock",
  "ebpf-shared",
  "eventloop-budget",
  "futures",
@@ -2886,7 +2910,7 @@ dependencies = [
  "otel-attributes",
  "otel-azure-export",
  "otel-instruments",
- "phoenix-channel",
+ "portal-socket",
  "rand 0.10.4",
  "relay-server-proto",
  "rustls",
@@ -2937,7 +2961,7 @@ dependencies = [
  "flow-log-spool",
  "http",
  "http-client",
- "jiff",
+ "jiff 1.0.3",
  "serde",
  "serde_json",
  "serde_with",
@@ -2958,7 +2982,7 @@ dependencies = [
  "atomicfs",
  "base64 0.23.1",
  "flow-log-spool",
- "jiff",
+ "jiff 1.0.3",
  "nix",
  "serde",
  "serde_json",
@@ -2981,7 +3005,7 @@ dependencies = [
  "flow-log-spool",
  "flow-log-writer",
  "ip-packet",
- "jiff",
+ "jiff 1.0.3",
  "jsonschema",
  "serde",
  "serde_json",
@@ -3077,6 +3101,7 @@ name = "frostlink"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
+ "jiff 1.0.3",
  "sanstun",
  "tracing",
  "zeroize",
@@ -3557,13 +3582,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "gui-ipc"
+name = "gui-ipc-msg"
 version = "0.1.0"
 dependencies = [
- "anyhow-ext",
- "client-ipc",
  "connlib-model",
- "futures",
  "secrecy",
  "serde",
  "thiserror 2.0.21",
@@ -4373,9 +4395,9 @@ dependencies = [
 
 [[package]]
 name = "is"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72dd0494853a6c3769c87adc610e8b228fd8c65c41cc4d2717ff6151ee2d6c73"
+checksum = "04258fe9dc0a6452010c36db2fd2bb63ab98554aaaac46bd9daa3696ccbfbc00"
 dependencies = [
  "crc",
  "hmac 0.13.0",
@@ -4479,13 +4501,38 @@ version = "0.2.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f00b5dbd620d61dfdcb6007c9c1f6054ebd75319f163d886a9055cec1155073d"
 dependencies = [
- "jiff-static",
- "jiff-tzdb-platform",
+ "jiff-static 0.2.24",
+ "jiff-tzdb-platform 0.1.3",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "jiff"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+dependencies = [
+ "jiff-core",
+ "jiff-static 1.0.3",
+ "jiff-tzdb-platform 1.0.0",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -4500,10 +4547,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-static"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "jiff-tzdb"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "142bd39932ad231f10513df9ab62661fead8719872150b7ad02a2df79f4e141e"
+
+[[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
 
 [[package]]
 name = "jiff-tzdb-platform"
@@ -4511,7 +4576,16 @@ version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
 dependencies = [
- "jiff-tzdb",
+ "jiff-tzdb 0.1.8",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -4682,9 +4756,9 @@ dependencies = [
 
 [[package]]
 name = "keyring-core"
-version = "1.0.1"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29fbf4b551298c67925f38cf341a1ada797a75f1837bdf8ae1fc8e2ebc6efb59"
+checksum = "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77"
 dependencies = [
  "log",
 ]
@@ -4704,14 +4778,14 @@ version = "1.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a1886916523694cd6ea3d175f03a1e5010699a2a4cc13696d83d7bea1d80638"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "ksni"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bcc1cb43797140f74b711f1c4a49f48a7a7429f211c5fb78264e7bcd1e99caf"
+checksum = "d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580"
 dependencies = [
  "arc-swap",
  "async-executor",
@@ -4732,6 +4806,7 @@ name = "l3-tcp"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
+ "jiff 1.0.3",
  "smoltcp",
  "tracing",
 ]
@@ -4743,6 +4818,7 @@ dependencies = [
  "anyhow-ext",
  "dns-types",
  "ip-packet",
+ "jiff 1.0.3",
  "rand 0.10.4",
  "tracing",
 ]
@@ -4808,9 +4884,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.189"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libdbus-sys"
@@ -4912,9 +4988,9 @@ dependencies = [
 
 [[package]]
 name = "lru"
-version = "0.19.0"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a9f71e3591c7ec44d3e563e87bf14ddc2bada8519dca046e5b0e560cd004e2d"
+checksum = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba"
 dependencies = [
  "hashbrown 0.17.0",
 ]
@@ -4939,6 +5015,12 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
+name = "mach2"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0d28e293f2b8c9d2b2d1c0193bd3c1cbdc0d2cf396888dc01162f7cf9d6c3f3"
 
 [[package]]
 name = "managed"
@@ -5086,7 +5168,7 @@ dependencies = [
  "png 0.18.1",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5243,7 +5325,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6030,40 +6112,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-channel"
-version = "0.1.0"
-dependencies = [
- "anyhow-ext",
- "backoff",
- "base64 0.23.1",
- "futures",
- "hex",
- "hostname",
- "itertools 0.15.0",
- "jiff",
- "libc",
- "logging",
- "os_info",
- "rand 0.10.4",
- "rustls",
- "rustls-native-certs",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "socket-factory",
- "test-case",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "url",
- "uuid",
- "webpki-roots 1.0.12",
- "x509-credential",
-]
-
-[[package]]
 name = "pin-project"
 version = "1.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6178,6 +6226,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a106d1259c23fac8e543272398ae0e3c0b8d33c88ed73d0cc71b0f1d902618"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "portal-socket"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "backoff",
+ "base64 0.23.1",
+ "futures",
+ "hex",
+ "hostname",
+ "itertools 0.15.0",
+ "jiff 1.0.3",
+ "libc",
+ "logging",
+ "os_info",
+ "rand 0.10.4",
+ "rustls",
+ "rustls-native-certs",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "socket-factory",
+ "test-case",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+ "uuid",
+ "webpki-roots 1.0.12",
+ "x509-credential",
 ]
 
 [[package]]
@@ -6346,7 +6428,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "libc",
- "mach2 0.6.0",
+ "mach2 0.7.0",
  "windows",
 ]
 
@@ -6425,7 +6507,7 @@ dependencies = [
  "libc",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6643,6 +6725,7 @@ dependencies = [
  "hex",
  "hex-display",
  "is",
+ "jiff 1.0.3",
  "logging",
  "otel-attributes",
  "otel-instruments",
@@ -6668,6 +6751,7 @@ dependencies = [
  "git-sha",
  "hex",
  "hmac 0.13.0",
+ "jiff 1.0.3",
  "logging",
  "once_cell",
  "otel-attributes",
@@ -6865,7 +6949,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6922,7 +7006,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6987,11 +7071,12 @@ dependencies = [
 [[package]]
 name = "sanstun"
 version = "0.2.0"
-source = "git+https://github.com/firezone/sanstun?branch=main#35cb1932948bd0776ef7d590329c1fdc0b1b9718"
+source = "git+https://github.com/firezone/sanstun?branch=main#446578f81e807ad6a12f9dde2dc29c5f3a287320"
 dependencies = [
  "blake2",
  "chacha20",
  "hmac 0.13.0",
+ "jiff 1.0.3",
  "rand 0.10.4",
  "ring",
  "subtle",
@@ -7411,7 +7496,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.0",
- "jiff",
+ "jiff 0.2.24",
  "schemars 0.9.0",
  "schemars 1.0.4",
  "serde_core",
@@ -7562,6 +7647,7 @@ dependencies = [
  "arbitrary",
  "bufferpool",
  "bytecodec",
+ "clock",
  "connlib-model",
  "derive_more",
  "dns-over-tcp",
@@ -7574,7 +7660,7 @@ dependencies = [
  "ip_network_table",
  "is",
  "itertools 0.15.0",
- "jiff",
+ "jiff 1.0.3",
  "l3-tcp",
  "rand 0.10.4",
  "relay-client-proto",
@@ -7661,6 +7747,7 @@ dependencies = [
  "anyhow-ext",
  "bnum",
  "bufferpool",
+ "clock",
  "deadline-map",
  "derive_more",
  "fast-random-state",
@@ -7669,6 +7756,7 @@ dependencies = [
  "ip-packet",
  "is",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
@@ -7714,7 +7802,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8298,7 +8386,7 @@ dependencies = [
  "tauri-plugin",
  "tauri-utils",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "url",
 ]
 
@@ -8434,7 +8522,7 @@ dependencies = [
  "serde_with",
  "swift-rs",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "url",
  "urlpattern",
  "uuid",
@@ -8489,7 +8577,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8509,7 +8597,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8783,9 +8871,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.1+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap 2.14.0",
  "serde_core",
@@ -8852,9 +8940,9 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow 1.0.2",
 ]
@@ -9119,7 +9207,7 @@ dependencies = [
  "png 0.18.1",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9252,6 +9340,7 @@ dependencies = [
  "async-runtime",
  "bootstrap-dns-client",
  "bufferpool",
+ "clock",
  "connlib-model",
  "dns-types",
  "doh-test-server",
@@ -9262,6 +9351,7 @@ dependencies = [
  "http-client",
  "ip-packet",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "l4-tcp-dns-server",
  "l4-udp-dns-server",
  "logging",
@@ -9286,12 +9376,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "bufferpool",
+ "clock",
  "connlib-model",
  "criterion",
  "dns-types",
  "flow-tracker",
  "gungraun",
  "ip-packet",
+ "jiff 1.0.3",
  "libc",
  "mimalloc",
  "otel-metrics-export",
@@ -9331,6 +9423,7 @@ dependencies = [
  "anyhow-ext",
  "base64 0.23.1",
  "bimap",
+ "clock",
  "connlib-model",
  "deadline-map",
  "derive_more",
@@ -9344,7 +9437,7 @@ dependencies = [
  "ip_network",
  "ip_network_table",
  "itertools 0.15.0",
- "jiff",
+ "jiff 1.0.3",
  "l3-udp-dns-client",
  "logging",
  "lru",
@@ -10101,7 +10194,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10122,7 +10215,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "raw-window-handle",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "windows-version",
 ]
 
@@ -10552,7 +10645,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11033,9 +11126,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.8.1"
+version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9534624d547e3f516ecde0ed9a70d37788f01d340efcfdd03bf3ea8e163c1d0"
+checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
@@ -11047,7 +11140,7 @@ dependencies = [
  "nix",
  "time",
  "typed-path",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "zeroize",
  "zopfli",
 ]
