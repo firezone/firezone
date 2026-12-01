@@ -22,7 +22,7 @@ opentelemetry_sdk = { workspace = true }
 otel-attributes = { workspace = true }
 otel-azure-export = { workspace = true }
 otel-instruments = { workspace = true }
-phoenix-channel = { workspace = true }
+portal-socket = { workspace = true }
 rand = { workspace = true }
 relay-server-proto = { workspace = true }
 rustls = { workspace = true }

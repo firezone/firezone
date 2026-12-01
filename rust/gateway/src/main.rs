@@ -3,7 +3,7 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use crate::eventloop::{Eventloop, PHOENIX_TOPIC};
+use crate::eventloop::Eventloop;
 use anyhow::{Context, ErrorExt, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
@@ -13,12 +13,12 @@ use bin_shared::{
 use clap::Parser;
 
 use opentelemetry_otlp::WithExportConfig;
-use phoenix_channel::LoginUrl;
-use phoenix_channel::get_user_agent;
+use portal_socket::LoginUrl;
+use portal_socket::get_user_agent;
 use tunnel::GatewayTunnel;
 
 use clock::Clock;
-use phoenix_channel::PhoenixChannel;
+use portal_socket::PortalSocket;
 use secrecy::{ExposeSecret, SecretString};
 use std::{collections::BTreeSet, fmt, net::IpAddr};
 use std::{path::PathBuf, process::ExitCode};
@@ -259,12 +259,10 @@ async fn try_main(cli: Cli) -> Result<()> {
         .max_partition_time
         .unwrap_or(DEFAULT_MAX_PARTITION_TIME);
 
-    let portal = PhoenixChannel::disconnected(
+    let portal = PortalSocket::disconnected(
         login,
         token,
         get_user_agent("gateway", env!("CARGO_PKG_VERSION")),
-        PHOENIX_TOPIC,
-        (),
         move || {
             ExponentialBackoffBuilder::default()
                 .with_max_interval(Duration::from_secs(60))
@@ -327,8 +325,8 @@ struct EventloopFailed;
 
 /// Returns whether the portal refused our token and will keep refusing it.
 fn needs_new_token(e: &anyhow::Error) -> bool {
-    e.any_downcast_ref::<phoenix_channel::Error>()
-        .is_some_and(phoenix_channel::Error::requires_sign_in)
+    e.any_downcast_ref::<portal_socket::Error>()
+        .is_some_and(portal_socket::Error::requires_sign_in)
 }
 
 fn tonic_otlp_exporter(
@@ -536,7 +534,7 @@ mod tests {
     #[test]
     fn only_an_invalid_token_needs_a_new_one() {
         let invalid_token =
-            anyhow::Error::new(phoenix_channel::Error::InvalidToken).context(EventloopFailed);
+            anyhow::Error::new(portal_socket::Error::InvalidToken).context(EventloopFailed);
         let unrelated = anyhow::Error::msg("TUN device disappeared").context(EventloopFailed);
 
         assert!(needs_new_token(&invalid_token));

@@ -1,11 +1,11 @@
-use crate::{ConnectedAs, PHOENIX_TOPIC, SessionConfig};
+use crate::{ConnectedAs, SessionConfig};
 use anyhow::{Context as _, ErrorExt as _, Result};
 use bootstrap_dns_client::BootstrapDnsClient;
 use clock::Clock;
 use connlib_model::{ClientOrGatewayId, PublicKey, ResourceId, ResourceView};
 use futures::FutureExt as _;
 use parking_lot::Mutex;
-use phoenix_channel::{PhoenixChannel, PublicKeyParam};
+use portal_socket::{PortalSocket, PublicKeyParam};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
 use std::pin::pin;
@@ -75,7 +75,7 @@ pub struct Eventloop {
     connected_as_sender: watch::Sender<Option<ConnectedAs>>,
     user_notification_sender: mpsc::Sender<UserNotification>,
 
-    portal_event_rx: mpsc::Receiver<Result<PortalEvent, phoenix_channel::Error>>,
+    portal_event_rx: mpsc::Receiver<Result<PortalEvent, portal_socket::Error>>,
     portal_thread: async_runtime::ThreadOutput<()>,
     portal_cmd_tx: mpsc::Sender<PortalCommand>,
 
@@ -130,10 +130,10 @@ impl From<anyhow::Error> for DisconnectError {
 impl DisconnectError {
     /// Returns the sentence to show the user.
     ///
-    /// Only [`phoenix_channel::Error`] is worded for a user. Anything else that ends a session
+    /// Only [`portal_socket::Error`] is worded for a user. Anything else that ends a session
     /// is an internal failure, which the user is told about without the diagnostics.
     pub fn user_message(&self) -> String {
-        let Some(e) = self.0.any_downcast_ref::<phoenix_channel::Error>() else {
+        let Some(e) = self.0.any_downcast_ref::<portal_socket::Error>() else {
             return "Firezone ran into an unrecoverable error.".to_owned();
         };
 
@@ -145,9 +145,7 @@ impl DisconnectError {
     /// Such an error is product copy rather than a diagnostic and must not be reported as
     /// telemetry.
     pub fn is_user_facing(&self) -> bool {
-        self.0
-            .any_downcast_ref::<phoenix_channel::Error>()
-            .is_some()
+        self.0.any_downcast_ref::<portal_socket::Error>().is_some()
     }
 
     /// Returns the error with its full cause chain, for the logs.
@@ -160,7 +158,7 @@ impl DisconnectError {
     /// This does not report whether the failure was authentication-related in general.
     /// Only failures that render the token itself unusable require a new sign-in.
     pub fn requires_sign_in(&self) -> bool {
-        let Some(e) = self.0.any_downcast_ref::<phoenix_channel::Error>() else {
+        let Some(e) = self.0.any_downcast_ref::<portal_socket::Error>() else {
             return false;
         };
 
@@ -174,7 +172,7 @@ impl Eventloop {
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
-        portal: PhoenixChannel<(), EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
         tun_config_sender: watch::Sender<Option<TunConfig>>,
@@ -206,7 +204,7 @@ impl Eventloop {
 
         let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
-            phoenix_channel_event_loop(
+            portal_socket_event_loop(
                 portal,
                 public_key,
                 portal_event_tx,
@@ -241,7 +239,7 @@ impl Eventloop {
 enum CombinedEvent {
     Command(Option<Command>),
     Tunnel(Result<ClientEvent, TunnelError>),
-    Portal(Option<Result<PortalEvent, phoenix_channel::Error>>),
+    Portal(Option<Result<PortalEvent, portal_socket::Error>>),
     PortalThreadStopped(anyhow::Result<()>),
     Clock(clock::Alarm),
 }
@@ -407,7 +405,7 @@ impl Eventloop {
                 tunnel.public_key().to_bytes(),
             )))
             .await
-            .context("Failed to connect phoenix-channel")?;
+            .context("Failed to connect portal-socket")?;
 
         Ok(())
     }
@@ -876,8 +874,6 @@ impl Eventloop {
                     now,
                 );
             }
-            // OBSOLETE - safe to remove this when https://github.com/firezone/firezone/pull/13714 is deployed to production.
-            IngressMessages::AccessAuthorizationExpiryUpdated(_) => {}
             IngressMessages::ClientDeviceAccessDenied(ClientDeviceAccessDenied {
                 ipv4,
                 ipv6,
@@ -1041,10 +1037,10 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
     }
 }
 
-async fn phoenix_channel_event_loop(
-    mut portal: PhoenixChannel<(), EgressMessages, IngressMessages, PublicKeyParam>,
+async fn portal_socket_event_loop(
+    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
     mut public_key: PublicKeyParam,
-    event_tx: mpsc::Sender<Result<PortalEvent, phoenix_channel::Error>>,
+    event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
@@ -1069,14 +1065,12 @@ async fn phoenix_channel_event_loop(
         // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
         // This allows `Hiccup` events to use the updated `BootstrapDnsClient` to resolve the domain.
         match select(pin!(cmd_rx.recv()), poll_fn(|cx| portal.poll(cx))).await {
-            Either::Left((Some(PortalCommand::Send(msg)), _)) => {
-                match portal.send(PHOENIX_TOPIC, msg) {
-                    Ok(()) => {}
-                    Err(phoenix_channel::NotConnected(msg)) => {
-                        tracing::debug!(?msg, "Failed to send message to portal: Not connected")
-                    }
+            Either::Left((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
+                Ok(()) => {}
+                Err(portal_socket::NotConnected(msg)) => {
+                    tracing::debug!(?msg, "Failed to send message to portal: Not connected")
                 }
-            }
+            },
             Either::Left((Some(PortalCommand::Connect(new_public_key)), _)) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
@@ -1091,22 +1085,22 @@ async fn phoenix_channel_event_loop(
                 );
             }
             Either::Left((None, _)) => {
-                tracing::debug!("Command channel closed: exiting phoenix-channel event-loop");
+                tracing::debug!("Command channel closed: exiting portal-socket event-loop");
 
                 break;
             }
-            Either::Right((Ok(phoenix_channel::Event::Message { msg, .. }), _)) => {
+            Either::Right((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
-                    tracing::debug!("Event channel closed: exiting phoenix-channel event-loop");
+                    tracing::debug!("Event channel closed: exiting portal-socket event-loop");
 
                     break;
                 }
             }
-            Either::Right((Ok(phoenix_channel::Event::Closed), _)) => {
+            Either::Right((Ok(portal_socket::Event::Closed), _)) => {
                 unimplemented!("Client never actively closes the portal connection")
             }
             Either::Right((
-                Ok(phoenix_channel::Event::Hiccup {
+                Ok(portal_socket::Event::Hiccup {
                     backoff,
                     max_elapsed_time,
                     error,
@@ -1116,7 +1110,7 @@ async fn phoenix_channel_event_loop(
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
-                    body = phoenix_channel::http_error_body(&error).map(tracing::field::display),
+                    body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
                 hiccups.add(1, &otel_attributes::error_layers(&error));
@@ -1126,9 +1120,8 @@ async fn phoenix_channel_event_loop(
                 let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
                 portal.connect(ips, backoff, public_key.clone());
             }
-            Either::Right((Ok(phoenix_channel::Event::Connected), _)) => {
-                if let Err(phoenix_channel::NotConnected(msg)) = portal.send(
-                    PHOENIX_TOPIC,
+            Either::Right((Ok(portal_socket::Event::Connected), _)) => {
+                if let Err(portal_socket::NotConnected(msg)) = portal.send(
                     EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL),
                 ) {
                     tracing::debug!(?msg, "Failed to send snownet capabilities: Not connected");
@@ -1193,7 +1186,7 @@ mod tests {
 
     #[test]
     fn signing_failure_names_the_certificate_but_not_the_keystore() {
-        let error = portal_failure(phoenix_channel::Error::ClientCertificateSigningFailed(
+        let error = portal_failure(portal_socket::Error::ClientCertificateSigningFailed(
             "the keystore failed to sign: The requested operation is not supported. (0x80090029)"
                 .into(),
         ));
@@ -1210,7 +1203,7 @@ mod tests {
 
     #[test]
     fn lost_connection_names_the_portal_but_not_the_last_attempt() {
-        let error = portal_failure(phoenix_channel::Error::MaxRetriesReached {
+        let error = portal_failure(portal_socket::Error::MaxRetriesReached {
             final_error: "websocket connection failed".into(),
         });
 
@@ -1240,7 +1233,7 @@ mod tests {
         );
     }
 
-    fn portal_failure(error: phoenix_channel::Error) -> DisconnectError {
+    fn portal_failure(error: portal_socket::Error) -> DisconnectError {
         DisconnectError(anyhow::Error::new(error).context("Connection to portal failed"))
     }
 }
