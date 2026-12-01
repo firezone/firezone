@@ -167,6 +167,9 @@ pub(crate) struct Nat {
 #[derive(Debug, Clone)]
 pub(crate) enum PortAssignment {
     /// A public port belongs to exactly one mapping, per [RFC 4787, REQ-3](https://datatracker.ietf.org/doc/html/rfc4787#section-4.2.1).
+    ///
+    /// Endpoint-dependent mappings always get a fresh port, which keeps them unpredictable to
+    /// peers, see [`direct_path_possible`].
     Compliant,
     /// Mappings of several internal sockets share a public port ("port overloading").
     ///
@@ -272,7 +275,9 @@ impl Nat {
     fn assign_port(&mut self, internal: SocketAddr, destination: Option<SocketAddr>) -> u16 {
         let preferred = internal.port();
         let keep = match self.assignment {
-            PortAssignment::Compliant => !self.is_held(preferred),
+            PortAssignment::Compliant => {
+                self.mapping == Mapping::EndpointIndependent && !self.is_held(preferred)
+            }
             PortAssignment::Overloading { seed } => {
                 let mut hasher = std::hash::DefaultHasher::new();
                 (seed, internal, destination).hash(&mut hasher);
