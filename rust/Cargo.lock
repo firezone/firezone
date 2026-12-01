@@ -1625,7 +1625,7 @@ dependencies = [
  "oslog",
  "otel-metrics-export",
  "parking_lot",
- "phoenix-channel",
+ "portal-socket",
  "rustls",
  "secrecy",
  "socket-factory",
@@ -1683,7 +1683,7 @@ dependencies = [
  "otel-instruments",
  "otel-metrics-export",
  "parking_lot",
- "phoenix-channel",
+ "portal-socket",
  "serde",
  "socket-factory",
  "telemetry",
@@ -2888,7 +2888,7 @@ dependencies = [
  "otel-attributes",
  "otel-instruments",
  "otel-metrics-export",
- "phoenix-channel",
+ "portal-socket",
  "resolv-conf",
  "rpassword",
  "rustls",
@@ -2950,8 +2950,8 @@ dependencies = [
  "otel-metrics-export",
  "output_vt100",
  "parking_lot",
- "phoenix-channel",
  "png 0.18.1",
+ "portal-socket",
  "rand 0.10.4",
  "reqwest",
  "rfd",
@@ -3014,7 +3014,7 @@ dependencies = [
  "opentelemetry-otlp",
  "otel-attributes",
  "otel-metrics-export",
- "phoenix-channel",
+ "portal-socket",
  "rpassword",
  "rustls",
  "sd-notify",
@@ -3042,7 +3042,7 @@ dependencies = [
  "ip-packet",
  "known-dirs",
  "logging",
- "phoenix-channel",
+ "portal-socket",
  "rand 0.10.4",
  "reqwest",
  "rustls",
@@ -3126,7 +3126,7 @@ dependencies = [
  "otel-attributes",
  "otel-azure-export",
  "otel-instruments",
- "phoenix-channel",
+ "portal-socket",
  "rand 0.10.4",
  "relay-server-proto",
  "rustls",
@@ -6490,40 +6490,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-channel"
-version = "0.1.0"
-dependencies = [
- "anyhow-ext",
- "backoff",
- "base64 0.23.1",
- "futures",
- "hex",
- "hostname",
- "itertools 0.15.0",
- "jiff",
- "libc",
- "logging",
- "os_info",
- "rand 0.10.4",
- "rustls",
- "rustls-native-certs",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "socket-factory",
- "test-case",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "url",
- "uuid",
- "webpki-roots 1.0.12",
- "x509-credential",
-]
-
-[[package]]
 name = "pin-project"
 version = "1.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6631,6 +6597,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a106d1259c23fac8e543272398ae0e3c0b8d33c88ed73d0cc71b0f1d902618"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "portal-socket"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "backoff",
+ "base64 0.23.1",
+ "futures",
+ "hex",
+ "hostname",
+ "itertools 0.15.0",
+ "jiff",
+ "libc",
+ "logging",
+ "os_info",
+ "rand 0.10.4",
+ "rustls",
+ "rustls-native-certs",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "socket-factory",
+ "test-case",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+ "uuid",
+ "webpki-roots 1.0.12",
+ "x509-credential",
 ]
 
 [[package]]

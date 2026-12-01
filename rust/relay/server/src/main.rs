@@ -17,10 +17,10 @@ use firezone_relay::{
 };
 use futures::{FutureExt, future};
 use logging::{FilterReloadHandle, err_with_src, sentry_layer};
-use phoenix_channel::{Event, LoginUrl, NoParams, PhoenixChannel, get_user_agent};
+use portal_socket::{Event, LoginUrl, NoParams, PortalSocket, get_user_agent};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -269,22 +269,18 @@ async fn try_main(args: Args) -> Result<()> {
         args.public_ip6_addr,
     )?;
 
-    let channel = PhoenixChannel::disconnected(
+    let channel = PortalSocket::disconnected(
         login,
         args.token.clone(),
         get_user_agent("relay", env!("CARGO_PKG_VERSION")),
-        "relay",
-        JoinMessage {
-            stamp_secret: server.auth_secret().expose_secret().to_string(),
-            turn_account_validation: true,
-        },
         || {
             ExponentialBackoffBuilder::default()
                 .with_max_elapsed_time(Some(MAX_PARTITION_TIME))
                 .build()
         },
         Arc::new(socket_factory::tcp),
-    );
+    )
+    .with_header("X-Stamp-Secret", server.auth_secret().clone());
 
     let mut eventloop = Eventloop::new(
         server,
@@ -434,12 +430,9 @@ enum IngressMessages {
 
 #[derive(serde::Deserialize, Debug)]
 struct Init {
-    #[serde(default)]
     account_ids: Vec<AccountId>,
     /// Throughput limits in bits per second; absent accounts are unlimited.
-    #[serde(default)]
     throughput_limits_bps: HashMap<AccountId, u64>,
-    #[serde(default)]
     allocation_limits: HashMap<AccountId, NonZeroUsize>,
 }
 
@@ -475,12 +468,6 @@ impl Account {
     }
 }
 
-#[derive(serde::Serialize, PartialEq, Debug, Clone)]
-struct JoinMessage {
-    stamp_secret: String,
-    turn_account_validation: bool,
-}
-
 fn make_rng(seed: Option<u64>) -> StdRng {
     let Some(seed) = seed else {
         return StdRng::from_seed(rand::random());
@@ -499,7 +486,7 @@ struct Eventloop<R> {
     sockets: Sockets,
 
     server: Server<R>,
-    event_rx: mpsc::Receiver<Result<IngressMessages, phoenix_channel::Error>>,
+    event_rx: mpsc::Receiver<Result<IngressMessages, portal_socket::Error>>,
     sleep: Sleep,
 
     ebpf: Option<ebpf::Program>,
@@ -526,7 +513,7 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal: PhoenixChannel<JoinMessage, (), IngressMessages, NoParams>,
+        portal: PortalSocket<(), IngressMessages, NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
         bind_ip6: Ipv6Addr,
@@ -556,7 +543,7 @@ where
         }
 
         let (event_tx, event_rx) = mpsc::channel(128);
-        tokio::spawn(phoenix_channel_event_loop(portal, event_tx, is_connected));
+        tokio::spawn(portal_socket_event_loop(portal, event_tx, is_connected));
 
         Ok(Self {
             server,
@@ -910,9 +897,9 @@ where
     }
 }
 
-async fn phoenix_channel_event_loop(
-    mut portal: PhoenixChannel<JoinMessage, (), IngressMessages, NoParams>,
-    event_tx: mpsc::Sender<Result<IngressMessages, phoenix_channel::Error>>,
+async fn portal_socket_event_loop(
+    mut portal: PortalSocket<(), IngressMessages, NoParams>,
+    event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
     let ips = resolve_portal_host_ips(portal.host()).await;
@@ -922,7 +909,7 @@ async fn phoenix_channel_event_loop(
         match std::future::poll_fn(|cx| portal.poll(cx)).await {
             Ok(Event::Message { msg, .. }) => {
                 if event_tx.send(Ok(msg)).await.is_err() {
-                    tracing::debug!("Event channel closed: exiting phoenix-channel event-loop");
+                    tracing::debug!("Event channel closed: exiting portal-socket event-loop");
                     break;
                 }
             }
@@ -939,7 +926,7 @@ async fn phoenix_channel_event_loop(
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
-                    body = phoenix_channel::http_error_body(&error).map(tracing::field::display),
+                    body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "{error:#}"
                 );
 
@@ -1053,35 +1040,13 @@ mod tests {
         assert!(invalid.is_err());
     }
 
-    // Portals without throughput limits must keep working, e.g. while deploying.
-    #[test]
-    fn accounts_without_throughput_limits_are_unlimited() {
-        let account_id = "00000000-0000-0000-0000-000000000001";
-
-        let init = parse(&format!(
-            r#"{{"event":"init","payload":{{"account_ids":["{account_id}"]}}}}"#
-        ));
-        let added = parse(&format!(
-            r#"{{"event":"account_added","payload":{{"account_id":"{account_id}"}}}}"#
-        ));
-
-        let IngressMessages::Init(init) = init else {
-            panic!("expected init");
-        };
-        let IngressMessages::AccountAdded(added) = added else {
-            panic!("expected account_added");
-        };
-        assert_eq!(init.accounts().next().unwrap().1, None);
-        assert_eq!(added.throughput_limit(), None);
-    }
-
     #[test]
     fn parses_throughput_limits_from_portal() {
         let limited = "00000000-0000-0000-0000-000000000001";
         let unlimited = "00000000-0000-0000-0000-000000000002";
 
         let init = parse(&format!(
-            r#"{{"event":"init","payload":{{"account_ids":["{limited}","{unlimited}"],"throughput_limits_bps":{{"{limited}":5000000}}}}}}"#
+            r#"{{"event":"init","payload":{{"account_ids":["{limited}","{unlimited}"],"throughput_limits_bps":{{"{limited}":5000000}},"allocation_limits":{{}}}}}}"#
         ));
         let added = parse(&format!(
             r#"{{"event":"account_added","payload":{{"account_id":"{unlimited}","throughput_limit_bps":null}}}}"#

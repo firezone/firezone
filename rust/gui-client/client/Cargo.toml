@@ -101,8 +101,8 @@ otel-attributes = { workspace = true }
 otel-metrics-export = { workspace = true }
 output_vt100 = { workspace = true }
 parking_lot = { workspace = true }
-phoenix-channel = { workspace = true }
 png = { workspace = true }
+portal-socket = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 rfd = { workspace = true }
