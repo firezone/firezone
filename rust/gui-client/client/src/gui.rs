@@ -415,22 +415,12 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             .await
             .context("Never received ready event from the GUI")?);
 
-        #[cfg(target_os = "linux")]
-        let tray = system_tray::Tray::new(&tokio::runtime::Handle::current(), move |event| {
-            handle_system_tray_event(&tray_tx, event);
-        });
-        #[cfg(not(target_os = "linux"))]
         let tray = {
-            tray_icon::menu::MenuEvent::set_event_handler(Some(
-                move |event: tray_icon::menu::MenuEvent| {
-                    if let Some(event) = system_tray::decode_menu_event(&event.id.0) {
-                        handle_system_tray_event(&tray_tx, event);
-                    }
-                },
-            ));
-
             let gui = gui.clone();
-            system_tray::Tray::new(Box::new(move |f| gui.post(move |_| f()))).await?
+            system_tray::Tray::new(Box::new(move |f| gui.post(move |_| f())), move |event| {
+                handle_system_tray_event(&tray_tx, event);
+            })
+            .await?
         };
 
         Controller::start(
@@ -571,9 +561,8 @@ async fn smoke_test(ctrl_tx: mpsc::Sender<ControllerRequest>) -> Result<()> {
 }
 
 fn handle_system_tray_event(req_tx: &mpsc::Sender<ControllerRequest>, event: system_tray::Event) {
-    // `try_send` rather than `blocking_send`: on Linux this runs inside the
-    // ksni service's async task, where a blocking send would panic. Tray
-    // clicks are human-paced, so the bounded channel won't realistically fill.
+    // `try_send`, because this runs on the GUI or the tray's thread. Tray clicks are
+    // human-paced, so the bounded channel won't realistically fill.
     if let Err(e) = req_tx.try_send(ControllerRequest::SystemTrayMenu(event)) {
         tracing::error!("Failed to send tray event: {e}");
     }

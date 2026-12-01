@@ -180,7 +180,6 @@ jsonschema = { version = "0.59.0", default-features = false }
 keyring-core = "1.0.0"
 known-dirs = { path = "libs/known-dirs" }
 known-folders = "1.4.2"
-ksni = { version = "0.3.4", default-features = false, features = ["async-io"] }
 l3-tcp = { path = "libs/connlib/l3-tcp" }
 l3-udp-dns-client = { path = "libs/connlib/l3-udp-dns-client" }
 l4-tcp-dns-server = { path = "libs/connlib/l4-tcp-dns-server" }
@@ -287,7 +286,7 @@ tracing-journald = "0.3.2"
 tracing-log = "0.2.0"
 tracing-macros = { git = "https://github.com/tokio-rs/tracing", branch = "main" } # Contains `dbg!` but for `tracing`.
 tracing-subscriber = { version = "0.3.23", features = ["parking_lot"] }
-tray-icon = { version = "0.25.1", default-features = false }
+tray-icon = { version = "0.27.0", default-features = false }
 tun = { path = "libs/connlib/tun" }
 tun-android = { path = "libs/connlib/tun-android" }
 tun-apple = { path = "libs/connlib/tun-apple" }

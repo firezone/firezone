@@ -133,16 +133,13 @@ windows-package-identity = { workspace = true }
 x509-keystore = { workspace = true }
 zip = { workspace = true, features = ["deflate", "time"] }
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-tray-icon = { workspace = true }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service-keyring-store = { workspace = true }
 dirs = { workspace = true }
-ksni = { workspace = true } # Tray icon for Linux.
 mimalloc = { workspace = true }
 nix = { workspace = true, features = ["user"] }
 tracing-journald = { workspace = true }
+tray-icon = { workspace = true, features = ["ksni"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mimalloc = { workspace = true }
@@ -150,6 +147,7 @@ mimalloc = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 admx-macro = { workspace = true }
 mimalloc = { workspace = true }
+tray-icon = { workspace = true }
 windows-native-keyring-store = { workspace = true }
 windows-security = { workspace = true }
 windows-service = { workspace = true }

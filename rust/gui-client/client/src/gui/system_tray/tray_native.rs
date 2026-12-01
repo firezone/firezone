@@ -1,11 +1,9 @@
-//! Windows / macOS tray backend built on `tray-icon`.
+//! The tray, built on `tray-icon`.
 //!
-//! The menus are native (Win32 / `NSMenu`), so the Site-status dots show up
-//! next to the menu text. Linux uses the `tray_ksni` backend instead, because
-//! `tray-icon` exports its menu there through `libappindicator`, which drops
-//! the icons and links GTK.
+//! On Linux it uses `tray-icon`'s `ksni` backend, which speaks StatusNotifierItem and DBusMenu
+//! directly instead of linking GTK, and passes the Site-status dots on as `icon-data`.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
 use anyhow::{Context as _, Result};
 use tokio::sync::oneshot;
@@ -18,8 +16,8 @@ use tray_icon::{
 };
 
 use super::{
-    AppState, Entry, Event, Icon, Image, Item, Menu, MenuItemIcon, TOOLTIP, compose_icon,
-    compositor, icon_from_state,
+    AppState, Entry, Event, Icon, Image, Item, MainThread, Menu, MenuItemIcon, TOOLTIP,
+    compose_icon, compositor, icon_from_state,
 };
 
 // Status dots shown next to Site status items, mirroring the native status
@@ -29,9 +27,6 @@ const STATUS_OFFLINE_ICON: &[u8] = include_bytes!("../../../icons/menu/status-of
 const STATUS_UNKNOWN_ICON: &[u8] = include_bytes!("../../../icons/menu/status-unknown.png");
 
 const TRAY_SETUP_DROPPED: &str = "The GUI event loop dropped the tray setup";
-
-/// Runs a closure on the thread that runs the GUI event loop.
-pub(crate) type MainThread = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
 thread_local! {
     /// `TrayIcon` is neither `Send` nor `Sync`, so it lives on the main thread.
@@ -48,7 +43,18 @@ pub(crate) struct Tray {
 }
 
 impl Tray {
-    pub(crate) async fn new(main_thread: MainThread) -> Result<Self> {
+    pub(crate) async fn new(
+        main_thread: MainThread,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> Result<Self> {
+        tray_icon::menu::MenuEvent::set_event_handler(Some(Arc::new(
+            move |event: tray_icon::menu::MenuEvent| {
+                if let Some(event) = decode_menu_event(&event.id.0) {
+                    on_event(event);
+                }
+            },
+        )));
+
         let (tx, rx) = oneshot::channel();
 
         main_thread(Box::new(move || {
@@ -81,6 +87,7 @@ impl Tray {
             self.with_tray(move |tray, menu| {
                 let built = build_menu(&new_menu).context("Failed to build tray menu")?;
                 tray.set_menu(Some(Box::new(built.clone())));
+                #[cfg(target_os = "windows")]
                 tray.set_tooltip(Some(TOOLTIP))
                     .context("Failed to set tooltip")?;
                 *menu = built;
@@ -114,9 +121,10 @@ impl Tray {
         Ok(())
     }
 
+    /// DBusMenu leaves the menu to the host shell.
     #[cfg(not(target_os = "windows"))]
     pub(crate) fn open_menu(&self) -> Result<()> {
-        anyhow::bail!("Opening the tray menu is not supported on macOS")
+        anyhow::bail!("Opening the tray menu is not supported on Linux")
     }
 
     /// Closes the menu again, including any open submenu.
@@ -143,7 +151,7 @@ impl Tray {
 
     #[cfg(not(target_os = "windows"))]
     pub(crate) fn close_menu(&self) -> Result<()> {
-        anyhow::bail!("Closing the tray menu is not supported on macOS")
+        anyhow::bail!("Closing the tray menu is not supported on Linux")
     }
 
     pub(crate) fn set_icon(&mut self, icon: Icon) {
@@ -179,7 +187,7 @@ impl Drop for Tray {
 }
 
 /// Decodes the [`Event`] of a menu item clicked in a menu built by [`Tray`].
-pub(crate) fn decode_menu_event(id: &str) -> Option<Event> {
+fn decode_menu_event(id: &str) -> Option<Event> {
     tracing::debug!(?id, "SystemTrayEvent::MenuItemClick");
 
     serde_json::from_str::<Event>(id)
@@ -204,11 +212,15 @@ fn install(tray: (TrayIcon, NativeMenu)) {
 fn build_tray() -> Result<(TrayIcon, NativeMenu)> {
     let menu = build_menu(&AppState::default().into_menu())?;
     let tray = TrayIconBuilder::new()
+        .with_id(crate::BUNDLE_ID)
         .with_icon(tray_icon(&Icon::default())?)
-        .with_menu(Box::new(menu.clone()))
-        .with_tooltip(TOOLTIP)
-        .build()
-        .context("Cannot build tray icon")?;
+        .with_menu(Box::new(menu.clone()));
+    // StatusNotifierItem hosts show the title as the tooltip's heading.
+    #[cfg(target_os = "linux")]
+    let tray = tray.with_title(TOOLTIP);
+    #[cfg(target_os = "windows")]
+    let tray = tray.with_tooltip(TOOLTIP);
+    let tray = tray.build().context("Cannot build tray icon")?;
 
     Ok((tray, menu))
 }
