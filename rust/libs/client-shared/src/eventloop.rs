@@ -271,19 +271,21 @@ impl Eventloop {
     }
 
     async fn export_final_metrics(self) {
-        let Self {
-            portal_cmd_tx,
-            portal_event_rx,
-            portal_thread,
-            metrics_exporter,
-            ..
-        } = self;
-
         // Close the portal connection first so its final observations are exported too.
-        drop((portal_cmd_tx, portal_event_rx));
+        let (portal_thread, metrics_exporter) = self.into_portal_thread_and_exporter();
         let _ = portal_thread.await;
 
         metrics_exporter.await;
+    }
+
+    /// Drops everything else, which closes the portal connection.
+    fn into_portal_thread_and_exporter(
+        self,
+    ) -> (
+        async_runtime::ThreadOutput<()>,
+        otel_metrics_export::Exporter,
+    ) {
+        (self.portal_thread, self.metrics_exporter)
     }
 
     async fn tick(&mut self) -> Result<ControlFlow<(), ()>, DisconnectError> {
