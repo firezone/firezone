@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
-    DnsControlMethod, DnsController, ResumeNotifier, TunDeviceManager,
+    DnsControlMethod, DnsController, ResumeNotifier, TunDeviceManager, captive_portal,
     device_id::{self, DeviceId},
     device_info,
     platform::{UdpSocketFactory, tcp_socket_factory},
@@ -272,6 +272,7 @@ struct Handler<'a> {
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
     resume_notifier: ResumeNotifier,
+    captive_portal: captive_portal::Detector<client_shared::TunConfig>,
 }
 
 #[derive(Default, Debug)]
@@ -442,6 +443,7 @@ enum Event {
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
     Resumed(Result<()>),
+    CaptivePortal(captive_portal::Event<client_shared::TunConfig>),
 }
 
 // Open to better names
@@ -549,6 +551,7 @@ impl<'a> Handler<'a> {
             dns_notifier,
             network_notifier,
             resume_notifier,
+            captive_portal: captive_portal::Detector::new(Arc::new(tcp_socket_factory)),
         })
     }
 
@@ -617,7 +620,10 @@ impl<'a> Handler<'a> {
                 Event::Resumed(Err(e)) => {
                     tracing::warn!("Error while listening for resume events: {e:#}")
                 }
-                Event::NetworkChanged(Ok(())) => self.reset_session("network changed").await,
+                Event::NetworkChanged(Ok(())) => {
+                    self.reset_session("network changed").await;
+                    self.check_captive_portal();
+                }
                 Event::Resumed(Ok(())) => self.reset_session("resumed from sleep").await,
                 Event::DnsChanged(Ok(())) => {
                     let Session::Connected { connlib, .. } = &self.session else {
@@ -627,6 +633,11 @@ impl<'a> Handler<'a> {
                     let resolvers = self.dns_controller.system_resolvers();
 
                     connlib.set_dns(resolvers);
+                }
+                Event::CaptivePortal(event) => {
+                    if let Err(error) = self.handle_captive_portal_event(event).await {
+                        tracing::error!("Error while handling captive portal: {error:#}");
+                    }
                 }
             }
         };
@@ -696,6 +707,10 @@ impl<'a> Handler<'a> {
             return Poll::Ready(Event::Resumed(result));
         }
 
+        if let Poll::Ready(event) = self.captive_portal.poll_next(cx) {
+            return Poll::Ready(Event::CaptivePortal(event));
+        }
+
         // `FramedRead::next` is cancel-safe.
         if let Poll::Ready(result) = pin!(&mut self.ipc_rx).poll_next(cx) {
             return Poll::Ready(match result {
@@ -721,6 +736,7 @@ impl<'a> Handler<'a> {
         match msg {
             client_shared::Event::Disconnected(error) => {
                 self.session = Session::None;
+                self.captive_portal.reset();
                 telemetry::set_account_slug(None);
                 self.dns_controller.deactivate()?;
                 self.send_ipc(ServerMsg::OnDisconnect {
@@ -734,17 +750,11 @@ impl<'a> Handler<'a> {
             client_shared::Event::TunInterfaceUpdated(config) => {
                 self.session.transition_to_connected()?;
 
-                let tun_ip_stack = self.tun_device.set_ips(config.ip.v4, config.ip.v6).await?;
-                self.dns_controller
-                    .set_dns(config.dns_by_sentinel.sentinel_ips(), config.search_domain)
-                    .await?;
-                self.tun_device
-                    .set_routes(config.routes.into_iter().filter(|r| match r {
-                        IpNetwork::V4(_) => tun_ip_stack.supports_ipv4(),
-                        IpNetwork::V6(_) => tun_ip_stack.supports_ipv6(),
-                    }))
-                    .await?;
-                self.dns_controller.flush()?;
+                let Some(config) = self.captive_portal.update_tun_config(config) else {
+                    return Ok(());
+                };
+
+                self.apply_tun_config(config).await?;
             }
             client_shared::Event::AllGatewaysOffline { resource_id } => {
                 self.send_ipc(ServerMsg::AllGatewaysOffline { resource_id })
@@ -770,8 +780,56 @@ impl<'a> Handler<'a> {
                 self.send_ipc(ServerMsg::ConnectedToPortal(connected))
                     .await?;
             }
-            client_shared::Event::PortalUnreachable => {}
+            client_shared::Event::PortalUnreachable => self.check_captive_portal(),
         }
+        Ok(())
+    }
+
+    async fn apply_tun_config(&mut self, config: client_shared::TunConfig) -> Result<()> {
+        let tun_ip_stack = self.tun_device.set_ips(config.ip.v4, config.ip.v6).await?;
+        self.dns_controller
+            .set_dns(config.dns_by_sentinel.sentinel_ips(), config.search_domain)
+            .await?;
+        self.tun_device
+            .set_routes(config.routes.into_iter().filter(|r| match r {
+                IpNetwork::V4(_) => tun_ip_stack.supports_ipv4(),
+                IpNetwork::V6(_) => tun_ip_stack.supports_ipv6(),
+            }))
+            .await?;
+        self.dns_controller.flush()?;
+
+        Ok(())
+    }
+
+    fn check_captive_portal(&mut self) {
+        if self.session.as_connlib().is_none() {
+            return;
+        }
+
+        self.captive_portal.check();
+    }
+
+    async fn handle_captive_portal_event(
+        &mut self,
+        event: captive_portal::Event<client_shared::TunConfig>,
+    ) -> Result<()> {
+        match event {
+            captive_portal::Event::Pause => {
+                self.tun_device.set_routes([]).await?;
+                self.dns_controller.deactivate()?;
+                self.dns_controller.flush()?;
+            }
+            captive_portal::Event::Resume(config) => {
+                if let Some(config) = config {
+                    self.apply_tun_config(config).await?;
+                }
+
+                if let Some(connlib) = self.session.as_connlib() {
+                    connlib.reset("captive-portal".to_owned());
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -826,6 +884,7 @@ impl<'a> Handler<'a> {
             }
             ClientMsg::Disconnect => {
                 self.session = Session::None;
+                self.captive_portal.reset();
                 telemetry::set_account_slug(None);
                 self.dns_controller.deactivate()?;
 
@@ -1031,6 +1090,7 @@ impl<'a> Handler<'a> {
         let msg = match result {
             Ok(session) => {
                 self.session = session;
+                self.captive_portal.reset();
                 tracing::debug!("Created new session");
 
                 ServerMsg::connect_result(Ok(()))

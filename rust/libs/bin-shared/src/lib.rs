@@ -1,5 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+pub mod captive_portal;
 pub mod http_health_check;
 pub mod max_partition_time;
 

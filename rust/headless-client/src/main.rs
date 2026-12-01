@@ -8,8 +8,8 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use anyhow::{Context as _, Result, anyhow};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
-    DnsControlMethod, DnsController, TOKEN_ENV_KEY, TunDeviceManager, device_id, device_info,
-    new_dns_notifier, new_network_notifier, new_resume_notifier,
+    DnsControlMethod, DnsController, TOKEN_ENV_KEY, TunDeviceManager, captive_portal, device_id,
+    device_info, new_dns_notifier, new_network_notifier, new_resume_notifier,
     platform::{UdpSocketFactory, tcp_socket_factory},
     signals,
 };
@@ -453,6 +453,8 @@ fn try_main() -> Result<()> {
         let tun = tun_device.make_tun()?;
         session.set_tun(tun);
 
+        let mut captive_portal = captive_portal::Detector::new(Arc::new(tcp_socket_factory));
+
         let result = loop {
             let event = tokio::select! {
                 () = terminate.recv() => {
@@ -474,11 +476,28 @@ fn try_main() -> Result<()> {
                 result = network_notifier.next() => {
                     result.context("Network notifier stream ended")??;
                     session.reset("network changed".to_owned());
+                    captive_portal.check();
                     continue;
                 },
                 result = resume_notifier.next() => {
                     result.context("Resume notifier stream ended")??;
                     session.reset("resumed from sleep".to_owned());
+                    continue;
+                },
+                event = std::future::poll_fn(|cx| captive_portal.poll_next(cx)) => {
+                    match event {
+                        captive_portal::Event::Pause => {
+                            tun_device.set_routes([]).await?;
+                            dns_controller.deactivate()?;
+                            dns_controller.flush()?;
+                        }
+                        captive_portal::Event::Resume(config) => {
+                            if let Some(config) = config {
+                                apply_tun_config(&mut tun_device, &mut dns_controller, config).await?;
+                            }
+                            session.reset("captive-portal".to_owned());
+                        }
+                    }
                     continue;
                 },
                 event = event_stream.next() => event.context("event stream unexpectedly ran empty")?,
@@ -491,12 +510,10 @@ fn try_main() -> Result<()> {
                     dns_controller.flush()?;
                 }
                 client_shared::Event::TunInterfaceUpdated(config) => {
-                    let tun_ip_stack = tun_device.set_ips(config.ip.v4, config.ip.v6).await?;
-                    dns_controller.set_dns(config.dns_by_sentinel.sentinel_ips(), config.search_domain).await?;
-                    tun_device.set_routes(config.routes.into_iter().filter(|r| match r {
-                        IpNetwork::V4(_) => tun_ip_stack.supports_ipv4(),
-                        IpNetwork::V6(_) => tun_ip_stack.supports_ipv6(),
-                    })).await?;
+                    let Some(config) = captive_portal.update_tun_config(config) else {
+                        continue;
+                    };
+                    apply_tun_config(&mut tun_device, &mut dns_controller, config).await?;
 
                     // `on_set_interface_config` is guaranteed to be called when the tunnel is completely ready
                     // <https://github.com/firezone/firezone/pull/6026#discussion_r1692297438>
@@ -515,7 +532,8 @@ fn try_main() -> Result<()> {
 
                     analytics::identify(RELEASE.to_owned(), connected.account_slug, None, None);
                 }
-                client_shared::Event::GatewayVersionMismatch { .. } | client_shared::Event::AllGatewaysOffline { .. } | client_shared::Event::PortalUnreachable => {},
+                client_shared::Event::PortalUnreachable => captive_portal.check(),
+                client_shared::Event::GatewayVersionMismatch { .. } | client_shared::Event::AllGatewaysOffline { .. } => {},
             }
         };
 
@@ -530,6 +548,25 @@ fn try_main() -> Result<()> {
     })?;
 
     rt.shutdown_timeout(Duration::from_secs(1));
+
+    Ok(())
+}
+
+async fn apply_tun_config(
+    tun_device: &mut TunDeviceManager,
+    dns_controller: &mut DnsController,
+    config: client_shared::TunConfig,
+) -> Result<()> {
+    let tun_ip_stack = tun_device.set_ips(config.ip.v4, config.ip.v6).await?;
+    dns_controller
+        .set_dns(config.dns_by_sentinel.sentinel_ips(), config.search_domain)
+        .await?;
+    tun_device
+        .set_routes(config.routes.into_iter().filter(|r| match r {
+            IpNetwork::V4(_) => tun_ip_stack.supports_ipv4(),
+            IpNetwork::V6(_) => tun_ip_stack.supports_ipv6(),
+        }))
+        .await?;
 
     Ok(())
 }
