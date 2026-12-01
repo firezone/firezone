@@ -349,69 +349,71 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
         },
     );
 
-    // Spawn the setup task.
-    // Everything we need to do once the GUI event loop runs goes in here.
-    let setup_task = rt.spawn(async move {
+    let (updates_tx, updates_rx) = mpsc::channel(1);
+
+    // The checker always runs; the controller enforces the `checkForUpdates`
+    // MDM policy once it receives the authoritative settings over IPC.
+    rt.spawn(async move {
+        let Err(error) = updates::checker_task(updates_tx, config.debug_update_check).await;
+        tracing::error!("Error in updates::checker_task: {error:#}");
+    });
+
+    if config.smoke_test {
+        let ctlr_tx = ctlr_tx.clone();
+        rt.spawn(async move {
+            if let Err(error) = smoke_test(ctlr_tx).await {
+                tracing::error!(
+                    "Error during smoke test, crashing on purpose so a dev can see our stacktraces: {error:#}"
+                );
+                unsafe { sadness_generator::raise_segfault() }
+            }
+        });
+    }
+
+    tracing::debug!(config.no_deep_links);
+    if !config.no_deep_links {
+        // The single-instance check is done, so register our exe
+        // to handle deep links
+        let exe = std::env::current_exe().context("Can't find our own exe path")?;
+        deep_link::register(exe).context("Failed to register deep link handler")?;
+    }
+
+    if let Some(failure) = config.fail_with {
+        let ctlr_tx = ctlr_tx.clone();
+        rt.spawn(async move {
+            let delay = 5;
+            tracing::warn!(
+                "Will crash / error / panic on purpose in {delay} seconds to test error handling."
+            );
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            tracing::warn!("Crashing / erroring / panicking on purpose");
+            ctlr_tx.send(ControllerRequest::Fail(failure)).await?;
+            Ok::<_, anyhow::Error>(())
+        });
+    }
+
+    if let Some(delay) = config.quit_after {
+        rt.spawn(async move {
+            tracing::warn!("Will quit gracefully in {delay} seconds.");
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            tracing::warn!("Quitting gracefully due to `--quit-after`");
+            ctlr_tx
+                .send(ControllerRequest::SystemTrayMenu(system_tray::Event::Quit))
+                .await?;
+            Ok::<_, anyhow::Error>(())
+        });
+    }
+
+    let legacy_advanced_settings_path = known_dirs::settings()
+        .context("`known_dirs::settings` failed")?
+        .join("advanced_settings.json");
+
+    // The tray and the controller need a handle to the running event loop.
+    let ctrl_task = rt.spawn(async move {
         // Dropping it on any error below exits the event loop.
         let gui = Gui(ready_rx
             .await
             .context("Never received ready event from the GUI")?);
-
-        let (updates_tx, updates_rx) = mpsc::channel(1);
-
-        // The checker always runs; the controller enforces the `checkForUpdates`
-        // MDM policy once it receives the authoritative settings over IPC.
-        tokio::spawn(async move {
-            let Err(error) = updates::checker_task(updates_tx, config.debug_update_check).await;
-            tracing::error!("Error in updates::checker_task: {error:#}");
-        });
-
-        if config.smoke_test {
-            let ctlr_tx = ctlr_tx.clone();
-            tokio::spawn(async move {
-                if let Err(error) = smoke_test(ctlr_tx).await {
-                    tracing::error!(
-                        "Error during smoke test, crashing on purpose so a dev can see our stacktraces: {error:#}"
-                    );
-                    unsafe { sadness_generator::raise_segfault() }
-                }
-            });
-        }
-
-        tracing::debug!(config.no_deep_links);
-        if !config.no_deep_links {
-            // The single-instance check is done, so register our exe
-            // to handle deep links
-            let exe = std::env::current_exe().context("Can't find our own exe path")?;
-            deep_link::register(exe).context("Failed to register deep link handler")?;
-        }
-
-        if let Some(failure) = config.fail_with {
-            let ctlr_tx = ctlr_tx.clone();
-            tokio::spawn(async move {
-                let delay = 5;
-                tracing::warn!(
-                    "Will crash / error / panic on purpose in {delay} seconds to test error handling."
-                );
-                tokio::time::sleep(Duration::from_secs(delay)).await;
-                tracing::warn!("Crashing / erroring / panicking on purpose");
-                ctlr_tx.send(ControllerRequest::Fail(failure)).await?;
-                Ok::<_, anyhow::Error>(())
-            });
-        }
-
-        if let Some(delay) = config.quit_after {
-            let ctlr_tx = ctlr_tx.clone();
-            tokio::spawn(async move {
-                tracing::warn!("Will quit gracefully in {delay} seconds.");
-                tokio::time::sleep(Duration::from_secs(delay)).await;
-                tracing::warn!("Quitting gracefully due to `--quit-after`");
-                ctlr_tx
-                    .send(ControllerRequest::SystemTrayMenu(system_tray::Event::Quit))
-                    .await?;
-                Ok::<_, anyhow::Error>(())
-            });
-        }
 
         #[cfg(target_os = "linux")]
         let tray = system_tray::Tray::new(&tokio::runtime::Handle::current(), move |event| {
@@ -430,15 +432,10 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             let gui = gui.clone();
             system_tray::Tray::new(Box::new(move |f| gui.post(move |_| f()))).await?
         };
-        let integration = FreyaIntegration { tray, gui };
 
-        let legacy_advanced_settings_path = known_dirs::settings()
-            .context("`known_dirs::settings` failed")?
-            .join("advanced_settings.json");
-
-        let ctrl_task = tokio::spawn(Controller::start(
+        Controller::start(
             SocketId::Tunnel,
-            integration,
+            FreyaIntegration { tray, gui },
             ctlr_rx,
             general_settings,
             developer_settings,
@@ -447,9 +444,8 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             config.telemetry_allowed,
             updates_rx,
             gui_ipc,
-        ));
-
-        anyhow::Ok(ctrl_task)
+        )
+        .await
     });
 
     // Building the event loop ourselves turns a missing display into an error rather than a panic.
@@ -473,10 +469,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
 
     // Wait until the controller task finishes.
     rt.block_on(async move {
-        let ctrl_task = setup_task.await.context("Failed to complete app setup")??;
-        let ctrl_or_timeout = tokio::time::timeout(Duration::from_secs(5), ctrl_task);
-
-        ctrl_or_timeout
+        tokio::time::timeout(Duration::from_secs(5), ctrl_task)
             .await
             .context("Controller failed to exit within 5s after OS-eventloop finished")?
             .context("Controller panicked")?
