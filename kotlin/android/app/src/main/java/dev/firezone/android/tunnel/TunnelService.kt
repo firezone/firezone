@@ -109,6 +109,10 @@ class TunnelService : VpnService() {
     private var acceptedFamilies: Set<AddressFamily>? = null
     private var resourceState: ResourceState = ResourceState.UNSET
 
+    // While the network holds us behind a captive portal, the interface carries no routes and no
+    // DNS servers, so the user's browser reaches the sign-in page on the network itself.
+    private var captivePortal: Boolean = false
+
     // For reacting to changes to the network
     private var networkCallback: NetworkMonitor? = null
 
@@ -185,7 +189,12 @@ class TunnelService : VpnService() {
             }
         }
 
-        val routes = tunnelRoutes.filter { familyOf(it.address) in families }
+        val routes =
+            if (captivePortal) {
+                emptyList()
+            } else {
+                tunnelRoutes.filter { familyOf(it.address) in families }
+            }
 
         return Builder()
             .apply {
@@ -219,12 +228,14 @@ class TunnelService : VpnService() {
                     addRoute(it.address, it.prefix)
                 }
 
-                tunnelDnsAddresses.filter { familyOf(it) in families }.forEach { dns ->
-                    addDnsServer(dns)
-                }
+                if (!captivePortal) {
+                    tunnelDnsAddresses.filter { familyOf(it) in families }.forEach { dns ->
+                        addDnsServer(dns)
+                    }
 
-                tunnelSearchDomain?.let {
-                    addSearchDomain(it)
+                    tunnelSearchDomain?.let {
+                        addSearchDomain(it)
+                    }
                 }
 
                 if (AddressFamily.V4 in families) {
@@ -424,6 +435,10 @@ class TunnelService : VpnService() {
         sendTunnelCommand(TunnelCommand.SetDns(dnsList))
     }
 
+    fun setCaptivePortal(captivePortal: Boolean) {
+        sendTunnelCommand(TunnelCommand.SetCaptivePortal(captivePortal))
+    }
+
     fun reset(reason: String) {
         sendTunnelCommand(TunnelCommand.Reset(reason))
     }
@@ -552,6 +567,7 @@ class TunnelService : VpnService() {
                     } finally {
                         commandChannel = null
                         tunnelState = State.DOWN
+                        captivePortal = false
 
                         stopNetworkMonitoring()
                         stopFeatureFlagPoll()
@@ -723,6 +739,10 @@ class TunnelService : VpnService() {
         data class SetForceRelayedConnections(
             val enabled: Boolean,
         ) : TunnelCommand()
+
+        data class SetCaptivePortal(
+            val captivePortal: Boolean,
+        ) : TunnelCommand()
     }
 
     sealed class StopReason {
@@ -816,6 +836,18 @@ class TunnelService : VpnService() {
 
                             is TunnelCommand.SetForceRelayedConnections -> {
                                 session.setForceRelayedConnections(command.enabled)
+                            }
+
+                            is TunnelCommand.SetCaptivePortal -> {
+                                if (captivePortal != command.captivePortal) {
+                                    captivePortal = command.captivePortal
+                                    Log.i(TAG, if (captivePortal) "Pausing the tunnel for a captive portal" else "Resuming the tunnel")
+                                    buildVpnService()
+
+                                    if (!captivePortal) {
+                                        session.reset("captive-portal")
+                                    }
+                                }
                             }
                         }
                     }

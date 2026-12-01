@@ -4,6 +4,7 @@ package dev.firezone.android.tunnel
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import dev.firezone.android.tunnel.TunnelNotification
 import dev.firezone.android.tunnel.TunnelService
@@ -16,6 +17,22 @@ class NetworkMonitor(
 ) : ConnectivityManager.NetworkCallback() {
     private var lastNetwork: Network? = null
     private var lastDns: List<InetAddress>? = null
+    private var lastCaptivePortal: Boolean? = null
+
+    override fun onCapabilitiesChanged(
+        network: Network,
+        networkCapabilities: NetworkCapabilities,
+    ) {
+        val captivePortal = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+
+        if (lastCaptivePortal != captivePortal) {
+            lastCaptivePortal = captivePortal
+            Log.d(TAG, "Captive portal on $network: $captivePortal")
+            tunnelService.setCaptivePortal(captivePortal)
+        }
+
+        super.onCapabilitiesChanged(network, networkCapabilities)
+    }
 
     override fun onLinkPropertiesChanged(
         network: Network,
