@@ -6,19 +6,25 @@ name: Strip Claude Code footer
 on:
   pull_request:
     types: [opened, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the pull request to strip the footer from"
+        required: true
+        type: number
 
 permissions:
   pull-requests: write
 
 jobs:
   strip:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     steps:
       - name: Strip the footer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ENDPOINT: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          ENDPOINT: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number || inputs.pr }}
         run: |
           set -euo pipefail
           body=$(gh api "$ENDPOINT" --jq '.body // ""')
