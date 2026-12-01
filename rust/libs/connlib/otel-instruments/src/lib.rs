@@ -149,7 +149,8 @@ pub fn portal_connection_duration() -> Histogram<f64> {
         .with_description("How long a portal connection lasted, by the reason it ended.")
         .with_unit("s")
         .with_boundaries(vec![
-            1.0, 10.0, 60.0, 600.0, 3_600.0, 21_600.0, 86_400.0, 604_800.0,
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0, 604_800.0,
         ])
         .build()
 }
