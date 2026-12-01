@@ -1,4 +1,11 @@
 defmodule Portal.DeviceCA.KeyVaultTest do
+  defmodule OptionsAdapter do
+    def run(request) do
+      send(self(), {:allow_private_ips, request.options[:allow_private_ips]})
+      {request, Req.Response.new(status: 404)}
+    end
+  end
+
   use Portal.DataCase, async: true
   import ExUnit.CaptureLog
   import Plug.Conn
@@ -108,18 +115,52 @@ defmodule Portal.DeviceCA.KeyVaultTest do
     refute Repo.get_by(Portal.DeviceCertificateAuthority, account_id: account.id)
   end
 
-  test "reaches the vault at a private address" do
+  test "reports a throttled signature at once and without an error log" do
     test_pid = self()
-    Portal.Config.delete_env_override(:portal, DeviceCA.KeyVault, [:req_opts, :plug])
+    Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [retry: :transient])
 
-    Portal.Config.merge_env_override(DeviceCA.KeyVault,
-      req_opts: [
-        adapter: fn request ->
-          send(test_pid, {:allow_private_ips, request.options[:allow_private_ips]})
-          {request, Req.Response.new(status: 404)}
-        end
-      ]
-    )
+    Req.Test.stub(DeviceCA.KeyVault, fn conn ->
+      send(test_pid, :sign_request)
+      send_resp(conn, 429, "")
+    end)
+
+    log =
+      capture_log(fn ->
+        assert DeviceCA.KeyVault.sign(%{key_id: "#{@vault_url}/keys/a/1"}, :crypto.hash(:sha256, "")) ==
+                 {:error, :throttled}
+      end)
+
+    assert_received :sign_request
+    refute_received :sign_request
+    refute log =~ "Device CA Key Vault request failed"
+  end
+
+  test "signs again at once when the pooled connection was already closed" do
+    {:ECPrivateKey, _, _, _, _, _} = private_key = :public_key.generate_key({:namedCurve, :secp256r1})
+    digest = :crypto.hash(:sha256, "tbs")
+    test_pid = self()
+    Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [retry: :transient])
+
+    Req.Test.expect(DeviceCA.KeyVault, fn conn ->
+      send(test_pid, :sign_request)
+      Req.Test.transport_error(conn, :closed)
+    end)
+
+    Req.Test.expect(DeviceCA.KeyVault, fn conn ->
+      send(test_pid, :sign_request)
+      Req.Test.json(conn, %{"value" => b64(raw_signature(digest, private_key))})
+    end)
+
+    assert {:ok, signature} = DeviceCA.KeyVault.sign(%{key_id: "#{@vault_url}/keys/a/1"}, digest)
+    assert :public_key.verify({:digest, digest}, :sha256, signature, public_key_of(private_key))
+    assert_received :sign_request
+    assert_received :sign_request
+    refute_received :sign_request
+  end
+
+  test "reaches the vault at a private address" do
+    Portal.Config.delete_env_override(:portal, DeviceCA.KeyVault, [:req_opts, :plug])
+    Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [adapter: __MODULE__.OptionsAdapter])
 
     assert DeviceCA.delete_key(Ecto.UUID.generate()) == :ok
     assert_received {:allow_private_ips, true}
@@ -156,6 +197,8 @@ defmodule Portal.DeviceCA.KeyVaultTest do
   end
 
   defp b64(value), do: Base.url_encode64(value, padding: false)
+
+  defp public_key_of({:ECPrivateKey, _, _, parameters, point, _}), do: {{:ECPoint, point}, parameters}
 
   defp jwk(key_id, {{:ECPoint, <<4, x::binary-size(32), y::binary-size(32)>>}, _parameters}),
     do: %{"kid" => key_id, "kty" => "EC", "crv" => "P-256", "x" => b64(x), "y" => b64(y)}

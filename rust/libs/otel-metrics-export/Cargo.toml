@@ -12,6 +12,7 @@ futures = { workspace = true }
 http = { workspace = true }
 http-client = { workspace = true }
 io-bottleneck = { workspace = true }
+jiff = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
 opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader"] }

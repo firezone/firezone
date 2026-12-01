@@ -49,6 +49,11 @@ defmodule Portal.Ops.RegionTransferTest do
           assert Enum.any?(manifest["tables"], &(&1["name"] == "devices" and &1["rows"] == 2))
           assert manifest["slugs"] == [account.slug]
 
+          # The device CA and its system trust anchor stay behind: the destination makes its own.
+          for table <- ~w(trust_anchors trust_anchor_certificates) do
+            assert %{"rows" => 0} = Enum.find(manifest["tables"], &(&1["name"] == table))
+          end
+
           refute Enum.any?(
                    manifest["tables"],
                    &(&1["name"] in ~w(device_certificate_authorities device_tokens log_sink_cursors pending_identities portal_sessions api_request_logs))
@@ -90,7 +95,10 @@ defmodule Portal.Ops.RegionTransferTest do
         |> Enum.filter(&(&1["nulled_columns"] != []))
         |> Map.new(&{&1["name"], Enum.sort(&1["nulled_columns"])})
 
-      assert nulled == %{"devices" => ["token_id"], "external_identities" => ["avatar_etag", "avatar_source"]}
+      assert nulled == %{
+               "devices" => ["enrolled_token_id", "token_id"],
+               "external_identities" => ["avatar_etag", "avatar_source"]
+             }
     end
 
     test "refuses an account disabled for another reason", %{account: account, store: store} do

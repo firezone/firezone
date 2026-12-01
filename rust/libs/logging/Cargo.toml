@@ -10,7 +10,7 @@ license = { workspace = true }
 [features]
 # Consult telemetry's feature flags when deciding which events to stream.
 # Without this, log streaming stays at its default: off.
-telemetry = ["dep:telemetry"]
+telemetry = ["dep:telemetry", "sentry-tracing/logs"]
 
 [dependencies]
 anyhow = { workspace = true }

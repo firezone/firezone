@@ -403,7 +403,7 @@ mod error_layer_tests {
             http::{Response, StatusCode},
         };
 
-        // The real error `phoenix-channel` gets from a failed websocket upgrade. The
+        // The real error `portal-socket` gets from a failed websocket upgrade. The
         // response deliberately carries a body to demonstrate it does not surface.
         let response = Response::builder()
             .status(StatusCode::SERVICE_UNAVAILABLE)
@@ -413,7 +413,7 @@ mod error_layer_tests {
 
         // `tungstenite`'s own `Display` is status-only ("HTTP error: 503 Service
         // Unavailable"): the body never appears and the numeric code is masked to `{num}`.
-        // `phoenix-channel` surfaces this `tungstenite` error via `source()`, so this is
+        // `portal-socket` surfaces this `tungstenite` error via `source()`, so this is
         // exactly the layer that reaches the metric for an HTTP hiccup.
         assert_eq!(
             error_layers(&error),

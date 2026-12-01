@@ -34,7 +34,7 @@ const IO_WINDOW: Duration = Duration::from_secs(1);
 
 /// Handle to the thread exporting metrics to the portal.
 ///
-/// Dropping it stops the thread.
+/// Dropping it makes the thread export once more and stop; awaiting it also waits for that.
 pub struct Exporter {
     config: watch::Sender<Option<Config>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
@@ -99,6 +99,24 @@ impl Exporter {
     }
 }
 
+impl IntoFuture for Exporter {
+    type Output = ();
+    type IntoFuture = futures::future::BoxFuture<'static, ()>;
+
+    fn into_future(mut self) -> Self::IntoFuture {
+        let thread = self.thread.take();
+        drop(self);
+
+        Box::pin(async move {
+            let Some(thread) = thread else { return };
+
+            if let Err(e) = thread.await {
+                tracing::debug!("Metrics export thread failed: {e:#}");
+            }
+        })
+    }
+}
+
 #[derive(Clone)]
 struct Config {
     endpoint: Url,
@@ -141,6 +159,7 @@ async fn run(
     let mut last_export = Instant::now();
     let mut retry_at = Instant::now();
     let export_duration = otel_instruments::metrics_export_duration();
+    let mut uptime = Uptime::new();
 
     loop {
         let Some(current) = config.borrow_and_update().clone() else {
@@ -159,10 +178,21 @@ async fn run(
         match wait_until(deadline, &mut config).await {
             Wake::Deadline => {}
             Wake::ConfigChanged => continue,
-            Wake::Closed => return,
+            Wake::Closed => {
+                match export(&current, &mut connection).await {
+                    Ok(Some(response)) if !response.status().is_success() => {
+                        tracing::debug!(status = %response.status(), "Failed to export metrics on shutdown");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!("Failed to export metrics on shutdown: {e:#}"),
+                }
+
+                return;
+            }
         }
 
         last_export = Instant::now();
+        uptime.record();
 
         let response = match export(&current, &mut connection).await {
             Ok(Some(response)) => response,
@@ -276,6 +306,31 @@ fn fz_threads() -> Vec<thread_cpu::Thread> {
 
             Vec::new()
         }
+    }
+}
+
+/// Counts wall-clock time, so time spent asleep is part of the session's uptime.
+struct Uptime {
+    counter: opentelemetry::metrics::Counter<u64>,
+    counted_until: jiff::Timestamp,
+}
+
+impl Uptime {
+    fn new() -> Self {
+        Self {
+            counter: otel_instruments::uptime(),
+            counted_until: jiff::Timestamp::now(),
+        }
+    }
+
+    fn record(&mut self) {
+        let secs = jiff::Timestamp::now()
+            .duration_since(self.counted_until)
+            .as_secs()
+            .max(0);
+
+        self.counter.add(secs as u64, &[]);
+        self.counted_until += jiff::SignedDuration::from_secs(secs);
     }
 }
 

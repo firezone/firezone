@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Runs from `rust/gui-client` or `rust/tauri-client`
+# Runs from `rust/gui-client`
 
 set -euox pipefail
 
