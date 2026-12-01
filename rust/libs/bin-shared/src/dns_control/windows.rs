@@ -14,11 +14,14 @@
 //! <https://superuser.com/a/1752670>
 
 use crate::DnsController;
-use crate::windows::{CREATE_NO_WINDOW, TUNNEL_UUID, error::EPT_S_NOT_REGISTERED};
-use anyhow::{Context as _, ErrorExt as _, Result};
+use crate::windows::{CREATE_NO_WINDOW, TUNNEL_UUID};
+use anyhow::{Context as _, Result};
 use dns_types::DomainName;
 use std::{io, net::IpAddr, os::windows::process::CommandExt, path::Path, process::Command};
-use windows::Win32::{Foundation::WIN32_ERROR, System::GroupPolicy::GenerateGPNotification};
+use windows::Win32::{
+    Foundation::WIN32_ERROR,
+    System::GroupPolicy::{GenerateGPNotification, RP_FORCE, RefreshPolicyEx},
+};
 
 // Unique magic number that we can use to delete our well-known NRPT rule.
 // Copied from the deep link schema
@@ -40,7 +43,6 @@ impl DnsController {
     /// Deactivate any control Firezone has over the computer's DNS
     ///
     /// Must be `sync` so we can call it from `Drop`
-    #[expect(clippy::unnecessary_wraps, reason = "Linux version is fallible")]
     pub fn deactivate(&mut self) -> Result<()> {
         let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
 
@@ -51,18 +53,8 @@ impl DnsController {
             tracing::warn!("Failed to delete group NRPT: {error:#}");
         }
 
-        match notify_group_policy_change() {
-            Ok(()) => {}
-            Err(e)
-                if e.any_downcast_ref::<windows::core::Error>()
-                    .is_some_and(|e| e.code() == EPT_S_NOT_REGISTERED) =>
-            {
-                // This may happen if we make this syscall multiple times in a row (which we do as we shut down).
-                // It isn't very concerning and deactivation of DNS control is on a best-effort basis anyway.
-            }
-            Err(e) => {
-                tracing::warn!("{e:#}");
-            }
+        if hklm.open_subkey(group_nrpt_path()).is_ok() {
+            notify_group_policy_change()?;
         }
 
         tracing::info!("Deactivated DNS control");
@@ -184,7 +176,7 @@ fn activate(dns_config: &[IpAddr], search_domain: Option<DomainName>) -> Result<
             .create_subkey(group_nrpt_path().join(NRPT_REG_KEY))
             .context("Failed to create group NRPT registry key")?;
         set_nrpt_rule(&key, &dns_config_string).context("Failed to set group NRPT rule")?;
-        notify_group_policy_change()?;
+        refresh_group_policy()?;
     }
 
     tracing::info!("DNS control active.");
@@ -253,9 +245,17 @@ fn group_nrpt_path() -> &'static Path {
     Path::new(r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig")
 }
 
+fn refresh_group_policy() -> Result<()> {
+    // SAFETY: No pointers involved, and the docs say nothing about threads.
+    unsafe { RefreshPolicyEx(true, RP_FORCE) }.context("Failed to refresh group policy")?;
+
+    Ok(())
+}
+
 /// Tells the subscribers of machine policy changes, including the DNS client, to re-read their settings.
 ///
 /// Unlike a Group Policy refresh, this does not need to reach a domain controller.
+/// Requires running as `LocalSystem`.
 fn notify_group_policy_change() -> Result<()> {
     // SAFETY: The product name is a static, NUL-terminated string, and the docs say nothing about threads.
     let code = unsafe { GenerateGPNotification(true, windows::core::w!("Firezone"), 0) };
