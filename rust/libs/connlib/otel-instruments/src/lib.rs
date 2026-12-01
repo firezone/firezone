@@ -100,6 +100,15 @@ pub fn flow_socket_evictions() -> Counter<u64> {
         .build()
 }
 
+/// For how long the process has been running, to turn counts of rare events into rates per device-hour.
+pub fn uptime() -> Counter<u64> {
+    connlib_meter()
+        .u64_counter("connlib.uptime")
+        .with_description("For how long the process has been running.")
+        .with_unit("s")
+        .build()
+}
+
 /// Round-trip time of a request to a relay.
 pub fn relay_rtt() -> Histogram<f64> {
     connlib_meter()

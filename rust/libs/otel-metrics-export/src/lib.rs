@@ -46,6 +46,7 @@ impl Exporter {
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
             tokio::spawn(sample_memory_usage());
+            tokio::spawn(count_uptime());
             run(rx, socket_factory).await;
         });
 
@@ -213,6 +214,19 @@ async fn sample_memory_usage() {
         }
 
         tokio::time::sleep(MEMORY_SAMPLE_INTERVAL).await;
+    }
+}
+
+/// Counts in whole ticks rather than measuring elapsed time, so a suspended process does not
+/// accrue uptime on clocks that keep running while it sleeps.
+async fn count_uptime() {
+    const TICK: Duration = Duration::from_secs(10);
+
+    let uptime = otel_instruments::uptime();
+
+    loop {
+        tokio::time::sleep(TICK).await;
+        uptime.add(TICK.as_secs(), &[]);
     }
 }
 
