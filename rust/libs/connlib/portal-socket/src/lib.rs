@@ -322,6 +322,32 @@ enum InternalError {
 }
 
 impl InternalError {
+    fn connect_failure_reason(&self) -> &'static str {
+        match self {
+            Self::NoAddresses => "no_addresses",
+            Self::ConnectTimeout => "timeout",
+            Self::SocketConnection(_) | Self::WebSocket(tungstenite::Error::Io(_)) => {
+                "network_error"
+            }
+            Self::WebSocket(tungstenite::Error::Tls(_)) => "tls",
+            Self::WebSocket(tungstenite::Error::Http(response))
+                if response.status().is_client_error() =>
+            {
+                "http_4xx"
+            }
+            Self::WebSocket(tungstenite::Error::Http(response))
+                if response.status().is_server_error() =>
+            {
+                "http_5xx"
+            }
+            Self::WebSocket(_)
+            | Self::Serde(_)
+            | Self::WsClose(_)
+            | Self::StreamClosed
+            | Self::ReadTimeout => "other",
+        }
+    }
+
     fn disconnect_reason(&self) -> &'static str {
         match self {
             Self::ReadTimeout => "timeout",
@@ -563,7 +589,7 @@ where
                 }
 
                 tokio::time::sleep(backoff).await;
-                create_and_connect_websocket(
+                let result = create_and_connect_websocket(
                     url,
                     addresses,
                     host,
@@ -573,7 +599,19 @@ where
                     CONNECT_TIMEOUT,
                     tls_client_config,
                 )
-                .await
+                .await;
+
+                if let Err(e) = &result {
+                    otel_instruments::portal_connect_failures().add(
+                        1,
+                        &[opentelemetry::KeyValue::new(
+                            "reason",
+                            e.connect_failure_reason(),
+                        )],
+                    );
+                }
+
+                result
             }
         }));
         self.last_url = Some(url);
@@ -695,14 +733,6 @@ where
                             }
                         };
                         self.state = State::Closed;
-
-                        otel_instruments::portal_connection_hiccups().add(
-                            1,
-                            &[opentelemetry::KeyValue::new(
-                                "reason",
-                                e.disconnect_reason(),
-                            )],
-                        );
 
                         return Poll::Ready(Ok(Event::Hiccup {
                             backoff,

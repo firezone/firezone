@@ -142,12 +142,12 @@ pub fn tunnel_errors() -> Counter<u64> {
         .build()
 }
 
-/// Number of portal connection hiccups by cause.
-pub fn portal_connection_hiccups() -> Counter<u64> {
+/// Number of attempts to connect to the portal that failed, by cause.
+pub fn portal_connect_failures() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.portal.connection.hiccup")
-        .with_description("Number of portal connection hiccups by cause.")
-        .with_unit("{hiccup}")
+        .u64_counter("connlib.portal.connect.failure")
+        .with_description("Number of attempts to connect to the portal that failed, by cause.")
+        .with_unit("{failure}")
         .build()
 }
 
