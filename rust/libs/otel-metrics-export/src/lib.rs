@@ -30,10 +30,11 @@ pub use pipeline::install_meter_provider;
 const MIN_EXPORT_INTERVAL: Duration = Duration::from_secs(10);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Handle to the thread exporting metrics to the portal.
 ///
-/// Dropping it stops the thread.
+/// Dropping it makes the thread export once more and stop; [`Exporter::shutdown`] also waits for that.
 pub struct Exporter {
     config: watch::Sender<Option<Config>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
@@ -94,6 +95,20 @@ impl Exporter {
         };
 
         self.config.send_replace(config);
+    }
+
+    /// Exports what was recorded since the last export, waiting at most [`SHUTDOWN_TIMEOUT`].
+    pub async fn shutdown(mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        drop(self);
+
+        match tokio::time::timeout(SHUTDOWN_TIMEOUT, thread).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::debug!("Metrics export thread failed: {e:#}"),
+            Err(_) => tracing::debug!("Final metrics export timed out"),
+        }
     }
 }
 
@@ -157,7 +172,17 @@ async fn run(
         match wait_until(deadline, &mut config).await {
             Wake::Deadline => {}
             Wake::ConfigChanged => continue,
-            Wake::Closed => return,
+            Wake::Closed => {
+                match export(&current, &mut connection).await {
+                    Ok(Some(response)) if !response.status().is_success() => {
+                        tracing::debug!(status = %response.status(), "Failed to export metrics on shutdown");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!("Failed to export metrics on shutdown: {e:#}"),
+                }
+
+                return;
+            }
         }
 
         last_export = Instant::now();

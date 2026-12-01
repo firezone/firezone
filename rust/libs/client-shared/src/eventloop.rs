@@ -246,13 +246,11 @@ enum CombinedEvent {
 
 impl Eventloop {
     pub async fn run(mut self) -> Result<(), DisconnectError> {
-        loop {
+        let result = loop {
             match self.tick().await {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
-                    self.shut_down_tunnel().await?;
-
-                    return Ok(());
+                    break self.shut_down_tunnel().await.map_err(DisconnectError::from);
                 }
                 Err(e) => {
                     if !e.requires_sign_in() {
@@ -262,10 +260,30 @@ impl Eventloop {
                     // Ignore error from shutdown to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
 
-                    return Err(e);
+                    break Err(e);
                 }
             }
-        }
+        };
+
+        self.export_final_metrics().await;
+
+        result
+    }
+
+    async fn export_final_metrics(self) {
+        let Self {
+            portal_cmd_tx,
+            portal_event_rx,
+            portal_thread,
+            metrics_exporter,
+            ..
+        } = self;
+
+        // Close the portal connection first so its final observations are exported too.
+        drop((portal_cmd_tx, portal_event_rx));
+        let _ = tokio::time::timeout(Duration::from_secs(1), portal_thread).await;
+
+        metrics_exporter.shutdown().await;
     }
 
     async fn tick(&mut self) -> Result<ControlFlow<(), ()>, DisconnectError> {
