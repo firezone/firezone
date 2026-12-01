@@ -282,8 +282,8 @@ async fn try_main(cli: Cli) -> Result<()> {
             Arc::new(UdpSocketFactory::default()),
             nameservers,
             clock.now(),
-        )
-        .context("Failed to create tunnel")?;
+            clock.anchor(),
+        );
         tunnel.set_additional_host_candidates(additional_host_candidates, clock.now());
 
         let mut tun_device_manager = TunDeviceManager::new(ip_packet::MAX_IP_SIZE)

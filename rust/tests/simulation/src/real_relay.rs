@@ -6,6 +6,7 @@ use bufferpool::Bytes;
 use bytecodec::{DecodeExt as _, EncodeExt as _};
 use connlib_model::RelayId;
 use ip_packet::Ecn;
+use jiff::Timestamp;
 use rand::{SeedableRng as _, rngs::StdRng};
 use relay_server_proto::{
     AddressFamily, AllocationPort, Attribute, ChannelData, ClientSocket, IpStack, PeerSocket,
@@ -15,7 +16,7 @@ use snownet::{RelaySocket, Transmit};
 use std::{
     collections::HashSet,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
-    time::{Duration, Instant, SystemTime},
+    time::Duration,
 };
 use stun_codec::rfc5389::attributes::{ErrorCode, MessageIntegrity, Nonce, Realm, Username};
 use stun_codec::rfc5766::{errors::InsufficientCapacity, methods::ALLOCATE};
@@ -31,7 +32,7 @@ pub(crate) struct RealRelay {
     /// as if the relay had run out of ports. Existing allocations keep working.
     pub(crate) out_of_capacity: bool,
 
-    created_at: SystemTime,
+    created_at: Timestamp,
 }
 
 /// How long the credentials are valid that the tunnel simulation hands out.
@@ -63,7 +64,7 @@ impl RealRelay {
         seed: u64,
         ip4: Option<Ipv4Addr>,
         ip6: Option<Ipv6Addr>,
-        created_at: SystemTime,
+        created_at: Timestamp,
     ) -> Self {
         let mut server = relay_server_proto::Server::new(
             IpStack::from((ip4, ip6)),
@@ -87,7 +88,7 @@ impl RealRelay {
         username: &str,
         auth_secret: &SecretString,
         public_address: IpStack,
-        expires_at: SystemTime,
+        expires_at: Timestamp,
     ) -> (RelaySocket, String, String, String) {
         let relay_socket = match public_address {
             relay_server_proto::IpStack::Ip4(ip4) => RelaySocket::V4(SocketAddrV4::new(ip4, 3478)),
@@ -116,12 +117,7 @@ impl RealRelay {
         }
     }
 
-    pub(crate) fn receive(
-        &mut self,
-        transmit: Transmit,
-        now: Instant,
-        now_utc: SystemTime,
-    ) -> Option<Transmit> {
+    pub(crate) fn receive(&mut self, transmit: Transmit, now: Timestamp) -> Option<Transmit> {
         let dst = transmit.dst;
         let payload = transmit.payload;
         let sender = transmit.src.unwrap();
@@ -130,7 +126,7 @@ impl RealRelay {
             .matching_listen_socket(dst, self.server.public_address())
             .is_some_and(|s| s == dst)
         {
-            return self.handle_client_input(payload, ClientSocket::new(sender), now, now_utc);
+            return self.handle_client_input(payload, ClientSocket::new(sender), now);
         }
 
         self.handle_peer_traffic(
@@ -145,8 +141,7 @@ impl RealRelay {
         &mut self,
         mut payload: Bytes,
         client: ClientSocket,
-        now: Instant,
-        now_utc: SystemTime,
+        now: Timestamp,
     ) -> Option<Transmit> {
         if self.out_of_capacity
             && let Some(response) = self.reject_allocation(&payload)
@@ -162,9 +157,7 @@ impl RealRelay {
             });
         }
 
-        let (port, peer) = self
-            .server
-            .handle_client_input(&payload, client, now, now_utc)?;
+        let (port, peer) = self.server.handle_client_input(&payload, client, now)?;
 
         let payload = Bytes::copied_from(
             ChannelData::parse(&payload)
@@ -247,7 +240,7 @@ impl RealRelay {
         payload: Bytes,
         peer: PeerSocket,
         port: AllocationPort,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<Transmit> {
         let (client, channel) = self.server.handle_peer_traffic(&payload, peer, port, now)?;
 
@@ -278,12 +271,9 @@ impl RealRelay {
         &self,
         username: &str,
         auth_secret: &SecretString,
-        expires_at: SystemTime,
+        expires_at: Timestamp,
     ) -> (String, String) {
-        let secs = expires_at
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .expect("expiry must be later than UNIX_EPOCH")
-            .as_secs();
+        let secs = expires_at.as_second();
 
         let username = format!(
             "{secs}:{}:{username}",
@@ -299,12 +289,7 @@ impl RealRelay {
 
 impl Host<RealRelay> {
     /// Steps the relay with what is due at `now` and puts what it sent onto the network.
-    pub(crate) fn step(
-        &mut self,
-        transmits: &mut BufferedTransmits,
-        now: Instant,
-        now_utc: SystemTime,
-    ) {
+    pub(crate) fn step(&mut self, transmits: &mut BufferedTransmits, now: Timestamp) {
         self.exec_mut(|r| {
             if r.server.poll_timeout().is_some_and(|t| t <= now) {
                 r.server.handle_timeout(now)
@@ -312,7 +297,7 @@ impl Host<RealRelay> {
         });
 
         while let Some(transmit) = self.poll_inbox(now) {
-            let reply = self.exec_mut(|r| r.receive(transmit, now, now_utc));
+            let reply = self.exec_mut(|r| r.receive(transmit, now));
             transmits.push_from(reply, self, now);
         }
 

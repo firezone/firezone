@@ -977,7 +977,7 @@ impl<'a> Handler<'a> {
 
         let portal = PortalSocket::disconnected(
             url,
-            Some(token),
+            token,
             get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
             || {
                 ExponentialBackoffBuilder::default()

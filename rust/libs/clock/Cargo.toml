@@ -5,6 +5,7 @@ edition = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
+jiff = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 
 [target.'cfg(unix)'.dependencies]
