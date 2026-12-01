@@ -100,6 +100,15 @@ pub fn flow_socket_evictions() -> Counter<u64> {
         .build()
 }
 
+/// For how long the session has been running, including time asleep, to turn counts of rare events into rates per device-hour.
+pub fn uptime() -> Counter<u64> {
+    connlib_meter()
+        .u64_counter("connlib.uptime")
+        .with_description("For how long the session has been running, including time asleep.")
+        .with_unit("s")
+        .build()
+}
+
 /// Round-trip time of a request to a relay.
 pub fn relay_rtt() -> Histogram<f64> {
     connlib_meter()
@@ -139,6 +148,19 @@ pub fn portal_connection_hiccups() -> Counter<u64> {
         .u64_counter("connlib.portal.connection.hiccup")
         .with_description("Number of portal connection hiccups by cause.")
         .with_unit("{hiccup}")
+        .build()
+}
+
+/// How long a portal connection lasted, recorded when it ends.
+pub fn portal_connection_duration() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.portal.connection.duration")
+        .with_description("How long a portal connection lasted, by the reason it ended.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0, 604_800.0,
+        ])
         .build()
 }
 
