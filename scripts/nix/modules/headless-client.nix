@@ -141,7 +141,11 @@ in
 
         AmbientCapabilities = [ "CAP_NET_ADMIN" ];
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
-        DeviceAllow = [ "/dev/net/tun" ];
+        DeviceAllow = [
+          "/dev/net/tun"
+          # The device key is kept in the TPM.
+          "/dev/tpmrm0 rw"
+        ];
         StateDirectory = "dev.firezone.client";
         RuntimeDirectory = "dev.firezone.client";
 

@@ -175,7 +175,12 @@ in
 
         AmbientCapabilities = [ "CAP_NET_ADMIN" ];
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
-        DeviceAllow = [ "/dev/net/tun" ];
+        DeviceAllow = [
+          "/dev/net/tun"
+          # The device key is kept in the TPM.
+          "/dev/tpmrm0 rw"
+        ];
+        SupplementaryGroups = lib.optional config.security.tpm2.enable config.security.tpm2.tssGroup;
 
         LimitNOFILE = 65536;
         LimitNPROC = 512;
