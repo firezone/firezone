@@ -143,24 +143,24 @@ enum CombinedEvent {
 
 impl Eventloop {
     pub async fn run(mut self) -> Result<()> {
-        let result = loop {
+        loop {
             match self.tick().await {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
-                    break self.shut_down_tunnel().await;
+                    self.shut_down_tunnel().await?;
+                    self.export_final_metrics().await;
+
+                    return Ok(());
                 }
                 Err(e) => {
                     // Ignore shutdown error here to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
+                    self.export_final_metrics().await;
 
-                    break Err(e);
+                    return Err(e);
                 }
             }
-        };
-
-        self.export_final_metrics().await;
-
-        result
+        }
     }
 
     async fn export_final_metrics(self) {
