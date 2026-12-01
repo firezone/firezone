@@ -373,10 +373,19 @@ unsafe fn recv_batch(
 
 /// Attributes for a dropped packet, mirroring `tun::unix`'s so the metric is uniform
 /// across platforms.
-fn drop_attributes(e: &io::Error) -> [opentelemetry::KeyValue; 3] {
+fn drop_attributes(e: &io::Error) -> [opentelemetry::KeyValue; 4] {
     [
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "transmit"),
         KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
+        KeyValue::new("error.type", drop_reason(e)),
     ]
+}
+
+fn drop_reason(e: &io::Error) -> otel_instruments::DropReason {
+    if e.raw_os_error() == Some(libc::ENOSPC) {
+        return otel_instruments::DropReason::QueueFull;
+    }
+
+    otel_instruments::DropReason::TunWriteFailed
 }

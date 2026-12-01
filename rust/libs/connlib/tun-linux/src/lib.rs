@@ -398,10 +398,11 @@ fn recv_metric_attributes() -> [KeyValue; 2] {
     ]
 }
 
-fn drop_attributes(e: &io::Error) -> [KeyValue; 3] {
+fn drop_attributes(e: &io::Error) -> [KeyValue; 4] {
     [
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "transmit"),
         KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
+        KeyValue::new("error.type", otel_instruments::DropReason::TunWriteFailed),
     ]
 }

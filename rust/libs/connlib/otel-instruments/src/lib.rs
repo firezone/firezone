@@ -4,6 +4,9 @@
 //! All call sites recording to the same instrument must use a single, consistent definition.
 //! Individual data points are differentiated through attributes instead.
 
+mod drop_reason;
+
+pub use drop_reason::DropReason;
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 
 use opentelemetry::KeyValue;

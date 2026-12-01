@@ -5913,6 +5913,7 @@ dependencies = [
 name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
+ "derive_more",
  "opentelemetry",
 ]
 

@@ -5,6 +5,7 @@ edition = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
+derive_more = { workspace = true, features = ["display"] }
 opentelemetry = { workspace = true, features = ["metrics"] }
 
 [lints]
