@@ -88,14 +88,20 @@ struct Connected<TOutboundMsg> {
 
     pending_messages: VecDeque<TOutboundMsg>,
 
-    connected_at: Instant,
+    duration: ConnectionDuration,
 }
 
-impl<T> Connected<T> {
-    fn record_end(&self, reason: &'static str) {
+/// Records how long the connection lasted when dropped, with `end_reason` as the reason.
+struct ConnectionDuration {
+    connected_at: Instant,
+    end_reason: &'static str,
+}
+
+impl Drop for ConnectionDuration {
+    fn drop(&mut self) {
         otel_instruments::portal_connection_duration().record(
             self.connected_at.elapsed().as_secs_f64(),
-            &[opentelemetry::KeyValue::new("reason", reason)],
+            &[opentelemetry::KeyValue::new("reason", self.end_reason)],
         );
     }
 }
@@ -534,10 +540,7 @@ where
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
-            State::Connected(connected) => {
-                connected.record_end("closed_locally");
-                close_websocket(connected.stream).boxed()
-            }
+            State::Connected(connected) => close_websocket(connected.stream).boxed(),
             State::Connecting(_) | State::Closed => std::future::ready(Ok(())).boxed(),
         };
 
@@ -605,7 +608,6 @@ where
         match mem::replace(&mut self.state, State::Closed) {
             State::Connecting(_) => return Err(Connecting),
             State::Connected(connected) => {
-                connected.record_end("closed_locally");
                 self.state = State::Closing(close_websocket(connected.stream).boxed());
             }
             State::Closing(stream) => {
@@ -648,7 +650,10 @@ where
                             stream,
                             read_deadline: Box::pin(tokio::time::sleep(READ_TIMEOUT)),
                             pending_messages: VecDeque::with_capacity(MAX_BUFFERED_MESSAGES),
-                            connected_at: Instant::now(),
+                            duration: ConnectionDuration {
+                                connected_at: Instant::now(),
+                                end_reason: "closed_locally",
+                            },
                         });
                         self.backoff = None;
                         self.was_connected = true;
@@ -764,8 +769,8 @@ where
                 Poll::Ready(Some(Ok(Message::Close(frame)))) => {
                     // Grab ownership of the `stream`.
                     let mut stream = match std::mem::replace(&mut self.state, State::Closed) {
-                        State::Connected(connected) => {
-                            connected.record_end(close_frame_reason(frame.as_ref()));
+                        State::Connected(mut connected) => {
+                            connected.duration.end_reason = close_frame_reason(frame.as_ref());
                             connected.stream
                         }
                         State::Connecting(_) | State::Closing(_) | State::Closed => {
@@ -843,8 +848,8 @@ where
     ///
     /// The [`PortalSocket::poll`] function will handle the error appropriately.
     fn handle_internal_error(&mut self, e: InternalError) {
-        if let State::Connected(connected) = &self.state {
-            connected.record_end(e.disconnect_reason());
+        if let State::Connected(connected) = &mut self.state {
+            connected.duration.end_reason = e.disconnect_reason();
         }
 
         self.state = State::Connecting(future::ready(Err(e)).boxed())
@@ -856,14 +861,6 @@ fn close_frame_reason(frame: Option<&CloseFrame>) -> &'static str {
         Some(Error::InvalidToken) => "invalid_token",
         Some(Error::CertificateRejected(_)) => "certificate_revoked",
         _ => "closed_by_portal",
-    }
-}
-
-impl<TOutboundMsg, TInboundMsg, TFinish> Drop for PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
-    fn drop(&mut self) {
-        if let State::Connected(connected) = &self.state {
-            connected.record_end("closed_locally");
-        }
     }
 }
 
