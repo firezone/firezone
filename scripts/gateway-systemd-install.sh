@@ -75,6 +75,11 @@ id -u firezone >/dev/null 2>&1 || sudo useradd -r -g firezone -s /sbin/nologin f
 
 sudo install -d -m 0755 -o root -g root /etc/firezone
 
+# The Gateway keeps its ID and flow-log spool here. A Gateway that once ran as
+# root can leave root-owned files below it, which StateDirectory= does not repair.
+sudo install -d -m 0700 -o firezone -g firezone /var/lib/firezone
+sudo chown -R firezone:firezone /var/lib/firezone
+
 if [ -n "$FIREZONE_TOKEN" ]; then
     printf '%s\n' "$FIREZONE_TOKEN" | sudo sh -c '
         set -e
@@ -107,8 +112,7 @@ PermissionsStartOnly=true
 SyslogIdentifier=firezone-gateway
 
 # Creates /var/lib/firezone before the service starts, owned by the service
-# user, and fixes up ownership if it already exists. The Gateway stores its
-# device ID and the flow-log spool there.
+# user. The Gateway stores its device ID and the flow-log spool there.
 StateDirectory=firezone
 StateDirectoryMode=0700
 
@@ -276,6 +280,10 @@ fi
 # Set proper permissions on each start
 chmod 0755 "\$BINARY_PATH"
 chown firezone:firezone "\$BINARY_PATH"
+
+# StateDirectory= skips the files below /var/lib/firezone when the directory
+# itself already has the right owner, so repair them on each start.
+chown -R firezone:firezone /var/lib/firezone
 
 # Enable masquerading for Firezone tunnel traffic
 iptables -C FORWARD -i tun-firezone -j ACCEPT > /dev/null 2>&1 || iptables -I FORWARD 1 -i tun-firezone -j ACCEPT
