@@ -77,7 +77,6 @@ pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     renewal: Option<Renewal>,
 }
 
-/// The background renewal of the device certificate.
 enum Renewal {
     Waiting(Pin<Box<tokio::time::Sleep>>),
     Running(BoxFuture<'static, Result<(), EnrollmentError>>),
@@ -359,7 +358,6 @@ enum InternalError {
 }
 
 impl InternalError {
-    /// Whether the portal refused the device certificate as not from its current CA, or expired.
     fn is_device_certificate_invalid(&self) -> bool {
         let InternalError::WebSocket(tungstenite::Error::Http(response)) = self else {
             return false;
@@ -895,7 +893,6 @@ where
         }
     }
 
-    /// Renews the device certificate in the background once it is due.
     fn poll_renewal(&mut self, cx: &mut Context) {
         let Some(device_certificate) = self.device_certificate.clone() else {
             return;
