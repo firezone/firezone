@@ -3,6 +3,7 @@
 mod rpc;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tpm;
 
 use std::{
     fs::File,
