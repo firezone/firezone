@@ -148,14 +148,14 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
                     self.shut_down_tunnel().await?;
-                    self.into_shutdown_fn().await;
+                    self.into_shutdown_future().await;
 
                     return Ok(());
                 }
                 Err(e) => {
                     // Ignore shutdown error here to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
-                    self.into_shutdown_fn().await;
+                    self.into_shutdown_future().await;
 
                     return Err(e);
                 }
@@ -164,7 +164,7 @@ impl Eventloop {
     }
 
     /// Drops everything else, which closes the portal connection, so its final observations are part of the last metrics export.
-    fn into_shutdown_fn(self) -> impl Future<Output = ()> {
+    fn into_shutdown_future(self) -> impl Future<Output = ()> {
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
 
