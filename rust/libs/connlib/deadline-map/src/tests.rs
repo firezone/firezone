@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::*;
 
-const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
 struct Value(Option<Timestamp>);
 

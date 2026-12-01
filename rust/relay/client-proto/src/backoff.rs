@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn backoff_steps() {
-        let mut now = Timestamp::constant(1_700_000_000, 0);
+        let mut now = Timestamp::UNIX_EPOCH;
 
         let steps = Vec::from_iter(
             iter::from_fn({

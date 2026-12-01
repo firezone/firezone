@@ -413,7 +413,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test_case::test_case(true; "inbound_authorization_first")]
     #[test_case::test_case(false; "outbound_authorization_first")]

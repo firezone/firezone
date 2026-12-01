@@ -677,7 +677,7 @@ fn try_recv_response(socket: &mut l3_tcp::Socket) -> Result<Option<dns_types::Re
 mod tests {
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test]
     fn handles_icmp_error_for_pending_query() {

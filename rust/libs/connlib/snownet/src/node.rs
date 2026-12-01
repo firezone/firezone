@@ -2589,7 +2589,7 @@ mod tests {
 
     use super::*;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test]
     fn client_default_ice_timeout() {

@@ -919,7 +919,7 @@ mod tests {
         unroutable_packet::RoutingError,
     };
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test]
     fn gateway_filters_expire_individually() {
@@ -2133,7 +2133,7 @@ mod proptests {
     use std::{collections::BTreeSet, ops::RangeInclusive};
     use test_strategy::Arbitrary;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test_strategy::proptest()]
     fn gateway_accepts_allowed_packet(

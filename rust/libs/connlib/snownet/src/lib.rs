@@ -21,7 +21,7 @@ pub use relay_client_proto::RelaySocket;
 #[cfg(test)]
 fn test_anchor() -> clock::Anchor {
     clock::Anchor {
-        timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
+        timestamp: jiff::Timestamp::UNIX_EPOCH,
         instant: std::time::Instant::now(),
     }
 }

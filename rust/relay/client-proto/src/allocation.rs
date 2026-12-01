@@ -2004,7 +2004,7 @@ mod tests {
         rfc5766::errors::AllocationMismatch,
     };
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     const PEER1: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 10000);
 

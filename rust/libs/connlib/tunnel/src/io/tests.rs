@@ -228,7 +228,7 @@ async fn dns_responses_flow_while_udp_and_tun_are_stalled() {
         remote: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 22222),
         message: dns_types::Query::new("example.com".parse().unwrap(), dns_types::RecordType::A),
         transport: dns::Transport::Udp,
-        started_at: jiff::Timestamp::constant(1_700_000_000, 0),
+        started_at: jiff::Timestamp::UNIX_EPOCH,
     });
 
     assert_eq!(poll_fn(|cx| io.poll(cx)).await.dns_responses.len(), 1);

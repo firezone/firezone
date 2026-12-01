@@ -15,7 +15,7 @@ use flow_tracker::{FlowClose, FlowContext, FlowProtocol, IngestToken, Record, Ro
 use ip_packet::IpPacket;
 use tracing_subscriber::layer::SubscriberExt as _;
 
-const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
 /// Guards the field contract between [`flow_tracker::emit`] and the writer's
 /// layer: an emitted record must round-trip losslessly into a spooled report.
@@ -209,7 +209,7 @@ fn tracked_packets_spool_open_and_completed_reports() {
     assert_eq!(
         open["outers"],
         serde_json::json!([
-            {"src_ip": "198.51.100.1", "src_port": 45000, "dst_ip": "203.0.113.1", "dst_port": 51820, "path_activated_at": "2023-11-14T22:13:20Z"}
+            {"src_ip": "198.51.100.1", "src_port": 45000, "dst_ip": "203.0.113.1", "dst_port": 51820, "path_activated_at": "1970-01-01T00:00:00Z"}
         ])
     );
     assert!(open.get("flow_end").is_none());
@@ -342,8 +342,8 @@ fn context_change_stamps_the_path_activation_time() {
     assert_eq!(
         flow["outers"],
         serde_json::json!([
-            {"src_ip": "203.0.113.7", "src_port": 51820, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "2023-11-14T22:13:20Z"},
-            {"src_ip": "203.0.113.7", "src_port": 52000, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "2023-11-14T22:13:29Z"},
+            {"src_ip": "203.0.113.7", "src_port": 51820, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "1970-01-01T00:00:00Z"},
+            {"src_ip": "203.0.113.7", "src_port": 52000, "dst_ip": "198.51.100.1", "dst_port": 51820, "path_activated_at": "1970-01-01T00:00:09Z"},
         ])
     );
 }

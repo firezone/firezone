@@ -52,7 +52,7 @@ mod tests {
     use crate::p2p_control::no_authorization::Protocol;
     use std::time::Duration;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test_case::test_case(0, false; "same instant")]
     #[test_case::test_case(1999, false; "within two seconds")]

@@ -3035,7 +3035,7 @@ mod tests {
     use super::*;
     use crate::messages::PortRange;
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test]
     fn does_not_queue_device_access_intent_for_packet_to_own_tun_ipv4() {
@@ -3347,7 +3347,7 @@ mod proptests {
     use proptest::prelude::*;
     use resource::{CidrResource, DnsResource};
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test_strategy::proptest]
     fn cidr_resources_are_turned_into_routes(

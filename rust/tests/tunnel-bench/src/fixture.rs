@@ -419,7 +419,7 @@ pub struct Client {
 impl Network {
     pub fn established(clients: usize, connectivity: Connectivity, resource: Resource) -> Self {
         let anchor = clock::Anchor {
-            timestamp: Timestamp::constant(1_700_000_000, 0),
+            timestamp: Timestamp::UNIX_EPOCH,
             instant: std::time::Instant::now(),
         };
         let now = anchor.timestamp;

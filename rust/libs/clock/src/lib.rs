@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn anchor_converts_both_directions_around_the_anchor() {
         let anchor = Anchor {
-            timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
+            timestamp: jiff::Timestamp::UNIX_EPOCH,
             instant: Instant::now(),
         };
 

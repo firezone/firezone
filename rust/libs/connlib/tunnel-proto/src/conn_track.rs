@@ -238,7 +238,7 @@ mod tests {
     use ip_packet::make;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test]
     fn records_outbound_admits_reply() {

@@ -11,7 +11,7 @@ use std::{
 use dns_over_tcp::QueryResult;
 use dns_types::{Query, RecordType, ResponseBuilder, ResponseCode};
 
-const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
 #[test]
 fn smoke() {

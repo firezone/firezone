@@ -1040,7 +1040,7 @@ mod tests {
             "127.0.0.1:1".parse().unwrap(),
             "127.0.0.1:2".parse().unwrap(),
         );
-        let t0 = Timestamp::constant(1_700_000_000, 0);
+        let t0 = Timestamp::UNIX_EPOCH;
         let mut state = PairState {
             kinds: (CandidateKind::Host, CandidateKind::Host),
             priorities: (0, 0),

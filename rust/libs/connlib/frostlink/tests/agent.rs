@@ -984,7 +984,7 @@ impl Activity {
     }
 }
 
-const T0: Timestamp = Timestamp::constant(1_700_000_000, 0);
+const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
 fn anchor() -> clock::Anchor {
     clock::Anchor {
