@@ -15,7 +15,9 @@ itertools = { workspace = true }
 jiff = { workspace = true }
 libc = { workspace = true }
 logging = { workspace = true }
+opentelemetry = { workspace = true }
 os_info = { workspace = true }
+otel-instruments = { workspace = true }
 rand = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }
