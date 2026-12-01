@@ -5913,8 +5913,9 @@ dependencies = [
 name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
- "derive_more",
+ "anyhow-ext",
  "opentelemetry",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

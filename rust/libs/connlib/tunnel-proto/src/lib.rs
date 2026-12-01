@@ -25,7 +25,6 @@ mod cache;
 mod client;
 mod conn_track;
 pub mod dns;
-mod drop_reason;
 mod expiring_map;
 mod filter_engine;
 mod gateway;
@@ -56,10 +55,10 @@ pub const IPV6_TUNNEL: Ipv6Network =
 pub use client::dns_config::DnsMapping;
 pub use client::{ClientState, DNS_SENTINELS_V4, DNS_SENTINELS_V6, IPV4_RESOURCES, IPV6_RESOURCES};
 pub use dns::DnsResourceRecord;
-pub use drop_reason::{DropReason, drop_reason_of};
 pub use gateway::{GatewayState, ResolveDnsRequest, SiteDnsQuery};
 #[cfg(feature = "malicious-behaviour")]
 pub use malicious_behaviour::{Guard as MaliciousBehaviourGuard, MaliciousBehaviour};
+pub use otel_instruments::DropReason;
 pub use unroutable_packet::UnroutablePacket;
 
 // TODO: Evaluate moving the data types shared by `tunnel-proto`, `tunnel`, and

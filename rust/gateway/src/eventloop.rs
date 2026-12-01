@@ -382,8 +382,8 @@ impl Eventloop {
                 return Err(e);
             }
 
-            if let Some(e) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
-                tracing::debug!(src = %e.source(), dst = %e.destination(), proto = %e.proto(), "{e:#}");
+            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+                tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }
 

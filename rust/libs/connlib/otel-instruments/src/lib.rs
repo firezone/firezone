@@ -5,8 +5,10 @@
 //! Individual data points are differentiated through attributes instead.
 
 mod drop_reason;
+mod dropped_packets;
 
 pub use drop_reason::DropReason;
+pub use dropped_packets::DroppedPackets;
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 
 use opentelemetry::KeyValue;

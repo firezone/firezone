@@ -8,9 +8,10 @@ use ip_packet::{IpNumber, IpPacket, Protocol};
 use crate::DropReason;
 
 #[derive(Debug, thiserror::Error)]
-#[error("Unroutable packet: {error}")]
+#[error("Unroutable packet")]
 pub struct UnroutablePacket {
     five_tuple: FiveTuple,
+    #[source]
     error: DropReason,
 }
 

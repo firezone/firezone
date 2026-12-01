@@ -1,45 +1,55 @@
+use anyhow::ErrorExt as _;
+
 /// Why a packet was dropped.
 ///
 /// Recorded as the `error.type` of `connlib.network.dropped`.
-#[derive(Debug, derive_more::Display, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
 pub enum DropReason {
-    #[display("Not allowed")]
+    #[error("Not allowed")]
     NotAllowed,
-    #[display("Expired NAT session")]
+    #[error("Expired NAT session")]
     ExpiredNatSession,
-    #[display("Not a Firezone peer")]
+    #[error("Not a Firezone peer")]
     NotAPeer,
-    #[display("No peer state")]
+    #[error("No peer state")]
     NoPeerState,
-    #[display("No connection")]
+    #[error("No connection")]
     NotConnected,
-    #[display("OutboundIcmpError")]
+    #[error("OutboundIcmpError")]
     OutboundIcmpError,
-    #[display("Packet source IP does not match TUN device")]
+    #[error("Packet source IP does not match TUN device")]
     NotTunnelSourceIp,
-    #[display("Packet destination IP is TUN device")]
+    #[error("Packet destination IP is TUN device")]
     PacketToSelf,
-    #[display("Unknown resource")]
+    #[error("Unknown resource")]
     UnknownResource,
-    #[display("Routing loop")]
+    #[error("Routing loop")]
     RoutingLoop,
-    #[display("Not a client IP")]
+    #[error("Not a client IP")]
     NotClientIp,
-    #[display("Unknown connection")]
+    #[error("Unknown connection")]
     UnknownConnection,
-    #[display("Failed to decapsulate")]
+    #[error("Failed to decapsulate")]
     DecapsulationFailed,
-    #[display("Queue full")]
+    #[error("Queue full")]
     QueueFull,
-    #[display("Buffer full")]
+    #[error("Buffer full")]
     BufferFull,
-    #[display("TUN write failed")]
+    #[error("TUN write failed")]
     TunWriteFailed,
-    #[display("Unclassified")]
+    #[error("Unclassified")]
     Unclassified,
 }
 
 impl DropReason {
+    /// The reason attached anywhere in `error`'s chain, or [`DropReason::Unclassified`].
+    pub fn of(error: &anyhow::Error) -> Self {
+        error
+            .any_downcast_ref::<DropReason>()
+            .copied()
+            .unwrap_or(DropReason::Unclassified)
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             DropReason::NotAllowed => "NotAllowed",
@@ -63,10 +73,36 @@ impl DropReason {
     }
 }
 
-impl std::error::Error for DropReason {}
-
 impl From<DropReason> for opentelemetry::Value {
     fn from(value: DropReason) -> Self {
         opentelemetry::Value::from(value.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_tagged_reason() {
+        let error = anyhow::anyhow!("boom").context(DropReason::NotAllowed);
+
+        assert_eq!(DropReason::of(&error), DropReason::NotAllowed);
+    }
+
+    #[test]
+    fn reads_reason_below_further_context() {
+        let error = anyhow::anyhow!("boom")
+            .context(DropReason::QueueFull)
+            .context("Failed to handle packet");
+
+        assert_eq!(DropReason::of(&error), DropReason::QueueFull);
+    }
+
+    #[test]
+    fn untagged_is_unclassified() {
+        let error = anyhow::anyhow!("boom").context("Failed to handle packet");
+
+        assert_eq!(DropReason::of(&error), DropReason::Unclassified);
     }
 }

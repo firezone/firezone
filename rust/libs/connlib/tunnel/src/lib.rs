@@ -11,13 +11,14 @@
 #![cfg_attr(test, allow(clippy::print_stdout))]
 #![cfg_attr(test, allow(clippy::print_stderr))]
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, ErrorExt as _, Result};
 use connlib_model::PublicKey;
 use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
 use io::{CryptoWorkers, Io};
 use jiff::Timestamp;
-use packet_counts::{DroppedPackets, TunPacketCounts, UdpPacketCounts};
+use otel_instruments::DroppedPackets;
+use packet_counts::{TunPacketCounts, UdpPacketCounts};
 use prefetch::IteratorExt as _;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use sockets::Sockets;
@@ -519,6 +520,7 @@ impl ClientTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
+                            .map_err(with_decapsulation_drop_reason)
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -772,6 +774,7 @@ impl GatewayTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
+                            .map_err(with_decapsulation_drop_reason)
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -908,4 +911,12 @@ fn listen_sockets(ips: Vec<IpAddr>, port: u16) -> Vec<SocketAddr> {
     ips.into_iter()
         .map(|ip| SocketAddr::new(ip, port))
         .collect()
+}
+
+fn with_decapsulation_drop_reason(e: anyhow::Error) -> anyhow::Error {
+    if e.any_is::<UnknownConnection>() {
+        e.context(DropReason::UnknownConnection)
+    } else {
+        e.context(DropReason::DecapsulationFailed)
+    }
 }

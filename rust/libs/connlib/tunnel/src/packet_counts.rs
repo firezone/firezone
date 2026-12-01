@@ -1,30 +1,8 @@
 use ip_packet::{IpPacket, IpVersion};
 use opentelemetry::{KeyValue, metrics::Counter};
-use tunnel_proto::drop_reason_of;
 use tunnel_proto::packet_kind::{self, Kind};
 
 use crate::otel;
-
-/// Counts the received packets that were dropped, by [`DropReason`](tunnel_proto::DropReason).
-pub(crate) struct DroppedPackets(Counter<u64>);
-
-impl DroppedPackets {
-    pub(crate) fn new() -> Self {
-        Self(otel_instruments::network_packet_dropped())
-    }
-
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn record(&self, error: &anyhow::Error, num_packets: usize) {
-        self.0.add(
-            num_packets as u64,
-            &[
-                otel::attr::error_type(drop_reason_of(error)),
-                otel::attr::network_io_direction_receive(),
-            ],
-        );
-    }
-}
 
 /// Counts UDP packets by their [`Kind`] and adds them to `counter` when dropped.
 pub(crate) struct UdpPacketCounts<'a> {

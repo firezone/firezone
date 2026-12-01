@@ -204,17 +204,7 @@ impl GatewayState {
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
         match self.node.begin_decapsulate(local, from, packet, now) {
             Ok(decapsulation) => Ok(decapsulation),
-            Err(e) => {
-                let reason = if e.any_is::<snownet::UnknownConnection>() {
-                    DropReason::UnknownConnection
-                } else {
-                    DropReason::DecapsulationFailed
-                };
-
-                Err(e
-                    .context(reason)
-                    .context(FailedToDecapsulate(packet_kind::classify(packet))))
-            }
+            Err(e) => Err(e.context(FailedToDecapsulate(packet_kind::classify(packet)))),
         }
     }
 

@@ -760,17 +760,7 @@ impl ClientState {
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
         match self.node.begin_decapsulate(local, from, packet, now) {
             Ok(decapsulation) => Ok(decapsulation),
-            Err(e) => {
-                let reason = if e.any_is::<snownet::UnknownConnection>() {
-                    DropReason::UnknownConnection
-                } else {
-                    DropReason::DecapsulationFailed
-                };
-
-                Err(e
-                    .context(reason)
-                    .context(FailedToDecapsulate(packet_kind::classify(packet))))
-            }
+            Err(e) => Err(e.context(FailedToDecapsulate(packet_kind::classify(packet)))),
         }
     }
 
@@ -3058,10 +3048,10 @@ mod tests {
         let packet = ip_packet::make::udp_packet(tun_ipv4, tun_ipv4, 137, 137, &[1]).unwrap();
 
         assert_eq!(
-            state
-                .handle_out_of_band_ip_packet(packet, T0)
-                .unwrap_err()
-                .to_string(),
+            format!(
+                "{:#}",
+                state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
+            ),
             "Unroutable packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);
@@ -3076,10 +3066,10 @@ mod tests {
         let packet = ip_packet::make::udp_packet(tun_ipv6, tun_ipv6, 137, 137, &[1]).unwrap();
 
         assert_eq!(
-            state
-                .handle_out_of_band_ip_packet(packet, T0)
-                .unwrap_err()
-                .to_string(),
+            format!(
+                "{:#}",
+                state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
+            ),
             "Unroutable packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);

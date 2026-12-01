@@ -1878,7 +1878,7 @@ mod tests {
         let error = peer.translate_outbound(icmp_unreachable, T0).unwrap_err();
         let error = error.any_downcast_ref::<UnroutablePacket>().unwrap();
 
-        assert_eq!(error.to_string(), "Unroutable packet: OutboundIcmpError");
+        assert_eq!(error.reason(), DropReason::OutboundIcmpError);
         assert_eq!(error.source().to_string(), "100.64.0.1");
         assert_eq!(error.destination().to_string(), "100.96.0.1");
         assert_eq!(error.proto().to_string(), "ICMP");
