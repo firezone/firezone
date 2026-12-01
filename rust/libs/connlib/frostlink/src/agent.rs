@@ -512,11 +512,10 @@ impl Agent {
         init: sanstun::HandshakeInitiation,
         path: (SocketAddr, SocketAddr),
         now: Timestamp,
-        anchor: &clock::Anchor,
     ) -> Result<(), sanstun::Error> {
         let init_id = (init.sender_index(), init.timestamp());
 
-        let response = match tunnel.handle_handshake_initiation(init, anchor.to_instant(now)) {
+        let response = match tunnel.handle_handshake_initiation(init, now) {
             Ok(response) => response,
             Err(sanstun::Error::ReplayedHandshakeInitiation) => {
                 self.last_now = Some(now);
@@ -597,7 +596,6 @@ impl Agent {
         datagram: &[u8],
         path: (SocketAddr, SocketAddr),
         now: Timestamp,
-        anchor: &clock::Anchor,
     ) -> Result<(), sanstun::Error> {
         if self.forwarded_response.as_deref() == Some(datagram) {
             tracing::trace!(local = %path.0, remote = %path.1, "Dropped duplicate HandshakeResponse");
@@ -605,7 +603,7 @@ impl Agent {
             return Ok(());
         }
 
-        let keepalive = tunnel.handle_handshake_response(response, anchor.to_instant(now))?;
+        let keepalive = tunnel.handle_handshake_response(response, now)?;
         self.last_now = Some(now);
 
         tracing::debug!(local = %path.0, remote = %path.1, "Inbound HandshakeResponse accepted");

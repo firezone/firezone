@@ -891,20 +891,20 @@ mod tests {
     }
 
     fn new_connection(relay: Option<u32>, key: [u8; 32]) -> Connection<u32> {
-        let anchor = crate::test_anchor();
-        let tunnel =
-            sanstun::Interface::new(Zeroizing::new(random()), anchor.instant, Duration::ZERO)
-                .new_tunnel(
-                    sanstun::PublicKey::from(key),
-                    sanstun::TunnelConfig::default(),
-                    anchor.instant,
-                )
-                .unwrap();
+        let tunnel = sanstun::Interface::new(Zeroizing::new(random()), Timestamp::UNIX_EPOCH)
+            .new_tunnel(
+                sanstun::PublicKey::from(key),
+                sanstun::TunnelConfig::default(),
+                Timestamp::UNIX_EPOCH,
+            )
+            .unwrap();
 
         Connection {
-            agent: crate::agent::Agent::ice(IceAgent::new(is::IceCreds::new()), anchor),
+            agent: crate::agent::Agent::ice(
+                IceAgent::new(is::IceCreds::new()),
+                crate::test_anchor(),
+            ),
             tunnel,
-            anchor,
             preshared_key: sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
             remote_pub_key: sanstun::PublicKey::from(rand::random::<[u8; 32]>()),
             last_proactive_handshake_sent_at: None,

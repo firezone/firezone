@@ -184,7 +184,7 @@ fn channel_data_overhead(channel: Option<u16>) -> usize {
 #[must_use = "the data messages are not decrypted until the batch is finished"]
 pub struct DecapsulateBatch<'n> {
     interface: &'n mut sanstun::Interface,
-    now: std::time::Instant,
+    now: jiff::Timestamp,
     tunnel: sanstun::TunnelId,
     src: SocketAddr,
     dst: SocketAddr,
@@ -196,7 +196,7 @@ pub struct DecapsulateBatch<'n> {
 impl<'n> DecapsulateBatch<'n> {
     pub(crate) fn new(
         interface: &'n mut sanstun::Interface,
-        now: std::time::Instant,
+        now: jiff::Timestamp,
         tunnel: sanstun::TunnelId,
         src: SocketAddr,
         dst: SocketAddr,

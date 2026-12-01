@@ -187,7 +187,7 @@ where
     pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         let mut rng = StdRng::from_seed(seed);
         let allocations = Allocations::new(&mut rng);
-        let interface = new_interface(&mut rng, anchor, now);
+        let interface = new_interface(&mut rng, now);
 
         Self {
             rng,
@@ -261,7 +261,7 @@ where
 
         self.connections.clear();
 
-        self.interface = new_interface(&mut self.rng, self.anchor, now);
+        self.interface = new_interface(&mut self.rng, now);
 
         tracing::debug!(%num_connections, "Closed all connections as part of reconnecting");
     }
@@ -435,9 +435,7 @@ where
         // each side.
         if let Agent::Frostlink(agent) = &mut connection.agent
             && matches!(ice_role, IceRole::Controlling)
-            && let Some(init) = connection
-                .tunnel
-                .initiate_handshake(connection.anchor.to_instant(now))
+            && let Some(init) = connection.tunnel.initiate_handshake(now)
         {
             agent.send_handshake_initiation(init, now);
         }
@@ -495,7 +493,7 @@ where
         c.tunnel
             .set_rekey_attempt_time(SUSPECTED_REKEY_ATTEMPT_TIME);
 
-        if let Some(init) = c.tunnel.restart_handshake(c.anchor.to_instant(now)) {
+        if let Some(init) = c.tunnel.restart_handshake(now) {
             agent.send_handshake_initiation(init, now);
         }
     }
@@ -535,11 +533,8 @@ where
 
     pub fn connection_id(&self, key: sanstun::PublicKey, now: Timestamp) -> Option<TId> {
         self.connections.iter_established().find_map(|(id, c)| {
-            (c.remote_pub_key == key
-                && c.tunnel
-                    .time_since_last_handshake(c.anchor.to_instant(now))
-                    .is_some())
-            .then_some(id)
+            (c.remote_pub_key == key && c.tunnel.time_since_last_handshake(now).is_some())
+                .then_some(id)
         })
     }
 
@@ -993,9 +988,7 @@ where
         let config = sanstun::TunnelConfig::default().with_preshared_key(
             sanstun::PresharedKey::from(Zeroizing::new(*preshared_key.as_bytes())),
         );
-        let mut tunnel = self
-            .interface
-            .new_tunnel(remote, config, self.anchor.to_instant(now))?;
+        let mut tunnel = self.interface.new_tunnel(remote, config, now)?;
         // With classic ICE, a 90s rekey-attempt time is bad UX: ICE can think
         // the pair is fine while WireGuard is desynced and stuck, so we shorten
         // it to roughly our ICE timeout to fail fast and re-establish.
@@ -1022,7 +1015,6 @@ where
         let connection = Connection {
             agent,
             tunnel,
-            anchor: self.anchor,
             preshared_key,
             intent_sent_at,
             remote_pub_key: remote,
@@ -1205,10 +1197,7 @@ where
         channel: Option<u16>,
         now: Timestamp,
     ) -> ControlFlow<Result<()>, DecapsulateBatch<'_>> {
-        let parsed_packet = match self
-            .interface
-            .receive(from, packet, self.anchor.to_instant(now))
-        {
+        let parsed_packet = match self.interface.receive(from, packet, now) {
             Ok(sanstun::Received::Message(parsed_packet)) => parsed_packet,
             Ok(sanstun::Received::SendCookieReply(reply)) => {
                 tracing::debug!(%from, "Replying with cookie under load");
@@ -1265,7 +1254,7 @@ where
         match control_flow {
             ControlFlow::Continue(batch) => ControlFlow::Continue(DecapsulateBatch::new(
                 &mut self.interface,
-                self.anchor.to_instant(now),
+                now,
                 tunnel,
                 from,
                 destination,
@@ -1578,8 +1567,6 @@ struct Connection<RId> {
     #[debug(skip)]
     tunnel: sanstun::Tunnel,
     #[debug(skip)]
-    anchor: clock::Anchor,
-    #[debug(skip)]
     preshared_key: sanstun::StaticSecret,
     remote_pub_key: sanstun::PublicKey,
 
@@ -1609,11 +1596,7 @@ impl<RId> Connection<RId> {
     fn poll_timeout(&mut self) -> Option<Timestamp> {
         let timeout = iter::empty()
             .chain(self.agent.poll_timeout())
-            .chain(
-                self.tunnel
-                    .poll_timeout()
-                    .map(|t| self.anchor.to_timestamp(t)),
-            )
+            .chain(self.tunnel.poll_timeout())
             .chain(self.candidate_timeout)
             .chain(self.disconnect_timeout())
             .chain(self.state.poll_timeout(&self.agent))
@@ -1707,7 +1690,7 @@ where
 
             // Advance unconditionally, even in `Connecting`, so a stuck bootstrap eventually
             // surfaces `ConnectionExpired` instead of hanging.
-            self.tunnel.handle_timeout(self.anchor.to_instant(now));
+            self.tunnel.handle_timeout(now);
         }
 
         self.handle_tunnel_events(cid, allocations, transmits, pending_events, now);
@@ -1954,8 +1937,6 @@ where
                     started_at,
                     confirmed_at,
                 } => {
-                    let started_at = self.anchor.to_timestamp(started_at);
-                    let confirmed_at = self.anchor.to_timestamp(confirmed_at);
                     self.first_handshake_completed_at = Some(confirmed_at);
                     self.agent.confirm_session(confirmed_at);
 
@@ -2065,7 +2046,7 @@ where
             }
         };
 
-        let batch = self.tunnel.begin_encapsulate(self.anchor.to_instant(now))?;
+        let batch = self.tunnel.begin_encapsulate(now)?;
 
         let channel = match relay {
             Some((peer, allocation)) => {
@@ -2107,16 +2088,12 @@ where
         match packet {
             sanstun::ReceivedMessage::HandshakeInitiation(init) => {
                 let result = match &mut self.agent {
-                    Agent::Frostlink(agent) => agent.handle_handshake_initiation(
-                        &mut self.tunnel,
-                        init,
-                        path,
-                        now,
-                        &self.anchor,
-                    ),
+                    Agent::Frostlink(agent) => {
+                        agent.handle_handshake_initiation(&mut self.tunnel, init, path, now)
+                    }
                     Agent::Ice(..) => self
                         .tunnel
-                        .handle_handshake_initiation(init, self.anchor.to_instant(now))
+                        .handle_handshake_initiation(init, now)
                         .map(|reply| self.buffer_or_send(&cid, reply, allocations, transmits, now)),
                 };
 
@@ -2130,11 +2107,10 @@ where
                         message,
                         path,
                         now,
-                        &self.anchor,
                     ),
                     Agent::Ice(..) => self
                         .tunnel
-                        .handle_handshake_response(response, self.anchor.to_instant(now))
+                        .handle_handshake_response(response, now)
                         .map(|reply| self.buffer_or_send(&cid, reply, allocations, transmits, now)),
                 };
                 if result.is_ok() {
@@ -2145,14 +2121,11 @@ where
             }
             sanstun::ReceivedMessage::CookieReply(reply) => ControlFlow::Break(
                 self.tunnel
-                    .handle_cookie_reply(reply, self.anchor.to_instant(now))
+                    .handle_cookie_reply(reply, now)
                     .context("cookie reply"),
             ),
             sanstun::ReceivedMessage::TransportData(data) => {
-                match self
-                    .tunnel
-                    .begin_decapsulate(data, self.anchor.to_instant(now))
-                {
+                match self.tunnel.begin_decapsulate(data, now) {
                     Ok(batch) => ControlFlow::Continue(batch),
                     Err(e) => ControlFlow::Break(Err(anyhow::Error::new(e).context("data packet"))),
                 }
@@ -2176,7 +2149,7 @@ where
         if !probes.is_empty() {
             let probes = self
                 .tunnel
-                .commit_decapsulate(probes, self.anchor.to_instant(now))
+                .commit_decapsulate(probes, now)
                 .context("Failed to commit path probes")
                 .with_context(|| format!("cid={cid}"))?;
 
@@ -2198,7 +2171,7 @@ where
 
         let committed = self
             .tunnel
-            .commit_decapsulate(data, self.anchor.to_instant(now))
+            .commit_decapsulate(data, now)
             .context("Failed to commit data packets")
             .with_context(|| format!("cid={cid}"))?;
 
@@ -2336,7 +2309,7 @@ where
             return;
         }
 
-        let Some(bytes) = self.tunnel.initiate_handshake(self.anchor.to_instant(now)) else {
+        let Some(bytes) = self.tunnel.initiate_handshake(now) else {
             tracing::debug!("Another handshake is already in progress");
 
             return;
@@ -2518,16 +2491,11 @@ fn record_connection_failed(reason: &'static str, agent: &'static str) {
     );
 }
 
-fn new_interface(rng: &mut impl Rng, anchor: clock::Anchor, now: Timestamp) -> sanstun::Interface {
+fn new_interface(rng: &mut impl Rng, now: Timestamp) -> sanstun::Interface {
     let mut seed = Zeroizing::new([0u8; 32]);
     rng.fill_bytes(&mut seed[..]);
 
-    sanstun::Interface::new(
-        seed,
-        anchor.to_instant(now),
-        Duration::try_from(now.as_duration()).unwrap_or_default(),
-    )
-    .with_handshake_limit(HANDSHAKE_RATE_LIMIT)
+    sanstun::Interface::new(seed, now).with_handshake_limit(HANDSHAKE_RATE_LIMIT)
 }
 
 #[must_use]
