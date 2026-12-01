@@ -1,10 +1,7 @@
 use std::path::PathBuf;
 
-use crate::{
-    controller::ControllerRequest,
-    settings::{
-        AdvancedSettings, AdvancedSettingsPatch, ControlPlane, GeneralSettings, MdmSettings,
-    },
+use crate::settings::{
+    AdvancedSettings, AdvancedSettingsPatch, ControlPlane, GeneralSettings, MdmSettings,
 };
 use anyhow::{Context as _, Result};
 use url::Url;
@@ -215,7 +212,8 @@ pub(crate) fn check_log_filter(log_filter: &str) -> Result<(), String> {
 }
 
 /// Asks where to save the exported logs, [`None`] if the user cancels.
-pub(crate) async fn pick_log_export() -> Option<ControllerRequest> {
+/// Asks the user where to export the logs to, and returns the path and the stem of the files in the zip.
+pub(crate) async fn pick_log_export() -> Option<(PathBuf, PathBuf)> {
     let now = jiff::Zoned::now();
     let datetime_string = now.strftime("%Y_%m_%d-%H-%M");
     let stem = PathBuf::from(format!("firezone_logs_{datetime_string}"));
@@ -227,10 +225,7 @@ pub(crate) async fn pick_log_export() -> Option<ControllerRequest> {
         .save_file()
         .await?;
 
-    Some(ControllerRequest::ExportLogs {
-        path: file.path().to_owned(),
-        stem,
-    })
+    Some((file.path().to_owned(), stem))
 }
 
 #[cfg(test)]

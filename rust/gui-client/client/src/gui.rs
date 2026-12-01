@@ -510,13 +510,18 @@ async fn smoke_test(ctrl_tx: mpsc::Sender<ControllerRequest>) -> Result<()> {
             }
         }
     }
+    let (done, exported) = tokio::sync::oneshot::channel();
     ctrl_tx
         .send(ControllerRequest::ExportLogs {
             path: path.clone(),
             stem,
+            done,
         })
         .await
         .context("Failed to send `ExportLogs` request")?;
+    exported
+        .await
+        .context("The Controller dropped the `ExportLogs` request")?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     ctrl_tx
         .send(ControllerRequest::ClearLogs(tx))

@@ -22,6 +22,8 @@ impl Component for Diagnostics {
     fn render(&self) -> impl IntoElement {
         let requests = Ui::get().requests;
         let mut confirm_clear = use_state(|| false);
+        let mut exporting = use_state(|| false);
+        let mut clearing = use_state(|| false);
         let filter_text = use_state(String::new);
         let bytes = self.log_count.as_ref().map_or(0, |c| c.bytes);
         let megabytes = (bytes as f64 / 100_000.).round() / 10.;
@@ -41,15 +43,44 @@ impl Component for Diagnostics {
                     .font_tabular()
                     .margin((0., 8., 0., 0.)),
             )
-            .child(icon_button(Icon::ShareForward, "Export Logs", {
+            .child(
+                icon_button(
+                    Icon::ShareForward,
+                    "Export Logs",
+                    EventHandler::new_current({
+                        let requests = requests.clone();
+                        move |_| {
+                            let requests = requests.clone();
+                            exporting.set(true);
+                            spawn(async move {
+                                requests.export_logs().await;
+                                exporting.set(false);
+                            });
+                        }
+                    }),
+                )
+                .enabled(!exporting()),
+            )
+            .child(
+                rect().offset_x(4.).child(
+                    icon_button(Icon::DeleteBin, "Clear Logs", move |_| {
+                        confirm_clear.set(true)
+                    })
+                    .enabled(!clearing()),
+                ),
+            );
+        // Owned by the page rather than the dialog, which closes before the logs are cleared.
+        let clear_logs = EventHandler::new_current({
+            let requests = requests.clone();
+            move |()| {
                 let requests = requests.clone();
-                move |_| requests.export_logs()
-            }))
-            .child(rect().offset_x(4.).child(icon_button(
-                Icon::DeleteBin,
-                "Clear Logs",
-                move |_| confirm_clear.set(true),
-            )));
+                clearing.set(true);
+                spawn(async move {
+                    requests.clear_logs().await;
+                    clearing.set(false);
+                });
+            }
+        });
         let rows = [
             TextSetting {
                 label: "Log Filter",
@@ -58,10 +89,7 @@ impl Component for Diagnostics {
                 managed,
                 mono: true,
                 validate: None,
-                save: Callback::new({
-                    let requests = requests.clone();
-                    move |filter| requests.apply_log_filter(filter)
-                }),
+                save: Callback::new(move |filter| requests.apply_log_filter(filter)),
             }
             .into_element(),
             setting_row("Log Files", false, false, log_files, None),
@@ -79,7 +107,7 @@ impl Component for Diagnostics {
                     move || confirm_clear.set(false),
                     move || {
                         confirm_clear.set(false);
-                        requests.clear_logs();
+                        clear_logs.call(());
                     },
                 )
             }))

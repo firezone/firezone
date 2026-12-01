@@ -203,6 +203,29 @@ fn reset_asks_first() {
 }
 
 #[test]
+fn clear_logs_is_disabled_until_the_logs_are_cleared() {
+    let mut window = Window::open(
+        Page::Diagnostics,
+        PreferredTheme::Light,
+        ViewModel::default(),
+    );
+
+    window.click_named("Clear Logs");
+    window.click_named("Clear");
+
+    let ControllerRequest::ClearLogs(cleared) = window.next_request() else {
+        panic!("expected the logs to be cleared");
+    };
+    window.click_named("Clear Logs");
+    assert!(!window.shows("Delete all log files?"));
+
+    cleared.send(Ok(())).unwrap();
+    window.settle();
+    window.click_named("Clear Logs");
+    assert!(window.shows("Delete all log files?"));
+}
+
+#[test]
 fn the_sidebar_navigates_and_shows_device_trust_with_a_certificate() {
     let mut window = Window::open(Page::Overview, PreferredTheme::Light, ViewModel::default());
     assert!(!window.shows("Device Trust"));

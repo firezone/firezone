@@ -157,37 +157,51 @@ impl Requests {
         self.send(ControllerRequest::SetForceRelayedConnections(enabled));
     }
 
-    fn clear_logs(&self) {
+    /// Resolves once the logs are cleared, or clearing them failed.
+    async fn clear_logs(&self) {
         let tx = self.tx.clone();
 
-        self.rt.spawn(async move {
-            let (result_tx, result_rx) = tokio::sync::oneshot::channel();
-            if tx
-                .send(ControllerRequest::ClearLogs(result_tx))
-                .await
-                .is_err()
-            {
-                return;
-            }
+        let _ = self
+            .rt
+            .spawn(async move {
+                let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+                if tx
+                    .send(ControllerRequest::ClearLogs(result_tx))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
 
-            match result_rx.await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::warn!("Failed to clear logs: {e}"),
-                Err(_) => tracing::debug!("The Controller dropped the `ClearLogs` request"),
-            }
-        });
+                match result_rx.await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::warn!("Failed to clear logs: {e}"),
+                    Err(_) => tracing::debug!("The Controller dropped the `ClearLogs` request"),
+                }
+            })
+            .await;
     }
 
-    fn export_logs(&self) {
+    /// Resolves once the user cancelled the export or the Controller finished it.
+    async fn export_logs(&self) {
         let tx = self.tx.clone();
 
-        self.rt.spawn(async move {
-            let Some(request) = crate::view::pick_log_export().await else {
-                return;
-            };
-
-            let _ = tx.send(request).await;
-        });
+        let _ = self
+            .rt
+            .spawn(async move {
+                let Some((path, stem)) = crate::view::pick_log_export().await else {
+                    return;
+                };
+                let (done, exported) = tokio::sync::oneshot::channel();
+                if tx
+                    .send(ControllerRequest::ExportLogs { path, stem, done })
+                    .await
+                    .is_ok()
+                {
+                    let _ = exported.await;
+                }
+            })
+            .await;
     }
 
     async fn inject_fault(&self) {

@@ -135,10 +135,11 @@ pub enum ControllerRequest {
     ApplyLogFilter(String),
     /// Clear the GUI's logs and await the Tunnel service to clear its logs
     ClearLogs(oneshot::Sender<Result<(), String>>),
-    /// The same as the arguments to `client::logging::export_logs_to`
+    /// The same as the arguments to `client::logging::export_logs_to`, and who to tell once it finished
     ExportLogs {
         path: PathBuf,
         stem: PathBuf,
+        done: oneshot::Sender<()>,
     },
     Fail(Failure),
     OpenTrayMenu,
@@ -623,7 +624,7 @@ impl<I: GuiIntegration> Controller<I> {
                 self.send_ipc(&service::ClientMsg::ClearLogs).await?;
                 self.clear_logs_callback = Some(completion_tx);
             }
-            ExportLogs { path, stem } => {
+            ExportLogs { path, stem, done } => {
                 // Exporting logs is a best-effort diagnostic action, so a failure must
                 // notify the user rather than bring down the whole controller.
                 if let Err(error) = logging::export_logs_to(path, stem).await {
@@ -632,6 +633,7 @@ impl<I: GuiIntegration> Controller<I> {
                         .integration
                         .show_notification("Failed to export logs", format!("{error:#}"));
                 }
+                let _ = done.send(());
             }
             Fail(Failure::Crash) => {
                 tracing::error!("Crashing on purpose");
