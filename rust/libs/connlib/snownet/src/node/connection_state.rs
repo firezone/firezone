@@ -1,10 +1,7 @@
-use std::{
-    fmt,
-    net::SocketAddr,
-    time::{Duration, Instant},
-};
+use std::{fmt, net::SocketAddr, time::Duration};
 
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 use ringbuffer::AllocRingBuffer;
 
 use crate::IceConfig;
@@ -25,7 +22,7 @@ pub(crate) enum ConnectionState {
         /// Our nominated socket.
         peer_socket: PeerSocket,
 
-        last_activity: Instant,
+        last_activity: Timestamp,
     },
     /// We haven't seen application packets in a while.
     Idle {
@@ -37,7 +34,7 @@ pub(crate) enum ConnectionState {
 }
 
 impl ConnectionState {
-    pub(crate) fn poll_timeout(&self, agent: &Agent) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self, agent: &Agent) -> Option<Timestamp> {
         if !agent.is_negotiation_complete() {
             return None;
         }
@@ -54,7 +51,7 @@ impl ConnectionState {
         &mut self,
         agent: &mut Agent,
         idle_ice_config: IceConfig,
-        now: Instant,
+        now: Timestamp,
     ) {
         let Self::Connected {
             last_activity,
@@ -82,7 +79,7 @@ impl ConnectionState {
         cid: TId,
         agent: &mut Agent,
         default_ice_config: IceConfig,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -103,7 +100,7 @@ impl ConnectionState {
         cid: TId,
         agent: &mut Agent,
         default_ice_config: IceConfig,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -132,7 +129,7 @@ impl ConnectionState {
         agent: &mut Agent,
         default_ice_config: IceConfig,
         packet: &IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -161,7 +158,7 @@ impl ConnectionState {
         agent: &mut Agent,
         default_ice_config: IceConfig,
         packet: &impl fmt::Debug,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -202,7 +199,7 @@ impl ConnectionState {
         agent: &mut Agent,
         default_ice_config: IceConfig,
         trigger: impl tracing::Value,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -240,7 +237,7 @@ impl fmt::Display for ConnectionState {
     }
 }
 
-fn idle_at(last_activity: Instant) -> Instant {
+fn idle_at(last_activity: Timestamp) -> Timestamp {
     const MAX_IDLE: Duration = Duration::from_secs(20); // Must be longer than the ICE timeout otherwise we might not detect a failed connection early enough.
 
     last_activity + MAX_IDLE

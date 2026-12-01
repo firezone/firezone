@@ -108,6 +108,22 @@ defmodule PortalAPI.Router do
       length: 10_000_000
   end
 
+  pipeline :device do
+    plug :accepts, ["json"]
+
+    plug Plug.Parsers,
+      parsers: [Portal.Parsers.JSON],
+      pass: ["*/*"],
+      json_decoder: Phoenix.json_library(),
+      length: 16_384
+  end
+
+  scope "/device", PortalAPI do
+    pipe_through :device
+
+    post "/certificate", DeviceCertificateController, :create
+  end
+
   scope "/ingestion", PortalAPI do
     pipe_through :ingestion
 
@@ -186,7 +202,8 @@ defmodule PortalAPI.Router do
     resources "/defender_posture_providers", DefenderPostureProviderController,
       only: [:index, :show, :update, :delete]
 
-    resources "/defender_devices", DefenderDeviceController, only: [:index, :show]
+    resources "/defender_devices", DefenderDeviceController, only: [:index]
+    get "/defender_devices/:defender_device", DefenderDeviceController, :show
 
     resources "/santa_posture_providers", SantaPostureProviderController,
       only: [:index, :show, :update, :delete]

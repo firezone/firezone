@@ -16,9 +16,11 @@
 //! Recording needs the `ijon` feature and a build for discovery. Every other
 //! build, replay included, evaluates the observations without recording feedback.
 
+use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant},
+    net::SocketAddr,
+    time::Duration,
 };
 
 use connlib_model::{ClientId, ClientOrGatewayId, GatewayId, IpStack, ResourceId};
@@ -28,7 +30,7 @@ use tunnel_proto::dns;
 
 use crate::{
     fake_portal::FakePortal,
-    network::{EdgeConfig, FilterMode, Mapping},
+    network::{EdgeConfig, FilterMode, HostId, Mapping, PortAssignment},
     probe::{
         Answer, DNS_NAT_SESSION_TTL, DnsNatObservation, DnsNatSessions, ExpectedOutcome,
         ExpectedProbe, FlowId, ProbeId, ProbeRequest, ReceivedRequest, RejectionRemote, Remote,
@@ -117,7 +119,7 @@ pub struct Recorder {
 
 impl Recorder {
     /// Logs changes whose recovery can be demonstrated by later traffic.
-    pub fn observe(&mut self, transition: &Transition, model: &TunnelModel, now: Instant) {
+    pub fn observe(&mut self, transition: &Transition, model: &TunnelModel, now: Timestamp) {
         self.current_probe_on_idled_flow = None;
         self.current_dns_queries.clear();
         self.current_tcp_flow = None;
@@ -300,6 +302,7 @@ impl Recorder {
         record_dns_proxy_ip_subset_feedback(state);
         record_shared_dns_resource_gateway_feedback(model);
         record_shared_nat_feedback(model);
+        record_contest_precondition_feedback(model, state, portal);
         record_live_dns_flow_feedback(model, state);
         self.record_dns_query_feedback(model, state, portal);
         for _ in self
@@ -847,7 +850,7 @@ fn record_site_network_feedback(model: &TunnelModel, state: &RealTunnelSystem) {
 fn record_live_dns_flow_feedback(model: &TunnelModel, state: &RealTunnelSystem) {
     for observation in state.dns_nat_observations() {
         if observation.response_received_at.is_none()
-            || state.now().duration_since(observation.received.at) >= DNS_NAT_SESSION_TTL
+            || state.now() >= observation.received.at + DNS_NAT_SESSION_TTL
             || !(model.udp_flows.contains_key(&observation.flow_id)
                 || model.icmp_flows.contains_key(&observation.flow_id))
         {
@@ -943,7 +946,7 @@ fn record_dns_refresh_session_feedback<'a>(
                 continue;
             };
             if response_at >= refreshed.at
-                || refreshed.at.duration_since(before.received.at) >= DNS_NAT_SESSION_TTL
+                || refreshed.at >= before.received.at + DNS_NAT_SESSION_TTL
             {
                 continue;
             }
@@ -1021,14 +1024,99 @@ fn record_dns_proxy_ip_subset_feedback(state: &RealTunnelSystem) {
 
 /// Records the mode of each NAT device that two or more Clients share.
 fn record_shared_nat_feedback(model: &TunnelModel) {
-    for edge in model.network.edges_shared_by_clients() {
+    for (edge, assignment) in model.network.edges_shared_by_clients() {
         let flags = pack(&[
             edge.mapping == Mapping::EndpointDependent,
             edge.filter == FilterMode::AddressRestricted,
             edge.filter == FilterMode::PortRestricted,
             edge.expiry.inbound_refreshes,
+            matches!(assignment, PortAssignment::Overloading { .. }),
         ]);
-        record_value!(flags | (edge.expiry.timeout.as_secs() as u16) << 4);
+        record_value!(flags | (edge.expiry.timeout.as_secs() as u16) << 5);
+    }
+}
+
+/// Records the preconditions for the devices behind each shared overloading NAT to contest a
+/// public socket: a common peer, Frostlink, live connections to it, a shared public port and
+/// whether they share it towards a relay.
+fn record_contest_precondition_feedback(
+    model: &TunnelModel,
+    state: &RealTunnelSystem,
+    portal: &FakePortal,
+) {
+    let relays = model
+        .relays
+        .values()
+        .flat_map(|relay| relay.ip4.map(|ip| SocketAddr::new(ip.into(), relay.port)))
+        .collect::<BTreeSet<_>>();
+    let sites = |client: ClientId| {
+        model.clients[&client]
+            .inner()
+            .all_resources()
+            .iter()
+            .flat_map(|resource| resource.sites().iter().map(|site| site.id))
+            .collect::<BTreeSet<_>>()
+    };
+    let connected = |client: ClientId, gateway: GatewayId| {
+        let client = model.clients[&client].inner();
+        client
+            .connected_resources()
+            .any(|resource| client.gateway_for_resource(resource) == Some(gateway))
+    };
+
+    for (ip, hosts) in model.network.hosts_behind_shared_overloading_nats() {
+        let clients = hosts.iter().filter_map(|host| match host {
+            HostId::Client(id) => Some(*id),
+            HostId::Gateway(_) | HostId::Relay(_) | HostId::Stale => None,
+        });
+        let gateways = hosts.iter().filter_map(|host| match host {
+            HostId::Gateway(id) => Some(*id),
+            HostId::Client(_) | HostId::Relay(_) | HostId::Stale => None,
+        });
+
+        // One entry per common peer of two devices: whether both devices are connected to it.
+        let shared_gateway = clients.array_combinations().flat_map(|[a, b]| {
+            let common = sites(a)
+                .intersection(&sites(b))
+                .copied()
+                .collect::<BTreeSet<_>>();
+            model
+                .gateways
+                .keys()
+                .filter(move |g| {
+                    portal
+                        .site_of_gateway(**g)
+                        .is_some_and(|s| common.contains(&s))
+                })
+                .map(move |g| connected(a, *g) && connected(b, *g))
+                .collect::<Vec<_>>()
+        });
+        let shared_client = gateways.array_combinations().flat_map(|[a, b]| {
+            model
+                .clients
+                .keys()
+                .filter(move |c| {
+                    let sites = sites(**c);
+                    [a, b].iter().all(|g| {
+                        portal
+                            .site_of_gateway(*g)
+                            .is_some_and(|s| sites.contains(&s))
+                    })
+                })
+                .map(move |c| connected(*c, a) && connected(*c, b))
+                .collect::<Vec<_>>()
+        });
+        let common_peers = shared_gateway.chain(shared_client).collect::<Vec<_>>();
+
+        let shared_port = state.shared_port_destinations(ip);
+
+        record!(
+            !common_peers.is_empty(),
+            portal.frostlink(),
+            common_peers.iter().any(|both_connected| *both_connected),
+            !shared_port.is_empty(),
+            !shared_port.is_disjoint(&relays),
+        );
     }
 }
 

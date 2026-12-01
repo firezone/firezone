@@ -41,11 +41,14 @@ defmodule PortalAPI.Schemas.PoolMember do
                :last_seen_user_agent,
                :last_seen_version,
                :online?,
+               :proto_range,
                :provisioned_token,
                :public_key,
                :type,
                :updated_at,
-               :verified_at
+               :verified_at,
+               :key_hash,
+               :enrolled_token_id
              ]}
     OpenApiSpex.schema(%{
       title: "PoolMember",

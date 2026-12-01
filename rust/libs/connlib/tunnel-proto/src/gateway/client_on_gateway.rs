@@ -1,7 +1,7 @@
+use jiff::{SignedDuration, Timestamp};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter;
-use std::net::{IpAddr, Ipv4Addr};
-use std::time::{Duration, Instant};
+use std::net::IpAddr;
 
 use anyhow::{Context, ErrorExt, Result, bail};
 use connlib_model::{ClientId, ResourceId};
@@ -34,7 +34,7 @@ pub(crate) const DEFAULT_MAX_DNS_DOMAINS: usize = 4096;
 /// How long we keep a domain before we evict it for a new one.
 ///
 /// This is longer than the client needs to send its first packets after we confirm the NAT.
-const MIN_DNS_DOMAIN_AGE: Duration = Duration::from_secs(60);
+const MIN_DNS_DOMAIN_AGE: SignedDuration = SignedDuration::from_secs(60);
 
 /// A domain that [`ClientOnGateway::setup_nat`] evicted, with the resources it was set up for.
 #[derive(Debug, PartialEq, Eq)]
@@ -138,7 +138,7 @@ impl ClientOnGateway {
         resource_id: ResourceId,
         resolved_ips: BTreeSet<IpAddr>,
         proxy_ips: ProxyIps,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<EvictedDomain>> {
         for proxy_ip in proxy_ips.iter() {
             // A Client only re-assigns proxy IPs with a new key, which resets its state.
@@ -224,7 +224,7 @@ impl ClientOnGateway {
     fn make_room_for_dns_domain(
         &mut self,
         name: &DomainName,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<EvictedDomain>> {
         // Every domain has at least one translation.
         if self.permanent_translations.len() < self.max_dns_domains {
@@ -265,8 +265,8 @@ impl ClientOnGateway {
     }
 
     /// The domains we translate, with when we last set up their NAT.
-    fn dns_domains(&self) -> HashMap<&DomainName, Instant, FastRandomState> {
-        let mut domains = HashMap::<_, Instant, FastRandomState>::default();
+    fn dns_domains(&self) -> HashMap<&DomainName, Timestamp, FastRandomState> {
+        let mut domains = HashMap::<_, Timestamp, FastRandomState>::default();
 
         for state in self.permanent_translations.values() {
             domains
@@ -282,14 +282,14 @@ impl ClientOnGateway {
         self.resources.is_empty()
     }
 
-    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self) -> Option<Timestamp> {
         iter::empty()
             .chain(self.resources.poll_timeout())
             .chain(self.nat_table.poll_timeout())
             .min()
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         self.nat_table.handle_timeout(now);
         self.resources.handle_timeout(now);
 
@@ -316,15 +316,15 @@ impl ClientOnGateway {
     pub(crate) fn add_resource(
         &mut self,
         resource: crate::messages::gateway::ResourceDescription,
-        expires_at: Option<Instant>,
-        now: Instant,
+        expires_at: Option<Timestamp>,
+        now: Timestamp,
     ) {
         let rid = resource.id();
 
-        // A past `expires_at` collapses to a zero TTL, which causes the
-        // entry to be evicted on the next `handle_timeout` call.
+        // A past `expires_at` causes the entry to be evicted on the next
+        // `handle_timeout` call.
         let ttl = expires_at
-            .map(|e| e.saturating_duration_since(now))
+            .map(|e| e.duration_since(now))
             .unwrap_or(NEVER_EXPIRES_TTL);
 
         match self.resources.get_mut(&rid) {
@@ -393,8 +393,8 @@ impl ClientOnGateway {
     pub(crate) fn update_resource_expiry(
         &mut self,
         rid: ResourceId,
-        new_expiry: Instant,
-        now: Instant,
+        new_expiry: Timestamp,
+        now: Timestamp,
     ) {
         if !self.resources.update_expiry_at(&rid, new_expiry, now) {
             tracing::debug!(%rid, "Unknown resource");
@@ -471,7 +471,7 @@ impl ClientOnGateway {
     pub fn translate_outbound(
         &mut self,
         packet: IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<TranslateOutboundResult> {
         if packet.icmp_error().is_ok_and(|e| e.is_some()) {
             bail!(UnroutablePacket::outbound_icmp_error(&packet))
@@ -510,7 +510,7 @@ impl ClientOnGateway {
     pub fn translate_inbound(
         &mut self,
         packet: &mut IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<InboundRewrite> {
         // Traffic from our own IP is allowed.
         match packet.source() {
@@ -542,7 +542,7 @@ impl ClientOnGateway {
     fn transform_network_to_tun(
         &mut self,
         mut packet: IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<TranslateOutboundResult> {
         let dst = packet.destination();
 
@@ -613,7 +613,7 @@ impl ClientOnGateway {
     fn transform_tun_to_network(
         &mut self,
         packet: &mut IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<InboundRewrite> {
         let (proto, ip) = match self.nat_table.translate_incoming(packet, now)? {
             TranslateIncomingResult::Ok { proto, src } => (proto, src),
@@ -709,7 +709,7 @@ impl ClientOnGateway {
         let resource = match self.internet_resource_enabled {
             Some(internet_resource) => match resource_ip {
                 ip if is_dns_addr(ip) => self.classify_non_internet_resource(ip, protocol)?,
-                ip if internet_resource_rejects(ip) => {
+                ip if special_use_ip::is_special_use_after_nat64(ip) => {
                     bail!(InternetResourceRejectedAddress(ip))
                 }
                 // Note a Gateway with Internet resource should never get packets for other resources.
@@ -863,11 +863,11 @@ struct TranslationState {
     /// The domain we have resolved.
     domain: DomainName,
     /// When we last set up the NAT for the domain.
-    set_up_at: Instant,
+    set_up_at: Timestamp,
 }
 
 impl TranslationState {
-    fn new(domain: DomainName, set_up_at: Instant) -> Self {
+    fn new(domain: DomainName, set_up_at: Timestamp) -> Self {
         Self {
             resources: HashSet::default(),
             resolved_ip: None,
@@ -879,34 +879,6 @@ impl TranslationState {
 
 fn is_dns_addr(addr: IpAddr) -> bool {
     IpNetwork::from(IPV4_RESOURCES).contains(addr) || IpNetwork::from(IPV6_RESOURCES).contains(addr)
-}
-
-fn internet_resource_rejects(addr: IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(addr) => {
-            addr.is_private()
-                || addr.is_loopback()
-                || addr.is_link_local()
-                || is_cgnat(addr)
-                || addr.is_multicast()
-                || is_reserved(addr)
-        }
-        IpAddr::V6(addr) => {
-            addr.is_loopback()
-                || addr.to_ipv4_mapped().is_some()
-                || addr.is_unique_local()
-                || addr.is_unicast_link_local()
-                || addr.is_multicast()
-        }
-    }
-}
-
-fn is_cgnat(addr: Ipv4Addr) -> bool {
-    matches!(addr.octets(), [100, 64..=127, _, _])
-}
-
-fn is_reserved(addr: Ipv4Addr) -> bool {
-    matches!(addr.octets(), [240..=255, _, _, _])
 }
 
 /// Rejects addresses within Firezone's tunnel range.
@@ -947,6 +919,8 @@ mod tests {
         unroutable_packet::RoutingError,
     };
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test]
     fn gateway_filters_expire_individually() {
         let mut peer = ClientOnGateway::new(
@@ -956,8 +930,7 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        let now = Instant::now();
-        let then = now + Duration::from_secs(10);
+        let then = T0 + Duration::from_secs(10);
         let after_then = then + Duration::from_secs(10);
         peer.add_resource(
             ResourceDescription::Cidr(ResourceDescriptionCidr {
@@ -967,7 +940,7 @@ mod tests {
                 filters: vec![Filter::Tcp(PortRange::new(20, 100).unwrap())],
             }),
             Some(then),
-            now,
+            T0,
         );
         peer.add_resource(
             ResourceDescription::Cidr(ResourceDescriptionCidr {
@@ -977,7 +950,7 @@ mod tests {
                 filters: vec![Filter::Udp(PortRange::new(20, 100).unwrap())],
             }),
             Some(after_then),
-            now,
+            T0,
         );
 
         let tcp_packet = ip_packet::make::tcp_packet(
@@ -999,7 +972,7 @@ mod tests {
         )
         .unwrap();
 
-        peer.handle_timeout(now);
+        peer.handle_timeout(T0);
 
         assert!(
             peer.classify_resource(tcp_packet.destination(), tcp_packet.destination_protocol())
@@ -1042,14 +1015,13 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        let now = Instant::now();
 
-        peer.add_resource(foo_dns_resource(), Some(now + Duration::from_secs(60)), now);
+        peer.add_resource(foo_dns_resource(), Some(T0 + Duration::from_secs(60)), T0);
         assert!(peer.resources.contains_key(&foo_resource_id()));
 
         // Re-add the same resource with an expiry that's already in the past.
-        let later = now + Duration::from_secs(30);
-        peer.add_resource(foo_dns_resource(), Some(now), later);
+        let later = T0 + Duration::from_secs(30);
+        peer.add_resource(foo_dns_resource(), Some(T0), later);
 
         // Still present until the next `handle_timeout` call.
         assert!(peer.resources.contains_key(&foo_resource_id()));
@@ -1061,7 +1033,6 @@ mod tests {
 
     #[test]
     fn tun_dns_queries_require_an_active_dns_resource_and_txt_or_srv_type() {
-        let now = Instant::now();
         let mut peer = ClientOnGateway::new(
             client_id(),
             client_key(),
@@ -1069,9 +1040,9 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), Some(now + Duration::from_secs(60)), now);
-        peer.add_resource(bar_cidr_resource(), None, now);
-        peer.add_resource(internet_resource(), None, now);
+        peer.add_resource(foo_dns_resource(), Some(T0 + Duration::from_secs(60)), T0);
+        peer.add_resource(bar_cidr_resource(), None, T0);
+        peer.add_resource(internet_resource(), None, T0);
 
         peer.add_resource(
             ResourceDescription::Dns(ResourceDescriptionDns {
@@ -1080,8 +1051,8 @@ mod tests {
                 name: "wildcard".to_owned(),
                 filters: vec![],
             }),
-            Some(now + Duration::from_secs(60)),
-            now,
+            Some(T0 + Duration::from_secs(60)),
+            T0,
         );
 
         let query = |name: &str, record_type| Query::new(name.parse().unwrap(), record_type);
@@ -1127,7 +1098,7 @@ mod tests {
                     .unwrap(),
             ] {
                 assert!(matches!(
-                    peer.translate_outbound(request, Instant::now()).unwrap(),
+                    peer.translate_outbound(request, T0).unwrap(),
                     TranslateOutboundResult::Send(_, _)
                 ));
             }
@@ -1139,7 +1110,7 @@ mod tests {
                 ip_packet::make::icmp_request_packet(client, gateway, 1, 1, &[]).unwrap(),
             ] {
                 assert!(matches!(
-                    peer.translate_outbound(request, Instant::now()).unwrap(),
+                    peer.translate_outbound(request, T0).unwrap(),
                     TranslateOutboundResult::IcmpError { .. }
                 ));
             }
@@ -1153,8 +1124,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-            peer.translate_inbound(&mut response, Instant::now())
-                .unwrap();
+            peer.translate_inbound(&mut response, T0).unwrap();
         }
     }
 
@@ -1167,14 +1137,14 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
-        peer.add_resource(bar_cidr_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
+        peer.add_resource(bar_cidr_resource(), None, T0);
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1189,7 +1159,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Instant::now()).is_ok());
+        assert!(peer.translate_outbound(pkt, T0).is_ok());
 
         let pkt = ip_packet::make::udp_packet(
             client_tun_ipv4(),
@@ -1201,7 +1171,7 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(pkt, Instant::now()).unwrap(),
+            peer.translate_outbound(pkt, T0).unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
 
@@ -1215,7 +1185,7 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(pkt, Instant::now()).unwrap(),
+            peer.translate_outbound(pkt, T0).unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
 
@@ -1228,7 +1198,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Instant::now()).is_ok());
+        assert!(peer.translate_outbound(pkt, T0).is_ok());
     }
 
     #[test]
@@ -1240,14 +1210,14 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
-        peer.add_resource(internet_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
+        peer.add_resource(internet_resource(), None, T0);
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1260,7 +1230,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Instant::now()).is_ok());
+        assert!(peer.translate_outbound(pkt, T0).is_ok());
 
         let pkt = ip_packet::make::udp_packet(
             client_tun_ipv4(),
@@ -1272,7 +1242,7 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(pkt, Instant::now()).unwrap(),
+            peer.translate_outbound(pkt, T0).unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
 
@@ -1285,7 +1255,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(peer.translate_outbound(pkt, Instant::now()).is_ok());
+        assert!(peer.translate_outbound(pkt, T0).is_ok());
     }
 
     #[test]
@@ -1297,7 +1267,7 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(internet_resource(), None, Instant::now());
+        peer.add_resource(internet_resource(), None, T0);
 
         let request = ip_packet::make::udp_packet(
             client_tun_ipv4(),
@@ -1309,14 +1279,13 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            peer.translate_outbound(request, Instant::now()).unwrap(),
+            peer.translate_outbound(request, T0).unwrap(),
             TranslateOutboundResult::IcmpError { .. }
         ));
     }
 
     #[test]
     fn internet_resource_does_not_allow_traffic_from_another_client() {
-        let now = Instant::now();
         let mut peer = ClientOnGateway::new(
             client_id(),
             client_key(),
@@ -1324,7 +1293,7 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(internet_resource(), None, now);
+        peer.add_resource(internet_resource(), None, T0);
 
         let mut hairpinned = ip_packet::make::udp_packet(
             other_client_tun_ipv4(),
@@ -1337,7 +1306,7 @@ mod tests {
 
         #[expect(clippy::disallowed_methods, reason = "This is a test.")]
         let error = peer
-            .translate_inbound(&mut hairpinned, now)
+            .translate_inbound(&mut hairpinned, T0)
             .unwrap_err()
             .downcast::<UnroutablePacket>()
             .unwrap();
@@ -1356,13 +1325,13 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1375,7 +1344,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut now = Instant::now();
+        let mut now = T0;
 
         assert!(matches!(
             peer.translate_outbound(request, now),
@@ -1422,8 +1391,6 @@ mod tests {
     fn setting_up_dns_resource_nat_does_not_clear_existing_nat_session() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
-
         let mut peer = ClientOnGateway::new(
             client_id(),
             client_key(),
@@ -1431,13 +1398,13 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1451,7 +1418,7 @@ mod tests {
             )
             .unwrap();
 
-            let result = peer.translate_outbound(request.clone(), now).unwrap();
+            let result = peer.translate_outbound(request.clone(), T0).unwrap();
 
             assert!(matches!(result, TranslateOutboundResult::Send(_, _)));
 
@@ -1460,11 +1427,11 @@ mod tests {
                 foo_resource_id(),
                 BTreeSet::from([foo_real_ip2().into()]), // Setting up with a new IP!
                 ProxyIps::for_test(),
-                Instant::now(),
+                T0,
             )
             .unwrap();
 
-            let result = peer.translate_outbound(request, now).unwrap();
+            let result = peer.translate_outbound(request, T0).unwrap();
 
             assert!(matches!(result, TranslateOutboundResult::Send(_, _)));
 
@@ -1477,7 +1444,7 @@ mod tests {
             )
             .unwrap();
 
-            peer.translate_inbound(&mut response, now).unwrap();
+            peer.translate_inbound(&mut response, T0).unwrap();
         }
 
         {
@@ -1490,7 +1457,7 @@ mod tests {
             )
             .unwrap();
 
-            let result = peer.translate_outbound(request, now).unwrap();
+            let result = peer.translate_outbound(request, T0).unwrap();
 
             let TranslateOutboundResult::Send(outside_packet, _) = result else {
                 panic!("Wrong result");
@@ -1511,15 +1478,13 @@ mod tests {
             )
             .unwrap();
 
-            peer.translate_inbound(&mut response, now).unwrap();
+            peer.translate_inbound(&mut response, T0).unwrap();
         }
     }
 
     #[test]
     fn setting_up_dns_resource_nat_rejects_proxy_ips_of_another_domain() {
         let _guard = logging::test("trace");
-
-        let now = Instant::now();
 
         let mut peer = ClientOnGateway::new(
             client_id(),
@@ -1528,14 +1493,14 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
-        peer.add_resource(baz_dns_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
+        peer.add_resource(baz_dns_resource(), None, T0);
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1549,7 +1514,7 @@ mod tests {
         .unwrap();
 
         let TranslateOutboundResult::Send(packet, _) =
-            peer.translate_outbound(request.clone(), now).unwrap()
+            peer.translate_outbound(request.clone(), T0).unwrap()
         else {
             panic!("Bad translation result")
         };
@@ -1561,13 +1526,13 @@ mod tests {
             baz_resource_id(),
             BTreeSet::from([baz_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         );
 
         assert!(result.unwrap_err().any_is::<ProxyIpAlreadyAssigned>());
 
         let TranslateOutboundResult::Send(packet, _) =
-            peer.translate_outbound(request, now).unwrap()
+            peer.translate_outbound(request, T0).unwrap()
         else {
             panic!("Bad translation result")
         };
@@ -1586,13 +1551,13 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1605,7 +1570,7 @@ mod tests {
                 [4, 5, 6, 7].map(|i| Ipv6Addr::new(0xfd00, 0x2021, 0x1111, 0x8000, 0, 0, 0, i)),
             )
             .unwrap(),
-            Instant::now(),
+            T0,
         );
 
         assert!(result.unwrap_err().any_is::<TooManyProxyIpsForDomain>());
@@ -1626,7 +1591,7 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
 
         for ip_stack in [IpStack::Ipv4Only, IpStack::Ipv6Only, IpStack::Dual] {
             peer.setup_nat(
@@ -1634,7 +1599,7 @@ mod tests {
                 foo_resource_id(),
                 BTreeSet::from([foo_real_ip1().into()]),
                 ProxyIps::for_test().for_stack(ip_stack),
-                Instant::now(),
+                T0,
             )
             .unwrap();
         }
@@ -1644,15 +1609,14 @@ mod tests {
     fn setup_nat_evicts_least_recently_set_up_domain() {
         let _guard = logging::test("debug");
 
-        let now = Instant::now();
         let mut peer = wildcard_foo_peer();
 
         for i in 0..MAX_DNS_DOMAINS {
-            setup_wildcard_foo_nat(&mut peer, i, now).unwrap();
+            setup_wildcard_foo_nat(&mut peer, i, T0).unwrap();
         }
-        setup_wildcard_foo_nat(&mut peer, 0, now + Duration::from_secs(1)).unwrap();
+        setup_wildcard_foo_nat(&mut peer, 0, T0 + Duration::from_secs(1)).unwrap();
         let evicted =
-            setup_wildcard_foo_nat(&mut peer, MAX_DNS_DOMAINS, now + MIN_DNS_DOMAIN_AGE).unwrap();
+            setup_wildcard_foo_nat(&mut peer, MAX_DNS_DOMAINS, T0 + MIN_DNS_DOMAIN_AGE).unwrap();
 
         assert_eq!(
             evicted,
@@ -1693,17 +1657,16 @@ mod tests {
     fn setup_nat_refuses_new_domain_while_least_recently_set_up_domain_is_young() {
         let _guard = logging::test("debug");
 
-        let now = Instant::now();
         let mut peer = wildcard_foo_peer();
 
         for i in 0..MAX_DNS_DOMAINS {
-            setup_wildcard_foo_nat(&mut peer, i, now).unwrap();
+            setup_wildcard_foo_nat(&mut peer, i, T0).unwrap();
         }
 
         let result = setup_wildcard_foo_nat(
             &mut peer,
             MAX_DNS_DOMAINS,
-            now + MIN_DNS_DOMAIN_AGE - Duration::from_secs(1),
+            T0 + MIN_DNS_DOMAIN_AGE - Duration::from_secs(1),
         );
 
         assert!(result.unwrap_err().any_is::<TooManyDnsDomains>());
@@ -1723,8 +1686,6 @@ mod tests {
     fn setup_nat_routes_match_full_recalculation() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
-
         let mut peer = ClientOnGateway::new(
             client_id(),
             client_key(),
@@ -1732,10 +1693,10 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, now);
-        peer.add_resource(foo_dns_resource2(), None, now);
-        peer.add_resource(baz_dns_resource(), None, now);
-        peer.add_resource(bar_cidr_resource(), None, now);
+        peer.add_resource(foo_dns_resource(), None, T0);
+        peer.add_resource(foo_dns_resource2(), None, T0);
+        peer.add_resource(baz_dns_resource(), None, T0);
+        peer.add_resource(bar_cidr_resource(), None, T0);
 
         for resource_id in [foo_resource_id(), foo_resource2_id(), foo_resource_id()] {
             peer.setup_nat(
@@ -1743,7 +1704,7 @@ mod tests {
                 resource_id,
                 BTreeSet::from([foo_real_ip1().into()]),
                 ProxyIps::for_test(),
-                Instant::now(),
+                T0,
             )
             .unwrap();
         }
@@ -1756,7 +1717,7 @@ mod tests {
                 [4, 5, 6, 7].map(|i| Ipv6Addr::new(0xfd00, 0x2021, 0x1111, 0x8000, 0, 0, 0, i)),
             )
             .unwrap(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1770,8 +1731,6 @@ mod tests {
     fn setup_dns_resource_nat_ipv4_only_adds_ipv6_translation_state_entries() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
-
         let mut peer = ClientOnGateway::new(
             client_id(),
             client_key(),
@@ -1779,13 +1738,13 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1799,7 +1758,7 @@ mod tests {
         .unwrap();
 
         let TranslateOutboundResult::IcmpError { reply: packet, .. } =
-            peer.translate_outbound(request, now).unwrap()
+            peer.translate_outbound(request, T0).unwrap()
         else {
             panic!("Bad translation result")
         };
@@ -1824,8 +1783,6 @@ mod tests {
     fn multiple_resources_can_share_same_proxy_ip() {
         let _guard = logging::test("trace");
 
-        let now = Instant::now();
-
         let mut peer = ClientOnGateway::new(
             client_id(),
             client_key(),
@@ -1834,15 +1791,15 @@ mod tests {
             MAX_DNS_DOMAINS,
         );
 
-        peer.add_resource(foo_dns_resource(), None, Instant::now());
-        peer.add_resource(foo_dns_resource2(), None, Instant::now());
+        peer.add_resource(foo_dns_resource(), None, T0);
+        peer.add_resource(foo_dns_resource2(), None, T0);
 
         peer.setup_nat(
             foo_name().parse().unwrap(),
             foo_resource_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
         peer.setup_nat(
@@ -1850,7 +1807,7 @@ mod tests {
             foo_resource2_id(),
             BTreeSet::from([foo_real_ip1().into()]),
             ProxyIps::for_test(),
-            Instant::now(),
+            T0,
         )
         .unwrap();
 
@@ -1866,7 +1823,7 @@ mod tests {
 
         assert!(
             matches!(
-                peer.translate_outbound(udp_request, now).unwrap(),
+                peer.translate_outbound(udp_request, T0).unwrap(),
                 TranslateOutboundResult::Send(_, _)
             ),
             "UDP/{} packet to shared proxy IP should be forwarded",
@@ -1889,7 +1846,7 @@ mod tests {
 
         assert!(
             matches!(
-                peer.translate_outbound(tcp_request, now).unwrap(),
+                peer.translate_outbound(tcp_request, T0).unwrap(),
                 TranslateOutboundResult::Send(_, _)
             ),
             "TCP/{} packet to shared proxy IP should be forwarded",
@@ -1900,8 +1857,6 @@ mod tests {
     #[test]
     fn no_translate_outbound_icmp_error() {
         let _guard = logging::test("trace");
-
-        let now = Instant::now();
 
         let mut peer = ClientOnGateway::new(
             client_id(),
@@ -1917,7 +1872,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = peer.translate_outbound(icmp_unreachable, now).unwrap_err();
+        let error = peer.translate_outbound(icmp_unreachable, T0).unwrap_err();
         let error = error.any_downcast_ref::<UnroutablePacket>().unwrap();
 
         assert_eq!(error.to_string(), "Unroutable packet: OutboundIcmpError");
@@ -1934,7 +1889,7 @@ mod tests {
             gateway_tun(),
             MAX_DNS_DOMAINS,
         );
-        peer.add_resource(wildcard_foo_dns_resource(), None, Instant::now());
+        peer.add_resource(wildcard_foo_dns_resource(), None, T0);
 
         peer
     }
@@ -1942,7 +1897,7 @@ mod tests {
     fn setup_wildcard_foo_nat(
         peer: &mut ClientOnGateway,
         n: usize,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<EvictedDomain>> {
         peer.setup_nat(
             format!("d{n}.foo.com").parse()?,
@@ -2178,6 +2133,8 @@ mod proptests {
     use std::{collections::BTreeSet, ops::RangeInclusive};
     use test_strategy::Arbitrary;
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test_strategy::proptest()]
     fn gateway_accepts_allowed_packet(
         #[strategy(client_id())] client_id: ClientId,
@@ -2203,7 +2160,7 @@ mod proptests {
             DEFAULT_MAX_DNS_DOMAINS,
         );
         for (resource, _, _) in &resources {
-            peer.add_resource(resource.clone(), None, Instant::now());
+            peer.add_resource(resource.clone(), None, T0);
         }
 
         for (_, protocol, dest) in &resources {
@@ -2268,7 +2225,7 @@ mod proptests {
                     filters: filters.clone(),
                 }),
                 None,
-                Instant::now(),
+                T0,
             );
         }
 
@@ -2335,7 +2292,7 @@ mod proptests {
                 filters,
             }),
             None,
-            Instant::now(),
+            T0,
         );
 
         assert!(
@@ -2405,7 +2362,7 @@ mod proptests {
                 filters: filters_allowed,
             }),
             None,
-            Instant::now(),
+            T0,
         );
 
         peer.add_resource(
@@ -2416,7 +2373,7 @@ mod proptests {
                 filters: filters_removed,
             }),
             None,
-            Instant::now(),
+            T0,
         );
         peer.remove_resource(&resource_id_removed);
 

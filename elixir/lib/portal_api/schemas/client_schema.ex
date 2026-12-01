@@ -9,6 +9,8 @@ defmodule PortalAPI.Schemas.Client do
              for: Portal.Device,
              internal: [
                :account_id,
+               :key_hash,
+               :enrolled_token_id,
                :actor,
                :attested?,
                :attested_until,
@@ -19,6 +21,7 @@ defmodule PortalAPI.Schemas.Client do
                :inserted_at,
                :last_attested_cert_issuer,
                :online?,
+               :proto_range,
                :provisioned_token,
                :type
              ]}

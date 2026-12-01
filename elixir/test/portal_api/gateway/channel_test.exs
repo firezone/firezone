@@ -15,6 +15,7 @@ defmodule PortalAPI.Gateway.ChannelTest do
   import Portal.DeviceFixtures
   import Portal.GroupFixtures
   import Portal.MembershipFixtures
+  import Portal.MetricsFixtures
   import Portal.PolicyAuthorizationFixtures
   import Portal.PolicyFixtures
   import Portal.RelayFixtures
@@ -28,9 +29,11 @@ defmodule PortalAPI.Gateway.ChannelTest do
     channel = Keyword.get(opts, :channel, PortalAPI.Gateway.Channel)
 
     socket_module =
-      if channel == PortalAPI.Gateway.V2.Channel,
-        do: PortalAPI.Gateway.V2.Socket,
-        else: PortalAPI.Gateway.Socket
+      case channel do
+        PortalAPI.Gateway.V3.Channel -> PortalAPI.Gateway.V3.Socket
+        PortalAPI.Gateway.V2.Channel -> PortalAPI.Gateway.V2.Socket
+        PortalAPI.Gateway.Channel -> PortalAPI.Gateway.Socket
+      end
 
     {:ok, _reply, socket} =
       socket_module
@@ -500,6 +503,141 @@ assert site_ids == [site.id]
              }
     end
 
+    test "sends no metrics config on older channels", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      metrics_rule_fixture()
+      socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V2.Channel)
+
+      assert_push "init", init
+      refute Map.has_key?(init, :metrics)
+      refute_push "metrics_config", _payload
+
+      send(socket.channel_pid, :refresh_metrics_token)
+      refute_push "metrics_config", _payload
+    end
+
+    test "sends no metrics token without an ingest URL", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      metrics_rule_fixture()
+      socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
+      assert_push "init", _init_payload
+      assert_push "metrics_config", %{endpoint: nil, token: nil, patterns: []}
+
+      send(socket.channel_pid, :refresh_metrics_token)
+      assert_push "metrics_config", %{endpoint: nil, token: nil, patterns: []}
+    end
+
+    test "sends no metrics token while no rule matches the gateway", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      metrics_rule_fixture(match: %{"device_type" => "client"})
+      socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
+      assert_push "init", init
+      refute Map.has_key?(init, :metrics)
+      assert_push "metrics_config", %{token: nil, export_interval_secs: 60, patterns: []}
+
+      send(socket.channel_pid, :refresh_metrics_token)
+      assert_push "metrics_config", %{token: nil, patterns: []}
+    end
+
+    test "sends a metrics token after init and refreshes it", %{
+      account: account,
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      metrics_rule_fixture(match: %{"account_id" => account.id}, patterns: ["b"])
+      socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
+
+      assert_push "init", _init_payload
+
+      assert_push "metrics_config", %{
+        endpoint: "https://otlp.example.com/v1/metrics",
+        export_interval_secs: 60,
+        patterns: ["b"],
+        token: metrics_token
+      }
+
+      claims = JOSE.JWT.peek_payload(metrics_token).fields
+      assert claims["account_id"] == account.id
+      assert claims["account_slug"] == account.slug
+      assert claims["device_id"] == gateway.id
+      assert claims["device_type"] == "gateway"
+      assert claims["device_version"] == fetch_device!(gateway).last_seen_version
+      assert claims["metrics"] == ["b"]
+
+      plan = account |> Portal.Billing.plan_type() |> Atom.to_string()
+      metrics_rule_fixture(match: %{"plan" => plan}, patterns: ["a"])
+      send(socket.channel_pid, :refresh_metrics_token)
+
+      assert_push "metrics_config", %{patterns: ["a", "b"], token: metrics_token}
+      assert JOSE.JWT.peek_payload(metrics_token).fields["metrics"] == ["a", "b"]
+    end
+
+    test "labels the gateway only while a rule targets it", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      metrics_rule_fixture(match: %{"device_type" => "gateway"}, export_interval_secs: 30)
+      socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
+
+      assert_push "init", _init_payload
+      assert_push "metrics_config", %{export_interval_secs: 30, patterns: ["*"], token: metrics_token}
+      refute Map.has_key?(JOSE.JWT.peek_payload(metrics_token).fields, "label_devices")
+
+      metrics_rule_fixture(match: %{"device_id" => gateway.id}, patterns: ["a"])
+      send(socket.channel_pid, :refresh_metrics_token)
+
+      assert_push "metrics_config", %{patterns: ["*", "a"], token: metrics_token}
+      claims = JOSE.JWT.peek_payload(metrics_token).fields
+      assert claims["label_devices"] == true
+      refute Map.has_key?(claims, "actor_id")
+    end
+
+    test "pushes the metrics config when a rule that matched or matches the gateway changes", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
+      assert_push "init", _init_payload
+      assert_push "metrics_config", %{token: nil}
+
+      other = metrics_rule_fixture(match: %{"device_type" => "client"})
+      lsn = System.unique_integer([:positive, :monotonic])
+      send(socket.channel_pid, %Changes.Change{lsn: lsn, op: :insert, struct: other})
+      refute_push "metrics_config", _payload
+
+      rule = metrics_rule_fixture(match: %{"device_id" => gateway.id}, patterns: ["a"])
+      lsn = System.unique_integer([:positive, :monotonic])
+      send(socket.channel_pid, %Changes.Change{lsn: lsn, op: :insert, struct: rule})
+
+      assert_push "metrics_config", %{token: metrics_token, patterns: ["a"]}
+      assert JOSE.JWT.peek_payload(metrics_token).fields["metrics"] == ["a"]
+
+      Repo.delete!(rule)
+      lsn = System.unique_integer([:positive, :monotonic])
+      send(socket.channel_pid, %Changes.Change{lsn: lsn, op: :delete, old_struct: rule})
+
+      assert_push "metrics_config", %{token: nil, patterns: []}
+
+      send(socket.channel_pid, %Changes.Change{lsn: lsn, op: :delete, old_struct: rule})
+      refute_push "metrics_config", _payload
+    end
+
     test "init includes inbound authorizations from the hydrated cache", %{
       account: account,
       actor: actor,
@@ -563,7 +701,7 @@ assert site_ids == [site.id]
         put_in(state.assigns.authorizations_cache, cache)
       end)
 
-      PortalAPI.Gateway.Channel.revoke_pair_access(gateway.id, client.id, resource.id)
+      PortalAPI.Gateway.Protocol.revoke_pair_access(gateway.id, client.id, resource.id)
       :sys.get_state(socket.channel_pid)
 
       assert_push "reject_access", %{client_id: client_id, resource_id: resource_id}
@@ -586,7 +724,7 @@ assert site_ids == [site.id]
       socket = join_channel(gateway, site, token)
       assert_push "init", _
 
-      PortalAPI.Gateway.Channel.revoke_pair_access(gateway.id, client.id, resource.id)
+      PortalAPI.Gateway.Protocol.revoke_pair_access(gateway.id, client.id, resource.id)
       :sys.get_state(socket.channel_pid)
 
       assert_push "reject_access", %{client_id: client_id, resource_id: resource_id}
@@ -1341,6 +1479,29 @@ assert site_ids == [site.id]
       refute_push "disconnect", _payload
     end
 
+    test "closes when it finds a connection already there", %{gateway: gateway, site: site, token: token} do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(gateway.id)
+      join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
+    test "a gateway with a key replaces its other connections", %{gateway: gateway, site: site, token: token} do
+      gateway = gateway |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      :ok = PG.join(gateway.id)
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+
+      :ok = PG.join(gateway.id)
+      refute_receive :duplicate_connection
+    end
+
     test "stays connected on leave notifications and self joins", %{
       gateway: gateway,
       site: site,
@@ -1969,6 +2130,43 @@ assert site_ids == [site.id]
       assert reply.preshared_key == "PSK"
       assert reply.ice_credentials == ice_credentials
       refute reply.use_iceless
+    end
+
+    test "drops an :authorize request for a device pool", %{
+      account: account,
+      client: client,
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      pool = all_devices_pool_resource_fixture(account: account)
+
+      send(
+        socket.channel_pid,
+        {:authorize, {self(), make_ref()},
+         %{
+           initiator: Map.take(client, [:id, :name, :slug, :public_key, :ipv4, :ipv6]),
+           subject: %{},
+           resource: to_cache(pool),
+           policy_authorization_id: Ecto.UUID.generate(),
+           expires_at: DateTime.add(DateTime.utc_now(), 30, :second),
+           preshared_key: "PSK",
+           ice_credentials: %{
+             initiator: %{username: "A", password: "B"},
+             receiver: %{username: "C", password: "D"}
+           },
+           responder_token: "TOKEN",
+           initiator_iceless_capable: false
+         }}
+      )
+
+      state = :sys.get_state(socket.channel_pid)
+      assert state.assigns.authorizations_cache == %{}
+      refute_push "authorize_flow", _
+      refute_receive {:authorized, _ref, _reply}
     end
 
     test "ignores DOWN messages from unrelated processes", %{
@@ -3271,7 +3469,54 @@ assert site_ids == [site.id]
       assert relays1 == relays2
     end
 
-    test "pushes ice_candidates message", %{
+    test "rotates relay credentials at the first weekly boundary", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      relay = relay_fixture(%{lat: 37.0, lon: -120.0})
+      :ok = Portal.Presence.Relays.connect(relay)
+
+      socket = join_channel(gateway, site, token)
+      assert_push "init", %{relays: init_relays}
+
+      send(socket.channel_pid, {:rotate_relay_credentials, ~U[2026-11-29 04:00:00Z]})
+
+      assert_push "relays_presence", %{disconnected_ids: [], connected: connected}
+
+      expected_expires_at = DateTime.to_unix(~U[2026-12-06 05:00:00Z])
+
+      assert Enum.map(connected, & &1.id) == Enum.map(init_relays, & &1.id)
+      assert Enum.all?(connected, &(&1.expires_at == expected_expires_at))
+      assert Enum.all?(connected, &String.starts_with?(&1.username, "#{expected_expires_at}:"))
+    end
+
+    test "relay credentials rotated in the same week are identical", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      relay = relay_fixture(%{lat: 37.0, lon: -120.0})
+      :ok = Portal.Presence.Relays.connect(relay)
+
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, {:rotate_relay_credentials, ~U[2026-12-06 04:00:00Z]})
+      assert_push "relays_presence", %{connected: connected1}
+
+      send(socket.channel_pid, {:rotate_relay_credentials, ~U[2026-12-12 23:59:59Z]})
+      assert_push "relays_presence", %{connected: connected2}
+
+      send(socket.channel_pid, {:rotate_relay_credentials, ~U[2026-12-13 04:00:00Z]})
+      assert_push "relays_presence", %{connected: connected3}
+
+      assert connected1 == connected2
+      assert Enum.all?(connected1, &(&1.expires_at == DateTime.to_unix(~U[2026-12-13 05:00:00Z])))
+      assert Enum.all?(connected3, &(&1.expires_at == DateTime.to_unix(~U[2026-12-20 05:00:00Z])))
+    end
+
+    test "pushes ice candidates from an authorized client", %{
       client: client,
       gateway: gateway,
       site: site,
@@ -3281,71 +3526,25 @@ assert site_ids == [site.id]
       assert_push "init", _init_payload
       put_authorized_client(socket, client.id)
 
-      candidates = ["foo", "bar"]
+      for tag <- [:ice_candidates, :invalidate_ice_candidates] do
+        send(socket.channel_pid, {tag, %{id: client.id, type: :client}, ["foo"]})
 
-      for tag <- [:ice_candidates_from_client, :ice_candidates] do
-        send(socket.channel_pid, {tag, client.id, candidates})
-
-        assert_push "ice_candidates", payload
-
-        assert payload == %{
-                 candidates: candidates,
-                 client_id: client.id
-               }
+        event = Atom.to_string(tag)
+        assert_push ^event, payload
+        assert payload == %{candidates: ["foo"], client_id: client.id}
       end
     end
 
-    test "does not push ice_candidates from a client without an authorization", %{
-      client: client,
-      gateway: gateway,
-      site: site,
-      token: token
-    } do
+    test "does not push ice candidates from a client without an authorization",
+         %{client: client, gateway: gateway, site: site, token: token} do
       socket = join_channel(gateway, site, token)
       assert_push "init", _init_payload
 
-      send(socket.channel_pid, {:ice_candidates_from_client, client.id, ["foo"]})
-      send(socket.channel_pid, {:ice_candidates_from_client, "not-a-uuid", ["foo"]})
+      for tag <- [:ice_candidates, :invalidate_ice_candidates] do
+        send(socket.channel_pid, {tag, %{id: client.id, type: :client}, ["foo"]})
+      end
 
       refute_push "ice_candidates", _payload
-    end
-
-    test "pushes invalidate_ice_candidates message", %{
-      client: client,
-      gateway: gateway,
-      site: site,
-      token: token
-    } do
-      socket = join_channel(gateway, site, token)
-      assert_push "init", _init_payload
-      put_authorized_client(socket, client.id)
-
-      candidates = ["foo", "bar"]
-
-      for tag <- [:invalidate_ice_candidates_from_client, :invalidate_ice_candidates] do
-        send(socket.channel_pid, {tag, client.id, candidates})
-
-        assert_push "invalidate_ice_candidates", payload
-
-        assert payload == %{
-                 candidates: candidates,
-                 client_id: client.id
-               }
-      end
-    end
-
-    test "does not push invalidate_ice_candidates from a client without an authorization", %{
-      client: client,
-      gateway: gateway,
-      site: site,
-      token: token
-    } do
-      socket = join_channel(gateway, site, token)
-      assert_push "init", _init_payload
-
-      send(socket.channel_pid, {:invalidate_ice_candidates_from_client, client.id, ["foo"]})
-      send(socket.channel_pid, {:invalidate_ice_candidates_from_client, "not-a-uuid", ["foo"]})
-
       refute_push "invalidate_ice_candidates", _payload
     end
 
@@ -4581,7 +4780,7 @@ assert site_ids == [site.id]
       }
 
       push(socket, "broadcast_ice_candidates", attrs)
-      refute_receive {:ice_candidates, _client_id, _candidates}
+      refute_receive {:ice_candidates, %{type: :gateway, id: _client_id}, _candidates}
     end
 
     test "broadcasts :ice_candidates message to the target gateway", %{
@@ -4605,7 +4804,7 @@ assert site_ids == [site.id]
 
       push(socket, "broadcast_ice_candidates", attrs)
 
-      assert_receive {:ice_candidates, gateway_id, ^candidates},
+      assert_receive {:ice_candidates, %{type: :gateway, id: gateway_id}, ^candidates},
                      200
 
       assert gateway.id == gateway_id
@@ -4629,7 +4828,7 @@ assert site_ids == [site.id]
         "client_ids" => [client.id, other_client.id]
       })
 
-      refute_receive {:ice_candidates, _gateway_id, _candidates}
+      refute_receive {:ice_candidates, %{type: :gateway, id: _gateway_id}, _candidates}
     end
 
     test "broadcast_invalidated_ice_candidates does nothing when gateways list is empty", %{
@@ -4648,7 +4847,7 @@ assert site_ids == [site.id]
       }
 
       push(socket, "broadcast_invalidated_ice_candidates", attrs)
-      refute_receive {:invalidate_ice_candidates, _gateway_id, _candidates}
+      refute_receive {:invalidate_ice_candidates, %{type: :gateway, id: _gateway_id}, _candidates}
     end
 
     test "broadcasts :invalidate_ice_candidates message to all gateways", %{
@@ -4672,7 +4871,7 @@ assert site_ids == [site.id]
 
       push(socket, "broadcast_invalidated_ice_candidates", attrs)
 
-      assert_receive {:invalidate_ice_candidates, gateway_id, ^candidates},
+      assert_receive {:invalidate_ice_candidates, %{type: :gateway, id: gateway_id}, ^candidates},
                      200
 
       assert gateway.id == gateway_id
@@ -4696,7 +4895,7 @@ assert site_ids == [site.id]
         "client_ids" => [client.id, other_client.id]
       })
 
-      refute_receive {:invalidate_ice_candidates, _gateway_id, _candidates}
+      refute_receive {:invalidate_ice_candidates, %{type: :gateway, id: _gateway_id}, _candidates}
     end
   end
 

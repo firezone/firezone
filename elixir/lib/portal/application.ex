@@ -72,17 +72,19 @@ defmodule Portal.Application do
         # Builds the MCP tool table from the API spec; must be ready before the
         # API endpoint starts serving /mcp.
         PortalAPI.MCP.Tools,
-        # Give Phoenix socket drain enough time to gracefully close channel topics
-        # before transports are force-terminated.
-        {PortalWeb.Endpoint, shutdown: 40_000},
-        {PortalAPI.Endpoint, shutdown: 40_000}
-      ] ++
-        ops_endpoint() ++
-        [
-          # The public listener stops first during reverse-order shutdown, before
-          # the endpoints it dispatches into begin draining.
-          {Portal.Endpoint, shutdown: 40_000}
-        ]
+        # Lists the open plain WebSocket connections, for the drainer.
+        PortalAPI.Sockets.Connection.registry_child_spec(),
+        # The public listener owns the socket transports, so it must stop after
+        # the endpoints it dispatches into have drained their sockets.
+        {Portal.Endpoint, shutdown: 40_000},
+        PortalWeb.Endpoint,
+        PortalAPI.Endpoint,
+        # Drains the sockets of the endpoints above before they stop.
+        {Portal.Endpoint.Drainer, endpoints: [PortalWeb.Endpoint, PortalAPI.Endpoint]},
+        # Stops first, so that no new connection reaches an endpoint that drains
+        # or has already stopped.
+        Portal.Endpoint.Admission
+      ] ++ ops_endpoint()
 
     # Child order is chosen to make reverse-order shutdown graceful:
     # 1) Replication slot pollers stop while BEAM is still fully alive.
@@ -164,7 +166,7 @@ defmodule Portal.Application do
   defp policy_authorization_queue do
     queue_child(
       :policy_authorization_queue,
-      PortalAPI.Client.Channel.policy_authorization_queue_opts()
+      PortalAPI.Client.Protocol.policy_authorization_queue_opts()
     )
   end
 
@@ -268,8 +270,15 @@ defmodule Portal.Application do
 
   # The ops dashboard is only compiled in from the private firezone/portal-ops repo.
   defp ops_endpoint do
+    repo =
+      if Code.ensure_loaded?(PortalOps.Repo) do
+        [PortalOps.Repo]
+      else
+        []
+      end
+
     if Code.ensure_loaded?(PortalOps.Endpoint) do
-      [{PortalOps.Endpoint, shutdown: 40_000}]
+      repo ++ [{PortalOps.Endpoint, shutdown: 40_000}]
     else
       []
     end

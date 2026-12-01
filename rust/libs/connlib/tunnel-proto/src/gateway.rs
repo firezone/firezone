@@ -17,7 +17,6 @@ use crate::messages::{IceCredentials, IngestToken, Key};
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
-use crate::unix_ts::UnixTsClock;
 use crate::unroutable_packet::UnroutablePacket;
 use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control, packet_kind};
 use anyhow::{Context, ErrorExt, Result};
@@ -25,13 +24,14 @@ use connlib_model::{ClientId, IceCandidate, PublicKey, RelayId, ResourceId};
 use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};
 use fast_random_state::FastRandomState;
 use ip_packet::{FzP2pControlSlice, IpPacket};
+use jiff::Timestamp;
 use secrecy::ExposeSecret as _;
 use snownet::{IceConfig, IceRole, Node, RelaySocket};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::iter;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub const TUN_DNS_PORT: u16 = 53535;
@@ -64,13 +64,11 @@ pub struct GatewayState {
 
     tun_ip_config: Option<IpConfig>,
 
-    unix_ts_clock: UnixTsClock,
-
     /// Drives a 1 Hz wake-up so test harnesses (and any callers without
     /// other near-term work) pump the gateway's internal subsystems
     /// (NAT/flow tracking eviction etc.) at a regular cadence. Lazily
     /// initialised on the first `handle_timeout` call.
-    next_periodic_tick: Option<Instant>,
+    next_periodic_tick: Option<Timestamp>,
 
     buffered_events: VecDeque<GatewayEvent>,
     buffered_transmits: VecDeque<snownet::Transmit>,
@@ -82,17 +80,16 @@ pub struct GatewayState {
 }
 
 impl GatewayState {
-    pub fn new(seed: [u8; 32], now: Instant, unix_ts: Duration) -> Self {
+    pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         Self {
             peers: Default::default(),
-            node: Node::new(seed, now, unix_ts),
+            node: Node::new(seed, now, anchor),
             portal: Default::default(),
             buffered_events: VecDeque::default(),
             buffered_transmits: VecDeque::default(),
-            flow_tracker: flow_tracker::Tracker::new(now, unix_ts),
+            flow_tracker: flow_tracker::Tracker::default(),
             authorization_rejections: Default::default(),
             tun_ip_config: None,
-            unix_ts_clock: UnixTsClock::new(now, unix_ts),
             next_periodic_tick: None,
             max_dns_domains_per_client: client_on_gateway::DEFAULT_MAX_DNS_DOMAINS,
         }
@@ -139,7 +136,7 @@ impl GatewayState {
         self.node.public_key()
     }
 
-    pub fn shut_down(&mut self, now: Instant) {
+    pub fn shut_down(&mut self, now: Timestamp) {
         tracing::info!("Initiating graceful shutdown");
 
         self.flow_tracker.close_all(now);
@@ -154,7 +151,7 @@ impl GatewayState {
     pub fn handle_tun_input(
         &mut self,
         mut packet: IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<TunBatch<'_, (ClientId, ResourceId)>>> {
         let flow = self.flow_tracker.begin_tun_packet(&packet, now);
 
@@ -202,7 +199,7 @@ impl GatewayState {
         local: SocketAddr,
         from: SocketAddr,
         packet: &[u8],
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
         match self.node.begin_decapsulate(local, from, packet, now) {
             Ok(decapsulation) => Ok(decapsulation),
@@ -221,7 +218,7 @@ impl GatewayState {
         decrypted: snownet::DecryptedBatch,
         local: SocketAddr,
         from: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<PeerBatch<'_>> {
         let packets = self
             .node
@@ -238,7 +235,7 @@ impl GatewayState {
         packet: IpPacket,
         local: SocketAddr,
         from: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<peer_batch::Outcome> {
         let key = BatchingKey::of(&packet);
         let flow = self.flow_tracker.begin_network_packet(local, from, now);
@@ -333,7 +330,7 @@ impl GatewayState {
         }
     }
 
-    pub fn cleanup_connection(&mut self, id: &ClientId, now: Instant) {
+    pub fn cleanup_connection(&mut self, id: &ClientId, now: Timestamp) {
         self.peers.remove(id);
         self.node.close_connection(*id, p2p_control::goodbye(), now);
     }
@@ -342,7 +339,7 @@ impl GatewayState {
         &mut self,
         conn_id: ClientId,
         ice_candidate: IceCandidate,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.node
             .add_remote_candidate(conn_id, ice_candidate.into(), now);
@@ -352,7 +349,7 @@ impl GatewayState {
         &mut self,
         conn_id: ClientId,
         ice_candidate: IceCandidate,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.node
             .remove_remote_candidate(conn_id, ice_candidate.into(), now);
@@ -361,13 +358,13 @@ impl GatewayState {
     /// Checks the connection to a Client that reconnected to the portal with a different key.
     ///
     /// Its previous state is forgotten once it authorizes with the new key.
-    pub fn handle_public_key_changed(&mut self, cid: ClientId, public_key: Key, now: Instant) {
+    pub fn handle_public_key_changed(&mut self, cid: ClientId, public_key: Key, now: Timestamp) {
         self.node
             .handle_remote_key_changed(cid, public_key.into(), now);
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(%rid, %cid))]
-    pub fn remove_access(&mut self, cid: &ClientId, rid: &ResourceId, now: Instant) {
+    pub fn remove_access(&mut self, cid: &ClientId, rid: &ResourceId, now: Timestamp) {
         let Some(peer) = self.peers.peer_by_id_mut(cid) else {
             return;
         };
@@ -394,10 +391,10 @@ impl GatewayState {
         client: Client,
         client_ice: IceCredentials,
         gateway_ice: IceCredentials,
-        expires_at: Option<Duration>,
+        expires_at: Option<Timestamp>,
         resource: ResourceDescription,
         use_frostlink: bool,
-        now: Instant,
+        now: Timestamp,
         flow_logs_ingest_token: IngestToken,
     ) {
         if self
@@ -431,14 +428,13 @@ impl GatewayState {
         &mut self,
         client: &Client,
         flow_logs_ingest_token: IngestToken,
-        expires_at: Option<Duration>,
+        expires_at: Option<Timestamp>,
         resource: ResourceDescription,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<()> {
         let gateway_tun = self.tun_ip_config.context("TUN device not configured")?;
 
-        let expires_at = expires_at.map(|d| self.unix_ts_clock.instant_at(d, now));
-        let expires_in = expires_at.map(|e| e.saturating_duration_since(now));
+        let expires_in = expires_at.map(|e| e.duration_since(now));
 
         tracing::info!(
             cid = %client.id,
@@ -472,11 +468,10 @@ impl GatewayState {
         &mut self,
         client: ClientId,
         resource: ResourceId,
-        expires_at: Duration,
-        now: Instant,
+        new_expiry: Timestamp,
+        now: Timestamp,
     ) -> Result<()> {
-        let new_expiry = self.unix_ts_clock.instant_at(expires_at, now);
-        let expires_in = new_expiry.saturating_duration_since(now);
+        let expires_in = new_expiry.duration_since(now);
 
         tracing::info!(
             cid = %client,
@@ -497,7 +492,7 @@ impl GatewayState {
         &mut self,
         req: ResolveDnsRequest,
         resolve_result: Result<Vec<IpAddr>, Arc<anyhow::Error>>,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<()> {
         use p2p_control::dns_resource_nat;
 
@@ -569,7 +564,7 @@ impl GatewayState {
         Ok(())
     }
 
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         iter::empty()
             .chain(self.authorization_rejections.poll_timeout())
             .chain(self.node.poll_timeout())
@@ -577,7 +572,7 @@ impl GatewayState {
             .min()
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.node.handle_timeout(now);
         self.drain_node_events();
 
@@ -655,6 +650,9 @@ impl GatewayState {
                         excluded_relay_ids: blocked,
                     });
                 }
+                snownet::Event::SocketTaken => {
+                    self.buffered_events.push_back(GatewayEvent::SocketTaken)
+                }
             }
         }
 
@@ -673,6 +671,13 @@ impl GatewayState {
                     candidates,
                 })
         }
+    }
+
+    pub fn reset(&mut self, now: Timestamp, reason: &str) {
+        tracing::info!("Resetting network state ({reason})");
+
+        self.node.reset(now);
+        self.drain_node_events();
     }
 
     pub fn poll_transmit(&mut self) -> Option<snownet::Transmit> {
@@ -727,7 +732,7 @@ impl GatewayState {
         &mut self,
         to_remove: BTreeSet<RelayId>,
         to_add: BTreeSet<(RelayId, RelaySocket, String, String, String)>,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.node.update_relays(to_remove, &to_add, now);
         self.drain_node_events()
@@ -736,7 +741,7 @@ impl GatewayState {
     /// Sets the local sockets to advertise as host candidates in addition to the ones learned from relays.
     ///
     /// Sockets on IPs that route through the tunnel are rejected.
-    pub fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Instant) {
+    pub fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Timestamp) {
         self.node
             .set_additional_host_candidates(crate::additional_host_candidates(sockets), now);
         self.drain_node_events()
@@ -809,7 +814,7 @@ fn encrypt_packet(
     packet: IpPacket,
     cid: ClientId,
     node: &mut Node<ClientId, RelayId>,
-    now: Instant,
+    now: Timestamp,
 ) -> Result<Option<snownet::Transmit>> {
     let Some(batch) = encapsulate(&packet, cid, node, now)? else {
         return Ok(None);
@@ -822,7 +827,7 @@ fn encapsulate<'n>(
     packet: &IpPacket,
     cid: ClientId,
     node: &'n mut Node<ClientId, RelayId>,
-    now: Instant,
+    now: Timestamp,
 ) -> Result<Option<snownet::EncapsulateBatch<'n>>> {
     match node.encapsulate(cid, packet, now) {
         Ok(batch) => Ok(batch),

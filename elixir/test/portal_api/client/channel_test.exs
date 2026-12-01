@@ -15,6 +15,7 @@ defmodule PortalAPI.Client.ChannelTest do
   import Portal.GroupFixtures
   import Portal.IdentityFixtures
   import Portal.MembershipFixtures
+  import Portal.MetricsFixtures
   import Portal.PolicyFixtures
   import Portal.RelayFixtures
   import Portal.ResourceFixtures
@@ -30,6 +31,7 @@ defmodule PortalAPI.Client.ChannelTest do
     socket_module =
       case channel do
         PortalAPI.Client.V2.Channel -> PortalAPI.Client.V2.Socket
+        PortalAPI.Client.V4.Channel -> PortalAPI.Client.V4.Socket
         PortalAPI.Client.V3.Channel -> PortalAPI.Client.V3.Socket
         PortalAPI.Client.Channel -> PortalAPI.Client.Socket
       end
@@ -205,14 +207,14 @@ defmodule PortalAPI.Client.ChannelTest do
     end
 
     if constant_time = tags[:device_lookup_constant_time] do
-      Portal.Config.put_env_override(PortalAPI.Client.Channel.Shared,
+      Portal.Config.put_env_override(PortalAPI.Client.Protocol,
         device_lookup_constant_time: constant_time
       )
     end
 
     start_supervised!(
       {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Channel.policy_authorization_queue_opts(),
+       Keyword.merge(PortalAPI.Client.Protocol.policy_authorization_queue_opts(),
          callers: [self()],
          flush_on_terminate: false
        )}
@@ -481,6 +483,20 @@ defmodule PortalAPI.Client.ChannelTest do
       assert is_number(online_at)
     end
 
+    test "tracks a legacy client as serving no site and having a TUN interface", %{
+      account: account,
+      client: client,
+      subject: subject
+    } do
+      join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      assert %{metas: [meta]} = Map.fetch!(Presence.Devices.Account.list(account.id), client.id)
+      assert meta.site_ids == []
+      assert meta.capabilities == [:tun]
+      assert meta.proto_min == meta.proto_max
+    end
+
     test "after_join enqueues the session and a flush persists it", %{
       client: client,
       subject: subject
@@ -635,6 +651,140 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_push "init", %{account_slug: account_slug}
       assert account_slug == account.slug
+    end
+
+    test "sends no metrics config on older channels", %{
+      client: client,
+      subject: subject
+    } do
+      metrics_rule_fixture()
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+
+      assert_push "init", init
+      refute Map.has_key?(init, :metrics)
+      refute_push "metrics_config", _payload
+
+      send(socket.channel_pid, :refresh_metrics_token)
+      refute_push "metrics_config", _payload
+    end
+
+    test "sends no metrics token without an ingest URL", %{
+      client: client,
+      subject: subject
+    } do
+      metrics_rule_fixture()
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _init_payload
+      assert_push "metrics_config", %{endpoint: nil, token: nil, patterns: []}
+
+      send(socket.channel_pid, :refresh_metrics_token)
+      assert_push "metrics_config", %{endpoint: nil, token: nil, patterns: []}
+    end
+
+    test "sends no metrics token while no rule matches the client", %{
+      client: client,
+      subject: subject
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      metrics_rule_fixture(match: %{"device_type" => "gateway"})
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", init
+      refute Map.has_key?(init, :metrics)
+      assert_push "metrics_config", %{token: nil, export_interval_secs: 60, patterns: []}
+
+      send(socket.channel_pid, :refresh_metrics_token)
+      assert_push "metrics_config", %{token: nil, patterns: []}
+    end
+
+    test "sends a metrics token after init and refreshes it", %{
+      account: account,
+      client: client,
+      subject: subject
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      metrics_rule_fixture(match: %{"account_id" => account.id}, patterns: ["b"])
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+
+      assert_push "init", _init_payload
+
+      assert_push "metrics_config", %{
+        endpoint: "https://otlp.example.com/v1/metrics",
+        export_interval_secs: 60,
+        patterns: ["b"],
+        token: token
+      }
+
+      claims = JOSE.JWT.peek_payload(token).fields
+      assert {:ok, version} = Portal.Version.fetch_version(subject.context.user_agent)
+      assert claims["account_id"] == account.id
+      assert claims["account_slug"] == account.slug
+      assert claims["device_id"] == client.id
+      assert claims["device_type"] == "client"
+      assert claims["device_version"] == version
+      assert claims["metrics"] == ["b"]
+      refute Map.has_key?(claims, "label_devices")
+      refute Map.has_key?(claims, "actor_id")
+
+      plan = account |> Portal.Billing.plan_type() |> Atom.to_string()
+      metrics_rule_fixture(match: %{"plan" => plan}, patterns: ["b", "a"])
+      send(socket.channel_pid, :refresh_metrics_token)
+
+      assert_push "metrics_config", %{patterns: ["a", "b"], token: token}
+      assert JOSE.JWT.peek_payload(token).fields["metrics"] == ["a", "b"]
+    end
+
+    test "labels the client and its actor when a rule targets the actor, at the shortest export interval", %{
+      account: account,
+      actor: actor,
+      client: client,
+      subject: subject
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      metrics_rule_fixture(match: %{"account_id" => account.id}, patterns: ["b"], export_interval_secs: 30)
+      metrics_rule_fixture(match: %{"actor_id" => actor.id}, patterns: ["*"], export_interval_secs: 10)
+      metrics_rule_fixture(match: %{"device_id" => client.id}, patterns: ["c"], expires_at: DateTime.add(DateTime.utc_now(), -1, :day))
+      join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+
+      assert_push "init", _init_payload
+      assert_push "metrics_config", %{export_interval_secs: 10, patterns: ["*", "b"], token: token}
+
+      claims = JOSE.JWT.peek_payload(token).fields
+      assert claims["label_devices"] == true
+      assert claims["actor_id"] == actor.id
+      assert claims["device_id"] == client.id
+    end
+
+    test "pushes the metrics config when a rule that matched or matches the client changes", %{
+      account: account,
+      actor: actor,
+      client: client,
+      subject: subject
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _init_payload
+      assert_push "metrics_config", %{token: nil}
+
+      other = metrics_rule_fixture(match: %{"actor_id" => actor_fixture(account: account).id})
+      send(socket.channel_pid, %Changes.Change{lsn: 100, op: :insert, struct: other})
+      refute_push "metrics_config", _payload
+
+      rule = metrics_rule_fixture(match: %{"actor_id" => actor.id}, patterns: ["a"])
+      send(socket.channel_pid, %Changes.Change{lsn: 101, op: :insert, struct: rule})
+
+      assert_push "metrics_config", %{token: token, patterns: ["a"]}
+      assert JOSE.JWT.peek_payload(token).fields["metrics"] == ["a"]
+
+      updated = rule |> Ecto.Changeset.change(match: other.match) |> Repo.update!()
+      send(socket.channel_pid, %Changes.Change{lsn: 102, op: :update, old_struct: rule, struct: updated})
+
+      assert_push "metrics_config", %{token: nil, patterns: []}
+
+      send(socket.channel_pid, %Changes.Change{lsn: 103, op: :delete, old_struct: updated})
+      refute_push "metrics_config", _payload
+
+      send(socket.channel_pid, %Changes.Change{lsn: 101, op: :insert, struct: rule})
+      refute_push "metrics_config", _payload
     end
 
     test "sends actor name in init message", %{
@@ -1634,6 +1784,75 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_push "disconnect", %{reason: "token_expired"}
       assert_receive {:EXIT, _pid, :shutdown}
+    end
+
+    test "a device with a key replaces its other connections", %{client: client, subject: subject} do
+      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      :ok = PG.join(client.id)
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a 1.6.0 Client without a key closes when it finds a connection already there", %{
+      client: client,
+      subject: subject
+    } do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(client.id)
+      join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
+    end
+
+    test "a 1.6.0 Client without a key stays when an older Client connects", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
+      :ok = PG.join(client.id)
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
+    end
+
+    test "an older Client ends when another older Client connects", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(client, subject, client_version: "1.5.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :replaced)
+
+      assert_push "disconnect", %{reason: "token_expired"}
+      assert_receive {:EXIT, _pid, _reason}
+    end
+
+    test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      :ok = PG.join(client.id)
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
+    end
+
+    test "a duplicate connection of a device with a key closes", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, :duplicate_connection)
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_push "disconnect", _payload
     end
 
     test "targeted disconnect stops the channel whose session_ref matches", %{
@@ -2739,7 +2958,7 @@ defmodule PortalAPI.Client.ChannelTest do
         )
 
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
 
       membership =
         membership_fixture(
@@ -2784,7 +3003,7 @@ defmodule PortalAPI.Client.ChannelTest do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
 
       membership_fixture(account: account, actor: actor, group: group)
 
@@ -2817,7 +3036,7 @@ defmodule PortalAPI.Client.ChannelTest do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
       membership_fixture(account: account, actor: actor, group: group)
 
       socket = join_channel(client, subject, attested?: true)
@@ -3578,30 +3797,6 @@ defmodule PortalAPI.Client.ChannelTest do
     end
   end
 
-  describe "handle_info/2 ice_candidates" do
-    test "pushes ice_candidates message", %{
-      client: client,
-      gateway: gateway,
-      subject: subject
-    } do
-      socket = join_channel(client, subject)
-      assert_push "init", _init_payload
-      candidates = ["foo", "bar"]
-
-      send(
-        socket.channel_pid,
-        {:ice_candidates, gateway.id, candidates}
-      )
-
-      assert_push "ice_candidates", payload
-
-      assert payload == %{
-               candidates: candidates,
-               gateway_id: gateway.id
-             }
-    end
-  end
-
   describe "public_key_changed" do
     test "tells the peers of a client that joins with a new key", %{
       account: account,
@@ -3695,63 +3890,51 @@ defmodule PortalAPI.Client.ChannelTest do
     end
   end
 
-  describe "handle_info/2 invalidate_ice_candidates" do
-    test "pushes invalidate_ice_candidates message", %{
+  describe "handle_info/2 ice candidates" do
+    test "pushes candidates from a gateway", %{client: client, gateway: gateway, subject: subject} do
+      socket = join_channel(client, subject)
+      assert_push "init", _
+
+      for tag <- [:ice_candidates, :invalidate_ice_candidates] do
+        send(socket.channel_pid, {tag, %{id: gateway.id, type: :gateway}, ["cand1"]})
+
+        event = Atom.to_string(tag)
+        assert_push ^event, payload
+        assert payload == %{gateway_id: gateway.id, candidates: ["cand1"]}
+      end
+    end
+
+    test "names candidates from a gateway after the gateway from version 4", %{
       client: client,
       gateway: gateway,
       subject: subject
     } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+
+      send(socket.channel_pid, {:ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
+
+      send(socket.channel_pid, {:invalidate_ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "invalidate_gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
+    end
+
+    test "pushes candidates from a client", %{client: client, subject: subject} do
       socket = join_channel(client, subject)
-      assert_push "init", _init_payload
-      candidates = ["foo", "bar"]
+      assert_push "init", _
+      source_client_id = Ecto.UUID.generate()
+
+      send(socket.channel_pid, {:ice_candidates, %{id: source_client_id, type: :client}, ["cand1"]})
+      assert_push "client_ice_candidates", payload
+      assert payload == %{client_id: source_client_id, candidates: ["cand1"]}
 
       send(
         socket.channel_pid,
-        {:invalidate_ice_candidates, gateway.id, candidates}
+        {:invalidate_ice_candidates, %{id: source_client_id, type: :client}, ["cand1"]}
       )
 
-      assert_push "invalidate_ice_candidates", payload
-
-      assert payload == %{
-               candidates: candidates,
-               gateway_id: gateway.id
-             }
-    end
-  end
-
-  describe "handle_info/2 :client_ice_candidates" do
-    test "pushes client_ice_candidates to the socket", %{
-      client: client,
-      subject: subject
-    } do
-      socket = join_channel(client, subject)
-      assert_push "init", _
-      candidates = ["cand1", "cand2"]
-      source_client_id = Ecto.UUID.generate()
-
-      send(socket.channel_pid, {:client_ice_candidates, source_client_id, candidates})
-      :sys.get_state(socket.channel_pid)
-
-      assert_push "client_ice_candidates", payload
-      assert payload == %{client_id: source_client_id, candidates: candidates}
-    end
-  end
-
-  describe "handle_info/2 :invalidate_client_ice_candidates" do
-    test "pushes invalidate_client_ice_candidates to the socket", %{
-      client: client,
-      subject: subject
-    } do
-      socket = join_channel(client, subject)
-      assert_push "init", _
-      candidates = ["cand1", "cand2"]
-      source_client_id = Ecto.UUID.generate()
-
-      send(socket.channel_pid, {:invalidate_client_ice_candidates, source_client_id, candidates})
-      :sys.get_state(socket.channel_pid)
-
       assert_push "invalidate_client_ice_candidates", payload
-      assert payload == %{client_id: source_client_id, candidates: candidates}
+      assert payload == %{client_id: source_client_id, candidates: ["cand1"]}
     end
   end
 
@@ -3776,7 +3959,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "gateway_id" => gateway.id
       })
 
-      assert_receive {:ice_candidates_from_client, client_id, ^candidates}, 200
+      assert_receive {:ice_candidates, %{type: :client, id: client_id}, ^candidates}, 200
       assert client_id == client.id
     end
   end
@@ -3802,7 +3985,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "gateway_id" => gateway.id
       })
 
-      assert_receive {:invalidate_ice_candidates_from_client, client_id, ^candidates}, 200
+      assert_receive {:invalidate_ice_candidates, %{type: :client, id: client_id}, ^candidates}, 200
       assert client_id == client.id
     end
   end
@@ -3828,7 +4011,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      assert_receive {:client_ice_candidates, sending_client_id, ^candidates}, 200
+      assert_receive {:ice_candidates, %{type: :client, id: sending_client_id}, ^candidates}, 200
       assert sending_client_id == client.id
     end
 
@@ -3849,7 +4032,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "does not forward to an online client without an authorization", %{
@@ -3868,7 +4051,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "does not forward to a client in another account", %{
@@ -3886,7 +4069,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => other_client.id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "drops oversized candidates and caps the count", %{
@@ -3922,7 +4105,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      assert_receive {:client_ice_candidates, _sending_client_id, candidates}, 200
+      assert_receive {:ice_candidates, %{type: :client, id: _sending_client_id}, candidates}, 200
       assert candidates == Enum.take(valid, 64)
 
       assert_receive {:ice_candidates_dropped, %{count: 1},
@@ -3955,7 +4138,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      assert_receive {:invalidate_client_ice_candidates, sending_client_id, ^candidates}, 200
+      assert_receive {:invalidate_ice_candidates, %{type: :client, id: sending_client_id}, ^candidates}, 200
       assert sending_client_id == client.id
     end
 
@@ -4005,7 +4188,7 @@ defmodule PortalAPI.Client.ChannelTest do
         reason: :offline
       }
 
-      refute_receive {:invalidate_client_ice_candidates, _, _}
+      refute_receive {:invalidate_ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "stops forwarding after the outbound authorization is deleted", %{
@@ -4028,7 +4211,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "keeps forwarding when a superseded outbound authorization is deleted", %{
@@ -4053,7 +4236,7 @@ defmodule PortalAPI.Client.ChannelTest do
       })
 
       client_id = client.id
-      assert_receive {:client_ice_candidates, ^client_id, ["cand1"]}, 500
+      assert_receive {:ice_candidates, %{type: :client, id: ^client_id}, ["cand1"]}, 500
     end
 
     test "stops forwarding after the outbound authorization fails to persist", %{
@@ -4076,7 +4259,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "forwards to a client with an outbound authorization hydrated on join", %{
@@ -4101,7 +4284,7 @@ defmodule PortalAPI.Client.ChannelTest do
       })
 
       client_id = client.id
-      assert_receive {:client_ice_candidates, ^client_id, ["cand1"]}, 500
+      assert_receive {:ice_candidates, %{type: :client, id: ^client_id}, ["cand1"]}, 500
     end
 
     test "stops forwarding after the outbound authorization expires and is pruned", %{
@@ -4124,7 +4307,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client.id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "stops forwarding to the initiator after the inbound authorization is deleted", %{
@@ -4156,7 +4339,7 @@ defmodule PortalAPI.Client.ChannelTest do
       })
 
       client_id = client.id
-      assert_receive {:client_ice_candidates, ^client_id, ["before-delete"]}, 500
+      assert_receive {:ice_candidates, %{type: :client, id: ^client_id}, ["before-delete"]}, 500
 
       send(socket.channel_pid, %Changes.Change{lsn: 100, op: :delete, old_struct: pa})
       assert_push "reject_access", %{client_id: ^initiating_client_id}
@@ -4166,7 +4349,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => initiating_client_id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
   end
 
@@ -4418,7 +4601,7 @@ defmodule PortalAPI.Client.ChannelTest do
     } do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
       trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, require_attestation: true)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
 
       attested_until = DateTime.add(DateTime.utc_now(), 10, :second)
       socket = join_channel(client, subject, attested?: true, attested_until: attested_until)
@@ -4771,6 +4954,14 @@ defmodule PortalAPI.Client.ChannelTest do
       assert {:ok, responder_claims, _account} = Portal.FlowLogToken.verify(payload.responder_token)
       assert responder_claims["uploads_enabled"] == true
       assert responder_claims["role"] == "responder"
+      assert responder_claims["resource_type"] == Atom.to_string(resource.type)
+      assert responder_claims["initiator_actor_email"] == subject.actor.email
+      assert responder_claims["initiator_device_serial"] == client.device_serial
+
+      assert responder_claims["initiator_ips"] == [
+               Portal.Types.IP.to_string(client.ipv4),
+               Portal.Types.IP.to_string(client.ipv6)
+             ]
 
       send(
         channel_pid,
@@ -6585,7 +6776,7 @@ defmodule PortalAPI.Client.ChannelTest do
       }
 
       push(socket, "broadcast_ice_candidates", attrs)
-      refute_receive {:ice_candidates_from_client, _client_id, _candidates}
+      refute_receive {:ice_candidates, %{type: :client, id: _client_id}, _candidates}
     end
 
     test "broadcasts :ice_candidates message to all gateways", %{
@@ -6612,8 +6803,28 @@ defmodule PortalAPI.Client.ChannelTest do
 
       push(socket, "broadcast_ice_candidates", attrs)
 
-      assert_receive {:ice_candidates_from_client, client_id, ^candidates}, 200
+      assert_receive {:ice_candidates, %{type: :client, id: client_id}, ^candidates}, 200
       assert client.id == client_id
+    end
+
+    test "delivers to at most 64 gateways", %{client: client, subject: subject} do
+      socket = join_channel(client, subject)
+      assert_push "init", %{resources: _, relays: _, interface: _}
+
+      other_ids = for _ <- 1..63, do: Ecto.UUID.generate()
+      last_id = Ecto.UUID.generate()
+      dropped_id = Ecto.UUID.generate()
+      :ok = PG.register(last_id)
+      :ok = PG.register(dropped_id)
+
+      push(socket, "broadcast_ice_candidates", %{
+        "candidates" => ["foo"],
+        "gateway_ids" => other_ids ++ [last_id, dropped_id]
+      })
+
+      assert_receive {:ice_candidates, %{type: :client, id: client_id}, ["foo"]}, 200
+      assert client_id == client.id
+      refute_receive {:ice_candidates, _, _}
     end
   end
 
@@ -6632,7 +6843,7 @@ defmodule PortalAPI.Client.ChannelTest do
       }
 
       push(socket, "broadcast_invalidated_ice_candidates", attrs)
-      refute_receive {:invalidate_ice_candidates_from_client, _client_id, _candidates}
+      refute_receive {:invalidate_ice_candidates, %{type: :client, id: _client_id}, _candidates}
     end
 
     test "broadcasts :invalidate_ice_candidates message to all gateways", %{
@@ -6658,7 +6869,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       push(socket, "broadcast_invalidated_ice_candidates", attrs)
 
-      assert_receive {:invalidate_ice_candidates_from_client, client_id, ^candidates}, 200
+      assert_receive {:invalidate_ice_candidates, %{type: :client, id: client_id}, ^candidates}, 200
       assert client.id == client_id
     end
   end
@@ -6767,24 +6978,28 @@ defmodule PortalAPI.Client.ChannelTest do
                     expires_at: target_expires_at
                   } = target_payload
 
-      # The target gets the full resource view (id/type/name/filters/...) and
-      # the initiator's subject (actor) view — mirroring what we send the gateway
-      # in authorize_flow so connlib can enforce filters and surface who's
-      # connecting.
+      # The target gets the full resource view so connlib can enforce filters.
       pool_resource_id = pool_resource.id
       assert %{id: ^pool_resource_id, type: :static_device_pool} = target_payload.resource
       assert is_list(target_payload.resource.filters)
+      refute Map.has_key?(target_payload, :subject)
 
-      assert %{
-               actor_id: actor_id,
-               actor_email: actor_email,
-               actor_name: actor_name,
-               auth_provider_id: _
-             } = target_payload.subject
+      assert {:ok, claims, _account} = Portal.FlowLogToken.verify(target_payload.flow_logs_ingest_token)
+      assert claims["role"] == "responder"
+      assert claims["initiator_actor_id"] == subject.actor.id
+      assert claims["initiator_actor_name"] == subject.actor.name
 
-      assert actor_id == subject.actor.id
-      assert actor_email == subject.actor.email
-      assert actor_name == subject.actor.name
+      for claim <- ~w[initiator_actor_email initiator_auth_provider_id initiator_device_serial
+                      initiator_device_uuid initiator_device_identifier_for_vendor
+                      initiator_device_firebase_installation_id] do
+        refute Map.has_key?(claims, claim)
+      end
+
+      assert {:ok, initiator_claims, _account} =
+               Portal.FlowLogToken.verify(source_payload.flow_logs_ingest_token)
+
+      assert initiator_claims["initiator_actor_email"] == subject.actor.email
+      assert initiator_claims["initiator_device_serial"] == client.device_serial
 
       refute Map.has_key?(target_payload, :client_fqdns)
       assert is_integer(target_expires_at)
@@ -7979,7 +8194,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client_id
       })
 
-      refute_receive {:client_ice_candidates, _, _}, 200
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}, 200
 
       send(ack_to, {:authorized, ref, %{use_iceless: false, name: target_client.name, slug: target_client.slug}})
       assert_push "client_device_access_authorized", %{client_id: ^target_client_id}
@@ -7990,7 +8205,7 @@ defmodule PortalAPI.Client.ChannelTest do
       })
 
       client_id = client.id
-      assert_receive {:client_ice_candidates, ^client_id, ["after-ack"]}, 500
+      assert_receive {:ice_candidates, %{type: :client, id: ^client_id}, ["after-ack"]}, 500
     end
 
     test "stops forwarding the initiator's ICE candidates when the authorization fails to persist",
@@ -8038,7 +8253,7 @@ defmodule PortalAPI.Client.ChannelTest do
       })
 
       client_id = client.id
-      assert_receive {:client_ice_candidates, ^client_id, ["before-failure"]}, 500
+      assert_receive {:ice_candidates, %{type: :client, id: ^client_id}, ["before-failure"]}, 500
 
       policy =
         Portal.Repo.one!(from(p in Portal.Policy, where: p.resource_id == ^pool_resource.id))
@@ -8054,7 +8269,7 @@ defmodule PortalAPI.Client.ChannelTest do
         "client_id" => target_client_id
       })
 
-      refute_receive {:client_ice_candidates, _, _}
+      refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
 
     test "denies the initiator with :offline when the target never acks", %{
@@ -9411,6 +9626,19 @@ defmodule PortalAPI.Client.ChannelTest do
     end
   end
 
+  describe "join/3 with a gateway in a listed pool" do
+    test "lists no gateway", %{account: account, client: client, group: group, subject: subject} do
+      subject = put_user_agent(subject, "Mac OS/14 apple-client/1.5.16")
+      pool_resource = device_pool_resource_fixture(account: account, devices: [gateway_fixture(account: account)])
+      policy_fixture(account: account, group: group, resource: pool_resource)
+
+      join_channel(client, subject)
+      assert_push "init", %{resources: resources}
+
+      assert %{devices: []} = Enum.find(resources, &(&1.id == pool_resource.id))
+    end
+  end
+
   describe "handle_info/2 :reject_access" do
     # Same eviction semantics as the gateway channel's :reject_access handler —
     # see `PortalAPI.Gateway.ChannelTest` for branch-by-branch coverage of
@@ -9648,7 +9876,7 @@ defmodule PortalAPI.Client.ChannelTest do
       assert payload.resource.id == pool_resource.id
       assert_receive {:authorized, ^ref, %{receiver_id: receiver_id}}
       assert receiver_id == target_client.id
-      assert payload.subject == rendered_subject
+      refute Map.has_key?(payload, :subject)
       assert payload.expires_at == DateTime.to_unix(expires_at, :second)
       refute Map.has_key?(payload, :policy_authorization_id)
       refute Map.has_key?(payload, :authorization_expires_at)
@@ -10486,5 +10714,6 @@ defmodule PortalAPI.Client.ChannelTest do
     while_down.()
     start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
   end
+
 
 end

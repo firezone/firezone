@@ -1732,7 +1732,7 @@ defmodule PortalWeb.Resources do
         end
 
       from(c in Device, as: :devices)
-      |> where([devices: d], d.type == :client)
+      |> where(^Resource.DeviceMembershipCriteria.targets())
       |> where([devices: d], d.id in ^device_ids)
       |> Safe.scoped(subject)
       |> Safe.all()
@@ -1826,7 +1826,7 @@ defmodule PortalWeb.Resources do
 
     defp count_criteria_devices(criteria, subject) do
       from(d in Portal.Device, as: :devices)
-      |> where([devices: d], d.type == :client)
+      |> where(^Resource.DeviceMembershipCriteria.targets())
       |> Resource.DeviceMembershipCriteria.where_members(
         criteria,
         Resource.DeviceMembershipCriteria.scope(criteria, subject)
@@ -1964,7 +1964,7 @@ defmodule PortalWeb.Resources do
     def insert_policy(attrs, subject) do
       changeset =
         %Portal.Policy{}
-        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled require_attestation postures]a)
+        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust postures]a)
         |> validate_required(~w[group_id resource_id]a)
         |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
         |> Portal.Policy.changeset()

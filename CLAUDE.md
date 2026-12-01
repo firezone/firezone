@@ -24,7 +24,7 @@ connlib spawns these components and its other IO on threads named `fz-*`, connec
 - `fz-eventloop`: holds the state and reads / writes from and to the channels connecting to the other threads
 - `fz-tun-rx` / `fz-tun-tx`: reading from / writing to the TUN device
 - `fz-udp-v4` / `fz-udp-v6`: IPv4 / IPv6 UDP traffic, with 1 task each for sending / receiving
-- `fz-crypto-{i}`: WireGuard encryption and decryption, one per two cores (at least 2)
+- `fz-crypto-{i}`: WireGuard encryption and decryption, one per two cores (at least 2, at most 8)
 - `fz-portal`: the WebSocket connection to the portal
 - `fz-dns`: forwarding DNS queries to upstream resolvers
 
@@ -32,6 +32,9 @@ connlib spawns these components and its other IO on threads named `fz-*`, connec
 
 For guidelines on generating or reviewing specific parts of the codebase, check for an `AGENT.md` file in the corresponding sub-directory.
 For example, for Rust code, check `rust/AGENT.md`; for Elixir code, check `elixir/AGENT.md`, etc.
+
+Comments describe the code as it is.
+Don't explain what it replaced or how it used to work; that belongs in the commit message.
 
 ## Code review guidelines
 

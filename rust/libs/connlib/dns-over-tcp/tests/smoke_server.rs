@@ -6,7 +6,6 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     process::Stdio,
     task::{Context, Poll, ready},
-    time::Instant,
 };
 
 use anyhow::{Context as _, Result};
@@ -39,7 +38,7 @@ async fn smoke() {
         .unwrap();
 
     let listen_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(100, 100, 111, 1), 53));
-    let mut dns_server = dns_over_tcp::Server::new(Instant::now());
+    let mut dns_server = dns_over_tcp::Server::new(jiff::Timestamp::now());
     dns_server.set_listen_addresses::<CLIENT_CONCURRENCY>(BTreeSet::from([listen_addr]));
     let mut eventloop = Eventloop::new(tun, dns_server);
 
@@ -138,7 +137,7 @@ impl Eventloop {
             for ip_packet in packets.drain() {
                 if self.dns_server.accepts(&ip_packet) {
                     self.dns_server.handle_inbound(ip_packet);
-                    self.dns_server.handle_timeout(Instant::now());
+                    self.dns_server.handle_timeout(jiff::Timestamp::now());
                 }
             }
         }

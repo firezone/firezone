@@ -29,8 +29,9 @@ use backoff::ExponentialBackoffBuilder;
 use ip_network::IpNetwork;
 use itertools::Itertools as _;
 use logging::sentry_layer;
-use phoenix_channel::{LoginUrl, PhoenixChannel, get_user_agent};
+use opentelemetry::KeyValue;
 use platform::RELEASE;
+use portal_socket::{LoginUrl, PortalSocket, get_user_agent};
 use secrecy::SecretString;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use telemetry::analytics;
@@ -625,8 +626,8 @@ fn connect(
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
 ) -> Result<Connection, ConnlibError> {
-    // Convert FFI DeviceInfo to internal phoenix_channel::DeviceInfo
-    let device_info = phoenix_channel::DeviceInfo {
+    // Convert FFI DeviceInfo to internal portal_socket::DeviceInfo
+    let device_info = portal_socket::DeviceInfo {
         device_uuid: device_info.device_uuid,
         device_serial: device_info.device_serial,
         identifier_for_vendor: device_info.identifier_for_vendor,
@@ -637,6 +638,13 @@ fn connect(
         .ok_or_else(|| anyhow!("Cannot authenticate without a token"))?;
 
     install_rustls_crypto_provider();
+
+    otel_metrics_export::install_meter_provider(|builder| {
+        builder.with_resource(telemetry::otel::default_resource_with([
+            KeyValue::new("service.name", platform::COMPONENT),
+            KeyValue::new("service.version", platform::VERSION),
+        ]))
+    });
 
     // Fail loudly rather than run a session with no logs and no flow-log spool.
     let flow_logs_dir = LOGGER
@@ -669,12 +677,10 @@ fn connect(
     )
     .context("Failed to create login URL")?;
 
-    let portal = PhoenixChannel::disconnected(
+    let portal = PortalSocket::disconnected(
         url,
-        Some(token),
+        token,
         get_user_agent(platform::COMPONENT, platform::VERSION),
-        "client",
-        (),
         || {
             ExponentialBackoffBuilder::default()
                 .with_max_elapsed_time(Some(platform::MAX_PARTITION_TIME))
@@ -692,14 +698,19 @@ fn connect(
         uploader
     });
 
-    let listen_port = client_shared::free_udp_port().context("Failed to find a free UDP port")?;
-    let config = client_shared::SessionConfig::new(listen_port)
+    let metrics_exporter = otel_metrics_export::Exporter::spawn(tcp_socket_factory.clone());
+
+    let config = client_shared::SessionConfig::default()
         .with_internet_resource_active(is_internet_resource_active)
         .with_additional_host_candidates(additional_host_candidates)
         .with_flow_logs_dir(flow_logs_dir);
-    let (session, events) =
-        client_shared::Session::connect(tcp_socket_factory, udp_socket_factory, portal, config)
-            .context("Failed to start connlib")?;
+    let (session, events) = client_shared::Session::connect(
+        tcp_socket_factory,
+        udp_socket_factory,
+        portal,
+        config,
+        metrics_exporter,
+    );
 
     analytics::new_session(device_id, api_url);
 
@@ -717,8 +728,6 @@ fn start_telemetry_inner(tcp: Arc<dyn SocketFactory<TcpSocket>>) {
 
     telemetry::configure(tcp);
     telemetry::start("entrypoint", RELEASE, platform::DSN);
-
-    opentelemetry::global::set_meter_provider(telemetry::SentryMeterProvider::default());
 }
 
 #[uniffi::export]
