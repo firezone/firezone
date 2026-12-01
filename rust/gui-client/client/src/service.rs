@@ -828,11 +828,12 @@ impl<'a> Handler<'a> {
             ClientMsg::Disconnect => {
                 self.session = Session::None;
                 telemetry::set_account_slug(None);
-                self.dns_controller.deactivate()?;
 
                 // Always send `DisconnectedGracefully` even if we weren't connected,
                 // so this will be idempotent.
-                self.send_ipc(ServerMsg::DisconnectedGracefully).await?;
+                let sent = self.send_ipc(ServerMsg::DisconnectedGracefully).await;
+                self.dns_controller.deactivate()?;
+                sent?;
             }
             ClientMsg::ApplyAdvancedSettings(new) => {
                 self.apply_advanced_settings(new).await?;
