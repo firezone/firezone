@@ -52,7 +52,6 @@ pub(crate) enum Page {
     Diagnostics,
     About,
     Developer,
-    ColorPalette,
 }
 
 /// The state the window renders, shared with the Controller through [`crate::gui`].
@@ -224,8 +223,6 @@ pub(crate) fn app() -> impl IntoElement {
         Page::About => Page::About,
         Page::Developer if !developer_unlocked => Page::About,
         Page::Developer => Page::Developer,
-        Page::ColorPalette if !cfg!(debug_assertions) => Page::Overview,
-        Page::ColorPalette => Page::ColorPalette,
     };
     let title = match current {
         Page::Overview => "Firezone",
@@ -234,7 +231,6 @@ pub(crate) fn app() -> impl IntoElement {
         Page::Diagnostics => "Diagnostics",
         Page::About => "About",
         Page::Developer => "Developer",
-        Page::ColorPalette => "Colour Palette",
     };
     let content = match current {
         Page::Overview => pages::Overview(view_model.session).into_element(),
@@ -250,7 +246,6 @@ pub(crate) fn app() -> impl IntoElement {
             pages::developer_settings(view_model.developer_settings.unwrap_or_default())
                 .into_element()
         }
-        Page::ColorPalette => pages::color_palette().into_element(),
     };
 
     // A 1px frame of `border_strong` around the rounded window.

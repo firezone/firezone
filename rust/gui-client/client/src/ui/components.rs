@@ -52,7 +52,6 @@ pub(crate) enum Icon {
     Home,
     Information,
     Lock,
-    Palette,
     Settings,
     ShareForward,
 }
@@ -70,7 +69,6 @@ pub(crate) fn icon(icon: Icon, size: f32, color: Color) -> SvgViewer {
         Icon::Home => include_bytes!("../../assets/icons/home-line.svg"),
         Icon::Information => include_bytes!("../../assets/icons/information-line.svg"),
         Icon::Lock => include_bytes!("../../assets/icons/lock-line.svg"),
-        Icon::Palette => include_bytes!("../../assets/icons/palette-line.svg"),
         Icon::Settings => include_bytes!("../../assets/icons/settings-3-line.svg"),
         Icon::ShareForward => include_bytes!("../../assets/icons/share-forward-line.svg"),
     };
@@ -568,14 +566,6 @@ pub(crate) fn sidebar(
         .child(item(Icon::Database, "Diagnostics", Page::Diagnostics))
         .child(item(Icon::Information, "About", Page::About))
         .maybe_child(developer.then(|| item(Icon::Code, "Developer", Page::Developer)))
-        .maybe_child(cfg!(debug_assertions).then(|| {
-            rect()
-                .width(Size::fill())
-                .margin((10., 0., 0., 0.))
-                .padding((13., 0., 0., 0.))
-                .border(border_top(p.border))
-                .child(item(Icon::Palette, "Color Palette", Page::ColorPalette))
-        }))
 }
 
 /// A page that scrolls.
