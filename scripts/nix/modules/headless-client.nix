@@ -143,7 +143,6 @@ in
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
         DeviceAllow = [
           "/dev/net/tun"
-          # The device key is kept in the TPM.
           "/dev/tpmrm0 rw"
         ];
         StateDirectory = "dev.firezone.client";

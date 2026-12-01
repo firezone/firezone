@@ -12,7 +12,6 @@ AmbientCapabilities=CAP_NET_ADMIN
 # callers that hold CAP_SYS_PTRACE.
 CapabilityBoundingSet=CAP_CHOWN CAP_NET_ADMIN CAP_SYS_PTRACE
 DeviceAllow=/dev/net/tun
-# The device key is kept in the TPM.
 DeviceAllow=/dev/tpmrm0 rw
 LockPersonality=true
 LogsDirectory=dev.firezone.client

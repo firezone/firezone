@@ -121,7 +121,6 @@ in
         ];
         DeviceAllow = [
           "/dev/net/tun"
-          # The device key is kept in the TPM.
           "/dev/tpmrm0 rw"
         ];
         LogsDirectory = "dev.firezone.client";

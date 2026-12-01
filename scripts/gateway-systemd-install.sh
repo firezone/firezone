@@ -72,7 +72,6 @@ fi
 # Setup user and group
 sudo groupadd -f firezone
 id -u firezone >/dev/null 2>&1 || sudo useradd -r -g firezone -s /sbin/nologin firezone
-# Lets the Gateway keep its device key in the TPM.
 if getent group tss >/dev/null; then sudo usermod -aG tss firezone; fi
 
 sudo install -d -m 0755 -o root -g root /etc/firezone
