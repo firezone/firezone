@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fmt, future, marker::PhantomData};
 use std::{io, mem};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -87,6 +87,17 @@ struct Connected<TOutboundMsg> {
     read_deadline: Pin<Box<tokio::time::Sleep>>,
 
     pending_messages: VecDeque<TOutboundMsg>,
+
+    connected_at: Instant,
+}
+
+impl<T> Connected<T> {
+    fn record_end(&self, reason: &'static str) {
+        otel_instruments::portal_connection_duration().record(
+            self.connected_at.elapsed().as_secs_f64(),
+            &[opentelemetry::KeyValue::new("reason", reason)],
+        );
+    }
 }
 
 async fn create_and_connect_websocket(
@@ -309,6 +320,28 @@ enum InternalError {
 }
 
 impl InternalError {
+    fn disconnect_reason(&self) -> &'static str {
+        match self {
+            Self::ReadTimeout => "timeout",
+            Self::WsClose(frame) => close_frame_reason(frame.as_ref()),
+            Self::StreamClosed
+            | Self::WebSocket(
+                tungstenite::Error::Io(_)
+                | tungstenite::Error::Tls(_)
+                | tungstenite::Error::ConnectionClosed
+                | tungstenite::Error::AlreadyClosed
+                | tungstenite::Error::Protocol(
+                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+                ),
+            ) => "network_error",
+            Self::WebSocket(_)
+            | Self::Serde(_)
+            | Self::SocketConnection(_)
+            | Self::NoAddresses
+            | Self::ConnectTimeout => "other",
+        }
+    }
+
     /// Extracts the message of a client-certificate signing failure that happened during the TLS handshake.
     ///
     /// Signing with a platform key can fail for good, e.g. because the user declined the keystore prompt.
@@ -501,7 +534,10 @@ where
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
-            State::Connected(connected) => close_websocket(connected.stream).boxed(),
+            State::Connected(connected) => {
+                connected.record_end("closed_locally");
+                close_websocket(connected.stream).boxed()
+            }
             State::Connecting(_) | State::Closed => std::future::ready(Ok(())).boxed(),
         };
 
@@ -568,8 +604,9 @@ where
 
         match mem::replace(&mut self.state, State::Closed) {
             State::Connecting(_) => return Err(Connecting),
-            State::Connected(Connected { stream, .. }) => {
-                self.state = State::Closing(close_websocket(stream).boxed());
+            State::Connected(connected) => {
+                connected.record_end("closed_locally");
+                self.state = State::Closing(close_websocket(connected.stream).boxed());
             }
             State::Closing(stream) => {
                 self.state = State::Closing(stream);
@@ -587,6 +624,7 @@ where
                 stream,
                 read_deadline,
                 pending_messages,
+                ..
             } = match &mut self.state {
                 State::Connected(stream) => stream,
                 State::Closed => return Poll::Ready(Ok(Event::Closed)),
@@ -610,6 +648,7 @@ where
                             stream,
                             read_deadline: Box::pin(tokio::time::sleep(READ_TIMEOUT)),
                             pending_messages: VecDeque::with_capacity(MAX_BUFFERED_MESSAGES),
+                            connected_at: Instant::now(),
                         });
                         self.backoff = None;
                         self.was_connected = true;
@@ -725,7 +764,10 @@ where
                 Poll::Ready(Some(Ok(Message::Close(frame)))) => {
                     // Grab ownership of the `stream`.
                     let mut stream = match std::mem::replace(&mut self.state, State::Closed) {
-                        State::Connected(Connected { stream, .. }) => stream,
+                        State::Connected(connected) => {
+                            connected.record_end(close_frame_reason(frame.as_ref()));
+                            connected.stream
+                        }
                         State::Connecting(_) | State::Closing(_) | State::Closed => {
                             // Defense-in-depth: This should not happen but never know what kind of bugs we might introduce in the future.
                             debug_assert!(
@@ -801,7 +843,27 @@ where
     ///
     /// The [`PortalSocket::poll`] function will handle the error appropriately.
     fn handle_internal_error(&mut self, e: InternalError) {
+        if let State::Connected(connected) = &self.state {
+            connected.record_end(e.disconnect_reason());
+        }
+
         self.state = State::Connecting(future::ready(Err(e)).boxed())
+    }
+}
+
+fn close_frame_reason(frame: Option<&CloseFrame>) -> &'static str {
+    match frame.and_then(Error::from_close_frame) {
+        Some(Error::InvalidToken) => "invalid_token",
+        Some(Error::CertificateRejected(_)) => "certificate_revoked",
+        _ => "closed_by_portal",
+    }
+}
+
+impl<TOutboundMsg, TInboundMsg, TFinish> Drop for PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
+    fn drop(&mut self) {
+        if let State::Connected(connected) = &self.state {
+            connected.record_end("closed_locally");
+        }
     }
 }
 
