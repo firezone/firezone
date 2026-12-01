@@ -4,6 +4,7 @@ use connlib_model::{ClientId, GatewayId, RelayId};
 use ip_network::IpNetwork;
 use ip_network_table::IpNetworkTable;
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use snownet::Transmit;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,7 +12,7 @@ use std::{
     iter,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     ops::RangeBounds,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tracing::Span;
 
@@ -177,13 +178,16 @@ pub(crate) struct Nat {
     next_port: u16,
     bindings: Vec<Binding>,
     /// IPv6 destinations each host has sent to; the state backing [`FilterMode`] for IPv6.
-    sent_to6: BTreeMap<(IpAddr, SocketAddr), Instant>,
+    sent_to6: BTreeMap<(IpAddr, SocketAddr), Timestamp>,
 }
 
 /// How a NAT assigns public ports to new mappings.
 #[derive(Debug, Clone)]
 pub(crate) enum PortAssignment {
     /// A public port belongs to exactly one mapping, per [RFC 4787, REQ-3](https://datatracker.ietf.org/doc/html/rfc4787#section-4.2.1).
+    ///
+    /// Endpoint-dependent mappings always get a fresh port, which keeps them unpredictable to
+    /// peers, see [`direct_path_possible`].
     Compliant,
     /// Mappings of several internal sockets share a public port ("port overloading").
     ///
@@ -202,9 +206,9 @@ struct Binding {
     /// The destination of an endpoint-dependent mapping.
     destination: Option<SocketAddr>,
     /// Destinations this binding has sent to and when it last did; the state backing [`FilterMode`].
-    sent_to: BTreeMap<SocketAddr, Instant>,
+    sent_to: BTreeMap<SocketAddr, Timestamp>,
     /// When the binding last carried traffic that refreshes it.
-    refreshed_at: Instant,
+    refreshed_at: Timestamp,
 }
 
 impl Nat {
@@ -244,7 +248,7 @@ impl Nat {
         }
     }
 
-    fn egress(&mut self, src: SocketAddr, dst: SocketAddr, now: Instant) -> SocketAddr {
+    fn egress(&mut self, src: SocketAddr, dst: SocketAddr, now: Timestamp) -> SocketAddr {
         if dst.is_ipv6() {
             self.sent_to6.insert((src.ip(), dst), now);
 
@@ -252,9 +256,10 @@ impl Nat {
         }
 
         let timeout = self.expiry.timeout;
-        for _ in self.bindings.extract_if(.., |binding| {
-            now.duration_since(binding.refreshed_at) >= timeout
-        }) {}
+        for _ in self
+            .bindings
+            .extract_if(.., |binding| now >= binding.refreshed_at + timeout)
+        {}
 
         let destination = match self.mapping {
             Mapping::EndpointIndependent => None,
@@ -288,7 +293,9 @@ impl Nat {
     fn assign_port(&mut self, internal: SocketAddr, destination: Option<SocketAddr>) -> u16 {
         let preferred = internal.port();
         let keep = match self.assignment {
-            PortAssignment::Compliant => !self.is_held(preferred),
+            PortAssignment::Compliant => {
+                self.mapping == Mapping::EndpointIndependent && !self.is_held(preferred)
+            }
             PortAssignment::Overloading { seed } => {
                 let mut hasher = std::hash::DefaultHasher::new();
                 (seed, internal, destination).hash(&mut hasher);
@@ -315,9 +322,9 @@ impl Nat {
         self.bindings.iter().any(|binding| binding.port == port)
     }
 
-    fn ingress(&mut self, src: SocketAddr, dst: SocketAddr, now: Instant) -> Result<SocketAddr> {
+    fn ingress(&mut self, src: SocketAddr, dst: SocketAddr, now: Timestamp) -> Result<SocketAddr> {
         let timeout = self.expiry.timeout;
-        let fresh = move |sent_at: &Instant| now.duration_since(*sent_at) < timeout;
+        let fresh = move |sent_at: &Timestamp| now < *sent_at + timeout;
 
         let destination = match dst.ip() {
             IpAddr::V4(ip) => {
@@ -454,11 +461,11 @@ impl<T> Host<T> {
         self.latency
     }
 
-    pub(crate) fn receive(&mut self, transmit: Transmit, now: Instant) {
+    pub(crate) fn receive(&mut self, transmit: Transmit, now: Timestamp) {
         self.inbox.push(transmit, self.latency, now);
     }
 
-    pub(crate) fn poll_inbox(&mut self, now: Instant) -> Option<Transmit> {
+    pub(crate) fn poll_inbox(&mut self, now: Timestamp) -> Option<Transmit> {
         self.inbox.pop(now)
     }
 }
@@ -467,7 +474,7 @@ impl<T> Host<T>
 where
     T: PollTimeout,
 {
-    pub(crate) fn poll_timeout(&mut self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&mut self) -> Option<Timestamp> {
         if self.is_asleep() {
             return None;
         }
@@ -480,11 +487,11 @@ where
 }
 
 pub(crate) trait PollTimeout {
-    fn poll_timeout(&mut self) -> Option<Instant>;
+    fn poll_timeout(&mut self) -> Option<Timestamp>;
 }
 
 impl PollTimeout for RealClient {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         iter::empty()
             .chain(self.tunnel.alarm)
             .chain(self.tcp_dns_client.poll_timeout())
@@ -493,13 +500,13 @@ impl PollTimeout for RealClient {
 }
 
 impl PollTimeout for RealGateway {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.tunnel.alarm
     }
 }
 
 impl PollTimeout for RealRelay {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.server.poll_timeout()
     }
 }
@@ -743,7 +750,11 @@ impl RoutingTable {
     ///
     /// Returns the receiving host and the packet with the source it sees and the address it is
     /// delivered to, or `None` if the network drops the packet.
-    pub(crate) fn route(&mut self, transmit: Transmit, now: Instant) -> Option<(HostId, Transmit)> {
+    pub(crate) fn route(
+        &mut self,
+        transmit: Transmit,
+        now: Timestamp,
+    ) -> Option<(HostId, Transmit)> {
         let src = transmit
             .src
             .expect("`src` should always be set in these tests");
@@ -797,7 +808,7 @@ impl RoutingTable {
         &mut self,
         src: SocketAddr,
         dst: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<(HostId, SocketAddr)>> {
         let nat_at_dst = match dst.ip() {
             IpAddr::V4(ip) => self.nats.get_mut(&ip),
@@ -846,11 +857,11 @@ impl RoutingTable {
 /// When each link delivered a packet, by sending and receiving host.
 #[derive(Debug, Default)]
 pub(crate) struct LinkTraffic {
-    deliveries: BTreeMap<(HostId, HostId), Vec<Instant>>,
+    deliveries: BTreeMap<(HostId, HostId), Vec<Timestamp>>,
 }
 
 impl LinkTraffic {
-    pub(crate) fn record(&mut self, from: HostId, to: HostId, at: Instant) {
+    pub(crate) fn record(&mut self, from: HostId, to: HostId, at: Timestamp) {
         self.deliveries.entry((from, to)).or_default().push(at);
     }
 
@@ -859,7 +870,7 @@ impl LinkTraffic {
         &self,
         a: impl Into<HostId>,
         b: impl Into<HostId>,
-        window: impl RangeBounds<Instant>,
+        window: impl RangeBounds<Timestamp>,
     ) -> bool {
         let (a, b) = (a.into(), b.into());
 
@@ -920,6 +931,8 @@ mod tests {
         inbound_refreshes: false,
     };
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test]
     fn new_mapping_keeps_internal_port() {
         let mut nat = Nat::new(
@@ -930,7 +943,7 @@ mod tests {
             PortAssignment::Compliant,
         );
 
-        let public = nat.egress(HOST_1, SERVER_1, Instant::now());
+        let public = nat.egress(HOST_1, SERVER_1, T0);
 
         assert_eq!(public, SocketAddr::new(NAT_IP.into(), HOST_1.port()));
     }
@@ -944,10 +957,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Instant::now();
 
-        let first = nat.egress(HOST_1, SERVER_1, now);
-        let second = nat.egress(HOST_2, SERVER_1, now);
+        let first = nat.egress(HOST_1, SERVER_1, T0);
+        let second = nat.egress(HOST_2, SERVER_1, T0);
 
         assert_eq!(first.port(), HOST_1.port());
         assert_ne!(second.port(), HOST_2.port());
@@ -962,10 +974,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Instant::now();
 
-        let to_server_1 = nat.egress(HOST_1, SERVER_1, now);
-        let to_server_2 = nat.egress(HOST_1, SERVER_2, now);
+        let to_server_1 = nat.egress(HOST_1, SERVER_1, T0);
+        let to_server_2 = nat.egress(HOST_1, SERVER_2, T0);
 
         assert_eq!(to_server_1, to_server_2);
     }
@@ -979,10 +990,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Instant::now();
 
-        let to_server_1 = nat.egress(HOST_1, SERVER_1, now);
-        let to_server_2 = nat.egress(HOST_1, SERVER_2, now);
+        let to_server_1 = nat.egress(HOST_1, SERVER_1, T0);
+        let to_server_2 = nat.egress(HOST_1, SERVER_2, T0);
 
         assert_ne!(to_server_1, to_server_2);
     }
@@ -996,10 +1006,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Compliant,
         );
-        let now = Instant::now();
 
-        nat.egress(HOST_1, SERVER_1, now);
-        let public = nat.egress(HOST_2, SERVER_1, now + EXPIRY.timeout);
+        nat.egress(HOST_1, SERVER_1, T0);
+        let public = nat.egress(HOST_2, SERVER_1, T0 + EXPIRY.timeout);
 
         assert_eq!(public.port(), HOST_2.port());
     }
@@ -1013,10 +1022,9 @@ mod tests {
             EXPIRY,
             PortAssignment::Overloading { seed: SEED },
         );
-        let now = Instant::now();
 
-        let first = nat.egress(HOST_1, SERVER_1, now);
-        let second = nat.egress(HOST_2, SERVER_1, now);
+        let first = nat.egress(HOST_1, SERVER_1, T0);
+        let second = nat.egress(HOST_2, SERVER_1, T0);
 
         assert_eq!(first, second);
     }
@@ -1030,12 +1038,11 @@ mod tests {
             EXPIRY,
             PortAssignment::Overloading { seed: SEED },
         );
-        let now = Instant::now();
 
-        let public = nat.egress(HOST_1, SERVER_1, now);
-        nat.egress(HOST_2, SERVER_1, now + Duration::from_secs(1));
+        let public = nat.egress(HOST_1, SERVER_1, T0);
+        nat.egress(HOST_2, SERVER_1, T0 + Duration::from_secs(1));
         let internal = nat
-            .ingress(SERVER_1, public, now + Duration::from_secs(2))
+            .ingress(SERVER_1, public, T0 + Duration::from_secs(2))
             .unwrap();
 
         assert_eq!(internal, HOST_2);

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use bytecodec::{DecodeExt as _, EncodeExt as _};
+use jiff::{SignedDuration, Timestamp};
 use rand::{SeedableRng as _, rngs::StdRng};
 use relay_server_proto::{
     AddressFamily, AllocationPort, Attribute, ChannelData, ClientSocket, Command, PeerSocket,
@@ -9,7 +10,7 @@ use relay_server_proto::{
 use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroUsize;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 use stun_codec::rfc5389::attributes::{ErrorCode, MessageIntegrity, Nonce, Username};
 use stun_codec::rfc5389::errors::StaleNonce;
 use stun_codec::rfc5766::attributes::{
@@ -272,16 +273,16 @@ fn refuses_to_relay_unknown_payloads() {
 
 #[test]
 fn success_responses_renew_the_nonce() {
-    let nonce_window = Duration::from_secs(10 * 60);
+    let nonce_window = SignedDuration::from_secs(10 * 60);
     let mut relay = TestRelay::new();
 
-    relay.now_utc += nonce_window;
+    relay.now += nonce_window;
     relay.nonce = relay
         .allocate()
         .get_attribute::<Nonce>()
         .cloned()
         .expect("a success response carries a nonce");
-    relay.now_utc += nonce_window;
+    relay.now += nonce_window;
 
     assert_eq!(
         relay.send(REFRESH, []).class(),
@@ -405,7 +406,7 @@ fn request_budget_refills_over_time() {
     let mut relay = TestRelay::with_allocation();
     while relay.try_send(REFRESH, []).is_some() {}
 
-    relay.now += Duration::from_secs(1);
+    relay.now += SignedDuration::from_secs(1);
     let answered = (0..1000)
         .filter(|_| relay.try_send(REFRESH, []).is_some())
         .count();
@@ -453,7 +454,7 @@ fn clients_over_budget_get_no_response_to_any_stun_message() {
     let bytes = MessageEncoder::new().encode_into_bytes(allocate).unwrap();
     relay
         .server
-        .handle_client_input(&bytes, relay.client, relay.now, relay.now_utc);
+        .handle_client_input(&bytes, relay.client, relay.now);
 
     assert_eq!(relay.server.next_command(), None);
 }
@@ -462,11 +463,11 @@ fn clients_over_budget_get_no_response_to_any_stun_message() {
 fn idle_request_budgets_are_released() {
     let mut relay = TestRelay::with_allocation();
     let budget_deadline = relay.server.poll_timeout().unwrap();
-    assert!(budget_deadline <= relay.now + Duration::from_secs(1));
+    assert!(budget_deadline <= relay.now + SignedDuration::from_secs(1));
 
     relay.server.handle_timeout(budget_deadline);
 
-    assert!(relay.server.poll_timeout().unwrap() > relay.now + Duration::from_secs(60));
+    assert!(relay.server.poll_timeout().unwrap() > relay.now + SignedDuration::from_secs(60));
 }
 
 #[test]
@@ -572,7 +573,7 @@ fn refreshing_an_expired_channel_binds_it_again() {
     else {
         panic!("the relay binds the channel");
     };
-    relay.now += Duration::from_secs(600);
+    relay.now += SignedDuration::from_secs(600);
     relay.server.handle_timeout(relay.now);
     assert!(matches!(
         relay.next_command(),
@@ -627,7 +628,7 @@ fn userspace_datapath_drops_traffic_above_throughput_limit() {
     // The 250ms burst tolerance admits 126 packets (0 - 250ms ahead) per direction.
     assert_eq!(to_peer, 126);
     assert_eq!(to_client, 126);
-    relay.now += Duration::from_millis(20);
+    relay.now += SignedDuration::from_millis(20);
     assert!(relay.send_channel_data(channel, &payload).is_some());
 }
 
@@ -640,8 +641,7 @@ struct TestRelay {
     client: ClientSocket,
     username: Username,
     nonce: Nonce,
-    now: Instant,
-    now_utc: SystemTime,
+    now: Timestamp,
     commands: VecDeque<Command>,
 }
 
@@ -651,8 +651,6 @@ impl TestRelay {
     }
 
     fn with_ports(ports: u16) -> Self {
-        let now = Instant::now();
-        let now_utc = SystemTime::UNIX_EPOCH;
         let client = socket(0);
         let account = auth::AccountId::from(Uuid::nil());
         let mut server = Server::new(
@@ -663,7 +661,7 @@ impl TestRelay {
         );
 
         server.set_accounts([(account, None)]);
-        let nonce = issue_nonce(&mut server, client, now, now_utc);
+        let nonce = issue_nonce(&mut server, client, T0);
         let username = username(account, EXPIRY, DEVICE);
 
         Self {
@@ -672,8 +670,7 @@ impl TestRelay {
             client,
             username,
             nonce,
-            now,
-            now_utc,
+            now: T0,
             commands: VecDeque::new(),
         }
     }
@@ -700,7 +697,7 @@ impl TestRelay {
     fn allocate_as(&mut self, client: ClientSocket, username: Username) -> Message<Attribute> {
         self.client = client;
         self.username = username;
-        self.nonce = issue_nonce(&mut self.server, client, self.now, self.now_utc);
+        self.nonce = issue_nonce(&mut self.server, client, self.now);
 
         self.allocate()
     }
@@ -737,7 +734,7 @@ impl TestRelay {
         message[4..].copy_from_slice(payload);
 
         self.server
-            .handle_client_input(&message, self.client, self.now, self.now_utc)
+            .handle_client_input(&message, self.client, self.now)
     }
 
     /// Sends an authenticated request and returns the relay's response.
@@ -781,7 +778,7 @@ impl TestRelay {
             .encode_into_bytes(message)
             .expect("a well-formed request encodes");
         self.server
-            .handle_client_input(&request, self.client, self.now, self.now_utc);
+            .handle_client_input(&request, self.client, self.now);
 
         loop {
             match self.server.next_command() {
@@ -800,12 +797,7 @@ impl TestRelay {
     }
 }
 
-fn issue_nonce(
-    server: &mut Server<StdRng>,
-    client: ClientSocket,
-    now: Instant,
-    now_utc: SystemTime,
-) -> Nonce {
+fn issue_nonce(server: &mut Server<StdRng>, client: ClientSocket, now: Timestamp) -> Nonce {
     let mut allocate =
         Message::<Attribute>::new(MessageClass::Request, ALLOCATE, TransactionId::new([0; 12]));
     allocate.add_attribute(RequestedTransport::new(UDP_TRANSPORT));
@@ -813,7 +805,7 @@ fn issue_nonce(
     let bytes = MessageEncoder::new()
         .encode_into_bytes(allocate)
         .expect("a well-formed ALLOCATE encodes");
-    server.handle_client_input(&bytes, client, now, now_utc);
+    server.handle_client_input(&bytes, client, now);
 
     let Some(Command::SendMessage { payload, .. }) = server.next_command() else {
         panic!("the relay responds to an unauthenticated ALLOCATE");
@@ -834,6 +826,7 @@ fn decode(payload: &[u8]) -> Message<Attribute> {
 
 const EXPIRY: u64 = 2145916800;
 const DEVICE: &str = "credential-salt";
+const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
 fn username(account: auth::AccountId, expiry: u64, device: &str) -> Username {
     Username::new(format!(

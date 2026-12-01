@@ -70,7 +70,7 @@ defmodule Portal.Device do
           last_attested_at: DateTime.t() | nil,
           verified_at: DateTime.t() | nil,
           key_hash: binary() | nil,
-          ephemeral: boolean(),
+          enrolled_token_id: Ecto.UUID.t() | nil,
           inserted_at: DateTime.t(),
           updated_at: DateTime.t()
         }
@@ -127,8 +127,8 @@ defmodule Portal.Device do
 
     # Device identity: the SHA-256 of the key that the device's certificates carry.
     field :key_hash, :binary
-    # The key lives only in memory, so a later enrollment may take this row over. Internal only.
-    field :ephemeral, :boolean, default: false
+    # The token whose connect made this row. Counts against that token's enrollment limit.
+    field :enrolled_token_id, :binary_id
 
     # Gateway-only
     has_one :site_device, Portal.SiteDevice, foreign_key: :device_id, references: :id

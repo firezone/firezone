@@ -8,6 +8,7 @@ license = { workspace = true }
 anyhow = { workspace = true }
 bnum = { workspace = true }
 bufferpool = { workspace = true }
+clock = { workspace = true }
 deadline-map = { workspace = true }
 derive_more = { workspace = true, features = ["debug"] }
 fast-random-state = { workspace = true }
@@ -16,6 +17,7 @@ hex = { workspace = true }
 ip-packet = { workspace = true }
 is = { workspace = true }
 itertools = { workspace = true }
+jiff = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
 otel-attributes = { workspace = true }
 otel-instruments = { workspace = true }
