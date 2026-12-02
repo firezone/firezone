@@ -271,8 +271,10 @@ async fn clear_logs(path: &Path) -> Result<()> {
             continue;
         }
 
-        if let Err(e) = tokio::fs::remove_file(entry.path()).await {
-            result = Err(e);
+        match tokio::fs::remove_file(entry.path()).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == NotFound => {}
+            Err(e) => result = Err(e),
         }
     }
 
@@ -389,7 +391,12 @@ async fn count_one_dir(path: &Path) -> Result<FileCount> {
     let mut file_count = FileCount::default();
 
     while let Some(entry) = dir.next_entry().await? {
-        let md = entry.metadata().await?;
+        // The log writer re-creates its `latest` link, so a listed entry can vanish.
+        let md = match entry.metadata().await {
+            Ok(md) => md,
+            Err(e) if e.kind() == NotFound => continue,
+            Err(e) => return Err(anyhow::Error::new(e)),
+        };
         file_count.files += 1;
         file_count.bytes += md.len();
     }
