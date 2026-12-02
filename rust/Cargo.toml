@@ -44,6 +44,7 @@ members = [
     "libs/connlib/tunnel",
     "libs/connlib/tunnel-proto",
     "libs/desktop-notifications",
+    "libs/device-identity",
     "libs/device-key",
     "libs/eventloop-budget",
     "libs/fast-random-state",
@@ -132,6 +133,7 @@ dbus-secret-service-keyring-store = { version = "1.0.0", features = ["crypto-rus
 deadline-map = { path = "libs/connlib/deadline-map" }
 derive_more = { version = "2.1.1", default-features = false }
 desktop-notifications = { path = "libs/desktop-notifications" }
+device-key = { path = "libs/device-key" }
 dirs = "7.0.0"
 divan = "0.1.21"
 dns-over-tcp = { path = "libs/connlib/dns-over-tcp" }
