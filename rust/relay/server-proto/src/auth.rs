@@ -63,7 +63,7 @@ pub(crate) trait MessageIntegrityExt {
         now: Timestamp,
     ) -> Result<AllocationKey, Error>;
 
-    /// Whether this was made with the password of `username`, even if `username` has expired.
+    /// Returns `true` if this was made with the password of `username`, even if `username` has expired.
     fn is_signed_with(&self, relay_secret: &SecretString, username: &Username) -> bool;
 }
 
@@ -85,14 +85,7 @@ impl MessageIntegrityExt for MessageIntegrity {
             return Err(Error::Expired);
         }
 
-        let password = generate_password_for_username(relay_secret, &username);
-
-        self.check_long_term_credential(
-            &Username::new(username.as_str().to_owned()).map_err(|_| Error::InvalidUsername)?,
-            &FIREZONE,
-            &password,
-        )
-        .map_err(|_| Error::InvalidPassword)?;
+        check_password(self, relay_secret, &username)?;
 
         Ok(AllocationKey {
             account: AccountIdHash(username.account().to_owned()),
@@ -104,10 +97,8 @@ impl MessageIntegrityExt for MessageIntegrity {
         let Ok(parsed_username) = parse_username(username.name()) else {
             return false;
         };
-        let password = generate_password_for_username(relay_secret, &parsed_username);
 
-        self.check_long_term_credential(username, &FIREZONE, &password)
-            .is_ok()
+        check_password(self, relay_secret, &parsed_username).is_ok()
     }
 }
 
@@ -359,6 +350,22 @@ fn generate_password_for_username(
     username: &ParsedUsername<'_>,
 ) -> String {
     generate_password(relay_secret, username.as_str())
+}
+
+fn check_password(
+    message_integrity: &MessageIntegrity,
+    relay_secret: &SecretString,
+    username: &ParsedUsername<'_>,
+) -> Result<(), Error> {
+    let password = generate_password_for_username(relay_secret, username);
+    let username =
+        Username::new(username.as_str().to_owned()).map_err(|_| Error::InvalidUsername)?;
+
+    message_integrity
+        .check_long_term_credential(&username, &FIREZONE, &password)
+        .map_err(|_| Error::InvalidPassword)?;
+
+    Ok(())
 }
 
 #[cfg(test)]

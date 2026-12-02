@@ -853,7 +853,7 @@ impl TestRelay {
         auth::generate_password(self.server.auth_secret(), self.username.name())
     }
 
-    /// Whether `response` is signed with the password of the current `username`.
+    /// Returns `true` if `response` is signed with the password of the current `username`.
     fn is_signed(&self, response: &Message<Attribute>) -> bool {
         response
             .get_attribute::<MessageIntegrity>()
