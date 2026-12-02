@@ -2074,6 +2074,12 @@ name = "device-key"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
+ "atomicfs",
+ "ring",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

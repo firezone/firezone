@@ -8,7 +8,19 @@ use std::{fmt, path::Path, sync::Arc};
 
 use anyhow::Result;
 
+#[cfg(any(target_os = "linux", test))]
+mod der;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod tpm;
+#[cfg(target_os = "linux")]
+use linux as platform;
+
+#[cfg(not(target_os = "linux"))]
 mod unsupported;
+#[cfg(not(target_os = "linux"))]
 use unsupported as platform;
 
 /// A device key.
