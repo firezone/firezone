@@ -44,6 +44,7 @@ members = [
     "libs/connlib/tunnel",
     "libs/connlib/tunnel-proto",
     "libs/desktop-notifications",
+    "libs/device-key",
     "libs/eventloop-budget",
     "libs/fast-random-state",
     "libs/flow-log-spool",
