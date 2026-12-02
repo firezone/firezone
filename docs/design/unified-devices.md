@@ -784,6 +784,38 @@ Firezone device CA is a system trust anchor (#16855), so it is in this list
 next to the organization's anchors. Today's `organization` value means any
 of the organization's anchors.
 
+**Device access.** One account setting in Settings → Security says which
+devices may use Firezone, so an admin does not have to add a condition to
+every policy (#16978):
+
+| Level                    | Who can use Firezone                                                   |
+| ------------------------ | ---------------------------------------------------------------------- |
+| Any device (the default) | Any device the user signs in on, as today.                             |
+| Approved devices         | A new device waits until an admin verifies it once.                    |
+| Managed devices          | Only devices with a certificate from one of the account's MDM anchors. |
+
+- The level is checked when a Client connects, not in policies. A device
+  that does not meet it gets no session and no resource list. Policies only
+  add rules on top of it: no policy lets in a device that the level refuses.
+- Gateways and service accounts are not affected at any level.
+- Approved devices: the connect adds the row unverified and closes with
+  `device_pending_approval`. The Client says that it waits for an admin and
+  tries again with backoff. The admin gets a notification and verifies the
+  device in one click. Verified follows the key, so a device is approved
+  once per key and again only when its key changes. A cloned VM gets a new
+  key from its new machine ID, so it cannot use the approval of the
+  original. A device with an MDM certificate is verified automatically. A
+  Client without a key gets "Update Firezone to continue".
+- Managed devices: only the organization's anchors count, never the
+  `system` Firezone device CA.
+- Before an admin saves a stricter level, the page shows how many recently
+  active devices it would refuse.
+- The device list and the approval show whether a device has a key. Where
+  the key is kept is shown only once hardware attestation proves it (I.12),
+  because the portal cannot check what a device says about its own key.
+- Open: should Approved devices accept `FIREZONE_ID` Clients, verified once
+  per id and shown as "No key", instead of refusing them?
+
 **`/device/v1` until the unification.** It is on `main` but no release uses
 it. It is turned off until the unified binary ships. Then it requires a
 certificate from every device that can keep a key, and accepts a container
