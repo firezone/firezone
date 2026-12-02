@@ -62,6 +62,8 @@ jobs:
           echo "major_version=$MAJOR_VERSION" >> "$GITHUB_OUTPUT"
           echo "major_minor_version=$MAJOR_MINOR_VERSION" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Set up Docker Buildx
+        uses: ./.github/actions/setup-buildx
       - name: Pull and push
         run: |
           set -xe

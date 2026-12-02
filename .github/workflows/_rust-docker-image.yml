@@ -155,6 +155,7 @@ jobs:
           path: /tmp/digests/${{ inputs.image_name }}
       - name: Display structure of downloaded artifacts
         run: ls -R /tmp/digests
+      - uses: ./.github/actions/setup-buildx
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
