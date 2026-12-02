@@ -1,0 +1,8 @@
+[Unit]
+Description=Firezone Gateway network setup
+Documentation=https://www.firezone.dev/kb
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/firezone-gateway-init

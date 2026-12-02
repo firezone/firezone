@@ -133,6 +133,10 @@ service_file() {
     echo "$TEST_ROOT/etc/systemd/system/firezone-gateway.service"
 }
 
+init_service_file() {
+    echo "$TEST_ROOT/etc/systemd/system/firezone-gateway-init.service"
+}
+
 token_file() {
     echo "$TEST_ROOT/etc/firezone/gateway-token"
 }
@@ -173,6 +177,19 @@ refute_file_contains() {
     refute_file_contains 'FIREZONE_TOKEN=' "$(service_file)"
     grep -q '^test-secret-token$' "$(token_file)"
     [ "$(file_mode "$(token_file)")" = "400" ]
+}
+
+@test "gateway-systemd-install: runs the init script from its own unit" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    refute_file_contains '^ExecStartPre=' "$(service_file)"
+    grep -q '^Wants=firezone-gateway-init.service$' "$(service_file)"
+    grep -q '^After=firezone-gateway-init.service$' "$(service_file)"
+    grep -q '^Type=oneshot$' "$(init_service_file)"
+    grep -q '^ExecStart=/usr/local/bin/firezone-gateway-init$' "$(init_service_file)"
 }
 
 @test "gateway-systemd-install: installs without FIREZONE_ID and leaves it out of the unit" {
@@ -289,15 +306,15 @@ EOF
     [ "$(file_mode "$TOKEN_FILE")" = "400" ]
 }
 
-@test "gateway-systemd-install: rejects systemd versions without working LoadCredential support" {
+@test "gateway-systemd-install: rejects systemd versions without LoadCredential support" {
     run env \
         FIREZONE_ID="test-gateway-id" \
         FIREZONE_TOKEN="test-secret-token" \
-        MOCK_SYSTEMD_VERSION="247" \
+        MOCK_SYSTEMD_VERSION="219" \
         "$SCRIPT"
 
     [ "$status" -ne 0 ]
-    [[ "$output" == *"systemd 248 or newer is required"* ]]
+    [[ "$output" == *"systemd 247 or newer is required"* ]]
     [ ! -f "$(service_file)" ]
     [ ! -f "$(token_file)" ]
 }
