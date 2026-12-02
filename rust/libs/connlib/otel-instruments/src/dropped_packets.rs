@@ -1,15 +1,15 @@
-use std::net::SocketAddr;
+use std::{io, net::SocketAddr};
 
+use anyhow::ErrorExt as _;
 use opentelemetry::{KeyValue, metrics::Counter};
-
-use crate::DropReason;
+use smallvec::SmallVec;
 
 /// Where a dropped packet was read from or about to be written to.
 #[derive(Debug, Clone, Copy)]
 pub enum Interface {
     Tun,
     Udp(SocketAddr),
-    /// An in-memory buffer, named by `system.buffer.pool.name`.
+    /// An in-memory buffer.
     Buffer(&'static str),
 }
 
@@ -28,7 +28,7 @@ impl DroppedPackets {
         Self(
             crate::connlib_meter()
                 .u64_counter("connlib.network.dropped")
-                .with_description("Count of packets that are dropped or discarded")
+                .with_description("Number of packets that were dropped or discarded")
                 .with_unit("{packet}")
                 .build(),
         )
@@ -44,7 +44,7 @@ impl DroppedPackets {
         num_packets: u64,
         extra: &[KeyValue],
     ) {
-        let mut attributes = Vec::with_capacity(4 + extra.len());
+        let mut attributes = SmallVec::<[KeyValue; 5]>::new();
 
         match interface {
             Interface::Tun => attributes.push(KeyValue::new("system.device", "tun")),
@@ -67,7 +67,7 @@ impl DroppedPackets {
             },
         ));
         attributes.push(KeyValue::new("error.type", reason));
-        attributes.extend_from_slice(extra);
+        attributes.extend(extra.iter().cloned());
 
         self.0.add(num_packets, &attributes);
     }
@@ -88,5 +88,114 @@ impl DroppedPackets {
             num_packets as u64,
             &[],
         );
+    }
+
+    /// Records packets that failed to be written to the TUN device.
+    ///
+    /// `queue_full` classifies the write as dropped due to back-pressure rather than failed.
+    #[cold]
+    #[inline(never)]
+    pub fn record_tun_write_failure(&self, error: &io::Error, queue_full: bool, num_packets: u64) {
+        self.record(
+            Interface::Tun,
+            Direction::Transmit,
+            if queue_full {
+                DropReason::QueueFull
+            } else {
+                DropReason::TunWriteFailed
+            },
+            num_packets,
+            &[KeyValue::new(
+                "error.code",
+                error.raw_os_error().unwrap_or_default() as i64,
+            )],
+        );
+    }
+}
+
+/// Why a packet was dropped.
+///
+/// Recorded as the `error.type` of `connlib.network.dropped`.
+#[derive(Debug, thiserror::Error, strum::IntoStaticStr, Clone, Copy, PartialEq, Eq)]
+pub enum DropReason {
+    #[error("Not allowed")]
+    NotAllowed,
+    #[error("Expired NAT session")]
+    ExpiredNatSession,
+    #[error("Not a Firezone peer")]
+    NotAPeer,
+    #[error("No peer state")]
+    NoPeerState,
+    #[error("No connection")]
+    NotConnected,
+    #[error("OutboundIcmpError")]
+    OutboundIcmpError,
+    #[error("Packet source IP does not match TUN device")]
+    NotTunnelSourceIp,
+    #[error("Packet destination IP is TUN device")]
+    PacketToSelf,
+    #[error("Unknown resource")]
+    UnknownResource,
+    #[error("Routing loop")]
+    RoutingLoop,
+    #[error("Not a client IP")]
+    NotClientIp,
+    #[error("Unknown connection")]
+    UnknownConnection,
+    #[error("Failed to decapsulate")]
+    DecapsulationFailed,
+    #[error("Queue full")]
+    QueueFull,
+    #[error("Buffer full")]
+    BufferFull,
+    #[error("TUN write failed")]
+    TunWriteFailed,
+    #[error("Destination unreachable")]
+    DestinationUnreachable,
+    #[error("Unclassified")]
+    Unclassified,
+}
+
+impl DropReason {
+    /// The reason attached anywhere in `error`'s chain, or [`DropReason::Unclassified`].
+    pub fn of(error: &anyhow::Error) -> Self {
+        error
+            .any_downcast_ref::<DropReason>()
+            .copied()
+            .unwrap_or(DropReason::Unclassified)
+    }
+}
+
+impl From<DropReason> for opentelemetry::Value {
+    fn from(value: DropReason) -> Self {
+        opentelemetry::Value::from(<&'static str>::from(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_tagged_reason() {
+        let error = anyhow::anyhow!("boom").context(DropReason::NotAllowed);
+
+        assert_eq!(DropReason::of(&error), DropReason::NotAllowed);
+    }
+
+    #[test]
+    fn reads_reason_below_further_context() {
+        let error = anyhow::anyhow!("boom")
+            .context(DropReason::QueueFull)
+            .context("Failed to handle packet");
+
+        assert_eq!(DropReason::of(&error), DropReason::QueueFull);
+    }
+
+    #[test]
+    fn untagged_is_unclassified() {
+        let error = anyhow::anyhow!("boom").context("Failed to handle packet");
+
+        assert_eq!(DropReason::of(&error), DropReason::Unclassified);
     }
 }

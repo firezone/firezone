@@ -265,12 +265,12 @@ where
                 }
             }
             Err(e) if num_segments > 1 && e.raw_os_error() == Some(libc::EINVAL) => {
-                record_drop(dropped_packets_counter, &e, num_segments as u64);
+                dropped_packets_counter.record_tun_write_failure(&e, false, num_segments as u64);
 
                 gso_failed = true;
             }
             Err(e) => {
-                record_drop(dropped_packets_counter, &e, num_segments as u64);
+                dropped_packets_counter.record_tun_write_failure(&e, false, num_segments as u64);
                 tracing::warn!("Failed to write to TUN FD: {e}");
             }
         }
@@ -396,21 +396,4 @@ fn recv_metric_attributes() -> [KeyValue; 2] {
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "receive"),
     ]
-}
-
-fn record_drop(
-    dropped_packets: &otel_instruments::DroppedPackets,
-    e: &io::Error,
-    num_packets: u64,
-) {
-    dropped_packets.record(
-        otel_instruments::Interface::Tun,
-        otel_instruments::Direction::Transmit,
-        otel_instruments::DropReason::TunWriteFailed,
-        num_packets,
-        &[KeyValue::new(
-            "error.code",
-            e.raw_os_error().unwrap_or_default() as i64,
-        )],
-    );
 }

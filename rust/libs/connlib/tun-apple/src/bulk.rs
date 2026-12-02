@@ -147,7 +147,11 @@ where
                                 .iter()
                                 .map(CoalescedPacket::num_segments)
                                 .sum::<usize>();
-                            record_drop(&dropped_packets, &e, dropped as u64);
+                            dropped_packets.record_tun_write_failure(
+                                &e,
+                                e.raw_os_error() == Some(libc::ENOSPC),
+                                dropped as u64,
+                            );
 
                             if e.raw_os_error() == Some(libc::ENOSPC) {
                                 // The TUN queue is full; like any congested device, dropping is by design.
@@ -369,31 +373,4 @@ unsafe fn recv_batch(
     }
 
     Ok(n)
-}
-
-/// Records a dropped packet, mirroring `tun::unix`'s so the metric is uniform
-/// across platforms.
-fn record_drop(
-    dropped_packets: &otel_instruments::DroppedPackets,
-    e: &io::Error,
-    num_packets: u64,
-) {
-    dropped_packets.record(
-        otel_instruments::Interface::Tun,
-        otel_instruments::Direction::Transmit,
-        drop_reason(e),
-        num_packets,
-        &[KeyValue::new(
-            "error.code",
-            e.raw_os_error().unwrap_or_default() as i64,
-        )],
-    );
-}
-
-fn drop_reason(e: &io::Error) -> otel_instruments::DropReason {
-    if e.raw_os_error() == Some(libc::ENOSPC) {
-        return otel_instruments::DropReason::QueueFull;
-    }
-
-    otel_instruments::DropReason::TunWriteFailed
 }

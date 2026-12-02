@@ -1,7 +1,6 @@
 use anyhow::{Context as _, ErrorExt, Result, bail};
 use futures::future::{self, Either};
 use ip_packet::IpPacket;
-use opentelemetry::KeyValue;
 use std::io;
 use std::mem;
 use std::os::fd::AsRawFd;
@@ -42,7 +41,11 @@ where
                         })
                         .await
                     {
-                        record_drop(&dropped_packets_counter, &e, 1);
+                        dropped_packets_counter.record_tun_write_failure(
+                            &e,
+                            e.raw_os_error() == Some(libc::ENOSPC),
+                            1,
+                        );
                         tracing::warn!("Failed to write to TUN FD: {e}");
                     }
                 }
@@ -52,33 +55,6 @@ where
         })?;
 
     anyhow::Ok(())
-}
-
-/// Records a dropped packet, including the OS error code so queue-full
-/// (`ENOSPC`) drops can be told apart from other write failures.
-fn record_drop(
-    dropped_packets: &otel_instruments::DroppedPackets,
-    e: &io::Error,
-    num_packets: u64,
-) {
-    dropped_packets.record(
-        otel_instruments::Interface::Tun,
-        otel_instruments::Direction::Transmit,
-        drop_reason(e),
-        num_packets,
-        &[KeyValue::new(
-            "error.code",
-            e.raw_os_error().unwrap_or_default() as i64,
-        )],
-    );
-}
-
-fn drop_reason(e: &io::Error) -> otel_instruments::DropReason {
-    if e.raw_os_error() == Some(libc::ENOSPC) {
-        return otel_instruments::DropReason::QueueFull;
-    }
-
-    otel_instruments::DropReason::TunWriteFailed
 }
 
 pub fn tun_recv<T>(

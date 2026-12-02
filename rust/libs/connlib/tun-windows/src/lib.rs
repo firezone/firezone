@@ -322,7 +322,11 @@ where
                     }
                     Err(e) => {
                         record_write_retries(&write_retry_histogram, attempt);
-                        record_drop(&dropped_packets_counter, &e, num_segments as u64);
+                        dropped_packets_counter.record_tun_write_failure(
+                            &e,
+                            is_ring_full(&e),
+                            num_segments as u64,
+                        );
 
                         if is_ring_full(&e) {
                             // The ring buffer is still full after all retries; dropping is by design, like for any congested network device.
@@ -381,33 +385,6 @@ fn metric_attributes() -> [KeyValue; 2] {
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "transmit"),
     ]
-}
-
-/// Records a dropped packet, including the OS error code so ring-full
-/// drops can be told apart from other write failures.
-fn record_drop(
-    dropped_packets: &otel_instruments::DroppedPackets,
-    e: &io::Error,
-    num_packets: u64,
-) {
-    dropped_packets.record(
-        otel_instruments::Interface::Tun,
-        otel_instruments::Direction::Transmit,
-        drop_reason(e),
-        num_packets,
-        &[KeyValue::new(
-            "error.code",
-            e.raw_os_error().unwrap_or_default() as i64,
-        )],
-    );
-}
-
-fn drop_reason(e: &io::Error) -> otel_instruments::DropReason {
-    if is_ring_full(e) {
-        return otel_instruments::DropReason::QueueFull;
-    }
-
-    otel_instruments::DropReason::TunWriteFailed
 }
 
 fn recv_worker<D>(packet_tx: tun::InboundTx, device: D)
