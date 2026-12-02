@@ -1,0 +1,36 @@
+[package]
+name = "device-identity"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+description = "Gets the Firezone device certificate of a device key and presents it."
+
+[dependencies]
+anyhow = { workspace = true }
+atomicfs = { workspace = true }
+base64 = { workspace = true, features = ["std"] }
+bytes = { workspace = true }
+device-key = { workspace = true }
+futures = { workspace = true }
+http = { workspace = true }
+http-client = { workspace = true }
+portal-socket = { workspace = true }
+rand = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+socket-factory = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tracing = { workspace = true }
+tunnel-bypass-resolver = { workspace = true }
+url = { workspace = true }
+x509-parser = { workspace = true }
+
+[dev-dependencies]
+ring = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

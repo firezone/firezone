@@ -101,7 +101,8 @@ pub enum ServerMsg {
         firezone_id: String,
         advanced_settings: AdvancedSettings,
         mdm_settings: MdmSettings,
-        x509_certificate: Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
+        x509_certificate:
+            Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
     },
     /// The Tunnel service finished clearing its log dir.
     ClearedLogs(Result<(), String>),
@@ -130,7 +131,9 @@ pub enum ServerMsg {
     /// What the platform keystore holds, pushed whenever it may have changed.
     ///
     /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadX509`].
-    X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
+    X509Certificate(
+        Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
+    ),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
     /// This is a hint that the Client should exit with a message like,
@@ -163,6 +166,13 @@ async fn ipc_listen(
 
     #[cfg(test)]
     let device_id = device_id::DeviceId::test();
+
+    // The Tunnel service does not start without its device key.
+    #[cfg(not(test))]
+    let device_key = bin_shared::device_key::load(&bin_shared::device_key::client_dir()?)?;
+
+    #[cfg(test)]
+    let device_key = None;
 
     // Fix up the group of the device ID file and directory so the GUI client can access it.
     #[cfg(target_os = "linux")]
@@ -204,6 +214,7 @@ async fn ipc_listen(
     loop {
         let mut handler_fut = pin!(Handler::new(
             device_id.clone(),
+            device_key.clone(),
             &mut server,
             &mut dns_controller,
             log_filter_reloader,
@@ -257,8 +268,9 @@ async fn ipc_listen(
 /// Handles one IPC client
 struct Handler<'a> {
     /// The keystore load this GUI connection displays and presents.
-    keystore: Result<Option<x509_keystore::Identity>, x509_keystore::Error>,
+    keystore: Result<Option<managed_certificate::Identity>, managed_certificate::Error>,
     device_id: DeviceId,
+    device_key: Option<Arc<dyn bin_shared::device_key::DeviceKey>>,
     dns_controller: &'a mut DnsController,
     ipc_rx: ipc::ServerRead<ClientMsg>,
     ipc_tx: ipc::ServerWrite<ServerMsg>,
@@ -377,10 +389,11 @@ impl Session {
 
 /// Reads the keystore off the runtime, because it can block on a TPM or a smart card and stall the
 /// IPC server.
-async fn load_identity() -> Result<Option<x509_keystore::Identity>, x509_keystore::Error> {
-    let identity = tokio::task::spawn_blocking(x509_keystore::identity)
+async fn load_identity() -> Result<Option<managed_certificate::Identity>, managed_certificate::Error>
+{
+    let identity = tokio::task::spawn_blocking(managed_certificate::identity)
         .await
-        .map_err(|error| x509_keystore::Error::UnreadableKeystore {
+        .map_err(|error| managed_certificate::Error::UnreadableKeystore {
             message: format!("Failed to join the keystore task: {error}"),
         })??;
 
@@ -389,8 +402,8 @@ async fn load_identity() -> Result<Option<x509_keystore::Identity>, x509_keystor
 
 /// What the GUI shows of a held keystore load.
 fn x509_of(
-    keystore: &Result<Option<x509_keystore::Identity>, x509_keystore::Error>,
-) -> Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error> {
+    keystore: &Result<Option<managed_certificate::Identity>, managed_certificate::Error>,
+) -> Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error> {
     if let Err(error) = keystore {
         tracing::debug!(%error, "Failed to read the platform keystore");
     }
@@ -455,6 +468,7 @@ enum HandlerOk {
 impl<'a> Handler<'a> {
     async fn new(
         device_id: DeviceId,
+        device_key: Option<Arc<dyn bin_shared::device_key::DeviceKey>>,
         server: &mut ipc::Server,
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
@@ -518,7 +532,7 @@ impl<'a> Handler<'a> {
         // the deadline the GUI gives us to prove we are alive.
         let keystore = tokio::time::timeout(Duration::from_secs(3), load_identity())
             .await
-            .map_err(|_| x509_keystore::Error::UnreadableKeystore {
+            .map_err(|_| managed_certificate::Error::UnreadableKeystore {
                 message: "Timed out reading the keystore after 3s".to_owned(),
             })
             .and_then(std::convert::identity);
@@ -536,6 +550,7 @@ impl<'a> Handler<'a> {
         Ok(Self {
             keystore,
             device_id,
+            device_key,
             dns_controller,
             ipc_rx,
             ipc_tx,
@@ -949,8 +964,8 @@ impl<'a> Handler<'a> {
         // The certificate is optional device attestation. Browser authentication always
         // supplies the token, so a keystore or private-key failure must not become a separate
         // login mode or keep the session from reaching the portal.
-        let certificate = match &self.keystore {
-            Ok(Some(identity)) => match identity.client_certificate() {
+        let mdm_certificate = match &self.keystore {
+            Ok(Some(identity)) => match identity.certificate() {
                 Ok(certificate) => Some(certificate),
                 Err(error) => {
                     tracing::debug!(%error, "Failed to load the device certificate");
@@ -959,6 +974,17 @@ impl<'a> Handler<'a> {
             },
             Ok(None) | Err(_) => None,
         };
+
+        let user_agent = get_user_agent("gui-client", env!("CARGO_PKG_VERSION"));
+        let credential = bin_shared::device_key::credential(
+            mdm_certificate.map(|certificate| certificate.resolver()),
+            self.device_key.clone(),
+            &bin_shared::device_key::client_dir()?,
+            &api_url,
+            token.clone(),
+            user_agent.clone(),
+            Arc::new(tcp_socket_factory),
+        );
 
         // The settings may have moved since the GUI last asked us to start telemetry.
         self.point_telemetry_at_api_url(api_url.as_str());
@@ -971,14 +997,14 @@ impl<'a> Handler<'a> {
                 device_uuid: device_info::uuid(),
                 ..Default::default()
             },
-            certificate,
+            credential.certificate,
         )
         .context("Failed to create `LoginUrl`")?;
 
         let portal = PortalSocket::disconnected(
             url,
             token,
-            get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
+            user_agent,
             || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(Some(Duration::from_secs(60 * 60 * 24 * 30)))
@@ -986,6 +1012,14 @@ impl<'a> Handler<'a> {
             },
             Arc::new(tcp_socket_factory),
         );
+        let portal = match credential.device_certificate {
+            Some(identity) => {
+                let saved = identity.saved();
+
+                portal.with_device_certificate(Box::new(identity), saved)
+            }
+            None => portal,
+        };
 
         let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
@@ -1138,8 +1172,10 @@ pub fn run_smoke_test() -> Result<()> {
         let device_id =
             device_id::get_or_create_client().context("Failed to read / create device ID")?;
         let mut server = ipc::Server::new(SocketId::Tunnel)?;
+        let device_key = bin_shared::device_key::load(&bin_shared::device_key::client_dir()?)?;
         let _ = Handler::new(
             device_id,
+            device_key,
             &mut server,
             &mut dns_controller,
             &log_filter_reloader,

@@ -24,7 +24,7 @@ fn recognizes_rsa_client_identity() {
         parse_certificate(RSA_LEAF, now()).expect("fixture should be a valid RSA certificate");
 
     assert_eq!(metadata.subject_cn.as_deref(), Some(SUBJECT_CN));
-    assert!(metadata.is_device_certificate());
+    assert!(metadata.is_managed_certificate());
     assert!(metadata.has_client_auth_eku);
     assert!(metadata.digital_signature_allowed);
     assert!(metadata.is_currently_valid());
@@ -102,7 +102,7 @@ fn accepts_iru_and_kandji_mdm_device_ids() {
             metadata.mdm_device_id.valid(),
             Some("5f2e7b7a-9d54-4bd2-9d4f-8f6c2a01f9d3")
         );
-        assert!(metadata.is_device_certificate());
+        assert!(metadata.is_managed_certificate());
         assert!(metadata.unrecognised_claims.is_empty());
     }
 }

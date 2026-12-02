@@ -6,11 +6,15 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use futures::future::Either;
+use futures::FutureExt as _;
+use futures::future::{BoxFuture, Either};
 use futures::{SinkExt, StreamExt as _};
-use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_socket::{
+    CertificateValidity, DeviceCertificate, DeviceInfo, EnrollmentError, Error, Event, LoginUrl,
+    PortalSocket, PublicKeyParam,
+};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -441,6 +445,7 @@ async fn connect_with_zero_backoff_resets_reconnect_backoff() {
 // for a response that carries no code the client knows.
 #[test_case(r#"{"status":401,"detail":"Invalid token","code":"invalid_token"}"# => "Your Firezone sign-in has expired. Sign in again to reconnect."; "an unusable token")]
 #[test_case(r#"{"status":401,"detail":"No token","code":"missing_token"}"# => "Your Firezone sign-in has expired. Sign in again to reconnect."; "a missing token")]
+#[test_case(r#"{"status":409,"detail":"Enrollment limit reached","code":"enrollment_limit_reached"}"# => "Your Firezone sign-in has expired. Sign in again to reconnect."; "a token that enrolled its last device")]
 #[test_case(r#"{"status":403,"detail":"This device's certificate has been revoked.","code":"certificate_revoked"}"# => "This device's certificate has been revoked."; "a revoked certificate")]
 #[test_case(r#"{"status":403,"detail":"This device is not trusted.","code":"device_untrusted"}"# => "This device is not trusted."; "an untrusted device")]
 #[test_case(r#"{"status":409,"detail":"Different hardware.","code":"device_identity_conflict"}"# => "Different hardware."; "a conflicting device identity")]
@@ -517,6 +522,140 @@ async fn rejected_certificate_does_not_require_sign_in(problem_details: &str) {
 
     // A new token cannot replace the credential the portal refused.
     assert!(!error.requires_sign_in());
+}
+
+#[tokio::test]
+async fn gets_a_device_certificate_before_the_first_connect() {
+    let (_server, port) = spawn_echo_server().await;
+    let certificate = FakeDeviceCertificate::issuing(valid());
+    let requests = certificate.requests.clone();
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(certificate), None);
+
+    connect(&mut channel, Duration::ZERO);
+    poll_until_connected(&mut channel).await;
+
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn connects_with_a_valid_device_certificate_without_a_request() {
+    let (_server, port) = spawn_echo_server().await;
+    let certificate = FakeDeviceCertificate::issuing(valid());
+    let requests = certificate.requests.clone();
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(certificate), Some(valid()));
+
+    connect(&mut channel, Duration::ZERO);
+    poll_until_connected(&mut channel).await;
+
+    assert_eq!(requests.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn refused_device_certificate_is_replaced_before_reconnecting() {
+    let port = http_problem_details_server(
+        r#"{"status":403,"detail":"Get a new certificate.","code":"device_certificate_invalid"}"#,
+    )
+    .await;
+    let certificate = FakeDeviceCertificate::issuing(valid());
+    let requests = certificate.requests.clone();
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(certificate), Some(valid()));
+
+    connect(&mut channel, Duration::ZERO);
+    expect_hiccup(future::poll_fn(|cx| channel.poll(cx)).await);
+    connect(&mut channel, Duration::ZERO);
+    expect_hiccup(future::poll_fn(|cx| channel.poll(cx)).await);
+
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn refused_token_during_enrollment_requires_sign_in() {
+    let (_server, port) = spawn_echo_server().await;
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(FakeDeviceCertificate::refusing()), None);
+
+    connect(&mut channel, Duration::ZERO);
+    let error = expect_error(future::poll_fn(|cx| channel.poll(cx)).await);
+
+    assert!(error.requires_sign_in());
+}
+
+#[tokio::test]
+async fn renews_the_device_certificate_when_due() {
+    let (_server, port) = spawn_echo_server().await;
+    let certificate = FakeDeviceCertificate::issuing(valid());
+    let requests = certificate.requests.clone();
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(certificate), Some(due()));
+
+    connect(&mut channel, Duration::ZERO);
+    poll_until_connected(&mut channel).await;
+    let _ = tokio::time::timeout(
+        Duration::from_millis(100),
+        future::poll_fn(|cx| channel.poll(cx)),
+    )
+    .await;
+
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn refused_token_during_renewal_requires_sign_in() {
+    let (_server, port) = spawn_echo_server().await;
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(FakeDeviceCertificate::refusing()), Some(due()));
+
+    connect(&mut channel, Duration::ZERO);
+    let error = expect_error(future::poll_fn(|cx| channel.poll(cx)).await);
+
+    assert!(error.requires_sign_in());
+}
+
+struct FakeDeviceCertificate {
+    requests: Arc<AtomicUsize>,
+    issued: Option<CertificateValidity>,
+}
+
+impl FakeDeviceCertificate {
+    fn issuing(validity: CertificateValidity) -> Self {
+        Self {
+            requests: Arc::default(),
+            issued: Some(validity),
+        }
+    }
+
+    fn refusing() -> Self {
+        Self {
+            requests: Arc::default(),
+            issued: None,
+        }
+    }
+}
+
+impl DeviceCertificate for FakeDeviceCertificate {
+    fn request(&self) -> BoxFuture<'static, Result<CertificateValidity, EnrollmentError>> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+
+        future::ready(self.issued.ok_or(EnrollmentError::InvalidToken)).boxed()
+    }
+}
+
+fn valid() -> CertificateValidity {
+    CertificateValidity {
+        not_after: SystemTime::now() + Duration::from_secs(60 * 60),
+        renew_at: SystemTime::now() + Duration::from_secs(30 * 60),
+    }
+}
+
+/// A certificate that is still valid but due for renewal.
+fn due() -> CertificateValidity {
+    CertificateValidity {
+        not_after: SystemTime::now() + Duration::from_secs(60 * 60),
+        renew_at: SystemTime::now() - Duration::from_secs(1),
+    }
 }
 
 /// Connects the channel to localhost after waiting for `backoff`.

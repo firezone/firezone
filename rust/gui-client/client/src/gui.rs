@@ -156,7 +156,7 @@ impl GuiIntegration for TauriIntegration {
 
     fn notify_device_trust_changed(
         &self,
-        certificate: Option<&x509_keystore::ParsedCertificate>,
+        certificate: Option<&managed_certificate::ParsedCertificate>,
     ) -> Result<()> {
         X509CertificateChanged::from(certificate)
             .emit(&self.app)

@@ -673,7 +673,7 @@ fn connect(
         device_id.clone(),
         device_name,
         device_info,
-        certificate,
+        certificate.map(|certificate| certificate.resolver()),
     )
     .context("Failed to create login URL")?;
 

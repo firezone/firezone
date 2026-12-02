@@ -22,6 +22,7 @@ ip-packet = { workspace = true }
 ip_network = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }
+managed-certificate = { workspace = true }
 mimalloc = { workspace = true }
 opentelemetry-otlp = { workspace = true, features = ["metrics", "grpc-tonic"] }
 otel-attributes = { workspace = true }
@@ -37,7 +38,6 @@ tokio = { workspace = true, features = ["macros", "signal", "process", "time", "
 tracing = { workspace = true }
 tunnel-bypass-resolver = { workspace = true }
 url = { workspace = true }
-x509-keystore = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 mimalloc = { workspace = true, features = ["local_dynamic_tls"] } # `local_dynamic_tls` keeps the allocator's TLS model compatible with our static musl builds.

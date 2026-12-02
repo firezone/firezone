@@ -785,6 +785,8 @@ dependencies = [
  "bufferpool",
  "clap",
  "dashmap",
+ "device-identity",
+ "device-key",
  "dns-types",
  "futures",
  "hex",
@@ -805,6 +807,8 @@ dependencies = [
  "resolv-conf",
  "ring",
  "rtnetlink",
+ "rustls",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -819,6 +823,7 @@ dependencies = [
  "tun-ioctl",
  "tun-linux",
  "tun-windows",
+ "url",
  "uuid",
  "windows",
  "windows-core",
@@ -2070,6 +2075,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-identity"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "base64 0.23.1",
+ "bytes",
+ "device-key",
+ "futures",
+ "http",
+ "http-client",
+ "portal-socket",
+ "rand 0.10.4",
+ "rcgen",
+ "ring",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "socket-factory",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tunnel-bypass-resolver",
+ "url",
+ "x509-parser",
+]
+
+[[package]]
+name = "device-key"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "ring",
+ "sha2 0.11.1",
+ "smbios-lib",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows",
+ "windows-security",
+ "winreg",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2675,6 +2726,7 @@ dependencies = [
  "known-dirs",
  "ksni",
  "logging",
+ "managed-certificate",
  "mimalloc",
  "native-dialog",
  "nix",
@@ -2726,7 +2778,6 @@ dependencies = [
  "windows-security",
  "windows-service",
  "winreg",
- "x509-keystore",
  "zip",
 ]
 
@@ -2748,6 +2799,7 @@ dependencies = [
  "ip_network",
  "known-dirs",
  "logging",
+ "managed-certificate",
  "mimalloc",
  "nix",
  "opentelemetry-otlp",
@@ -2764,7 +2816,6 @@ dependencies = [
  "tunnel-bypass-resolver",
  "url",
  "windows-security",
- "x509-keystore",
 ]
 
 [[package]]
@@ -4981,6 +5032,26 @@ name = "managed"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
+
+[[package]]
+name = "managed-certificate"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "base64 0.23.1",
+ "cryptoki",
+ "ring",
+ "rustls",
+ "secrecy",
+ "serde",
+ "sha2 0.11.1",
+ "tracing",
+ "windows",
+ "windows-core",
+ "x509-claims",
+ "x509-credential",
+ "x509-parser",
+]
 
 [[package]]
 name = "markup5ever"
@@ -10837,26 +10908,6 @@ version = "0.1.0"
 dependencies = [
  "rustls",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "x509-keystore"
-version = "0.1.0"
-dependencies = [
- "anyhow-ext",
- "base64 0.23.1",
- "cryptoki",
- "ring",
- "rustls",
- "secrecy",
- "serde",
- "sha2 0.11.1",
- "tracing",
- "windows",
- "windows-core",
- "x509-claims",
- "x509-credential",
- "x509-parser",
 ]
 
 [[package]]

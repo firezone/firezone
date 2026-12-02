@@ -1,7 +1,7 @@
 //! X.509 client identities held by a desktop platform keystore.
 //!
 //! [`identity`] walks the keystore once and hands out both faces of the selected identity: the
-//! [`ClientCertificate`] presented to the portal for device attestation, and its parsed metadata.
+//! [`ManagedCertificate`] presented to the portal for device attestation, and its parsed metadata.
 //! Loading once and reusing the result keeps the certificate a client presents and the one it
 //! describes the same, even when the keystore changes between two reads.
 //!
@@ -18,8 +18,8 @@ use x509_credential::PrivateKey;
 /// Re-exported because [`Identity`] carries a [`ParsedCertificate`]: a caller reading its
 /// device claims and rows needs to name their types.
 pub use x509_claims::{Claim, DetailField, ParsedCertificate, ValidationError};
-/// Re-exported because [`Identity::client_certificate`] hands out a [`ClientCertificate`].
-pub use x509_credential::ClientCertificate;
+/// Re-exported because [`Identity::certificate`] hands out a [`ManagedCertificate`].
+pub use x509_credential::ManagedCertificate;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -45,7 +45,7 @@ use unsupported as keystore;
 ///
 /// Returns an error whenever the walk fails; which failures a caller tolerates is its policy.
 pub fn identity() -> Result<Option<Identity>, Error> {
-    keystore::identity(x509_claims::DEVICE_CERTIFICATE_COMMON_NAME)
+    keystore::identity(x509_claims::MANAGED_CERTIFICATE_COMMON_NAME)
 }
 
 /// A client identity a keystore backend selected.
@@ -65,8 +65,8 @@ impl Identity {
     /// # Errors
     ///
     /// Returns an error if the keystore handed over a certificate without a chain.
-    pub fn client_certificate(&self) -> Result<ClientCertificate, Error> {
-        ClientCertificate::new(self.chain.clone(), self.key.clone()).map_err(|_| {
+    pub fn certificate(&self) -> Result<ManagedCertificate, Error> {
+        ManagedCertificate::new(self.chain.clone(), self.key.clone()).map_err(|_| {
             Error::IdentityUnavailable {
                 message: "The keystore returned a certificate without a chain".to_owned(),
             }

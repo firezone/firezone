@@ -44,6 +44,8 @@ members = [
     "libs/connlib/tunnel",
     "libs/connlib/tunnel-proto",
     "libs/desktop-notifications",
+    "libs/device-identity",
+    "libs/device-key",
     "libs/eventloop-budget",
     "libs/fast-random-state",
     "libs/flow-log-spool",
@@ -54,6 +56,7 @@ members = [
     "libs/incremental-inet-checksum",
     "libs/known-dirs",
     "libs/logging",
+    "libs/managed-certificate",
     "libs/otel-attributes",
     "libs/otel-azure-export",
     "libs/otel-metric-patterns",
@@ -67,7 +70,6 @@ members = [
     "libs/x509-claims",
     "libs/x509-claims-ffi",
     "libs/x509-credential",
-    "libs/x509-keystore",
     "otel-ingest-proxy",
     "relay/client-proto",
     "relay/ebpf-shared",
@@ -131,6 +133,8 @@ dbus-secret-service-keyring-store = { version = "1.0.0", features = ["crypto-rus
 deadline-map = { path = "libs/connlib/deadline-map" }
 derive_more = { version = "2.1.1", default-features = false }
 desktop-notifications = { path = "libs/desktop-notifications" }
+device-identity = { path = "libs/device-identity" }
+device-key = { path = "libs/device-key" }
 dirs = "7.0.0"
 divan = "0.1.21"
 dns-over-tcp = { path = "libs/connlib/dns-over-tcp" }
@@ -185,6 +189,7 @@ libc = "0.2.186"
 logging = { path = "libs/logging" }
 lru = "0.19.0"
 mach2 = "0.7.0"
+managed-certificate = { path = "libs/managed-certificate" }
 memchr = "2.7.4"
 mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.0" }
 mio = "1.2.1"
@@ -316,7 +321,6 @@ winreg = "0.56.0"
 x509-claims = { path = "libs/x509-claims" }
 x509-claims-ffi = { path = "libs/x509-claims-ffi" }
 x509-credential = { path = "libs/x509-credential" }
-x509-keystore = { path = "libs/x509-keystore" }
 x509-parser = "0.18.0"
 zbus = "5.15.0"
 zeroize = "1.8.1"
