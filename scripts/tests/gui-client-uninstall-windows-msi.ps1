@@ -42,3 +42,5 @@ if (Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq "Fire
     exit 1
 }
 Write-Output "==> Uninstalled cleanly"
+# `sc.exe query` above failing is the expected outcome, but its exit code would otherwise become the step's.
+exit 0
