@@ -214,7 +214,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "windows-sys 0.52.0",
  "x11rb",
@@ -1377,7 +1377,7 @@ dependencies = [
  "opentelemetry",
  "oslog",
  "otel-metrics-export",
- "parking_lot",
+ "parking_lot 0.13.0",
  "portal-socket",
  "rustls",
  "secrecy",
@@ -1436,7 +1436,7 @@ dependencies = [
  "otel-attributes",
  "otel-instruments",
  "otel-metrics-export",
- "parking_lot",
+ "parking_lot 0.13.0",
  "portal-socket",
  "serde",
  "socket-factory",
@@ -1887,9 +1887,9 @@ dependencies = [
  "cfg-if",
  "crossbeam-utils",
  "hashbrown 0.14.5",
- "lock_api",
+ "lock_api 0.4.14",
  "once_cell",
- "parking_lot_core",
+ "parking_lot_core 0.9.12",
 ]
 
 [[package]]
@@ -2681,7 +2681,7 @@ dependencies = [
  "otel-attributes",
  "otel-metrics-export",
  "output_vt100",
- "parking_lot",
+ "parking_lot 0.13.0",
  "png 0.18.1",
  "portal-socket",
  "rand 0.10.4",
@@ -2821,7 +2821,7 @@ dependencies = [
  "opentelemetry_sdk",
  "otel-azure-export",
  "otel-metric-patterns",
- "parking_lot",
+ "parking_lot 0.13.0",
  "prost",
  "rcgen",
  "reqwest",
@@ -3786,7 +3786,7 @@ dependencies = [
  "moka",
  "ndk-context",
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rand 0.10.4",
  "resolv-conf",
  "smallvec",
@@ -4913,6 +4913,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
 name = "log"
 version = "0.4.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4925,7 +4934,7 @@ dependencies = [
  "anyhow-ext",
  "nu-ansi-term",
  "output_vt100",
- "parking_lot",
+ "parking_lot 0.13.0",
  "sentry-tracing",
  "supports-color",
  "telemetry",
@@ -5097,7 +5106,7 @@ dependencies = [
  "crossbeam-epoch",
  "crossbeam-utils",
  "equivalent",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "smallvec",
  "tagptr",
@@ -5962,8 +5971,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -5974,7 +5993,19 @@ checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
 dependencies = [
  "cfg-if",
  "libc",
- "redox_syscall",
+ "redox_syscall 0.5.12",
+ "smallvec",
+ "windows-link",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
  "smallvec",
  "windows-link",
 ]
@@ -6588,6 +6619,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "redox_syscall"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
+dependencies = [
+ "bitflags 2.10.0",
+]
+
+[[package]]
 name = "redox_users"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6630,7 +6670,7 @@ dependencies = [
  "hashbrown 0.17.0",
  "itoa",
  "micromap",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "serde_json",
 ]
@@ -7743,7 +7783,7 @@ dependencies = [
  "memchr",
  "opentelemetry",
  "otel-instruments",
- "parking_lot",
+ "parking_lot 0.13.0",
  "quinn-udp",
  "smallvec",
  "socket2",
@@ -7777,7 +7817,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "raw-window-handle",
- "redox_syscall",
+ "redox_syscall 0.5.12",
  "tracing",
  "wasm-bindgen",
  "web-sys",
@@ -7891,7 +7931,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901"
 dependencies = [
  "new_debug_unreachable",
- "parking_lot",
+ "parking_lot 0.12.5",
  "phf_shared",
  "precomputed-hash",
 ]
@@ -8136,7 +8176,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-ui-kit",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "raw-window-handle",
  "tao-macros",
@@ -8509,7 +8549,7 @@ dependencies = [
  "moka",
  "opentelemetry",
  "opentelemetry_sdk",
- "parking_lot",
+ "parking_lot 0.13.0",
  "sentry",
  "serde",
  "serde_json",
@@ -9113,7 +9153,7 @@ dependencies = [
  "matchers",
  "nu-ansi-term",
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "regex-automata",
  "serde",
  "serde_json",
@@ -9368,7 +9408,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "bootstrap-dns-client",
- "parking_lot",
+ "parking_lot 0.13.0",
  "socket-factory",
  "tokio",
 ]
