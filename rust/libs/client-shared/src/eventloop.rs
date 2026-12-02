@@ -1095,41 +1095,41 @@ async fn portal_socket_event_loop(
             portal.connect(attempt, ips, backoff);
         }
 
-        match poll_fn(|cx| poll_portal_input(cx, &mut cmd_rx, &mut portal)).await {
-            PortalInput::Command(Some(PortalCommand::Send(msg))) => match portal.send(msg) {
+        match poll_fn(|cx| poll_portal_loop_event(cx, &mut cmd_rx, &mut portal)).await {
+            PortalLoopEvent::Command(Some(PortalCommand::Send(msg))) => match portal.send(msg) {
                 Ok(()) => {}
                 Err(portal_socket::NotConnected(msg)) => {
                     tracing::debug!(?msg, "Failed to send message to portal: Not connected")
                 }
             },
-            PortalInput::Command(Some(PortalCommand::Reconnect(new_public_key))) => {
+            PortalLoopEvent::Command(Some(PortalCommand::Reconnect(new_public_key))) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
                 connect_after = Some(Duration::ZERO);
             }
-            PortalInput::Command(Some(PortalCommand::UpdateDnsServers(servers))) => {
+            PortalLoopEvent::Command(Some(PortalCommand::UpdateDnsServers(servers))) => {
                 bootstrap_dns_client = BootstrapDnsClient::new(
                     udp_socket_factory.clone(),
                     tcp_socket_factory.clone(),
                     servers,
                 );
             }
-            PortalInput::Command(None) => {
+            PortalLoopEvent::Command(None) => {
                 tracing::debug!("Command channel closed: exiting portal-socket event-loop");
 
                 break;
             }
-            PortalInput::Socket(Ok(portal_socket::Event::Message { msg, .. })) => {
+            PortalLoopEvent::Socket(Ok(portal_socket::Event::Message { msg, .. })) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
                     tracing::debug!("Event channel closed: exiting portal-socket event-loop");
 
                     break;
                 }
             }
-            PortalInput::Socket(Ok(portal_socket::Event::Closed)) => {
+            PortalLoopEvent::Socket(Ok(portal_socket::Event::Closed)) => {
                 unimplemented!("Client never actively closes the portal connection")
             }
-            PortalInput::Socket(Ok(portal_socket::Event::Hiccup {
+            PortalLoopEvent::Socket(Ok(portal_socket::Event::Hiccup {
                 backoff,
                 max_elapsed_time,
                 error,
@@ -1145,7 +1145,7 @@ async fn portal_socket_event_loop(
 
                 connect_after = Some(backoff);
             }
-            PortalInput::Socket(Ok(portal_socket::Event::Connected)) => {
+            PortalLoopEvent::Socket(Ok(portal_socket::Event::Connected)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
                     EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL),
                 ) {
@@ -1154,7 +1154,7 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Connected)).await;
             }
-            PortalInput::Socket(Err(e)) => {
+            PortalLoopEvent::Socket(Err(e)) => {
                 let _ = event_tx.send(Err(e)).await; // We don't care about the result because we are exiting anyway.
 
                 break;
@@ -1163,22 +1163,22 @@ async fn portal_socket_event_loop(
     }
 }
 
-enum PortalInput {
+enum PortalLoopEvent {
     Command(Option<PortalCommand>),
     Socket(Result<portal_socket::Event<IngressMessages>, portal_socket::Error>),
 }
 
-fn poll_portal_input(
+fn poll_portal_loop_event(
     cx: &mut Context<'_>,
     commands: &mut mpsc::Receiver<PortalCommand>,
     portal: &mut PortalSocket<EgressMessages, IngressMessages>,
-) -> Poll<PortalInput> {
+) -> Poll<PortalLoopEvent> {
     // Apply DNS updates before handling a socket hiccup that may need to resolve the host again.
     if let Poll::Ready(command) = commands.poll_recv(cx) {
-        return Poll::Ready(PortalInput::Command(command));
+        return Poll::Ready(PortalLoopEvent::Command(command));
     }
 
-    portal.poll(cx).map(PortalInput::Socket)
+    portal.poll(cx).map(PortalLoopEvent::Socket)
 }
 
 /// Re-resolves the IPs of the portal hostname.
