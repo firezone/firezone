@@ -62,6 +62,9 @@ pub(crate) trait MessageIntegrityExt {
         username: &str,
         now: Timestamp,
     ) -> Result<AllocationKey, Error>;
+
+    /// Whether this was made with the password of `username`, even if `username` has expired.
+    fn is_signed_with(&self, relay_secret: &SecretString, username: &Username) -> bool;
 }
 
 impl MessageIntegrityExt for MessageIntegrity {
@@ -95,6 +98,16 @@ impl MessageIntegrityExt for MessageIntegrity {
             account: AccountIdHash(username.account().to_owned()),
             device: username.device.to_owned(),
         })
+    }
+
+    fn is_signed_with(&self, relay_secret: &SecretString, username: &Username) -> bool {
+        let Ok(parsed_username) = parse_username(username.name()) else {
+            return false;
+        };
+        let password = generate_password_for_username(relay_secret, &parsed_username);
+
+        self.check_long_term_credential(username, &FIREZONE, &password)
+            .is_ok()
     }
 }
 
