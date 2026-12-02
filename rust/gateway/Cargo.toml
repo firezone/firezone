@@ -50,6 +50,7 @@ otel-attributes = { workspace = true }
 otel-instruments = { workspace = true }
 otel-metrics-export = { workspace = true }
 portal-socket = { workspace = true }
+portal-tls-auth = { workspace = true }
 resolv-conf = { workspace = true }
 rpassword = { workspace = true }
 rustls = { workspace = true }

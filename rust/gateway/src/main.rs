@@ -15,6 +15,7 @@ use clap::Parser;
 use opentelemetry_otlp::WithExportConfig;
 use portal_socket::LoginUrl;
 use portal_socket::get_user_agent;
+use portal_tls_auth::PortalTlsAuth;
 use tunnel::GatewayTunnel;
 
 use clock::Clock;
@@ -241,6 +242,8 @@ async fn try_main(cli: Cli) -> Result<()> {
         device_info::uuid(),
     )
     .context("Failed to construct URL for logging into portal")?;
+    let tls_auth =
+        PortalTlsAuth::new(None).context("Failed to build the portal TLS configuration")?;
 
     let resolv_conf = resolv_conf::Config::parse(
         std::fs::read_to_string("/etc/resolv.conf").context("Failed to read /etc/resolv.conf")?,
@@ -298,6 +301,7 @@ async fn try_main(cli: Cli) -> Result<()> {
             tunnel,
             portal,
             login,
+            tls_auth,
             tun_device_manager,
             flow_logs_dir,
             local_flow_logs,

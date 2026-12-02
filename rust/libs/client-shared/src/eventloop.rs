@@ -1074,14 +1074,10 @@ async fn portal_socket_event_loop(
 
     loop {
         if let Some(backoff) = connect_after.take() {
-            let url = login.to_url(public_key.clone());
-            let attempt = match tls_auth.current() {
-                Some(tls) => tls
-                    .dial_url(&url)
-                    .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))
-                    .and_then(|url| ConnectionAttempt::new(url, Some(tls.client_config()))),
-                None => ConnectionAttempt::new(url, None),
-            };
+            let attempt = tls_auth
+                .dial_config(login.to_url(public_key.clone()))
+                .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))
+                .and_then(|(url, tls)| ConnectionAttempt::new(url, tls));
             let attempt = match attempt {
                 Ok(attempt) => attempt,
                 Err(error) => {

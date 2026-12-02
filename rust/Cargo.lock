@@ -2627,6 +2627,7 @@ dependencies = [
  "otel-instruments",
  "otel-metrics-export",
  "portal-socket",
+ "portal-tls-auth",
  "resolv-conf",
  "rpassword",
  "rustls",

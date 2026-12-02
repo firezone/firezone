@@ -48,9 +48,11 @@ pub struct ConnectionAttempt {
 impl ConnectionAttempt {
     /// Pairs a WebSocket URL with the TLS configuration for its handshake.
     ///
+    /// Supply a TLS configuration only for a `wss` URL.
+    ///
     /// # Errors
     ///
-    /// Returns an error if the URL has no host, is not a WebSocket URL, or uses plaintext with a TLS config.
+    /// Returns an error if the URL has no host or does not use a WebSocket scheme.
     pub fn new(
         url: Url,
         tls_config: Option<Arc<rustls::ClientConfig>>,
@@ -61,14 +63,10 @@ impl ConnectionAttempt {
             ));
         }
 
-        match url.scheme() {
-            "wss" => {}
-            "ws" if tls_config.is_none() => {}
-            _ => {
-                return Err(crate::Error::InvalidConfiguration(
-                    "The portal URL must use wss for a TLS connection".into(),
-                ));
-            }
+        if !matches!(url.scheme(), "ws" | "wss") {
+            return Err(crate::Error::InvalidConfiguration(
+                "The portal URL must use ws or wss".into(),
+            ));
         }
 
         Ok(Self { url, tls_config })

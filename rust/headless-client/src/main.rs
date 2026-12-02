@@ -369,11 +369,11 @@ fn try_main() -> Result<()> {
     )?;
     let tls_auth = PortalTlsAuth::new(certificate.as_ref())
         .context("Failed to build the portal TLS configuration")?;
-    tls_auth
-        .validate_url(url.as_url())
-        .context("Failed to configure the portal TLS endpoint")?;
 
     if cli.check {
+        tls_auth
+            .dial_config(url.as_url().clone())
+            .context("Failed to configure the portal TLS endpoint")?;
         tracing::info!("Check passed");
         return Ok(());
     }

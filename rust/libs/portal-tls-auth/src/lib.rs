@@ -28,17 +28,17 @@ impl PortalTlsAuth {
         self.managed.as_ref()
     }
 
-    /// Validates the portal URL against the current authentication.
+    /// Returns the dial URL and rustls configuration for the current credential.
     ///
     /// # Errors
     ///
-    /// Returns an error if the URL uses plaintext with a client certificate.
-    pub fn validate_url(&self, url: &Url) -> Result<(), Error> {
-        if self.managed.is_some() {
-            require_tls(url)?;
-        }
+    /// Returns an error if the endpoint cannot present the client certificate.
+    pub fn dial_config(&self, url: Url) -> Result<(Url, Option<Arc<rustls::ClientConfig>>), Error> {
+        let Some(tls) = self.current() else {
+            return Ok((url, None));
+        };
 
-        Ok(())
+        Ok((tls.dial_url(&url)?, Some(tls.client_config())))
     }
 }
 
@@ -72,7 +72,7 @@ impl ClientTls {
     }
 
     /// Returns the rustls configuration that presents this credential.
-    pub fn client_config(&self) -> Arc<rustls::ClientConfig> {
+    fn client_config(&self) -> Arc<rustls::ClientConfig> {
         self.0.clone()
     }
 
@@ -135,12 +135,11 @@ mod tests {
     #[test]
     fn with_certificate_rejects_plaintext_url() {
         let auth = PortalTlsAuth::new(Some(&certificate())).unwrap();
-        let tls = auth.current().unwrap();
 
         for url in ["http://api.firez.one", "ws://api.firez.one"] {
             let url = Url::parse(url).unwrap();
 
-            assert!(matches!(tls.dial_url(&url), Err(Error::InsecureUrl(_))));
+            assert!(matches!(auth.dial_config(url), Err(Error::InsecureUrl(_))));
         }
     }
 
@@ -246,11 +245,7 @@ mod tests {
     ) -> (Url, Option<Arc<rustls::ClientConfig>>) {
         let url = Url::parse(url).unwrap();
         let auth = PortalTlsAuth::new(certificate.as_ref()).unwrap();
-        let Some(tls) = auth.current() else {
-            return (url, None);
-        };
-
-        (tls.dial_url(&url).unwrap(), Some(tls.client_config()))
+        auth.dial_config(url).unwrap()
     }
 
     fn certificate() -> ClientCertificate {
