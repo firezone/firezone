@@ -27,9 +27,8 @@ mod linux;
 use linux as keystore;
 #[cfg(target_os = "linux")]
 mod tpm;
-#[cfg(target_os = "linux")]
-pub use tpm::{Refused, TpmKey};
 
+pub mod device_key;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod sign;
 
