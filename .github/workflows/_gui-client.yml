@@ -461,6 +461,13 @@ jobs:
           ARCH: ${{ matrix.arch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ../../scripts/tests/gui-client-upgrade-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+      - name: Test uninstall
+        shell: powershell
+        run: ../../scripts/tests/gui-client-uninstall-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+      - name: Dump uninstall.log
+        if: always()
+        shell: bash
+        run: cat uninstall.log || true
       - name: Dump MsiInstaller event log
         if: always()
         shell: pwsh
