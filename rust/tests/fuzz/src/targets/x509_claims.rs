@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use arbitrary::Arbitrary;
 use sha2::{Digest as _, Sha256};
 use x509_claims::{
-    Claim, DEVICE_CERTIFICATE_COMMON_NAME, ParsedCertificate, ValidationError, parse_certificate,
+    Claim, MANAGED_CERTIFICATE_COMMON_NAME, ParsedCertificate, ValidationError, parse_certificate,
 };
 
 pub fn test(input: Input<'_>) {
@@ -30,7 +30,7 @@ pub fn test(input: Input<'_>) {
     assert_fingerprint_covers_the_input(&certificate, input.der);
     assert_serial_is_bounded(&certificate);
     assert_detail_fields_are_labelled(&certificate);
-    assert_device_certificate_follows_from_the_common_name(&certificate);
+    assert_managed_certificate_follows_from_the_common_name(&certificate);
     assert_parsing_is_deterministic(&certificate, input.der, input.seconds_since_epoch);
 }
 
@@ -195,10 +195,10 @@ fn assert_detail_fields_are_labelled(certificate: &ParsedCertificate) {
 ///
 /// The desktop clients pick the certificate out of their keystores by that name, so a certificate
 /// the parser judged differently would be used by one platform and not another.
-fn assert_device_certificate_follows_from_the_common_name(certificate: &ParsedCertificate) {
+fn assert_managed_certificate_follows_from_the_common_name(certificate: &ParsedCertificate) {
     assert_eq!(
-        certificate.is_device_certificate(),
-        certificate.subject_cn.as_deref() == Some(DEVICE_CERTIFICATE_COMMON_NAME)
+        certificate.is_managed_certificate(),
+        certificate.subject_cn.as_deref() == Some(MANAGED_CERTIFICATE_COMMON_NAME)
     );
 }
 

@@ -10,7 +10,7 @@ use std::{
 };
 use url::Url;
 use uuid::Uuid;
-use x509_credential::ClientCertificate;
+use x509_credential::ManagedCertificate;
 
 // From https://man7.org/linux/man-pages/man2/gethostname.2.html
 // SUSv2 guarantees that "Host names are limited to 255 bytes".
@@ -78,7 +78,7 @@ impl LoginUrl<PublicKeyParam> {
         device_id: String,
         device_name: Option<String>,
         device_info: DeviceInfo,
-        certificate: Option<ClientCertificate>,
+        certificate: Option<ManagedCertificate>,
     ) -> Result<Self, LoginUrlError<E>> {
         let mut url = url.try_into().map_err(LoginUrlError::InvalidUrl)?;
 
@@ -578,8 +578,8 @@ mod tests {
         assert_eq!(login_url.to_url(NoParams).path(), "/relay/v2/websocket")
     }
 
-    fn certificate() -> ClientCertificate {
-        ClientCertificate::new(
+    fn certificate() -> ManagedCertificate {
+        ManagedCertificate::new(
             vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
             Arc::new(StubKey),
         )

@@ -1203,7 +1203,7 @@ mod tests {
 
     #[test]
     fn signing_failure_names_the_certificate_but_not_the_keystore() {
-        let error = portal_failure(portal_socket::Error::ClientCertificateSigningFailed(
+        let error = portal_failure(portal_socket::Error::CertificateSigningFailed(
             "the keystore failed to sign: The requested operation is not supported. (0x80090029)"
                 .into(),
         ));

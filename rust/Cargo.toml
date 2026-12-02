@@ -54,6 +54,7 @@ members = [
     "libs/incremental-inet-checksum",
     "libs/known-dirs",
     "libs/logging",
+    "libs/managed-certificate",
     "libs/otel-attributes",
     "libs/otel-azure-export",
     "libs/otel-metric-patterns",
@@ -67,7 +68,6 @@ members = [
     "libs/x509-claims",
     "libs/x509-claims-ffi",
     "libs/x509-credential",
-    "libs/x509-keystore",
     "otel-ingest-proxy",
     "relay/client-proto",
     "relay/ebpf-shared",
@@ -185,6 +185,7 @@ libc = "0.2.186"
 logging = { path = "libs/logging" }
 lru = "0.19.0"
 mach2 = "0.7.0"
+managed-certificate = { path = "libs/managed-certificate" }
 memchr = "2.7.4"
 mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.0" }
 mio = "1.2.1"
@@ -316,7 +317,6 @@ winreg = "0.56.0"
 x509-claims = { path = "libs/x509-claims" }
 x509-claims-ffi = { path = "libs/x509-claims-ffi" }
 x509-credential = { path = "libs/x509-credential" }
-x509-keystore = { path = "libs/x509-keystore" }
 x509-parser = "0.18.0"
 zbus = "5.15.0"
 zeroize = "1.8.1"

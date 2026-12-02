@@ -181,7 +181,7 @@ value: string | null;
  */
 problem: X509ValidationError | null }
 /**
- * Mirrors [`x509_keystore::ValidationError`].
+ * Mirrors [`managed_certificate::ValidationError`].
  */
 export type X509ValidationError = "Empty" | "TooLong" | "Ambiguous" | "PlaceholderIdentifier" | "UnknownAttribute" | "NotYetValid" | "Expired" | "MissingClientAuthEku" | "DigitalSignatureNotAllowed"
 

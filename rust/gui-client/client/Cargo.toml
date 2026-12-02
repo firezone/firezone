@@ -92,6 +92,7 @@ jiff = { workspace = true, features = ["tz-system", "tzdb-bundle-platform", "tzd
 keyring-core = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }
+managed-certificate = { workspace = true }
 native-dialog = { workspace = true }
 otel-attributes = { workspace = true }
 otel-metrics-export = { workspace = true }
@@ -133,7 +134,6 @@ tunnel-proto = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 windows-package-identity = { workspace = true }
-x509-keystore = { workspace = true }
 zip = { workspace = true, features = ["deflate", "time"] }
 
 # Windows and macOS keep Tauri's built-in tray.

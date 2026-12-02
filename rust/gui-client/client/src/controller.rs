@@ -49,7 +49,7 @@ pub struct Controller<I: GuiIntegration> {
     // Sign-in state with the portal / deep links
     auth: auth::Auth,
     clear_logs_callback: Option<oneshot::Sender<Result<(), String>>>,
-    x509: Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
+    x509: Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
     ipc_client: ipc::ClientWrite<service::ClientMsg>,
     ipc_rx: ipc::ClientRead<service::ServerMsg>,
     integration: I,
@@ -94,7 +94,7 @@ pub trait GuiIntegration {
     fn notify_logs_recounted(&self, file_count: &FileCount) -> Result<()>;
     fn notify_device_trust_changed(
         &self,
-        certificate: Option<&x509_keystore::ParsedCertificate>,
+        certificate: Option<&managed_certificate::ParsedCertificate>,
     ) -> Result<()>;
 
     /// Also opens non-URLs
@@ -1485,7 +1485,7 @@ async fn receive_hello(
     String,
     AdvancedSettings,
     MdmSettings,
-    Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
+    Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
 )> {
     const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -1694,7 +1694,7 @@ mod tests {
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel
-            .send_hello_with_x509(Err(x509_keystore::Error::UnreadableKeystore {
+            .send_hello_with_x509(Err(managed_certificate::Error::UnreadableKeystore {
                 message: "Failed to enumerate PKCS#11 tokens".to_owned(),
             }))
             .await;
@@ -2972,7 +2972,7 @@ mod tests {
         signed_in_with: Vec<Option<SignInSettings>>,
         advanced_settings: Vec<AdvancedSettings>,
         file_counts: Vec<FileCount>,
-        x509: Vec<Option<x509_keystore::ParsedCertificate>>,
+        x509: Vec<Option<managed_certificate::ParsedCertificate>>,
         opened_urls: Vec<String>,
         tray_icons: Vec<system_tray::Icon>,
         tray_states: Vec<system_tray::AppState>,
@@ -3033,7 +3033,7 @@ mod tests {
 
         fn notify_device_trust_changed(
             &self,
-            certificate: Option<&x509_keystore::ParsedCertificate>,
+            certificate: Option<&managed_certificate::ParsedCertificate>,
         ) -> Result<()> {
             self.lock().x509.push(certificate.cloned());
 
@@ -3136,8 +3136,8 @@ mod tests {
         async fn send_hello_with_x509(
             &mut self,
             x509_certificate: Result<
-                Option<x509_keystore::ParsedCertificate>,
-                x509_keystore::Error,
+                Option<managed_certificate::ParsedCertificate>,
+                managed_certificate::Error,
             >,
         ) {
             self.tx
@@ -3326,10 +3326,10 @@ mod tests {
         }
     }
 
-    fn parsed_certificate() -> x509_keystore::ParsedCertificate {
-        let claim = |value: Option<String>| x509_keystore::Claim { value, error: None };
+    fn parsed_certificate() -> managed_certificate::ParsedCertificate {
+        let claim = |value: Option<String>| managed_certificate::Claim { value, error: None };
 
-        x509_keystore::ParsedCertificate {
+        managed_certificate::ParsedCertificate {
             subject_cn: Some("dev.firezone.device-trust".to_owned()),
             subject: "CN=dev.firezone.device-trust".to_owned(),
             subject_alternative_names: vec![],

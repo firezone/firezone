@@ -39,7 +39,7 @@ use url::Url;
 pub use get_user_agent::get_user_agent;
 pub use login_url::{DeviceInfo, LoginUrl, LoginUrlError, NoParams, PublicKeyParam};
 pub use tokio_tungstenite::tungstenite::http::StatusCode;
-pub use x509_credential::ClientCertificate;
+pub use x509_credential::ManagedCertificate;
 
 const MAX_BUFFERED_MESSAGES: usize = 32; // Chosen pretty arbitrarily. If we are connected, these should never build up.
 
@@ -235,7 +235,7 @@ pub enum Error {
     #[error("The Firezone Portal rejected this device's sign-in: {0}")]
     AuthenticationFailed(String),
     #[error("This device could not sign in with its certificate")]
-    ClientCertificateSigningFailed(#[source] BoxError),
+    CertificateSigningFailed(#[source] BoxError),
     /// The portal refused the X.509 client certificate we presented.
     ///
     /// It words its rejections for the user, so anything we wrap around one only repeats it.
@@ -262,7 +262,7 @@ impl Error {
             Error::InvalidToken => true,
             // The portal rejected us without naming the token, so a new one is not known to help.
             Error::AuthenticationFailed(_) => false,
-            Error::ClientCertificateSigningFailed(_) => false,
+            Error::CertificateSigningFailed(_) => false,
             // The certificate is the credential the portal refused, so a new token cannot help.
             Error::CertificateRejected(_) => false,
             Error::MaxRetriesReached { .. } => false,
@@ -348,7 +348,7 @@ impl InternalError {
     ///
     /// Signing with a platform key can fail for good, e.g. because the user declined the keystore prompt.
     /// Retrying such a connection is pointless, so it must not be mistaken for one of the many transient IO errors.
-    fn client_certificate_signing_error(&self) -> Option<String> {
+    fn certificate_signing_error(&self) -> Option<String> {
         let Self::WebSocket(tungstenite::Error::Io(error)) = self else {
             return None;
         };
@@ -666,13 +666,9 @@ where
                         self.state = State::Closed;
                         return Poll::Ready(Err(error));
                     }
-                    Poll::Ready(Err(e))
-                        if let Some(message) = e.client_certificate_signing_error() =>
-                    {
+                    Poll::Ready(Err(e)) if let Some(message) = e.certificate_signing_error() => {
                         self.state = State::Closed;
-                        return Poll::Ready(Err(Error::ClientCertificateSigningFailed(
-                            message.into(),
-                        )));
+                        return Poll::Ready(Err(Error::CertificateSigningFailed(message.into())));
                     }
                     Poll::Ready(Err(e)) => {
                         let backoff = match e.parse_retry_after_header() {
@@ -939,7 +935,7 @@ mod tests {
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     #[test]
-    fn extracts_client_certificate_signing_error() {
+    fn extracts_certificate_signing_error() {
         let tls_error = rustls::Error::Other(rustls::OtherError(Arc::new(
             x509_credential::SigningError::AccessDenied(
                 "provider interaction is unavailable".to_owned(),
@@ -948,7 +944,7 @@ mod tests {
         let error = InternalError::WebSocket(tungstenite::Error::Io(io::Error::other(tls_error)));
 
         assert_eq!(
-            error.client_certificate_signing_error().as_deref(),
+            error.certificate_signing_error().as_deref(),
             Some(
                 "the keystore refused to use the private key: provider interaction is unavailable"
             )

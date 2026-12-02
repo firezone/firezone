@@ -51,7 +51,7 @@ pub enum ValidationError {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ParsedCertificate {
     pub subject_cn: Option<String>,
-    /// Whether the subject common name marks this as a Firezone device certificate.
+    /// Whether the subject common name marks this as a managed certificate.
     pub is_device_certificate: bool,
     pub subject: String,
     /// Human-readable renderings of all subject alternative names.
@@ -90,7 +90,7 @@ pub fn parse_client_certificate(der: Vec<u8>) -> Option<ParsedCertificate> {
 impl From<x509_claims::ParsedCertificate> for ParsedCertificate {
     fn from(parsed: x509_claims::ParsedCertificate) -> Self {
         let is_currently_valid = parsed.is_currently_valid();
-        let is_device_certificate = parsed.is_device_certificate();
+        let is_device_certificate = parsed.is_managed_certificate();
         let detail_fields = parsed
             .detail_fields()
             .into_iter()

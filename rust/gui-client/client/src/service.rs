@@ -101,7 +101,8 @@ pub enum ServerMsg {
         firezone_id: String,
         advanced_settings: AdvancedSettings,
         mdm_settings: MdmSettings,
-        x509_certificate: Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
+        x509_certificate:
+            Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
     },
     /// The Tunnel service finished clearing its log dir.
     ClearedLogs(Result<(), String>),
@@ -130,7 +131,9 @@ pub enum ServerMsg {
     /// What the platform keystore holds, pushed whenever it may have changed.
     ///
     /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadX509`].
-    X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
+    X509Certificate(
+        Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
+    ),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
     /// This is a hint that the Client should exit with a message like,
@@ -257,7 +260,7 @@ async fn ipc_listen(
 /// Handles one IPC client
 struct Handler<'a> {
     /// The keystore load this GUI connection displays and presents.
-    keystore: Result<Option<x509_keystore::Identity>, x509_keystore::Error>,
+    keystore: Result<Option<managed_certificate::Identity>, managed_certificate::Error>,
     device_id: DeviceId,
     dns_controller: &'a mut DnsController,
     ipc_rx: ipc::ServerRead<ClientMsg>,
@@ -377,10 +380,11 @@ impl Session {
 
 /// Reads the keystore off the runtime, because it can block on a TPM or a smart card and stall the
 /// IPC server.
-async fn load_identity() -> Result<Option<x509_keystore::Identity>, x509_keystore::Error> {
-    let identity = tokio::task::spawn_blocking(x509_keystore::identity)
+async fn load_identity() -> Result<Option<managed_certificate::Identity>, managed_certificate::Error>
+{
+    let identity = tokio::task::spawn_blocking(managed_certificate::identity)
         .await
-        .map_err(|error| x509_keystore::Error::UnreadableKeystore {
+        .map_err(|error| managed_certificate::Error::UnreadableKeystore {
             message: format!("Failed to join the keystore task: {error}"),
         })??;
 
@@ -389,8 +393,8 @@ async fn load_identity() -> Result<Option<x509_keystore::Identity>, x509_keystor
 
 /// What the GUI shows of a held keystore load.
 fn x509_of(
-    keystore: &Result<Option<x509_keystore::Identity>, x509_keystore::Error>,
-) -> Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error> {
+    keystore: &Result<Option<managed_certificate::Identity>, managed_certificate::Error>,
+) -> Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error> {
     if let Err(error) = keystore {
         tracing::debug!(%error, "Failed to read the platform keystore");
     }
@@ -518,7 +522,7 @@ impl<'a> Handler<'a> {
         // the deadline the GUI gives us to prove we are alive.
         let keystore = tokio::time::timeout(Duration::from_secs(3), load_identity())
             .await
-            .map_err(|_| x509_keystore::Error::UnreadableKeystore {
+            .map_err(|_| managed_certificate::Error::UnreadableKeystore {
                 message: "Timed out reading the keystore after 3s".to_owned(),
             })
             .and_then(std::convert::identity);
@@ -950,7 +954,7 @@ impl<'a> Handler<'a> {
         // supplies the token, so a keystore or private-key failure must not become a separate
         // login mode or keep the session from reaching the portal.
         let certificate = match &self.keystore {
-            Ok(Some(identity)) => match identity.client_certificate() {
+            Ok(Some(identity)) => match identity.certificate() {
                 Ok(certificate) => Some(certificate),
                 Err(error) => {
                     tracing::debug!(%error, "Failed to load the device certificate");
