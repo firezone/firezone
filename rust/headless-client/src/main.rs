@@ -367,7 +367,7 @@ fn try_main() -> Result<()> {
             ..Default::default()
         },
     )?;
-    let tls_auth = PortalTlsAuth::from_managed_certificate(certificate.as_ref())
+    let tls_auth = PortalTlsAuth::new(certificate.as_ref())
         .context("Failed to build the portal TLS configuration")?;
     let endpoint = url
         .with_tls(tls_auth.current())

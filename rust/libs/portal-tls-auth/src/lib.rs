@@ -7,7 +7,9 @@ use x509_credential::ClientCertificate;
 
 /// The client authentication to offer during a portal TLS handshake.
 #[derive(Default)]
-pub struct PortalTlsAuth(Option<ClientTls>);
+pub struct PortalTlsAuth {
+    managed: Option<ClientTls>,
+}
 
 impl PortalTlsAuth {
     /// Builds TLS authentication from the managed certificate, if one is available.
@@ -15,17 +17,15 @@ impl PortalTlsAuth {
     /// # Errors
     ///
     /// Returns an error if the crypto provider does not support the default protocol versions.
-    pub fn from_managed_certificate(
-        certificate: Option<&ClientCertificate>,
-    ) -> Result<Self, rustls::Error> {
-        let managed = certificate.map(ClientTls::new).transpose()?;
+    pub fn new(managed: Option<&ClientCertificate>) -> Result<Self, rustls::Error> {
+        let managed = managed.map(ClientTls::new).transpose()?;
 
-        Ok(Self(managed))
+        Ok(Self { managed })
     }
 
     /// Returns the current client authentication, if configured.
     pub fn current(&self) -> Option<&ClientTls> {
-        self.0.as_ref()
+        self.managed.as_ref()
     }
 }
 
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn with_certificate_rejects_plaintext_url() {
-        let auth = PortalTlsAuth::from_managed_certificate(Some(&certificate())).unwrap();
+        let auth = PortalTlsAuth::new(Some(&certificate())).unwrap();
         let tls = auth.current().unwrap();
 
         for url in ["http://api.firez.one", "ws://api.firez.one"] {
@@ -223,7 +223,7 @@ mod tests {
         certificate: Option<ClientCertificate>,
     ) -> (Url, Option<Arc<rustls::ClientConfig>>) {
         let mut url = Url::parse(url).unwrap();
-        let auth = PortalTlsAuth::from_managed_certificate(certificate.as_ref()).unwrap();
+        let auth = PortalTlsAuth::new(certificate.as_ref()).unwrap();
         let config = auth
             .current()
             .map(|tls| tls.configure_url(&mut url))
