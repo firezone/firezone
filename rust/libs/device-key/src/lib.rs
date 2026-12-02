@@ -3,6 +3,9 @@
 //! The portal's device CA issues certificates only for P-256 keys, so every key is an ECDSA
 //! P-256 key that signs with SHA-256. The key belongs to the machine: it is kept where only the
 //! Firezone service can use it.
+//!
+//! Where the service can open the TPM, the key is created in it. Otherwise it is a software key
+//! that only the service can use, bound to the machine it was created on.
 
 use std::{fmt, path::Path, sync::Arc};
 
