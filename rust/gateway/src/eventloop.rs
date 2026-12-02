@@ -100,16 +100,20 @@ impl Eventloop {
 
         let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
         let portal_resolver = dns_resolver()?;
-        let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
-            portal_socket_event_loop(
+        let portal_thread = async_runtime::spawn_thread("fz-portal", move || async move {
+            if let Err(error) = portal_socket_event_loop(
                 portal,
                 login,
                 tls_auth,
                 public_key,
-                portal_event_tx,
+                &portal_event_tx,
                 portal_cmd_rx,
                 portal_resolver,
             )
+            .await
+            {
+                let _ = portal_event_tx.send(Err(error)).await;
+            }
         });
 
         Ok(Self {
@@ -696,35 +700,26 @@ async fn portal_socket_event_loop(
     login: LoginUrl<PublicKeyParam>,
     tls_auth: PortalTlsAuth,
     mut public_key: PublicKeyParam,
-    event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
+    event_tx: &mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     resolver: TokioResolver,
-) {
+) -> Result<(), portal_socket::Error> {
     use futures::future::Either;
     use futures::future::select;
 
     let hiccups = otel_instruments::portal_connection_hiccups();
-    let mut connect_after = Some(Duration::ZERO);
+
+    connect_portal(
+        &mut portal,
+        &login,
+        &tls_auth,
+        &resolver,
+        public_key.clone(),
+        Duration::ZERO,
+    )
+    .await?;
 
     loop {
-        if let Some(backoff) = connect_after.take() {
-            let result = async {
-                let (url, tls_config) = tls_auth
-                    .dial_config(login.to_url(public_key.clone()))
-                    .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))?;
-                let host = url.host_str().expect("LoginUrl produces a URL with a host");
-                let ips = resolve_portal_host_ips(&resolver, host.to_owned()).await;
-
-                portal.connect(url, tls_config, ips, backoff)
-            }
-            .await;
-
-            if let Err(error) = result {
-                let _ = event_tx.send(Err(error)).await;
-                break;
-            }
-        }
-
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
             Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
@@ -753,7 +748,15 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                connect_after = Some(backoff);
+                connect_portal(
+                    &mut portal,
+                    &login,
+                    &tls_auth,
+                    &resolver,
+                    public_key.clone(),
+                    backoff,
+                )
+                .await?;
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -764,15 +767,19 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Connected)).await;
             }
-            Either::Left((Err(e), _)) => {
-                let _ = event_tx.send(Err(e)).await; // We don't care about the result because we are exiting anyway.
-
-                break;
-            }
+            Either::Left((Err(e), _)) => return Err(e),
             Either::Right((Some(PortalCommand::Reconnect(key)), _)) => {
                 public_key = key;
 
-                connect_after = Some(Duration::ZERO);
+                connect_portal(
+                    &mut portal,
+                    &login,
+                    &tls_auth,
+                    &resolver,
+                    public_key.clone(),
+                    Duration::ZERO,
+                )
+                .await?;
             }
             Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
                 Ok(()) => {}
@@ -789,6 +796,27 @@ async fn portal_socket_event_loop(
             }
         }
     }
+
+    Ok(())
+}
+
+async fn connect_portal(
+    portal: &mut PortalSocket<EgressMessages, IngressMessages>,
+    login: &LoginUrl<PublicKeyParam>,
+    tls_auth: &PortalTlsAuth,
+    resolver: &TokioResolver,
+    public_key: PublicKeyParam,
+    backoff: Duration,
+) -> Result<(), portal_socket::Error> {
+    let (url, tls_config) = tls_auth
+        .dial_config(login.to_url(public_key))
+        .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))?;
+    let host = url.host_str().expect("LoginUrl produces a URL with a host");
+    let ips = resolve_portal_host_ips(resolver, host.to_owned()).await;
+
+    portal.connect(url, tls_config, ips, backoff)?;
+
+    Ok(())
 }
 
 fn lookup_to_ips(lookup: &Lookup) -> impl Iterator<Item = IpAddr> + '_ {
