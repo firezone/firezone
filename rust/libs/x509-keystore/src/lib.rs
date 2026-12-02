@@ -26,7 +26,9 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux as keystore;
 #[cfg(target_os = "linux")]
-pub use linux::tpm::{Refused, TpmKey};
+mod tpm;
+#[cfg(target_os = "linux")]
+pub use tpm::{Refused, TpmKey};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod sign;
