@@ -27,13 +27,14 @@ pub enum DnsControlMethod {
 }
 
 impl DnsController {
-    pub fn deactivate(&mut self) -> Result<()> {
+    pub fn deactivate(&mut self) {
         tracing::debug!("Deactivating DNS control...");
         if let DnsControlMethod::EtcResolvConf = self.dns_control_method {
             // TODO: Check that nobody else modified the file while we were running.
-            etc_resolv_conf::revert()?;
+            if let Err(error) = etc_resolv_conf::revert() {
+                tracing::error!("Failed to revert `/etc/resolv.conf`: {error:#}");
+            }
         }
-        Ok(())
     }
 
     /// Set the computer's system-wide DNS servers

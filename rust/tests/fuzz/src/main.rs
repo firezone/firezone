@@ -9,7 +9,7 @@ use clap::{Parser, ValueEnum};
 
 mod clock;
 #[cfg(fuzzing)]
-mod ijon;
+mod stack_guard;
 mod targets;
 
 static START_TIME: LazyLock<Instant> = LazyLock::new(clock::start_time);
@@ -29,7 +29,7 @@ fn main() -> Result<()> {
     if cli.replay.is_empty() {
         cfg_select! {
             fuzzing => {
-                ijon::prepare_runtime();
+                stack_guard::fix();
                 afl::fuzz(true, target);
 
                 return Ok(());

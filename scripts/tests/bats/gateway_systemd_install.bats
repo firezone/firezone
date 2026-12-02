@@ -36,7 +36,10 @@ cmd=$1
 shift
 
 case "$cmd" in
-    groupadd | useradd | usermod | systemctl)
+    systemctl)
+        echo "systemctl $*" >>"$TEST_ROOT/sudo-systemctl.log"
+        ;;
+    groupadd | useradd | usermod)
         exit 0
         ;;
     test)
@@ -133,6 +136,10 @@ service_file() {
     echo "$TEST_ROOT/etc/systemd/system/firezone-gateway.service"
 }
 
+init_service_file() {
+    echo "$TEST_ROOT/etc/systemd/system/firezone-gateway-init.service"
+}
+
 token_file() {
     echo "$TEST_ROOT/etc/firezone/gateway-token"
 }
@@ -173,6 +180,30 @@ refute_file_contains() {
     refute_file_contains 'FIREZONE_TOKEN=' "$(service_file)"
     grep -q '^test-secret-token$' "$(token_file)"
     [ "$(file_mode "$(token_file)")" = "400" ]
+}
+
+@test "gateway-systemd-install: runs the init script from its own unit" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    refute_file_contains '^ExecStartPre=' "$(service_file)"
+    grep -q '^Wants=firezone-gateway-init.service$' "$(service_file)"
+    grep -q '^After=firezone-gateway-init.service$' "$(service_file)"
+    grep -q '^Type=oneshot$' "$(init_service_file)"
+    grep -q '^ExecStart=/usr/local/bin/firezone-gateway-init$' "$(init_service_file)"
+}
+
+@test "gateway-systemd-install: restarts the Gateway so a re-run applies the new units" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    grep -q '^systemctl daemon-reload$' "$TEST_ROOT/sudo-systemctl.log"
+    grep -q '^systemctl restart firezone-gateway$' "$TEST_ROOT/sudo-systemctl.log"
+    refute_file_contains '^systemctl start' "$TEST_ROOT/sudo-systemctl.log"
 }
 
 @test "gateway-systemd-install: installs without FIREZONE_ID and leaves it out of the unit" {

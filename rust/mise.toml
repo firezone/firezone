@@ -22,7 +22,7 @@ lockfile_platforms = [
 # `matching_regex` skips the npm tarballs the release also carries, so every
 # platform gets the bare binary; `bin` gives it a name the shim can use.
 "github:getsentry/sentry-cli" = { version = "3.8.2", bin = "sentry-cli", matching_regex = "^sentry-cli-(Darwin|Linux|Windows)-" }
-"aqua:sigstore/cosign" = { version = "3.1.4", os = ["linux"] }
+"aqua:sigstore/cosign" = { version = "3.1.6", os = ["linux"] }
 "github:cargo-bins/cargo-binstall" = "1.28.0"
 "github:DevinR528/cargo-sort" = "2.1.4"
 "github:EmbarkStudios/cargo-deny" = "0.19.4"

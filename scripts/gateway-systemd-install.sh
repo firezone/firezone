@@ -41,6 +41,7 @@ FIREZONE_GOOGLE_CLOUD_PROJECT_ID=${GOOGLE_CLOUD_PROJECT_ID:-}
 FIREZONE_LOG_FORMAT=${FIREZONE_LOG_FORMAT:-}
 
 SERVICE_FILE=${SERVICE_FILE:-/etc/systemd/system/firezone-gateway.service}
+INIT_SERVICE_FILE=${INIT_SERVICE_FILE:-/etc/systemd/system/firezone-gateway-init.service}
 TOKEN_FILE=${TOKEN_FILE:-/etc/firezone/gateway-token}
 
 legacy_unit_environment() {
@@ -125,6 +126,10 @@ cat <<EOF | sudo tee "$SERVICE_FILE"
 Description=Firezone Gateway
 After=network.target
 Documentation=https://www.firezone.dev/kb
+# Setup runs in its own unit: systemd 247 fails ExecStartPre= in a unit that has LoadCredential=
+# and a mount namespace (systemd/systemd#18116).
+Wants=firezone-gateway-init.service
+After=firezone-gateway-init.service
 
 [Service]
 
@@ -133,7 +138,6 @@ Documentation=https://www.firezone.dev/kb
 Type=simple
 User=firezone
 Group=firezone
-PermissionsStartOnly=true
 SyslogIdentifier=firezone-gateway
 
 # Creates /var/lib/firezone before the service starts, owned by the service
@@ -150,9 +154,6 @@ Environment="RUST_LOG_STYLE=never"
 $log_format_environment
 Environment="GOOGLE_CLOUD_PROJECT_ID=$FIREZONE_GOOGLE_CLOUD_PROJECT_ID"
 Environment="OTLP_GRPC_ENDPOINT=$FIREZONE_OTLP_GRPC_ENDPOINT"
-
-# ExecStartPre script to download the gateway binary
-ExecStartPre=/usr/local/bin/firezone-gateway-init
 
 # ExecStart script
 ExecStart=/opt/firezone/bin/firezone-gateway
@@ -214,7 +215,19 @@ SystemCallFilter=@system-service
 WantedBy=multi-user.target
 EOF
 
-# Create ExecStartPre script
+# Downloads the Gateway binary and sets up forwarding before every start
+cat <<EOF | sudo tee "$INIT_SERVICE_FILE"
+[Unit]
+Description=Firezone Gateway setup
+Documentation=https://www.firezone.dev/kb
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/firezone-gateway-init
+EOF
+
+# Create the init script
 cat <<EOF | sudo tee /usr/local/bin/firezone-gateway-init
 #!/bin/sh
 
@@ -328,7 +341,7 @@ sysctl -w net.ipv6.conf.all.forwarding=1
 sysctl -w net.ipv6.conf.default.forwarding=1
 EOF
 
-# Make ExecStartPre script executable
+# Make the init script executable
 sudo chmod +x /usr/local/bin/firezone-gateway-init
 
 # Reload systemd
@@ -337,8 +350,8 @@ sudo systemctl daemon-reload
 # Enable the service to start on boot
 sudo systemctl enable firezone-gateway
 
-# Start the service
-sudo systemctl start firezone-gateway
+# Restart so that a re-run applies the new units and Gateway version to a running Gateway
+sudo systemctl restart firezone-gateway
 
 echo "Firezone Gateway installed successfully!"
 echo "Run 'sudo systemctl status firezone-gateway' to check the status."
