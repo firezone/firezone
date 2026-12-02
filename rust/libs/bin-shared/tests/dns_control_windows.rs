@@ -50,5 +50,5 @@ async fn dns_control() {
         BTreeSet::from_iter(fz_dns_servers.into_iter())
     );
 
-    dns_controller.deactivate().unwrap();
+    dns_controller.deactivate();
 }

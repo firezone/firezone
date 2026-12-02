@@ -37,9 +37,7 @@ pub struct DnsController {
 
 impl Drop for DnsController {
     fn drop(&mut self) {
-        if let Err(error) = self.deactivate() {
-            tracing::error!("Failed to deactivate DNS control: {error:#}");
-        }
+        self.deactivate();
     }
 }
 
