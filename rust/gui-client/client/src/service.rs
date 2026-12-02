@@ -185,7 +185,7 @@ async fn ipc_listen(
 
     otel_metrics_export::install_meter_provider(|builder| {
         builder.with_resource(telemetry::otel::default_resource_with([
-            otel_attributes::service_name!(),
+            otel_attributes::KeyValue::new("service.name", "firezone-client-tunnel"),
             otel_attributes::service_version!(),
         ]))
     });

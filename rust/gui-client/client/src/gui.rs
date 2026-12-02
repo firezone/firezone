@@ -307,7 +307,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
 
     otel_metrics_export::install_meter_provider(|builder| {
         builder.with_resource(telemetry::otel::default_resource_with([
-            otel_attributes::KeyValue::new("service.name", "firezone-gui-client-ui"),
+            otel_attributes::KeyValue::new("service.name", "firezone-gui-client"),
             otel_attributes::service_version!(),
         ]))
     });
