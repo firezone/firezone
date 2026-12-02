@@ -423,7 +423,6 @@ defmodule PortalWeb.Components.Navigation do
     <div class="flex flex-col bg-surface">
       <%!-- Page header --%>
       <div class="relative overflow-hidden px-6 pt-6 pb-5 border-b border-border">
-        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand opacity-50"></div>
         <div class="flex items-center gap-5">
           <Core.icon name="ri-settings-3-line" class="shrink-0 w-16 h-16 text-brand" />
           <div class="flex-1 min-w-0">
@@ -582,7 +581,6 @@ defmodule PortalWeb.Components.Navigation do
     ~H"""
     <div class="flex flex-col bg-surface shrink-0">
       <div class="relative overflow-hidden px-4 pt-4 pb-3 md:px-6 md:pt-6 md:pb-4 border-b border-border">
-        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand opacity-50"></div>
         <div class="flex items-start gap-5">
           <div class="hidden md:block shrink-0 mt-0.5">
             <Core.icon name="ri-file-list-3-line" class="w-16 h-16 text-brand" />
