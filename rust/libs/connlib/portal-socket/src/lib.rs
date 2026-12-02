@@ -328,7 +328,8 @@ enum InternalError {
     Serde(serde_json::Error),
     WsClose(Option<CloseFrame>),
     StreamClosed,
-    Terminal(Error),
+    InvalidConfiguration(BoxError),
+    ResolveHost(anyhow::Error),
     SocketConnection(Vec<(SocketAddr, io::Error)>),
     NoAddresses,
     ConnectTimeout,
@@ -406,7 +407,8 @@ impl InternalError {
             ) => DisconnectReason::NetworkError,
             Self::WebSocket(_)
             | Self::Serde(_)
-            | Self::Terminal(_)
+            | Self::InvalidConfiguration(_)
+            | Self::ResolveHost(_)
             | Self::SocketConnection(_)
             | Self::NoAddresses
             | Self::ConnectTimeout => DisconnectReason::Other,
@@ -480,7 +482,8 @@ impl fmt::Display for InternalError {
                 write!(f, "portal sent empty websocket close frame")
             }
             InternalError::StreamClosed => write!(f, "websocket stream was closed"),
-            InternalError::Terminal(e) => fmt::Display::fmt(e, f),
+            InternalError::InvalidConfiguration(_) => write!(f, "invalid portal configuration"),
+            InternalError::ResolveHost(_) => write!(f, "failed to resolve portal host"),
             InternalError::SocketConnection(errors) => {
                 write!(
                     f,
@@ -509,7 +512,8 @@ impl std::error::Error for InternalError {
         match self {
             InternalError::WebSocket(e) => Some(e),
             InternalError::Serde(e) => Some(e),
-            InternalError::Terminal(e) => e.source(),
+            InternalError::InvalidConfiguration(e) => Some(e.as_ref()),
+            InternalError::ResolveHost(e) => Some(e.as_ref()),
             InternalError::SocketConnection(_) => None,
             InternalError::WsClose(_) => None,
             InternalError::StreamClosed => None,
@@ -638,7 +642,7 @@ where
             let socket_factory = self.socket_factory.clone();
 
             async move {
-                let (url, host, resolve) = endpoint.map_err(InternalError::Terminal)?;
+                let (url, host, resolve) = endpoint?;
 
                 if let Err(e) = closing.await {
                     tracing::debug!("Failed to gracefully close connection: {e:#}");
@@ -647,7 +651,7 @@ where
                 let port = url.port().unwrap_or(443);
                 let addresses = resolve
                     .await
-                    .map_err(|e| InternalError::Terminal(Error::ResolveHost(e)))?
+                    .map_err(InternalError::ResolveHost)?
                     .into_iter()
                     .chain(host.parse::<IpAddr>().ok())
                     .unique()
@@ -747,9 +751,13 @@ where
 
                         return Poll::Ready(Ok(Event::Connected));
                     }
-                    Poll::Ready(Err(InternalError::Terminal(error))) => {
+                    Poll::Ready(Err(InternalError::InvalidConfiguration(error))) => {
                         self.state = State::Closed;
-                        return Poll::Ready(Err(error));
+                        return Poll::Ready(Err(Error::InvalidConfiguration(error)));
+                    }
+                    Poll::Ready(Err(InternalError::ResolveHost(error))) => {
+                        self.state = State::Closed;
+                        return Poll::Ready(Err(Error::ResolveHost(error)));
                     }
                     Poll::Ready(Err(InternalError::WebSocket(tungstenite::Error::Http(ref r))))
                         if let Some(error) = Error::from_rejection(r) =>

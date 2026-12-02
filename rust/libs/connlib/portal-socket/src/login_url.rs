@@ -1,4 +1,4 @@
-use crate::Error;
+use crate::InternalError;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::Digest as _;
@@ -169,11 +169,11 @@ where
         &self,
         params: TFinish,
         client_tls_config: Option<&rustls::ClientConfig>,
-    ) -> Result<Url, Error> {
+    ) -> Result<Url, InternalError> {
         let mut url = self.url.clone();
         if client_tls_config.is_some() {
             if url.scheme() != "wss" {
-                return Err(Error::InvalidConfiguration(
+                return Err(InternalError::InvalidConfiguration(
                     format!(
                         "scheme `{}` cannot present a client certificate; use https or wss",
                         url.scheme()
@@ -191,7 +191,7 @@ where
             };
             if let Some(host) = mtls_host {
                 url.set_host(Some(host))
-                    .map_err(|e| Error::InvalidConfiguration(e.into()))?;
+                    .map_err(|e| InternalError::InvalidConfiguration(e.into()))?;
             }
         }
 
@@ -420,7 +420,7 @@ mod tests {
         assert!(login.to_url(params.clone(), None).is_ok());
         assert!(matches!(
             login.to_url(params, Some(&client_tls_config())),
-            Err(Error::InvalidConfiguration(_))
+            Err(InternalError::InvalidConfiguration(_))
         ));
     }
 
