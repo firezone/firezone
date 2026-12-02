@@ -23,8 +23,8 @@ logging = { workspace = true, features = ["telemetry"] }
 opentelemetry = { workspace = true }
 otel-metrics-export = { workspace = true }
 parking_lot = { workspace = true }
+portal-client-tls-auth = { workspace = true }
 portal-socket = { workspace = true }
-portal-tls-auth = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }
 socket-factory = { workspace = true }

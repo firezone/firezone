@@ -5,8 +5,8 @@ use clock::Clock;
 use connlib_model::{ClientOrGatewayId, PublicKey, ResourceId, ResourceView};
 use futures::FutureExt as _;
 use parking_lot::Mutex;
+use portal_client_tls_auth::PortalClientTlsAuth;
 use portal_socket::{LoginUrl, PortalSocket, PublicKeyParam};
-use portal_tls_auth::PortalTlsAuth;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -172,7 +172,7 @@ impl Eventloop {
         metrics_exporter: otel_metrics_export::Exporter,
         portal_socket: PortalSocket<EgressMessages, IngressMessages>,
         login: LoginUrl<PublicKeyParam>,
-        tls_auth: PortalTlsAuth,
+        tls_auth: PortalClientTlsAuth,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
         tun_config_sender: watch::Sender<Option<TunConfig>>,
@@ -1057,7 +1057,7 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
 async fn portal_socket_event_loop(
     mut portal_socket: PortalSocket<EgressMessages, IngressMessages>,
     login: LoginUrl<PublicKeyParam>,
-    tls_auth: PortalTlsAuth,
+    tls_auth: PortalClientTlsAuth,
     mut public_key: PublicKeyParam,
     event_tx: &mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -1191,7 +1191,7 @@ fn poll_portal_loop_event(
 async fn connect_portal(
     portal_socket: &mut PortalSocket<EgressMessages, IngressMessages>,
     login: &LoginUrl<PublicKeyParam>,
-    tls_auth: &PortalTlsAuth,
+    tls_auth: &PortalClientTlsAuth,
     resolver: &BootstrapDnsClient,
     public_key: PublicKeyParam,
     backoff: Duration,

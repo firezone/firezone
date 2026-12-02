@@ -1378,8 +1378,8 @@ dependencies = [
  "oslog",
  "otel-metrics-export",
  "parking_lot",
+ "portal-client-tls-auth",
  "portal-socket",
- "portal-tls-auth",
  "rustls",
  "secrecy",
  "socket-factory",
@@ -1438,8 +1438,8 @@ dependencies = [
  "otel-instruments",
  "otel-metrics-export",
  "parking_lot",
+ "portal-client-tls-auth",
  "portal-socket",
- "portal-tls-auth",
  "serde",
  "socket-factory",
  "telemetry",
@@ -2626,8 +2626,8 @@ dependencies = [
  "otel-attributes",
  "otel-instruments",
  "otel-metrics-export",
+ "portal-client-tls-auth",
  "portal-socket",
- "portal-tls-auth",
  "resolv-conf",
  "rpassword",
  "rustls",
@@ -2686,8 +2686,8 @@ dependencies = [
  "output_vt100",
  "parking_lot",
  "png 0.18.1",
+ "portal-client-tls-auth",
  "portal-socket",
- "portal-tls-auth",
  "rand 0.10.4",
  "reqwest",
  "rustls",
@@ -2757,8 +2757,8 @@ dependencies = [
  "opentelemetry-otlp",
  "otel-attributes",
  "otel-metrics-export",
+ "portal-client-tls-auth",
  "portal-socket",
- "portal-tls-auth",
  "rpassword",
  "rustls",
  "sd-notify",
@@ -6198,6 +6198,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "portal-client-tls-auth"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "rustls-native-certs",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+ "webpki-roots 1.0.12",
+ "x509-credential",
+]
+
+[[package]]
 name = "portal-socket"
 version = "0.1.0"
 dependencies = [
@@ -6230,19 +6243,6 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "x509-credential",
-]
-
-[[package]]
-name = "portal-tls-auth"
-version = "0.1.0"
-dependencies = [
- "rustls",
- "rustls-native-certs",
- "thiserror 2.0.21",
- "tracing",
- "url",
- "webpki-roots 1.0.12",
  "x509-credential",
 ]
 

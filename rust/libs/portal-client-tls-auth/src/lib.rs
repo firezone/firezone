@@ -6,12 +6,16 @@ use url::Url;
 use x509_credential::ClientCertificate;
 
 /// The client authentication to offer during a portal TLS handshake.
-#[derive(Default)]
-pub struct PortalTlsAuth {
+pub struct PortalClientTlsAuth {
     managed: Option<ClientTls>,
 }
 
-impl PortalTlsAuth {
+impl PortalClientTlsAuth {
+    /// Prepares portal connections without a client certificate.
+    pub fn none() -> Self {
+        Self { managed: None }
+    }
+
     /// Builds TLS authentication from the managed certificate, if one is available.
     ///
     /// # Errors
@@ -138,7 +142,7 @@ mod tests {
 
     #[test]
     fn with_certificate_rejects_plaintext_url() {
-        let auth = PortalTlsAuth::new(Some(&certificate())).unwrap();
+        let auth = PortalClientTlsAuth::new(Some(&certificate())).unwrap();
 
         for url in ["http://api.firez.one", "ws://api.firez.one"] {
             let url = Url::parse(url).unwrap();
@@ -162,7 +166,7 @@ mod tests {
 
     #[test]
     fn with_certificate_uses_a_copy_of_the_api_url() {
-        let auth = PortalTlsAuth::new(Some(&certificate())).unwrap();
+        let auth = PortalClientTlsAuth::new(Some(&certificate())).unwrap();
         let tls = auth.current().unwrap();
         let api_url = Url::parse("wss://api.firez.one:444/client/v5/websocket?key=value").unwrap();
 
@@ -248,7 +252,7 @@ mod tests {
         certificate: Option<ClientCertificate>,
     ) -> (Url, Option<Arc<rustls::ClientConfig>>) {
         let url = Url::parse(url).unwrap();
-        let auth = PortalTlsAuth::new(certificate.as_ref()).unwrap();
+        let auth = PortalClientTlsAuth::new(certificate.as_ref()).unwrap();
         auth.dial_config(url).unwrap()
     }
 

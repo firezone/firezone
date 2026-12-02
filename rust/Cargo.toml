@@ -59,7 +59,7 @@ members = [
     "libs/otel-azure-export",
     "libs/otel-metric-patterns",
     "libs/otel-metrics-export",
-    "libs/portal-tls-auth",
+    "libs/portal-client-tls-auth",
     "libs/prefetch",
     "libs/process-memory",
     "libs/special-use-ip",
@@ -213,8 +213,8 @@ output_vt100 = "0.1.3"
 packet-kind = { path = "libs/connlib/packet-kind" }
 parking_lot = "0.12.5"
 png = "0.18.1"
+portal-client-tls-auth = { path = "libs/portal-client-tls-auth" }
 portal-socket = { path = "libs/connlib/portal-socket" }
-portal-tls-auth = { path = "libs/portal-tls-auth" }
 prefetch = { path = "libs/prefetch" }
 proc-macro2 = "1.0.106"
 process-memory = { path = "libs/process-memory" }

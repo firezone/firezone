@@ -9,8 +9,8 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
 use hickory_resolver::proto::rr::RecordType;
+use portal_client_tls_auth::PortalClientTlsAuth;
 use portal_socket::{LoginUrl, PortalSocket, PublicKeyParam};
-use portal_tls_auth::PortalTlsAuth;
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
 use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -88,7 +88,7 @@ impl Eventloop {
         tunnel: GatewayTunnel,
         portal_socket: PortalSocket<EgressMessages, IngressMessages>,
         login: LoginUrl<PublicKeyParam>,
-        tls_auth: PortalTlsAuth,
+        tls_auth: PortalClientTlsAuth,
         tun_device_manager: TunDeviceManager,
         flow_logs_dir: std::path::PathBuf,
         local_flow_logs: bool,
@@ -698,7 +698,7 @@ fn dns_resolver() -> Result<TokioResolver> {
 async fn portal_socket_event_loop(
     mut portal_socket: PortalSocket<EgressMessages, IngressMessages>,
     login: LoginUrl<PublicKeyParam>,
-    tls_auth: PortalTlsAuth,
+    tls_auth: PortalClientTlsAuth,
     mut public_key: PublicKeyParam,
     event_tx: &mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -803,7 +803,7 @@ async fn portal_socket_event_loop(
 async fn connect_portal(
     portal_socket: &mut PortalSocket<EgressMessages, IngressMessages>,
     login: &LoginUrl<PublicKeyParam>,
-    tls_auth: &PortalTlsAuth,
+    tls_auth: &PortalClientTlsAuth,
     resolver: &TokioResolver,
     public_key: PublicKeyParam,
     backoff: Duration,

@@ -31,8 +31,8 @@ use itertools::Itertools as _;
 use logging::sentry_layer;
 use opentelemetry::KeyValue;
 use platform::RELEASE;
+use portal_client_tls_auth::PortalClientTlsAuth;
 use portal_socket::{LoginUrl, PortalSocket, get_user_agent};
-use portal_tls_auth::PortalTlsAuth;
 use secrecy::SecretString;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use telemetry::analytics;
@@ -676,7 +676,7 @@ fn connect(
         device_info,
     )
     .context("Failed to create login URL")?;
-    let tls_auth = PortalTlsAuth::new(certificate.as_ref())?;
+    let tls_auth = PortalClientTlsAuth::new(certificate.as_ref())?;
 
     let portal_socket = PortalSocket::disconnected(
         token,
@@ -1077,8 +1077,8 @@ impl From<anyhow::Error> for ConnlibError {
     }
 }
 
-impl From<portal_tls_auth::BuildTlsConfigError> for ConnlibError {
-    fn from(value: portal_tls_auth::BuildTlsConfigError) -> Self {
+impl From<portal_client_tls_auth::BuildTlsConfigError> for ConnlibError {
+    fn from(value: portal_client_tls_auth::BuildTlsConfigError) -> Self {
         Self(value.into())
     }
 }

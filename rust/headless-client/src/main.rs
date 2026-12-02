@@ -17,10 +17,10 @@ use clap::Parser;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
+use portal_client_tls_auth::PortalClientTlsAuth;
 use portal_socket::PortalSocket;
 use portal_socket::get_user_agent;
 use portal_socket::{DeviceInfo, LoginUrl};
-use portal_tls_auth::PortalTlsAuth;
 use secrecy::SecretString;
 use std::{
     net::IpAddr,
@@ -367,7 +367,7 @@ fn try_main() -> Result<()> {
             ..Default::default()
         },
     )?;
-    let tls_auth = PortalTlsAuth::new(certificate.as_ref())?;
+    let tls_auth = PortalClientTlsAuth::new(certificate.as_ref())?;
 
     if cli.check {
         tls_auth

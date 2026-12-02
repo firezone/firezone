@@ -25,8 +25,8 @@ use futures::{
 };
 use ip_network::IpNetwork;
 use logging::FilterReloadHandle;
+use portal_client_tls_auth::PortalClientTlsAuth;
 use portal_socket::{DeviceInfo, LoginUrl, PortalSocket, get_user_agent};
-use portal_tls_auth::PortalTlsAuth;
 use secrecy::{ExposeSecret, SecretString};
 use std::{io, mem, net::IpAddr, panic::AssertUnwindSafe, pin::pin, sync::Arc, time::Duration};
 use telemetry::analytics;
@@ -974,7 +974,7 @@ impl<'a> Handler<'a> {
             },
         )
         .context("Failed to create `LoginUrl`")?;
-        let tls_auth = PortalTlsAuth::new(certificate.as_ref())?;
+        let tls_auth = PortalClientTlsAuth::new(certificate.as_ref())?;
 
         let portal_socket = PortalSocket::disconnected(
             token,
