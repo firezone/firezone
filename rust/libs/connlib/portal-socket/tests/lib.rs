@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
 use portal_socket::{
-    DeviceInfo, Error, Event, LoginUrl, PortalEndpoint, PortalSocket, PublicKeyParam,
+    ConnectionAttempt, DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam,
 };
 use secrecy::SecretString;
 use test_case::test_case;
@@ -626,7 +626,7 @@ fn expect_error(event: Result<Event<InboundMsg>, Error>) -> Error {
 
 struct TestChannel {
     portal: PortalSocket<OutboundMsg, InboundMsg>,
-    endpoint: PortalEndpoint<PublicKeyParam>,
+    login: LoginUrl<PublicKeyParam>,
 }
 
 impl std::ops::Deref for TestChannel {
@@ -645,8 +645,8 @@ impl std::ops::DerefMut for TestChannel {
 
 impl TestChannel {
     fn connect(&mut self, addresses: Vec<IpAddr>, backoff: Duration, key: PublicKeyParam) {
-        self.portal
-            .connect(self.endpoint.attempt(key), addresses, backoff);
+        let attempt = ConnectionAttempt::new(self.login.to_url(key), None).unwrap();
+        self.portal.connect(attempt, addresses, backoff);
     }
 }
 
@@ -670,7 +670,7 @@ fn make_test_channel(
             make_reconnect_backoff,
             Arc::new(socket_factory::tcp),
         ),
-        endpoint: url.without_client_certificate(),
+        login: url,
     }
 }
 

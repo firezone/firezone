@@ -19,7 +19,6 @@ opentelemetry = { workspace = true }
 os_info = { workspace = true }
 otel-attributes = { workspace = true }
 otel-instruments = { workspace = true }
-portal-tls-auth = { workspace = true }
 rand = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }

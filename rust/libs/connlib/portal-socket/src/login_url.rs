@@ -1,5 +1,4 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use portal_tls_auth::ClientTls;
 use serde::Deserialize;
 use sha2::Digest as _;
 use std::{
@@ -39,12 +38,6 @@ pub struct LoginUrl<TFinish> {
     phantom: PhantomData<TFinish>,
 }
 
-/// A portal URL with the TLS configuration for its endpoint.
-pub struct PortalEndpoint<TFinish> {
-    login: LoginUrl<TFinish>,
-    tls_config: Option<Arc<rustls::ClientConfig>>,
-}
-
 /// The URL and TLS configuration for one WebSocket connection.
 #[derive(Clone)]
 pub struct ConnectionAttempt {
@@ -53,8 +46,36 @@ pub struct ConnectionAttempt {
 }
 
 impl ConnectionAttempt {
+    /// Pairs a WebSocket URL with the TLS configuration for its handshake.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL has no host, is not a WebSocket URL, or uses plaintext with a TLS config.
+    pub fn new(
+        url: Url,
+        tls_config: Option<Arc<rustls::ClientConfig>>,
+    ) -> Result<Self, crate::Error> {
+        if !url.has_host() {
+            return Err(crate::Error::InvalidConfiguration(
+                "The portal URL has no host".into(),
+            ));
+        }
+
+        match url.scheme() {
+            "wss" => {}
+            "ws" if tls_config.is_none() => {}
+            _ => {
+                return Err(crate::Error::InvalidConfiguration(
+                    "The portal URL must use wss for a TLS connection".into(),
+                ));
+            }
+        }
+
+        Ok(Self { url, tls_config })
+    }
+
     pub fn host(&self) -> &str {
-        // LoginUrl validates that the URL has a host when it is built.
+        // Both LoginUrl and ConnectionAttempt validate that the URL has a host.
         self.url.host_str().expect("a portal URL has a host")
     }
 
@@ -200,31 +221,8 @@ where
 }
 
 impl<TFinish> LoginUrl<TFinish> {
-    /// Uses the default TLS configuration without a client certificate.
-    pub fn without_client_certificate(self) -> PortalEndpoint<TFinish> {
-        PortalEndpoint {
-            login: self,
-            tls_config: None,
-        }
-    }
-
-    /// Pairs the login URL with the current TLS authentication.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the URL cannot be used with a managed certificate.
-    pub fn with_tls(
-        mut self,
-        tls: Option<&ClientTls>,
-    ) -> Result<PortalEndpoint<TFinish>, portal_tls_auth::Error> {
-        let tls_config = tls
-            .map(|tls| tls.configure_url(&mut self.url))
-            .transpose()?;
-
-        Ok(PortalEndpoint {
-            login: self,
-            tls_config,
-        })
+    pub fn as_url(&self) -> &Url {
+        &self.url
     }
 
     pub fn base_url(&self) -> String {
@@ -234,18 +232,6 @@ impl<TFinish> LoginUrl<TFinish> {
         url.set_query(None);
 
         url.to_string()
-    }
-}
-
-impl<TFinish> PortalEndpoint<TFinish>
-where
-    TFinish: IntoIterator<Item = (&'static str, String)>,
-{
-    pub fn attempt(&self, params: TFinish) -> ConnectionAttempt {
-        ConnectionAttempt {
-            url: self.login.to_url(params),
-            tls_config: self.tls_config.clone(),
-        }
     }
 }
 

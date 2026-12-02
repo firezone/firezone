@@ -369,8 +369,8 @@ fn try_main() -> Result<()> {
     )?;
     let tls_auth = PortalTlsAuth::new(certificate.as_ref())
         .context("Failed to build the portal TLS configuration")?;
-    let endpoint = url
-        .with_tls(tls_auth.current())
+    tls_auth
+        .validate_url(url.as_url())
         .context("Failed to configure the portal TLS endpoint")?;
 
     if cli.check {
@@ -429,7 +429,8 @@ fn try_main() -> Result<()> {
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             portal,
-            endpoint,
+            url,
+            tls_auth,
             config,
             metrics_exporter,
         );

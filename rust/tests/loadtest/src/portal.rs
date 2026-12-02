@@ -11,7 +11,8 @@
 use anyhow::{Context as _, Result, anyhow, bail};
 use backoff::ExponentialBackoffBuilder;
 use portal_socket::{
-    DeviceInfo, Event, LoginUrl, PortalSocket, PublicKeyParam, get_user_agent, http_error_body,
+    ConnectionAttempt, DeviceInfo, Event, LoginUrl, PortalSocket, PublicKeyParam, get_user_agent,
+    http_error_body,
 };
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -73,9 +74,7 @@ pub async fn fetch_relay(
         socket_factory,
     );
 
-    let attempt = url
-        .without_client_certificate()
-        .attempt(PublicKeyParam(rand::random()));
+    let attempt = ConnectionAttempt::new(url.to_url(PublicKeyParam(rand::random())), None)?;
     let host = attempt.host().to_owned();
 
     channel.connect(attempt, resolve(&host).await?, Duration::ZERO);

@@ -297,7 +297,7 @@ async fn try_main(cli: Cli) -> Result<()> {
             clock,
             tunnel,
             portal,
-            login.without_client_certificate(),
+            login,
             tun_device_manager,
             flow_logs_dir,
             local_flow_logs,

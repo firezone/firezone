@@ -9,7 +9,7 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
 use hickory_resolver::proto::rr::RecordType;
-use portal_socket::{PortalEndpoint, PortalSocket, PublicKeyParam};
+use portal_socket::{ConnectionAttempt, LoginUrl, PortalSocket, PublicKeyParam};
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
 use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -86,7 +86,7 @@ impl Eventloop {
         clock: Clock,
         tunnel: GatewayTunnel,
         portal: PortalSocket<EgressMessages, IngressMessages>,
-        endpoint: PortalEndpoint<PublicKeyParam>,
+        login: LoginUrl<PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
         flow_logs_dir: std::path::PathBuf,
         local_flow_logs: bool,
@@ -101,7 +101,7 @@ impl Eventloop {
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
                 portal,
-                endpoint,
+                login,
                 public_key,
                 portal_event_tx,
                 portal_cmd_rx,
@@ -690,7 +690,7 @@ fn dns_resolver() -> Result<TokioResolver> {
 
 async fn portal_socket_event_loop(
     mut portal: PortalSocket<EgressMessages, IngressMessages>,
-    endpoint: PortalEndpoint<PublicKeyParam>,
+    login: LoginUrl<PublicKeyParam>,
     mut public_key: PublicKeyParam,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -701,7 +701,7 @@ async fn portal_socket_event_loop(
 
     connect_portal(
         &mut portal,
-        &endpoint,
+        &login,
         &resolver,
         Duration::ZERO,
         public_key.clone(),
@@ -737,14 +737,7 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                connect_portal(
-                    &mut portal,
-                    &endpoint,
-                    &resolver,
-                    backoff,
-                    public_key.clone(),
-                )
-                .await;
+                connect_portal(&mut portal, &login, &resolver, backoff, public_key.clone()).await;
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -765,7 +758,7 @@ async fn portal_socket_event_loop(
 
                 connect_portal(
                     &mut portal,
-                    &endpoint,
+                    &login,
                     &resolver,
                     Duration::ZERO,
                     public_key.clone(),
@@ -791,12 +784,13 @@ async fn portal_socket_event_loop(
 
 async fn connect_portal(
     portal: &mut PortalSocket<EgressMessages, IngressMessages>,
-    endpoint: &PortalEndpoint<PublicKeyParam>,
+    login: &LoginUrl<PublicKeyParam>,
     resolver: &TokioResolver,
     backoff: Duration,
     public_key: PublicKeyParam,
 ) {
-    let attempt = endpoint.attempt(public_key);
+    let attempt = ConnectionAttempt::new(login.to_url(public_key), None)
+        .expect("LoginUrl produces a valid WebSocket URL");
     let ips = resolve_portal_host_ips(resolver, attempt.host().to_owned()).await;
     portal.connect(attempt, ips, backoff);
 }

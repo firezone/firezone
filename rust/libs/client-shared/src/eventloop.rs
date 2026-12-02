@@ -5,7 +5,8 @@ use clock::Clock;
 use connlib_model::{ClientOrGatewayId, PublicKey, ResourceId, ResourceView};
 use futures::FutureExt as _;
 use parking_lot::Mutex;
-use portal_socket::{PortalEndpoint, PortalSocket, PublicKeyParam};
+use portal_socket::{ConnectionAttempt, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_tls_auth::PortalTlsAuth;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -170,7 +171,8 @@ impl Eventloop {
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
         portal: PortalSocket<EgressMessages, IngressMessages>,
-        endpoint: PortalEndpoint<PublicKeyParam>,
+        login: LoginUrl<PublicKeyParam>,
+        tls_auth: PortalTlsAuth,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
         tun_config_sender: watch::Sender<Option<TunConfig>>,
@@ -204,7 +206,8 @@ impl Eventloop {
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
                 portal,
-                endpoint,
+                login,
+                tls_auth,
                 public_key,
                 portal_event_tx,
                 portal_cmd_rx,
@@ -1049,7 +1052,8 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
 
 async fn portal_socket_event_loop(
     mut portal: PortalSocket<EgressMessages, IngressMessages>,
-    endpoint: PortalEndpoint<PublicKeyParam>,
+    login: LoginUrl<PublicKeyParam>,
+    tls_auth: PortalTlsAuth,
     mut public_key: PublicKeyParam,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -1065,16 +1069,32 @@ async fn portal_socket_event_loop(
         dns_servers,
     );
 
-    connect_portal(
-        &mut portal,
-        &endpoint,
-        &bootstrap_dns_client,
-        Duration::ZERO,
-        public_key.clone(),
-    )
-    .await;
+    let hiccups = otel_instruments::portal_connection_hiccups();
+    let mut connect_after = Some(Duration::ZERO);
 
     loop {
+        if let Some(backoff) = connect_after.take() {
+            let url = login.to_url(public_key.clone());
+            let attempt = match tls_auth.current() {
+                Some(tls) => tls
+                    .dial_url(&url)
+                    .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))
+                    .and_then(|url| ConnectionAttempt::new(url, Some(tls.client_config()))),
+                None => ConnectionAttempt::new(url, None),
+            };
+            let attempt = match attempt {
+                Ok(attempt) => attempt,
+                Err(error) => {
+                    let _ = event_tx.send(Err(error)).await;
+                    break;
+                }
+            };
+
+            let ips =
+                resolve_portal_host_ips(&bootstrap_dns_client, attempt.host().to_owned()).await;
+            portal.connect(attempt, ips, backoff);
+        }
+
         match poll_fn(|cx| poll_portal_input(cx, &mut cmd_rx, &mut portal)).await {
             PortalInput::Command(Some(PortalCommand::Send(msg))) => match portal.send(msg) {
                 Ok(()) => {}
@@ -1085,14 +1105,7 @@ async fn portal_socket_event_loop(
             PortalInput::Command(Some(PortalCommand::Reconnect(new_public_key))) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
-                connect_portal(
-                    &mut portal,
-                    &endpoint,
-                    &bootstrap_dns_client,
-                    Duration::ZERO,
-                    public_key.clone(),
-                )
-                .await;
+                connect_after = Some(Duration::ZERO);
             }
             PortalInput::Command(Some(PortalCommand::UpdateDnsServers(servers))) => {
                 bootstrap_dns_client = BootstrapDnsClient::new(
@@ -1130,14 +1143,7 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                connect_portal(
-                    &mut portal,
-                    &endpoint,
-                    &bootstrap_dns_client,
-                    backoff,
-                    public_key.clone(),
-                )
-                .await;
+                connect_after = Some(backoff);
             }
             PortalInput::Socket(Ok(portal_socket::Event::Connected)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -1173,18 +1179,6 @@ fn poll_portal_input(
     }
 
     portal.poll(cx).map(PortalInput::Socket)
-}
-
-async fn connect_portal(
-    portal: &mut PortalSocket<EgressMessages, IngressMessages>,
-    endpoint: &PortalEndpoint<PublicKeyParam>,
-    resolver: &BootstrapDnsClient,
-    backoff: Duration,
-    public_key: PublicKeyParam,
-) {
-    let attempt = endpoint.attempt(public_key);
-    let ips = resolve_portal_host_ips(resolver, attempt.host().to_owned()).await;
-    portal.connect(attempt, ips, backoff);
 }
 
 /// Re-resolves the IPs of the portal hostname.

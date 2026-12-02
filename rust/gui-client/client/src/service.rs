@@ -976,8 +976,8 @@ impl<'a> Handler<'a> {
         .context("Failed to create `LoginUrl`")?;
         let tls_auth = PortalTlsAuth::new(certificate.as_ref())
             .context("Failed to build the portal TLS configuration")?;
-        let endpoint = url
-            .with_tls(tls_auth.current())
+        tls_auth
+            .validate_url(url.as_url())
             .context("Failed to configure the portal TLS endpoint")?;
 
         let portal = PortalSocket::disconnected(
@@ -1006,7 +1006,8 @@ impl<'a> Handler<'a> {
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             portal,
-            endpoint,
+            url,
+            tls_auth,
             config,
             metrics_exporter,
         );

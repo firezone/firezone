@@ -27,6 +27,19 @@ impl PortalTlsAuth {
     pub fn current(&self) -> Option<&ClientTls> {
         self.managed.as_ref()
     }
+
+    /// Validates the portal URL against the current authentication.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL uses plaintext with a client certificate.
+    pub fn validate_url(&self, url: &Url) -> Result<(), Error> {
+        if self.managed.is_some() {
+            require_tls(url)?;
+        }
+
+        Ok(())
+    }
 }
 
 /// TLS configuration that presents a client certificate.
@@ -41,22 +54,26 @@ impl ClientTls {
     /// # Errors
     ///
     /// Returns an error if the URL does not use TLS or its host cannot be changed.
-    pub fn configure_url(&self, url: &mut Url) -> Result<Arc<rustls::ClientConfig>, Error> {
-        match url.scheme() {
-            "https" | "wss" => {}
-            scheme => return Err(Error::InsecureUrl(scheme.to_owned())),
-        }
+    pub fn dial_url(&self, url: &Url) -> Result<Url, Error> {
+        require_tls(url)?;
 
+        let mut endpoint = url.clone();
         let host = match url.host_str() {
             Some("api.firez.one") => "mtls.firez.one",
             Some("api.firezone.dev") => "mtls.firezone.dev",
             Some("eu.api.firezone.dev") => "eu.mtls.firezone.dev",
-            _ => return Ok(self.0.clone()),
+            _ => return Ok(endpoint),
         };
-        url.set_host(Some(host))
+        endpoint
+            .set_host(Some(host))
             .map_err(|_| Error::InvalidMtlsHost(host.to_owned()))?;
 
-        Ok(self.0.clone())
+        Ok(endpoint)
+    }
+
+    /// Returns the rustls configuration that presents this credential.
+    pub fn client_config(&self) -> Arc<rustls::ClientConfig> {
+        self.0.clone()
     }
 
     fn new(certificate: &ClientCertificate) -> Result<Self, rustls::Error> {
@@ -77,6 +94,13 @@ pub enum Error {
     InsecureUrl(String),
     #[error("`{0}` is not a valid hostname")]
     InvalidMtlsHost(String),
+}
+
+fn require_tls(url: &Url) -> Result<(), Error> {
+    match url.scheme() {
+        "https" | "wss" => Ok(()),
+        scheme => Err(Error::InsecureUrl(scheme.to_owned())),
+    }
 }
 
 /// The roots bundled with the binary.
@@ -114,12 +138,9 @@ mod tests {
         let tls = auth.current().unwrap();
 
         for url in ["http://api.firez.one", "ws://api.firez.one"] {
-            let mut url = Url::parse(url).unwrap();
+            let url = Url::parse(url).unwrap();
 
-            assert!(matches!(
-                tls.configure_url(&mut url),
-                Err(Error::InsecureUrl(_))
-            ));
+            assert!(matches!(tls.dial_url(&url), Err(Error::InsecureUrl(_))));
         }
     }
 
@@ -137,17 +158,18 @@ mod tests {
     }
 
     #[test]
-    fn with_certificate_uses_mtls_api_host() {
-        let (url, config) = configure("wss://api.firez.one:444", Some(certificate()));
+    fn with_certificate_uses_a_copy_of_the_api_url() {
+        let auth = PortalTlsAuth::new(Some(&certificate())).unwrap();
+        let tls = auth.current().unwrap();
+        let api_url = Url::parse("wss://api.firez.one:444/client/v5/websocket?key=value").unwrap();
 
+        let dial_url = tls.dial_url(&api_url).unwrap();
+
+        assert_eq!(api_url.host_str(), Some("api.firez.one"));
         assert_eq!(
-            (
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            ),
-            ("mtls.firez.one", 444)
+            dial_url.as_str(),
+            "wss://mtls.firez.one:444/client/v5/websocket?key=value"
         );
-        assert!(config.is_some());
     }
 
     #[test]
@@ -222,15 +244,13 @@ mod tests {
         url: &str,
         certificate: Option<ClientCertificate>,
     ) -> (Url, Option<Arc<rustls::ClientConfig>>) {
-        let mut url = Url::parse(url).unwrap();
+        let url = Url::parse(url).unwrap();
         let auth = PortalTlsAuth::new(certificate.as_ref()).unwrap();
-        let config = auth
-            .current()
-            .map(|tls| tls.configure_url(&mut url))
-            .transpose()
-            .unwrap();
+        let Some(tls) = auth.current() else {
+            return (url, None);
+        };
 
-        (url, config)
+        (tls.dial_url(&url).unwrap(), Some(tls.client_config()))
     }
 
     fn certificate() -> ClientCertificate {

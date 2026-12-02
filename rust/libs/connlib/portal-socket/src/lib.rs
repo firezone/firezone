@@ -37,8 +37,7 @@ use url::Url;
 
 pub use get_user_agent::get_user_agent;
 pub use login_url::{
-    ConnectionAttempt, DeviceInfo, LoginUrl, LoginUrlError, NoParams, PortalEndpoint,
-    PublicKeyParam,
+    ConnectionAttempt, DeviceInfo, LoginUrl, LoginUrlError, NoParams, PublicKeyParam,
 };
 pub use tokio_tungstenite::tungstenite::http::StatusCode;
 
@@ -255,6 +254,8 @@ pub enum Error {
         #[source]
         final_error: BoxError,
     },
+    #[error("The Firezone Portal connection is misconfigured")]
+    InvalidConfiguration(#[source] BoxError),
     #[error("Firezone ran into an unrecoverable error")]
     FatalIo(#[source] io::Error),
 }
@@ -275,6 +276,7 @@ impl Error {
             // The certificate is the credential the portal refused, so a new token cannot help.
             Error::CertificateRejected(_) => false,
             Error::MaxRetriesReached { .. } => false,
+            Error::InvalidConfiguration(_) => false,
             Error::FatalIo(_) => false,
         }
     }
