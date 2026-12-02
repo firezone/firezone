@@ -1373,6 +1373,7 @@ dependencies = [
  "itertools 0.15.0",
  "libc",
  "logging",
+ "managed-certificate-claims-ffi",
  "mimalloc",
  "opentelemetry",
  "oslog",
@@ -1391,7 +1392,6 @@ dependencies = [
  "tun-apple",
  "tunnel-bypass-resolver",
  "uniffi",
- "x509-claims-ffi",
  "x509-credential",
 ]
 
@@ -3192,10 +3192,10 @@ dependencies = [
  "clap",
  "ip-packet",
  "libc",
+ "managed-certificate-claims",
  "seeded-rng",
  "sha2 0.11.1",
  "simulation",
- "x509-claims",
 ]
 
 [[package]]
@@ -4981,6 +4981,26 @@ name = "managed"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
+
+[[package]]
+name = "managed-certificate-claims"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "rcgen",
+ "serde",
+ "sha2 0.11.1",
+ "uuid",
+ "x509-parser",
+]
+
+[[package]]
+name = "managed-certificate-claims-ffi"
+version = "0.1.0"
+dependencies = [
+ "managed-certificate-claims",
+ "uniffi",
+]
 
 [[package]]
 name = "markup5ever"
@@ -10812,26 +10832,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "x509-claims"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "rcgen",
- "serde",
- "sha2 0.11.1",
- "uuid",
- "x509-parser",
-]
-
-[[package]]
-name = "x509-claims-ffi"
-version = "0.1.0"
-dependencies = [
- "uniffi",
- "x509-claims",
-]
-
-[[package]]
 name = "x509-credential"
 version = "0.1.0"
 dependencies = [
@@ -10846,6 +10846,7 @@ dependencies = [
  "anyhow-ext",
  "base64 0.23.1",
  "cryptoki",
+ "managed-certificate-claims",
  "ring",
  "rustls",
  "secrecy",
@@ -10854,7 +10855,6 @@ dependencies = [
  "tracing",
  "windows",
  "windows-core",
- "x509-claims",
  "x509-credential",
  "x509-parser",
 ]

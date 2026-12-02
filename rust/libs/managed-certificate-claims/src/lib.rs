@@ -6,7 +6,7 @@
 //! signing with them happens elsewhere.
 //!
 //! Nothing here depends on `uniffi`, so the GUI and headless clients can link it
-//! directly. `x509-claims-ffi` wraps this crate for the mobile and Apple clients and is
+//! directly. `managed-certificate-claims-ffi` wraps this crate for the mobile and Apple clients and is
 //! the only place the binding types live.
 
 use std::{
