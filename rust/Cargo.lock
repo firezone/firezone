@@ -6205,7 +6205,6 @@ dependencies = [
  "rustls-native-certs",
  "thiserror 2.0.21",
  "tracing",
- "url",
  "webpki-roots 1.0.12",
  "x509-credential",
 ]

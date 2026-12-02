@@ -977,6 +977,7 @@ impl<'a> Handler<'a> {
         let tls_auth = PortalClientTlsAuth::new(certificate.as_ref())?;
 
         let portal_socket = PortalSocket::disconnected(
+            url,
             token,
             get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
             || {
@@ -1002,7 +1003,6 @@ impl<'a> Handler<'a> {
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             portal_socket,
-            url,
             tls_auth,
             config,
             metrics_exporter,

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::future;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,7 +27,7 @@ async fn sends_messages_without_joining() {
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
     let client = async move {
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
         poll_until_connected(&mut channel).await;
 
         // The first frame the server sees is the message itself.
@@ -74,11 +74,9 @@ async fn sends_secret_headers_with_the_upgrade_request() {
         stamp_secret
     });
 
-    let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
-    channel.portal = channel
-        .portal
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
         .with_header("X-Stamp-Secret", SecretString::from("secret"));
-    connect(&mut channel, Duration::ZERO);
+    connect(&mut channel, Duration::ZERO).await;
     poll_until_connected(&mut channel).await;
 
     assert_eq!(server.await.unwrap().as_deref(), Some("secret"));
@@ -105,7 +103,7 @@ async fn token_expired_close_requires_sign_in() {
     });
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
 
-    connect(&mut channel, Duration::ZERO);
+    connect(&mut channel, Duration::ZERO).await;
 
     let error = loop {
         if let Err(e) = future::poll_fn(|cx| channel.poll(cx)).await {
@@ -127,7 +125,7 @@ async fn client_deduplicates_messages() {
     let mut num_responses = 0;
 
     let client = async {
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
         poll_until_connected(&mut channel).await;
 
         for _ in 0..4 {
@@ -173,7 +171,7 @@ async fn client_clears_local_message_on_connect() {
         // A message sent while disconnected must not be buffered and sent on connect.
         channel.send(OutboundMsg::Bar).unwrap_err();
 
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
         poll_until_connected(&mut channel).await;
 
         channel.send(OutboundMsg::Bar).unwrap();
@@ -219,7 +217,7 @@ async fn ignores_unknown_messages() {
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
     let client = async move {
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
         poll_until_connected(&mut channel).await;
 
         channel.send(OutboundMsg::Bar).unwrap();
@@ -249,7 +247,7 @@ async fn replies_with_close_frame_upon_close() {
     let (mut connected_tx, mut connected_rx) = futures::channel::mpsc::channel(1);
 
     let client = tokio::spawn(async move {
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
         poll_until_connected(&mut channel).await;
         connected_tx.send(()).await.unwrap();
 
@@ -285,7 +283,7 @@ async fn reconnects_when_the_portal_is_silent() {
 
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
-    connect(&mut channel, Duration::ZERO);
+    connect(&mut channel, Duration::ZERO).await;
     poll_until_connected(&mut channel).await;
     let error = poll_until_hiccup(&mut channel).await.error;
 
@@ -335,7 +333,7 @@ async fn stays_connected_while_the_portal_pings() {
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
     let client = tokio::spawn(async move {
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
 
         loop {
             match future::poll_fn(|cx| channel.poll(cx)).await.unwrap() {
@@ -366,11 +364,66 @@ async fn includes_ip_from_hostname() {
     let (server, port) = spawn_idle_server().await;
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
 
-    // Without any IPs, the channel has to resolve them from the URL's host itself.
-    channel.connect(vec![], Duration::ZERO, PublicKeyParam([0u8; 32]));
+    channel
+        .connect(PublicKeyParam([0; 32]), None, Duration::ZERO, async |_| {
+            Ok(vec![])
+        })
+        .await
+        .unwrap();
     poll_until_connected(&mut channel).await;
 
     server.abort();
+}
+
+#[test_case("api.firez.one", true, "mtls.firez.one" ; "production mTLS host")]
+#[test_case("api.firezone.dev", true, "mtls.firezone.dev" ; "staging mTLS host")]
+#[test_case("eu.api.firezone.dev", true, "eu.mtls.firezone.dev" ; "EU mTLS host")]
+#[test_case("portal.example.com", true, "portal.example.com" ; "self-hosted mTLS host")]
+#[test_case("api.firez.one", false, "api.firez.one" ; "production host without client TLS")]
+#[test_case("portal.example.com", false, "portal.example.com" ; "self-hosted host without client TLS")]
+#[tokio::test]
+async fn resolves_the_dial_host(host: &str, with_client_tls: bool, expected_host: &str) {
+    let login = LoginUrl::client(
+        format!("wss://{host}").as_str(),
+        "test-device-id".to_owned(),
+        Some("test-device".to_owned()),
+        DeviceInfo::default(),
+    )
+    .unwrap();
+    let mut channel = TestChannel::disconnected(
+        login,
+        SecretString::from("test_token"),
+        "test-user-agent".to_owned(),
+        default_backoff,
+        Arc::new(socket_factory::tcp),
+    );
+    let tls_config = with_client_tls.then(|| {
+        Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
+        )
+    });
+
+    let mut resolved_host = None;
+    channel
+        .connect(
+            PublicKeyParam([0; 32]),
+            tls_config,
+            Duration::ZERO,
+            async |host| {
+                resolved_host = Some(host);
+                Ok(vec![])
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resolved_host.as_deref(), Some(expected_host));
 }
 
 #[tokio::test]
@@ -378,7 +431,7 @@ async fn initial_connection_uses_constant_1s_backoff() {
     let _guard = logging::test("debug");
 
     let mut channel = make_test_channel("127.0.0.1", 1, default_backoff);
-    connect(&mut channel, Duration::ZERO);
+    connect(&mut channel, Duration::ZERO).await;
 
     let start = std::time::Instant::now();
 
@@ -392,7 +445,7 @@ async fn initial_connection_uses_constant_1s_backoff() {
                 assert_eq!(max_elapsed_time, Some(Duration::from_secs(15)));
                 assert_eq!(backoff, Duration::from_secs(1));
 
-                connect(&mut channel, backoff);
+                connect(&mut channel, backoff).await;
             }
             Err(Error::MaxRetriesReached { .. }) => break,
             other => panic!("Unexpected event: {other:?}"),
@@ -416,19 +469,19 @@ async fn connect_with_zero_backoff_resets_reconnect_backoff() {
 
     tokio::time::timeout(Duration::from_secs(10), async {
         // Connect once, then drop the server so every reconnect afterwards fails.
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
         poll_until_connected(&mut channel).await;
         server.abort();
 
         // Let the backoff grow by reconnecting with the suggested backoff.
         let first = poll_until_hiccup(&mut channel).await.backoff;
-        connect(&mut channel, first);
+        connect(&mut channel, first).await;
         let grown = poll_until_hiccup(&mut channel).await.backoff;
         assert!(grown > first, "backoff should grow on consecutive hiccups");
 
         // A zero-backoff `connect` resets the backoff, so the next hiccup starts
         // over at the initial interval instead of continuing from `grown`.
-        connect(&mut channel, Duration::ZERO);
+        connect(&mut channel, Duration::ZERO).await;
         let reset = poll_until_hiccup(&mut channel).await.backoff;
         assert_eq!(
             reset, first,
@@ -522,12 +575,13 @@ async fn rejected_certificate_does_not_require_sign_in(problem_details: &str) {
 }
 
 /// Connects the channel to localhost after waiting for `backoff`.
-fn connect(channel: &mut TestChannel, backoff: Duration) {
-    channel.connect(
-        vec![IpAddr::from(Ipv4Addr::LOCALHOST)],
-        backoff,
-        PublicKeyParam([0u8; 32]),
-    );
+async fn connect(channel: &mut TestChannel, backoff: Duration) {
+    channel
+        .connect(PublicKeyParam([0; 32]), None, backoff, async |_| {
+            Ok(vec![Ipv4Addr::LOCALHOST.into()])
+        })
+        .await
+        .unwrap();
 }
 
 /// Polls the channel until it is connected, panicking on any other event.
@@ -594,7 +648,7 @@ struct Hiccup {
 /// Panics if the channel does not emit an event within 5 seconds.
 async fn first_event(port: u16) -> Result<Event<InboundMsg>, Error> {
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
-    connect(&mut channel, Duration::ZERO);
+    connect(&mut channel, Duration::ZERO).await;
 
     tokio::time::timeout(
         Duration::from_secs(5),
@@ -622,32 +676,7 @@ fn expect_error(event: Result<Event<InboundMsg>, Error>) -> Error {
     }
 }
 
-struct TestChannel {
-    portal: PortalSocket<OutboundMsg, InboundMsg>,
-    login: LoginUrl<PublicKeyParam>,
-}
-
-impl std::ops::Deref for TestChannel {
-    type Target = PortalSocket<OutboundMsg, InboundMsg>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.portal
-    }
-}
-
-impl std::ops::DerefMut for TestChannel {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.portal
-    }
-}
-
-impl TestChannel {
-    fn connect(&mut self, addresses: Vec<IpAddr>, backoff: Duration, key: PublicKeyParam) {
-        self.portal
-            .connect(self.login.to_url(key), None, addresses, backoff)
-            .unwrap();
-    }
-}
+type TestChannel = PortalSocket<OutboundMsg, InboundMsg, PublicKeyParam>;
 
 fn make_test_channel(
     host: &str,
@@ -662,15 +691,13 @@ fn make_test_channel(
     )
     .unwrap();
 
-    TestChannel {
-        portal: PortalSocket::disconnected(
-            SecretString::from("test_token"),
-            "test-user-agent".to_string(),
-            make_reconnect_backoff,
-            Arc::new(socket_factory::tcp),
-        ),
-        login: url,
-    }
+    PortalSocket::disconnected(
+        url,
+        SecretString::from("test_token"),
+        "test-user-agent".to_string(),
+        make_reconnect_backoff,
+        Arc::new(socket_factory::tcp),
+    )
 }
 
 /// The reconnect backoff used by most tests.

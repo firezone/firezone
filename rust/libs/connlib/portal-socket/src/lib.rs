@@ -51,7 +51,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The WebSocket connection to the portal.
-pub struct PortalSocket<TOutboundMsg, TInboundMsg> {
+pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
+    login: LoginUrl<TFinish>,
     state: State<TOutboundMsg>,
     waker: Option<Waker>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
@@ -254,6 +255,8 @@ pub enum Error {
     },
     #[error("The Firezone Portal connection is misconfigured")]
     InvalidConfiguration(#[source] BoxError),
+    #[error("Could not resolve the Firezone Portal")]
+    ResolveHost(#[source] anyhow::Error),
     #[error("Firezone ran into an unrecoverable error")]
     FatalIo(#[source] io::Error),
 }
@@ -275,6 +278,7 @@ impl Error {
             Error::CertificateRejected(_) => false,
             Error::MaxRetriesReached { .. } => false,
             Error::InvalidConfiguration(_) => false,
+            Error::ResolveHost(_) => false,
             Error::FatalIo(_) => false,
         }
     }
@@ -534,22 +538,25 @@ pub struct Connecting;
 #[error("Not connected")]
 pub struct NotConnected<T>(pub T);
 
-impl<TOutboundMsg, TInboundMsg> PortalSocket<TOutboundMsg, TInboundMsg>
+impl<TOutboundMsg, TInboundMsg, TFinish> PortalSocket<TOutboundMsg, TInboundMsg, TFinish>
 where
     TOutboundMsg: Serialize + PartialEq + fmt::Debug,
     TInboundMsg: DeserializeOwned,
+    TFinish: IntoIterator<Item = (&'static str, String)>,
 {
     /// Creates a new [PortalSocket] in the disconnected state.
     ///
     /// You must explicitly call [`PortalSocket::connect`] to establish a connection.
     ///
     pub fn disconnected(
+        login: LoginUrl<TFinish>,
         token: SecretString,
         user_agent: String,
         make_reconnect_backoff: impl Fn() -> ExponentialBackoff + Send + 'static,
         socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     ) -> Self {
         Self {
+            login,
             make_initial_backoff: Box::new(make_initial_backoff),
             make_reconnect_backoff: Box::new(make_reconnect_backoff),
             backoff: None,
@@ -590,28 +597,23 @@ where
 
     /// Establishes a new connection, dropping the current one if any exists.
     ///
-    /// Supply a TLS configuration only for a `wss` URL.
+    /// If supplied, the TLS configuration offers a client certificate. The resolver receives
+    /// the dial hostname after any rewrite to the hosted mTLS endpoint.
     ///
     /// # Errors
     ///
-    /// Returns an error if the URL has no host or does not use a WebSocket scheme.
-    pub fn connect(
+    /// Returns an error if the URL cannot use the supplied client configuration or DNS fails.
+    pub async fn connect(
         &mut self,
-        url: Url,
-        tls_config: Option<Arc<rustls::ClientConfig>>,
-        addresses: Vec<IpAddr>,
+        params: TFinish,
+        client_tls_config: Option<Arc<rustls::ClientConfig>>,
         backoff: Duration,
+        resolve: impl AsyncFnOnce(String) -> Result<Vec<IpAddr>>,
     ) -> Result<(), Error> {
-        let host = url
-            .host_str()
-            .ok_or_else(|| Error::InvalidConfiguration("The portal URL has no host".into()))?
-            .to_owned();
-        if !matches!(url.scheme(), "ws" | "wss") {
-            return Err(Error::InvalidConfiguration(
-                "The portal URL must use ws or wss".into(),
-            ));
-        }
+        let url = self.login.to_url(params, client_tls_config.as_deref())?;
+        let host = url.host_str().expect("LoginUrl has a host").to_owned();
         let port = url.port().unwrap_or(443);
+        let addresses = resolve(host.clone()).await.map_err(Error::ResolveHost)?;
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
@@ -647,7 +649,7 @@ where
                     headers,
                     socket_factory,
                     CONNECT_TIMEOUT,
-                    tls_config,
+                    client_tls_config,
                 )
                 .await;
 
@@ -934,7 +936,7 @@ fn close_frame_reason(frame: Option<&CloseFrame>) -> DisconnectReason {
     }
 }
 
-impl<TOutboundMsg, TInboundMsg> Drop for PortalSocket<TOutboundMsg, TInboundMsg> {
+impl<TOutboundMsg, TInboundMsg, TFinish> Drop for PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     fn drop(&mut self) {
         if let State::Connected(connected) = &self.state {
             connected.record_end(DisconnectReason::ClosedLocally);

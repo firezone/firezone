@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use url::Url;
 use x509_credential::ClientCertificate;
 
 /// The client authentication to offer during a portal TLS handshake.
@@ -27,53 +26,15 @@ impl PortalClientTlsAuth {
         Ok(Self { managed })
     }
 
-    /// Returns the dial URL and rustls configuration for the current credential.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the endpoint cannot present the client certificate.
-    pub fn dial_config(&self, url: Url) -> Result<(Url, Option<Arc<rustls::ClientConfig>>), Error> {
-        let Some(tls) = &self.managed else {
-            return Ok((url, None));
-        };
-
-        Ok((mtls_url(&url)?, Some(tls.clone())))
+    /// Returns the rustls configuration for the current client certificate.
+    pub fn client_config(&self) -> Option<Arc<rustls::ClientConfig>> {
+        self.managed.clone()
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to build the portal TLS configuration")]
 pub struct BuildTlsConfigError(#[from] rustls::Error);
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("scheme `{0}` cannot present a client certificate; use https or wss")]
-    InsecureUrl(String),
-    #[error("`{0}` is not a valid hostname")]
-    InvalidMtlsHost(String),
-}
-
-fn mtls_url(url: &Url) -> Result<Url, Error> {
-    match url.scheme() {
-        "https" | "wss" => {}
-        scheme => return Err(Error::InsecureUrl(scheme.to_owned())),
-    }
-
-    let mut endpoint = url.clone();
-    // Hosted portals request client certificates on a separate host. Self-hosted URLs
-    // already point to the endpoint that should request the certificate.
-    let host = match url.host_str() {
-        Some("api.firez.one") => "mtls.firez.one",
-        Some("api.firezone.dev") => "mtls.firezone.dev",
-        Some("eu.api.firezone.dev") => "eu.mtls.firezone.dev",
-        _ => return Ok(endpoint),
-    };
-    endpoint
-        .set_host(Some(host))
-        .map_err(|_| Error::InvalidMtlsHost(host.to_owned()))?;
-
-    Ok(endpoint)
-}
 
 fn build_client_config(
     certificate: &ClientCertificate,
@@ -118,118 +79,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn with_certificate_rejects_plaintext_url() {
+    fn with_certificate_returns_tls_configuration() {
         let auth = PortalClientTlsAuth::new(Some(&certificate())).unwrap();
 
-        for url in ["http://api.firez.one", "ws://api.firez.one"] {
-            let url = Url::parse(url).unwrap();
-
-            assert!(matches!(auth.dial_config(url), Err(Error::InsecureUrl(_))));
-        }
-    }
-
-    #[test]
-    fn without_certificate_allows_plaintext_url() {
-        let (url, _config) = configure("http://localhost:8081", None);
-
-        assert_eq!(
-            (
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            ),
-            ("localhost", 8081)
+        assert!(
+            auth.client_config()
+                .unwrap()
+                .client_auth_cert_resolver
+                .has_certs()
         );
     }
 
     #[test]
-    fn with_certificate_uses_a_copy_of_the_api_url() {
-        let auth = PortalClientTlsAuth::new(Some(&certificate())).unwrap();
-        let api_url = Url::parse("wss://api.firez.one:444/client/v5/websocket?key=value").unwrap();
-
-        let (dial_url, _) = auth.dial_config(api_url.clone()).unwrap();
-
-        assert_eq!(api_url.host_str(), Some("api.firez.one"));
-        assert_eq!(
-            dial_url.as_str(),
-            "wss://mtls.firez.one:444/client/v5/websocket?key=value"
-        );
-    }
-
-    #[test]
-    fn with_certificate_uses_mtls_staging_api_host() {
-        let (url, _config) = configure("wss://api.firezone.dev", Some(certificate()));
-
-        assert_eq!(
-            (
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            ),
-            ("mtls.firezone.dev", 443)
-        );
-    }
-
-    #[test]
-    fn with_certificate_uses_mtls_eu_api_host() {
-        let (url, _config) = configure("wss://eu.api.firezone.dev", Some(certificate()));
-
-        assert_eq!(
-            (
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            ),
-            ("eu.mtls.firezone.dev", 443)
-        );
-    }
-
-    #[test]
-    fn with_certificate_keeps_self_hosted_portal() {
-        let (url, config) = configure("wss://portal.example.com", Some(certificate()));
-
-        assert_eq!(
-            (
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            ),
-            ("portal.example.com", 443)
-        );
-        assert!(config.is_some());
-    }
-
-    #[test]
-    fn without_certificate_keeps_self_hosted_portal() {
-        let (url, config) = configure("wss://portal.example.com", None);
-
-        assert_eq!(
-            (
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            ),
-            ("portal.example.com", 443)
-        );
-        assert!(config.is_none());
-    }
-
-    #[test]
-    fn without_certificate_keeps_api_host() {
-        let (url, config) = configure("wss://api.firezone.dev", None);
-
-        assert_eq!(
-            (
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            ),
-            ("api.firezone.dev", 443)
-        );
-        assert!(config.is_none());
-    }
-
-    fn configure(
-        url: &str,
-        certificate: Option<ClientCertificate>,
-    ) -> (Url, Option<Arc<rustls::ClientConfig>>) {
-        let url = Url::parse(url).unwrap();
-        let auth = PortalClientTlsAuth::new(certificate.as_ref()).unwrap();
-        auth.dial_config(url).unwrap()
+    fn without_certificate_has_no_tls_configuration() {
+        assert!(PortalClientTlsAuth::none().client_config().is_none());
     }
 
     fn certificate() -> ClientCertificate {

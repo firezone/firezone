@@ -64,7 +64,8 @@ pub async fn fetch_relay(
 
     let socket_factory = Arc::new(socket_factory::tcp) as Arc<dyn SocketFactory<TcpSocket>>;
 
-    let mut channel = PortalSocket::<NoEgress, IngressMessages>::disconnected(
+    let mut channel = PortalSocket::<NoEgress, IngressMessages, PublicKeyParam>::disconnected(
+        url,
         token,
         // The portal only accepts connections from recognised clients, so we
         // present the loadtest as a headless-client.
@@ -73,15 +74,18 @@ pub async fn fetch_relay(
         socket_factory,
     );
 
-    let url = url.to_url(PublicKeyParam(rand::random()));
-    let host = url
-        .host_str()
-        .expect("LoginUrl produces a URL with a host")
-        .to_owned();
-
-    channel.connect(url, None, resolve(&host).await?, Duration::ZERO)?;
-
-    tracing::info!(%host, "Connecting to portal to fetch relay credentials");
+    channel
+        .connect(
+            PublicKeyParam(rand::random()),
+            None,
+            Duration::ZERO,
+            async |host: String| {
+                let ips = resolve(&host).await?;
+                tracing::info!(%host, "Connecting to portal to fetch relay credentials");
+                Ok(ips)
+            },
+        )
+        .await?;
 
     let credentials = tokio::time::timeout(FETCH_TIMEOUT, drive(&mut channel, prefer))
         .await
@@ -95,7 +99,7 @@ pub async fn fetch_relay(
 
 /// Drive the channel until the `init` message yields a TURN relay.
 async fn drive(
-    channel: &mut PortalSocket<NoEgress, IngressMessages>,
+    channel: &mut PortalSocket<NoEgress, IngressMessages, PublicKeyParam>,
     prefer: Option<IpFamily>,
 ) -> Result<RelayCredentials> {
     loop {

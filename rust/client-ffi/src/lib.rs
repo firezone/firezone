@@ -679,6 +679,7 @@ fn connect(
     let tls_auth = PortalClientTlsAuth::new(certificate.as_ref())?;
 
     let portal_socket = PortalSocket::disconnected(
+        url,
         token,
         get_user_agent(platform::COMPONENT, platform::VERSION),
         || {
@@ -708,7 +709,6 @@ fn connect(
         tcp_socket_factory,
         udp_socket_factory,
         portal_socket,
-        url,
         tls_auth,
         config,
         metrics_exporter,

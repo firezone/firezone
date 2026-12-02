@@ -269,7 +269,8 @@ async fn try_main(args: Args) -> Result<()> {
         args.public_ip6_addr,
     )?;
 
-    let channel = PortalSocket::disconnected(
+    let portal_socket = PortalSocket::disconnected(
+        login,
         args.token.clone(),
         get_user_agent("relay", env!("CARGO_PKG_VERSION")),
         || {
@@ -284,8 +285,7 @@ async fn try_main(args: Args) -> Result<()> {
     let mut eventloop = Eventloop::new(
         server,
         ebpf,
-        channel,
-        login,
+        portal_socket,
         public_addr,
         args.bind_ip4_addr,
         args.bind_ip6_addr,
@@ -513,8 +513,7 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal_socket: PortalSocket<(), IngressMessages>,
-        login: LoginUrl<NoParams>,
+        portal_socket: PortalSocket<(), IngressMessages, NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
         bind_ip6: Ipv6Addr,
@@ -546,7 +545,6 @@ where
         let (event_tx, event_rx) = mpsc::channel(128);
         tokio::spawn(portal_socket_event_loop(
             portal_socket,
-            login,
             event_tx,
             is_connected,
         ));
@@ -900,18 +898,16 @@ where
 }
 
 async fn portal_socket_event_loop(
-    mut portal_socket: PortalSocket<(), IngressMessages>,
-    login: LoginUrl<NoParams>,
+    mut portal_socket: PortalSocket<(), IngressMessages, NoParams>,
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
-    let url = login.to_url(NoParams);
-    let host = url
-        .host_str()
-        .expect("LoginUrl produces a URL with a host")
-        .to_owned();
-    let ips = resolve_portal_host_ips(host.clone()).await;
-    if let Err(error) = portal_socket.connect(url.clone(), None, ips, Duration::ZERO) {
+    if let Err(error) = portal_socket
+        .connect(NoParams, None, Duration::ZERO, async |host| {
+            Ok(resolve_portal_host_ips(host).await)
+        })
+        .await
+    {
         let _ = event_tx.send(Err(error)).await;
         return;
     }
@@ -942,8 +938,12 @@ async fn portal_socket_event_loop(
                     "{error:#}"
                 );
 
-                let ips = resolve_portal_host_ips(host.clone()).await;
-                if let Err(error) = portal_socket.connect(url.clone(), None, ips, backoff) {
+                if let Err(error) = portal_socket
+                    .connect(NoParams, None, backoff, async |host| {
+                        Ok(resolve_portal_host_ips(host).await)
+                    })
+                    .await
+                {
                     let _ = event_tx.send(Err(error)).await;
                     break;
                 }
