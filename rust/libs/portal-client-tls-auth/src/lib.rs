@@ -7,7 +7,7 @@ use x509_credential::ClientCertificate;
 
 /// The client authentication to offer during a portal TLS handshake.
 pub struct PortalClientTlsAuth {
-    managed: Option<ClientTls>,
+    managed: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl PortalClientTlsAuth {
@@ -22,14 +22,9 @@ impl PortalClientTlsAuth {
     ///
     /// Returns an error if the crypto provider does not support the default protocol versions.
     pub fn new(managed: Option<&ClientCertificate>) -> Result<Self, BuildTlsConfigError> {
-        let managed = managed.map(ClientTls::new).transpose()?;
+        let managed = managed.map(build_client_config).transpose()?;
 
         Ok(Self { managed })
-    }
-
-    /// Returns the current client authentication, if configured.
-    pub fn current(&self) -> Option<&ClientTls> {
-        self.managed.as_ref()
     }
 
     /// Returns the dial URL and rustls configuration for the current credential.
@@ -38,57 +33,11 @@ impl PortalClientTlsAuth {
     ///
     /// Returns an error if the endpoint cannot present the client certificate.
     pub fn dial_config(&self, url: Url) -> Result<(Url, Option<Arc<rustls::ClientConfig>>), Error> {
-        let Some(tls) = self.current() else {
+        let Some(tls) = &self.managed else {
             return Ok((url, None));
         };
 
-        Ok((tls.dial_url(&url)?, Some(tls.client_config())))
-    }
-}
-
-/// TLS configuration that presents a client certificate.
-pub struct ClientTls(Arc<rustls::ClientConfig>);
-
-impl ClientTls {
-    /// Selects the TLS endpoint for the current credential.
-    ///
-    /// Hosted portals request a client certificate on a separate host. A self-hosted URL
-    /// already points to the endpoint that should request the certificate.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the URL does not use TLS or its host cannot be changed.
-    pub fn dial_url(&self, url: &Url) -> Result<Url, Error> {
-        require_tls(url)?;
-
-        let mut endpoint = url.clone();
-        let host = match url.host_str() {
-            Some("api.firez.one") => "mtls.firez.one",
-            Some("api.firezone.dev") => "mtls.firezone.dev",
-            Some("eu.api.firezone.dev") => "eu.mtls.firezone.dev",
-            _ => return Ok(endpoint),
-        };
-        endpoint
-            .set_host(Some(host))
-            .map_err(|_| Error::InvalidMtlsHost(host.to_owned()))?;
-
-        Ok(endpoint)
-    }
-
-    /// Returns the rustls configuration that presents this credential.
-    fn client_config(&self) -> Arc<rustls::ClientConfig> {
-        self.0.clone()
-    }
-
-    fn new(certificate: &ClientCertificate) -> Result<Self, rustls::Error> {
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(root_store())
-        .with_client_cert_resolver(certificate.resolver());
-
-        Ok(Self(Arc::new(config)))
+        Ok((mtls_url(&url)?, Some(tls.clone())))
     }
 }
 
@@ -104,11 +53,39 @@ pub enum Error {
     InvalidMtlsHost(String),
 }
 
-fn require_tls(url: &Url) -> Result<(), Error> {
+fn mtls_url(url: &Url) -> Result<Url, Error> {
     match url.scheme() {
-        "https" | "wss" => Ok(()),
-        scheme => Err(Error::InsecureUrl(scheme.to_owned())),
+        "https" | "wss" => {}
+        scheme => return Err(Error::InsecureUrl(scheme.to_owned())),
     }
+
+    let mut endpoint = url.clone();
+    // Hosted portals request client certificates on a separate host. Self-hosted URLs
+    // already point to the endpoint that should request the certificate.
+    let host = match url.host_str() {
+        Some("api.firez.one") => "mtls.firez.one",
+        Some("api.firezone.dev") => "mtls.firezone.dev",
+        Some("eu.api.firezone.dev") => "eu.mtls.firezone.dev",
+        _ => return Ok(endpoint),
+    };
+    endpoint
+        .set_host(Some(host))
+        .map_err(|_| Error::InvalidMtlsHost(host.to_owned()))?;
+
+    Ok(endpoint)
+}
+
+fn build_client_config(
+    certificate: &ClientCertificate,
+) -> Result<Arc<rustls::ClientConfig>, BuildTlsConfigError> {
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(root_store())
+    .with_client_cert_resolver(certificate.resolver());
+
+    Ok(Arc::new(config))
 }
 
 /// The roots bundled with the binary.
@@ -167,10 +144,9 @@ mod tests {
     #[test]
     fn with_certificate_uses_a_copy_of_the_api_url() {
         let auth = PortalClientTlsAuth::new(Some(&certificate())).unwrap();
-        let tls = auth.current().unwrap();
         let api_url = Url::parse("wss://api.firez.one:444/client/v5/websocket?key=value").unwrap();
 
-        let dial_url = tls.dial_url(&api_url).unwrap();
+        let (dial_url, _) = auth.dial_config(api_url.clone()).unwrap();
 
         assert_eq!(api_url.host_str(), Some("api.firez.one"));
         assert_eq!(
