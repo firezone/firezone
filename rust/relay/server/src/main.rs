@@ -513,7 +513,7 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal: PortalSocket<(), IngressMessages>,
+        portal_socket: PortalSocket<(), IngressMessages>,
         login: LoginUrl<NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
@@ -545,7 +545,7 @@ where
 
         let (event_tx, event_rx) = mpsc::channel(128);
         tokio::spawn(portal_socket_event_loop(
-            portal,
+            portal_socket,
             login,
             event_tx,
             is_connected,
@@ -900,7 +900,7 @@ where
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<(), IngressMessages>,
+    mut portal_socket: PortalSocket<(), IngressMessages>,
     login: LoginUrl<NoParams>,
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
@@ -911,13 +911,13 @@ async fn portal_socket_event_loop(
         .expect("LoginUrl produces a URL with a host")
         .to_owned();
     let ips = resolve_portal_host_ips(host.clone()).await;
-    if let Err(error) = portal.connect(url.clone(), None, ips, Duration::ZERO) {
+    if let Err(error) = portal_socket.connect(url.clone(), None, ips, Duration::ZERO) {
         let _ = event_tx.send(Err(error)).await;
         return;
     }
 
     loop {
-        match std::future::poll_fn(|cx| portal.poll(cx)).await {
+        match std::future::poll_fn(|cx| portal_socket.poll(cx)).await {
             Ok(Event::Message { msg, .. }) => {
                 if event_tx.send(Ok(msg)).await.is_err() {
                     tracing::debug!("Event channel closed: exiting portal-socket event-loop");
@@ -943,7 +943,7 @@ async fn portal_socket_event_loop(
                 );
 
                 let ips = resolve_portal_host_ips(host.clone()).await;
-                if let Err(error) = portal.connect(url.clone(), None, ips, backoff) {
+                if let Err(error) = portal_socket.connect(url.clone(), None, ips, backoff) {
                     let _ = event_tx.send(Err(error)).await;
                     break;
                 }

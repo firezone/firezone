@@ -261,7 +261,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         .max_partition_time
         .unwrap_or(DEFAULT_MAX_PARTITION_TIME);
 
-    let portal = PortalSocket::disconnected(
+    let portal_socket = PortalSocket::disconnected(
         token,
         get_user_agent("gateway", env!("CARGO_PKG_VERSION")),
         move || {
@@ -298,7 +298,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         Eventloop::new(
             clock,
             tunnel,
-            portal,
+            portal_socket,
             login,
             tls_auth,
             tun_device_manager,

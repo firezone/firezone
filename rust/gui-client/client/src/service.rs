@@ -976,7 +976,7 @@ impl<'a> Handler<'a> {
         .context("Failed to create `LoginUrl`")?;
         let tls_auth = PortalTlsAuth::new(certificate.as_ref())?;
 
-        let portal = PortalSocket::disconnected(
+        let portal_socket = PortalSocket::disconnected(
             token,
             get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
             || {
@@ -1001,7 +1001,7 @@ impl<'a> Handler<'a> {
         let (connlib, event_stream) = client_shared::Session::connect(
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
-            portal,
+            portal_socket,
             url,
             tls_auth,
             config,

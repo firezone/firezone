@@ -80,7 +80,7 @@ impl Session {
     pub fn connect(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        portal: PortalSocket<EgressMessages, IngressMessages>,
+        portal_socket: PortalSocket<EgressMessages, IngressMessages>,
         login: LoginUrl<PublicKeyParam>,
         tls_auth: PortalTlsAuth,
         config: SessionConfig,
@@ -97,7 +97,7 @@ impl Session {
                     udp_socket_factory,
                     config,
                     metrics_exporter,
-                    portal,
+                    portal_socket,
                     login,
                     tls_auth,
                     cmd_rx,

@@ -401,7 +401,7 @@ fn try_main() -> Result<()> {
         // so when it fails it will be restarted with backoff. `systemd` can additionally make us wait
         // for an Internet connection if it launches us at startup.
         // When running interactively, it is useful for the user to see that we can't reach the portal.
-        let portal = PortalSocket::disconnected(
+        let portal_socket = PortalSocket::disconnected(
             token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
             move || {
@@ -427,7 +427,7 @@ fn try_main() -> Result<()> {
         let (session, mut event_stream) = client_shared::Session::connect(
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
-            portal,
+            portal_socket,
             url,
             tls_auth,
             config,

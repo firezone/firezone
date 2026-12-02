@@ -86,7 +86,7 @@ impl Eventloop {
     pub(crate) fn new(
         clock: Clock,
         tunnel: GatewayTunnel,
-        portal: PortalSocket<EgressMessages, IngressMessages>,
+        portal_socket: PortalSocket<EgressMessages, IngressMessages>,
         login: LoginUrl<PublicKeyParam>,
         tls_auth: PortalTlsAuth,
         tun_device_manager: TunDeviceManager,
@@ -102,7 +102,7 @@ impl Eventloop {
         let portal_resolver = dns_resolver()?;
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || async move {
             if let Err(error) = portal_socket_event_loop(
-                portal,
+                portal_socket,
                 login,
                 tls_auth,
                 public_key,
@@ -696,7 +696,7 @@ fn dns_resolver() -> Result<TokioResolver> {
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<EgressMessages, IngressMessages>,
+    mut portal_socket: PortalSocket<EgressMessages, IngressMessages>,
     login: LoginUrl<PublicKeyParam>,
     tls_auth: PortalTlsAuth,
     mut public_key: PublicKeyParam,
@@ -710,7 +710,7 @@ async fn portal_socket_event_loop(
     let hiccups = otel_instruments::portal_connection_hiccups();
 
     connect_portal(
-        &mut portal,
+        &mut portal_socket,
         &login,
         &tls_auth,
         &resolver,
@@ -720,7 +720,7 @@ async fn portal_socket_event_loop(
     .await?;
 
     loop {
-        match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
+        match select(poll_fn(|cx| portal_socket.poll(cx)), pin!(cmd_rx.recv())).await {
             Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
                     tracing::debug!("Event channel closed: exiting portal-socket event-loop");
@@ -749,7 +749,7 @@ async fn portal_socket_event_loop(
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
                 connect_portal(
-                    &mut portal,
+                    &mut portal_socket,
                     &login,
                     &tls_auth,
                     &resolver,
@@ -759,7 +759,7 @@ async fn portal_socket_event_loop(
                 .await?;
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
-                if let Err(portal_socket::NotConnected(msg)) = portal.send(
+                if let Err(portal_socket::NotConnected(msg)) = portal_socket.send(
                     EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL),
                 ) {
                     tracing::debug!(?msg, "Failed to send snownet capabilities: Not connected");
@@ -772,7 +772,7 @@ async fn portal_socket_event_loop(
                 public_key = key;
 
                 connect_portal(
-                    &mut portal,
+                    &mut portal_socket,
                     &login,
                     &tls_auth,
                     &resolver,
@@ -781,14 +781,14 @@ async fn portal_socket_event_loop(
                 )
                 .await?;
             }
-            Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
+            Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal_socket.send(msg) {
                 Ok(()) => {}
                 Err(portal_socket::NotConnected(msg)) => {
                     tracing::debug!(?msg, "Failed to send message to portal: Not connected")
                 }
             },
             Either::Right((Some(PortalCommand::Close), _)) => {
-                let _ = portal.close();
+                let _ = portal_socket.close();
             }
             Either::Right((None, _)) => {
                 tracing::debug!("Command channel closed: exiting portal-socket event-loop");
@@ -801,7 +801,7 @@ async fn portal_socket_event_loop(
 }
 
 async fn connect_portal(
-    portal: &mut PortalSocket<EgressMessages, IngressMessages>,
+    portal_socket: &mut PortalSocket<EgressMessages, IngressMessages>,
     login: &LoginUrl<PublicKeyParam>,
     tls_auth: &PortalTlsAuth,
     resolver: &TokioResolver,
@@ -814,7 +814,7 @@ async fn connect_portal(
     let host = url.host_str().expect("LoginUrl produces a URL with a host");
     let ips = resolve_portal_host_ips(resolver, host.to_owned()).await;
 
-    portal.connect(url, tls_config, ips, backoff)?;
+    portal_socket.connect(url, tls_config, ips, backoff)?;
 
     Ok(())
 }
