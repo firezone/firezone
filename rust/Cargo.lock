@@ -10844,6 +10844,7 @@ name = "x509-keystore"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
+ "atomicfs",
  "base64 0.23.1",
  "cryptoki",
  "ring",
@@ -10851,6 +10852,8 @@ dependencies = [
  "secrecy",
  "serde",
  "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
  "tracing",
  "windows",
  "windows-core",

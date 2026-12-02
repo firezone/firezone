@@ -13,8 +13,10 @@ x509-credential = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow = { workspace = true }
+atomicfs = { workspace = true }
 secrecy = { workspace = true }
 sha2 = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -30,6 +32,7 @@ windows-core = { workspace = true }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 cryptoki = { workspace = true }
 ring = { workspace = true }
+tempfile = { workspace = true }
 x509-parser = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]

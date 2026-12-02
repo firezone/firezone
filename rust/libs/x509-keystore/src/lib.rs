@@ -25,6 +25,10 @@ pub use x509_credential::ClientCertificate;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as keystore;
+#[cfg(target_os = "linux")]
+mod tpm;
+#[cfg(target_os = "linux")]
+pub use tpm::{Refused, TpmKey};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod sign;
