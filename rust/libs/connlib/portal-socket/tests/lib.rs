@@ -10,9 +10,7 @@ use std::time::Duration;
 
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
-use portal_socket::{
-    ConnectionAttempt, DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam,
-};
+use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -645,8 +643,9 @@ impl std::ops::DerefMut for TestChannel {
 
 impl TestChannel {
     fn connect(&mut self, addresses: Vec<IpAddr>, backoff: Duration, key: PublicKeyParam) {
-        let attempt = ConnectionAttempt::new(self.login.to_url(key), None).unwrap();
-        self.portal.connect(attempt, addresses, backoff);
+        self.portal
+            .connect(self.login.to_url(key), None, addresses, backoff)
+            .unwrap();
     }
 }
 

@@ -5,7 +5,7 @@ use clock::Clock;
 use connlib_model::{ClientOrGatewayId, PublicKey, ResourceId, ResourceView};
 use futures::FutureExt as _;
 use parking_lot::Mutex;
-use portal_socket::{ConnectionAttempt, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_socket::{LoginUrl, PortalSocket, PublicKeyParam};
 use portal_tls_auth::PortalTlsAuth;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
@@ -1074,21 +1074,21 @@ async fn portal_socket_event_loop(
 
     loop {
         if let Some(backoff) = connect_after.take() {
-            let attempt = tls_auth
-                .dial_config(login.to_url(public_key.clone()))
-                .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))
-                .and_then(|(url, tls)| ConnectionAttempt::new(url, tls));
-            let attempt = match attempt {
-                Ok(attempt) => attempt,
-                Err(error) => {
-                    let _ = event_tx.send(Err(error)).await;
-                    break;
-                }
-            };
+            let result = async {
+                let (url, tls_config) = tls_auth
+                    .dial_config(login.to_url(public_key.clone()))
+                    .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))?;
+                let host = url.host_str().expect("LoginUrl produces a URL with a host");
+                let ips = resolve_portal_host_ips(&bootstrap_dns_client, host.to_owned()).await;
 
-            let ips =
-                resolve_portal_host_ips(&bootstrap_dns_client, attempt.host().to_owned()).await;
-            portal.connect(attempt, ips, backoff);
+                portal.connect(url, tls_config, ips, backoff)
+            }
+            .await;
+
+            if let Err(error) = result {
+                let _ = event_tx.send(Err(error)).await;
+                break;
+            }
         }
 
         match poll_fn(|cx| poll_portal_loop_event(cx, &mut cmd_rx, &mut portal)).await {

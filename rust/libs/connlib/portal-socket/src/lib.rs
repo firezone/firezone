@@ -36,9 +36,7 @@ use tokio_tungstenite::{
 use url::Url;
 
 pub use get_user_agent::get_user_agent;
-pub use login_url::{
-    ConnectionAttempt, DeviceInfo, LoginUrl, LoginUrlError, NoParams, PublicKeyParam,
-};
+pub use login_url::{DeviceInfo, LoginUrl, LoginUrlError, NoParams, PublicKeyParam};
 pub use tokio_tungstenite::tungstenite::http::StatusCode;
 
 const MAX_BUFFERED_MESSAGES: usize = 32; // Chosen pretty arbitrarily. If we are connected, these should never build up.
@@ -591,15 +589,29 @@ where
     }
 
     /// Establishes a new connection, dropping the current one if any exists.
+    ///
+    /// Supply a TLS configuration only for a `wss` URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL has no host or does not use a WebSocket scheme.
     pub fn connect(
         &mut self,
-        attempt: ConnectionAttempt,
+        url: Url,
+        tls_config: Option<Arc<rustls::ClientConfig>>,
         addresses: Vec<IpAddr>,
         backoff: Duration,
-    ) {
-        let host = attempt.host().to_owned();
-        let port = attempt.port();
-        let ConnectionAttempt { url, tls_config } = attempt;
+    ) -> Result<(), Error> {
+        let host = url
+            .host_str()
+            .ok_or_else(|| Error::InvalidConfiguration("The portal URL has no host".into()))?
+            .to_owned();
+        if !matches!(url.scheme(), "ws" | "wss") {
+            return Err(Error::InvalidConfiguration(
+                "The portal URL must use ws or wss".into(),
+            ));
+        }
+        let port = url.port().unwrap_or(443);
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
@@ -660,6 +672,8 @@ where
         if backoff.is_zero() {
             self.backoff = None;
         }
+
+        Ok(())
     }
 
     /// Initiate a graceful close of the connection.

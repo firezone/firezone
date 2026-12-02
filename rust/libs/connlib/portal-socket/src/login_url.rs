@@ -6,7 +6,6 @@ use std::{
     marker::PhantomData,
     net::{Ipv4Addr, Ipv6Addr},
     str::FromStr as _,
-    sync::Arc,
 };
 use url::Url;
 use uuid::Uuid;
@@ -36,50 +35,6 @@ pub struct LoginUrl<TFinish> {
     url: Url,
 
     phantom: PhantomData<TFinish>,
-}
-
-/// The URL and TLS configuration for one WebSocket connection.
-#[derive(Clone)]
-pub struct ConnectionAttempt {
-    pub(crate) url: Url,
-    pub(crate) tls_config: Option<Arc<rustls::ClientConfig>>,
-}
-
-impl ConnectionAttempt {
-    /// Pairs a WebSocket URL with the TLS configuration for its handshake.
-    ///
-    /// Supply a TLS configuration only for a `wss` URL.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the URL has no host or does not use a WebSocket scheme.
-    pub fn new(
-        url: Url,
-        tls_config: Option<Arc<rustls::ClientConfig>>,
-    ) -> Result<Self, crate::Error> {
-        if !url.has_host() {
-            return Err(crate::Error::InvalidConfiguration(
-                "The portal URL has no host".into(),
-            ));
-        }
-
-        if !matches!(url.scheme(), "ws" | "wss") {
-            return Err(crate::Error::InvalidConfiguration(
-                "The portal URL must use ws or wss".into(),
-            ));
-        }
-
-        Ok(Self { url, tls_config })
-    }
-
-    pub fn host(&self) -> &str {
-        // Both LoginUrl and ConnectionAttempt validate that the URL has a host.
-        self.url.host_str().expect("a portal URL has a host")
-    }
-
-    pub(crate) fn port(&self) -> u16 {
-        self.url.port().unwrap_or(443)
-    }
 }
 
 #[derive(Debug, Clone)]

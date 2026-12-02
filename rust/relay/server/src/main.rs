@@ -18,7 +18,7 @@ use firezone_relay::{
 };
 use futures::future;
 use logging::{FilterReloadHandle, err_with_src, sentry_layer};
-use portal_socket::{ConnectionAttempt, Event, LoginUrl, NoParams, PortalSocket, get_user_agent};
+use portal_socket::{Event, LoginUrl, NoParams, PortalSocket, get_user_agent};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use secrecy::SecretString;
@@ -905,10 +905,16 @@ async fn portal_socket_event_loop(
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
-    let attempt = ConnectionAttempt::new(login.to_url(NoParams), None)
-        .expect("LoginUrl produces a valid WebSocket URL");
-    let ips = resolve_portal_host_ips(attempt.host().to_owned()).await;
-    portal.connect(attempt.clone(), ips, Duration::ZERO);
+    let url = login.to_url(NoParams);
+    let host = url
+        .host_str()
+        .expect("LoginUrl produces a URL with a host")
+        .to_owned();
+    let ips = resolve_portal_host_ips(host.clone()).await;
+    if let Err(error) = portal.connect(url.clone(), None, ips, Duration::ZERO) {
+        let _ = event_tx.send(Err(error)).await;
+        return;
+    }
 
     loop {
         match std::future::poll_fn(|cx| portal.poll(cx)).await {
@@ -936,8 +942,11 @@ async fn portal_socket_event_loop(
                     "{error:#}"
                 );
 
-                let ips = resolve_portal_host_ips(attempt.host().to_owned()).await;
-                portal.connect(attempt.clone(), ips, backoff);
+                let ips = resolve_portal_host_ips(host.clone()).await;
+                if let Err(error) = portal.connect(url.clone(), None, ips, backoff) {
+                    let _ = event_tx.send(Err(error)).await;
+                    break;
+                }
             }
             Ok(Event::Connected) => {
                 is_connected.store(true, Ordering::Relaxed);

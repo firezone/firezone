@@ -9,7 +9,7 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
 use hickory_resolver::proto::rr::RecordType;
-use portal_socket::{ConnectionAttempt, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_socket::{LoginUrl, PortalSocket, PublicKeyParam};
 use portal_tls_auth::PortalTlsAuth;
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
@@ -708,20 +708,21 @@ async fn portal_socket_event_loop(
 
     loop {
         if let Some(backoff) = connect_after.take() {
-            let attempt = tls_auth
-                .dial_config(login.to_url(public_key.clone()))
-                .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))
-                .and_then(|(url, tls)| ConnectionAttempt::new(url, tls));
-            let attempt = match attempt {
-                Ok(attempt) => attempt,
-                Err(error) => {
-                    let _ = event_tx.send(Err(error)).await;
-                    break;
-                }
-            };
+            let result = async {
+                let (url, tls_config) = tls_auth
+                    .dial_config(login.to_url(public_key.clone()))
+                    .map_err(|e| portal_socket::Error::InvalidConfiguration(e.into()))?;
+                let host = url.host_str().expect("LoginUrl produces a URL with a host");
+                let ips = resolve_portal_host_ips(&resolver, host.to_owned()).await;
 
-            let ips = resolve_portal_host_ips(&resolver, attempt.host().to_owned()).await;
-            portal.connect(attempt, ips, backoff);
+                portal.connect(url, tls_config, ips, backoff)
+            }
+            .await;
+
+            if let Err(error) = result {
+                let _ = event_tx.send(Err(error)).await;
+                break;
+            }
         }
 
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
