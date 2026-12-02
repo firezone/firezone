@@ -420,6 +420,9 @@ impl Error {
 
         match problem.code.as_deref() {
             Some("invalid_token" | "missing_token") => Some(Error::InvalidToken),
+            // The token has enrolled as many devices as it may, so this device needs a sign-in
+            // of its own.
+            Some("enrollment_limit_reached") => Some(Error::InvalidToken),
             Some(code) if CERTIFICATE_REJECTION_CODES.contains(&code) => {
                 Some(Error::CertificateRejected(detail))
             }

@@ -318,6 +318,13 @@ fn try_main() -> Result<()> {
         None => device_id::get_or_create_client().context("Could not get `firezone_id` from CLI, could not read it from disk, could not generate it and save it to disk")?.id,
     };
 
+    // A device with `FIREZONE_ID` connects with its token and that ID alone.
+    let state_dir = bin_shared::device_key::client_dir()?;
+    let device_key = match cli.firezone_id {
+        Some(_) => None,
+        None => bin_shared::device_key::load(&state_dir)?,
+    };
+
     tunnel_bypass_resolver::configure(
         Arc::new(tcp_socket_factory),
         Arc::new(UdpSocketFactory::default()),
@@ -341,7 +348,7 @@ fn try_main() -> Result<()> {
 
     // The certificate is optional device attestation. A keystore or private-key failure must
     // not prevent a token-authenticated session from reaching the portal.
-    let certificate = match managed_certificate::identity() {
+    let mdm_certificate = match managed_certificate::identity() {
         Ok(Some(identity)) => match identity.certificate() {
             Ok(certificate) => Some(certificate),
             Err(error) => {
@@ -356,6 +363,17 @@ fn try_main() -> Result<()> {
         }
     };
 
+    let user_agent = get_user_agent("headless-client", env!("CARGO_PKG_VERSION"));
+    let credential = bin_shared::device_key::credential(
+        mdm_certificate.map(|certificate| certificate.resolver()),
+        device_key,
+        &state_dir,
+        &cli.api_url,
+        token.clone(),
+        user_agent.clone(),
+        Arc::new(tcp_socket_factory),
+    );
+
     let url = LoginUrl::client(
         cli.api_url.clone(),
         firezone_id.clone(),
@@ -365,7 +383,7 @@ fn try_main() -> Result<()> {
             device_uuid: device_info::uuid(),
             ..Default::default()
         },
-        certificate.map(|certificate| certificate.resolver()),
+        credential.certificate,
     )?;
 
     if cli.check {
@@ -400,7 +418,7 @@ fn try_main() -> Result<()> {
         let portal = PortalSocket::disconnected(
             url,
             token,
-            get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
+            user_agent,
             move || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(max_partition_time)
@@ -408,6 +426,14 @@ fn try_main() -> Result<()> {
             },
             Arc::new(tcp_socket_factory),
         );
+        let portal = match credential.device_certificate {
+            Some(identity) => {
+                let saved = identity.saved();
+
+                portal.with_device_certificate(Box::new(identity), saved)
+            }
+            None => portal,
+        };
         if let Some(dir) = flow_logs_dir.clone() {
             flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));
         }

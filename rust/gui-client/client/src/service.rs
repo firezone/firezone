@@ -167,6 +167,13 @@ async fn ipc_listen(
     #[cfg(test)]
     let device_id = device_id::DeviceId::test();
 
+    // The Tunnel service does not start without its device key.
+    #[cfg(not(test))]
+    let device_key = bin_shared::device_key::load(&bin_shared::device_key::client_dir()?)?;
+
+    #[cfg(test)]
+    let device_key = None;
+
     // Fix up the group of the device ID file and directory so the GUI client can access it.
     #[cfg(target_os = "linux")]
     if device_id.source == device_id::Source::Disk {
@@ -207,6 +214,7 @@ async fn ipc_listen(
     loop {
         let mut handler_fut = pin!(Handler::new(
             device_id.clone(),
+            device_key.clone(),
             &mut server,
             &mut dns_controller,
             log_filter_reloader,
@@ -262,6 +270,7 @@ struct Handler<'a> {
     /// The keystore load this GUI connection displays and presents.
     keystore: Result<Option<managed_certificate::Identity>, managed_certificate::Error>,
     device_id: DeviceId,
+    device_key: Option<Arc<dyn bin_shared::device_key::DeviceKey>>,
     dns_controller: &'a mut DnsController,
     ipc_rx: ipc::ServerRead<ClientMsg>,
     ipc_tx: ipc::ServerWrite<ServerMsg>,
@@ -459,6 +468,7 @@ enum HandlerOk {
 impl<'a> Handler<'a> {
     async fn new(
         device_id: DeviceId,
+        device_key: Option<Arc<dyn bin_shared::device_key::DeviceKey>>,
         server: &mut ipc::Server,
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
@@ -540,6 +550,7 @@ impl<'a> Handler<'a> {
         Ok(Self {
             keystore,
             device_id,
+            device_key,
             dns_controller,
             ipc_rx,
             ipc_tx,
@@ -953,7 +964,7 @@ impl<'a> Handler<'a> {
         // The certificate is optional device attestation. Browser authentication always
         // supplies the token, so a keystore or private-key failure must not become a separate
         // login mode or keep the session from reaching the portal.
-        let certificate = match &self.keystore {
+        let mdm_certificate = match &self.keystore {
             Ok(Some(identity)) => match identity.certificate() {
                 Ok(certificate) => Some(certificate),
                 Err(error) => {
@@ -963,6 +974,17 @@ impl<'a> Handler<'a> {
             },
             Ok(None) | Err(_) => None,
         };
+
+        let user_agent = get_user_agent("gui-client", env!("CARGO_PKG_VERSION"));
+        let credential = bin_shared::device_key::credential(
+            mdm_certificate.map(|certificate| certificate.resolver()),
+            self.device_key.clone(),
+            &bin_shared::device_key::client_dir()?,
+            &api_url,
+            token.clone(),
+            user_agent.clone(),
+            Arc::new(tcp_socket_factory),
+        );
 
         // The settings may have moved since the GUI last asked us to start telemetry.
         self.point_telemetry_at_api_url(api_url.as_str());
@@ -975,14 +997,14 @@ impl<'a> Handler<'a> {
                 device_uuid: device_info::uuid(),
                 ..Default::default()
             },
-            certificate.map(|certificate| certificate.resolver()),
+            credential.certificate,
         )
         .context("Failed to create `LoginUrl`")?;
 
         let portal = PortalSocket::disconnected(
             url,
             token,
-            get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
+            user_agent,
             || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(Some(Duration::from_secs(60 * 60 * 24 * 30)))
@@ -990,6 +1012,14 @@ impl<'a> Handler<'a> {
             },
             Arc::new(tcp_socket_factory),
         );
+        let portal = match credential.device_certificate {
+            Some(identity) => {
+                let saved = identity.saved();
+
+                portal.with_device_certificate(Box::new(identity), saved)
+            }
+            None => portal,
+        };
 
         let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
@@ -1142,8 +1172,10 @@ pub fn run_smoke_test() -> Result<()> {
         let device_id =
             device_id::get_or_create_client().context("Failed to read / create device ID")?;
         let mut server = ipc::Server::new(SocketId::Tunnel)?;
+        let device_key = bin_shared::device_key::load(&bin_shared::device_key::client_dir()?)?;
         let _ = Handler::new(
             device_id,
+            device_key,
             &mut server,
             &mut dns_controller,
             &log_filter_reloader,

@@ -445,6 +445,7 @@ async fn connect_with_zero_backoff_resets_reconnect_backoff() {
 // for a response that carries no code the client knows.
 #[test_case(r#"{"status":401,"detail":"Invalid token","code":"invalid_token"}"# => "Your Firezone sign-in has expired. Sign in again to reconnect."; "an unusable token")]
 #[test_case(r#"{"status":401,"detail":"No token","code":"missing_token"}"# => "Your Firezone sign-in has expired. Sign in again to reconnect."; "a missing token")]
+#[test_case(r#"{"status":409,"detail":"Enrollment limit reached","code":"enrollment_limit_reached"}"# => "Your Firezone sign-in has expired. Sign in again to reconnect."; "a token that enrolled its last device")]
 #[test_case(r#"{"status":403,"detail":"This device's certificate has been revoked.","code":"certificate_revoked"}"# => "This device's certificate has been revoked."; "a revoked certificate")]
 #[test_case(r#"{"status":403,"detail":"This device is not trusted.","code":"device_untrusted"}"# => "This device is not trusted."; "an untrusted device")]
 #[test_case(r#"{"status":409,"detail":"Different hardware.","code":"device_identity_conflict"}"# => "Different hardware."; "a conflicting device identity")]

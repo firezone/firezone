@@ -148,7 +148,7 @@ fn get_at(path: &Path) -> Result<DeviceId> {
 }
 
 #[cfg(target_os = "linux")]
-fn set_dir_permissions(dir: &Path) -> Result<()> {
+pub(crate) fn set_dir_permissions(dir: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     // Owner rwx, group rx, others none.
     let perms = fs::Permissions::from_mode(0o750);
@@ -157,7 +157,7 @@ fn set_dir_permissions(dir: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "windows")]
-fn set_dir_permissions(dir: &Path) -> Result<()> {
+pub(crate) fn set_dir_permissions(dir: &Path) -> Result<()> {
     windows_security::SecurityDescriptor::from_sddl(DIR_SDDL)?.apply_to_path(dir)
 }
 
@@ -177,7 +177,7 @@ const DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 /// Does nothing on other non-Linux systems
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 #[expect(clippy::unnecessary_wraps)]
-fn set_dir_permissions(_: &Path) -> Result<()> {
+pub(crate) fn set_dir_permissions(_: &Path) -> Result<()> {
     Ok(())
 }
 
