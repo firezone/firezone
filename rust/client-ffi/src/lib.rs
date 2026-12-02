@@ -677,7 +677,7 @@ fn connect(
     .context("Failed to create login URL")?;
     let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
 
-    let portal_socket = PortalSocket::disconnected(
+    let portal = PortalSocket::disconnected(
         url,
         client_tls_auth,
         token,
@@ -708,7 +708,7 @@ fn connect(
     let (session, events) = client_shared::Session::connect(
         tcp_socket_factory,
         udp_socket_factory,
-        portal_socket,
+        portal,
         config,
         metrics_exporter,
     );

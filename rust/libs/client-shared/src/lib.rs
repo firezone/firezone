@@ -79,7 +79,7 @@ impl Session {
     pub fn connect(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        portal_socket: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
     ) -> (Self, EventStream) {
@@ -94,7 +94,7 @@ impl Session {
                     udp_socket_factory,
                     config,
                     metrics_exporter,
-                    portal_socket,
+                    portal,
                     cmd_rx,
                     resource_list_sender,
                     tun_config_sender,

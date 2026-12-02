@@ -269,7 +269,7 @@ async fn try_main(args: Args) -> Result<()> {
         args.public_ip6_addr,
     )?;
 
-    let portal_socket = PortalSocket::disconnected(
+    let channel = PortalSocket::disconnected(
         login,
         portal_socket::ClientTlsAuth::none(),
         args.token.clone(),
@@ -286,7 +286,7 @@ async fn try_main(args: Args) -> Result<()> {
     let mut eventloop = Eventloop::new(
         server,
         ebpf,
-        portal_socket,
+        channel,
         public_addr,
         args.bind_ip4_addr,
         args.bind_ip6_addr,
@@ -514,7 +514,7 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal_socket: PortalSocket<(), IngressMessages, NoParams>,
+        portal: PortalSocket<(), IngressMessages, NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
         bind_ip6: Ipv6Addr,
@@ -544,11 +544,7 @@ where
         }
 
         let (event_tx, event_rx) = mpsc::channel(128);
-        tokio::spawn(portal_socket_event_loop(
-            portal_socket,
-            event_tx,
-            is_connected,
-        ));
+        tokio::spawn(portal_socket_event_loop(portal, event_tx, is_connected));
 
         Ok(Self {
             server,
@@ -899,14 +895,14 @@ where
 }
 
 async fn portal_socket_event_loop(
-    mut portal_socket: PortalSocket<(), IngressMessages, NoParams>,
+    mut portal: PortalSocket<(), IngressMessages, NoParams>,
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
-    portal_socket.connect(NoParams, Duration::ZERO, resolve_portal_host_ips);
+    portal.connect(NoParams, Duration::ZERO, resolve_portal_host_ips);
 
     loop {
-        match std::future::poll_fn(|cx| portal_socket.poll(cx)).await {
+        match std::future::poll_fn(|cx| portal.poll(cx)).await {
             Ok(Event::Message { msg, .. }) => {
                 if event_tx.send(Ok(msg)).await.is_err() {
                     tracing::debug!("Event channel closed: exiting portal-socket event-loop");
@@ -931,7 +927,7 @@ async fn portal_socket_event_loop(
                     "{error:#}"
                 );
 
-                portal_socket.connect(NoParams, backoff, resolve_portal_host_ips);
+                portal.connect(NoParams, backoff, resolve_portal_host_ips);
             }
             Ok(Event::Connected) => {
                 is_connected.store(true, Ordering::Relaxed);

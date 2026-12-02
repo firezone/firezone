@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 use portal_socket::{PortalSocket, PublicKeyParam};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -169,7 +170,7 @@ impl Eventloop {
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
-        portal_socket: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
         tun_config_sender: watch::Sender<Option<TunConfig>>,
@@ -202,7 +203,7 @@ impl Eventloop {
         let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
-                portal_socket,
+                portal,
                 public_key,
                 portal_event_tx,
                 portal_cmd_rx,
@@ -1046,7 +1047,7 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
 }
 
 async fn portal_socket_event_loop(
-    mut portal_socket: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
     mut public_key: PublicKeyParam,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -1054,62 +1055,69 @@ async fn portal_socket_event_loop(
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     dns_servers: Vec<IpAddr>,
 ) {
+    use futures::future::Either;
+    use futures::future::select;
+    use std::future::poll_fn;
+
     let mut bootstrap_dns_client = BootstrapDnsClient::new(
         udp_socket_factory.clone(),
         tcp_socket_factory.clone(),
         dns_servers,
     );
 
-    portal_socket.connect(public_key.clone(), Duration::ZERO, |host| {
+    portal.connect(public_key.clone(), Duration::ZERO, |host| {
         resolve_portal_host_ips(bootstrap_dns_client.clone(), host)
     });
 
     let hiccups = otel_instruments::portal_connection_hiccups();
 
     loop {
-        match poll_portal_loop_event(&mut cmd_rx, &mut portal_socket).await {
-            PortalLoopEvent::Command(Some(PortalCommand::Send(msg))) => {
-                match portal_socket.send(msg) {
-                    Ok(()) => {}
-                    Err(portal_socket::NotConnected(msg)) => {
-                        tracing::debug!(?msg, "Failed to send message to portal: Not connected")
-                    }
+        // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
+        // This allows `Hiccup` events to use the updated `BootstrapDnsClient` to resolve the domain.
+        match select(pin!(cmd_rx.recv()), poll_fn(|cx| portal.poll(cx))).await {
+            Either::Left((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
+                Ok(()) => {}
+                Err(portal_socket::NotConnected(msg)) => {
+                    tracing::debug!(?msg, "Failed to send message to portal: Not connected")
                 }
-            }
-            PortalLoopEvent::Command(Some(PortalCommand::Reconnect(new_public_key))) => {
+            },
+            Either::Left((Some(PortalCommand::Reconnect(new_public_key)), _)) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
-                portal_socket.connect(public_key.clone(), Duration::ZERO, |host| {
+                portal.connect(public_key.clone(), Duration::ZERO, |host| {
                     resolve_portal_host_ips(bootstrap_dns_client.clone(), host)
                 });
             }
-            PortalLoopEvent::Command(Some(PortalCommand::UpdateDnsServers(servers))) => {
+            Either::Left((Some(PortalCommand::UpdateDnsServers(servers)), _)) => {
                 bootstrap_dns_client = BootstrapDnsClient::new(
                     udp_socket_factory.clone(),
                     tcp_socket_factory.clone(),
                     servers,
                 );
             }
-            PortalLoopEvent::Command(None) => {
+            Either::Left((None, _)) => {
                 tracing::debug!("Command channel closed: exiting portal-socket event-loop");
 
                 break;
             }
-            PortalLoopEvent::Socket(Ok(portal_socket::Event::Message { msg, .. })) => {
+            Either::Right((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
                     tracing::debug!("Event channel closed: exiting portal-socket event-loop");
 
                     break;
                 }
             }
-            PortalLoopEvent::Socket(Ok(portal_socket::Event::Closed)) => {
+            Either::Right((Ok(portal_socket::Event::Closed), _)) => {
                 unimplemented!("Client never actively closes the portal connection")
             }
-            PortalLoopEvent::Socket(Ok(portal_socket::Event::Hiccup {
-                backoff,
-                max_elapsed_time,
-                error,
-            })) => {
+            Either::Right((
+                Ok(portal_socket::Event::Hiccup {
+                    backoff,
+                    max_elapsed_time,
+                    error,
+                }),
+                _,
+            )) => {
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
@@ -1119,12 +1127,12 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                portal_socket.connect(public_key.clone(), backoff, |host| {
+                portal.connect(public_key.clone(), backoff, |host| {
                     resolve_portal_host_ips(bootstrap_dns_client.clone(), host)
                 });
             }
-            PortalLoopEvent::Socket(Ok(portal_socket::Event::Connected)) => {
-                if let Err(portal_socket::NotConnected(msg)) = portal_socket.send(
+            Either::Right((Ok(portal_socket::Event::Connected), _)) => {
+                if let Err(portal_socket::NotConnected(msg)) = portal.send(
                     EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL),
                 ) {
                     tracing::debug!(?msg, "Failed to send snownet capabilities: Not connected");
@@ -1132,37 +1140,13 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Connected)).await;
             }
-            PortalLoopEvent::Socket(Err(e)) => {
+            Either::Right((Err(e), _)) => {
                 let _ = event_tx.send(Err(e)).await; // We don't care about the result because we are exiting anyway.
 
                 break;
             }
         }
     }
-}
-
-enum PortalLoopEvent {
-    Command(Option<PortalCommand>),
-    Socket(Result<portal_socket::Event<IngressMessages>, portal_socket::Error>),
-}
-
-async fn poll_portal_loop_event(
-    commands: &mut mpsc::Receiver<PortalCommand>,
-    portal_socket: &mut PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
-) -> PortalLoopEvent {
-    future::poll_fn(|cx| {
-        // Apply DNS updates before handling a socket hiccup that may need to resolve the host again.
-        if let Poll::Ready(command) = commands.poll_recv(cx) {
-            return Poll::Ready(PortalLoopEvent::Command(command));
-        }
-
-        if let Poll::Ready(event) = portal_socket.poll(cx) {
-            return Poll::Ready(PortalLoopEvent::Socket(event));
-        }
-
-        Poll::Pending
-    })
-    .await
 }
 
 /// Re-resolves the IPs of the portal hostname.

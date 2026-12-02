@@ -85,7 +85,7 @@ impl Eventloop {
     pub(crate) fn new(
         clock: Clock,
         tunnel: GatewayTunnel,
-        portal_socket: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
         flow_logs_dir: std::path::PathBuf,
         local_flow_logs: bool,
@@ -99,7 +99,7 @@ impl Eventloop {
         let portal_resolver = dns_resolver()?;
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
-                portal_socket,
+                portal,
                 public_key,
                 portal_event_tx,
                 portal_cmd_rx,
@@ -687,7 +687,7 @@ fn dns_resolver() -> Result<TokioResolver> {
 }
 
 async fn portal_socket_event_loop(
-    mut portal_socket: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
     mut public_key: PublicKeyParam,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -696,14 +696,14 @@ async fn portal_socket_event_loop(
     use futures::future::Either;
     use futures::future::select;
 
-    portal_socket.connect(public_key.clone(), Duration::ZERO, |host| {
+    portal.connect(public_key.clone(), Duration::ZERO, |host| {
         resolve_portal_host_ips(resolver.clone(), host)
     });
 
     let hiccups = otel_instruments::portal_connection_hiccups();
 
     loop {
-        match select(poll_fn(|cx| portal_socket.poll(cx)), pin!(cmd_rx.recv())).await {
+        match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
             Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
                     tracing::debug!("Event channel closed: exiting portal-socket event-loop");
@@ -731,12 +731,12 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                portal_socket.connect(public_key.clone(), backoff, |host| {
+                portal.connect(public_key.clone(), backoff, |host| {
                     resolve_portal_host_ips(resolver.clone(), host)
                 });
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
-                if let Err(portal_socket::NotConnected(msg)) = portal_socket.send(
+                if let Err(portal_socket::NotConnected(msg)) = portal.send(
                     EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL),
                 ) {
                     tracing::debug!(?msg, "Failed to send snownet capabilities: Not connected");
@@ -752,18 +752,18 @@ async fn portal_socket_event_loop(
             Either::Right((Some(PortalCommand::Reconnect(key)), _)) => {
                 public_key = key;
 
-                portal_socket.connect(public_key.clone(), Duration::ZERO, |host| {
+                portal.connect(public_key.clone(), Duration::ZERO, |host| {
                     resolve_portal_host_ips(resolver.clone(), host)
                 });
             }
-            Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal_socket.send(msg) {
+            Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
                 Ok(()) => {}
                 Err(portal_socket::NotConnected(msg)) => {
                     tracing::debug!(?msg, "Failed to send message to portal: Not connected")
                 }
             },
             Either::Right((Some(PortalCommand::Close), _)) => {
-                let _ = portal_socket.close();
+                let _ = portal.close();
             }
             Either::Right((None, _)) => {
                 tracing::debug!("Command channel closed: exiting portal-socket event-loop");
