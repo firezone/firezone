@@ -23,7 +23,7 @@ impl ClientTlsAuth {
     /// # Errors
     ///
     /// Returns an error if the crypto provider does not support the default protocol versions.
-    pub fn new(managed: Option<&ClientCertificate>) -> Result<Self, BuildTlsConfigError> {
+    pub fn new(managed: Option<&ClientCertificate>) -> Result<Self, ClientTlsAuthError> {
         let managed = managed.map(build_client_config).transpose()?;
 
         Ok(Self { managed })
@@ -37,11 +37,11 @@ impl ClientTlsAuth {
 
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to build the portal TLS configuration")]
-pub struct BuildTlsConfigError(#[from] rustls::Error);
+pub struct ClientTlsAuthError(#[from] rustls::Error);
 
 fn build_client_config(
     certificate: &ClientCertificate,
-) -> Result<Arc<rustls::ClientConfig>, BuildTlsConfigError> {
+) -> Result<Arc<rustls::ClientConfig>, ClientTlsAuthError> {
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))

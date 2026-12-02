@@ -1076,8 +1076,8 @@ impl From<anyhow::Error> for ConnlibError {
     }
 }
 
-impl From<portal_socket::BuildTlsConfigError> for ConnlibError {
-    fn from(value: portal_socket::BuildTlsConfigError) -> Self {
+impl From<portal_socket::ClientTlsAuthError> for ConnlibError {
+    fn from(value: portal_socket::ClientTlsAuthError) -> Self {
         Self(value.into())
     }
 }
