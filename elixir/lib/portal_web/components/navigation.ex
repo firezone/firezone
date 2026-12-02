@@ -706,7 +706,7 @@ defmodule PortalWeb.Components.Navigation do
     >
       {render_slot(@button)}
       <Core.icon
-        name="ri-arrow-down-s-line"
+        name="ri-arrow-up-s-line"
         data-sidebar-label
         class="w-4 h-4 shrink-0 transition-[max-width,opacity,rotate] duration-200 max-w-xs opacity-100 group-aria-expanded:rotate-180"
       />
