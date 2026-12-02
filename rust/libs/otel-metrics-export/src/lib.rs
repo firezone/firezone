@@ -6,15 +6,16 @@ mod pipeline;
 
 use std::{
     pin::pin,
-    sync::Arc,
+    sync::{Arc, Weak},
     task::{Context, Poll, ready},
     time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::Bytes;
 use futures::{
-    FutureExt as _,
+    FutureExt as _, Stream,
     future::{Either, select},
 };
 use http::{StatusCode, header};
@@ -33,9 +34,12 @@ const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Handle to the thread exporting metrics to the portal.
 ///
-/// Dropping it makes the thread export once more and stop; awaiting it also waits for that.
+/// Dropping the [`Exporter`] returned by [`Exporter::spawn`] makes the thread export once more and stop;
+/// awaiting it also waits for that. A handle from [`Exporter::handle`] only configures the thread.
 pub struct Exporter {
-    config: watch::Sender<Option<Config>>,
+    config: Weak<watch::Sender<Option<Config>>>,
+    /// Dropping the last sender stops the thread.
+    _owner: Option<Arc<watch::Sender<Option<Config>>>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
 }
 
@@ -43,6 +47,7 @@ impl Exporter {
     /// Spawns the export thread, which samples the process' memory usage and exports nothing until [`Exporter::configure`] provides a token.
     pub fn spawn(socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Self {
         let (config, rx) = watch::channel(None);
+        let config = Arc::new(config);
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
             tokio::spawn(sample_memory_usage());
@@ -50,8 +55,18 @@ impl Exporter {
         });
 
         Self {
-            config,
+            config: Arc::downgrade(&config),
+            _owner: Some(config),
             thread: Some(thread),
+        }
+    }
+
+    /// Returns a handle that configures the same thread but neither stops nor flushes it when dropped.
+    pub fn handle(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            _owner: None,
+            thread: None,
         }
     }
 
@@ -93,7 +108,34 @@ impl Exporter {
             }
         };
 
-        self.config.send_replace(config);
+        self.set_config(config);
+    }
+
+    /// Replaces the config; `None` stops exporting.
+    pub fn set_config(&self, config: Option<Config>) {
+        let Some(sender) = self.config.upgrade() else {
+            return;
+        };
+
+        sender.send_replace(config);
+    }
+
+    /// Yields the current config and every one applied after it, until the export thread stops.
+    pub fn config_updates(&self) -> impl Stream<Item = Option<Config>> + Send + 'static {
+        let receiver = self.config.upgrade().map(|sender| {
+            let mut receiver = sender.subscribe();
+            receiver.mark_changed();
+
+            receiver
+        });
+
+        futures::stream::unfold(receiver, |receiver| async move {
+            let mut receiver = receiver?;
+            receiver.changed().await.ok()?;
+            let config = receiver.borrow_and_update().clone();
+
+            Some((config, Some(receiver)))
+        })
     }
 }
 
@@ -115,12 +157,50 @@ impl IntoFuture for Exporter {
     }
 }
 
-#[derive(Clone)]
-struct Config {
+/// Where, how often and with which token to export, until the token expires.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "RawConfig", into = "RawConfig")]
+pub struct Config {
     endpoint: Url,
     interval: Duration,
     token: SecretString,
     patterns: Vec<String>,
+    /// Shortly before the token's `exp`, so the last export still carries a valid token.
+    valid_until: jiff::Timestamp,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RawConfig {
+    endpoint: String,
+    export_interval_secs: u64,
+    token: String,
+    patterns: Vec<String>,
+}
+
+impl TryFrom<RawConfig> for Config {
+    type Error = anyhow::Error;
+
+    fn try_from(raw: RawConfig) -> Result<Self> {
+        let config = Self::new(
+            &raw.endpoint,
+            raw.export_interval_secs,
+            SecretString::from(raw.token),
+            raw.patterns,
+        )?;
+
+        Ok(config)
+    }
+}
+
+impl From<Config> for RawConfig {
+    fn from(config: Config) -> Self {
+        Self {
+            endpoint: config.endpoint.to_string(),
+            export_interval_secs: config.interval.as_secs(),
+            token: config.token.expose_secret().to_owned(),
+            patterns: config.patterns,
+        }
+    }
 }
 
 impl Config {
@@ -136,14 +216,48 @@ impl Config {
             endpoint.scheme() == "https",
             "Metrics endpoint must use HTTPS"
         );
+        let expires_at = token_expiry(&token)?;
 
         Ok(Self {
             endpoint,
             interval: Duration::from_secs(export_interval_secs).max(MIN_EXPORT_INTERVAL),
             token,
             patterns,
+            valid_until: expires_at - EXPORT_TIMEOUT,
         })
     }
+
+    fn is_expired(&self) -> bool {
+        jiff::Timestamp::now() >= self.valid_until
+    }
+
+    fn expiry_deadline(&self) -> Instant {
+        let remaining = self.valid_until.duration_since(jiff::Timestamp::now());
+
+        Instant::now() + Duration::try_from(remaining).unwrap_or_default()
+    }
+}
+
+/// Reads the `exp` claim of the JWT without verifying it; the export endpoint does that.
+fn token_expiry(token: &SecretString) -> Result<jiff::Timestamp> {
+    #[derive(serde::Deserialize)]
+    struct Claims {
+        exp: i64,
+    }
+
+    let payload = token
+        .expose_secret()
+        .split('.')
+        .nth(1)
+        .context("Metrics token is not a JWT")?;
+    let payload = URL_SAFE_NO_PAD
+        .decode(payload)
+        .context("Metrics token payload is not base64url")?;
+    let claims =
+        serde_json::from_slice::<Claims>(&payload).context("Metrics token payload has no `exp`")?;
+    let expires_at = jiff::Timestamp::from_second(claims.exp)?;
+
+    Ok(expires_at)
 }
 
 async fn run(
@@ -171,7 +285,21 @@ async fn run(
             continue;
         };
 
-        let deadline = (last_export + current.interval).max(retry_at);
+        if current.is_expired() {
+            tracing::debug!("Metrics token expired; waiting for a new one");
+            pipeline::discard();
+
+            if config.changed().await.is_err() {
+                return;
+            }
+
+            last_export = Instant::now();
+            continue;
+        }
+
+        let deadline = (last_export + current.interval)
+            .max(retry_at)
+            .min(current.expiry_deadline());
 
         match wait_until(deadline, &mut config).await {
             Wake::Deadline => {}
@@ -246,7 +374,7 @@ async fn sample_memory_usage() {
     }
 }
 
-/// Counts wall-clock time, so time spent asleep is part of the session's uptime.
+/// Counts wall-clock time since the exporter was spawned, including time spent asleep.
 struct Uptime {
     counter: opentelemetry::metrics::Counter<u64>,
     counted_until: jiff::Timestamp,
@@ -436,6 +564,19 @@ mod tests {
     }
 
     #[test]
+    fn config_stops_short_of_the_token_expiry() {
+        let endpoint = "https://otlp.firezone.dev/v1/metrics";
+
+        assert_eq!(
+            Config::new(endpoint, 60, token(), vec![])
+                .unwrap()
+                .valid_until,
+            jiff::Timestamp::from_second(4_102_444_800).unwrap() - EXPORT_TIMEOUT
+        );
+        assert!(Config::new(endpoint, 60, SecretString::from("token"), vec![]).is_err());
+    }
+
+    #[test]
     fn outcome_reflects_the_portal_response() {
         assert_eq!(
             Outcome::from_response(&response(200, &[])),
@@ -460,7 +601,9 @@ mod tests {
     }
 
     fn token() -> SecretString {
-        SecretString::from("token")
+        let claims = URL_SAFE_NO_PAD.encode(r#"{"exp":4102444800}"#);
+
+        SecretString::from(format!("e30.{claims}.c2ln"))
     }
 
     fn response(status: u16, headers: &[(header::HeaderName, &str)]) -> http::Response<Bytes> {

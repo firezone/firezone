@@ -5880,6 +5880,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "async-runtime",
+ "base64 0.23.1",
  "bytes",
  "futures",
  "http",
@@ -5893,6 +5894,8 @@ dependencies = [
  "process-memory",
  "prost",
  "secrecy",
+ "serde",
+ "serde_json",
  "socket-factory",
  "tokio",
  "tracing",
