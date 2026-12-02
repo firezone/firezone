@@ -2077,9 +2077,13 @@ dependencies = [
  "atomicfs",
  "ring",
  "sha2 0.11.1",
+ "smbios-lib",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "windows",
+ "windows-security",
+ "winreg",
 ]
 
 [[package]]

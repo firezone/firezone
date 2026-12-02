@@ -15,7 +15,23 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+atomicfs = { workspace = true }
+sha2 = { workspace = true }
+smbios-lib = { workspace = true }
+tracing = { workspace = true }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+] }
+windows-security = { workspace = true }
+winreg = { workspace = true }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
 tempfile = { workspace = true }
 
 [lints]
