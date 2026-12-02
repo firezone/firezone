@@ -582,6 +582,37 @@ async fn refused_token_during_enrollment_requires_sign_in() {
     assert!(error.requires_sign_in());
 }
 
+#[tokio::test]
+async fn renews_the_device_certificate_when_due() {
+    let (_server, port) = spawn_echo_server().await;
+    let certificate = FakeDeviceCertificate::issuing(valid());
+    let requests = certificate.requests.clone();
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(certificate), Some(due()));
+
+    connect(&mut channel, Duration::ZERO);
+    poll_until_connected(&mut channel).await;
+    let _ = tokio::time::timeout(
+        Duration::from_millis(100),
+        future::poll_fn(|cx| channel.poll(cx)),
+    )
+    .await;
+
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn refused_token_during_renewal_requires_sign_in() {
+    let (_server, port) = spawn_echo_server().await;
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+        .with_device_certificate(Box::new(FakeDeviceCertificate::refusing()), Some(due()));
+
+    connect(&mut channel, Duration::ZERO);
+    let error = expect_error(future::poll_fn(|cx| channel.poll(cx)).await);
+
+    assert!(error.requires_sign_in());
+}
+
 struct FakeDeviceCertificate {
     requests: Arc<AtomicUsize>,
     issued: Option<CertificateValidity>,
@@ -615,6 +646,14 @@ fn valid() -> CertificateValidity {
     CertificateValidity {
         not_after: SystemTime::now() + Duration::from_secs(60 * 60),
         renew_at: SystemTime::now() + Duration::from_secs(30 * 60),
+    }
+}
+
+/// A certificate that is still valid but due for renewal.
+fn due() -> CertificateValidity {
+    CertificateValidity {
+        not_after: SystemTime::now() + Duration::from_secs(60 * 60),
+        renew_at: SystemTime::now() - Duration::from_secs(1),
     }
 }
 

@@ -109,15 +109,25 @@ impl<T> Connected<T> {
     }
 }
 
-/// The Firezone device certificate of a [`PortalSocket`], and when it expires.
+/// The Firezone device certificate of a [`PortalSocket`]: when it expires, and its renewal.
 struct DeviceCertificateState {
     certificate: Box<dyn DeviceCertificate>,
     /// `None` without a certificate that the portal accepts.
     validity: Option<CertificateValidity>,
+    renewal: Renewal,
+}
+
+enum Renewal {
+    /// There is no certificate to renew.
+    Idle,
+    Waiting(Pin<Box<tokio::time::Sleep>>),
+    Running(BoxFuture<'static, Result<CertificateValidity, EnrollmentError>>),
 }
 
 impl DeviceCertificateState {
     /// Returns the request for a certificate that a connect must make first, if any.
+    ///
+    /// The connect's request replaces a renewal that is due or running.
     fn enrollment(
         &mut self,
     ) -> Option<BoxFuture<'static, Result<CertificateValidity, EnrollmentError>>> {
@@ -128,11 +138,46 @@ impl DeviceCertificateState {
             return None;
         }
 
+        self.renewal = Renewal::Idle;
+
         Some(self.certificate.request())
     }
 
     fn set_validity(&mut self, validity: Option<CertificateValidity>) {
         self.validity = validity;
+        self.renewal = match validity {
+            Some(validity) => {
+                let delay = validity
+                    .renew_at
+                    .duration_since(SystemTime::now())
+                    .unwrap_or_default();
+
+                Renewal::Waiting(Box::pin(tokio::time::sleep(delay)))
+            }
+            None => Renewal::Idle,
+        };
+    }
+
+    /// Renews the certificate when it is due, and returns why it could not.
+    fn poll_renewal(&mut self, cx: &mut Context) -> Poll<EnrollmentError> {
+        loop {
+            match &mut self.renewal {
+                Renewal::Idle => return Poll::Pending,
+                Renewal::Waiting(sleep) => {
+                    std::task::ready!(sleep.poll_unpin(cx));
+
+                    self.renewal = Renewal::Running(self.certificate.request());
+                }
+                Renewal::Running(request) => match std::task::ready!(request.poll_unpin(cx)) {
+                    Ok(validity) => self.set_validity(Some(validity)),
+                    Err(e) => {
+                        self.renewal = Renewal::Idle;
+
+                        return Poll::Ready(e);
+                    }
+                },
+            }
+        }
     }
 }
 
@@ -593,7 +638,7 @@ where
         }
     }
 
-    /// Presents a Firezone device certificate that this socket gets from the portal.
+    /// Presents a Firezone device certificate that this socket gets and renews.
     ///
     /// `validity` is that of the certificate the device has already, if any. A connect without a
     /// valid certificate gets one first, as does a connect after the portal refused it.
@@ -602,10 +647,13 @@ where
         certificate: Box<dyn DeviceCertificate>,
         validity: Option<CertificateValidity>,
     ) -> Self {
-        self.device_certificate = Some(DeviceCertificateState {
+        let mut state = DeviceCertificateState {
             certificate,
-            validity,
-        });
+            validity: None,
+            renewal: Renewal::Idle,
+        };
+        state.set_validity(validity);
+        self.device_certificate = Some(state);
 
         self
     }
@@ -741,6 +789,14 @@ where
 
     pub fn poll(&mut self, cx: &mut Context) -> Poll<Result<Event<TInboundMsg>, Error>> {
         loop {
+            if let Some(device_certificate) = &mut self.device_certificate
+                && let Poll::Ready(e) = device_certificate.poll_renewal(cx)
+            {
+                self.state = State::Closed;
+
+                return Poll::Ready(Err(Error::from_enrollment(e)));
+            }
+
             // First, check if we are connected.
             let Connected {
                 stream,
