@@ -426,6 +426,44 @@ mod tests {
     }
 
     #[test]
+    fn program_data_has_trusted_owner() {
+        let program_data = std::env::var_os("ProgramData").unwrap();
+
+        ensure_trusted_owner(Path::new(&program_data)).unwrap();
+    }
+
+    #[test]
+    fn junction_is_rejected() {
+        let dir = tempdir().unwrap();
+        let link = dir.path().join("link");
+        let status = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(ensure_trusted_owner(&link).is_err());
+    }
+
+    #[test]
+    #[ignore = "Needs admin"]
+    fn dir_owned_by_users_is_rejected() {
+        let dir = tempdir().unwrap();
+        let status = std::process::Command::new("icacls")
+            .arg(dir.path())
+            .args(["/setowner", "*S-1-5-32-545"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(ensure_trusted_owner(dir.path()).is_err());
+    }
+
+    #[test]
     fn dropping_many_security_descriptors_does_not_crash() {
         // Hammer `Drop` to surface any double-free or use-after-free.
         for _ in 0..1024 {

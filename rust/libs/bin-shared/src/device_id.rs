@@ -297,6 +297,23 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "windows")]
+    #[ignore = "Needs admin"]
+    fn rejects_id_file_owned_by_users() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("id.json");
+        std::fs::write(&path, r#"{"id":"planted"}"#).unwrap();
+        let status = std::process::Command::new("icacls")
+            .arg(&path)
+            .args(["/setowner", "*S-1-5-32-545"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(get_or_create_at(&path, CLIENT_APP_ID).is_err());
+    }
+
+    #[test]
     #[cfg(target_os = "linux")]
     fn compute_device_id_hardware_id() {
         let _guard = logging::test("debug");
