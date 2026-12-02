@@ -67,7 +67,7 @@ pub struct Eventloop {
 }
 
 enum PortalCommand {
-    Reconnect(PublicKeyParam),
+    Connect(PublicKeyParam),
     Send(EgressMessages),
     Close,
 }
@@ -364,7 +364,7 @@ impl Eventloop {
 
                 if public_key != old_key {
                     self.portal_cmd_tx
-                        .send(PortalCommand::Reconnect(PublicKeyParam(
+                        .send(PortalCommand::Connect(PublicKeyParam(
                             public_key.to_bytes(),
                         )))
                         .await
@@ -749,7 +749,7 @@ async fn portal_socket_event_loop(
 
                 break;
             }
-            Either::Right((Some(PortalCommand::Reconnect(key)), _)) => {
+            Either::Right((Some(PortalCommand::Connect(key)), _)) => {
                 public_key = key;
 
                 portal.connect(public_key.clone(), Duration::ZERO, |host| {
