@@ -1,4 +1,3 @@
-use crate::InternalError;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::Digest as _;
@@ -169,16 +168,12 @@ where
         &self,
         params: TFinish,
         client_tls_config: Option<&rustls::ClientConfig>,
-    ) -> Result<Url, InternalError> {
+    ) -> Result<Url, LoginUrlError<url::ParseError>> {
         let mut url = self.url.clone();
         if client_tls_config.is_some() {
             if url.scheme() != "wss" {
-                return Err(InternalError::InvalidConfiguration(
-                    format!(
-                        "scheme `{}` cannot present a client certificate; use https or wss",
-                        url.scheme()
-                    )
-                    .into(),
+                return Err(LoginUrlError::InsecureUrlWithCertificate(
+                    url.scheme().to_owned(),
                 ));
             }
 
@@ -191,7 +186,7 @@ where
             };
             if let Some(host) = mtls_host {
                 url.set_host(Some(host))
-                    .map_err(|e| InternalError::InvalidConfiguration(e.into()))?;
+                    .map_err(LoginUrlError::InvalidUrl)?;
             }
         }
 
@@ -216,6 +211,8 @@ impl<TFinish> LoginUrl<TFinish> {
 pub enum LoginUrlError<E> {
     #[error("invalid scheme `{0}`; only http(s) and ws(s) are allowed")]
     InvalidUrlScheme(String),
+    #[error("scheme `{0}` cannot present a client certificate; use https or wss")]
+    InsecureUrlWithCertificate(String),
     #[error("failed to parse URL: {0}")]
     InvalidUrl(E),
     #[error("the url is missing a host")]
@@ -420,7 +417,7 @@ mod tests {
         assert!(login.to_url(params.clone(), None).is_ok());
         assert!(matches!(
             login.to_url(params, Some(&client_tls_config())),
-            Err(InternalError::InvalidConfiguration(_))
+            Err(LoginUrlError::InsecureUrlWithCertificate(_))
         ));
     }
 

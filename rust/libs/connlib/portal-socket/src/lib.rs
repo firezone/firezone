@@ -643,7 +643,8 @@ where
             let socket_factory = self.socket_factory.clone();
 
             async move {
-                let (url, host, resolve) = endpoint?;
+                let (url, host, resolve) =
+                    endpoint.map_err(|e| InternalError::InvalidConfiguration(e.into()))?;
 
                 if let Err(e) = closing.await {
                     tracing::debug!("Failed to gracefully close connection: {e:#}");
