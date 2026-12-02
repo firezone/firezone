@@ -287,10 +287,24 @@ mod imp {
 
         remove_existing_packages(&pm, &pfn)?;
 
-        run_deployment("deprovision", || {
-            tracing::info!(pfn = %pfn.to_string_lossy(), "calling DeprovisionPackageForAllUsersAsync");
-            Ok(pm.DeprovisionPackageForAllUsersAsync(&pfn)?.join()?)
-        })
+        /// `ERROR_NOT_FOUND`: the package isn't provisioned, so there is nothing to undo.
+        const ERROR_NOT_FOUND: u32 = 0x80070490;
+
+        let result = pm
+            .DeprovisionPackageForAllUsersAsync(&pfn)
+            .context("DeprovisionPackageForAllUsersAsync failed")?
+            .join()
+            .context("DeprovisionPackageForAllUsersAsync failed")?;
+
+        if result
+            .ExtendedErrorCode()
+            .is_ok_and(|hr| hr.0 as u32 == ERROR_NOT_FOUND)
+        {
+            tracing::info!(pfn = %pfn.to_string_lossy(), "package was not provisioned");
+            return Ok(());
+        }
+
+        run_deployment("deprovision", || Ok(result))
     }
 
     /// Enumerates every package the kernel has registered under our
