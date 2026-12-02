@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
 
-/// Overall deadline for the fetch (connect + join + receive the relay list).
+/// Overall deadline for the fetch (resolve + connect + receive the relay list).
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// TURN credentials obtained from the portal, scoped to a single relay.
@@ -74,18 +74,16 @@ pub async fn fetch_relay(
         socket_factory,
     );
 
-    channel
-        .connect(
-            PublicKeyParam(rand::random()),
-            None,
-            Duration::ZERO,
-            async |host: String| {
-                let ips = resolve(&host).await?;
-                tracing::info!(%host, "Connecting to portal to fetch relay credentials");
-                Ok(ips)
-            },
-        )
-        .await?;
+    channel.connect(
+        PublicKeyParam(rand::random()),
+        None,
+        Duration::ZERO,
+        async |host: String| {
+            let ips = resolve(&host).await?;
+            tracing::info!(%host, "Connecting to portal to fetch relay credentials");
+            Ok(ips)
+        },
+    )?;
 
     let credentials = tokio::time::timeout(FETCH_TIMEOUT, drive(&mut channel, prefer))
         .await
@@ -105,7 +103,7 @@ async fn drive(
     loop {
         let event = poll_fn(|cx| channel.poll(cx))
             .await
-            .map_err(|e| anyhow!("portal connection failed: {e}"))?;
+            .context("portal connection failed")?;
 
         match event {
             Event::Connected => tracing::info!("Connected to portal"),

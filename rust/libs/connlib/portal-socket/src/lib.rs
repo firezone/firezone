@@ -328,6 +328,7 @@ enum InternalError {
     Serde(serde_json::Error),
     WsClose(Option<CloseFrame>),
     StreamClosed,
+    ResolveHost(anyhow::Error),
     SocketConnection(Vec<(SocketAddr, io::Error)>),
     NoAddresses,
     ConnectTimeout,
@@ -405,6 +406,7 @@ impl InternalError {
             ) => DisconnectReason::NetworkError,
             Self::WebSocket(_)
             | Self::Serde(_)
+            | Self::ResolveHost(_)
             | Self::SocketConnection(_)
             | Self::NoAddresses
             | Self::ConnectTimeout => DisconnectReason::Other,
@@ -478,6 +480,7 @@ impl fmt::Display for InternalError {
                 write!(f, "portal sent empty websocket close frame")
             }
             InternalError::StreamClosed => write!(f, "websocket stream was closed"),
+            InternalError::ResolveHost(_) => write!(f, "failed to resolve portal host"),
             InternalError::SocketConnection(errors) => {
                 write!(
                     f,
@@ -506,6 +509,7 @@ impl std::error::Error for InternalError {
         match self {
             InternalError::WebSocket(e) => Some(e),
             InternalError::Serde(e) => Some(e),
+            InternalError::ResolveHost(e) => Some(e.as_ref()),
             InternalError::SocketConnection(_) => None,
             InternalError::WsClose(_) => None,
             InternalError::StreamClosed => None,
@@ -595,25 +599,29 @@ where
         Ok(())
     }
 
-    /// Establishes a new connection, dropping the current one if any exists.
+    /// Starts a new connection, closing the current one if any exists.
     ///
     /// If supplied, the TLS configuration offers a client certificate. The resolver receives
     /// the dial hostname after any rewrite to the hosted mTLS endpoint.
+    /// [`Self::poll`] drives DNS resolution and the connection attempt.
     ///
     /// # Errors
     ///
-    /// Returns an error if the URL cannot use the supplied client configuration or DNS fails.
-    pub async fn connect(
+    /// Returns an error if the URL cannot use the supplied client configuration.
+    pub fn connect<F>(
         &mut self,
         params: TFinish,
         client_tls_config: Option<Arc<rustls::ClientConfig>>,
         backoff: Duration,
-        resolve: impl AsyncFnOnce(String) -> Result<Vec<IpAddr>>,
-    ) -> Result<(), Error> {
+        resolve: impl FnOnce(String) -> F,
+    ) -> Result<(), Error>
+    where
+        F: Future<Output = Result<Vec<IpAddr>>> + Send + 'static,
+    {
         let url = self.login.to_url(params, client_tls_config.as_deref())?;
         let host = url.host_str().expect("LoginUrl has a host").to_owned();
         let port = url.port().unwrap_or(443);
-        let addresses = resolve(host.clone()).await.map_err(Error::ResolveHost)?;
+        let resolve = resolve(host.clone());
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
@@ -625,12 +633,6 @@ where
         };
 
         self.state = State::Connecting(Box::pin({
-            let addresses = addresses
-                .into_iter()
-                .chain(host.parse::<IpAddr>().ok())
-                .unique()
-                .map(|ip| SocketAddr::new(ip, port))
-                .collect();
             let user_agent = self.user_agent.clone();
             let headers = self.headers.clone();
             let socket_factory = self.socket_factory.clone();
@@ -639,6 +641,15 @@ where
                 if let Err(e) = closing.await {
                     tracing::debug!("Failed to gracefully close connection: {e:#}");
                 }
+
+                let addresses = resolve
+                    .await
+                    .map_err(InternalError::ResolveHost)?
+                    .into_iter()
+                    .chain(host.parse::<IpAddr>().ok())
+                    .unique()
+                    .map(|ip| SocketAddr::new(ip, port))
+                    .collect();
 
                 tokio::time::sleep(backoff).await;
                 let result = create_and_connect_websocket(
@@ -734,6 +745,10 @@ where
                         self.was_connected = true;
 
                         return Poll::Ready(Ok(Event::Connected));
+                    }
+                    Poll::Ready(Err(InternalError::ResolveHost(e))) => {
+                        self.state = State::Closed;
+                        return Poll::Ready(Err(Error::ResolveHost(e)));
                     }
                     Poll::Ready(Err(InternalError::WebSocket(tungstenite::Error::Http(ref r))))
                         if let Some(error) = Error::from_rejection(r) =>

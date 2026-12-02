@@ -27,7 +27,7 @@ async fn sends_messages_without_joining() {
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
     let client = async move {
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
         poll_until_connected(&mut channel).await;
 
         // The first frame the server sees is the message itself.
@@ -76,7 +76,7 @@ async fn sends_secret_headers_with_the_upgrade_request() {
 
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
         .with_header("X-Stamp-Secret", SecretString::from("secret"));
-    connect(&mut channel, Duration::ZERO).await;
+    connect(&mut channel, Duration::ZERO);
     poll_until_connected(&mut channel).await;
 
     assert_eq!(server.await.unwrap().as_deref(), Some("secret"));
@@ -103,7 +103,7 @@ async fn token_expired_close_requires_sign_in() {
     });
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
 
-    connect(&mut channel, Duration::ZERO).await;
+    connect(&mut channel, Duration::ZERO);
 
     let error = loop {
         if let Err(e) = future::poll_fn(|cx| channel.poll(cx)).await {
@@ -125,7 +125,7 @@ async fn client_deduplicates_messages() {
     let mut num_responses = 0;
 
     let client = async {
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
         poll_until_connected(&mut channel).await;
 
         for _ in 0..4 {
@@ -171,7 +171,7 @@ async fn client_clears_local_message_on_connect() {
         // A message sent while disconnected must not be buffered and sent on connect.
         channel.send(OutboundMsg::Bar).unwrap_err();
 
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
         poll_until_connected(&mut channel).await;
 
         channel.send(OutboundMsg::Bar).unwrap();
@@ -217,7 +217,7 @@ async fn ignores_unknown_messages() {
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
     let client = async move {
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
         poll_until_connected(&mut channel).await;
 
         channel.send(OutboundMsg::Bar).unwrap();
@@ -247,7 +247,7 @@ async fn replies_with_close_frame_upon_close() {
     let (mut connected_tx, mut connected_rx) = futures::channel::mpsc::channel(1);
 
     let client = tokio::spawn(async move {
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
         poll_until_connected(&mut channel).await;
         connected_tx.send(()).await.unwrap();
 
@@ -283,7 +283,7 @@ async fn reconnects_when_the_portal_is_silent() {
 
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
-    connect(&mut channel, Duration::ZERO).await;
+    connect(&mut channel, Duration::ZERO);
     poll_until_connected(&mut channel).await;
     let error = poll_until_hiccup(&mut channel).await.error;
 
@@ -333,7 +333,7 @@ async fn stays_connected_while_the_portal_pings() {
     let mut channel = make_test_channel("localhost", port, default_backoff);
 
     let client = tokio::spawn(async move {
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
 
         loop {
             match future::poll_fn(|cx| channel.poll(cx)).await.unwrap() {
@@ -368,7 +368,6 @@ async fn includes_ip_from_hostname() {
         .connect(PublicKeyParam([0; 32]), None, Duration::ZERO, async |_| {
             Ok(vec![])
         })
-        .await
         .unwrap();
     poll_until_connected(&mut channel).await;
 
@@ -409,21 +408,52 @@ async fn resolves_the_dial_host(host: &str, with_client_tls: bool, expected_host
         )
     });
 
-    let mut resolved_host = None;
+    let (resolved_host_tx, mut resolved_host_rx) = tokio::sync::oneshot::channel();
     channel
         .connect(
             PublicKeyParam([0; 32]),
             tls_config,
             Duration::ZERO,
-            async |host| {
-                resolved_host = Some(host);
-                Ok(vec![])
+            |host| async move {
+                resolved_host_tx.send(host).unwrap();
+                anyhow::bail!("test DNS failure")
             },
         )
-        .await
         .unwrap();
 
-    assert_eq!(resolved_host.as_deref(), Some(expected_host));
+    assert_eq!(
+        resolved_host_rx.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    );
+    assert!(matches!(
+        future::poll_fn(|cx| channel.poll(cx)).await,
+        Err(Error::ResolveHost(_))
+    ));
+    assert_eq!(resolved_host_rx.try_recv().unwrap(), expected_host);
+}
+
+#[tokio::test]
+async fn reconnect_cancels_pending_dns_resolution() {
+    let (server, port) = spawn_idle_server().await;
+    let mut channel = make_test_channel("localhost", port, default_backoff);
+    let (dns_tx, dns_rx) = tokio::sync::oneshot::channel();
+    channel
+        .connect(
+            PublicKeyParam([0; 32]),
+            None,
+            Duration::ZERO,
+            |_| async move { Ok(dns_rx.await?) },
+        )
+        .unwrap();
+
+    assert!(futures::poll!(future::poll_fn(|cx| channel.poll(cx))).is_pending());
+    assert!(!dns_tx.is_closed());
+
+    connect(&mut channel, Duration::ZERO);
+
+    assert!(dns_tx.is_closed());
+    poll_until_connected(&mut channel).await;
+    server.abort();
 }
 
 #[tokio::test]
@@ -431,7 +461,7 @@ async fn initial_connection_uses_constant_1s_backoff() {
     let _guard = logging::test("debug");
 
     let mut channel = make_test_channel("127.0.0.1", 1, default_backoff);
-    connect(&mut channel, Duration::ZERO).await;
+    connect(&mut channel, Duration::ZERO);
 
     let start = std::time::Instant::now();
 
@@ -445,7 +475,7 @@ async fn initial_connection_uses_constant_1s_backoff() {
                 assert_eq!(max_elapsed_time, Some(Duration::from_secs(15)));
                 assert_eq!(backoff, Duration::from_secs(1));
 
-                connect(&mut channel, backoff).await;
+                connect(&mut channel, backoff);
             }
             Err(Error::MaxRetriesReached { .. }) => break,
             other => panic!("Unexpected event: {other:?}"),
@@ -469,19 +499,19 @@ async fn connect_with_zero_backoff_resets_reconnect_backoff() {
 
     tokio::time::timeout(Duration::from_secs(10), async {
         // Connect once, then drop the server so every reconnect afterwards fails.
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
         poll_until_connected(&mut channel).await;
         server.abort();
 
         // Let the backoff grow by reconnecting with the suggested backoff.
         let first = poll_until_hiccup(&mut channel).await.backoff;
-        connect(&mut channel, first).await;
+        connect(&mut channel, first);
         let grown = poll_until_hiccup(&mut channel).await.backoff;
         assert!(grown > first, "backoff should grow on consecutive hiccups");
 
         // A zero-backoff `connect` resets the backoff, so the next hiccup starts
         // over at the initial interval instead of continuing from `grown`.
-        connect(&mut channel, Duration::ZERO).await;
+        connect(&mut channel, Duration::ZERO);
         let reset = poll_until_hiccup(&mut channel).await.backoff;
         assert_eq!(
             reset, first,
@@ -575,12 +605,11 @@ async fn rejected_certificate_does_not_require_sign_in(problem_details: &str) {
 }
 
 /// Connects the channel to localhost after waiting for `backoff`.
-async fn connect(channel: &mut TestChannel, backoff: Duration) {
+fn connect(channel: &mut TestChannel, backoff: Duration) {
     channel
         .connect(PublicKeyParam([0; 32]), None, backoff, async |_| {
             Ok(vec![Ipv4Addr::LOCALHOST.into()])
         })
-        .await
         .unwrap();
 }
 
@@ -648,7 +677,7 @@ struct Hiccup {
 /// Panics if the channel does not emit an event within 5 seconds.
 async fn first_event(port: u16) -> Result<Event<InboundMsg>, Error> {
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
-    connect(&mut channel, Duration::ZERO).await;
+    connect(&mut channel, Duration::ZERO);
 
     tokio::time::timeout(
         Duration::from_secs(5),

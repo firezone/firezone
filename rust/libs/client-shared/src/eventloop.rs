@@ -1072,14 +1072,12 @@ async fn portal_socket_event_loop(
 
     let hiccups = otel_instruments::portal_connection_hiccups();
 
-    portal_socket
-        .connect(
-            public_key.clone(),
-            tls_auth.client_config(),
-            Duration::ZERO,
-            async |host| Ok(resolve_portal_host_ips(&bootstrap_dns_client, host).await),
-        )
-        .await?;
+    portal_socket.connect(
+        public_key.clone(),
+        tls_auth.client_config(),
+        Duration::ZERO,
+        |host| resolve_portal_host_ips(bootstrap_dns_client.clone(), host),
+    )?;
 
     loop {
         match poll_fn(|cx| poll_portal_loop_event(cx, &mut cmd_rx, &mut portal_socket)).await {
@@ -1094,14 +1092,12 @@ async fn portal_socket_event_loop(
             PortalLoopEvent::Command(Some(PortalCommand::Reconnect(new_public_key))) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
-                portal_socket
-                    .connect(
-                        public_key.clone(),
-                        tls_auth.client_config(),
-                        Duration::ZERO,
-                        async |host| Ok(resolve_portal_host_ips(&bootstrap_dns_client, host).await),
-                    )
-                    .await?;
+                portal_socket.connect(
+                    public_key.clone(),
+                    tls_auth.client_config(),
+                    Duration::ZERO,
+                    |host| resolve_portal_host_ips(bootstrap_dns_client.clone(), host),
+                )?;
             }
             PortalLoopEvent::Command(Some(PortalCommand::UpdateDnsServers(servers))) => {
                 bootstrap_dns_client = BootstrapDnsClient::new(
@@ -1139,14 +1135,12 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                portal_socket
-                    .connect(
-                        public_key.clone(),
-                        tls_auth.client_config(),
-                        backoff,
-                        async |host| Ok(resolve_portal_host_ips(&bootstrap_dns_client, host).await),
-                    )
-                    .await?;
+                portal_socket.connect(
+                    public_key.clone(),
+                    tls_auth.client_config(),
+                    backoff,
+                    |host| resolve_portal_host_ips(bootstrap_dns_client.clone(), host),
+                )?;
             }
             PortalLoopEvent::Socket(Ok(portal_socket::Event::Connected)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal_socket.send(
@@ -1192,9 +1186,9 @@ fn poll_portal_loop_event(
 /// If any of these fail, we simply default to an empty list of IPs.
 /// This is fine as this routine will be triggered again if we ever run out of IPs to use.
 async fn resolve_portal_host_ips(
-    bootstrap_dns_client: &BootstrapDnsClient,
+    bootstrap_dns_client: BootstrapDnsClient,
     host: String,
-) -> Vec<IpAddr> {
+) -> Result<Vec<IpAddr>> {
     let dns_ips = bootstrap_dns_client
         .resolve(host.clone())
         .await
@@ -1207,7 +1201,7 @@ async fn resolve_portal_host_ips(
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .unwrap_or_default();
 
-    iter::empty().chain(dns_ips).chain(etc_hosts_ips).collect()
+    Ok(iter::empty().chain(dns_ips).chain(etc_hosts_ips).collect())
 }
 
 fn parse_portal_domain(domain: &str) -> Option<dns_types::DomainName> {

@@ -902,11 +902,8 @@ async fn portal_socket_event_loop(
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
-    if let Err(error) = portal_socket
-        .connect(NoParams, None, Duration::ZERO, async |host| {
-            Ok(resolve_portal_host_ips(host).await)
-        })
-        .await
+    if let Err(error) =
+        portal_socket.connect(NoParams, None, Duration::ZERO, resolve_portal_host_ips)
     {
         let _ = event_tx.send(Err(error)).await;
         return;
@@ -938,11 +935,8 @@ async fn portal_socket_event_loop(
                     "{error:#}"
                 );
 
-                if let Err(error) = portal_socket
-                    .connect(NoParams, None, backoff, async |host| {
-                        Ok(resolve_portal_host_ips(host).await)
-                    })
-                    .await
+                if let Err(error) =
+                    portal_socket.connect(NoParams, None, backoff, resolve_portal_host_ips)
                 {
                     let _ = event_tx.send(Err(error)).await;
                     break;
@@ -961,13 +955,15 @@ async fn portal_socket_event_loop(
     }
 }
 
-async fn resolve_portal_host_ips(host: String) -> Vec<IpAddr> {
-    tokio::net::lookup_host(format!("{host}:0"))
+async fn resolve_portal_host_ips(host: String) -> Result<Vec<IpAddr>> {
+    let ips = tokio::net::lookup_host(format!("{host}:0"))
         .await
         .context("Failed to lookup portal host")
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .map(|ips| ips.map(|s| s.ip()).collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    Ok(ips)
 }
 
 fn fmt_human_throughput(mut throughput: f64) -> String {
