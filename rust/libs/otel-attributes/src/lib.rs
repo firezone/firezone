@@ -82,7 +82,7 @@ pub fn error_type(value: impl Into<Value>) -> KeyValue {
 }
 
 /// The `error.type` of the first [`io::Error`] in the chain, or `_OTHER` if there is none.
-pub fn io_error_type_in_chain(error: &anyhow::Error) -> KeyValue {
+pub fn first_io_error_as_error_type(error: &anyhow::Error) -> KeyValue {
     error
         .chain()
         .find_map(|e| e.downcast_ref::<io::Error>())
@@ -292,15 +292,15 @@ mod tests {
     }
 
     #[test]
-    fn io_error_type_in_chain_finds_wrapped_io_error() {
+    fn first_io_error_as_error_type_finds_wrapped_io_error() {
         let error = anyhow::Error::new(io::Error::from(io::ErrorKind::TimedOut)).context("Failed");
 
         assert_eq!(
-            io_error_type_in_chain(&error),
+            first_io_error_as_error_type(&error),
             KeyValue::new("error.type", "io::ErrorKind::TimedOut")
         );
         assert_eq!(
-            io_error_type_in_chain(&anyhow::anyhow!("1.2.3.4 is bad")),
+            first_io_error_as_error_type(&anyhow::anyhow!("1.2.3.4 is bad")),
             KeyValue::new("error.type", "_OTHER")
         );
     }

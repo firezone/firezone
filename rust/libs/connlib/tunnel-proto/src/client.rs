@@ -939,7 +939,7 @@ impl ClientState {
         ];
         match &response.message {
             Ok(message) => attributes.push(otel::attr::dns_response_code(message.response_code())),
-            Err(e) => attributes.push(otel_attributes::io_error_type_in_chain(e)),
+            Err(e) => attributes.push(otel_attributes::first_io_error_as_error_type(e)),
         }
         self.dns_lookup_duration.record(
             now.duration_since(response.started_at).as_secs_f64(),

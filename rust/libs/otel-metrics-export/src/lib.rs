@@ -200,7 +200,7 @@ async fn run(
                 tracing::debug!("Failed to export metrics: {e:#}");
                 export_duration.record(
                     last_export.elapsed().as_secs_f64(),
-                    &[otel_attributes::io_error_type_in_chain(&e)],
+                    &[otel_attributes::first_io_error_as_error_type(&e)],
                 );
                 continue;
             }
