@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
-use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_socket::{
+    ClientTlsAuth, DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam,
+};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -364,7 +366,7 @@ async fn includes_ip_from_hostname() {
     let (server, port) = spawn_idle_server().await;
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
 
-    channel.connect(PublicKeyParam([0; 32]), None, Duration::ZERO, async |_| {
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, async |_| {
         Ok(vec![])
     });
     poll_until_connected(&mut channel).await;
@@ -380,32 +382,19 @@ async fn includes_ip_from_hostname() {
 #[test_case("portal.example.com", false, "portal.example.com" ; "self-hosted host without client TLS")]
 #[tokio::test]
 async fn resolves_the_dial_host(host: &str, with_client_tls: bool, expected_host: &str) {
-    let login = LoginUrl::client(
-        format!("wss://{host}").as_str(),
-        "test-device-id".to_owned(),
-        Some("test-device".to_owned()),
-        DeviceInfo::default(),
-    )
-    .unwrap();
-    let mut channel = TestChannel::disconnected(
-        login,
-        SecretString::from("test_token"),
-        "test-user-agent".to_owned(),
-        default_backoff,
-        Arc::new(socket_factory::tcp),
-    );
-    let tls_config = with_client_tls.then(client_tls_config);
+    let client_tls_auth = if with_client_tls {
+        client_tls_auth()
+    } else {
+        ClientTlsAuth::none()
+    };
+    let mut channel =
+        make_test_channel_with_auth(&format!("wss://{host}"), client_tls_auth, default_backoff);
 
     let (resolved_host_tx, mut resolved_host_rx) = tokio::sync::oneshot::channel();
-    channel.connect(
-        PublicKeyParam([0; 32]),
-        tls_config,
-        Duration::ZERO,
-        |host| async move {
-            resolved_host_tx.send(host).unwrap();
-            anyhow::bail!("test DNS failure")
-        },
-    );
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, |host| async move {
+        resolved_host_tx.send(host).unwrap();
+        anyhow::bail!("test DNS failure")
+    });
 
     assert_eq!(
         resolved_host_rx.try_recv(),
@@ -420,13 +409,11 @@ async fn resolves_the_dial_host(host: &str, with_client_tls: bool, expected_host
 
 #[tokio::test]
 async fn invalid_client_tls_configuration_is_terminal() {
-    let mut channel = make_test_channel("localhost", 80, default_backoff);
-    channel.connect(
-        PublicKeyParam([0; 32]),
-        Some(client_tls_config()),
-        Duration::ZERO,
-        async |_| panic!("invalid URLs must fail before DNS resolution"),
-    );
+    let mut channel =
+        make_test_channel_with_auth("ws://localhost", client_tls_auth(), default_backoff);
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, async |_| {
+        panic!("invalid URLs must fail before DNS resolution")
+    });
 
     assert!(matches!(
         future::poll_fn(|cx| channel.poll(cx)).await,
@@ -443,12 +430,9 @@ async fn reconnect_cancels_pending_dns_resolution() {
     let (server, port) = spawn_idle_server().await;
     let mut channel = make_test_channel("localhost", port, default_backoff);
     let (dns_tx, dns_rx) = tokio::sync::oneshot::channel();
-    channel.connect(
-        PublicKeyParam([0; 32]),
-        None,
-        Duration::ZERO,
-        |_| async move { Ok(dns_rx.await?) },
-    );
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, |_| async move {
+        Ok(dns_rx.await?)
+    });
 
     assert!(futures::poll!(future::poll_fn(|cx| channel.poll(cx))).is_pending());
     assert!(!dns_tx.is_closed());
@@ -608,21 +592,40 @@ async fn rejected_certificate_does_not_require_sign_in(problem_details: &str) {
     assert!(!error.requires_sign_in());
 }
 
-fn client_tls_config() -> Arc<rustls::ClientConfig> {
-    Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(rustls::RootCertStore::empty())
-        .with_no_client_auth(),
+fn client_tls_auth() -> ClientTlsAuth {
+    let certificate = x509_credential::ClientCertificate::new(
+        vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
+        Arc::new(StubKey),
     )
+    .unwrap();
+
+    ClientTlsAuth::new(Some(&certificate)).unwrap()
+}
+
+#[derive(Debug)]
+struct StubKey;
+
+impl x509_credential::PrivateKey for StubKey {
+    fn supported_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        vec![rustls::SignatureScheme::ECDSA_NISTP256_SHA256]
+    }
+
+    fn algorithm(&self) -> rustls::SignatureAlgorithm {
+        rustls::SignatureAlgorithm::ECDSA
+    }
+
+    fn sign(
+        &self,
+        _: rustls::SignatureScheme,
+        _: &[u8],
+    ) -> Result<Vec<u8>, x509_credential::SigningError> {
+        panic!("test connections do not complete a TLS handshake")
+    }
 }
 
 /// Connects the channel to localhost after waiting for `backoff`.
 fn connect(channel: &mut TestChannel, backoff: Duration) {
-    channel.connect(PublicKeyParam([0; 32]), None, backoff, async |_| {
+    channel.connect(PublicKeyParam([0; 32]), backoff, async |_| {
         Ok(vec![Ipv4Addr::LOCALHOST.into()])
     });
 }
@@ -726,8 +729,20 @@ fn make_test_channel(
     port: u16,
     make_reconnect_backoff: impl Fn() -> backoff::ExponentialBackoff + Send + 'static,
 ) -> TestChannel {
+    make_test_channel_with_auth(
+        &format!("ws://{host}:{port}"),
+        ClientTlsAuth::none(),
+        make_reconnect_backoff,
+    )
+}
+
+fn make_test_channel_with_auth(
+    url: &str,
+    client_tls_auth: ClientTlsAuth,
+    make_reconnect_backoff: impl Fn() -> backoff::ExponentialBackoff + Send + 'static,
+) -> TestChannel {
     let url = LoginUrl::client(
-        format!("ws://{host}:{port}").as_str(),
+        url,
         "test-device-id".to_string(),
         Some("test-device".to_string()),
         DeviceInfo::default(),
@@ -736,6 +751,7 @@ fn make_test_channel(
 
     PortalSocket::disconnected(
         url,
+        client_tls_auth,
         SecretString::from("test_token"),
         "test-user-agent".to_string(),
         make_reconnect_backoff,

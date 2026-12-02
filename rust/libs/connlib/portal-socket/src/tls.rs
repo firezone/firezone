@@ -1,15 +1,18 @@
-#![cfg_attr(test, allow(clippy::unwrap_used))]
+//! Assembling the TLS configuration for the portal connection.
+//!
+//! Only a connection that presents a client certificate needs one built here; without a certificate `tokio-tungstenite` builds an equivalent configuration itself.
+//! Keeping the assembly in this crate is what stops a client certificate from also deciding how the portal is verified.
 
 use std::sync::Arc;
 
 use x509_credential::ClientCertificate;
 
 /// The client authentication to offer during a portal TLS handshake.
-pub struct PortalClientTlsAuth {
+pub struct ClientTlsAuth {
     managed: Option<Arc<rustls::ClientConfig>>,
 }
 
-impl PortalClientTlsAuth {
+impl ClientTlsAuth {
     /// Prepares portal connections without a client certificate.
     pub fn none() -> Self {
         Self { managed: None }
@@ -27,7 +30,7 @@ impl PortalClientTlsAuth {
     }
 
     /// Returns the rustls configuration for the current client certificate.
-    pub fn client_config(&self) -> Option<Arc<rustls::ClientConfig>> {
+    pub(super) fn client_config(&self) -> Option<Arc<rustls::ClientConfig>> {
         self.managed.clone()
     }
 }
@@ -80,7 +83,7 @@ mod tests {
 
     #[test]
     fn with_certificate_returns_tls_configuration() {
-        let auth = PortalClientTlsAuth::new(Some(&certificate())).unwrap();
+        let auth = ClientTlsAuth::new(Some(&certificate())).unwrap();
 
         assert!(
             auth.client_config()
@@ -92,7 +95,7 @@ mod tests {
 
     #[test]
     fn without_certificate_has_no_tls_configuration() {
-        assert!(PortalClientTlsAuth::none().client_config().is_none());
+        assert!(ClientTlsAuth::none().client_config().is_none());
     }
 
     fn certificate() -> ClientCertificate {

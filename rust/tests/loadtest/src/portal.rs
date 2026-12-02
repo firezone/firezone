@@ -66,6 +66,7 @@ pub async fn fetch_relay(
 
     let mut channel = PortalSocket::<NoEgress, IngressMessages, PublicKeyParam>::disconnected(
         url,
+        portal_socket::ClientTlsAuth::none(),
         token,
         // The portal only accepts connections from recognised clients, so we
         // present the loadtest as a headless-client.
@@ -76,7 +77,6 @@ pub async fn fetch_relay(
 
     channel.connect(
         PublicKeyParam(rand::random()),
-        None,
         Duration::ZERO,
         async |host: String| {
             let ips = resolve(&host).await?;

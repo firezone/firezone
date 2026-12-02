@@ -17,7 +17,6 @@ use clap::Parser;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
-use portal_client_tls_auth::PortalClientTlsAuth;
 use portal_socket::PortalSocket;
 use portal_socket::get_user_agent;
 use portal_socket::{DeviceInfo, LoginUrl};
@@ -367,7 +366,7 @@ fn try_main() -> Result<()> {
             ..Default::default()
         },
     )?;
-    let tls_auth = PortalClientTlsAuth::new(certificate.as_ref())?;
+    let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
 
     if cli.check {
         anyhow::ensure!(
@@ -404,6 +403,7 @@ fn try_main() -> Result<()> {
         // When running interactively, it is useful for the user to see that we can't reach the portal.
         let portal_socket = PortalSocket::disconnected(
             url,
+            client_tls_auth,
             token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
             move || {
@@ -430,7 +430,6 @@ fn try_main() -> Result<()> {
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             portal_socket,
-            tls_auth,
             config,
             metrics_exporter,
         );

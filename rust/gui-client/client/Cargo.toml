@@ -98,7 +98,6 @@ otel-metrics-export = { workspace = true }
 output_vt100 = { workspace = true }
 parking_lot = { workspace = true }
 png = { workspace = true } # `png` is mostly free since we already need it for Tauri
-portal-client-tls-auth = { workspace = true }
 portal-socket = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }

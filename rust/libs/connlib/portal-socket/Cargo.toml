@@ -36,8 +36,10 @@ x509-credential = { workspace = true }
 
 [target.'cfg(not(system_certs))'.dependencies]
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+webpki-roots = { workspace = true }
 
 [target.'cfg(system_certs)'.dependencies]
+rustls-native-certs = { workspace = true }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

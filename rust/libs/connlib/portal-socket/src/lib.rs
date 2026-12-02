@@ -3,6 +3,7 @@
 mod get_user_agent;
 mod login_url;
 mod problem_details;
+mod tls;
 
 use anyhow::{Context as _, Result};
 use futures::stream::FuturesUnordered;
@@ -37,6 +38,7 @@ use url::Url;
 
 pub use get_user_agent::get_user_agent;
 pub use login_url::{DeviceInfo, LoginUrl, LoginUrlError, NoParams, PublicKeyParam};
+pub use tls::{BuildTlsConfigError, ClientTlsAuth};
 pub use tokio_tungstenite::tungstenite::http::StatusCode;
 
 const MAX_BUFFERED_MESSAGES: usize = 32; // Chosen pretty arbitrarily. If we are connected, these should never build up.
@@ -53,6 +55,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The WebSocket connection to the portal.
 pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     login: LoginUrl<TFinish>,
+    client_tls_auth: ClientTlsAuth,
     state: State<TOutboundMsg>,
     waker: Option<Waker>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
@@ -558,6 +561,7 @@ where
     ///
     pub fn disconnected(
         login: LoginUrl<TFinish>,
+        client_tls_auth: ClientTlsAuth,
         token: SecretString,
         user_agent: String,
         make_reconnect_backoff: impl Fn() -> ExponentialBackoff + Send + 'static,
@@ -565,6 +569,7 @@ where
     ) -> Self {
         Self {
             login,
+            client_tls_auth,
             make_initial_backoff: Box::new(make_initial_backoff),
             make_reconnect_backoff: Box::new(make_reconnect_backoff),
             backoff: None,
@@ -605,18 +610,17 @@ where
 
     /// Starts a new connection, closing the current one if any exists.
     ///
-    /// If supplied, the TLS configuration offers a client certificate. The resolver receives
-    /// the dial hostname after any rewrite to the hosted mTLS endpoint.
+    /// The resolver receives the dial hostname after any rewrite to the hosted mTLS endpoint.
     /// [`Self::poll`] drives the attempt and reports any connection errors.
     pub fn connect<F>(
         &mut self,
         params: TFinish,
-        client_tls_config: Option<Arc<rustls::ClientConfig>>,
         backoff: Duration,
         resolve: impl FnOnce(String) -> F,
     ) where
         F: Future<Output = Result<Vec<IpAddr>>> + Send + 'static,
     {
+        let client_tls_config = self.client_tls_auth.client_config();
         let endpoint = self
             .login
             .to_url(params, client_tls_config.as_deref())

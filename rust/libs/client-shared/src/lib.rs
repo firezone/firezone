@@ -12,7 +12,6 @@ use connlib_model::{ResourceId, ResourceView};
 use eventloop::{Command, Eventloop};
 use futures::StreamExt;
 use futures::future::{MaybeDone, maybe_done};
-use portal_client_tls_auth::PortalClientTlsAuth;
 use portal_socket::{PortalSocket, PublicKeyParam};
 use serde::{Deserialize, Serialize};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
@@ -81,7 +80,6 @@ impl Session {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         portal_socket: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
-        tls_auth: PortalClientTlsAuth,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
     ) -> (Self, EventStream) {
@@ -97,7 +95,6 @@ impl Session {
                     config,
                     metrics_exporter,
                     portal_socket,
-                    tls_auth,
                     cmd_rx,
                     resource_list_sender,
                     tun_config_sender,
