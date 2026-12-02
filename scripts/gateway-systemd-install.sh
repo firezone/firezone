@@ -350,8 +350,8 @@ sudo systemctl daemon-reload
 # Enable the service to start on boot
 sudo systemctl enable firezone-gateway
 
-# Start the service
-sudo systemctl start firezone-gateway
+# Restart so that a re-run applies the new units and Gateway version to a running Gateway
+sudo systemctl restart firezone-gateway
 
 echo "Firezone Gateway installed successfully!"
 echo "Run 'sudo systemctl status firezone-gateway' to check the status."
