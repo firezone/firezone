@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Runs from `rust/gui-client`
+# Usage: gui-client-install-linux-deb.sh <path to .deb>
 
 set -euox pipefail
 
@@ -11,8 +11,7 @@ function debug_exit() {
     exit 1
 }
 
-# Test the deb package, since this script is the easiest place to get a release build
-DEB_PATH=$(realpath "$BINARY_DEST_PATH.deb")
+DEB_PATH=$(realpath "$1")
 sudo apt-get install "$DEB_PATH"
 
 # Debug-print the files. The icons and all three binaries should be in here
