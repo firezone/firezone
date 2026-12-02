@@ -99,19 +99,15 @@ impl Eventloop {
 
         let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
         let portal_resolver = dns_resolver()?;
-        let portal_thread = async_runtime::spawn_thread("fz-portal", move || async move {
-            if let Err(error) = portal_socket_event_loop(
+        let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
+            portal_socket_event_loop(
                 portal_socket,
                 tls_auth,
                 public_key,
-                &portal_event_tx,
+                portal_event_tx,
                 portal_cmd_rx,
                 portal_resolver,
             )
-            .await
-            {
-                let _ = portal_event_tx.send(Err(error)).await;
-            }
         });
 
         Ok(Self {
@@ -697,21 +693,21 @@ async fn portal_socket_event_loop(
     mut portal_socket: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
     tls_auth: PortalClientTlsAuth,
     mut public_key: PublicKeyParam,
-    event_tx: &mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
+    event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     resolver: TokioResolver,
-) -> Result<(), portal_socket::Error> {
+) {
     use futures::future::Either;
     use futures::future::select;
-
-    let hiccups = otel_instruments::portal_connection_hiccups();
 
     portal_socket.connect(
         public_key.clone(),
         tls_auth.client_config(),
         Duration::ZERO,
         |host| resolve_portal_host_ips(resolver.clone(), host),
-    )?;
+    );
+
+    let hiccups = otel_instruments::portal_connection_hiccups();
 
     loop {
         match select(poll_fn(|cx| portal_socket.poll(cx)), pin!(cmd_rx.recv())).await {
@@ -747,7 +743,7 @@ async fn portal_socket_event_loop(
                     tls_auth.client_config(),
                     backoff,
                     |host| resolve_portal_host_ips(resolver.clone(), host),
-                )?;
+                );
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal_socket.send(
@@ -758,7 +754,11 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Connected)).await;
             }
-            Either::Left((Err(e), _)) => return Err(e),
+            Either::Left((Err(e), _)) => {
+                let _ = event_tx.send(Err(e)).await; // We don't care about the result because we are exiting anyway.
+
+                break;
+            }
             Either::Right((Some(PortalCommand::Reconnect(key)), _)) => {
                 public_key = key;
 
@@ -767,7 +767,7 @@ async fn portal_socket_event_loop(
                     tls_auth.client_config(),
                     Duration::ZERO,
                     |host| resolve_portal_host_ips(resolver.clone(), host),
-                )?;
+                );
             }
             Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal_socket.send(msg) {
                 Ok(()) => {}
@@ -784,8 +784,6 @@ async fn portal_socket_event_loop(
             }
         }
     }
-
-    Ok(())
 }
 
 fn lookup_to_ips(lookup: &Lookup) -> impl Iterator<Item = IpAddr> + '_ {

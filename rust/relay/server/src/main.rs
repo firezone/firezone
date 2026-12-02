@@ -902,12 +902,7 @@ async fn portal_socket_event_loop(
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
-    if let Err(error) =
-        portal_socket.connect(NoParams, None, Duration::ZERO, resolve_portal_host_ips)
-    {
-        let _ = event_tx.send(Err(error)).await;
-        return;
-    }
+    portal_socket.connect(NoParams, None, Duration::ZERO, resolve_portal_host_ips);
 
     loop {
         match std::future::poll_fn(|cx| portal_socket.poll(cx)).await {
@@ -935,12 +930,7 @@ async fn portal_socket_event_loop(
                     "{error:#}"
                 );
 
-                if let Err(error) =
-                    portal_socket.connect(NoParams, None, backoff, resolve_portal_host_ips)
-                {
-                    let _ = event_tx.send(Err(error)).await;
-                    break;
-                }
+                portal_socket.connect(NoParams, None, backoff, resolve_portal_host_ips);
             }
             Ok(Event::Connected) => {
                 is_connected.store(true, Ordering::Relaxed);

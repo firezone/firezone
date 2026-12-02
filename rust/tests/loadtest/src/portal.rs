@@ -83,7 +83,7 @@ pub async fn fetch_relay(
             tracing::info!(%host, "Connecting to portal to fetch relay credentials");
             Ok(ips)
         },
-    )?;
+    );
 
     let credentials = tokio::time::timeout(FETCH_TIMEOUT, drive(&mut channel, prefer))
         .await
