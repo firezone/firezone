@@ -365,7 +365,7 @@ fn try_main() -> Result<()> {
             device_uuid: device_info::uuid(),
             ..Default::default()
         },
-        certificate,
+        certificate.map(|certificate| certificate.resolver()),
     )?;
 
     if cli.check {

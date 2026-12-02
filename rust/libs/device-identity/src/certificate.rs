@@ -10,7 +10,7 @@ use device_key::DeviceKey;
 use rcgen::{CertificateParams, DistinguishedName, PublicKeyData, SignatureAlgorithm, SigningKey};
 use rustls::pki_types::CertificateDer;
 
-use crate::Validity;
+use portal_socket::CertificateValidity;
 
 /// A device certificate the portal issued.
 #[derive(Debug, Clone)]
@@ -63,13 +63,13 @@ impl Certificate {
 
     /// Returns when the certificate expires, and a renewal point at random between 55% and 70%
     /// of its lifetime, so that devices that enrolled together renew apart.
-    pub(crate) fn validity(&self) -> Validity {
+    pub(crate) fn validity(&self) -> CertificateValidity {
         let lifetime = self
             .not_after
             .duration_since(self.not_before)
             .unwrap_or_default();
 
-        Validity {
+        CertificateValidity {
             not_after: self.not_after,
             renew_at: self.not_before + lifetime.mul_f64(0.55 + 0.15 * rand::random::<f64>()),
         }

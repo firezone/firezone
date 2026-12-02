@@ -975,7 +975,7 @@ impl<'a> Handler<'a> {
                 device_uuid: device_info::uuid(),
                 ..Default::default()
             },
-            certificate,
+            certificate.map(|certificate| certificate.resolver()),
         )
         .context("Failed to create `LoginUrl`")?;
 

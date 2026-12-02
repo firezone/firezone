@@ -1,4 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustls::client::ResolvesClientCert;
 use serde::Deserialize;
 use sha2::Digest as _;
 use std::{
@@ -10,7 +11,6 @@ use std::{
 };
 use url::Url;
 use uuid::Uuid;
-use x509_credential::ManagedCertificate;
 
 // From https://man7.org/linux/man-pages/man2/gethostname.2.html
 // SUSv2 guarantees that "Host names are limited to 255 bytes".
@@ -78,22 +78,10 @@ impl LoginUrl<PublicKeyParam> {
         device_id: String,
         device_name: Option<String>,
         device_info: DeviceInfo,
-        certificate: Option<ManagedCertificate>,
+        certificate: Option<Arc<dyn ResolvesClientCert>>,
     ) -> Result<Self, LoginUrlError<E>> {
         let mut url = url.try_into().map_err(LoginUrlError::InvalidUrl)?;
-
-        let tls_config = match &certificate {
-            Some(certificate) => {
-                require_tls(&url)?;
-
-                if let Some(mtls_host) = mtls_host(&url)? {
-                    set_host(&mut url, mtls_host)?;
-                }
-
-                Some(crate::tls::client_config(certificate).map_err(LoginUrlError::Tls)?)
-            }
-            None => None,
-        };
+        let tls_config = client_tls_config(&mut url, certificate.as_ref())?;
 
         let external_id = if uuid::Uuid::from_str(&device_id).is_ok() {
             hex::encode(sha2::Sha256::digest(device_id))
@@ -133,7 +121,11 @@ impl LoginUrl<PublicKeyParam> {
         device_id: String,
         device_serial: Option<String>,
         device_uuid: Option<String>,
+        certificate: Option<Arc<dyn ResolvesClientCert>>,
     ) -> Result<Self, LoginUrlError<E>> {
+        let mut url = url.try_into().map_err(LoginUrlError::InvalidUrl)?;
+        let tls_config = client_tls_config(&mut url, certificate.as_ref())?;
+
         let external_id = if uuid::Uuid::from_str(&device_id).is_ok() {
             hex::encode(sha2::Sha256::digest(device_id))
         } else {
@@ -141,7 +133,7 @@ impl LoginUrl<PublicKeyParam> {
         };
 
         let url = get_websocket_path(
-            url.try_into().map_err(LoginUrlError::InvalidUrl)?,
+            url,
             "gateway",
             Some("v4"),
             Some(external_id),
@@ -162,7 +154,7 @@ impl LoginUrl<PublicKeyParam> {
             host,
             port,
             url,
-            tls_config: None,
+            tls_config,
             phantom: PhantomData,
         })
     }
@@ -230,6 +222,26 @@ impl<TFinish> LoginUrl<TFinish> {
     pub(crate) fn tls_client_config(&self) -> Option<Arc<rustls::ClientConfig>> {
         self.tls_config.clone()
     }
+}
+
+/// Builds the TLS configuration that presents `certificate`, and points `url` at the mTLS host.
+fn client_tls_config<E>(
+    url: &mut Url,
+    certificate: Option<&Arc<dyn ResolvesClientCert>>,
+) -> Result<Option<Arc<rustls::ClientConfig>>, LoginUrlError<E>> {
+    let Some(certificate) = certificate else {
+        return Ok(None);
+    };
+
+    require_tls(url)?;
+
+    if let Some(mtls_host) = mtls_host(url)? {
+        set_host(url, mtls_host)?;
+    }
+
+    let config = crate::tls::client_config(certificate).map_err(LoginUrlError::Tls)?;
+
+    Ok(Some(config))
 }
 
 /// Returns the mTLS counterpart of a managed API host, if there is one.
@@ -544,6 +556,7 @@ mod tests {
             "some-id".to_owned(),
             Some("serial".to_owned()),
             Some("uuid".to_owned()),
+            None,
         )
         .unwrap();
         let url = login_url.to_url(PublicKeyParam([0; 32]));
@@ -565,6 +578,21 @@ mod tests {
     }
 
     #[test]
+    fn gateway_with_certificate_dials_the_mtls_host() {
+        let login_url = LoginUrl::gateway(
+            "wss://api.firezone.dev",
+            "some-id".to_owned(),
+            None,
+            None,
+            Some(certificate()),
+        )
+        .unwrap();
+
+        assert_eq!(login_url.host_and_port(), ("mtls.firezone.dev", 443));
+        assert!(login_url.tls_client_config().is_some());
+    }
+
+    #[test]
     fn relay_uses_v2_endpoint() {
         let login_url = LoginUrl::relay(
             "wss://api.firez.one",
@@ -578,12 +606,13 @@ mod tests {
         assert_eq!(login_url.to_url(NoParams).path(), "/relay/v2/websocket")
     }
 
-    fn certificate() -> ManagedCertificate {
-        ManagedCertificate::new(
+    fn certificate() -> Arc<dyn ResolvesClientCert> {
+        x509_credential::ManagedCertificate::new(
             vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
             Arc::new(StubKey),
         )
         .expect("a single-element chain should be accepted")
+        .resolver()
     }
 
     #[derive(Debug)]

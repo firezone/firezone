@@ -11,7 +11,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 use socket_factory::{SocketFactory, TcpSocket};
 use url::Url;
 
-use crate::EnrollmentError;
+use portal_socket::EnrollmentError;
 
 /// The certificates the portal issued, PEM encoded.
 #[derive(Debug, serde::Deserialize)]

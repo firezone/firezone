@@ -14,6 +14,7 @@ device-key = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
 http-client = { workspace = true }
+portal-socket = { workspace = true }
 rand = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
@@ -21,7 +22,6 @@ secrecy = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 socket-factory = { workspace = true }
-thiserror = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 tracing = { workspace = true }
 tunnel-bypass-resolver = { workspace = true }

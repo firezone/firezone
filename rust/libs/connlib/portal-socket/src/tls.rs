@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use x509_credential::ManagedCertificate;
+use rustls::client::ResolvesClientCert;
 
 /// Builds the TLS configuration that presents `certificate` to the portal.
 ///
@@ -15,14 +15,14 @@ use x509_credential::ManagedCertificate;
 ///
 /// Returns a [`rustls::Error`] if the crypto provider does not support the default protocol versions.
 pub(crate) fn client_config(
-    certificate: &ManagedCertificate,
+    certificate: &Arc<dyn ResolvesClientCert>,
 ) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
     .with_root_certificates(root_store())
-    .with_client_cert_resolver(certificate.resolver());
+    .with_client_cert_resolver(certificate.clone());
 
     Ok(Arc::new(config))
 }

@@ -20,6 +20,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use device_key::DeviceKey;
 use futures::{FutureExt as _, future::BoxFuture};
+use portal_socket::{CertificateValidity, DeviceCertificate, EnrollmentError};
 use rustls::client::ResolvesClientCert;
 use secrecy::SecretString;
 use socket_factory::{SocketFactory, TcpSocket};
@@ -38,24 +39,7 @@ const MAX_BACKOFF: Duration = Duration::from_secs(5 * 60);
 /// The device certificate of a device key.
 pub struct DeviceIdentity {
     enrollment: Enrollment,
-    saved: Option<Validity>,
-}
-
-/// When a device certificate expires, and when to renew it before that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Validity {
-    pub not_after: SystemTime,
-    pub renew_at: SystemTime,
-}
-
-/// Why a device could not get a certificate, for a reason that retrying cannot fix.
-#[derive(Debug, thiserror::Error)]
-pub enum EnrollmentError {
-    #[error("The portal refused the token")]
-    InvalidToken,
-    /// The portal refused the request, in its own words.
-    #[error("{0}")]
-    Rejected(String),
+    saved: Option<CertificateValidity>,
 }
 
 /// What a request for a certificate needs, so that it can run apart from the identity.
@@ -125,22 +109,19 @@ impl DeviceIdentity {
         })
     }
 
-    /// The certificate to present to the portal, which [`DeviceIdentity::request`] replaces.
+    /// The certificate to present to the portal, which [`DeviceCertificate::request`] replaces.
     pub fn client_certificate(&self) -> Arc<dyn ResolvesClientCert> {
         self.enrollment.presented.clone()
     }
 
     /// Returns the validity of the certificate that was saved for the key, if any.
-    pub fn saved(&self) -> Option<Validity> {
+    pub fn saved(&self) -> Option<CertificateValidity> {
         self.saved
     }
+}
 
-    /// Gets a new certificate from the portal, saves it and presents it from the next handshake
-    /// on.
-    ///
-    /// Transient failures are retried with backoff, so this only fails for a reason that
-    /// retrying cannot fix.
-    pub fn request(&self) -> BoxFuture<'static, Result<Validity, EnrollmentError>> {
+impl DeviceCertificate for DeviceIdentity {
+    fn request(&self) -> BoxFuture<'static, Result<CertificateValidity, EnrollmentError>> {
         let enrollment = self.enrollment.clone();
 
         async move { enrollment.run().await }.boxed()
@@ -148,7 +129,7 @@ impl DeviceIdentity {
 }
 
 impl Enrollment {
-    async fn run(self) -> Result<Validity, EnrollmentError> {
+    async fn run(self) -> Result<CertificateValidity, EnrollmentError> {
         let mut backoff = MIN_BACKOFF;
 
         loop {
@@ -169,7 +150,7 @@ impl Enrollment {
         }
     }
 
-    async fn once(&self) -> Result<Validity, Failure> {
+    async fn once(&self) -> Result<CertificateValidity, Failure> {
         let csr = certificate::csr(self.key.as_ref())?;
         let issued = enroll::request(
             &self.url,
