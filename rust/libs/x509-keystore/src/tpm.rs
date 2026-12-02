@@ -43,6 +43,8 @@ pub struct TpmKey {
     public: Vec<u8>,
     point: Vec<u8>,
     /// Kept open because closing the connection to the resource manager flushes the key.
+    ///
+    /// Behind a [`Mutex`] because [`PrivateKey::sign`] takes `&self`.
     loaded: Mutex<Loaded>,
 }
 
@@ -277,15 +279,15 @@ fn load_key(tpm: &mut dyn Transport, private: &[u8], public: &[u8]) -> Result<u3
     let flushed = flush(tpm, primary);
 
     let handle = loaded?;
-    if let Err(e) = flushed {
-        if let Err(e) = flush(tpm, handle) {
-            tracing::debug!("Failed to flush the device key: {e:#}");
-        }
+    let Err(e) = flushed else {
+        return Ok(handle);
+    };
 
-        return Err(e);
+    if let Err(flush_error) = flush(tpm, handle) {
+        tracing::debug!("Failed to flush the device key: {flush_error:#}");
     }
 
-    Ok(handle)
+    Err(e)
 }
 
 fn create_primary(tpm: &mut dyn Transport) -> Result<u32> {
