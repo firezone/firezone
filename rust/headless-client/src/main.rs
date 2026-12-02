@@ -370,8 +370,10 @@ fn try_main() -> Result<()> {
     let tls_auth = PortalClientTlsAuth::new(certificate.as_ref())?;
 
     if cli.check {
-        url.check_client_tls(tls_auth.client_config().as_deref())
-            .context("Failed to configure the portal TLS endpoint")?;
+        anyhow::ensure!(
+            certificate.is_none() || matches!(cli.api_url.scheme(), "https" | "wss"),
+            "A client certificate requires an https or wss portal URL"
+        );
         tracing::info!("Check passed");
         return Ok(());
     }

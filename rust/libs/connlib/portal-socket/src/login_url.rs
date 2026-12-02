@@ -170,10 +170,18 @@ where
         params: TFinish,
         client_tls_config: Option<&rustls::ClientConfig>,
     ) -> Result<Url, Error> {
-        self.check_client_tls(client_tls_config)?;
-
         let mut url = self.url.clone();
         if client_tls_config.is_some() {
+            if url.scheme() != "wss" {
+                return Err(Error::InvalidConfiguration(
+                    format!(
+                        "scheme `{}` cannot present a client certificate; use https or wss",
+                        url.scheme()
+                    )
+                    .into(),
+                ));
+            }
+
             // Hosted portals request client certificates on a separate host.
             let mtls_host = match url.host_str() {
                 Some("api.firez.one") => Some("mtls.firez.one"),
@@ -194,24 +202,6 @@ where
 }
 
 impl<TFinish> LoginUrl<TFinish> {
-    /// Checks that the endpoint can present the client certificate, if configured.
-    pub fn check_client_tls(
-        &self,
-        client_tls_config: Option<&rustls::ClientConfig>,
-    ) -> Result<(), Error> {
-        if client_tls_config.is_some() && self.url.scheme() != "wss" {
-            return Err(Error::InvalidConfiguration(
-                format!(
-                    "scheme `{}` cannot present a client certificate; use https or wss",
-                    self.url.scheme()
-                )
-                .into(),
-            ));
-        }
-
-        Ok(())
-    }
-
     pub fn base_url(&self) -> String {
         let mut url = self.url.clone();
 
@@ -426,9 +416,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(login.check_client_tls(None).is_ok());
+        let params = PublicKeyParam([0; 32]);
+        assert!(login.to_url(params.clone(), None).is_ok());
         assert!(matches!(
-            login.check_client_tls(Some(&client_tls_config())),
+            login.to_url(params, Some(&client_tls_config())),
             Err(Error::InvalidConfiguration(_))
         ));
     }
