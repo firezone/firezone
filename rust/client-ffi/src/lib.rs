@@ -32,6 +32,7 @@ use logging::sentry_layer;
 use opentelemetry::KeyValue;
 use platform::RELEASE;
 use portal_socket::{LoginUrl, PortalSocket, get_user_agent};
+use portal_tls_auth::PortalTlsAuth;
 use secrecy::SecretString;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use telemetry::analytics;
@@ -673,12 +674,15 @@ fn connect(
         device_id.clone(),
         device_name,
         device_info,
-        certificate,
     )
     .context("Failed to create login URL")?;
+    let tls_auth = PortalTlsAuth::from_managed_certificate(certificate.as_ref())
+        .context("Failed to build the portal TLS configuration")?;
+    let endpoint = url
+        .with_tls(tls_auth.current())
+        .context("Failed to configure the portal TLS endpoint")?;
 
     let portal = PortalSocket::disconnected(
-        url,
         token,
         get_user_agent(platform::COMPONENT, platform::VERSION),
         || {
@@ -708,6 +712,7 @@ fn connect(
         tcp_socket_factory,
         udp_socket_factory,
         portal,
+        endpoint,
         config,
         metrics_exporter,
     );

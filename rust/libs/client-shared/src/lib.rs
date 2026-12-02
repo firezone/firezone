@@ -12,7 +12,7 @@ use connlib_model::{ResourceId, ResourceView};
 use eventloop::{Command, Eventloop};
 use futures::StreamExt;
 use futures::future::{MaybeDone, maybe_done};
-use portal_socket::{PortalSocket, PublicKeyParam};
+use portal_socket::{PortalEndpoint, PortalSocket, PublicKeyParam};
 use serde::{Deserialize, Serialize};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::collections::HashSet;
@@ -79,7 +79,8 @@ impl Session {
     pub fn connect(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages>,
+        endpoint: PortalEndpoint<PublicKeyParam>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
     ) -> (Self, EventStream) {
@@ -95,6 +96,7 @@ impl Session {
                     config,
                     metrics_exporter,
                     portal,
+                    endpoint,
                     cmd_rx,
                     resource_list_sender,
                     tun_config_sender,

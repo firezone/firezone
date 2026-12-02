@@ -55,6 +55,7 @@ members = [
     "libs/incremental-inet-checksum",
     "libs/known-dirs",
     "libs/logging",
+    "libs/portal-tls-auth",
     "libs/otel-attributes",
     "libs/otel-azure-export",
     "libs/otel-metric-patterns",
@@ -213,6 +214,7 @@ packet-kind = { path = "libs/connlib/packet-kind" }
 parking_lot = "0.12.5"
 png = "0.18.1"
 portal-socket = { path = "libs/connlib/portal-socket" }
+portal-tls-auth = { path = "libs/portal-tls-auth" }
 prefetch = { path = "libs/prefetch" }
 proc-macro2 = "1.0.106"
 process-memory = { path = "libs/process-memory" }

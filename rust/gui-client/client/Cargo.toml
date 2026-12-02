@@ -99,6 +99,7 @@ output_vt100 = { workspace = true }
 parking_lot = { workspace = true }
 png = { workspace = true } # `png` is mostly free since we already need it for Tauri
 portal-socket = { workspace = true }
+portal-tls-auth = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 rustls = { workspace = true, features = ["ring"] }

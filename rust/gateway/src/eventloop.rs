@@ -9,7 +9,7 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
 use hickory_resolver::proto::rr::RecordType;
-use portal_socket::{PortalSocket, PublicKeyParam};
+use portal_socket::{PortalEndpoint, PortalSocket, PublicKeyParam};
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
 use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -85,7 +85,8 @@ impl Eventloop {
     pub(crate) fn new(
         clock: Clock,
         tunnel: GatewayTunnel,
-        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages>,
+        endpoint: PortalEndpoint<PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
         flow_logs_dir: std::path::PathBuf,
         local_flow_logs: bool,
@@ -100,6 +101,7 @@ impl Eventloop {
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
                 portal,
+                endpoint,
                 public_key,
                 portal_event_tx,
                 portal_cmd_rx,
@@ -687,7 +689,8 @@ fn dns_resolver() -> Result<TokioResolver> {
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    mut portal: PortalSocket<EgressMessages, IngressMessages>,
+    endpoint: PortalEndpoint<PublicKeyParam>,
     mut public_key: PublicKeyParam,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -696,7 +699,14 @@ async fn portal_socket_event_loop(
     use futures::future::Either;
     use futures::future::select;
 
-    connect_portal(&mut portal, &resolver, Duration::ZERO, public_key.clone()).await;
+    connect_portal(
+        &mut portal,
+        &endpoint,
+        &resolver,
+        Duration::ZERO,
+        public_key.clone(),
+    )
+    .await;
 
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
@@ -727,7 +737,14 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                connect_portal(&mut portal, &resolver, backoff, public_key.clone()).await;
+                connect_portal(
+                    &mut portal,
+                    &endpoint,
+                    &resolver,
+                    backoff,
+                    public_key.clone(),
+                )
+                .await;
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -746,7 +763,14 @@ async fn portal_socket_event_loop(
             Either::Right((Some(PortalCommand::Reconnect(key)), _)) => {
                 public_key = key;
 
-                connect_portal(&mut portal, &resolver, Duration::ZERO, public_key.clone()).await;
+                connect_portal(
+                    &mut portal,
+                    &endpoint,
+                    &resolver,
+                    Duration::ZERO,
+                    public_key.clone(),
+                )
+                .await;
             }
             Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
                 Ok(()) => {}
@@ -766,13 +790,15 @@ async fn portal_socket_event_loop(
 }
 
 async fn connect_portal(
-    portal: &mut PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    portal: &mut PortalSocket<EgressMessages, IngressMessages>,
+    endpoint: &PortalEndpoint<PublicKeyParam>,
     resolver: &TokioResolver,
     backoff: Duration,
     public_key: PublicKeyParam,
 ) {
-    let ips = resolve_portal_host_ips(resolver, portal.host()).await;
-    portal.connect(ips, backoff, public_key);
+    let attempt = endpoint.attempt(public_key);
+    let ips = resolve_portal_host_ips(resolver, attempt.host().to_owned()).await;
+    portal.connect(attempt, ips, backoff);
 }
 
 fn lookup_to_ips(lookup: &Lookup) -> impl Iterator<Item = IpAddr> + '_ {

@@ -1,4 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+use portal_tls_auth::ClientTls;
 use serde::Deserialize;
 use sha2::Digest as _;
 use std::{
@@ -10,7 +11,6 @@ use std::{
 };
 use url::Url;
 use uuid::Uuid;
-use x509_credential::ClientCertificate;
 
 // From https://man7.org/linux/man-pages/man2/gethostname.2.html
 // SUSv2 guarantees that "Host names are limited to 255 bytes".
@@ -36,16 +36,31 @@ pub struct DeviceInfo {
 pub struct LoginUrl<TFinish> {
     url: Url,
 
-    // Invariant: Must stay the same as the host in `url`.
-    // This is duplicated here because `Url::host` is fallible.
-    // If we don't duplicate it, we'd have to do extra error handling in several places instead of just one place.
-    host: String,
-    port: u16,
-
-    /// The configuration to dial with, built once because it may load the platform's root certificates.
-    tls_config: Option<Arc<rustls::ClientConfig>>,
-
     phantom: PhantomData<TFinish>,
+}
+
+/// A portal URL with the TLS configuration for its endpoint.
+pub struct PortalEndpoint<TFinish> {
+    login: LoginUrl<TFinish>,
+    tls_config: Option<Arc<rustls::ClientConfig>>,
+}
+
+/// The URL and TLS configuration for one WebSocket connection.
+#[derive(Clone)]
+pub struct ConnectionAttempt {
+    pub(crate) url: Url,
+    pub(crate) tls_config: Option<Arc<rustls::ClientConfig>>,
+}
+
+impl ConnectionAttempt {
+    pub fn host(&self) -> &str {
+        // LoginUrl validates that the URL has a host when it is built.
+        self.url.host_str().expect("a portal URL has a host")
+    }
+
+    pub(crate) fn port(&self) -> u16 {
+        self.url.port().unwrap_or(443)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -78,22 +93,8 @@ impl LoginUrl<PublicKeyParam> {
         device_id: String,
         device_name: Option<String>,
         device_info: DeviceInfo,
-        certificate: Option<ClientCertificate>,
     ) -> Result<Self, LoginUrlError<E>> {
-        let mut url = url.try_into().map_err(LoginUrlError::InvalidUrl)?;
-
-        let tls_config = match &certificate {
-            Some(certificate) => {
-                require_tls(&url)?;
-
-                if let Some(mtls_host) = mtls_host(&url)? {
-                    set_host(&mut url, mtls_host)?;
-                }
-
-                Some(crate::tls::client_config(certificate).map_err(LoginUrlError::Tls)?)
-            }
-            None => None,
-        };
+        let url = url.try_into().map_err(LoginUrlError::InvalidUrl)?;
 
         let external_id = if uuid::Uuid::from_str(&device_id).is_ok() {
             hex::encode(sha2::Sha256::digest(device_id))
@@ -117,13 +118,8 @@ impl LoginUrl<PublicKeyParam> {
             device_info,
         )?;
 
-        let (host, port) = parse_host(&url)?;
-
         Ok(LoginUrl {
-            host,
-            port,
             url,
-            tls_config,
             phantom: PhantomData,
         })
     }
@@ -156,13 +152,8 @@ impl LoginUrl<PublicKeyParam> {
             },
         )?;
 
-        let (host, port) = parse_host(&url)?;
-
         Ok(LoginUrl {
-            host,
-            port,
             url,
-            tls_config: None,
             phantom: PhantomData,
         })
     }
@@ -188,13 +179,8 @@ impl LoginUrl<NoParams> {
             Default::default(),
         )?;
 
-        let (host, port) = parse_host(&url)?;
-
         Ok(LoginUrl {
-            host,
-            port,
             url,
-            tls_config: None,
             phantom: PhantomData,
         })
     }
@@ -214,8 +200,31 @@ where
 }
 
 impl<TFinish> LoginUrl<TFinish> {
-    pub fn host_and_port(&self) -> (&str, u16) {
-        (&self.host, self.port)
+    /// Uses the default TLS configuration without a client certificate.
+    pub fn without_client_certificate(self) -> PortalEndpoint<TFinish> {
+        PortalEndpoint {
+            login: self,
+            tls_config: None,
+        }
+    }
+
+    /// Pairs the login URL with the current TLS authentication.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL cannot be used with a managed certificate.
+    pub fn with_tls(
+        mut self,
+        tls: Option<&ClientTls>,
+    ) -> Result<PortalEndpoint<TFinish>, portal_tls_auth::Error> {
+        let tls_config = tls
+            .map(|tls| tls.configure_url(&mut self.url))
+            .transpose()?;
+
+        Ok(PortalEndpoint {
+            login: self,
+            tls_config,
+        })
     }
 
     pub fn base_url(&self) -> String {
@@ -226,57 +235,28 @@ impl<TFinish> LoginUrl<TFinish> {
 
         url.to_string()
     }
+}
 
-    pub(crate) fn tls_client_config(&self) -> Option<Arc<rustls::ClientConfig>> {
-        self.tls_config.clone()
+impl<TFinish> PortalEndpoint<TFinish>
+where
+    TFinish: IntoIterator<Item = (&'static str, String)>,
+{
+    pub fn attempt(&self, params: TFinish) -> ConnectionAttempt {
+        ConnectionAttempt {
+            url: self.login.to_url(params),
+            tls_config: self.tls_config.clone(),
+        }
     }
-}
-
-/// Returns the mTLS counterpart of a managed API host, if there is one.
-///
-/// The portal requests a client certificate based on the host we dial, so presenting a certificate implies dialing the mTLS host.
-/// Only the managed API hosts have a separate counterpart; any other URL is authoritative and a self-hosted portal points it at its own mTLS endpoint.
-fn mtls_host<E>(url: &Url) -> Result<Option<&'static str>, LoginUrlError<E>> {
-    let host = url.host_str().ok_or(LoginUrlError::MissingHost)?;
-
-    match host {
-        "api.firez.one" => Ok(Some("mtls.firez.one")),
-        "api.firezone.dev" => Ok(Some("mtls.firezone.dev")),
-        "eu.api.firezone.dev" => Ok(Some("eu.mtls.firezone.dev")),
-        _ => Ok(None),
-    }
-}
-
-/// Points the URL at the given host.
-fn set_host<E>(url: &mut Url, host: &str) -> Result<(), LoginUrlError<E>> {
-    url.set_host(Some(host))
-        .map_err(|_| LoginUrlError::InvalidMtlsHost(host.to_owned()))
-}
-
-/// Parse the host from a URL, including port if present. e.g. `example.com:8080`.
-fn parse_host<E>(url: &Url) -> Result<(String, u16), LoginUrlError<E>> {
-    let host = url.host_str().ok_or(LoginUrlError::MissingHost)?;
-
-    Ok(match url.port() {
-        Some(p) => (host.to_owned(), p),
-        None => (host.to_owned(), 443),
-    })
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoginUrlError<E> {
     #[error("invalid scheme `{0}`; only http(s) and ws(s) are allowed")]
     InvalidUrlScheme(String),
-    #[error("scheme `{0}` cannot present a client certificate; use https or wss")]
-    InsecureUrlWithCertificate(String),
-    #[error("`{0}` is not a valid hostname")]
-    InvalidMtlsHost(String),
     #[error("failed to parse URL: {0}")]
     InvalidUrl(E),
     #[error("the url is missing a host")]
     MissingHost,
-    #[error("failed to build the TLS configuration: {0}")]
-    Tls(rustls::Error),
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -308,6 +288,9 @@ fn get_websocket_path<E>(
     device_info: DeviceInfo,
 ) -> Result<Url, LoginUrlError<E>> {
     set_ws_scheme(&mut api_url)?;
+    if !api_url.has_host() {
+        return Err(LoginUrlError::MissingHost);
+    }
 
     {
         let mut paths = api_url
@@ -358,14 +341,6 @@ fn get_websocket_path<E>(
     Ok(api_url)
 }
 
-/// Rejects a plaintext URL, which would drop the client certificate from the handshake.
-fn require_tls<E>(url: &Url) -> Result<(), LoginUrlError<E>> {
-    match url.scheme() {
-        "https" | "wss" => Ok(()),
-        other => Err(LoginUrlError::InsecureUrlWithCertificate(other.to_owned())),
-    }
-}
-
 fn set_ws_scheme<E>(url: &mut Url) -> Result<(), LoginUrlError<E>> {
     let scheme = match url.scheme() {
         "http" | "ws" => "ws",
@@ -391,7 +366,6 @@ mod tests {
             "some-id".to_owned(),
             None,
             DeviceInfo::default(),
-            None,
         )
         .unwrap();
 
@@ -407,7 +381,6 @@ mod tests {
             "some-id".to_owned(),
             Some("some-name".to_owned()),
             DeviceInfo::default(),
-            None,
         )
         .unwrap();
 
@@ -415,126 +388,6 @@ mod tests {
             login_url.to_url(PublicKeyParam([0; 32])).path(),
             "/client/v5/websocket"
         )
-    }
-
-    #[test]
-    fn client_with_certificate_rejects_plaintext_url() {
-        for url in ["http://api.firez.one", "ws://api.firez.one"] {
-            let result = LoginUrl::client(
-                url,
-                "some-id".to_owned(),
-                Some("some-name".to_owned()),
-                DeviceInfo::default(),
-                Some(certificate()),
-            );
-
-            assert!(matches!(
-                result,
-                Err(LoginUrlError::InsecureUrlWithCertificate(_))
-            ));
-        }
-    }
-
-    #[test]
-    fn client_without_certificate_allows_plaintext_url() {
-        let login_url = LoginUrl::client(
-            "http://localhost:8081",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(login_url.host_and_port(), ("localhost", 8081));
-    }
-
-    #[test]
-    fn client_with_certificate_uses_mtls_api_host() {
-        let login_url = LoginUrl::client(
-            "wss://api.firez.one:444",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            Some(certificate()),
-        )
-        .unwrap();
-
-        assert_eq!(login_url.host_and_port(), ("mtls.firez.one", 444));
-        assert!(login_url.tls_client_config().is_some());
-    }
-
-    #[test]
-    fn client_with_certificate_uses_mtls_staging_api_host() {
-        let login_url = LoginUrl::client(
-            "wss://api.firezone.dev",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            Some(certificate()),
-        )
-        .unwrap();
-
-        assert_eq!(login_url.host_and_port(), ("mtls.firezone.dev", 443));
-    }
-
-    #[test]
-    fn client_with_certificate_uses_mtls_eu_api_host() {
-        let login_url = LoginUrl::client(
-            "wss://eu.api.firezone.dev",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            Some(certificate()),
-        )
-        .unwrap();
-
-        assert_eq!(login_url.host_and_port(), ("eu.mtls.firezone.dev", 443));
-    }
-
-    #[test]
-    fn client_with_certificate_keeps_self_hosted_portal() {
-        let login_url = LoginUrl::client(
-            "wss://portal.example.com",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            Some(certificate()),
-        )
-        .unwrap();
-
-        assert_eq!(login_url.host_and_port(), ("portal.example.com", 443));
-        assert!(login_url.tls_client_config().is_some());
-    }
-
-    #[test]
-    fn client_without_certificate_keeps_self_hosted_portal() {
-        let login_url = LoginUrl::client(
-            "wss://portal.example.com",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(login_url.host_and_port(), ("portal.example.com", 443));
-        assert!(login_url.tls_client_config().is_none());
-    }
-
-    #[test]
-    fn client_without_certificate_keeps_api_host() {
-        let login_url = LoginUrl::client(
-            "wss://api.firezone.dev",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(login_url.host_and_port(), ("api.firezone.dev", 443));
-        assert!(login_url.tls_client_config().is_none());
     }
 
     #[test]
@@ -576,34 +429,5 @@ mod tests {
         .unwrap();
 
         assert_eq!(login_url.to_url(NoParams).path(), "/relay/v2/websocket")
-    }
-
-    fn certificate() -> ClientCertificate {
-        ClientCertificate::new(
-            vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
-            Arc::new(StubKey),
-        )
-        .expect("a single-element chain should be accepted")
-    }
-
-    #[derive(Debug)]
-    struct StubKey;
-
-    impl x509_credential::PrivateKey for StubKey {
-        fn supported_schemes(&self) -> Vec<rustls::SignatureScheme> {
-            vec![rustls::SignatureScheme::ECDSA_NISTP256_SHA256]
-        }
-
-        fn algorithm(&self) -> rustls::SignatureAlgorithm {
-            rustls::SignatureAlgorithm::ECDSA
-        }
-
-        fn sign(
-            &self,
-            _: rustls::SignatureScheme,
-            _: &[u8],
-        ) -> Result<Vec<u8>, x509_credential::SigningError> {
-            unimplemented!("these tests never complete a handshake")
-        }
     }
 }

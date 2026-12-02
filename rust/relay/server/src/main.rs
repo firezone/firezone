@@ -18,7 +18,7 @@ use firezone_relay::{
 };
 use futures::future;
 use logging::{FilterReloadHandle, err_with_src, sentry_layer};
-use portal_socket::{Event, LoginUrl, NoParams, PortalSocket, get_user_agent};
+use portal_socket::{Event, LoginUrl, NoParams, PortalEndpoint, PortalSocket, get_user_agent};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use secrecy::SecretString;
@@ -270,7 +270,6 @@ async fn try_main(args: Args) -> Result<()> {
     )?;
 
     let channel = PortalSocket::disconnected(
-        login,
         args.token.clone(),
         get_user_agent("relay", env!("CARGO_PKG_VERSION")),
         || {
@@ -286,6 +285,7 @@ async fn try_main(args: Args) -> Result<()> {
         server,
         ebpf,
         channel,
+        login.without_client_certificate(),
         public_addr,
         args.bind_ip4_addr,
         args.bind_ip6_addr,
@@ -513,7 +513,8 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal: PortalSocket<(), IngressMessages, NoParams>,
+        portal: PortalSocket<(), IngressMessages>,
+        endpoint: PortalEndpoint<NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
         bind_ip6: Ipv6Addr,
@@ -543,7 +544,12 @@ where
         }
 
         let (event_tx, event_rx) = mpsc::channel(128);
-        tokio::spawn(portal_socket_event_loop(portal, event_tx, is_connected));
+        tokio::spawn(portal_socket_event_loop(
+            portal,
+            endpoint,
+            event_tx,
+            is_connected,
+        ));
 
         Ok(Self {
             server,
@@ -894,12 +900,14 @@ where
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<(), IngressMessages, NoParams>,
+    mut portal: PortalSocket<(), IngressMessages>,
+    endpoint: PortalEndpoint<NoParams>,
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
-    let ips = resolve_portal_host_ips(portal.host()).await;
-    portal.connect(ips, Duration::ZERO, NoParams);
+    let attempt = endpoint.attempt(NoParams);
+    let ips = resolve_portal_host_ips(attempt.host().to_owned()).await;
+    portal.connect(attempt, ips, Duration::ZERO);
 
     loop {
         match std::future::poll_fn(|cx| portal.poll(cx)).await {
@@ -927,8 +935,9 @@ async fn portal_socket_event_loop(
                     "{error:#}"
                 );
 
-                let ips = resolve_portal_host_ips(portal.host()).await;
-                portal.connect(ips, backoff, NoParams);
+                let attempt = endpoint.attempt(NoParams);
+                let ips = resolve_portal_host_ips(attempt.host().to_owned()).await;
+                portal.connect(attempt, ips, backoff);
             }
             Ok(Event::Connected) => {
                 is_connected.store(true, Ordering::Relaxed);

@@ -5,7 +5,7 @@ use clock::Clock;
 use connlib_model::{ClientOrGatewayId, PublicKey, ResourceId, ResourceView};
 use futures::FutureExt as _;
 use parking_lot::Mutex;
-use portal_socket::{PortalSocket, PublicKeyParam};
+use portal_socket::{PortalEndpoint, PortalSocket, PublicKeyParam};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
 use std::pin::pin;
@@ -170,7 +170,8 @@ impl Eventloop {
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::Exporter,
-        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages>,
+        endpoint: PortalEndpoint<PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
         tun_config_sender: watch::Sender<Option<TunConfig>>,
@@ -204,6 +205,7 @@ impl Eventloop {
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
                 portal,
+                endpoint,
                 public_key,
                 portal_event_tx,
                 portal_cmd_rx,
@@ -1047,7 +1049,8 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    mut portal: PortalSocket<EgressMessages, IngressMessages>,
+    endpoint: PortalEndpoint<PublicKeyParam>,
     mut public_key: PublicKeyParam,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
@@ -1067,6 +1070,7 @@ async fn portal_socket_event_loop(
 
     connect_portal(
         &mut portal,
+        &endpoint,
         &bootstrap_dns_client,
         Duration::ZERO,
         public_key.clone(),
@@ -1088,6 +1092,7 @@ async fn portal_socket_event_loop(
 
                 connect_portal(
                     &mut portal,
+                    &endpoint,
                     &bootstrap_dns_client,
                     Duration::ZERO,
                     public_key.clone(),
@@ -1135,6 +1140,7 @@ async fn portal_socket_event_loop(
 
                 connect_portal(
                     &mut portal,
+                    &endpoint,
                     &bootstrap_dns_client,
                     backoff,
                     public_key.clone(),
@@ -1160,13 +1166,15 @@ async fn portal_socket_event_loop(
 }
 
 async fn connect_portal(
-    portal: &mut PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    portal: &mut PortalSocket<EgressMessages, IngressMessages>,
+    endpoint: &PortalEndpoint<PublicKeyParam>,
     resolver: &BootstrapDnsClient,
     backoff: Duration,
     public_key: PublicKeyParam,
 ) {
-    let ips = resolve_portal_host_ips(resolver, portal.host()).await;
-    portal.connect(ips, backoff, public_key);
+    let attempt = endpoint.attempt(public_key);
+    let ips = resolve_portal_host_ips(resolver, attempt.host().to_owned()).await;
+    portal.connect(attempt, ips, backoff);
 }
 
 /// Re-resolves the IPs of the portal hostname.

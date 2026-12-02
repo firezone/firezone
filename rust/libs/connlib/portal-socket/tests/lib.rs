@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
-use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_socket::{
+    DeviceInfo, Error, Event, LoginUrl, PortalEndpoint, PortalSocket, PublicKeyParam,
+};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -74,7 +76,9 @@ async fn sends_secret_headers_with_the_upgrade_request() {
         stamp_secret
     });
 
-    let mut channel = make_test_channel("127.0.0.1", port, default_backoff)
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
+    channel.portal = channel
+        .portal
         .with_header("X-Stamp-Secret", SecretString::from("secret"));
     connect(&mut channel, Duration::ZERO);
     poll_until_connected(&mut channel).await;
@@ -620,7 +624,31 @@ fn expect_error(event: Result<Event<InboundMsg>, Error>) -> Error {
     }
 }
 
-type TestChannel = PortalSocket<OutboundMsg, InboundMsg, PublicKeyParam>;
+struct TestChannel {
+    portal: PortalSocket<OutboundMsg, InboundMsg>,
+    endpoint: PortalEndpoint<PublicKeyParam>,
+}
+
+impl std::ops::Deref for TestChannel {
+    type Target = PortalSocket<OutboundMsg, InboundMsg>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.portal
+    }
+}
+
+impl std::ops::DerefMut for TestChannel {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.portal
+    }
+}
+
+impl TestChannel {
+    fn connect(&mut self, addresses: Vec<IpAddr>, backoff: Duration, key: PublicKeyParam) {
+        self.portal
+            .connect(self.endpoint.attempt(key), addresses, backoff);
+    }
+}
 
 fn make_test_channel(
     host: &str,
@@ -632,17 +660,18 @@ fn make_test_channel(
         "test-device-id".to_string(),
         Some("test-device".to_string()),
         DeviceInfo::default(),
-        None,
     )
     .unwrap();
 
-    PortalSocket::disconnected(
-        url,
-        SecretString::from("test_token"),
-        "test-user-agent".to_string(),
-        make_reconnect_backoff,
-        Arc::new(socket_factory::tcp),
-    )
+    TestChannel {
+        portal: PortalSocket::disconnected(
+            SecretString::from("test_token"),
+            "test-user-agent".to_string(),
+            make_reconnect_backoff,
+            Arc::new(socket_factory::tcp),
+        ),
+        endpoint: url.without_client_certificate(),
+    }
 }
 
 /// The reconnect backoff used by most tests.

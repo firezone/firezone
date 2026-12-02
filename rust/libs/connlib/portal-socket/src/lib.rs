@@ -3,7 +3,6 @@
 mod get_user_agent;
 mod login_url;
 mod problem_details;
-mod tls;
 
 use anyhow::{Context as _, Result};
 use futures::stream::FuturesUnordered;
@@ -37,9 +36,11 @@ use tokio_tungstenite::{
 use url::Url;
 
 pub use get_user_agent::get_user_agent;
-pub use login_url::{DeviceInfo, LoginUrl, LoginUrlError, NoParams, PublicKeyParam};
+pub use login_url::{
+    ConnectionAttempt, DeviceInfo, LoginUrl, LoginUrlError, NoParams, PortalEndpoint,
+    PublicKeyParam,
+};
 pub use tokio_tungstenite::tungstenite::http::StatusCode;
-pub use x509_credential::ClientCertificate;
 
 const MAX_BUFFERED_MESSAGES: usize = 32; // Chosen pretty arbitrarily. If we are connected, these should never build up.
 
@@ -53,15 +54,13 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The WebSocket connection to the portal.
-pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
+pub struct PortalSocket<TOutboundMsg, TInboundMsg> {
     state: State<TOutboundMsg>,
     waker: Option<Waker>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
 
     _phantom: PhantomData<TInboundMsg>,
 
-    // Stored here to allow re-connecting.
-    url_prototype: LoginUrl<TFinish>,
     user_agent: String,
     /// Secret headers for the upgrade request, such as the authentication token.
     headers: Vec<(&'static str, SecretString)>,
@@ -122,7 +121,7 @@ async fn create_and_connect_websocket(
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, InternalError> {
     tracing::debug!(%host, ?addresses, %user_agent, "Connecting to portal");
 
-    let conn = tokio::time::timeout(connect_timeout, async move {
+    let conn = tokio::time::timeout(connect_timeout, async {
         let duration = Duration::from_secs(5);
         let socket = tokio::time::timeout(duration, connect(addresses.clone(), &*socket_factory))
             .await
@@ -137,7 +136,7 @@ async fn create_and_connect_websocket(
 
         let connector = tls_client_config.map(Connector::Rustls);
         let (stream, _) = client_async_tls_with_config(
-            make_request(url, host, user_agent, &headers),
+            make_request(url, host.clone(), user_agent, &headers),
             socket,
             None,
             connector,
@@ -149,6 +148,8 @@ async fn create_and_connect_websocket(
     })
     .await
     .map_err(|_| InternalError::ConnectTimeout)??;
+
+    tracing::info!(%host, "Connected to portal");
 
     Ok(conn)
 }
@@ -533,19 +534,16 @@ pub struct Connecting;
 #[error("Not connected")]
 pub struct NotConnected<T>(pub T);
 
-impl<TOutboundMsg, TInboundMsg, TFinish> PortalSocket<TOutboundMsg, TInboundMsg, TFinish>
+impl<TOutboundMsg, TInboundMsg> PortalSocket<TOutboundMsg, TInboundMsg>
 where
     TOutboundMsg: Serialize + PartialEq + fmt::Debug,
     TInboundMsg: DeserializeOwned,
-    TFinish: IntoIterator<Item = (&'static str, String)>,
 {
-    /// Creates a new [PortalSocket] to the given endpoint in the `disconnected` state.
+    /// Creates a new [PortalSocket] in the disconnected state.
     ///
     /// You must explicitly call [`PortalSocket::connect`] to establish a connection.
     ///
-    /// The provided URL must contain a host.
     pub fn disconnected(
-        url: LoginUrl<TFinish>,
         token: SecretString,
         user_agent: String,
         make_reconnect_backoff: impl Fn() -> ExponentialBackoff + Send + 'static,
@@ -556,7 +554,6 @@ where
             make_reconnect_backoff: Box::new(make_reconnect_backoff),
             backoff: None,
             was_connected: false,
-            url_prototype: url,
             user_agent,
             headers: [("X-Authorization", bearer(&token))].into_iter().collect(),
             state: State::Closed,
@@ -592,8 +589,15 @@ where
     }
 
     /// Establishes a new connection, dropping the current one if any exists.
-    pub fn connect(&mut self, addresses: Vec<IpAddr>, backoff: Duration, params: TFinish) {
-        let url = self.url_prototype.to_url(params);
+    pub fn connect(
+        &mut self,
+        attempt: ConnectionAttempt,
+        addresses: Vec<IpAddr>,
+        backoff: Duration,
+    ) {
+        let host = attempt.host().to_owned();
+        let port = attempt.port();
+        let ConnectionAttempt { url, tls_config } = attempt;
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
@@ -607,15 +611,13 @@ where
         self.state = State::Connecting(Box::pin({
             let addresses = addresses
                 .into_iter()
-                .chain(self.host().parse::<IpAddr>().ok())
+                .chain(host.parse::<IpAddr>().ok())
                 .unique()
-                .map(|ip| SocketAddr::new(ip, self.port()))
+                .map(|ip| SocketAddr::new(ip, port))
                 .collect();
-            let host = self.host();
             let user_agent = self.user_agent.clone();
             let headers = self.headers.clone();
             let socket_factory = self.socket_factory.clone();
-            let tls_client_config = self.url_prototype.tls_client_config();
 
             async move {
                 if let Err(e) = closing.await {
@@ -631,7 +633,7 @@ where
                     headers,
                     socket_factory,
                     CONNECT_TIMEOUT,
-                    tls_client_config,
+                    tls_config,
                 )
                 .await;
 
@@ -656,14 +658,6 @@ where
         if backoff.is_zero() {
             self.backoff = None;
         }
-    }
-
-    pub fn host(&self) -> String {
-        self.url_prototype.host_and_port().0.to_owned()
-    }
-
-    fn port(&self) -> u16 {
-        self.url_prototype.host_and_port().1
     }
 
     /// Initiate a graceful close of the connection.
@@ -720,9 +714,6 @@ where
                         });
                         self.backoff = None;
                         self.was_connected = true;
-
-                        let (host, _) = self.url_prototype.host_and_port();
-                        tracing::info!(%host, "Connected to portal");
 
                         return Poll::Ready(Ok(Event::Connected));
                     }
@@ -927,7 +918,7 @@ fn close_frame_reason(frame: Option<&CloseFrame>) -> DisconnectReason {
     }
 }
 
-impl<TOutboundMsg, TInboundMsg, TFinish> Drop for PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
+impl<TOutboundMsg, TInboundMsg> Drop for PortalSocket<TOutboundMsg, TInboundMsg> {
     fn drop(&mut self) {
         if let State::Connected(connected) = &self.state {
             connected.record_end(DisconnectReason::ClosedLocally);

@@ -20,6 +20,7 @@ use opentelemetry_otlp::WithExportConfig as _;
 use portal_socket::PortalSocket;
 use portal_socket::get_user_agent;
 use portal_socket::{DeviceInfo, LoginUrl};
+use portal_tls_auth::PortalTlsAuth;
 use secrecy::SecretString;
 use std::{
     net::IpAddr,
@@ -365,8 +366,12 @@ fn try_main() -> Result<()> {
             device_uuid: device_info::uuid(),
             ..Default::default()
         },
-        certificate,
     )?;
+    let tls_auth = PortalTlsAuth::from_managed_certificate(certificate.as_ref())
+        .context("Failed to build the portal TLS configuration")?;
+    let endpoint = url
+        .with_tls(tls_auth.current())
+        .context("Failed to configure the portal TLS endpoint")?;
 
     if cli.check {
         tracing::info!("Check passed");
@@ -398,7 +403,6 @@ fn try_main() -> Result<()> {
         // for an Internet connection if it launches us at startup.
         // When running interactively, it is useful for the user to see that we can't reach the portal.
         let portal = PortalSocket::disconnected(
-            url,
             token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
             move || {
@@ -425,6 +429,7 @@ fn try_main() -> Result<()> {
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             portal,
+            endpoint,
             config,
             metrics_exporter,
         );

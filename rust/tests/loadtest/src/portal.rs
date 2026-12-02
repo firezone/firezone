@@ -59,19 +59,12 @@ pub async fn fetch_relay(
     let token = load_token(token_path)?;
 
     let device_id = uuid::Uuid::new_v4().to_string();
-    let url = LoginUrl::client(
-        portal_url.clone(),
-        device_id,
-        None,
-        DeviceInfo::default(),
-        None,
-    )
-    .map_err(|e| anyhow!("invalid portal URL: {e:?}"))?;
+    let url = LoginUrl::client(portal_url.clone(), device_id, None, DeviceInfo::default())
+        .map_err(|e| anyhow!("invalid portal URL: {e:?}"))?;
 
     let socket_factory = Arc::new(socket_factory::tcp) as Arc<dyn SocketFactory<TcpSocket>>;
 
-    let mut channel = PortalSocket::<NoEgress, IngressMessages, PublicKeyParam>::disconnected(
-        url,
+    let mut channel = PortalSocket::<NoEgress, IngressMessages>::disconnected(
         token,
         // The portal only accepts connections from recognised clients, so we
         // present the loadtest as a headless-client.
@@ -80,13 +73,12 @@ pub async fn fetch_relay(
         socket_factory,
     );
 
-    let host = channel.host();
+    let attempt = url
+        .without_client_certificate()
+        .attempt(PublicKeyParam(rand::random()));
+    let host = attempt.host().to_owned();
 
-    channel.connect(
-        resolve(&host).await?,
-        Duration::ZERO,
-        PublicKeyParam(rand::random()),
-    );
+    channel.connect(attempt, resolve(&host).await?, Duration::ZERO);
 
     tracing::info!(%host, "Connecting to portal to fetch relay credentials");
 
@@ -102,7 +94,7 @@ pub async fn fetch_relay(
 
 /// Drive the channel until the `init` message yields a TURN relay.
 async fn drive(
-    channel: &mut PortalSocket<NoEgress, IngressMessages, PublicKeyParam>,
+    channel: &mut PortalSocket<NoEgress, IngressMessages>,
     prefer: Option<IpFamily>,
 ) -> Result<RelayCredentials> {
     loop {

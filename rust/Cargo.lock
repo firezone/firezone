@@ -1379,6 +1379,7 @@ dependencies = [
  "otel-metrics-export",
  "parking_lot",
  "portal-socket",
+ "portal-tls-auth",
  "rustls",
  "secrecy",
  "socket-factory",
@@ -2684,6 +2685,7 @@ dependencies = [
  "parking_lot",
  "png 0.18.1",
  "portal-socket",
+ "portal-tls-auth",
  "rand 0.10.4",
  "reqwest",
  "rustls",
@@ -2754,6 +2756,7 @@ dependencies = [
  "otel-attributes",
  "otel-metrics-export",
  "portal-socket",
+ "portal-tls-auth",
  "rpassword",
  "rustls",
  "sd-notify",
@@ -6210,9 +6213,9 @@ dependencies = [
  "os_info",
  "otel-attributes",
  "otel-instruments",
+ "portal-tls-auth",
  "rand 0.10.4",
  "rustls",
- "rustls-native-certs",
  "secrecy",
  "serde",
  "serde_json",
@@ -6226,6 +6229,18 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "x509-credential",
+]
+
+[[package]]
+name = "portal-tls-auth"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "rustls-native-certs",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
  "webpki-roots 1.0.12",
  "x509-credential",
 ]
