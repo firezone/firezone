@@ -650,8 +650,10 @@ where
                 }
 
                 let port = url.port().unwrap_or(443);
-                let addresses = resolve
-                    .await
+                let addresses = resolve.await;
+                tokio::time::sleep(backoff).await;
+
+                let addresses = addresses
                     .map_err(InternalError::ResolveHost)?
                     .into_iter()
                     .chain(host.parse::<IpAddr>().ok())
@@ -659,8 +661,7 @@ where
                     .map(|ip| SocketAddr::new(ip, port))
                     .collect();
 
-                tokio::time::sleep(backoff).await;
-                let result = create_and_connect_websocket(
+                create_and_connect_websocket(
                     url,
                     addresses,
                     host,

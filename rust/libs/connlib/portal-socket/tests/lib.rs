@@ -409,6 +409,18 @@ async fn resolves_the_dial_host(host: &str, with_client_tls: bool, expected_host
 }
 
 #[tokio::test]
+async fn dns_failure_waits_for_retry_backoff() {
+    let mut channel = make_test_channel("localhost", 80, default_backoff);
+    let resolve = async |_| anyhow::bail!("test DNS failure");
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, resolve);
+
+    let backoff = poll_until_hiccup(&mut channel).await.backoff;
+    channel.connect(PublicKeyParam([0; 32]), backoff, resolve);
+
+    assert!(futures::poll!(future::poll_fn(|cx| channel.poll(cx))).is_pending());
+}
+
+#[tokio::test]
 async fn invalid_client_tls_configuration_is_terminal() {
     let mut channel =
         make_test_channel_with_auth("ws://localhost", client_tls_auth(), default_backoff);
