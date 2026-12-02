@@ -254,7 +254,7 @@ pub fn ensure_trusted_owner(path: &Path) -> Result<()> {
 
     if !trusted? {
         bail!(
-            "`{}` must be owned by SYSTEM or Administrators; delete it and try again",
+            "`{}` must be owned by SYSTEM, Administrators or the current user; delete it and try again",
             path.display()
         );
     }
@@ -263,6 +263,10 @@ pub fn ensure_trusted_owner(path: &Path) -> Result<()> {
 }
 
 fn is_trusted_sid(sid: PSID) -> Result<bool> {
+    if sid.0.is_null() {
+        return Ok(false);
+    }
+
     // SAFETY: `sid` is a valid SID and Windows does not retain it.
     let well_known = unsafe {
         IsWellKnownSid(sid, WinLocalSystemSid).as_bool()
@@ -280,20 +284,17 @@ fn is_trusted_sid(sid: PSID) -> Result<bool> {
     // SAFETY: `OpenProcessToken` succeeded, so we own `token`.
     let token = unsafe { Owned::new(token) };
 
+    // Room for a `TOKEN_USER` and the largest SID (68 bytes), as `u64`s to
+    // keep it aligned.
+    let mut buffer = [0u64; 16];
     let mut len = 0u32;
-    // SAFETY: Without a buffer, Windows only writes the needed size to `len`.
-    // The call fails with `ERROR_INSUFFICIENT_BUFFER` by design.
-    let _ = unsafe { GetTokenInformation(*token, TokenUser, None, 0, &mut len) };
-
-    // `u64` elements keep the buffer aligned for `TOKEN_USER`.
-    let mut buffer = vec![0u64; (len as usize).div_ceil(size_of::<u64>())];
-    // SAFETY: `buffer` has room for `len` bytes.
+    // SAFETY: `buffer` has room for the `size_of_val(&buffer)` bytes we pass.
     unsafe {
         GetTokenInformation(
             *token,
             TokenUser,
             Some(buffer.as_mut_ptr().cast()),
-            len,
+            size_of_val(&buffer) as u32,
             &mut len,
         )
     }

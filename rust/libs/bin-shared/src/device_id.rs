@@ -165,7 +165,14 @@ fn set_dir_permissions(dir: &Path) -> Result<()> {
     }
     windows_security::ensure_trusted_owner(dir)?;
 
-    windows_security::SecurityDescriptor::from_sddl(DIR_SDDL)?.apply_to_path(dir)
+    windows_security::SecurityDescriptor::from_sddl(DIR_SDDL)?.apply_to_path(dir)?;
+
+    // Users could add files before the DACL above was in place.
+    for entry in fs::read_dir(dir)? {
+        windows_security::ensure_trusted_owner(&entry?.path())?;
+    }
+
+    Ok(())
 }
 
 /// SDDL for the Tunnel service config directory.
