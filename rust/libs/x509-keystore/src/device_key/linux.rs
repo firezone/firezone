@@ -13,7 +13,7 @@ use anyhow::{Context as _, ErrorExt as _, Result};
 use sha2::{Digest as _, Sha256};
 use x509_credential::DeviceKey;
 
-use crate::{Refused, TpmKey};
+use crate::tpm::{Refused, TpmKey};
 use software::SoftwareKey;
 
 const TPM: &str = "/dev/tpmrm0";

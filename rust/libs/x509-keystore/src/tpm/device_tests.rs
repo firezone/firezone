@@ -1,21 +1,19 @@
-//! Runs the TPM device key against a real TPM device.
+//! Runs the device key against a real TPM device.
 //!
 //! CI starts a software TPM behind the kernel's vTPM proxy and names its resource manager in
 //! `FIREZONE_TEST_TPM_DEVICE`. The test changes the TPM's owner password and clears it, so it
 //! must not run against a TPM that holds anything else.
-
-#![cfg(target_os = "linux")]
 
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
 
+use super::{Refused, TpmKey};
 use anyhow::ErrorExt as _;
 use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use rustls::SignatureScheme;
 use x509_credential::{DeviceKey as _, PrivateKey as _};
-use x509_keystore::{Refused, TpmKey};
 
 const FIXED_TPM: u32 = 1 << 1;
 const FIXED_PARENT: u32 = 1 << 4;
