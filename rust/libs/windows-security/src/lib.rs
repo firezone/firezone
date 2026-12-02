@@ -13,7 +13,7 @@
 
 pub mod pipe_dacl;
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::Path, ptr};
 use windows::{
     Win32::{
@@ -206,33 +206,37 @@ pub fn dacl_sddl_for_path(path: &Path) -> Result<String> {
     sddl
 }
 
-/// Fails if `path` is a link, or if its owner is not `LocalSystem`,
-/// `BUILTIN\Administrators` or the user of this process.
+/// The owner of a file or directory.
 ///
 /// A DACL does not protect an object from its owner, who can always change
 /// the DACL again.
-pub fn ensure_trusted_owner(path: &Path) -> Result<()> {
-    let metadata = std::fs::symlink_metadata(path)
-        .with_context(|| format!("Failed to read metadata of `{}`", path.display()))?;
-    ensure!(
-        !metadata.file_type().is_symlink(),
-        "`{}` is a link",
-        path.display()
-    );
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Owner {
+    /// The `LocalSystem` account.
+    LocalSystem,
+    /// The `BUILTIN\Administrators` group.
+    BuiltinAdministrators,
+    /// The user this process runs as.
+    CurrentUser,
+    /// Any other account or group, as a SID string like `S-1-5-32-545`.
+    Other(String),
+}
 
+/// Returns the owner of the named file or directory, following links.
+pub fn owner_of(path: &Path) -> Result<Owner> {
     let path_wide = wide(path.as_os_str());
-    let mut owner = PSID::default();
+    let mut sid = PSID::default();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
 
     // SAFETY: `path_wide` is null-terminated and the other arguments are
     // out-pointers to stack locals. On success, Windows allocates
-    // `descriptor` (released with `LocalFree` below) and points `owner` into it.
+    // `descriptor` (released with `LocalFree` below) and points `sid` into it.
     let err = unsafe {
         GetNamedSecurityInfoW(
             PCWSTR(path_wide.as_ptr()),
             SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION,
-            Some(&mut owner),
+            Some(&mut sid),
             None,
             None,
             None,
@@ -244,7 +248,8 @@ pub fn ensure_trusted_owner(path: &Path) -> Result<()> {
             .with_context(|| format!("Failed to get the owner of `{}`", path.display()));
     }
 
-    let trusted = is_trusted_sid(owner);
+    let owner = owner_from_sid(sid)
+        .with_context(|| format!("Failed to read the owner of `{}`", path.display()));
 
     // SAFETY: `descriptor` was allocated by `GetNamedSecurityInfoW` and no
     // pointer derived from it is used after this.
@@ -252,28 +257,19 @@ pub fn ensure_trusted_owner(path: &Path) -> Result<()> {
         LocalFree(Some(HLOCAL(descriptor.0)));
     }
 
-    if !trusted? {
-        bail!(
-            "`{}` must be owned by SYSTEM, Administrators or the current user; delete it and try again",
-            path.display()
-        );
-    }
-
-    Ok(())
+    owner
 }
 
-fn is_trusted_sid(sid: PSID) -> Result<bool> {
-    if sid.0.is_null() {
-        return Ok(false);
-    }
+fn owner_from_sid(sid: PSID) -> Result<Owner> {
+    ensure!(!sid.0.is_null(), "No owner is set");
 
     // SAFETY: `sid` is a valid SID and Windows does not retain it.
-    let well_known = unsafe {
-        IsWellKnownSid(sid, WinLocalSystemSid).as_bool()
-            || IsWellKnownSid(sid, WinBuiltinAdministratorsSid).as_bool()
-    };
-    if well_known {
-        return Ok(true);
+    if unsafe { IsWellKnownSid(sid, WinLocalSystemSid) }.as_bool() {
+        return Ok(Owner::LocalSystem);
+    }
+    // SAFETY: As above.
+    if unsafe { IsWellKnownSid(sid, WinBuiltinAdministratorsSid) }.as_bool() {
+        return Ok(Owner::BuiltinAdministrators);
     }
 
     let mut token = HANDLE::default();
@@ -305,7 +301,11 @@ fn is_trusted_sid(sid: PSID) -> Result<bool> {
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
 
     // SAFETY: Both SIDs are valid for this call.
-    Ok(unsafe { EqualSid(sid, user.User.Sid) }.is_ok())
+    if unsafe { EqualSid(sid, user.User.Sid) }.is_ok() {
+        return Ok(Owner::CurrentUser);
+    }
+
+    Ok(Owner::Other(sid_to_string(sid)?))
 }
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
@@ -412,46 +412,36 @@ mod tests {
     }
 
     #[test]
-    fn own_dir_has_trusted_owner() {
+    fn own_dir_is_owned_by_this_process() {
         let dir = tempdir().unwrap();
 
-        ensure_trusted_owner(dir.path()).unwrap();
+        // An elevated process creates objects owned by Administrators.
+        assert!(matches!(
+            owner_of(dir.path()).unwrap(),
+            Owner::CurrentUser | Owner::BuiltinAdministrators
+        ));
     }
 
     #[test]
-    fn missing_path_has_no_trusted_owner() {
+    fn missing_path_has_no_owner() {
         let dir = tempdir().unwrap();
 
-        assert!(ensure_trusted_owner(&dir.path().join("does-not-exist")).is_err());
+        assert!(owner_of(&dir.path().join("does-not-exist")).is_err());
     }
 
     #[test]
-    fn program_data_has_trusted_owner() {
+    fn program_data_is_owned_by_local_system() {
         let program_data = std::env::var_os("ProgramData").unwrap();
 
-        ensure_trusted_owner(Path::new(&program_data)).unwrap();
-    }
-
-    #[test]
-    fn junction_is_rejected() {
-        let dir = tempdir().unwrap();
-        let link = dir.path().join("link");
-        let status = std::process::Command::new("cmd")
-            .arg("/c")
-            .arg("mklink")
-            .arg("/J")
-            .arg(&link)
-            .arg(dir.path())
-            .status()
-            .unwrap();
-        assert!(status.success());
-
-        assert!(ensure_trusted_owner(&link).is_err());
+        assert_eq!(
+            owner_of(Path::new(&program_data)).unwrap(),
+            Owner::LocalSystem
+        );
     }
 
     #[test]
     #[ignore = "Needs admin"]
-    fn dir_owned_by_users_is_rejected() {
+    fn other_owner_is_returned_as_sid() {
         let dir = tempdir().unwrap();
         let status = std::process::Command::new("icacls")
             .arg(dir.path())
@@ -460,7 +450,10 @@ mod tests {
             .unwrap();
         assert!(status.success());
 
-        assert!(ensure_trusted_owner(dir.path()).is_err());
+        assert_eq!(
+            owner_of(dir.path()).unwrap(),
+            Owner::Other("S-1-5-32-545".to_owned())
+        );
     }
 
     #[test]
