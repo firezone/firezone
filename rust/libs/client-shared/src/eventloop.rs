@@ -1065,8 +1065,13 @@ async fn portal_socket_event_loop(
         dns_servers,
     );
 
-    let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
-    portal.connect(ips, Duration::ZERO, public_key.clone());
+    connect_portal(
+        &mut portal,
+        &bootstrap_dns_client,
+        Duration::ZERO,
+        public_key.clone(),
+    )
+    .await;
 
     loop {
         // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
@@ -1081,8 +1086,13 @@ async fn portal_socket_event_loop(
             Either::Left((Some(PortalCommand::Reconnect(new_public_key)), _)) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
-                let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
-                portal.connect(ips, Duration::ZERO, public_key.clone());
+                connect_portal(
+                    &mut portal,
+                    &bootstrap_dns_client,
+                    Duration::ZERO,
+                    public_key.clone(),
+                )
+                .await;
             }
             Either::Left((Some(PortalCommand::UpdateDnsServers(servers)), _)) => {
                 bootstrap_dns_client = BootstrapDnsClient::new(
@@ -1123,8 +1133,13 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
-                portal.connect(ips, backoff, public_key.clone());
+                connect_portal(
+                    &mut portal,
+                    &bootstrap_dns_client,
+                    backoff,
+                    public_key.clone(),
+                )
+                .await;
             }
             Either::Right((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -1142,6 +1157,16 @@ async fn portal_socket_event_loop(
             }
         }
     }
+}
+
+async fn connect_portal(
+    portal: &mut PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    resolver: &BootstrapDnsClient,
+    backoff: Duration,
+    public_key: PublicKeyParam,
+) {
+    let ips = resolve_portal_host_ips(resolver, portal.host()).await;
+    portal.connect(ips, backoff, public_key);
 }
 
 /// Re-resolves the IPs of the portal hostname.

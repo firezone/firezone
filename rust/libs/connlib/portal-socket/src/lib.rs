@@ -62,7 +62,6 @@ pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
 
     // Stored here to allow re-connecting.
     url_prototype: LoginUrl<TFinish>,
-    last_url: Option<Url>,
     user_agent: String,
     /// Secret headers for the upgrade request, such as the authentication token.
     headers: Vec<(&'static str, SecretString)>,
@@ -564,7 +563,6 @@ where
             socket_factory,
             waker: None,
             _phantom: PhantomData,
-            last_url: None,
         }
     }
 
@@ -607,7 +605,6 @@ where
         };
 
         self.state = State::Connecting(Box::pin({
-            let url = url.clone();
             let addresses = addresses
                 .into_iter()
                 .chain(self.host().parse::<IpAddr>().ok())
@@ -650,7 +647,6 @@ where
                 result
             }
         }));
-        self.last_url = Some(url);
 
         // In case we were already re-connecting, we need to wake the suspended task.
         if let Some(waker) = self.waker.take() {
@@ -660,10 +656,6 @@ where
         if backoff.is_zero() {
             self.backoff = None;
         }
-    }
-
-    pub fn url(&self) -> String {
-        self.url_prototype.base_url()
     }
 
     pub fn host(&self) -> String {

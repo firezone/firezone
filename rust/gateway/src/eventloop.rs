@@ -696,8 +696,7 @@ async fn portal_socket_event_loop(
     use futures::future::Either;
     use futures::future::select;
 
-    let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
-    portal.connect(ips, Duration::ZERO, public_key.clone());
+    connect_portal(&mut portal, &resolver, Duration::ZERO, public_key.clone()).await;
 
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
@@ -728,8 +727,7 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
-                portal.connect(ips, backoff, public_key.clone());
+                connect_portal(&mut portal, &resolver, backoff, public_key.clone()).await;
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -748,8 +746,7 @@ async fn portal_socket_event_loop(
             Either::Right((Some(PortalCommand::Reconnect(key)), _)) => {
                 public_key = key;
 
-                let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
-                portal.connect(ips, Duration::ZERO, public_key.clone());
+                connect_portal(&mut portal, &resolver, Duration::ZERO, public_key.clone()).await;
             }
             Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
                 Ok(()) => {}
@@ -766,6 +763,16 @@ async fn portal_socket_event_loop(
             }
         }
     }
+}
+
+async fn connect_portal(
+    portal: &mut PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    resolver: &TokioResolver,
+    backoff: Duration,
+    public_key: PublicKeyParam,
+) {
+    let ips = resolve_portal_host_ips(resolver, portal.host()).await;
+    portal.connect(ips, backoff, public_key);
 }
 
 fn lookup_to_ips(lookup: &Lookup) -> impl Iterator<Item = IpAddr> + '_ {
