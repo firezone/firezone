@@ -103,7 +103,7 @@ async fn drive(
     loop {
         let event = poll_fn(|cx| channel.poll(cx))
             .await
-            .context("portal connection failed")?;
+            .map_err(|e| anyhow!("portal connection failed: {e}"))?;
 
         match event {
             Event::Connected => tracing::info!("Connected to portal"),

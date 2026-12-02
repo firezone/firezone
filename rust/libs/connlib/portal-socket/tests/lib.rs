@@ -400,10 +400,11 @@ async fn resolves_the_dial_host(host: &str, with_client_tls: bool, expected_host
         resolved_host_rx.try_recv(),
         Err(tokio::sync::oneshot::error::TryRecvError::Empty)
     );
-    assert!(matches!(
-        future::poll_fn(|cx| channel.poll(cx)).await,
-        Err(Error::ResolveHost(_))
-    ));
+    let hiccup = poll_until_hiccup(&mut channel).await;
+    assert_eq!(
+        hiccup.error,
+        "Connection hiccup: failed to resolve portal host: test DNS failure"
+    );
     assert_eq!(resolved_host_rx.try_recv().unwrap(), expected_host);
 }
 

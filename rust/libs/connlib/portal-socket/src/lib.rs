@@ -258,8 +258,6 @@ pub enum Error {
     },
     #[error("The Firezone Portal connection is misconfigured")]
     InvalidConfiguration(#[source] BoxError),
-    #[error("Could not resolve the Firezone Portal")]
-    ResolveHost(#[source] anyhow::Error),
     #[error("Firezone ran into an unrecoverable error")]
     FatalIo(#[source] io::Error),
 }
@@ -281,7 +279,6 @@ impl Error {
             Error::CertificateRejected(_) => false,
             Error::MaxRetriesReached { .. } => false,
             Error::InvalidConfiguration(_) => false,
-            Error::ResolveHost(_) => false,
             Error::FatalIo(_) => false,
         }
     }
@@ -758,10 +755,6 @@ where
                     Poll::Ready(Err(InternalError::InvalidConfiguration(error))) => {
                         self.state = State::Closed;
                         return Poll::Ready(Err(Error::InvalidConfiguration(error)));
-                    }
-                    Poll::Ready(Err(InternalError::ResolveHost(error))) => {
-                        self.state = State::Closed;
-                        return Poll::Ready(Err(Error::ResolveHost(error)));
                     }
                     Poll::Ready(Err(InternalError::WebSocket(tungstenite::Error::Http(ref r))))
                         if let Some(error) = Error::from_rejection(r) =>
