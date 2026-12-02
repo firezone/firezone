@@ -367,8 +367,7 @@ fn try_main() -> Result<()> {
             ..Default::default()
         },
     )?;
-    let tls_auth = PortalTlsAuth::new(certificate.as_ref())
-        .context("Failed to build the portal TLS configuration")?;
+    let tls_auth = PortalTlsAuth::new(certificate.as_ref())?;
 
     if cli.check {
         tls_auth

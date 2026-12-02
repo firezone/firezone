@@ -242,8 +242,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         device_info::uuid(),
     )
     .context("Failed to construct URL for logging into portal")?;
-    let tls_auth =
-        PortalTlsAuth::new(None).context("Failed to build the portal TLS configuration")?;
+    let tls_auth = PortalTlsAuth::new(None)?;
 
     let resolv_conf = resolv_conf::Config::parse(
         std::fs::read_to_string("/etc/resolv.conf").context("Failed to read /etc/resolv.conf")?,

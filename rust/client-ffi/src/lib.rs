@@ -676,8 +676,7 @@ fn connect(
         device_info,
     )
     .context("Failed to create login URL")?;
-    let tls_auth = PortalTlsAuth::new(certificate.as_ref())
-        .context("Failed to build the portal TLS configuration")?;
+    let tls_auth = PortalTlsAuth::new(certificate.as_ref())?;
 
     let portal = PortalSocket::disconnected(
         token,
@@ -1075,6 +1074,12 @@ impl From<connlib_model::ResourceStatus> for ResourceStatus {
 impl From<anyhow::Error> for ConnlibError {
     fn from(value: anyhow::Error) -> Self {
         Self(value)
+    }
+}
+
+impl From<portal_tls_auth::BuildTlsConfigError> for ConnlibError {
+    fn from(value: portal_tls_auth::BuildTlsConfigError) -> Self {
+        Self(value.into())
     }
 }
 

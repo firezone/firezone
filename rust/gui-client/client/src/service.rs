@@ -974,8 +974,7 @@ impl<'a> Handler<'a> {
             },
         )
         .context("Failed to create `LoginUrl`")?;
-        let tls_auth = PortalTlsAuth::new(certificate.as_ref())
-            .context("Failed to build the portal TLS configuration")?;
+        let tls_auth = PortalTlsAuth::new(certificate.as_ref())?;
 
         let portal = PortalSocket::disconnected(
             token,
