@@ -289,15 +289,15 @@ EOF
     [ "$(file_mode "$TOKEN_FILE")" = "400" ]
 }
 
-@test "gateway-systemd-install: rejects systemd versions without LoadCredential support" {
+@test "gateway-systemd-install: rejects systemd versions without working LoadCredential support" {
     run env \
         FIREZONE_ID="test-gateway-id" \
         FIREZONE_TOKEN="test-secret-token" \
-        MOCK_SYSTEMD_VERSION="219" \
+        MOCK_SYSTEMD_VERSION="247" \
         "$SCRIPT"
 
     [ "$status" -ne 0 ]
-    [[ "$output" == *"systemd 247 or newer is required"* ]]
+    [[ "$output" == *"systemd 248 or newer is required"* ]]
     [ ! -f "$(service_file)" ]
     [ ! -f "$(token_file)" ]
 }

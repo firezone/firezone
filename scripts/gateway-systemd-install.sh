@@ -88,8 +88,8 @@ case "$systemd_version" in
     ;;
 esac
 
-if [ "$systemd_version" -lt 247 ]; then
-    echo "systemd 247 or newer is required to pass FIREZONE_TOKEN as a credential"
+if [ "$systemd_version" -lt 248 ]; then
+    echo "systemd 248 or newer is required to pass FIREZONE_TOKEN as a credential"
     exit 1
 fi
 
