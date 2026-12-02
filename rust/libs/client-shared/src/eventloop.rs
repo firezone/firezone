@@ -1058,8 +1058,6 @@ async fn portal_socket_event_loop(
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     dns_servers: Vec<IpAddr>,
 ) {
-    use std::future::poll_fn;
-
     let mut bootstrap_dns_client = BootstrapDnsClient::new(
         udp_socket_factory.clone(),
         tcp_socket_factory.clone(),
@@ -1076,7 +1074,7 @@ async fn portal_socket_event_loop(
     let hiccups = otel_instruments::portal_connection_hiccups();
 
     loop {
-        match poll_fn(|cx| poll_portal_loop_event(cx, &mut cmd_rx, &mut portal_socket)).await {
+        match poll_portal_loop_event(&mut cmd_rx, &mut portal_socket).await {
             PortalLoopEvent::Command(Some(PortalCommand::Send(msg))) => {
                 match portal_socket.send(msg) {
                     Ok(()) => {}
@@ -1161,17 +1159,23 @@ enum PortalLoopEvent {
     Socket(Result<portal_socket::Event<IngressMessages>, portal_socket::Error>),
 }
 
-fn poll_portal_loop_event(
-    cx: &mut Context<'_>,
+async fn poll_portal_loop_event(
     commands: &mut mpsc::Receiver<PortalCommand>,
     portal_socket: &mut PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
-) -> Poll<PortalLoopEvent> {
-    // Apply DNS updates before handling a socket hiccup that may need to resolve the host again.
-    if let Poll::Ready(command) = commands.poll_recv(cx) {
-        return Poll::Ready(PortalLoopEvent::Command(command));
-    }
+) -> PortalLoopEvent {
+    future::poll_fn(|cx| {
+        // Apply DNS updates before handling a socket hiccup that may need to resolve the host again.
+        if let Poll::Ready(command) = commands.poll_recv(cx) {
+            return Poll::Ready(PortalLoopEvent::Command(command));
+        }
 
-    portal_socket.poll(cx).map(PortalLoopEvent::Socket)
+        if let Poll::Ready(event) = portal_socket.poll(cx) {
+            return Poll::Ready(PortalLoopEvent::Socket(event));
+        }
+
+        Poll::Pending
+    })
+    .await
 }
 
 /// Re-resolves the IPs of the portal hostname.
