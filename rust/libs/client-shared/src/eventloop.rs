@@ -100,7 +100,7 @@ pub enum UserNotification {
 }
 
 enum PortalCommand {
-    Connect(PublicKeyParam),
+    Reconnect(PublicKeyParam),
     Send(EgressMessages),
     UpdateDnsServers(Vec<IpAddr>),
 }
@@ -415,7 +415,7 @@ impl Eventloop {
         tunnel_bypass_resolver::reset_sockets();
         telemetry::reset_ingest();
         self.portal_cmd_tx
-            .send(PortalCommand::Connect(PublicKeyParam(
+            .send(PortalCommand::Reconnect(PublicKeyParam(
                 tunnel.public_key().to_bytes(),
             )))
             .await
@@ -1078,7 +1078,7 @@ async fn portal_socket_event_loop(
                     tracing::debug!(?msg, "Failed to send message to portal: Not connected")
                 }
             },
-            Either::Left((Some(PortalCommand::Connect(new_public_key)), _)) => {
+            Either::Left((Some(PortalCommand::Reconnect(new_public_key)), _)) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
                 let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
