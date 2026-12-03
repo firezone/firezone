@@ -1,28 +1,25 @@
 //! Assembling the TLS configuration for the portal connection.
 //!
-//! Only a connection that presents a client certificate needs one built here; without a certificate `tokio-tungstenite` builds an equivalent configuration itself.
-//! Keeping the assembly in this crate is what stops a client certificate from also deciding how the portal is verified.
+//! TLS and mutual TLS use the same crypto provider and server trust roots.
 
 use std::sync::Arc;
 
 use x509_credential::ClientCertificate;
 
-/// Builds the TLS configuration that presents `certificate` to the portal.
-///
-/// The portal is verified against the same roots as a connection that presents no certificate, so offering a client identity cannot change who we trust.
-///
-/// # Errors
-///
-/// Returns a [`rustls::Error`] if the crypto provider does not support the default protocol versions.
+/// Builds the portal TLS configuration with hybrid key exchange preferred.
 pub(crate) fn client_config(
-    certificate: &ClientCertificate,
+    certificate: Option<&ClientCertificate>,
 ) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+    let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
-    .with_root_certificates(root_store())
-    .with_client_cert_resolver(certificate.resolver());
+    .with_root_certificates(root_store());
+
+    let config = match certificate {
+        Some(certificate) => builder.with_client_cert_resolver(certificate.resolver()),
+        None => builder.with_no_client_auth(),
+    };
 
     Ok(Arc::new(config))
 }
