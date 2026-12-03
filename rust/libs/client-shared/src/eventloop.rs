@@ -68,7 +68,8 @@ pub struct Eventloop {
     local_flow_logs: bool,
 
     metrics_exporter: otel_metrics_export::ExporterHandle,
-    _session: otel_metrics_export::Session,
+    uptime: opentelemetry::metrics::Counter<u64>,
+    uptime_counted_until: jiff::Timestamp,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -217,12 +218,13 @@ impl Eventloop {
         });
 
         Self {
+            uptime_counted_until: clock.now(),
             clock,
             tunnel: Some(tunnel),
             resolver_bypass,
             flow_logs_dir,
             local_flow_logs,
-            _session: metrics_exporter.start_session(),
+            uptime: otel_instruments::uptime(),
             metrics_exporter,
             cmd_rx,
             logged_permission_denied: false,
@@ -277,7 +279,9 @@ impl Eventloop {
     /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
     /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour.
     /// The returned future waits until the portal thread has stopped and the flush has completed.
-    fn flush_metrics(self) -> impl Future<Output = ()> {
+    fn flush_metrics(mut self) -> impl Future<Output = ()> {
+        self.record_uptime(self.clock.now());
+
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
 
@@ -285,6 +289,16 @@ impl Eventloop {
             let _ = portal_thread.await;
             metrics_exporter.flush().await;
         }
+    }
+
+    /// Adds the whole seconds since the last call to `connlib.uptime`.
+    fn record_uptime(&mut self, now: jiff::Timestamp) {
+        let secs = now
+            .duration_since(self.uptime_counted_until)
+            .as_secs()
+            .max(0);
+        self.uptime_counted_until += jiff::SignedDuration::from_secs(secs);
+        self.uptime.add(secs as u64, &[]);
     }
 
     async fn tick(&mut self) -> Result<ControlFlow<(), ()>, DisconnectError> {
@@ -301,6 +315,8 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
+                self.record_uptime(now);
+
                 if late_by >= Duration::from_secs(30) {
                     let result = self
                         .handle_eventloop_command(Command::Reset(format!(

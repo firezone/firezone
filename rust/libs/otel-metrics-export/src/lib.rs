@@ -38,7 +38,6 @@ const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 pub struct Exporter {
     config: Arc<watch::Sender<Option<Config>>>,
     flush: mpsc::UnboundedSender<oneshot::Sender<()>>,
-    sessions: Arc<parking_lot::Mutex<SessionClock>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
 }
 
@@ -47,12 +46,6 @@ pub struct Exporter {
 pub struct ExporterHandle {
     config: Weak<watch::Sender<Option<Config>>>,
     flush: mpsc::UnboundedSender<oneshot::Sender<()>>,
-    sessions: Arc<parking_lot::Mutex<SessionClock>>,
-}
-
-/// Counts towards `connlib.uptime` until dropped.
-pub struct Session {
-    sessions: Arc<parking_lot::Mutex<SessionClock>>,
 }
 
 impl Exporter {
@@ -60,21 +53,15 @@ impl Exporter {
     pub fn spawn(socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Self {
         let (config, rx) = watch::channel(None);
         let (flush, flush_rx) = mpsc::unbounded_channel();
-        let sessions = Arc::new(parking_lot::Mutex::new(SessionClock::default()));
 
-        let thread = async_runtime::spawn_thread("fz-metrics-export", {
-            let sessions = sessions.clone();
-
-            move || async move {
-                tokio::spawn(sample_memory_usage());
-                run(rx, flush_rx, socket_factory, sessions).await;
-            }
+        let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
+            tokio::spawn(sample_memory_usage());
+            run(rx, flush_rx, socket_factory).await;
         });
 
         Self {
             config: Arc::new(config),
             flush,
-            sessions,
             thread: Some(thread),
         }
     }
@@ -83,13 +70,7 @@ impl Exporter {
         ExporterHandle {
             config: Arc::downgrade(&self.config),
             flush: self.flush.clone(),
-            sessions: self.sessions.clone(),
         }
-    }
-
-    /// See [`ExporterHandle::start_session`].
-    pub fn start_session(&self) -> Session {
-        Session::start(self.sessions.clone())
     }
 
     /// Resolves once the export thread has stopped, with the reason.
@@ -125,11 +106,6 @@ impl Exporter {
 }
 
 impl ExporterHandle {
-    /// Starts counting `connlib.uptime` until the returned [`Session`] is dropped.
-    pub fn start_session(&self) -> Session {
-        Session::start(self.sessions.clone())
-    }
-
     /// Exports everything recorded so far without stopping the thread; resolves once that export is done.
     pub fn flush(&self) -> impl Future<Output = ()> + use<> {
         let (tx, rx) = oneshot::channel();
@@ -269,7 +245,6 @@ async fn run(
     mut config: watch::Receiver<Option<Config>>,
     mut flush_requests: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
-    sessions: Arc<parking_lot::Mutex<SessionClock>>,
 ) {
     let mut connection = Connection {
         socket_factory,
@@ -278,7 +253,6 @@ async fn run(
     let mut last_export = Instant::now();
     let mut retry_at = Instant::now();
     let export_duration = otel_instruments::metrics_export_duration();
-    let uptime = otel_instruments::uptime();
 
     loop {
         let Some(current) = config.borrow_and_update().clone() else {
@@ -313,8 +287,6 @@ async fn run(
             Wake::Flush(reply) => Some(reply),
             Wake::ConfigChanged => continue,
             Wake::Closed => {
-                uptime.add(sessions.lock().take_secs(), &[]);
-
                 match export(&current, &mut connection).await {
                     Ok(Some(response)) if !response.status().is_success() => {
                         tracing::debug!(status = %response.status(), "Failed to export metrics on shutdown");
@@ -328,7 +300,6 @@ async fn run(
         };
 
         last_export = Instant::now();
-        uptime.add(sessions.lock().take_secs(), &[]);
 
         let result = export(&current, &mut connection).await;
         drop(flush);
@@ -384,61 +355,6 @@ async fn sample_memory_usage() {
         }
 
         tokio::time::sleep(MEMORY_SAMPLE_INTERVAL).await;
-    }
-}
-
-/// Wall-clock time spent in sessions, including time asleep, that is not exported yet.
-#[derive(Default)]
-struct SessionClock {
-    active: usize,
-    since: Option<jiff::Timestamp>,
-    pending: jiff::SignedDuration,
-}
-
-impl SessionClock {
-    fn settle(&mut self) {
-        let now = jiff::Timestamp::now();
-
-        if let Some(since) = self.since.replace(now) {
-            self.pending += now.duration_since(since).max(jiff::SignedDuration::ZERO);
-        }
-    }
-
-    /// Takes the whole seconds spent in sessions so far.
-    fn take_secs(&mut self) -> u64 {
-        if self.active > 0 {
-            self.settle();
-        }
-
-        let secs = self.pending.as_secs().max(0);
-        self.pending -= jiff::SignedDuration::from_secs(secs);
-
-        secs as u64
-    }
-}
-
-impl Session {
-    fn start(sessions: Arc<parking_lot::Mutex<SessionClock>>) -> Self {
-        {
-            let mut clock = sessions.lock();
-            if clock.active == 0 {
-                clock.since = Some(jiff::Timestamp::now());
-            }
-            clock.active += 1;
-        }
-
-        Self { sessions }
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        let mut clock = self.sessions.lock();
-        clock.settle();
-        clock.active -= 1;
-        if clock.active == 0 {
-            clock.since = None;
-        }
     }
 }
 
