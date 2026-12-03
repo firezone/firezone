@@ -208,7 +208,9 @@ async fn connect(
 /// reconfigured, before another attempt means anything.
 const CERTIFICATE_REJECTION_CODES: &[&str] = &[
     "certificate_revoked",
+    "device_certificate_required",
     "device_identity_conflict",
+    "device_key_conflict",
     "device_untrusted",
     "invalid_certificate",
     "invalid_x509_identity",
@@ -251,6 +253,8 @@ pub enum Error {
     /// It words its rejections for the user, so anything we wrap around one only repeats it.
     #[error("{0}")]
     CertificateRejected(String),
+    #[error("This device could not get its certificate: {0}")]
+    EnrollmentFailed(String),
     #[error("The connection to the Firezone Portal was lost and could not be restored")]
     MaxRetriesReached {
         #[source]
@@ -277,6 +281,7 @@ impl Error {
             Error::ClientCertificateSigningFailed(_) => false,
             // The certificate is the credential the portal refused, so a new token cannot help.
             Error::CertificateRejected(_) => false,
+            Error::EnrollmentFailed(_) => false,
             Error::MaxRetriesReached { .. } => false,
             Error::InvalidConfiguration(_) => false,
             Error::FatalIo(_) => false,
@@ -435,6 +440,17 @@ impl InternalError {
             .downcast_ref::<client_tls_identity::SigningError>()?;
 
         Some(error)
+    }
+
+    /// Whether the portal refused the client certificate in a way that a new one can fix.
+    fn is_certificate_invalid(&self) -> bool {
+        let Self::WebSocket(tungstenite::Error::Http(response)) = self else {
+            return false;
+        };
+
+        ProblemDetails::from_response(response)
+            .and_then(|problem| problem.code)
+            .is_some_and(|code| code == "device_certificate_invalid")
     }
 
     /// Parses a Retry-After header value into a Duration.
@@ -623,8 +639,8 @@ where
     {
         let client_tls_config = self.client_tls_auth.client_config();
         let endpoint = self
-            .login
-            .to_url(params, client_tls_config.as_deref())
+            .client_tls_auth
+            .dial_url(&self.login, params)
             .map(|url| {
                 let host = url.host_str().expect("LoginUrl has a host").to_owned();
                 let resolve = resolve(host.clone());
@@ -653,6 +669,8 @@ where
                 if let Err(e) = closing.await {
                     tracing::debug!("Failed to gracefully close connection: {e:#}");
                 }
+
+                let client_tls_config = client_tls_config.await;
 
                 let port = url.port().unwrap_or(443);
                 let addresses = resolve.await;
@@ -721,6 +739,11 @@ where
     }
 
     pub fn poll(&mut self, cx: &mut Context) -> Poll<Result<Event<TInboundMsg>, Error>> {
+        if let Err(e) = self.client_tls_auth.poll(cx) {
+            self.state = State::Closed;
+            return Poll::Ready(Err(e));
+        }
+
         loop {
             // First, check if we are connected.
             let Connected {
@@ -779,6 +802,10 @@ where
                         )));
                     }
                     Poll::Ready(Err(e)) => {
+                        if e.is_certificate_invalid() {
+                            self.client_tls_auth.reject();
+                        }
+
                         let backoff = match e.parse_retry_after_header() {
                             Some(duration) => duration,
                             None => {

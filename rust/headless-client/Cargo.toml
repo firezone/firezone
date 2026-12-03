@@ -14,6 +14,9 @@ backoff = { workspace = true }
 bin-shared = { workspace = true }
 clap = { workspace = true, features = ["derive", "env", "string"] }
 client-shared = { workspace = true }
+client-tls-identity = { workspace = true }
+device-key = { workspace = true }
+firezone-tls-identity = { workspace = true }
 flow-log-upload = { workspace = true }
 flow-log-writer = { workspace = true }
 futures = { workspace = true }
@@ -40,6 +43,7 @@ url = { workspace = true }
 x509-keystore = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+device-key-linux = { workspace = true }
 mimalloc = { workspace = true, features = ["local_dynamic_tls"] } # `local_dynamic_tls` keeps the allocator's TLS model compatible with our static musl builds.
 nix = { workspace = true, features = ["fs", "user", "socket"] }
 sd-notify = { workspace = true }

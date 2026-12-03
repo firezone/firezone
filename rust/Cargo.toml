@@ -138,6 +138,7 @@ deadline-map = { path = "libs/connlib/deadline-map" }
 derive_more = { version = "2.1.1", default-features = false }
 desktop-notifications = { path = "libs/desktop-notifications" }
 device-key = { path = "libs/device-key" }
+device-key-linux = { path = "libs/device-key-linux" }
 dirs = "7.0.0"
 divan = "0.1.21"
 dns-over-tcp = { path = "libs/connlib/dns-over-tcp" }
@@ -149,6 +150,7 @@ etc-hosts-dns-client = { path = "libs/connlib/etc-hosts-dns-client" }
 eventloop-budget = { path = "libs/eventloop-budget" }
 fast-random-state = { path = "libs/fast-random-state" }
 fastrand = "2.3.0"
+firezone-tls-identity = { path = "libs/firezone-tls-identity" }
 flow-log-spool = { path = "libs/flow-log-spool" }
 flow-log-upload = { path = "libs/flow-log-upload" }
 flow-log-writer = { path = "libs/flow-log-writer" }

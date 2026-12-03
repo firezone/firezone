@@ -5,7 +5,8 @@
 //! We must tell Windows explicitly when our service is stopping.
 
 use anyhow::{Context as _, Result, bail};
-use std::path::Path;
+use device_key::DeviceKey;
+use std::{path::Path, sync::Arc};
 
 /// Protected DACL granting Full Access to `LocalSystem` and
 /// `BUILTIN\Administrators` only.
@@ -71,4 +72,9 @@ pub(crate) fn write_token(path: &Path, token: &str) -> Result<()> {
 #[expect(clippy::unnecessary_wraps)]
 pub(crate) fn notify_service_controller() -> Result<()> {
     Ok(())
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "Linux keeps a device key")]
+pub(crate) fn device_key(_: &Path) -> Result<Option<Arc<dyn DeviceKey>>> {
+    Ok(None)
 }

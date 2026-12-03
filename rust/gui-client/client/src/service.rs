@@ -987,7 +987,7 @@ impl<'a> Handler<'a> {
             },
         )
         .context("Failed to create `LoginUrl`")?;
-        let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
+        let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref(), None)?;
 
         let portal = PortalSocket::disconnected(
             url,

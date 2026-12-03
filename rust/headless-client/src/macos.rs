@@ -1,5 +1,6 @@
 use anyhow::Result;
-use std::path::Path;
+use device_key::DeviceKey;
+use std::{path::Path, sync::Arc};
 
 // The return value is useful on Linux
 #[expect(clippy::unnecessary_wraps)]
@@ -48,4 +49,9 @@ pub(crate) fn write_token(path: &Path, token: &str) -> Result<()> {
 pub(crate) fn notify_service_controller() -> Result<()> {
     // No equivalent to sd_notify on macOS
     Ok(())
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "Linux keeps a device key")]
+pub(crate) fn device_key(_: &Path) -> Result<Option<Arc<dyn DeviceKey>>> {
+    Ok(None)
 }

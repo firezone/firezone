@@ -675,7 +675,7 @@ fn connect(
         device_info,
     )
     .context("Failed to create login URL")?;
-    let client_tls_auth = portal_socket::ClientTlsAuth::new(tls_identity.as_ref())?;
+    let client_tls_auth = portal_socket::ClientTlsAuth::new(tls_identity.as_ref(), None)?;
 
     let portal = PortalSocket::disconnected(
         url,

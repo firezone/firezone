@@ -530,6 +530,7 @@ async fn connect_with_zero_backoff_resets_reconnect_backoff() {
 #[test_case(r#"{"status":403,"detail":"This device's certificate has been revoked.","code":"certificate_revoked"}"# => "This device's certificate has been revoked."; "a revoked certificate")]
 #[test_case(r#"{"status":403,"detail":"This device is not trusted.","code":"device_untrusted"}"# => "This device is not trusted."; "an untrusted device")]
 #[test_case(r#"{"status":409,"detail":"Different hardware.","code":"device_identity_conflict"}"# => "Different hardware."; "a conflicting device identity")]
+#[test_case(r#"{"status":409,"detail":"Another key.","code":"device_key_conflict"}"# => "Another key."; "a conflicting device key")]
 #[test_case(r#"{"status":403,"detail":"This device's certificate does not identify an active user authorized to access this Firezone account. Please contact your administrator.","code":"x509_user_not_authorized"}"# => "This device's certificate does not identify an active user authorized to access this Firezone account. Please contact your administrator."; "an unauthorized X.509 user")]
 #[test_case(r#"{"status":403,"detail":"Incomplete identity.","code":"invalid_x509_identity"}"# => "Incomplete identity."; "invalid X.509 identity claims")]
 #[test_case(r#"{"status":403,"detail":"Provider disabled.","code":"x509_authentication_disabled"}"# => "Provider disabled."; "a disabled X.509 provider")]
@@ -550,6 +551,7 @@ async fn portal_rejection_is_terminal(problem_details: &str) -> String {
 
 #[test_case(r#"{"status":403,"detail":"The account is disabled","code":"account_disabled"}"#; "a code that names neither the token nor the certificate")]
 #[test_case(r#"{"status":403,"detail":"Something new","code":"a_code_from_a_newer_portal"}"#; "a code the client does not know")]
+#[test_case(r#"{"status":403,"detail":"Expired.","code":"device_certificate_invalid"}"#; "a certificate that a new one replaces")]
 #[tokio::test]
 async fn portal_rejection_is_retried(problem_details: &str) {
     let port = http_problem_details_server(problem_details).await;
@@ -612,7 +614,7 @@ fn client_tls_auth() -> ClientTlsAuth {
     )
     .unwrap();
 
-    ClientTlsAuth::new(Some(&certificate)).unwrap()
+    ClientTlsAuth::new(Some(&certificate), None).unwrap()
 }
 
 #[derive(Debug)]

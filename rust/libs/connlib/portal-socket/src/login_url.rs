@@ -164,32 +164,35 @@ impl<TFinish> LoginUrl<TFinish>
 where
     TFinish: IntoIterator<Item = (&'static str, String)>,
 {
-    pub(super) fn to_url(
-        &self,
-        params: TFinish,
-        client_tls_config: Option<&rustls::ClientConfig>,
-    ) -> Result<Url, LoginUrlError<url::ParseError>> {
+    /// The URL for connections that authenticate with the token alone.
+    pub(super) fn token_url(&self, params: TFinish) -> Url {
         let mut url = self.url.clone();
-        if client_tls_config.is_some() {
-            if url.scheme() != "wss" {
-                return Err(LoginUrlError::InsecureUrlWithCertificate(
-                    url.scheme().to_owned(),
-                ));
-            }
+        url.query_pairs_mut().extend_pairs(params);
 
-            // Hosted portals request client certificates on a separate host.
-            let mtls_host = match url.host_str() {
-                Some("api.firez.one") => Some("mtls.firez.one"),
-                Some("api.firezone.dev") => Some("mtls.firezone.dev"),
-                Some("eu.api.firezone.dev") => Some("eu.mtls.firezone.dev"),
-                _ => None,
-            };
-            if let Some(host) = mtls_host {
-                url.set_host(Some(host))
-                    .map_err(LoginUrlError::InvalidUrl)?;
-            }
+        url
+    }
+
+    /// The URL for connections that also present a client certificate.
+    ///
+    /// Hosted portals request client certificates on a separate host.
+    pub(super) fn mtls_url(&self, params: TFinish) -> Result<Url, LoginUrlError<url::ParseError>> {
+        let mut url = self.url.clone();
+        if url.scheme() != "wss" {
+            return Err(LoginUrlError::InsecureUrlWithCertificate(
+                url.scheme().to_owned(),
+            ));
         }
 
+        let mtls_host = match url.host_str() {
+            Some("api.firez.one") => Some("mtls.firez.one"),
+            Some("api.firezone.dev") => Some("mtls.firezone.dev"),
+            Some("eu.api.firezone.dev") => Some("eu.mtls.firezone.dev"),
+            _ => None,
+        };
+        if let Some(host) = mtls_host {
+            url.set_host(Some(host))
+                .map_err(LoginUrlError::InvalidUrl)?;
+        }
         url.query_pairs_mut().extend_pairs(params);
 
         Ok(url)
@@ -345,10 +348,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            login_url
-                .to_url(PublicKeyParam([0; 32]), None)
-                .unwrap()
-                .path(),
+            login_url.token_url(PublicKeyParam([0; 32])).path(),
             "/client/v5/websocket"
         )
     }
@@ -362,7 +362,7 @@ mod tests {
             Some("uuid".to_owned()),
         )
         .unwrap();
-        let url = login_url.to_url(PublicKeyParam([0; 32]), None).unwrap();
+        let url = login_url.token_url(PublicKeyParam([0; 32]));
 
         assert_eq!(url.path(), "/gateway/v4/websocket");
         assert_eq!(
@@ -391,10 +391,8 @@ mod tests {
         .unwrap();
         let params = PublicKeyParam([0; 32]);
 
-        let url = login
-            .to_url(params.clone(), Some(&client_tls_config()))
-            .unwrap();
-        let api_url = login.to_url(params, None).unwrap();
+        let url = login.mtls_url(params.clone()).unwrap();
+        let api_url = login.token_url(params);
 
         assert_eq!(url.host_str(), Some("mtls.firez.one"));
         assert_eq!(url.port(), Some(444));
@@ -414,9 +412,9 @@ mod tests {
         .unwrap();
 
         let params = PublicKeyParam([0; 32]);
-        assert!(login.to_url(params.clone(), None).is_ok());
+        assert_eq!(login.token_url(params.clone()).scheme(), "ws");
         assert!(matches!(
-            login.to_url(params, Some(&client_tls_config())),
+            login.mtls_url(params),
             Err(LoginUrlError::InsecureUrlWithCertificate(_))
         ));
     }
@@ -432,19 +430,6 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
-            login_url.to_url(NoParams, None).unwrap().path(),
-            "/relay/v2/websocket"
-        )
-    }
-
-    fn client_tls_config() -> rustls::ClientConfig {
-        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(rustls::RootCertStore::empty())
-        .with_no_client_auth()
+        assert_eq!(login_url.token_url(NoParams).path(), "/relay/v2/websocket")
     }
 }
