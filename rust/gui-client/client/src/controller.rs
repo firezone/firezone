@@ -64,7 +64,6 @@ pub struct Controller<I: GuiIntegration> {
     telemetry_allowed: bool,
     updates_rx: Option<ReceiverStream<Option<updates::Release>>>,
     uptime: uptime::Tracker,
-    metrics_exporter: otel_metrics_export::Exporter,
 
     gui_ipc_clients: BoxStream<
         'static,
@@ -230,7 +229,6 @@ impl<I: GuiIntegration> Controller<I> {
         telemetry_allowed: bool,
         updates_rx: mpsc::Receiver<Option<updates::Release>>,
         gui_ipc: ipc::Server,
-        metrics_exporter: otel_metrics_export::Exporter,
     ) -> Result<()> {
         tracing::debug!("Starting new instance of `Controller`");
 
@@ -319,7 +317,6 @@ impl<I: GuiIntegration> Controller<I> {
             telemetry_allowed,
             updates_rx,
             uptime: Default::default(),
-            metrics_exporter,
             gui_ipc_clients: stream::unfold(gui_ipc, |mut gui_ipc| async move {
                 let result = gui_ipc
                     .next_client_split()
@@ -909,7 +906,6 @@ impl<I: GuiIntegration> Controller<I> {
                 return Ok(ControlFlow::Break(()));
             }
             service::ServerMsg::Hello { .. } => {}
-            service::ServerMsg::MetricsConfig(config) => self.metrics_exporter.set_config(config),
             service::ServerMsg::AdvancedSettingsApplied(Ok(new)) => {
                 self.advanced_settings = new;
                 if let Err(e) = self
@@ -3319,7 +3315,6 @@ mod tests {
                 false,
                 updates_rx,
                 gui_ipc_server,
-                otel_metrics_export::Exporter::spawn(Arc::new(socket_factory::tcp)),
             ));
 
             TestController {

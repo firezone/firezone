@@ -23,7 +23,7 @@ use client_ipc::{self as ipc, ClientRead, ClientWrite, SocketId};
 use futures::SinkExt as _;
 use gui_ipc_msg::{ClientMsg, ServerError, ServerMsg};
 use logging::err_with_src;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tauri::Manager;
 use tauri_specta::Event;
 use tokio::{runtime::Runtime, sync::mpsc};
@@ -305,15 +305,6 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
         SingleInstance::SecondHandedOff => bail!(AlreadyRunning),
     };
 
-    otel_metrics_export::install_meter_provider(|builder| {
-        builder.with_resource(telemetry::otel::default_resource_with([
-            otel_attributes::KeyValue::new("service.name", "firezone-gui-client"),
-            otel_attributes::service_version!(),
-        ]))
-    });
-    let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(socket_factory::tcp));
-    let controller_metrics_exporter = metrics_exporter.handle();
-
     let general_settings = settings::load_general_settings().unwrap_or_default();
     let developer_settings = settings::load_developer_settings().unwrap_or_default();
 
@@ -421,7 +412,6 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             config.telemetry_allowed,
             updates_rx,
             gui_ipc,
-            controller_metrics_exporter,
         ));
 
         anyhow::Ok(ctrl_task)
@@ -492,13 +482,6 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             .context("Controller failed to exit within 5s after OS-eventloop finished")?
             .context("Controller panicked")?
             .context("Controller failed")?;
-
-        if tokio::time::timeout(Duration::from_secs(3), metrics_exporter)
-            .await
-            .is_err()
-        {
-            tracing::debug!("Final metrics export timed out");
-        }
 
         anyhow::Ok(())
     })?;

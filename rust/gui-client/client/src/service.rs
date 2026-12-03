@@ -137,8 +137,6 @@ pub enum ServerMsg {
     /// "Firezone is updating, please restart the GUI" instead of an error like,
     /// "IPC connection closed".
     TerminatingGracefully,
-    /// The metrics config of the latest session, for the GUI to export its own metrics with.
-    MetricsConfig(Option<otel_metrics_export::Config>),
 }
 
 impl ServerMsg {
@@ -277,7 +275,6 @@ struct Handler<'a> {
     ipc_tx: ipc::ServerWrite<ServerMsg>,
     log_filter_reloader: &'a FilterReloadHandle,
     metrics_exporter: &'a otel_metrics_export::Exporter,
-    metrics_config: BoxStream<'static, Option<otel_metrics_export::Config>>,
     advanced_settings: AdvancedSettings,
     mdm_settings: MdmSettings,
     session: Session,
@@ -457,7 +454,6 @@ enum Event {
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
     Resumed(Result<()>),
-    MetricsConfig(Option<otel_metrics_export::Config>),
 }
 
 // Open to better names
@@ -558,7 +554,6 @@ impl<'a> Handler<'a> {
             ipc_tx,
             log_filter_reloader,
             metrics_exporter,
-            metrics_config: metrics_exporter.config_updates().boxed(),
             advanced_settings,
             mdm_settings,
             session: Session::None,
@@ -635,11 +630,6 @@ impl<'a> Handler<'a> {
                 }
                 Event::Resumed(Err(e)) => {
                     tracing::warn!("Error while listening for resume events: {e:#}")
-                }
-                Event::MetricsConfig(config) => {
-                    if let Err(e) = self.send_ipc(ServerMsg::MetricsConfig(config)).await {
-                        tracing::debug!("Failed to send metrics config to GUI: {e:#}");
-                    }
                 }
                 Event::NetworkChanged(Ok(())) => self.reset_session("network changed").await,
                 Event::Resumed(Ok(())) => self.reset_session("resumed from sleep").await,
@@ -718,10 +708,6 @@ impl<'a> Handler<'a> {
 
         if let Poll::Ready(Some(result)) = self.resume_notifier.poll_next_unpin(cx) {
             return Poll::Ready(Event::Resumed(result));
-        }
-
-        if let Poll::Ready(Some(config)) = self.metrics_config.poll_next_unpin(cx) {
-            return Poll::Ready(Event::MetricsConfig(config));
         }
 
         // `FramedRead::next` is cancel-safe.
