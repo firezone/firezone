@@ -92,12 +92,21 @@ struct Connected<TOutboundMsg> {
 }
 
 impl<T> Connected<T> {
-    fn record_end(&self, reason: &'static str) {
+    fn record_end(&self, reason: DisconnectReason) {
+        let error_type = match reason {
+            DisconnectReason::ClosedByPortal | DisconnectReason::ClosedLocally => None,
+            DisconnectReason::Timeout
+            | DisconnectReason::NetworkError
+            | DisconnectReason::InvalidToken
+            | DisconnectReason::CertificateRevoked
+            | DisconnectReason::Other => Some(otel_attributes::error_type(<&str>::from(reason))),
+        };
+
         otel_instruments::portal_connection_duration().record(
             jiff::Timestamp::now()
                 .duration_since(self.connected_at)
                 .as_secs_f64(),
-            &[opentelemetry::KeyValue::new("reason", reason)],
+            error_type.as_slice(),
         );
     }
 }
@@ -321,10 +330,64 @@ enum InternalError {
     ReadTimeout,
 }
 
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+enum ConnectFailureReason {
+    NoAddresses,
+    Timeout,
+    NetworkError,
+    Tls,
+    #[strum(serialize = "http_4xx")]
+    Http4xx,
+    #[strum(serialize = "http_5xx")]
+    Http5xx,
+    #[strum(serialize = "_OTHER")]
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+enum DisconnectReason {
+    Timeout,
+    NetworkError,
+    InvalidToken,
+    CertificateRevoked,
+    ClosedByPortal,
+    ClosedLocally,
+    #[strum(serialize = "_OTHER")]
+    Other,
+}
+
 impl InternalError {
-    fn disconnect_reason(&self) -> &'static str {
+    fn connect_failure_reason(&self) -> ConnectFailureReason {
         match self {
-            Self::ReadTimeout => "timeout",
+            Self::NoAddresses => ConnectFailureReason::NoAddresses,
+            Self::ConnectTimeout => ConnectFailureReason::Timeout,
+            Self::SocketConnection(_) | Self::WebSocket(tungstenite::Error::Io(_)) => {
+                ConnectFailureReason::NetworkError
+            }
+            Self::WebSocket(tungstenite::Error::Tls(_)) => ConnectFailureReason::Tls,
+            Self::WebSocket(tungstenite::Error::Http(response))
+                if response.status().is_client_error() =>
+            {
+                ConnectFailureReason::Http4xx
+            }
+            Self::WebSocket(tungstenite::Error::Http(response))
+                if response.status().is_server_error() =>
+            {
+                ConnectFailureReason::Http5xx
+            }
+            Self::WebSocket(_)
+            | Self::Serde(_)
+            | Self::WsClose(_)
+            | Self::StreamClosed
+            | Self::ReadTimeout => ConnectFailureReason::Other,
+        }
+    }
+
+    fn disconnect_reason(&self) -> DisconnectReason {
+        match self {
+            Self::ReadTimeout => DisconnectReason::Timeout,
             Self::WsClose(frame) => close_frame_reason(frame.as_ref()),
             Self::StreamClosed
             | Self::WebSocket(
@@ -335,12 +398,12 @@ impl InternalError {
                 | tungstenite::Error::Protocol(
                     tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
                 ),
-            ) => "network_error",
+            ) => DisconnectReason::NetworkError,
             Self::WebSocket(_)
             | Self::Serde(_)
             | Self::SocketConnection(_)
             | Self::NoAddresses
-            | Self::ConnectTimeout => "other",
+            | Self::ConnectTimeout => DisconnectReason::Other,
         }
     }
 
@@ -537,7 +600,7 @@ where
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
             State::Connected(connected) => {
-                connected.record_end("closed_locally");
+                connected.record_end(DisconnectReason::ClosedLocally);
                 close_websocket(connected.stream).boxed()
             }
             State::Connecting(_) | State::Closed => std::future::ready(Ok(())).boxed(),
@@ -563,7 +626,7 @@ where
                 }
 
                 tokio::time::sleep(backoff).await;
-                create_and_connect_websocket(
+                let result = create_and_connect_websocket(
                     url,
                     addresses,
                     host,
@@ -573,7 +636,18 @@ where
                     CONNECT_TIMEOUT,
                     tls_client_config,
                 )
-                .await
+                .await;
+
+                if let Err(e) = &result {
+                    otel_instruments::portal_connect_failures().add(
+                        1,
+                        &[otel_attributes::error_type(<&str>::from(
+                            e.connect_failure_reason(),
+                        ))],
+                    );
+                }
+
+                result
             }
         }));
         self.last_url = Some(url);
@@ -607,7 +681,7 @@ where
         match mem::replace(&mut self.state, State::Closed) {
             State::Connecting(_) => return Err(Connecting),
             State::Connected(connected) => {
-                connected.record_end("closed_locally");
+                connected.record_end(DisconnectReason::ClosedLocally);
                 self.state = State::Closing(close_websocket(connected.stream).boxed());
             }
             State::Closing(stream) => {
@@ -853,18 +927,18 @@ where
     }
 }
 
-fn close_frame_reason(frame: Option<&CloseFrame>) -> &'static str {
+fn close_frame_reason(frame: Option<&CloseFrame>) -> DisconnectReason {
     match frame.and_then(Error::from_close_frame) {
-        Some(Error::InvalidToken) => "invalid_token",
-        Some(Error::CertificateRejected(_)) => "certificate_revoked",
-        _ => "closed_by_portal",
+        Some(Error::InvalidToken) => DisconnectReason::InvalidToken,
+        Some(Error::CertificateRejected(_)) => DisconnectReason::CertificateRevoked,
+        _ => DisconnectReason::ClosedByPortal,
     }
 }
 
 impl<TOutboundMsg, TInboundMsg, TFinish> Drop for PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
     fn drop(&mut self) {
         if let State::Connected(connected) = &self.state {
-            connected.record_end("closed_locally");
+            connected.record_end(DisconnectReason::ClosedLocally);
         }
     }
 }
