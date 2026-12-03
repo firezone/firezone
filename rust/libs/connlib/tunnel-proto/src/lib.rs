@@ -33,7 +33,6 @@ mod malicious_behaviour;
 pub mod messages;
 pub mod otel;
 mod p2p_control;
-pub mod packet_kind;
 mod peer_store;
 mod portal_connection;
 #[cfg(test)]
@@ -58,6 +57,7 @@ pub use dns::DnsResourceRecord;
 pub use gateway::{GatewayState, ResolveDnsRequest, SiteDnsQuery};
 #[cfg(feature = "malicious-behaviour")]
 pub use malicious_behaviour::{Guard as MaliciousBehaviourGuard, MaliciousBehaviour};
+pub use otel_instruments::DropReason;
 pub use unroutable_packet::UnroutablePacket;
 
 // TODO: Evaluate moving the data types shared by `tunnel-proto`, `tunnel`, and

@@ -5,6 +5,7 @@
 mod pipeline;
 
 use std::{
+    io,
     pin::pin,
     sync::{Arc, Weak},
     task::{Context, Poll, ready},
@@ -311,7 +312,7 @@ async fn run(
                 tracing::debug!("Failed to export metrics: {e:#}");
                 export_duration.record(
                     last_export.elapsed().as_secs_f64(),
-                    &otel_attributes::error_layers(&e),
+                    &[otel_attributes::first_io_error_as_error_type(&e)],
                 );
                 continue;
             }
@@ -423,6 +424,7 @@ async fn export(
 
     let response = tokio::time::timeout(EXPORT_TIMEOUT, connection.send(&config.endpoint, request))
         .await
+        .map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))
         .context("Metrics export timed out")??;
 
     Ok(Some(response))

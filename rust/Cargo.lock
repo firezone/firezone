@@ -5838,9 +5838,6 @@ dependencies = [
  "anyhow-ext",
  "ip-packet",
  "opentelemetry",
- "thiserror 2.0.21",
- "tokio-tungstenite",
- "uuid",
 ]
 
 [[package]]
@@ -5867,8 +5864,13 @@ dependencies = [
 name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
+ "anyhow-ext",
  "jiff 1.0.3",
  "opentelemetry",
+ "packet-kind",
+ "smallvec",
+ "strum",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5918,6 +5920,13 @@ name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
+
+[[package]]
+name = "packet-kind"
+version = "0.1.0"
+dependencies = [
+ "opentelemetry",
+]
 
 [[package]]
 name = "page_size"
@@ -6203,6 +6212,7 @@ dependencies = [
  "logging",
  "opentelemetry",
  "os_info",
+ "otel-attributes",
  "otel-instruments",
  "rand 0.10.4",
  "rustls",
@@ -6212,6 +6222,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "socket-factory",
+ "strum",
  "test-case",
  "thiserror 2.0.21",
  "tokio",
@@ -7746,6 +7757,7 @@ dependencies = [
  "libc",
  "memchr",
  "opentelemetry",
+ "otel-attributes",
  "otel-instruments",
  "parking_lot",
  "quinn-udp",
@@ -9199,7 +9211,6 @@ dependencies = [
  "futures",
  "ip-packet",
  "libc",
- "opentelemetry",
  "otel-instruments",
  "tokio",
  "tracing",
@@ -9405,6 +9416,7 @@ dependencies = [
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
+ "packet-kind",
  "proptest",
  "rand 0.10.4",
  "rangemap",

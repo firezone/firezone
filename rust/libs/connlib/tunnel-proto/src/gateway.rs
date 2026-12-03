@@ -6,6 +6,7 @@ use peer_batch::{Decision, PeerBatch};
 
 pub(crate) use crate::gateway::client_on_gateway::ClientOnGateway;
 
+use crate::DropReason;
 use crate::authorization_rejections::AuthorizationRejections;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::gateway::client_on_gateway::{
@@ -18,7 +19,7 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
 use crate::unroutable_packet::UnroutablePacket;
-use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control, packet_kind};
+use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{ClientId, IceCandidate, PublicKey, RelayId, ResourceId};
 use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};
@@ -223,6 +224,7 @@ impl GatewayState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
+            .context(DropReason::DecapsulationFailed)
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
