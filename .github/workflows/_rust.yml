@@ -294,13 +294,13 @@ jobs:
           cat instructions/*.txt > instructions.txt
 
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            # Instruction counts are deterministic, so any increase beyond 1% is a regression.
+            # Instruction counts are deterministic, so any increase beyond 1% over the latest run is a regression.
             branch=(
               --branch main
               --thresholds-reset
               --threshold-measure instructions
               --threshold-test percentage
-              --threshold-max-sample-size 64
+              --threshold-max-sample-size 1
               --threshold-upper-boundary 0.01
             )
           else
