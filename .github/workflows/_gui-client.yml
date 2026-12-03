@@ -415,6 +415,13 @@ jobs:
       - name: Test installation
         shell: powershell
         run: ../../scripts/tests/gui-client-install-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+      - name: Test uninstall
+        shell: powershell
+        run: ../../scripts/tests/gui-client-uninstall-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+      - name: Dump uninstall.log
+        if: always()
+        shell: bash
+        run: cat uninstall.log || true
       - name: Dump install.log
         if: always()
         shell: bash
@@ -461,13 +468,6 @@ jobs:
           ARCH: ${{ matrix.arch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ../../scripts/tests/gui-client-upgrade-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
-      - name: Test uninstall
-        shell: powershell
-        run: ../../scripts/tests/gui-client-uninstall-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
-      - name: Dump uninstall.log
-        if: always()
-        shell: bash
-        run: cat uninstall.log || true
       - name: Dump MsiInstaller event log
         if: always()
         shell: pwsh
@@ -500,6 +500,8 @@ jobs:
           path: ${{ runner.temp }}/deb
       - name: Test installation
         run: ../../scripts/tests/gui-client-install-linux-deb.sh "${{ runner.temp }}/deb/${{ env.DEB_NAME }}.deb"
+      - name: Test removal
+        run: ../../scripts/tests/gui-client-uninstall-linux-deb.sh
 
   upgrade-linux:
     name: upgrade-${{ matrix.runs-on }}
@@ -529,8 +531,6 @@ jobs:
           ARCH: ${{ matrix.arch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ../../scripts/tests/gui-client-upgrade-linux-deb.sh "${{ runner.temp }}/deb/${{ env.DEB_NAME }}.deb"
-      - name: Test removal
-        run: ../../scripts/tests/gui-client-uninstall-linux-deb.sh
 
   regenerate-apt-index:
     needs: build
