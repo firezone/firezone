@@ -147,11 +147,7 @@ where
                                 .iter()
                                 .map(CoalescedPacket::num_segments)
                                 .sum::<usize>();
-                            dropped_packets.record_tun_write_failure(
-                                &e,
-                                e.raw_os_error() == Some(libc::ENOSPC),
-                                dropped as u64,
-                            );
+                            dropped_packets.record_tun_write_failure(&e, dropped as u64);
 
                             if e.raw_os_error() == Some(libc::ENOSPC) {
                                 // The TUN queue is full; like any congested device, dropping is by design.

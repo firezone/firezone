@@ -161,11 +161,18 @@ fn copy_packet(pkt: &wintun::Packet, buf: &mut [u8]) -> Option<usize> {
 }
 
 fn io_error(e: wintun::Error) -> io::Error {
-    if let wintun::Error::Io(e) = e {
-        return e;
+    // See <https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499->.
+    const ERROR_BUFFER_OVERFLOW: i32 = 0x6F;
+
+    let wintun::Error::Io(e) = e else {
+        return io::Error::other(e);
+    };
+
+    if e.raw_os_error() == Some(ERROR_BUFFER_OVERFLOW) {
+        return io::Error::new(io::ErrorKind::StorageFull, e);
     }
 
-    io::Error::other(e)
+    e
 }
 
 impl tun::Tun for Io {
@@ -322,11 +329,7 @@ where
                     }
                     Err(e) => {
                         record_write_retries(&write_retry_histogram, attempt);
-                        dropped_packets_counter.record_tun_write_failure(
-                            &e,
-                            is_ring_full(&e),
-                            num_segments as u64,
-                        );
+                        dropped_packets_counter.record_tun_write_failure(&e, num_segments as u64);
 
                         if is_ring_full(&e) {
                             // The ring buffer is still full after all retries; dropping is by design, like for any congested network device.
@@ -349,10 +352,7 @@ where
 ///
 /// Dropping in this case is expected back-pressure; any other error is a genuine failure.
 fn is_ring_full(e: &io::Error) -> bool {
-    // See <https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499->.
-    const ERROR_BUFFER_OVERFLOW: i32 = 0x6F;
-
-    e.raw_os_error() == Some(ERROR_BUFFER_OVERFLOW)
+    e.kind() == io::ErrorKind::StorageFull
 }
 
 /// Briefly back off after a full ring buffer before trying again.

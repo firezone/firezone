@@ -69,8 +69,8 @@ pub fn connection_agent(agent: &'static str) -> KeyValue {
     KeyValue::new("connection.agent", agent)
 }
 
-pub fn io_error_code(e: &io::Error) -> KeyValue {
-    KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64)
+pub fn io_error_code(e: &io::Error) -> Option<KeyValue> {
+    Some(KeyValue::new("error.code", e.raw_os_error()? as i64))
 }
 
 pub fn io_error_type(e: &io::Error) -> KeyValue {

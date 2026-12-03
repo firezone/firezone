@@ -66,11 +66,7 @@ where
                             }
                             Err(e) => {
                                 record_write_retries(&write_retry_histogram, attempt);
-                                dropped_packets_counter.record_tun_write_failure(
-                                    &e,
-                                    is_queue_full(&e),
-                                    1,
-                                );
+                                dropped_packets_counter.record_tun_write_failure(&e, 1);
 
                                 if is_queue_full(&e) {
                                     // The TUN queue is still full after all retries; dropping is by design, like for any congested network device.

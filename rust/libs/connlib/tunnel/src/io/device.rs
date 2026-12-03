@@ -114,7 +114,7 @@ impl Device {
                 Direction::Transmit,
                 tunnel_proto::DropReason::QueueFull,
                 batch.len() as u64,
-                &[],
+                [],
             );
             tracing::trace!(
                 num_packets = batch.len(),

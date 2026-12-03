@@ -41,11 +41,7 @@ where
                         })
                         .await
                     {
-                        dropped_packets_counter.record_tun_write_failure(
-                            &e,
-                            e.raw_os_error() == Some(libc::ENOSPC),
-                            1,
-                        );
+                        dropped_packets_counter.record_tun_write_failure(&e, 1);
                         tracing::warn!("Failed to write to TUN FD: {e}");
                     }
                 }

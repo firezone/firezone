@@ -267,7 +267,7 @@ impl Sockets {
                 otel_instruments::Direction::Transmit,
                 tunnel_proto::DropReason::QueueFull,
                 1,
-                &[],
+                [],
             );
             tracing::trace!(dst = %transmit.dst, "UDP socket is full; dropping datagram");
             return;
@@ -630,8 +630,10 @@ impl ThreadedUdpSocket {
                                         otel::attr::network_io_direction_transmit(),
                                         otel::attr::network_type_for_addr(preferred_addr),
                                         otel::attr::io_error_type(io),
-                                        otel::attr::io_error_code(io),
-                                    ],
+                                    ]
+                                    .into_iter()
+                                    .chain(otel::attr::io_error_code(io))
+                                    .collect::<Vec<_>>(),
                                 );
                             }
 
@@ -698,8 +700,10 @@ impl ThreadedUdpSocket {
                                                 otel::attr::network_io_direction_receive(),
                                                 otel::attr::network_type_for_addr(preferred_addr),
                                                 otel::attr::io_error_type(io),
-                                                otel::attr::io_error_code(io),
-                                            ],
+                                            ]
+                                            .into_iter()
+                                            .chain(otel::attr::io_error_code(io))
+                                            .collect::<Vec<_>>(),
                                         );
                                     }
 

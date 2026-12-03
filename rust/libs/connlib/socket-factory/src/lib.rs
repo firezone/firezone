@@ -588,7 +588,7 @@ impl PerfUdpSocket {
                         otel_instruments::Direction::Transmit,
                         otel_instruments::DropReason::DestinationUnreachable,
                         chunk.datagram_count() as u64,
-                        &[otel_attributes::io_error_code(&e)],
+                        otel_attributes::io_error_code(&e),
                     );
                     self.record_send_blocked_duration(
                         blocked_since.take(),

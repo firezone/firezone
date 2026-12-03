@@ -43,7 +43,7 @@ impl UniquePacketBuffer {
                 otel_instruments::Direction::Transmit,
                 crate::DropReason::BufferFull,
                 1,
-                &[otel::attr::network_type_for_packet(&new)],
+                [otel::attr::network_type_for_packet(&new)],
             );
         }
 

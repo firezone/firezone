@@ -42,7 +42,7 @@ impl DroppedPackets {
         direction: Direction,
         reason: DropReason,
         num_packets: u64,
-        extra: &[KeyValue],
+        extra: impl IntoIterator<Item = KeyValue>,
     ) {
         let mut attributes = SmallVec::<[KeyValue; 5]>::new();
 
@@ -67,7 +67,7 @@ impl DroppedPackets {
             },
         ));
         attributes.push(KeyValue::new("error.type", reason));
-        attributes.extend(extra.iter().cloned());
+        attributes.extend(extra);
 
         self.0.add(num_packets, &attributes);
     }
@@ -86,29 +86,30 @@ impl DroppedPackets {
             direction,
             DropReason::of(error),
             num_packets as u64,
-            &[],
+            [],
         );
     }
 
     /// Records packets that failed to be written to the TUN device.
     ///
-    /// `queue_full` classifies the write as dropped due to back-pressure rather than failed.
+    /// A full device queue surfaces as [`io::ErrorKind::StorageFull`] and is recorded as back-pressure rather than a failure.
     #[cold]
     #[inline(never)]
-    pub fn record_tun_write_failure(&self, error: &io::Error, queue_full: bool, num_packets: u64) {
+    pub fn record_tun_write_failure(&self, error: &io::Error, num_packets: u64) {
+        let reason = if error.kind() == io::ErrorKind::StorageFull {
+            DropReason::QueueFull
+        } else {
+            DropReason::TunWriteFailed
+        };
+
         self.record(
             Interface::Tun,
             Direction::Transmit,
-            if queue_full {
-                DropReason::QueueFull
-            } else {
-                DropReason::TunWriteFailed
-            },
+            reason,
             num_packets,
-            &[KeyValue::new(
-                "error.code",
-                error.raw_os_error().unwrap_or_default() as i64,
-            )],
+            error
+                .raw_os_error()
+                .map(|code| KeyValue::new("error.code", code as i64)),
         );
     }
 }
