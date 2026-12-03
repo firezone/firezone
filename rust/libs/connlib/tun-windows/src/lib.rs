@@ -274,7 +274,7 @@ fn send_worker<D>(mut packet_rx: tun::OutboundRx, device: D, should_coalesce_tcp
 where
     D: Device,
 {
-    let batch_size_histogram = otel_instruments::network_packets_batch_count();
+    let batch_size_histogram = otel_instruments::network_packet_batch_count();
     let write_retry_histogram = otel_instruments::network_retries();
     let dropped_packets_counter = otel_instruments::network_packet_dropped();
 

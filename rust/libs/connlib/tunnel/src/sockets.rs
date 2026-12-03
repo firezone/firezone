@@ -147,7 +147,7 @@ impl Sockets {
             overflow_v6: VecDeque::new(),
             bind_errors: VecDeque::new(),
             force_relayed_connections: Arc::default(),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             dropped_packets: otel_instruments::network_packet_dropped(),
             recv_batches: Some(Vec::with_capacity(2 * UDP_RECV_BATCH_LIMIT)),
             returned_recv_batches: Arc::default(),
@@ -275,7 +275,7 @@ impl Sockets {
             return;
         }
 
-        UdpPacketCounts::transmit(&self.packet_counter).record(&transmit.payload);
+        UdpPacketCounts::transmit(&self.packet_counter).record(transmit.dst, &transmit.payload);
 
         let datagram = DatagramOut {
             src: transmit.src,

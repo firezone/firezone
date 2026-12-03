@@ -326,7 +326,7 @@ impl UdpSocket {
 
         PerfUdpSocket {
             pool: SocketPool::new(wildcard, recv_buf_size),
-            batch_histogram: otel_instruments::network_packets_batch_count(),
+            batch_histogram: otel_instruments::network_packet_batch_count(),
             send_retry_histogram: otel_instruments::network_retries(),
             #[cfg(apple)]
             dropped_packets: otel_instruments::network_packet_dropped(),

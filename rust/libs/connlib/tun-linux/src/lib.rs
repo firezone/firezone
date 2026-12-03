@@ -192,7 +192,7 @@ fn tun_send<D>(
 where
     D: Device,
 {
-    let batch_size_histogram = otel_instruments::network_packets_batch_count();
+    let batch_size_histogram = otel_instruments::network_packet_batch_count();
     let dropped_packets_counter = otel_instruments::network_packet_dropped();
 
     tokio::runtime::Builder::new_current_thread()
@@ -284,7 +284,7 @@ fn tun_recv<D>(open: impl FnOnce() -> io::Result<D>, inbound_tx: InboundTx) -> R
 where
     D: Device,
 {
-    let batch_size_histogram = otel_instruments::network_packets_batch_count();
+    let batch_size_histogram = otel_instruments::network_packet_batch_count();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

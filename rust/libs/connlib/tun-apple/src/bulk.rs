@@ -94,7 +94,7 @@ pub fn send<D>(
 where
     D: Device,
 {
-    let batch_count = otel_instruments::network_packets_batch_count();
+    let batch_count = otel_instruments::network_packet_batch_count();
     let dropped_packets = otel_instruments::network_packet_dropped();
 
     let mut coalescer = match max_coalesced_len {
@@ -173,7 +173,7 @@ pub fn recv<D>(open: impl FnOnce() -> io::Result<D>, inbound_tx: tun::InboundTx)
 where
     D: Device,
 {
-    let batch_count = otel_instruments::network_packets_batch_count();
+    let batch_count = otel_instruments::network_packet_batch_count();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -98,7 +98,7 @@ impl Default for CryptoWorkers {
 
 impl CryptoWorkers {
     pub fn with_num_workers(num_workers: usize) -> Self {
-        let packet_counter = otel_instruments::network_packets();
+        let packet_counter = otel_instruments::network_packet_count();
 
         Self {
             workers: Workers {
@@ -418,7 +418,7 @@ fn encrypt(EncryptJob { train, encrypted }: EncryptJob, packet_counter: &Counter
     let mut transmitted = UdpPacketCounts::transmit(packet_counter);
 
     for segment in datagram.packet.chunks(datagram.segment_size) {
-        transmitted.record(segment);
+        transmitted.record(datagram.dst, segment);
     }
 
     // The socket thread stopped if the receiver is gone.

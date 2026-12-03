@@ -149,7 +149,7 @@ impl<TRoleState> Tunnel<TRoleState> {
                 tcp,
                 udp,
             ),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
             additional_host_candidates: Vec::new(),
@@ -351,7 +351,7 @@ impl ClientTunnel {
                 now,
                 anchor,
             ),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
             additional_host_candidates: Vec::new(),
@@ -510,7 +510,7 @@ impl ClientTunnel {
                     let mut jobs = self.io.new_decrypt_jobs(received);
                     let (mut batches, segments) = jobs.split();
                     let mut segments = segments
-                        .inspect(|segment| udp_received.record(segment))
+                        .inspect(|segment| udp_received.record(segment.from(), segment))
                         .peekable();
 
                     while let Some(segment) = segments.next() {
@@ -613,7 +613,7 @@ impl GatewayTunnel {
                 udp_socket_factory,
             ),
             role_state: GatewayState::new(rand::random(), now, anchor),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_tun_packets: DroppedTunPackets::new(),
             additional_host_candidates: Vec::new(),
@@ -757,7 +757,7 @@ impl GatewayTunnel {
                     let mut jobs = self.io.new_decrypt_jobs(received);
                     let (mut batches, segments) = jobs.split();
                     let mut segments = segments
-                        .inspect(|segment| udp_received.record(segment))
+                        .inspect(|segment| udp_received.record(segment.from(), segment))
                         .peekable();
 
                     while let Some(segment) = segments.next() {

@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use anyhow::ErrorExt as _;
 use ip_packet::{IpPacket, IpVersion};
 use opentelemetry::{KeyValue, metrics::Counter};
@@ -35,11 +37,11 @@ impl DroppedTunPackets {
     }
 }
 
-/// Counts UDP packets by their [`Kind`] and adds them to `counter` when dropped.
+/// Counts UDP packets by their [`Kind`] and IP version and adds them to `counter` when dropped.
 pub(crate) struct UdpPacketCounts<'a> {
     counter: &'a Counter<u64>,
     direction: KeyValue,
-    counts: [u64; Kind::ALL.len()],
+    counts: [[u64; 2]; Kind::ALL.len()],
 }
 
 impl<'a> UdpPacketCounts<'a> {
@@ -55,30 +57,38 @@ impl<'a> UdpPacketCounts<'a> {
         Self {
             counter,
             direction,
-            counts: [0; Kind::ALL.len()],
+            counts: [[0; 2]; Kind::ALL.len()],
         }
     }
 
-    pub(crate) fn record(&mut self, packet: &[u8]) {
-        self.counts[packet_kind::classify(packet) as usize] += 1;
+    pub(crate) fn record(&mut self, peer: SocketAddr, packet: &[u8]) {
+        self.counts[packet_kind::classify(packet) as usize][usize::from(peer.is_ipv6())] += 1;
     }
 }
 
 impl Drop for UdpPacketCounts<'_> {
     fn drop(&mut self) {
-        for (kind, count) in Kind::ALL.into_iter().zip(self.counts) {
-            if count == 0 {
-                continue;
-            }
+        for (kind, [ipv4, ipv6]) in Kind::ALL.into_iter().zip(self.counts) {
+            let protocol = otel::attr::network_protocol_name(kind);
 
-            self.counter.add(
-                count,
-                &[
-                    otel::attr::network_protocol_name(kind),
-                    otel::attr::network_transport_udp(),
-                    self.direction.clone(),
-                ],
-            );
+            for (count, network_type) in [
+                (ipv4, otel::attr::network_type_ipv4()),
+                (ipv6, otel::attr::network_type_ipv6()),
+            ] {
+                if count == 0 {
+                    continue;
+                }
+
+                self.counter.add(
+                    count,
+                    &[
+                        protocol.clone(),
+                        otel::attr::network_transport_udp(),
+                        network_type,
+                        self.direction.clone(),
+                    ],
+                );
+            }
         }
     }
 }
