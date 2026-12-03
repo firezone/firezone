@@ -27,7 +27,7 @@ where
     T: AsRawFd + Clone,
 {
     let write_retry_histogram = otel_instruments::network_retries();
-    let dropped_packets_counter = otel_instruments::network_packet_dropped();
+    let dropped_packets_counter = otel_instruments::DroppedPackets::new();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -66,7 +66,12 @@ where
                             }
                             Err(e) => {
                                 record_write_retries(&write_retry_histogram, attempt);
-                                dropped_packets_counter.add(1, &drop_attributes(&e));
+                                dropped_packets_counter.record_error(
+                                    otel_instruments::Interface::Tun,
+                                    otel_instruments::Direction::Transmit,
+                                    &e,
+                                    1,
+                                );
 
                                 if is_queue_full(&e) {
                                     // The TUN queue is still full after all retries; dropping is by design, like for any congested network device.
@@ -137,16 +142,6 @@ fn metric_attributes() -> [KeyValue; 2] {
     [
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "transmit"),
-    ]
-}
-
-/// Attributes for a dropped packet, including the OS error code so queue-full
-/// (`ENOSPC`) drops can be told apart from other write failures.
-fn drop_attributes(e: &io::Error) -> [KeyValue; 3] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
     ]
 }
 

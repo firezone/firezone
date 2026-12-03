@@ -5867,7 +5867,11 @@ dependencies = [
 name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
+ "anyhow-ext",
  "opentelemetry",
+ "smallvec",
+ "strum",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -7742,6 +7746,7 @@ dependencies = [
  "libc",
  "memchr",
  "opentelemetry",
+ "otel-attributes",
  "otel-instruments",
  "parking_lot",
  "quinn-udp",
@@ -9195,7 +9200,6 @@ dependencies = [
  "futures",
  "ip-packet",
  "libc",
- "opentelemetry",
  "otel-instruments",
  "tokio",
  "tracing",
