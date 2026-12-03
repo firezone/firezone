@@ -4,15 +4,16 @@ use std::{
     sync::Arc,
 };
 
+use anyhow::ErrorExt as _;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use tempfile::TempDir;
 
 use device_key::DeviceKey;
 
-use super::{MACHINE_FILE, SOFTWARE_KEY_FILE, load_or_create_in};
+use super::{MACHINE_FILE, SOFTWARE_KEY_FILE, TPM_KEY_FILE, load_or_create_in, unless_refused};
 
 #[test]
-fn creates_a_software_key() {
+fn creates_a_software_key_without_a_tpm() {
     let device = Device::on_machine("machine-a");
 
     device.load_or_create().expect("a key is created");
@@ -118,7 +119,41 @@ fn records_the_machine_of_a_new_software_key() {
     assert!(device.file(MACHINE_FILE).exists());
 }
 
-/// A key directory and a machine ID.
+#[test]
+fn a_tpm_key_that_cannot_be_loaded_stops_the_start() {
+    let device = Device::on_machine("machine-a");
+    std::fs::write(device.file(TPM_KEY_FILE), [0xAA]).expect("the TPM key file is written");
+
+    let error = device
+        .load_or_create()
+        .expect_err("the TPM key does not load");
+
+    assert!(!error.any_is::<super::tpm::Refused>(), "{error:#}");
+    assert!(device.file(TPM_KEY_FILE).exists());
+}
+
+#[test]
+fn a_refused_tpm_key_is_dropped() {
+    let refused = Err(anyhow::Error::new(super::tpm::Refused));
+
+    let key = unless_refused(refused).expect("a refusal is not an error");
+
+    assert!(key.is_none());
+}
+
+#[test]
+fn other_tpm_errors_are_kept() {
+    let busy = Err(anyhow::anyhow!("The TPM is busy"));
+
+    let error = unless_refused(busy).expect_err("the error is kept");
+
+    assert_eq!(
+        format!("{error:#}"),
+        "Failed to load the device key into the TPM: The TPM is busy"
+    );
+}
+
+/// A key directory, a machine ID and a TPM path that does not exist.
 struct Device {
     dir: TempDir,
     machine_id: PathBuf,
@@ -140,7 +175,11 @@ impl Device {
     }
 
     fn load_or_create(&self) -> anyhow::Result<Arc<dyn DeviceKey>> {
-        let key = load_or_create_in(self.dir.path(), &self.machine_id)?;
+        let key = load_or_create_in(
+            self.dir.path(),
+            &self.dir.path().join("no-tpm"),
+            &self.machine_id,
+        )?;
 
         Ok(key)
     }

@@ -1,12 +1,14 @@
 //! Keeps the device key of a Linux machine.
 //!
-//! It is a software key that only the service can use, bound to the machine it was created on.
+//! Where the service can open the TPM, the key is created in it. Otherwise it is a software key
+//! that only the service can use, bound to the machine it was created on.
 
 #![cfg(target_os = "linux")]
 
 mod software;
 #[cfg(test)]
 mod tests;
+mod tpm;
 
 use std::{
     fs,
@@ -15,13 +17,17 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, ErrorExt as _, Result};
 use device_key::DeviceKey;
 use sha2::{Digest as _, Sha256};
 use software::SoftwareKey;
+use tpm::TpmKey;
 
+const TPM: &str = "/dev/tpmrm0";
 const MACHINE_ID: &str = "/etc/machine-id";
 
+/// The TPM-wrapped key. The TPM decrypts it only for itself, so the file holds no secret.
+const TPM_KEY_FILE: &str = "device-key.tpm";
 const SOFTWARE_KEY_FILE: &str = "device-key.p8";
 /// The machine the software key was created on, so that a copy in a cloned image is replaced.
 ///
@@ -37,14 +43,28 @@ const MACHINE_FILE: &str = "device-key.machine";
 /// Returns an error if the key cannot be loaded or saved. The device must not start without its
 /// key.
 pub fn load_or_create(dir: &Path) -> Result<Arc<dyn DeviceKey>> {
-    let key = load_or_create_in(dir, Path::new(MACHINE_ID))?;
+    let key = load_or_create_in(dir, Path::new(TPM), Path::new(MACHINE_ID))?;
 
     Ok(key)
 }
 
-fn load_or_create_in(dir: &Path, machine_id: &Path) -> Result<Arc<dyn DeviceKey>> {
+fn load_or_create_in(dir: &Path, tpm: &Path, machine_id: &Path) -> Result<Arc<dyn DeviceKey>> {
+    let tpm_file = dir.join(TPM_KEY_FILE);
     let software_file = dir.join(SOFTWARE_KEY_FILE);
     let machine_file = dir.join(MACHINE_FILE);
+
+    if tpm_file.exists() {
+        restrict_to_owner(&tpm_file)?;
+
+        match unless_refused(TpmKey::load(tpm, &tpm_file))? {
+            Some(key) => {
+                tracing::info!("Loaded the device key into the TPM");
+
+                return Ok(Arc::new(key));
+            }
+            None => remove(&tpm_file)?,
+        }
+    }
 
     if software_file.exists() {
         match machine_of_software_key(&machine_file, machine_id)? {
@@ -65,12 +85,21 @@ fn load_or_create_in(dir: &Path, machine_id: &Path) -> Result<Arc<dyn DeviceKey>
         }
     }
 
+    let tpm_error = match TpmKey::create(tpm, &tpm_file) {
+        Ok(key) => {
+            tracing::info!("Created the device key in the TPM");
+
+            return Ok(Arc::new(key));
+        }
+        Err(e) => e,
+    };
+
     let key = SoftwareKey::create(&software_file)?;
     match current_machine(machine_id) {
         Ok(current) => record_machine(&machine_file, &current)?,
         Err(e) => tracing::debug!("Failed to read the machine ID: {e:#}"),
     }
-    tracing::info!("Created a software device key");
+    tracing::info!("Created a software device key, the TPM cannot be used: {tpm_error:#}");
 
     Ok(Arc::new(key))
 }
@@ -84,6 +113,21 @@ enum Machine {
     Unrecorded([u8; 32]),
     /// The machine ID cannot be read now, so the key is kept.
     Unknown,
+}
+
+/// Returns the saved key, or `None` when the TPM refuses it for good.
+fn unless_refused(loaded: Result<TpmKey>) -> Result<Option<TpmKey>> {
+    let key = match loaded {
+        Ok(key) => Some(key),
+        Err(e) if e.any_is::<tpm::Refused>() => {
+            tracing::warn!("The TPM no longer accepts the device key: {e:#}");
+
+            None
+        }
+        Err(e) => return Err(e.context("Failed to load the device key into the TPM")),
+    };
+
+    Ok(key)
 }
 
 fn machine_of_software_key(machine_file: &Path, machine_id: &Path) -> Result<Machine> {

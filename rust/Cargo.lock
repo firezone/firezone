@@ -2129,6 +2129,8 @@ dependencies = [
  "device-key",
  "sha2 0.11.1",
  "tempfile",
+ "thiserror 2.0.21",
+ "tpm2-protocol",
  "tracing",
 ]
 
@@ -9134,6 +9136,12 @@ name = "tower-service"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
+
+[[package]]
+name = "tpm2-protocol"
+version = "1.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e2ae13a8d68194ea41090da811730b59f368871785a006f737c5bb6cce6bf5e"
 
 [[package]]
 name = "tracing"
