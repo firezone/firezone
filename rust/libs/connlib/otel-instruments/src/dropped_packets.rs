@@ -93,15 +93,16 @@ impl DroppedPackets {
             }))
             .unwrap_or(DropReason::Unclassified);
 
-        self.record(
-            interface,
-            direction,
-            reason,
-            num_packets as u64,
-            io_error
-                .and_then(io::Error::raw_os_error)
-                .map(|code| KeyValue::new("error.code", code as i64)),
-        );
+        match io_error.and_then(io::Error::raw_os_error) {
+            Some(code) => self.record(
+                interface,
+                direction,
+                reason,
+                num_packets as u64,
+                [KeyValue::new("error.code", code as i64)],
+            ),
+            None => self.record(interface, direction, reason, num_packets as u64, []),
+        }
     }
 }
 
