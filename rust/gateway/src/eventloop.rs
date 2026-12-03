@@ -50,8 +50,7 @@ pub struct Eventloop {
     account_slug: account_slug::Cache,
 
     metrics_exporter: otel_metrics_export::Exporter,
-    uptime: opentelemetry::metrics::Counter<u64>,
-    uptime_counted_until: jiff::Timestamp,
+    uptime: otel_instruments::Uptime,
 
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
@@ -110,8 +109,8 @@ impl Eventloop {
             )
         });
 
+        let uptime = otel_instruments::Uptime::new(clock.now());
         Ok(Self {
-            uptime_counted_until: clock.now(),
             clock,
             tunnel: Some(tunnel),
             tun_device_manager,
@@ -119,7 +118,7 @@ impl Eventloop {
             flow_logs_dir,
             local_flow_logs,
             account_slug,
-            uptime: otel_instruments::uptime(),
+            uptime,
             metrics_exporter,
             resolve_tasks: futures_bounded::FuturesTupleSet::new(
                 || futures_bounded::Delay::tokio(DNS_RESOLUTION_TIMEOUT),
@@ -173,7 +172,7 @@ impl Eventloop {
     /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
     /// The returned future waits until that flush has completed.
     fn flush_metrics(mut self) -> impl Future<Output = ()> {
-        self.record_uptime(self.clock.now());
+        self.uptime.record(self.clock.now());
 
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
@@ -182,16 +181,6 @@ impl Eventloop {
             let _ = portal_thread.await;
             metrics_exporter.await;
         }
-    }
-
-    /// Adds the whole seconds since the last call to `connlib.uptime`.
-    fn record_uptime(&mut self, now: jiff::Timestamp) {
-        let secs = now
-            .duration_since(self.uptime_counted_until)
-            .as_secs()
-            .max(0);
-        self.uptime_counted_until += jiff::SignedDuration::from_secs(secs);
-        self.uptime.add(secs as u64, &[]);
     }
 
     pub async fn tick(&mut self) -> Result<ControlFlow<(), ()>> {
@@ -242,7 +231,7 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
-                self.record_uptime(now);
+                self.uptime.record(now);
 
                 if late_by >= Duration::from_secs(30) {
                     tracing::info!(?late_by, "Event loop ran late");

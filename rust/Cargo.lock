@@ -2616,7 +2616,6 @@ dependencies = [
  "hex",
  "hickory-resolver",
  "ip-packet",
- "jiff 1.0.3",
  "logging",
  "mimalloc",
  "nix",
@@ -5868,6 +5867,7 @@ dependencies = [
 name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.0.3",
  "opentelemetry",
 ]
 

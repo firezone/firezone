@@ -42,7 +42,6 @@ git-sha = { workspace = true }
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
 ip-packet = { workspace = true }
-jiff = { workspace = true }
 logging = { workspace = true }
 mimalloc = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
