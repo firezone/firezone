@@ -13,6 +13,7 @@ pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 /// How many packets we have transferred.
 pub fn network_packet_count() -> Counter<u64> {
@@ -96,10 +97,11 @@ pub fn flow_socket_evictions() -> Counter<u64> {
         .build()
 }
 
-/// For how long the session has been running, including time asleep, to turn counts of rare events into rates per device-hour.
+/// For how long the session has been running, split into time awake and asleep, to turn counts of rare events into rates per device-hour.
 pub struct Uptime {
     counter: Counter<u64>,
     counted_until: jiff::Timestamp,
+    asleep: Duration,
 }
 
 impl Uptime {
@@ -108,19 +110,35 @@ impl Uptime {
             counter: connlib_meter()
                 .u64_counter("connlib.uptime")
                 .with_description(
-                    "For how long the session has been running, including time asleep.",
+                    "For how long the session has been running, by whether the system was awake or asleep.",
                 )
                 .with_unit("s")
                 .build(),
             counted_until: now,
+            asleep: Duration::ZERO,
         }
     }
 
-    /// Adds the whole seconds since the last call.
-    pub fn record(&mut self, now: jiff::Timestamp) {
-        let secs = now.duration_since(self.counted_until).as_secs().max(0);
-        self.counted_until += jiff::SignedDuration::from_secs(secs);
-        self.counter.add(secs as u64, &[]);
+    /// Adds the whole seconds since the last call, counting `late_by` as asleep.
+    pub fn record(&mut self, now: jiff::Timestamp, late_by: Duration) {
+        let (awake, asleep) = self.advance(now, late_by);
+
+        self.counter
+            .add(awake, &[KeyValue::new("connlib.uptime.state", "awake")]);
+        self.counter
+            .add(asleep, &[KeyValue::new("connlib.uptime.state", "asleep")]);
+    }
+
+    /// Returns the whole seconds awake and asleep not yet counted.
+    fn advance(&mut self, now: jiff::Timestamp, late_by: Duration) -> (u64, u64) {
+        let total = now.duration_since(self.counted_until).as_secs().max(0) as u64;
+        self.counted_until += jiff::SignedDuration::from_secs(total as i64);
+
+        self.asleep += late_by;
+        let asleep = self.asleep.as_secs().min(total);
+        self.asleep -= Duration::from_secs(asleep);
+
+        (total - asleep, asleep)
     }
 }
 
@@ -456,4 +474,33 @@ fn connlib_meter() -> Meter {
 
 fn relay_meter() -> Meter {
     opentelemetry::global::meter("relay")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn uptime_counts_late_alarms_as_asleep() {
+        let start = jiff::Timestamp::UNIX_EPOCH;
+        let mut uptime = Uptime::new(start);
+
+        assert_eq!(
+            uptime.advance(start + Duration::from_millis(1500), Duration::ZERO),
+            (1, 0)
+        );
+        // Suspended for 1h, so the next alarm fired late.
+        assert_eq!(
+            uptime.advance(
+                start + Duration::from_millis(3_602_000),
+                Duration::from_secs(3600)
+            ),
+            (1, 3600)
+        );
+        assert_eq!(
+            uptime.advance(start + Duration::from_millis(3_603_000), Duration::ZERO),
+            (1, 0)
+        );
+    }
 }

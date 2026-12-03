@@ -170,7 +170,7 @@ impl Eventloop {
     /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
     /// The returned future waits until that flush has completed.
     fn flush_metrics(mut self) -> impl Future<Output = ()> {
-        self.uptime.record(self.clock.now());
+        self.uptime.record(self.clock.now(), Duration::ZERO);
 
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
@@ -229,7 +229,7 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
-                self.uptime.record(now);
+                self.uptime.record(now, late_by);
 
                 if late_by >= Duration::from_secs(30) {
                     tracing::info!(?late_by, "Event loop ran late");
