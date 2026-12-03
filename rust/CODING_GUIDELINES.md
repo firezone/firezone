@@ -158,6 +158,17 @@ Where no rule fits, apply the principle.
 - For connlib behaviour that only matters in the context of packet flow, extend the `tunnel` target of the [fuzzer](tests/fuzz) (a new `Transition`, sampling a new input) instead of writing unit tests that construct `ClientState` or `GatewayState`.
   Self-contained unit tests for small components and wire formats are fine.
 
+## Metrics
+
+- Every metric is pooled across the Clients and Gateways of all customers, split only by account, service, OS and version.
+  Decide which ratio, distribution or comparison between versions answers the question before choosing the instrument.
+  A count that grows with traffic or uptime needs its denominator exported too, e.g. packets for dropped packets.
+- Follow the [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/).
+  Check the [attribute registry](https://opentelemetry.io/docs/specs/semconv/registry/attributes/) for an existing metric or attribute before defining a new one.
+- Namespace an attribute under the metric it belongs to: `connlib.uptime.state`, not `state`.
+  Only attributes shared across metrics, such as `network.transport`, stand on their own.
+- Give every instrument a unit in [UCUM](https://ucum.org/) notation: `s`, `By`, or a curly-brace annotation such as `{packet}` for counts.
+
 ## Architecture
 
 - State components such as `ClientState` and `GatewayState` are sans-IO: no IO, no reading of the clock or the environment, no spawned tasks, no `.await` and no platform-specific code.

@@ -25,7 +25,7 @@ use tokio::sync::mpsc::{
 };
 use tokio::sync::oneshot;
 
-const DEFAULT_LISTEN_PORT: u16 = EPHEMERAL_PORT_RANGE_START + FIRE;
+pub const DEFAULT_LISTEN_PORT: u16 = EPHEMERAL_PORT_RANGE_START + FIRE;
 const EPHEMERAL_PORT_RANGE_START: u16 = 49152;
 const FIRE: u16 = 3473; // "FIRE" when typed on a phone pad.
 
@@ -127,9 +127,10 @@ pub(crate) struct Sockets {
 }
 
 impl Sockets {
-    /// Creates sockets for both families, bound to the unspecified address.
-    pub fn new(socket_factory: Arc<dyn SocketFactory<UdpSocket>>) -> Self {
+    /// Creates sockets for both families, bound to the unspecified address and `listen_port`.
+    pub fn new(socket_factory: Arc<dyn SocketFactory<UdpSocket>>, listen_port: u16) -> Self {
         let mut sockets = Self::without_sockets(Some(socket_factory));
+        sockets.listen_port = listen_port;
         sockets.rebind();
 
         sockets

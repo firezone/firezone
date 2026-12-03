@@ -50,6 +50,7 @@ pub struct Eventloop {
     account_slug: account_slug::Cache,
 
     metrics_exporter: otel_metrics_export::Exporter,
+    uptime: otel_instruments::Uptime,
 
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
@@ -107,6 +108,7 @@ impl Eventloop {
             )
         });
 
+        let uptime = otel_instruments::Uptime::new(clock.now());
         Ok(Self {
             clock,
             tunnel: Some(tunnel),
@@ -115,6 +117,7 @@ impl Eventloop {
             flow_logs_dir,
             local_flow_logs,
             account_slug,
+            uptime,
             metrics_exporter,
             resolve_tasks: futures_bounded::FuturesTupleSet::new(
                 || futures_bounded::Delay::tokio(DNS_RESOLUTION_TIMEOUT),
@@ -166,7 +169,9 @@ impl Eventloop {
     /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
     /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
     /// The returned future waits until that flush has completed.
-    fn flush_metrics(self) -> impl Future<Output = ()> {
+    fn flush_metrics(mut self) -> impl Future<Output = ()> {
+        self.uptime.record(self.clock.now(), Duration::ZERO);
+
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
 
@@ -224,6 +229,8 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
+                self.uptime.record(now, late_by);
+
                 if late_by >= Duration::from_secs(30) {
                     tracing::info!(?late_by, "Event loop ran late");
                 }

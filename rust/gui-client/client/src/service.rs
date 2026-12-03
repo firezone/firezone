@@ -186,7 +186,7 @@ async fn ipc_listen(
 
     otel_metrics_export::install_meter_provider(|builder| {
         builder.with_resource(telemetry::otel::default_resource_with([
-            otel_attributes::service_name!(),
+            otel_attributes::KeyValue::new("service.name", "firezone-client-tunnel"),
             otel_attributes::service_version!(),
         ]))
     });
@@ -202,6 +202,8 @@ async fn ipc_listen(
         flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));
     }
 
+    let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
+
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
     loop {
@@ -210,6 +212,7 @@ async fn ipc_listen(
             &mut server,
             &mut dns_controller,
             log_filter_reloader,
+            &metrics_exporter,
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -254,6 +257,14 @@ async fn ipc_listen(
             }
         }
     }
+
+    if tokio::time::timeout(Duration::from_secs(3), metrics_exporter)
+        .await
+        .is_err()
+    {
+        tracing::debug!("Final metrics export timed out");
+    }
+
     Ok(())
 }
 
@@ -266,6 +277,7 @@ struct Handler<'a> {
     ipc_rx: ipc::ServerRead<ClientMsg>,
     ipc_tx: ipc::ServerWrite<ServerMsg>,
     log_filter_reloader: &'a FilterReloadHandle,
+    metrics_exporter: &'a otel_metrics_export::Exporter,
     advanced_settings: AdvancedSettings,
     mdm_settings: MdmSettings,
     session: Session,
@@ -462,6 +474,7 @@ impl<'a> Handler<'a> {
         server: &mut ipc::Server,
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
+        metrics_exporter: &'a otel_metrics_export::Exporter,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -544,6 +557,7 @@ impl<'a> Handler<'a> {
             ipc_rx,
             ipc_tx,
             log_filter_reloader,
+            metrics_exporter,
             advanced_settings,
             mdm_settings,
             session: Session::None,
@@ -993,8 +1007,6 @@ impl<'a> Handler<'a> {
             Arc::new(tcp_socket_factory),
         );
 
-        let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
-
         // Read the resolvers before starting connlib, in case connlib's startup interferes.
         let dns = self.dns_controller.system_resolvers();
         let config = client_shared::SessionConfig::default()
@@ -1009,7 +1021,7 @@ impl<'a> Handler<'a> {
             Arc::new(UdpSocketFactory::default()),
             portal,
             config,
-            metrics_exporter,
+            self.metrics_exporter.handle(),
         );
 
         if self.force_relayed_connections {
@@ -1144,11 +1156,13 @@ pub fn run_smoke_test() -> Result<()> {
         let device_id =
             device_id::get_or_create_client().context("Failed to read / create device ID")?;
         let mut server = ipc::Server::new(SocketId::Tunnel)?;
+        let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
         let _ = Handler::new(
             device_id,
             &mut server,
             &mut dns_controller,
             &log_filter_reloader,
+            &metrics_exporter,
         )
         .await?
         .run(&mut signals)

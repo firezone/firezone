@@ -44,7 +44,7 @@ pub use io::TunChannelClosed;
 pub use resolver::DnsResolverThreadStopped;
 pub use resolver::{ResolverControl, ResolverQuery, ResolverTaskEnds};
 pub use snownet::UnknownConnection;
-pub use sockets::{SocketThreadEnds, UdpSocketThreadStopped};
+pub use sockets::{DEFAULT_LISTEN_PORT, SocketThreadEnds, UdpSocketThreadStopped};
 pub use utils::turn;
 
 /// How many times we will at most loop before force-yielding from [`Tunnel::poll_next_event`].
@@ -335,7 +335,7 @@ impl ClientTunnel {
     ) -> Self {
         Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone()),
+                Sockets::new(udp_socket_factory.clone(), DEFAULT_LISTEN_PORT),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
@@ -627,12 +627,13 @@ impl GatewayTunnel {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         nameservers: BTreeSet<IpAddr>,
+        listen_port: u16,
         now: Timestamp,
         anchor: clock::Anchor,
     ) -> Self {
         Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone()),
+                Sockets::new(udp_socket_factory.clone(), listen_port),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
