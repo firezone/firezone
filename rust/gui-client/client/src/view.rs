@@ -184,7 +184,7 @@ pub struct X509DetailField {
     pub problem: Option<X509ValidationError>,
 }
 
-/// Mirrors [`x509_keystore::ValidationError`].
+/// Mirrors [`managed_certificate::ValidationError`].
 #[derive(Clone, serde::Serialize, specta::Type)]
 pub enum X509ValidationError {
     Empty,
@@ -198,14 +198,14 @@ pub enum X509ValidationError {
     DigitalSignatureNotAllowed,
 }
 
-impl From<Option<&x509_keystore::ParsedCertificate>> for X509CertificateChanged {
-    fn from(certificate: Option<&x509_keystore::ParsedCertificate>) -> Self {
+impl From<Option<&managed_certificate::ParsedCertificate>> for X509CertificateChanged {
+    fn from(certificate: Option<&managed_certificate::ParsedCertificate>) -> Self {
         Self(certificate.map(X509Certificate::from))
     }
 }
 
-impl From<&x509_keystore::ParsedCertificate> for X509Certificate {
-    fn from(certificate: &x509_keystore::ParsedCertificate) -> Self {
+impl From<&managed_certificate::ParsedCertificate> for X509Certificate {
+    fn from(certificate: &managed_certificate::ParsedCertificate) -> Self {
         Self {
             fields: certificate
                 .detail_fields()
@@ -216,8 +216,8 @@ impl From<&x509_keystore::ParsedCertificate> for X509Certificate {
     }
 }
 
-impl From<x509_keystore::DetailField> for X509DetailField {
-    fn from(field: x509_keystore::DetailField) -> Self {
+impl From<managed_certificate::DetailField> for X509DetailField {
+    fn from(field: managed_certificate::DetailField) -> Self {
         Self {
             label: field.label,
             value: field.value,
@@ -226,18 +226,22 @@ impl From<x509_keystore::DetailField> for X509DetailField {
     }
 }
 
-impl From<x509_keystore::ValidationError> for X509ValidationError {
-    fn from(error: x509_keystore::ValidationError) -> Self {
+impl From<managed_certificate::ValidationError> for X509ValidationError {
+    fn from(error: managed_certificate::ValidationError) -> Self {
         match error {
-            x509_keystore::ValidationError::Empty => Self::Empty,
-            x509_keystore::ValidationError::TooLong => Self::TooLong,
-            x509_keystore::ValidationError::Ambiguous => Self::Ambiguous,
-            x509_keystore::ValidationError::PlaceholderIdentifier => Self::PlaceholderIdentifier,
-            x509_keystore::ValidationError::UnknownAttribute => Self::UnknownAttribute,
-            x509_keystore::ValidationError::NotYetValid => Self::NotYetValid,
-            x509_keystore::ValidationError::Expired => Self::Expired,
-            x509_keystore::ValidationError::MissingClientAuthEku => Self::MissingClientAuthEku,
-            x509_keystore::ValidationError::DigitalSignatureNotAllowed => {
+            managed_certificate::ValidationError::Empty => Self::Empty,
+            managed_certificate::ValidationError::TooLong => Self::TooLong,
+            managed_certificate::ValidationError::Ambiguous => Self::Ambiguous,
+            managed_certificate::ValidationError::PlaceholderIdentifier => {
+                Self::PlaceholderIdentifier
+            }
+            managed_certificate::ValidationError::UnknownAttribute => Self::UnknownAttribute,
+            managed_certificate::ValidationError::NotYetValid => Self::NotYetValid,
+            managed_certificate::ValidationError::Expired => Self::Expired,
+            managed_certificate::ValidationError::MissingClientAuthEku => {
+                Self::MissingClientAuthEku
+            }
+            managed_certificate::ValidationError::DigitalSignatureNotAllowed => {
                 Self::DigitalSignatureNotAllowed
             }
         }

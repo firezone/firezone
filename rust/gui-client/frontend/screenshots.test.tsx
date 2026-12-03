@@ -68,7 +68,7 @@ const logFilter: LogFilterViewModel = {
 };
 
 // The subject common name Firezone's MDM integrations provision, from
-// `x509_keystore::SUBJECT_COMMON_NAME`.
+// `managed_certificate::SUBJECT_COMMON_NAME`.
 const SUBJECT_CN = "dev.firezone.device-trust";
 
 // One certificate as the diagnostics describe it. Every value is fixed: a field read from the

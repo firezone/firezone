@@ -2675,6 +2675,7 @@ dependencies = [
  "known-dirs",
  "ksni",
  "logging",
+ "managed-certificate",
  "mimalloc",
  "native-dialog",
  "nix",
@@ -2726,7 +2727,6 @@ dependencies = [
  "windows-security",
  "windows-service",
  "winreg",
- "x509-keystore",
  "zip",
 ]
 
@@ -2748,6 +2748,7 @@ dependencies = [
  "ip_network",
  "known-dirs",
  "logging",
+ "managed-certificate",
  "mimalloc",
  "nix",
  "opentelemetry-otlp",
@@ -2764,7 +2765,6 @@ dependencies = [
  "tunnel-bypass-resolver",
  "url",
  "windows-security",
- "x509-keystore",
 ]
 
 [[package]]
@@ -4981,6 +4981,26 @@ name = "managed"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
+
+[[package]]
+name = "managed-certificate"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "base64 0.23.1",
+ "cryptoki",
+ "managed-certificate-claims",
+ "ring",
+ "rustls",
+ "secrecy",
+ "serde",
+ "sha2 0.11.1",
+ "tracing",
+ "windows",
+ "windows-core",
+ "x509-credential",
+ "x509-parser",
+]
 
 [[package]]
 name = "managed-certificate-claims"
@@ -10849,26 +10869,6 @@ version = "0.1.0"
 dependencies = [
  "rustls",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "x509-keystore"
-version = "0.1.0"
-dependencies = [
- "anyhow-ext",
- "base64 0.23.1",
- "cryptoki",
- "managed-certificate-claims",
- "ring",
- "rustls",
- "secrecy",
- "serde",
- "sha2 0.11.1",
- "tracing",
- "windows",
- "windows-core",
- "x509-credential",
- "x509-parser",
 ]
 
 [[package]]

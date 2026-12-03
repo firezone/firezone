@@ -55,6 +55,7 @@ members = [
     "libs/incremental-inet-checksum",
     "libs/known-dirs",
     "libs/logging",
+    "libs/managed-certificate",
     "libs/managed-certificate-claims",
     "libs/managed-certificate-claims-ffi",
     "libs/otel-attributes",
@@ -68,7 +69,6 @@ members = [
     "libs/tunnel-bypass-resolver",
     "libs/windows-security",
     "libs/x509-credential",
-    "libs/x509-keystore",
     "otel-ingest-proxy",
     "relay/client-proto",
     "relay/ebpf-shared",
@@ -186,6 +186,7 @@ libc = "0.2.186"
 logging = { path = "libs/logging" }
 lru = "0.19.0"
 mach2 = "0.7.0"
+managed-certificate = { path = "libs/managed-certificate" }
 managed-certificate-claims = { path = "libs/managed-certificate-claims" }
 managed-certificate-claims-ffi = { path = "libs/managed-certificate-claims-ffi" }
 memchr = "2.7.4"
@@ -318,7 +319,6 @@ windows-security = { path = "libs/windows-security" }
 windows-service = "0.8.1"
 winreg = "0.56.0"
 x509-credential = { path = "libs/x509-credential" }
-x509-keystore = { path = "libs/x509-keystore" }
 x509-parser = "0.18.0"
 zbus = "5.15.0"
 zeroize = "1.8.1"
