@@ -13,7 +13,7 @@ pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use std::time::Duration;
 
 /// How many packets we have transferred.
 pub fn network_packet_count() -> Counter<u64> {
@@ -100,18 +100,12 @@ pub fn flow_socket_evictions() -> Counter<u64> {
 /// For how long the session has been running, split into time awake and asleep, to turn counts of rare events into rates per device-hour.
 pub struct Uptime {
     counter: Counter<u64>,
-    start: jiff::Timestamp,
-    start_instant: Instant,
-    counted_secs: u64,
-    counted_asleep_secs: u64,
+    counted_until: jiff::Timestamp,
+    asleep: Duration,
 }
 
 impl Uptime {
     pub fn new(now: jiff::Timestamp) -> Self {
-        Self::with_instant(now, Instant::now())
-    }
-
-    fn with_instant(now: jiff::Timestamp, instant: Instant) -> Self {
         Self {
             counter: connlib_meter()
                 .u64_counter("connlib.uptime")
@@ -120,18 +114,14 @@ impl Uptime {
                 )
                 .with_unit("s")
                 .build(),
-            start: now,
-            start_instant: instant,
-            counted_secs: 0,
-            counted_asleep_secs: 0,
+            counted_until: now,
+            asleep: Duration::ZERO,
         }
     }
 
-    /// Adds the whole seconds since the last call.
-    ///
-    /// Time asleep is how much further `now` advanced than [`Instant`], which excludes suspend on Linux, Android and Apple platforms.
-    pub fn record(&mut self, now: jiff::Timestamp) {
-        let (awake, asleep) = self.advance(now, Instant::now());
+    /// Adds the whole seconds since the last call, counting `late_by` as asleep.
+    pub fn record(&mut self, now: jiff::Timestamp, late_by: Duration) {
+        let (awake, asleep) = self.advance(now, late_by);
 
         self.counter.add(awake, &[KeyValue::new("state", "awake")]);
         self.counter
@@ -139,23 +129,15 @@ impl Uptime {
     }
 
     /// Returns the whole seconds awake and asleep not yet counted.
-    fn advance(&mut self, now: jiff::Timestamp, instant: Instant) -> (u64, u64) {
-        let total = now.duration_since(self.start).unsigned_abs();
-        let awake = instant
-            .saturating_duration_since(self.start_instant)
-            .min(total);
+    fn advance(&mut self, now: jiff::Timestamp, late_by: Duration) -> (u64, u64) {
+        let total = now.duration_since(self.counted_until).as_secs().max(0) as u64;
+        self.counted_until += jiff::SignedDuration::from_secs(total as i64);
 
-        let total_secs = total.as_secs().max(self.counted_secs);
-        let asleep_secs =
-            (total_secs - awake.as_secs().min(total_secs)).max(self.counted_asleep_secs);
+        self.asleep += late_by;
+        let asleep = self.asleep.as_secs().min(total);
+        self.asleep -= Duration::from_secs(asleep);
 
-        let asleep = asleep_secs - self.counted_asleep_secs;
-        let awake = (total_secs - self.counted_secs) - asleep;
-
-        self.counted_secs = total_secs;
-        self.counted_asleep_secs = asleep_secs;
-
-        (awake, asleep)
+        (total - asleep, asleep)
     }
 }
 
@@ -499,31 +481,24 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn uptime_splits_whole_seconds_into_awake_and_asleep() {
+    fn uptime_counts_late_alarms_as_asleep() {
         let start = jiff::Timestamp::UNIX_EPOCH;
-        let instant = Instant::now();
-        let mut uptime = Uptime::with_instant(start, instant);
+        let mut uptime = Uptime::new(start);
 
         assert_eq!(
-            uptime.advance(
-                start + Duration::from_millis(1500),
-                instant + Duration::from_millis(1500)
-            ),
+            uptime.advance(start + Duration::from_millis(1500), Duration::ZERO),
             (1, 0)
         );
-        // Suspended for 1h between samples.
+        // Suspended for 1h, so the next alarm fired late.
         assert_eq!(
             uptime.advance(
                 start + Duration::from_millis(3_602_000),
-                instant + Duration::from_millis(2000)
+                Duration::from_secs(3600)
             ),
             (1, 3600)
         );
         assert_eq!(
-            uptime.advance(
-                start + Duration::from_millis(3_603_000),
-                instant + Duration::from_millis(3000)
-            ),
+            uptime.advance(start + Duration::from_millis(3_603_000), Duration::ZERO),
             (1, 0)
         );
     }
