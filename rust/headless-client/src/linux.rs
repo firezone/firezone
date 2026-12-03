@@ -2,8 +2,9 @@
 
 use super::TOKEN_ENV_KEY;
 use anyhow::{Result, bail};
+use device_key::DeviceKey;
 use nix::fcntl::AT_FDCWD;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 // The Client currently must run as root to control DNS
 // Root group and user are used to check file ownership on the token
@@ -91,4 +92,10 @@ pub(crate) fn write_token(path: &Path, token: &str) -> Result<()> {
 
 pub(crate) fn notify_service_controller() -> Result<()> {
     Ok(sd_notify::notify(&[sd_notify::NotifyState::Ready])?)
+}
+
+pub(crate) fn device_key(dir: &Path) -> Result<Option<Arc<dyn DeviceKey>>> {
+    let key = device_key_linux::load_or_create(dir)?;
+
+    Ok(Some(key))
 }

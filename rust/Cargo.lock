@@ -1392,6 +1392,7 @@ dependencies = [
  "anyhow-ext",
  "backoff",
  "client-shared",
+ "client-tls-identity",
  "connlib-model",
  "flow-log-upload",
  "flow-log-writer",
@@ -1418,7 +1419,6 @@ dependencies = [
  "tun-apple",
  "tunnel-bypass-resolver",
  "uniffi",
- "x509-credential",
 ]
 
 [[package]]
@@ -1474,6 +1474,15 @@ dependencies = [
  "tun",
  "tunnel",
  "tunnel-bypass-resolver",
+]
+
+[[package]]
+name = "client-tls-identity"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.0.3",
+ "rustls",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2102,6 +2111,28 @@ dependencies = [
  "url",
  "windows",
  "zbus",
+]
+
+[[package]]
+name = "device-key"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "device-key-linux"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "aws-lc-rs",
+ "device-key",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tpm2-protocol",
+ "tracing",
 ]
 
 [[package]]
@@ -2775,6 +2806,10 @@ dependencies = [
  "bin-shared",
  "clap",
  "client-shared",
+ "client-tls-identity",
+ "device-key",
+ "device-key-linux",
+ "firezone-tls-identity",
  "flow-log-upload",
  "flow-log-writer",
  "futures",
@@ -2917,6 +2952,38 @@ dependencies = [
  "tracing-core",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "firezone-tls-identity"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "bytes",
+ "client-tls-identity",
+ "device-key",
+ "futures",
+ "http",
+ "http-client",
+ "jiff 1.0.3",
+ "rand 0.10.4",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "socket-factory",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tunnel-bypass-resolver",
+ "url",
+ "x509-parser",
 ]
 
 [[package]]
@@ -6274,6 +6341,7 @@ dependencies = [
  "anyhow-ext",
  "backoff",
  "base64 0.23.1",
+ "client-tls-identity",
  "futures",
  "hex",
  "hostname",
@@ -6302,7 +6370,6 @@ dependencies = [
  "url",
  "uuid",
  "webpki-roots 1.0.12",
- "x509-credential",
 ]
 
 [[package]]
@@ -9108,6 +9175,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
+name = "tpm2-protocol"
+version = "1.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e2ae13a8d68194ea41090da811730b59f368871785a006f737c5bb6cce6bf5e"
+
+[[package]]
 name = "tracing"
 version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10907,20 +10980,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "x509-credential"
-version = "0.1.0"
-dependencies = [
- "rustls",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "x509-keystore"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "aws-lc-rs",
  "base64 0.23.1",
+ "client-tls-identity",
  "cryptoki",
  "managed-certificate-claims",
  "rustls",
@@ -10930,7 +10996,6 @@ dependencies = [
  "tracing",
  "windows",
  "windows-core",
- "x509-credential",
  "x509-parser",
 ]
 

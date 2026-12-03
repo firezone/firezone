@@ -14,9 +14,12 @@ use bin_shared::{
     signals,
 };
 use clap::Parser;
+use client_tls_identity::{ClientTlsIdentity, IdentitySource};
+use firezone_tls_identity::FirezoneTlsEnrollment;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
+use portal_socket::ClientTlsAuth;
 use portal_socket::PortalSocket;
 use portal_socket::get_user_agent;
 use portal_socket::{DeviceInfo, LoginUrl};
@@ -339,23 +342,6 @@ fn try_main() -> Result<()> {
     // TODO: Should this default to 30 days?
     let max_partition_time = cli.partition.max_partition_time;
 
-    // The certificate is optional device attestation. A keystore or private-key failure must
-    // not prevent a token-authenticated session from reaching the portal.
-    let certificate = match x509_keystore::identity() {
-        Ok(Some(identity)) => match identity.client_certificate() {
-            Ok(certificate) => Some(certificate),
-            Err(error) => {
-                tracing::debug!(%error, "Failed to load the device certificate");
-                None
-            }
-        },
-        Ok(None) => None,
-        Err(error) => {
-            tracing::debug!(%error, "Failed to read the platform keystore");
-            None
-        }
-    };
-
     let url = LoginUrl::client(
         cli.api_url.clone(),
         firezone_id.clone(),
@@ -366,16 +352,23 @@ fn try_main() -> Result<()> {
             ..Default::default()
         },
     )?;
-    let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
 
     if cli.check {
         anyhow::ensure!(
-            certificate.is_none() || matches!(cli.api_url.scheme(), "https" | "wss"),
+            managed_tls_identity().is_none() || matches!(cli.api_url.scheme(), "https" | "wss"),
             "A client certificate requires an https or wss portal URL"
         );
         tracing::info!("Check passed");
         return Ok(());
     }
+
+    let user_agent = get_user_agent("headless-client", env!("CARGO_PKG_VERSION"));
+    let client_tls_auth = client_tls_auth(
+        &cli.api_url,
+        cli.firezone_id.as_deref(),
+        token.clone(),
+        user_agent.clone(),
+    )?;
 
     // The name matches that in `ipc_service.rs`
     let mut last_connlib_start_instant = Some(Instant::now());
@@ -405,7 +398,7 @@ fn try_main() -> Result<()> {
             url,
             client_tls_auth,
             token,
-            get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
+            user_agent,
             move || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(max_partition_time)
@@ -541,6 +534,65 @@ fn try_main() -> Result<()> {
     rt.shutdown_timeout(Duration::from_secs(1));
 
     Ok(())
+}
+
+/// Presents the managed certificate if the platform keystore holds one, or else the device
+/// certificate, on platforms that keep a device key.
+///
+/// An explicit Firezone ID belongs to a device that is not enrolled, so it gets no device
+/// certificate.
+fn client_tls_auth(
+    api_url: &url::Url,
+    firezone_id: Option<&str>,
+    token: SecretString,
+    user_agent: String,
+) -> Result<ClientTlsAuth> {
+    let managed_tls_identity = managed_tls_identity();
+    if firezone_id.is_some() {
+        return Ok(ClientTlsAuth::new(managed_tls_identity.as_ref(), None)?);
+    }
+
+    let dir = known_dirs::tunnel_service_config()
+        .context("Failed to compute the Tunnel service config dir")?;
+    let Some(key) = platform::device_key(&dir).context("Failed to load or save the device key")?
+    else {
+        return Ok(ClientTlsAuth::new(managed_tls_identity.as_ref(), None)?);
+    };
+    let firezone_tls_identity = FirezoneTlsEnrollment::new(
+        key,
+        &dir,
+        api_url,
+        token,
+        user_agent,
+        Arc::new(tcp_socket_factory),
+    )
+    .map(|enrollment| Box::new(enrollment) as Box<dyn IdentitySource>);
+
+    Ok(ClientTlsAuth::new(
+        managed_tls_identity.as_ref(),
+        firezone_tls_identity,
+    )?)
+}
+
+/// The certificate is optional device attestation. A keystore or private-key failure must not
+/// prevent a token-authenticated session from reaching the portal.
+fn managed_tls_identity() -> Option<ClientTlsIdentity> {
+    let identity = match x509_keystore::identity() {
+        Ok(Some(identity)) => identity,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::debug!(%error, "Failed to read the platform keystore");
+            return None;
+        }
+    };
+
+    match identity.client_certificate() {
+        Ok(certificate) => Some(certificate),
+        Err(error) => {
+            tracing::debug!(%error, "Failed to load the device certificate");
+            None
+        }
+    }
 }
 
 #[expect(

@@ -1,10 +1,10 @@
-//! Adapts a [`ClientTlsIdentity`] handed to us by the platform bindings to the `x509-credential` interfaces.
+//! Adapts a [`ClientTlsIdentity`] handed to us by the platform bindings to the `client-tls-identity` interfaces.
 
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
+use client_tls_identity::{PrivateKey, SigningError};
 use rustls::{SignatureAlgorithm, SignatureScheme, pki_types::CertificateDer};
-use x509_credential::{ClientCertificate, PrivateKey, SigningError};
 
 use crate::{ClientTlsIdentity, TlsSignatureScheme};
 
@@ -13,7 +13,9 @@ use crate::{ClientTlsIdentity, TlsSignatureScheme};
 /// # Errors
 ///
 /// Returns an error if the identity does not yield a usable certificate chain and key.
-pub(crate) fn certificate(identity: Arc<dyn ClientTlsIdentity>) -> Result<ClientCertificate> {
+pub(crate) fn new(
+    identity: Arc<dyn ClientTlsIdentity>,
+) -> Result<client_tls_identity::ClientTlsIdentity> {
     let chain = identity
         .certificate_chain()
         .context("Failed to read the client certificate chain")?
@@ -21,7 +23,7 @@ pub(crate) fn certificate(identity: Arc<dyn ClientTlsIdentity>) -> Result<Client
         .map(CertificateDer::from)
         .collect();
     let key = PlatformKey::new(identity)?;
-    let certificate = ClientCertificate::new(chain, Arc::new(key))?;
+    let certificate = client_tls_identity::ClientTlsIdentity::new(chain, Arc::new(key))?;
 
     Ok(certificate)
 }

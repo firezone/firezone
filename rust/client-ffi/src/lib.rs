@@ -4,7 +4,7 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-mod client_identity;
+mod client_tls_identity;
 mod fd;
 mod platform;
 
@@ -663,8 +663,8 @@ fn connect(
 
     analytics::identify(RELEASE.to_owned(), None, None, None);
 
-    let certificate = tls_identity
-        .map(client_identity::certificate)
+    let tls_identity = tls_identity
+        .map(client_tls_identity::new)
         .transpose()
         .context("Failed to set up the client certificate")?;
 
@@ -675,7 +675,7 @@ fn connect(
         device_info,
     )
     .context("Failed to create login URL")?;
-    let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
+    let client_tls_auth = portal_socket::ClientTlsAuth::new(tls_identity.as_ref(), None)?;
 
     let portal = PortalSocket::disconnected(
         url,

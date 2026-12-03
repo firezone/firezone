@@ -208,7 +208,9 @@ async fn connect(
 /// reconfigured, before another attempt means anything.
 const CERTIFICATE_REJECTION_CODES: &[&str] = &[
     "certificate_revoked",
+    "device_certificate_required",
     "device_identity_conflict",
+    "device_key_conflict",
     "device_untrusted",
     "invalid_certificate",
     "invalid_x509_identity",
@@ -251,6 +253,8 @@ pub enum Error {
     /// It words its rejections for the user, so anything we wrap around one only repeats it.
     #[error("{0}")]
     CertificateRejected(String),
+    #[error("This device could not get its certificate: {0}")]
+    EnrollmentFailed(String),
     #[error("The connection to the Firezone Portal was lost and could not be restored")]
     MaxRetriesReached {
         #[source]
@@ -277,6 +281,7 @@ impl Error {
             Error::ClientCertificateSigningFailed(_) => false,
             // The certificate is the credential the portal refused, so a new token cannot help.
             Error::CertificateRejected(_) => false,
+            Error::EnrollmentFailed(_) => false,
             Error::MaxRetriesReached { .. } => false,
             Error::InvalidConfiguration(_) => false,
             Error::FatalIo(_) => false,
@@ -417,11 +422,11 @@ impl InternalError {
         }
     }
 
-    /// Extracts the message of a client-certificate signing failure that happened during the TLS handshake.
+    /// Extracts a client-certificate signing failure that happened during the TLS handshake.
     ///
     /// Signing with a platform key can fail for good, e.g. because the user declined the keystore prompt.
     /// Retrying such a connection is pointless, so it must not be mistaken for one of the many transient IO errors.
-    fn client_certificate_signing_error(&self) -> Option<String> {
+    fn client_certificate_signing_error(&self) -> Option<&client_tls_identity::SigningError> {
         let Self::WebSocket(tungstenite::Error::Io(error)) = self else {
             return None;
         };
@@ -430,9 +435,22 @@ impl InternalError {
             return None;
         };
 
-        let error = other.0.downcast_ref::<x509_credential::SigningError>()?;
+        let error = other
+            .0
+            .downcast_ref::<client_tls_identity::SigningError>()?;
 
-        Some(error.to_string())
+        Some(error)
+    }
+
+    /// Whether the portal refused the client certificate in a way that a new one can fix.
+    fn is_certificate_invalid(&self) -> bool {
+        let Self::WebSocket(tungstenite::Error::Http(response)) = self else {
+            return false;
+        };
+
+        ProblemDetails::from_response(response)
+            .and_then(|problem| problem.code)
+            .is_some_and(|code| code == "device_certificate_invalid")
     }
 
     /// Parses a Retry-After header value into a Duration.
@@ -621,8 +639,8 @@ where
     {
         let client_tls_config = self.client_tls_auth.client_config();
         let endpoint = self
-            .login
-            .to_url(params, client_tls_config.as_deref())
+            .client_tls_auth
+            .dial_url(&self.login, params)
             .map(|url| {
                 let host = url.host_str().expect("LoginUrl has a host").to_owned();
                 let resolve = resolve(host.clone());
@@ -651,6 +669,8 @@ where
                 if let Err(e) = closing.await {
                     tracing::debug!("Failed to gracefully close connection: {e:#}");
                 }
+
+                let client_tls_config = client_tls_config.await;
 
                 let port = url.port().unwrap_or(443);
                 let addresses = resolve.await;
@@ -719,6 +739,11 @@ where
     }
 
     pub fn poll(&mut self, cx: &mut Context) -> Poll<Result<Event<TInboundMsg>, Error>> {
+        if let Err(e) = self.client_tls_auth.poll(cx) {
+            self.state = State::Closed;
+            return Poll::Ready(Err(e));
+        }
+
         loop {
             // First, check if we are connected.
             let Connected {
@@ -766,15 +791,21 @@ where
                         self.state = State::Closed;
                         return Poll::Ready(Err(error));
                     }
-                    Poll::Ready(Err(e))
-                        if let Some(message) = e.client_certificate_signing_error() =>
+                    Poll::Ready(Err(ref e))
+                        if let Some(error) = e.client_certificate_signing_error()
+                            && !error.is_transient() =>
                     {
+                        let message = error.to_string();
                         self.state = State::Closed;
                         return Poll::Ready(Err(Error::ClientCertificateSigningFailed(
                             message.into(),
                         )));
                     }
                     Poll::Ready(Err(e)) => {
+                        if e.is_certificate_invalid() {
+                            self.client_tls_auth.reject();
+                        }
+
                         let backoff = match e.parse_retry_after_header() {
                             Some(duration) => duration,
                             None => {
@@ -1039,14 +1070,17 @@ mod tests {
     #[test]
     fn extracts_client_certificate_signing_error() {
         let tls_error = rustls::Error::Other(rustls::OtherError(Arc::new(
-            x509_credential::SigningError::AccessDenied(
+            client_tls_identity::SigningError::AccessDenied(
                 "provider interaction is unavailable".to_owned(),
             ),
         )));
         let error = InternalError::WebSocket(tungstenite::Error::Io(io::Error::other(tls_error)));
 
         assert_eq!(
-            error.client_certificate_signing_error().as_deref(),
+            error
+                .client_certificate_signing_error()
+                .map(ToString::to_string)
+                .as_deref(),
             Some(
                 "the keystore refused to use the private key: provider interaction is unavailable"
             )

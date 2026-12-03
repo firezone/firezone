@@ -3,8 +3,13 @@
 //! The private key of such a certificate is managed by a platform keystore and is not exportable, so signing is delegated to the keystore through [`PrivateKey`].
 //! Adapting that interface to rustls happens here, which keeps the keystore backends and the portal connection unaware of each other.
 //! Backends implement [`PrivateKey`]: the Apple clients through UniFFI, Windows through CNG and Linux through PKCS#11.
+//! An [`IdentitySource`] issues identities to the device and replaces them over time.
+
+mod source;
 
 use std::{fmt, sync::Arc};
+
+pub use source::{IdentitySource, IssueError};
 
 use rustls::{
     SignatureAlgorithm, SignatureScheme,
@@ -18,9 +23,9 @@ use rustls::{
 /// `portal_socket::ClientTlsAuth` uses the certificate to connect to the portal over mTLS.
 /// This carries the client identity alone: how the portal's own certificate is verified belongs to `portal-socket`, so presenting a certificate cannot change it.
 #[derive(Debug, Clone)]
-pub struct ClientCertificate(Arc<CertifiedKey>);
+pub struct ClientTlsIdentity(Arc<CertifiedKey>);
 
-impl ClientCertificate {
+impl ClientTlsIdentity {
     /// Builds a client identity from a DER-encoded certificate chain and a platform-held key.
     ///
     /// # Errors
@@ -37,6 +42,11 @@ impl ClientCertificate {
         let certified_key = CertifiedKey::new(chain, Arc::new(PlatformSigningKey(key)));
 
         Ok(Self(Arc::new(certified_key)))
+    }
+
+    /// Whether `other` is this same identity, rather than an equal one.
+    pub fn is(&self, other: &ClientTlsIdentity) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Offers this certificate whenever the portal asks for a client identity.
@@ -80,9 +90,25 @@ pub enum SigningError {
     /// The keystore cannot produce a signature for the scheme rustls picked.
     #[error("the keystore cannot sign with {0:?}")]
     UnsupportedScheme(SignatureScheme),
+    /// The keystore failed to sign this time but may sign on the next attempt, e.g. once it has loaded the key into a TPM that was reset.
+    #[error("the keystore failed to sign this time: {0}")]
+    Transient(String),
     /// The keystore failed to sign for a reason that is neither the key's absence nor a refusal.
     #[error("the keystore failed to sign: {0}")]
     Keystore(String),
+}
+
+impl SigningError {
+    /// Whether a new handshake with the same identity may succeed.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            SigningError::KeyUnavailable(_) => false,
+            SigningError::AccessDenied(_) => false,
+            SigningError::UnsupportedScheme(_) => false,
+            SigningError::Transient(_) => true,
+            SigningError::Keystore(_) => false,
+        }
+    }
 }
 
 /// A certificate chain offered as a client identity had no elements.
@@ -139,7 +165,7 @@ mod tests {
 
     #[test]
     fn chooses_a_mutually_supported_scheme_and_delegates_signing() {
-        let certificate = ClientCertificate::new(
+        let certificate = ClientTlsIdentity::new(
             vec![CertificateDer::from(vec![1, 2, 3])],
             Arc::new(MockKey {
                 schemes: vec![
@@ -168,7 +194,7 @@ mod tests {
 
     #[test]
     fn rejects_an_empty_certificate_chain() {
-        let error = ClientCertificate::new(
+        let error = ClientTlsIdentity::new(
             Vec::new(),
             Arc::new(MockKey {
                 schemes: vec![SignatureScheme::ECDSA_NISTP256_SHA256],
@@ -181,7 +207,7 @@ mod tests {
 
     #[test]
     fn offers_the_certificate_to_a_server_that_asks_for_one() {
-        let certificate = ClientCertificate::new(
+        let certificate = ClientTlsIdentity::new(
             vec![CertificateDer::from(vec![1, 2, 3])],
             Arc::new(MockKey {
                 schemes: vec![SignatureScheme::RSA_PSS_SHA256],
@@ -203,7 +229,7 @@ mod tests {
 
     #[test]
     fn reports_signing_failures_as_a_downcastable_other_error() {
-        let certificate = ClientCertificate::new(
+        let certificate = ClientTlsIdentity::new(
             vec![CertificateDer::from(vec![1, 2, 3])],
             Arc::new(FailingKey),
         )

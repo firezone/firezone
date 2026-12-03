@@ -80,10 +80,34 @@ jobs:
       # `x509-keystore`'s PKCS#11 tests sign with a SoftHSM token served through
       # `p11-kit remote`. They fail rather than skip when either piece is missing, so that
       # a run cannot report coverage it did not have.
+      #
+      # `device-key-linux`'s TPM device test runs against a software TPM behind the kernel's
+      # vTPM proxy, which gives it a resource manager device like the one on a real machine.
       - uses: ./.github/actions/apt-install
         if: runner.os == 'Linux'
         with:
-          packages: softhsm2 p11-kit
+          packages: softhsm2 p11-kit swtpm tpm2-tools
+      - name: Start a software TPM
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo modprobe tpm_vtpm_proxy || {
+            sudo apt-get --yes install "linux-modules-extra-$(uname -r)"
+            sudo modprobe tpm_vtpm_proxy
+          }
+
+          before=$(ls /dev/tpmrm* 2>/dev/null || true)
+          sudo swtpm chardev --vtpm-proxy --tpm2 --tpmstate "dir=$(mktemp -d)" &
+
+          device=
+          for _ in $(seq 50); do
+            device=$(comm -13 <(echo "$before") <(ls /dev/tpmrm* 2>/dev/null || true) | head -n1)
+            [ -n "$device" ] && break
+            sleep 0.1
+          done
+          test -n "$device"
+
+          echo "FIREZONE_TEST_TPM_DEVICE=$device" >> "$GITHUB_ENV"
       - name: "cargo test"
         shell: bash
         run: cargo llvm-cov --all-features ${{ steps.setup-rust.outputs.test-packages }} --lcov --output-path lcov.info -- --include-ignored --nocapture

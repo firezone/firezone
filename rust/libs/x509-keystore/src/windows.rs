@@ -6,6 +6,7 @@ mod tests;
 use std::{ffi::c_void, fmt, ptr, slice, sync::Arc, time::SystemTime};
 
 use anyhow::{Context as _, Result, bail};
+use client_tls_identity::SigningError;
 use managed_certificate_claims::{ParsedCertificate, SigningAlgorithm, parse_certificate};
 use rustls::{SignatureScheme, pki_types::CertificateDer};
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
@@ -30,7 +31,6 @@ use windows::{
     },
     core::w,
 };
-use x509_credential::SigningError;
 
 use crate::{CandidateCertificate, Error, Identity, selected_certificate, sign};
 
