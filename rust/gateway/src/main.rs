@@ -438,7 +438,7 @@ struct Cli {
     )]
     additional_host_candidates: Vec<IpAddr>,
 
-    /// UDP port to listen on for connections from Clients and relays.
+    /// UDP port to listen on.
     ///
     /// If the port is taken, a free one is picked instead.
     #[arg(long, env = "FIREZONE_LISTEN_PORT", default_value_t = tunnel::DEFAULT_LISTEN_PORT)]
