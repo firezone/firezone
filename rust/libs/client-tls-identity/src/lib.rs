@@ -18,9 +18,9 @@ use rustls::{
 /// `portal_socket::ClientTlsAuth` uses the certificate to connect to the portal over mTLS.
 /// This carries the client identity alone: how the portal's own certificate is verified belongs to `portal-socket`, so presenting a certificate cannot change it.
 #[derive(Debug, Clone)]
-pub struct ClientCertificate(Arc<CertifiedKey>);
+pub struct ClientTlsIdentity(Arc<CertifiedKey>);
 
-impl ClientCertificate {
+impl ClientTlsIdentity {
     /// Builds a client identity from a DER-encoded certificate chain and a platform-held key.
     ///
     /// # Errors
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn chooses_a_mutually_supported_scheme_and_delegates_signing() {
-        let certificate = ClientCertificate::new(
+        let certificate = ClientTlsIdentity::new(
             vec![CertificateDer::from(vec![1, 2, 3])],
             Arc::new(MockKey {
                 schemes: vec![
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn rejects_an_empty_certificate_chain() {
-        let error = ClientCertificate::new(
+        let error = ClientTlsIdentity::new(
             Vec::new(),
             Arc::new(MockKey {
                 schemes: vec![SignatureScheme::ECDSA_NISTP256_SHA256],
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn offers_the_certificate_to_a_server_that_asks_for_one() {
-        let certificate = ClientCertificate::new(
+        let certificate = ClientTlsIdentity::new(
             vec![CertificateDer::from(vec![1, 2, 3])],
             Arc::new(MockKey {
                 schemes: vec![SignatureScheme::RSA_PSS_SHA256],
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn reports_signing_failures_as_a_downcastable_other_error() {
-        let certificate = ClientCertificate::new(
+        let certificate = ClientTlsIdentity::new(
             vec![CertificateDer::from(vec![1, 2, 3])],
             Arc::new(FailingKey),
         )

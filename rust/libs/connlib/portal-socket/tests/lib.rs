@@ -606,7 +606,7 @@ async fn rejected_certificate_does_not_require_sign_in(problem_details: &str) {
 }
 
 fn client_tls_auth() -> ClientTlsAuth {
-    let certificate = x509_credential::ClientCertificate::new(
+    let certificate = client_tls_identity::ClientTlsIdentity::new(
         vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
         Arc::new(StubKey),
     )
@@ -618,7 +618,7 @@ fn client_tls_auth() -> ClientTlsAuth {
 #[derive(Debug)]
 struct StubKey;
 
-impl x509_credential::PrivateKey for StubKey {
+impl client_tls_identity::PrivateKey for StubKey {
     fn supported_schemes(&self) -> Vec<rustls::SignatureScheme> {
         vec![rustls::SignatureScheme::ECDSA_NISTP256_SHA256]
     }
@@ -631,7 +631,7 @@ impl x509_credential::PrivateKey for StubKey {
         &self,
         _: rustls::SignatureScheme,
         _: &[u8],
-    ) -> Result<Vec<u8>, x509_credential::SigningError> {
+    ) -> Result<Vec<u8>, client_tls_identity::SigningError> {
         panic!("test connections do not complete a TLS handshake")
     }
 }

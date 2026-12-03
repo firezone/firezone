@@ -9,6 +9,7 @@ license = { workspace = true }
 anyhow = { workspace = true }
 backoff = { workspace = true }
 base64 = { workspace = true, features = ["std"] }
+client-tls-identity = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
 itertools = { workspace = true }
@@ -32,7 +33,6 @@ tokio = { workspace = true, features = ["net", "time"] }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["std", "v4"] }
-x509-credential = { workspace = true }
 
 [target.'cfg(not(system_certs))'.dependencies]
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }

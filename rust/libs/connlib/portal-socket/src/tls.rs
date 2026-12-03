@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use x509_credential::ClientCertificate;
+use client_tls_identity::ClientTlsIdentity;
 
 /// The client authentication to offer during a portal TLS handshake.
 pub struct ClientTlsAuth {
@@ -23,7 +23,7 @@ impl ClientTlsAuth {
     /// # Errors
     ///
     /// Returns an error if the crypto provider does not support the default protocol versions.
-    pub fn new(managed: Option<&ClientCertificate>) -> Result<Self, ClientTlsAuthError> {
+    pub fn new(managed: Option<&ClientTlsIdentity>) -> Result<Self, ClientTlsAuthError> {
         let managed = managed.map(build_client_config).transpose()?;
 
         Ok(Self { managed })
@@ -40,7 +40,7 @@ impl ClientTlsAuth {
 pub struct ClientTlsAuthError(#[from] rustls::Error);
 
 fn build_client_config(
-    certificate: &ClientCertificate,
+    certificate: &ClientTlsIdentity,
 ) -> Result<Arc<rustls::ClientConfig>, ClientTlsAuthError> {
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
@@ -132,8 +132,8 @@ mod tests {
         }
     }
 
-    fn certificate() -> ClientCertificate {
-        ClientCertificate::new(
+    fn certificate() -> ClientTlsIdentity {
+        ClientTlsIdentity::new(
             vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
             Arc::new(StubKey),
         )
@@ -143,7 +143,7 @@ mod tests {
     #[derive(Debug)]
     struct StubKey;
 
-    impl x509_credential::PrivateKey for StubKey {
+    impl client_tls_identity::PrivateKey for StubKey {
         fn supported_schemes(&self) -> Vec<rustls::SignatureScheme> {
             vec![rustls::SignatureScheme::ECDSA_NISTP256_SHA256]
         }
@@ -156,7 +156,7 @@ mod tests {
             &self,
             _: rustls::SignatureScheme,
             _: &[u8],
-        ) -> Result<Vec<u8>, x509_credential::SigningError> {
+        ) -> Result<Vec<u8>, client_tls_identity::SigningError> {
             unimplemented!("these tests never complete a handshake")
         }
     }

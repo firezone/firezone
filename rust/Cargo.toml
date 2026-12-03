@@ -15,6 +15,7 @@ members = [
     "libs/backoff",
     "libs/bin-shared",
     "libs/client-shared",
+    "libs/client-tls-identity",
     "libs/clock",
     "libs/connlib/bootstrap-dns-client",
     "libs/connlib/bufferpool",
@@ -67,7 +68,6 @@ members = [
     "libs/telemetry",
     "libs/tunnel-bypass-resolver",
     "libs/windows-security",
-    "libs/x509-credential",
     "libs/x509-keystore",
     "otel-ingest-proxy",
     "relay/client-proto",
@@ -123,6 +123,7 @@ clap = "4.6.1"
 clap_complete = "4.6.9"
 client-ipc = { path = "gui-client/ipc-protocol" }
 client-shared = { path = "libs/client-shared" }
+client-tls-identity = { path = "libs/client-tls-identity" }
 clock = { path = "libs/clock" }
 connlib-model = { path = "libs/connlib/model" }
 crc32fast = "1.5.0"
@@ -317,7 +318,6 @@ windows-package-identity = { path = "gui-client/package-identity" }
 windows-security = { path = "libs/windows-security" }
 windows-service = "0.8.1"
 winreg = "0.56.0"
-x509-credential = { path = "libs/x509-credential" }
 x509-keystore = { path = "libs/x509-keystore" }
 x509-parser = "0.18.0"
 zbus = "5.15.0"

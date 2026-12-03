@@ -1392,6 +1392,7 @@ dependencies = [
  "anyhow-ext",
  "backoff",
  "client-shared",
+ "client-tls-identity",
  "connlib-model",
  "flow-log-upload",
  "flow-log-writer",
@@ -1418,7 +1419,6 @@ dependencies = [
  "tun-apple",
  "tunnel-bypass-resolver",
  "uniffi",
- "x509-credential",
 ]
 
 [[package]]
@@ -1474,6 +1474,14 @@ dependencies = [
  "tun",
  "tunnel",
  "tunnel-bypass-resolver",
+]
+
+[[package]]
+name = "client-tls-identity"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6274,6 +6282,7 @@ dependencies = [
  "anyhow-ext",
  "backoff",
  "base64 0.23.1",
+ "client-tls-identity",
  "futures",
  "hex",
  "hostname",
@@ -6302,7 +6311,6 @@ dependencies = [
  "url",
  "uuid",
  "webpki-roots 1.0.12",
- "x509-credential",
 ]
 
 [[package]]
@@ -10907,20 +10915,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "x509-credential"
-version = "0.1.0"
-dependencies = [
- "rustls",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "x509-keystore"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "aws-lc-rs",
  "base64 0.23.1",
+ "client-tls-identity",
  "cryptoki",
  "managed-certificate-claims",
  "rustls",
@@ -10930,7 +10931,6 @@ dependencies = [
  "tracing",
  "windows",
  "windows-core",
- "x509-credential",
  "x509-parser",
 ]
 

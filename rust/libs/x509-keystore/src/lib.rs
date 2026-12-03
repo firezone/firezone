@@ -1,7 +1,7 @@
 //! X.509 client identities held by a desktop platform keystore.
 //!
 //! [`identity`] walks the keystore once and hands out both faces of the selected identity: the
-//! [`ClientCertificate`] presented to the portal for device attestation, and its parsed metadata.
+//! [`ClientTlsIdentity`] presented to the portal for device attestation, and its parsed metadata.
 //! Loading once and reusing the result keeps the certificate a client presents and the one it
 //! describes the same, even when the keystore changes between two reads.
 //!
@@ -11,15 +11,15 @@
 
 use std::{fmt, sync::Arc};
 
+use client_tls_identity::PrivateKey;
 use rustls::pki_types::CertificateDer;
 use serde::{Deserialize, Serialize};
-use x509_credential::PrivateKey;
 
+/// Re-exported because [`Identity::client_certificate`] hands out a [`ClientTlsIdentity`].
+pub use client_tls_identity::ClientTlsIdentity;
 /// Re-exported because [`Identity`] carries a [`ParsedCertificate`]: a caller reading its
 /// device claims and rows needs to name their types.
 pub use managed_certificate_claims::{Claim, DetailField, ParsedCertificate, ValidationError};
-/// Re-exported because [`Identity::client_certificate`] hands out a [`ClientCertificate`].
-pub use x509_credential::ClientCertificate;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -65,8 +65,8 @@ impl Identity {
     /// # Errors
     ///
     /// Returns an error if the keystore handed over a certificate without a chain.
-    pub fn client_certificate(&self) -> Result<ClientCertificate, Error> {
-        ClientCertificate::new(self.chain.clone(), self.key.clone()).map_err(|_| {
+    pub fn client_certificate(&self) -> Result<ClientTlsIdentity, Error> {
+        ClientTlsIdentity::new(self.chain.clone(), self.key.clone()).map_err(|_| {
             Error::IdentityUnavailable {
                 message: "The keystore returned a certificate without a chain".to_owned(),
             }

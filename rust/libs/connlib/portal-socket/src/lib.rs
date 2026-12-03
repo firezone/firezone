@@ -430,7 +430,9 @@ impl InternalError {
             return None;
         };
 
-        let error = other.0.downcast_ref::<x509_credential::SigningError>()?;
+        let error = other
+            .0
+            .downcast_ref::<client_tls_identity::SigningError>()?;
 
         Some(error.to_string())
     }
@@ -1039,7 +1041,7 @@ mod tests {
     #[test]
     fn extracts_client_certificate_signing_error() {
         let tls_error = rustls::Error::Other(rustls::OtherError(Arc::new(
-            x509_credential::SigningError::AccessDenied(
+            client_tls_identity::SigningError::AccessDenied(
                 "provider interaction is unavailable".to_owned(),
             ),
         )));
