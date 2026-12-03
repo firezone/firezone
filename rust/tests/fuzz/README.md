@@ -51,6 +51,7 @@ The discovery build uses AFL++ LLVM plugins, which need `llvm-config` matching t
 
 ```console
 LLVM_CONFIG=llvm-config-23 cargo afl config --update --force --tag v5.03c
+./patch-afl.sh
 LLVM_CONFIG=llvm-config-23 cargo afl config --build --plugins --force
 ```
 
