@@ -27,7 +27,7 @@ impl DroppedPackets {
     pub fn new() -> Self {
         Self(
             crate::connlib_meter()
-                .u64_counter("connlib.network.dropped")
+                .u64_counter("connlib.network.packet.dropped")
                 .with_description("Number of packets that were dropped or discarded")
                 .with_unit("{packet}")
                 .build(),
