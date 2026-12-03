@@ -726,7 +726,7 @@ fn connect(
 /// Returns a handle to the process-wide metrics exporter, which dials with the latest session's socket factory.
 fn metrics_exporter(
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
-) -> otel_metrics_export::Exporter {
+) -> otel_metrics_export::ExporterHandle {
     static EXPORTER: parking_lot::Mutex<Option<otel_metrics_export::Exporter>> =
         parking_lot::Mutex::new(None);
     static SOCKET_FACTORY: parking_lot::RwLock<Option<Arc<dyn SocketFactory<TcpSocket>>>> =

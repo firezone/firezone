@@ -67,7 +67,7 @@ pub struct Eventloop {
     /// uploads disabled.
     local_flow_logs: bool,
 
-    metrics_exporter: otel_metrics_export::Exporter,
+    metrics_exporter: otel_metrics_export::ExporterHandle,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -171,7 +171,7 @@ impl Eventloop {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
-        metrics_exporter: otel_metrics_export::Exporter,
+        metrics_exporter: otel_metrics_export::ExporterHandle,
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,

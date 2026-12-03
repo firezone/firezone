@@ -32,23 +32,26 @@ const MIN_EXPORT_INTERVAL: Duration = Duration::from_secs(10);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Handle to the thread exporting metrics to the portal.
+/// Owns the thread exporting metrics to the portal.
 ///
-/// Dropping the [`Exporter`] returned by [`Exporter::spawn`] makes the thread export once more and stop;
-/// awaiting it also waits for that. A handle from [`Exporter::handle`] only configures and flushes the thread.
+/// Dropping it makes the thread export once more and stop; awaiting it also waits for that.
 pub struct Exporter {
-    config: Weak<watch::Sender<Option<Config>>>,
-    /// Dropping the last sender stops the thread.
-    _owner: Option<Arc<watch::Sender<Option<Config>>>>,
+    config: Arc<watch::Sender<Option<Config>>>,
     flush: mpsc::UnboundedSender<oneshot::Sender<()>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
+}
+
+/// Configures and flushes the export thread of an [`Exporter`] without keeping it alive.
+#[derive(Clone)]
+pub struct ExporterHandle {
+    config: Weak<watch::Sender<Option<Config>>>,
+    flush: mpsc::UnboundedSender<oneshot::Sender<()>>,
 }
 
 impl Exporter {
     /// Spawns the export thread, which samples the process' memory usage and exports nothing until [`Exporter::configure`] provides a token.
     pub fn spawn(socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Self {
         let (config, rx) = watch::channel(None);
-        let config = Arc::new(config);
         let (flush, flush_rx) = mpsc::unbounded_channel();
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
@@ -57,30 +60,16 @@ impl Exporter {
         });
 
         Self {
-            config: Arc::downgrade(&config),
-            _owner: Some(config),
+            config: Arc::new(config),
             flush,
             thread: Some(thread),
         }
     }
 
-    /// Returns a handle that configures the same thread but does not stop it when dropped.
-    pub fn handle(&self) -> Self {
-        Self {
-            config: self.config.clone(),
-            _owner: None,
+    pub fn handle(&self) -> ExporterHandle {
+        ExporterHandle {
+            config: Arc::downgrade(&self.config),
             flush: self.flush.clone(),
-            thread: None,
-        }
-    }
-
-    /// Exports everything recorded so far without stopping the thread; resolves once that export is done.
-    pub fn flush(&self) -> impl Future<Output = ()> + use<> {
-        let (tx, rx) = oneshot::channel();
-        let _ = self.flush.send(tx);
-
-        async move {
-            let _ = rx.await;
         }
     }
 
@@ -99,6 +88,34 @@ impl Exporter {
         )
     }
 
+    /// See [`ExporterHandle::configure`].
+    pub fn configure(
+        &self,
+        endpoint: Option<&str>,
+        export_interval_secs: u64,
+        token: Option<SecretString>,
+        patterns: Vec<String>,
+    ) {
+        self.config.send_replace(parse_config(
+            endpoint,
+            export_interval_secs,
+            token,
+            patterns,
+        ));
+    }
+}
+
+impl ExporterHandle {
+    /// Exports everything recorded so far without stopping the thread; resolves once that export is done.
+    pub fn flush(&self) -> impl Future<Output = ()> + use<> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.flush.send(tx);
+
+        async move {
+            let _ = rx.await;
+        }
+    }
+
     /// Applies the portal's metrics config; a `None` endpoint or token stops exporting.
     ///
     /// Only metrics whose name matches one of `patterns` are exported.
@@ -109,25 +126,34 @@ impl Exporter {
         token: Option<SecretString>,
         patterns: Vec<String>,
     ) {
-        let config = match endpoint
-            .zip(token)
-            .map(|(endpoint, token)| Config::new(endpoint, export_interval_secs, token, patterns))
-            .transpose()
-        {
-            Ok(config) => config,
-            Err(e) => {
-                tracing::warn!("Invalid metrics config: {e:#}");
-
-                None
-            }
-        };
-
         let Some(sender) = self.config.upgrade() else {
             return;
         };
 
-        sender.send_replace(config);
+        sender.send_replace(parse_config(
+            endpoint,
+            export_interval_secs,
+            token,
+            patterns,
+        ));
     }
+}
+
+fn parse_config(
+    endpoint: Option<&str>,
+    export_interval_secs: u64,
+    token: Option<SecretString>,
+    patterns: Vec<String>,
+) -> Option<Config> {
+    endpoint
+        .zip(token)
+        .map(|(endpoint, token)| Config::new(endpoint, export_interval_secs, token, patterns))
+        .transpose()
+        .unwrap_or_else(|e| {
+            tracing::warn!("Invalid metrics config: {e:#}");
+
+            None
+        })
 }
 
 impl IntoFuture for Exporter {
