@@ -387,7 +387,9 @@ impl InternalError {
             | Self::Serde(_)
             | Self::WsClose(_)
             | Self::StreamClosed
-            | Self::ReadTimeout => ConnectFailureReason::Other,
+            | Self::ReadTimeout
+            | Self::InvalidConfiguration(_)
+            | Self::ResolveHost(_) => ConnectFailureReason::Other,
         }
     }
 
@@ -662,7 +664,7 @@ where
                     .map(|ip| SocketAddr::new(ip, port))
                     .collect();
 
-                create_and_connect_websocket(
+                let result = create_and_connect_websocket(
                     url,
                     addresses,
                     host,

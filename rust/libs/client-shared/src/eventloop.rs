@@ -1069,8 +1069,6 @@ async fn portal_socket_event_loop(
         resolve_portal_host_ips(bootstrap_dns_client.clone(), host)
     });
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
         // This allows `Hiccup` events to use the updated `BootstrapDnsClient` to resolve the domain.

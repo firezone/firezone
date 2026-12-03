@@ -700,8 +700,6 @@ async fn portal_socket_event_loop(
         resolve_portal_host_ips(resolver.clone(), host)
     });
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
             Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
