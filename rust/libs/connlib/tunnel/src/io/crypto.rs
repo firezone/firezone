@@ -9,14 +9,12 @@ use std::{
 
 use futures::{StreamExt as _, stream::FuturesOrdered};
 use ip_packet::{Ecn, IpPacket, IpVersion};
-use opentelemetry::metrics::Counter;
 use snownet::{PendingDecapsulate, PendingEncapsulate};
 use socket_factory::DatagramOut;
 use tokio::sync::oneshot;
 
 use super::udp_gro_train::{MAX_TRAIN_SEGMENTS, ReceivedSegment, SegmentIndex, UdpGroTrain};
 use super::udp_gso_train::UdpGsoTrain;
-use crate::packet_counts::UdpPacketCounts;
 use crate::sockets::{PendingDatagrams, ReceivedDatagrams, Sockets};
 use smallvec::SmallVec;
 
@@ -60,7 +58,6 @@ pub struct CryptoWorkers {
 struct Workers {
     senders: Vec<mpsc::Sender<Job>>,
     next: usize,
-    packet_counter: Counter<u64>,
 }
 
 enum Job {
@@ -98,13 +95,10 @@ impl Default for CryptoWorkers {
 
 impl CryptoWorkers {
     pub fn with_num_workers(num_workers: usize) -> Self {
-        let packet_counter = otel_instruments::network_packet_count();
-
         Self {
             workers: Workers {
-                senders: spawn_workers(num_workers, packet_counter.clone()),
+                senders: spawn_workers(num_workers),
                 next: 0,
-                packet_counter,
             },
             open_gso_trains: Vec::new(),
             gro_trains: Vec::new(),
@@ -166,7 +160,7 @@ impl Workers {
             }
         }
 
-        run(job, &self.packet_counter);
+        run(job);
     }
 }
 
@@ -381,18 +375,17 @@ fn num_crypto_workers() -> usize {
     (cores / 2).clamp(2, 8)
 }
 
-fn spawn_workers(num_workers: usize, packet_counter: Counter<u64>) -> Vec<mpsc::Sender<Job>> {
+fn spawn_workers(num_workers: usize) -> Vec<mpsc::Sender<Job>> {
     (0..num_workers)
         .filter_map(|i| {
             let (tx, rx) = mpsc::channel();
-            let packet_counter = packet_counter.clone();
             let name = format!("fz-crypto-{i}");
 
             thread::Builder::new()
                 .name(name.clone())
                 .spawn(move || {
                     for job in rx {
-                        run(job, &packet_counter);
+                        run(job);
                     }
                 })
                 .inspect_err(|e| tracing::warn!(%name, "Failed to spawn crypto worker: {e}"))
@@ -403,23 +396,17 @@ fn spawn_workers(num_workers: usize, packet_counter: Counter<u64>) -> Vec<mpsc::
         .collect()
 }
 
-fn run(job: Job, packet_counter: &Counter<u64>) {
+fn run(job: Job) {
     match job {
-        Job::Encrypt(job) => encrypt(job, packet_counter),
+        Job::Encrypt(job) => encrypt(job),
         Job::Decrypt(job) => decrypt(job),
     }
 }
 
-fn encrypt(EncryptJob { train, encrypted }: EncryptJob, packet_counter: &Counter<u64>) {
+fn encrypt(EncryptJob { train, encrypted }: EncryptJob) {
     let Some(datagram) = train.encrypt() else {
         return;
     };
-
-    let mut transmitted = UdpPacketCounts::transmit(packet_counter);
-
-    for segment in datagram.packet.chunks(datagram.segment_size) {
-        transmitted.record(datagram.dst, segment);
-    }
 
     // The socket thread stopped if the receiver is gone.
     let _ = encrypted.send(datagram);

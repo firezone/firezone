@@ -119,7 +119,6 @@ pub(crate) struct Sockets {
     bind_errors: VecDeque<anyhow::Error>,
     /// Shared with the send task of every socket, so it outlives [`Sockets::rebind`].
     force_relayed_connections: Arc<AtomicBool>,
-    packet_counter: Counter<u64>,
     dropped_packets: Counter<u64>,
 
     /// The vector to receive the next batches into, unless it is lent out to a [`ReceivedDatagrams`].
@@ -147,7 +146,6 @@ impl Sockets {
             overflow_v6: VecDeque::new(),
             bind_errors: VecDeque::new(),
             force_relayed_connections: Arc::default(),
-            packet_counter: otel_instruments::network_packet_count(),
             dropped_packets: otel_instruments::network_packet_dropped(),
             recv_batches: Some(Vec::with_capacity(2 * UDP_RECV_BATCH_LIMIT)),
             returned_recv_batches: Arc::default(),
@@ -274,8 +272,6 @@ impl Sockets {
             tracing::trace!(dst = %transmit.dst, "UDP socket is full; dropping datagram");
             return;
         }
-
-        UdpPacketCounts::transmit(&self.packet_counter).record(transmit.dst, &transmit.payload);
 
         let datagram = DatagramOut {
             src: transmit.src,
@@ -584,6 +580,7 @@ impl ThreadedUdpSocket {
                 };
 
                 let io_error_counter = otel_instruments::network_errors();
+                let packet_counter = otel_instruments::network_packet_count();
 
                 let send_buffer_size = read_end_var_usize("FIREZONE_UDP_SEND_BUFFER_SIZE")
                     .inspect_err(|e| {
@@ -621,9 +618,15 @@ impl ThreadedUdpSocket {
                                 return Ok(());
                             }
 
+                            let mut transmitted = UdpPacketCounts::transmit(&packet_counter);
+                            for segment in datagram.packet.chunks(datagram.segment_size) {
+                                transmitted.record(datagram.dst, segment);
+                            }
+
                             let Err(e) = socket.send(datagram).await else {
                                 return Ok(());
                             };
+                            transmitted.discard();
 
                             if let Some(io) = e.any_downcast_ref::<io::Error>() {
                                 io_error_counter.add(

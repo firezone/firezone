@@ -64,6 +64,11 @@ impl<'a> UdpPacketCounts<'a> {
     pub(crate) fn record(&mut self, peer: SocketAddr, packet: &[u8]) {
         self.counts[packet_kind::classify(packet) as usize][usize::from(peer.is_ipv6())] += 1;
     }
+
+    /// Forgets the packets recorded so far.
+    pub(crate) fn discard(&mut self) {
+        self.counts = [[0; 2]; Kind::ALL.len()];
+    }
 }
 
 impl Drop for UdpPacketCounts<'_> {
