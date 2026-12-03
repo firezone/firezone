@@ -4,25 +4,21 @@
 //! All call sites recording to the same instrument must use a single, consistent definition.
 //! Individual data points are differentiated through attributes instead.
 
+mod dropped_packets;
+mod packet_count;
+
+pub use dropped_packets::{Direction, DropError, DropReason, DroppedPackets, Interface};
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
+pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// How many packets we have processed.
-pub fn network_packets() -> Counter<u64> {
+/// How many packets we have transferred.
+pub fn network_packet_count() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.network.packets")
-        .with_description("The number of packets processed.")
-        .with_unit("{packet}")
-        .build()
-}
-
-/// How many packets were dropped or discarded.
-pub fn network_packet_dropped() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.network.dropped")
-        .with_description("Count of packets that are dropped or discarded")
+        .u64_counter("connlib.network.packet.count")
+        .with_description("The number of packets transferred.")
         .with_unit("{packet}")
         .build()
 }
@@ -66,9 +62,9 @@ pub fn network_send_blocked_duration() -> Histogram<f64> {
 /// How many packets we have processed in a single syscall.
 ///
 /// The batch is the syscall: one packet per record means the IO path is not batching at all.
-pub fn network_packets_batch_count() -> Histogram<u64> {
+pub fn network_packet_batch_count() -> Histogram<u64> {
     connlib_meter()
-        .u64_histogram("connlib.network.packets.batch_count")
+        .u64_histogram("connlib.network.packet.batch_count")
         .with_description("How many packets we have processed in a single syscall.")
         .with_unit("{packet}")
         // Small batches are by far the most common, so keep unit steps over the range a single
@@ -130,15 +126,6 @@ pub fn relay_allocations_freed() -> Counter<u64> {
         .u64_counter("connlib.relay.allocation.freed")
         .with_description("Number of relay allocations that were freed, by reason.")
         .with_unit("{allocation}")
-        .build()
-}
-
-/// Number of errors encountered while processing a packet batch.
-pub fn tunnel_errors() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("tunnel.error")
-        .with_description("Number of errors encountered while processing a packet batch.")
-        .with_unit("{error}")
         .build()
 }
 

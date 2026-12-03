@@ -17,6 +17,7 @@ use crate::authorization_rejections::AuthorizationRejections;
 use peer_batch::{Decision, PeerBatch};
 use resource::{DevicePoolResource, InternetResource, Resource};
 
+use crate::DropReason;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::client::client_on_client::InboundResult;
 use crate::client::dns_cache::DnsCache;
@@ -41,7 +42,7 @@ use crate::peer_store::{Peer, PeerStore};
 use crate::portal_connection::PortalConnection;
 use crate::unique_packet_buffer::UniquePacketBuffer;
 use crate::unroutable_packet::UnroutablePacket;
-use crate::{ClientEvent, FailedToDecapsulate, otel, packet_kind};
+use crate::{ClientEvent, FailedToDecapsulate, otel};
 use crate::{IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, TunConfig, dns, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{
@@ -779,6 +780,7 @@ impl ClientState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
+            .context(DropReason::DecapsulationFailed)
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
@@ -3046,10 +3048,10 @@ mod tests {
         let packet = ip_packet::make::udp_packet(tun_ipv4, tun_ipv4, 137, 137, &[1]).unwrap();
 
         assert_eq!(
-            state
-                .handle_out_of_band_ip_packet(packet, T0)
-                .unwrap_err()
-                .to_string(),
+            format!(
+                "{:#}",
+                state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
+            ),
             "Unroutable packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);
@@ -3064,10 +3066,10 @@ mod tests {
         let packet = ip_packet::make::udp_packet(tun_ipv6, tun_ipv6, 137, 137, &[1]).unwrap();
 
         assert_eq!(
-            state
-                .handle_out_of_band_ip_packet(packet, T0)
-                .unwrap_err()
-                .to_string(),
+            format!(
+                "{:#}",
+                state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
+            ),
             "Unroutable packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);

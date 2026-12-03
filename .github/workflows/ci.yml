@@ -142,9 +142,7 @@ jobs:
           if grep -q '^rust/tests/gui-smoke-test/' changed_files.txt; then
             jobs="${jobs},gui-client"
           fi
-          # The install canary (scripts/tests/gui-client-install-*) runs inside
-          # the gui-client build, so re-run that build when the canary changes.
-          if grep -q '^scripts/tests/gui-client-install' changed_files.txt; then
+          if grep -q '^scripts/tests/gui-client-' changed_files.txt; then
             jobs="${jobs},gui-client"
           fi
           if grep -q '^elixir/' changed_files.txt; then

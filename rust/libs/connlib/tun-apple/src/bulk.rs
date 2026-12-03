@@ -94,8 +94,9 @@ pub fn send<D>(
 where
     D: Device,
 {
-    let batch_count = otel_instruments::network_packets_batch_count();
-    let dropped_packets = otel_instruments::network_packet_dropped();
+    let batch_count = otel_instruments::network_packet_batch_count();
+    let dropped_packets = otel_instruments::DroppedPackets::new();
+    let packet_counter = otel_instruments::network_packet_count();
 
     let mut coalescer = match max_coalesced_len {
         Some(max) => {
@@ -120,6 +121,7 @@ where
                 }
 
                 let packets = coalescer.take();
+                let mut transmitted = otel_instruments::TunPacketCounts::transmit(&packet_counter);
 
                 let mut offset = 0;
                 while offset < packets.len() {
@@ -130,6 +132,10 @@ where
                         // on `offset += 0`.
                         Ok(0) => break,
                         Ok(n) => {
+                            for packet in &packets[offset..offset + n] {
+                                transmitted.record_raw(packet.packet(), packet.num_segments());
+                            }
+
                             batch_count.record(
                                 n as u64,
                                 &[
@@ -147,7 +153,12 @@ where
                                 .iter()
                                 .map(CoalescedPacket::num_segments)
                                 .sum::<usize>();
-                            dropped_packets.add(dropped as u64, &drop_attributes(&e));
+                            dropped_packets.record_error(
+                                otel_instruments::Interface::Tun,
+                                otel_instruments::Direction::Transmit,
+                                &e,
+                                dropped,
+                            );
 
                             if e.raw_os_error() == Some(libc::ENOSPC) {
                                 // The TUN queue is full; like any congested device, dropping is by design.
@@ -173,7 +184,7 @@ pub fn recv<D>(open: impl FnOnce() -> io::Result<D>, inbound_tx: tun::InboundTx)
 where
     D: Device,
 {
-    let batch_count = otel_instruments::network_packets_batch_count();
+    let batch_count = otel_instruments::network_packet_batch_count();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -369,14 +380,4 @@ unsafe fn recv_batch(
     }
 
     Ok(n)
-}
-
-/// Attributes for a dropped packet, mirroring `tun::unix`'s so the metric is uniform
-/// across platforms.
-fn drop_attributes(e: &io::Error) -> [opentelemetry::KeyValue; 3] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
-    ]
 }
