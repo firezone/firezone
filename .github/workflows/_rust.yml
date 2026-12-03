@@ -207,7 +207,6 @@ jobs:
           install_args: --cd rust/tests/fuzz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: ./.github/actions/setup-afl
       - uses: ./.github/actions/free-disk-space
       - name: Replay committed corpus with coverage
         run: mise run //rust/tests/fuzz:coverage ${{ matrix.fuzz-target }}
@@ -219,7 +218,7 @@ jobs:
           flag-name: rust-fuzz-${{ matrix.fuzz-target }}
           parallel: true
           fail-on-error: false
-      - name: Check discovery determinism
+      - name: Check determinism
         run: mise run //rust/tests/fuzz:determinism ${{ matrix.fuzz-target }}
 
   bench-instructions:
