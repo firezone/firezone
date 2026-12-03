@@ -19,7 +19,7 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
 use crate::unroutable_packet::UnroutablePacket;
-use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control, packet_kind};
+use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{ClientId, IceCandidate, PublicKey, RelayId, ResourceId};
 use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};

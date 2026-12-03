@@ -67,7 +67,8 @@ pub struct Eventloop {
     /// uploads disabled.
     local_flow_logs: bool,
 
-    metrics_exporter: otel_metrics_export::Exporter,
+    metrics_exporter: otel_metrics_export::ExporterHandle,
+    uptime: otel_instruments::Uptime,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -169,7 +170,7 @@ impl Eventloop {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
-        metrics_exporter: otel_metrics_export::Exporter,
+        metrics_exporter: otel_metrics_export::ExporterHandle,
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -187,6 +188,7 @@ impl Eventloop {
         let (portal_event_tx, portal_event_rx) = mpsc::channel(128);
         let (portal_cmd_tx, portal_cmd_rx) = mpsc::channel(128);
         let clock = Clock::new();
+        let uptime = otel_instruments::Uptime::new(clock.now());
 
         let mut tunnel = ClientTunnel::new(
             tcp_socket_factory.clone(),
@@ -219,6 +221,7 @@ impl Eventloop {
             resolver_bypass,
             flow_logs_dir,
             local_flow_logs,
+            uptime,
             metrics_exporter,
             cmd_rx,
             logged_permission_denied: false,
@@ -270,15 +273,17 @@ impl Eventloop {
     /// Performs a final flush of all metrics recorded up until now.
     ///
     /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
-    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
-    /// The returned future waits until that flush has completed.
-    fn flush_metrics(self) -> impl Future<Output = ()> {
+    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour.
+    /// The returned future waits until the portal thread has stopped and the flush has completed.
+    fn flush_metrics(mut self) -> impl Future<Output = ()> {
+        self.uptime.record(self.clock.now());
+
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
 
         async move {
             let _ = portal_thread.await;
-            metrics_exporter.await;
+            metrics_exporter.flush().await;
         }
     }
 
@@ -296,6 +301,8 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
+                self.uptime.record(now);
+
                 if late_by >= Duration::from_secs(30) {
                     let result = self
                         .handle_eventloop_command(Command::Reset(format!(
@@ -980,10 +987,6 @@ impl Eventloop {
             return Poll::Ready(CombinedEvent::Portal(event));
         }
 
-        if let Poll::Ready(e) = self.metrics_exporter.poll_thread_stopped(cx) {
-            tracing::info!("Metrics export stopped: {e:#}");
-        }
-
         if let Poll::Ready(result) = self.portal_thread.poll_unpin(cx) {
             return Poll::Ready(CombinedEvent::PortalThreadStopped(result));
         }
@@ -1068,8 +1071,6 @@ async fn portal_socket_event_loop(
     let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
     portal.connect(ips, Duration::ZERO, public_key.clone());
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
         // This allows `Hiccup` events to use the updated `BootstrapDnsClient` to resolve the domain.
@@ -1122,7 +1123,6 @@ async fn portal_socket_event_loop(
                     body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
-                hiccups.add(1, &otel_attributes::error_layers(&error));
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 

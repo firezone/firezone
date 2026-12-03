@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 
 use super::ClientState;
 use crate::batch::BatchingKey;
-use crate::{DropReason, FailedToDecapsulate, packet_kind};
+use crate::{DropReason, FailedToDecapsulate};
 
 /// The decision taken for the first packet of a flow in a [`PeerBatch`], reused for the rest.
 pub(super) struct Decision {

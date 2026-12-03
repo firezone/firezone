@@ -94,8 +94,9 @@ pub fn send<D>(
 where
     D: Device,
 {
-    let batch_count = otel_instruments::network_packets_batch_count();
+    let batch_count = otel_instruments::network_packet_batch_count();
     let dropped_packets = otel_instruments::DroppedPackets::new();
+    let packet_counter = otel_instruments::network_packet_count();
 
     let mut coalescer = match max_coalesced_len {
         Some(max) => {
@@ -120,6 +121,7 @@ where
                 }
 
                 let packets = coalescer.take();
+                let mut transmitted = otel_instruments::TunPacketCounts::transmit(&packet_counter);
 
                 let mut offset = 0;
                 while offset < packets.len() {
@@ -130,6 +132,10 @@ where
                         // on `offset += 0`.
                         Ok(0) => break,
                         Ok(n) => {
+                            for packet in &packets[offset..offset + n] {
+                                transmitted.record_raw(packet.packet(), packet.num_segments());
+                            }
+
                             batch_count.record(
                                 n as u64,
                                 &[
@@ -178,7 +184,7 @@ pub fn recv<D>(open: impl FnOnce() -> io::Result<D>, inbound_tx: tun::InboundTx)
 where
     D: Device,
 {
-    let batch_count = otel_instruments::network_packets_batch_count();
+    let batch_count = otel_instruments::network_packet_batch_count();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -1373,6 +1373,7 @@ dependencies = [
  "itertools 0.15.0",
  "libc",
  "logging",
+ "managed-certificate-claims-ffi",
  "mimalloc",
  "opentelemetry",
  "oslog",
@@ -1391,7 +1392,6 @@ dependencies = [
  "tun-apple",
  "tunnel-bypass-resolver",
  "uniffi",
- "x509-claims-ffi",
  "x509-credential",
 ]
 
@@ -3192,10 +3192,10 @@ dependencies = [
  "clap",
  "ip-packet",
  "libc",
+ "managed-certificate-claims",
  "seeded-rng",
  "sha2 0.11.1",
  "simulation",
- "x509-claims",
 ]
 
 [[package]]
@@ -4990,6 +4990,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
 
 [[package]]
+name = "managed-certificate-claims"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "rcgen",
+ "serde",
+ "sha2 0.11.1",
+ "uuid",
+ "x509-parser",
+]
+
+[[package]]
+name = "managed-certificate-claims-ffi"
+version = "0.1.0"
+dependencies = [
+ "managed-certificate-claims",
+ "uniffi",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5845,9 +5865,6 @@ dependencies = [
  "anyhow-ext",
  "ip-packet",
  "opentelemetry",
- "thiserror 2.0.21",
- "tokio-tungstenite",
- "uuid",
 ]
 
 [[package]]
@@ -5875,7 +5892,9 @@ name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
+ "jiff 1.0.3",
  "opentelemetry",
+ "packet-kind",
  "smallvec",
  "strum",
  "thiserror 2.0.21",
@@ -5891,6 +5910,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "async-runtime",
+ "base64 0.23.1",
  "bytes",
  "futures",
  "http",
@@ -5905,6 +5925,8 @@ dependencies = [
  "process-memory",
  "prost",
  "secrecy",
+ "serde",
+ "serde_json",
  "socket-factory",
  "thread-cpu",
  "tokio",
@@ -5927,6 +5949,13 @@ name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
+
+[[package]]
+name = "packet-kind"
+version = "0.1.0"
+dependencies = [
+ "opentelemetry",
+]
 
 [[package]]
 name = "page_size"
@@ -6212,6 +6241,7 @@ dependencies = [
  "logging",
  "opentelemetry",
  "os_info",
+ "otel-attributes",
  "otel-instruments",
  "rand 0.10.4",
  "rustls",
@@ -6221,6 +6251,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "socket-factory",
+ "strum",
  "test-case",
  "thiserror 2.0.21",
  "tokio",
@@ -9426,6 +9457,7 @@ dependencies = [
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
+ "packet-kind",
  "proptest",
  "rand 0.10.4",
  "rangemap",
@@ -10837,26 +10869,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "x509-claims"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "rcgen",
- "serde",
- "sha2 0.11.1",
- "uuid",
- "x509-parser",
-]
-
-[[package]]
-name = "x509-claims-ffi"
-version = "0.1.0"
-dependencies = [
- "uniffi",
- "x509-claims",
-]
-
-[[package]]
 name = "x509-credential"
 version = "0.1.0"
 dependencies = [
@@ -10871,6 +10883,7 @@ dependencies = [
  "anyhow-ext",
  "base64 0.23.1",
  "cryptoki",
+ "managed-certificate-claims",
  "ring",
  "rustls",
  "secrecy",
@@ -10879,7 +10892,6 @@ dependencies = [
  "tracing",
  "windows",
  "windows-core",
- "x509-claims",
  "x509-credential",
  "x509-parser",
 ]

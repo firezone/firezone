@@ -1,10 +1,9 @@
 use crate::otel;
-use crate::packet_counts::UdpPacketCounts;
 use anyhow::{Context as _, ErrorExt as _, Result};
 use futures::{FutureExt as _, future::BoxFuture, ready};
 use io_bottleneck::{Backpressure, Site};
 use ip_packet::IpVersion;
-use opentelemetry::metrics::Counter;
+use otel_instruments::UdpPacketCounts;
 use snownet::Transmit;
 use socket_factory::{
     DatagramBatch, DatagramIn, DatagramOut, PerfUdpSocket, SocketFactory, UdpSocket,
@@ -27,7 +26,7 @@ use tokio::sync::mpsc::{
 };
 use tokio::sync::oneshot;
 
-const DEFAULT_LISTEN_PORT: u16 = EPHEMERAL_PORT_RANGE_START + FIRE;
+pub const DEFAULT_LISTEN_PORT: u16 = EPHEMERAL_PORT_RANGE_START + FIRE;
 const EPHEMERAL_PORT_RANGE_START: u16 = 49152;
 const FIRE: u16 = 3473; // "FIRE" when typed on a phone pad.
 
@@ -127,7 +126,6 @@ pub(crate) struct Sockets {
     bind_errors: VecDeque<anyhow::Error>,
     /// Shared with the send task of every socket, so it outlives [`Sockets::rebind`].
     force_relayed_connections: Arc<AtomicBool>,
-    packet_counter: Counter<u64>,
     dropped_packets: otel_instruments::DroppedPackets,
 
     /// The vector to receive the next batches into, unless it is lent out to a [`ReceivedDatagrams`].
@@ -137,9 +135,10 @@ pub(crate) struct Sockets {
 }
 
 impl Sockets {
-    /// Creates sockets for both families, bound to the unspecified address.
-    pub fn new(socket_factory: Arc<dyn SocketFactory<UdpSocket>>) -> Self {
+    /// Creates sockets for both families, bound to the unspecified address and `listen_port`.
+    pub fn new(socket_factory: Arc<dyn SocketFactory<UdpSocket>>, listen_port: u16) -> Self {
         let mut sockets = Self::without_sockets(Some(socket_factory));
+        sockets.listen_port = listen_port;
         sockets.rebind();
 
         sockets
@@ -157,7 +156,6 @@ impl Sockets {
             backpressure_v6: Backpressure::new(Site::UdpSendV6),
             bind_errors: VecDeque::new(),
             force_relayed_connections: Arc::default(),
-            packet_counter: otel_instruments::network_packets(),
             dropped_packets: otel_instruments::DroppedPackets::new(),
             recv_batches: Some(Vec::with_capacity(2 * UDP_RECV_BATCH_LIMIT)),
             returned_recv_batches: Arc::default(),
@@ -284,8 +282,6 @@ impl Sockets {
             tracing::trace!(dst = %transmit.dst, "UDP socket is full; dropping datagram");
             return;
         }
-
-        UdpPacketCounts::transmit(&self.packet_counter).record(&transmit.payload);
 
         let datagram = DatagramOut {
             src: transmit.src,
@@ -594,6 +590,7 @@ impl ThreadedUdpSocket {
                 };
 
                 let io_error_counter = otel_instruments::network_errors();
+                let packet_counter = otel_instruments::network_packet_count();
 
                 let send_buffer_size = read_end_var_usize("FIREZONE_UDP_SEND_BUFFER_SIZE")
                     .inspect_err(|e| {
@@ -634,10 +631,15 @@ impl ThreadedUdpSocket {
                             let dst = datagram.dst;
                             let num_segments =
                                 datagram.packet.len().div_ceil(datagram.segment_size);
+                            let mut transmitted = UdpPacketCounts::transmit(&packet_counter);
+                            for segment in datagram.packet.chunks(datagram.segment_size) {
+                                transmitted.record(datagram.dst, segment);
+                            }
 
                             let Err(e) = socket.send(datagram).await else {
                                 return Ok(());
                             };
+                            transmitted.discard();
 
                             dropped_packets.record_error(
                                 otel_instruments::Interface::Udp(dst),

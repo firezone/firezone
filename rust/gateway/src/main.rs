@@ -274,6 +274,7 @@ async fn try_main(cli: Cli) -> Result<()> {
 
     let additional_host_candidates = cli.additional_host_candidates;
     let local_flow_logs = cli.flow_logs;
+    let listen_port = cli.listen_port;
 
     let eventloop = async_runtime::spawn_thread("fz-eventloop", move || async move {
         let clock = Clock::new();
@@ -281,6 +282,7 @@ async fn try_main(cli: Cli) -> Result<()> {
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             nameservers,
+            listen_port,
             clock.now(),
             clock.anchor(),
         );
@@ -435,6 +437,12 @@ struct Cli {
         hide = true
     )]
     additional_host_candidates: Vec<IpAddr>,
+
+    /// UDP port to listen on.
+    ///
+    /// If the port is taken, a free one is picked instead.
+    #[arg(long, env = "FIREZONE_LISTEN_PORT", default_value_t = tunnel::DEFAULT_LISTEN_PORT)]
+    listen_port: u16,
 
     /// Deprecated: unused.
     #[arg(long, env = "FIREZONE_NO_INC_BUF", hide = true)]

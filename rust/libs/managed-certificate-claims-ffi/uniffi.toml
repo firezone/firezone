@@ -1,4 +1,4 @@
-# UniFFI Configuration for x509-claims-ffi
+# UniFFI Configuration for managed-certificate-claims-ffi
 
 [bindings.swift]
 generate_immutable_records = true

@@ -17,8 +17,8 @@ use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
 use io::{CryptoWorkers, Io};
 use jiff::Timestamp;
-use otel_instruments::{Direction, DroppedPackets, Interface};
-use packet_counts::{TunPacketCounts, UdpPacketCounts};
+use otel_instruments::{Direction, DroppedPackets, Interface, TunPacketCounts, UdpPacketCounts};
+use packet_counts::ip_version;
 use prefetch::IteratorExt as _;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use sockets::Sockets;
@@ -44,7 +44,7 @@ pub use io::TunChannelClosed;
 pub use resolver::DnsResolverThreadStopped;
 pub use resolver::{ResolverControl, ResolverQuery, ResolverTaskEnds};
 pub use snownet::UnknownConnection;
-pub use sockets::{SocketThreadEnds, UdpSocketThreadStopped};
+pub use sockets::{DEFAULT_LISTEN_PORT, SocketThreadEnds, UdpSocketThreadStopped};
 pub use utils::turn;
 
 /// How many times we will at most loop before force-yielding from [`Tunnel::poll_next_event`].
@@ -150,7 +150,7 @@ impl<TRoleState> Tunnel<TRoleState> {
                 tcp,
                 udp,
             ),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
@@ -335,7 +335,7 @@ impl ClientTunnel {
     ) -> Self {
         Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone()),
+                Sockets::new(udp_socket_factory.clone(), DEFAULT_LISTEN_PORT),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
@@ -352,7 +352,7 @@ impl ClientTunnel {
                 now,
                 anchor,
             ),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
@@ -417,7 +417,6 @@ impl ClientTunnel {
         while let Some(mut tick) = budget.next() {
             let mut udp_received = UdpPacketCounts::receive(&self.packet_counter);
             let mut tun_received = TunPacketCounts::receive(&self.packet_counter);
-            let mut tun_transmitted = TunPacketCounts::transmit(&self.packet_counter);
 
             // Pass up existing events.
             if let Some(event) = self.role_state.poll_event() {
@@ -432,7 +431,6 @@ impl ClientTunnel {
 
             // Drain all buffered IP packets.
             while let Some(packet) = self.role_state.poll_packets() {
-                tun_transmitted.record(&packet);
                 self.io.queue_tun(packet);
                 tick.want_continue();
             }
@@ -473,7 +471,7 @@ impl ClientTunnel {
 
                     let mut packets = packets
                         .prefetching()
-                        .inspect(|p| tun_received.record(p))
+                        .inspect(|p| tun_received.record(ip_version(p), 1))
                         .peekable();
 
                     while let Some(packet) = packets.next() {
@@ -521,7 +519,7 @@ impl ClientTunnel {
                     let mut jobs = self.io.new_decrypt_jobs(received);
                     let (mut batches, segments) = jobs.split();
                     let mut segments = segments
-                        .inspect(|segment| udp_received.record(segment))
+                        .inspect(|segment| udp_received.record(segment.from(), segment))
                         .peekable();
 
                     while let Some(segment) = segments.next() {
@@ -591,7 +589,6 @@ impl ClientTunnel {
                                 Ok(Some(packet)) => {
                                     let packet = packet.with_ecn_from_transport(ecn);
 
-                                    tun_transmitted.record(&packet);
                                     self.io.queue_tun(packet);
                                 }
                                 Ok(None) => self.needs_timeout = true,
@@ -630,12 +627,13 @@ impl GatewayTunnel {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         nameservers: BTreeSet<IpAddr>,
+        listen_port: u16,
         now: Timestamp,
         anchor: clock::Anchor,
     ) -> Self {
         Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone()),
+                Sockets::new(udp_socket_factory.clone(), listen_port),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
@@ -646,7 +644,7 @@ impl GatewayTunnel {
                 udp_socket_factory,
             ),
             role_state: GatewayState::new(rand::random(), now, anchor),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
@@ -692,7 +690,6 @@ impl GatewayTunnel {
         while let Some(mut tick) = budget.next() {
             let mut udp_received = UdpPacketCounts::receive(&self.packet_counter);
             let mut tun_received = TunPacketCounts::receive(&self.packet_counter);
-            let mut tun_transmitted = TunPacketCounts::transmit(&self.packet_counter);
 
             // Pass up existing events.
             if let Some(other) = self.role_state.poll_event() {
@@ -752,7 +749,7 @@ impl GatewayTunnel {
 
                     let mut packets = packets
                         .prefetching()
-                        .inspect(|p| tun_received.record(p))
+                        .inspect(|p| tun_received.record(ip_version(p), 1))
                         .peekable();
 
                     while let Some(packet) = packets.next() {
@@ -800,7 +797,7 @@ impl GatewayTunnel {
                     let mut jobs = self.io.new_decrypt_jobs(received);
                     let (mut batches, segments) = jobs.split();
                     let mut segments = segments
-                        .inspect(|segment| udp_received.record(segment))
+                        .inspect(|segment| udp_received.record(segment.from(), segment))
                         .peekable();
 
                     while let Some(segment) = segments.next() {
@@ -870,7 +867,6 @@ impl GatewayTunnel {
                                 Ok(Some(packet)) => {
                                     let packet = packet.with_ecn_from_transport(ecn);
 
-                                    tun_transmitted.record(&packet);
                                     self.io.queue_tun(packet);
                                 }
                                 Ok(None) => self.needs_timeout = true,

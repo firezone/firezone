@@ -5,18 +5,20 @@
 //! Individual data points are differentiated through attributes instead.
 
 mod dropped_packets;
+mod packet_count;
 
 pub use dropped_packets::{Direction, DropError, DropReason, DroppedPackets, Interface};
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
+pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// How many packets we have processed.
-pub fn network_packets() -> Counter<u64> {
+/// How many packets we have transferred.
+pub fn network_packet_count() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.network.packets")
-        .with_description("The number of packets processed.")
+        .u64_counter("connlib.network.packet.count")
+        .with_description("The number of packets transferred.")
         .with_unit("{packet}")
         .build()
 }
@@ -60,9 +62,9 @@ pub fn network_send_blocked_duration() -> Histogram<f64> {
 /// How many packets we have processed in a single syscall.
 ///
 /// The batch is the syscall: one packet per record means the IO path is not batching at all.
-pub fn network_packets_batch_count() -> Histogram<u64> {
+pub fn network_packet_batch_count() -> Histogram<u64> {
     connlib_meter()
-        .u64_histogram("connlib.network.packets.batch_count")
+        .u64_histogram("connlib.network.packet.batch_count")
         .with_description("How many packets we have processed in a single syscall.")
         .with_unit("{packet}")
         // Small batches are by far the most common, so keep unit steps over the range a single
@@ -95,12 +97,31 @@ pub fn flow_socket_evictions() -> Counter<u64> {
 }
 
 /// For how long the session has been running, including time asleep, to turn counts of rare events into rates per device-hour.
-pub fn uptime() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.uptime")
-        .with_description("For how long the session has been running, including time asleep.")
-        .with_unit("s")
-        .build()
+pub struct Uptime {
+    counter: Counter<u64>,
+    counted_until: jiff::Timestamp,
+}
+
+impl Uptime {
+    pub fn new(now: jiff::Timestamp) -> Self {
+        Self {
+            counter: connlib_meter()
+                .u64_counter("connlib.uptime")
+                .with_description(
+                    "For how long the session has been running, including time asleep.",
+                )
+                .with_unit("s")
+                .build(),
+            counted_until: now,
+        }
+    }
+
+    /// Adds the whole seconds since the last call.
+    pub fn record(&mut self, now: jiff::Timestamp) {
+        let secs = now.duration_since(self.counted_until).as_secs().max(0);
+        self.counted_until += jiff::SignedDuration::from_secs(secs);
+        self.counter.add(secs as u64, &[]);
+    }
 }
 
 /// Round-trip time of a request to a relay.
@@ -127,12 +148,12 @@ pub fn relay_allocations_freed() -> Counter<u64> {
         .build()
 }
 
-/// Number of portal connection hiccups by cause.
-pub fn portal_connection_hiccups() -> Counter<u64> {
+/// Number of attempts to connect to the portal that failed, by cause.
+pub fn portal_connect_failures() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.portal.connection.hiccup")
-        .with_description("Number of portal connection hiccups by cause.")
-        .with_unit("{hiccup}")
+        .u64_counter("connlib.portal.connect.failure")
+        .with_description("Number of attempts to connect to the portal that failed, by cause.")
+        .with_unit("{failure}")
         .build()
 }
 

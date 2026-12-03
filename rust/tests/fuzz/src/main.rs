@@ -24,7 +24,9 @@ fn main() -> Result<()> {
         Target::IpPacket => |data| with_input(data, targets::ip_packet::test),
         Target::Relay => |data| simulation::run_relay(data, *START_TIME),
         Target::Tunnel => |data| simulation::run_tunnel(data, *START_TIME),
-        Target::X509Claims => |data| with_input(data, targets::x509_claims::test),
+        Target::ManagedCertificateClaims => {
+            |data| with_input(data, targets::managed_certificate_claims::test)
+        }
     };
     if cli.replay.is_empty() {
         cfg_select! {
@@ -95,7 +97,7 @@ enum Target {
     IpPacket,
     Relay,
     Tunnel,
-    X509Claims,
+    ManagedCertificateClaims,
 }
 
 fn load_inputs(paths: Vec<PathBuf>) -> Result<Vec<(PathBuf, Vec<u8>)>> {

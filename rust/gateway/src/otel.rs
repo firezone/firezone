@@ -9,7 +9,7 @@ pub mod attr {
     ///
     /// On success (or a DNS-level error code such as `NXDOMAIN`), the response code is
     /// recorded. Transport/protocol failures (e.g. timeouts) carry no response code, so the
-    /// error layers are recorded instead.
+    /// `error.type` is recorded instead.
     pub fn dns_lookup(record_type: RecordType, result: &Result<Lookup, NetError>) -> Vec<KeyValue> {
         let mut attributes = vec![dns_question_type(record_type)];
 
@@ -17,9 +17,7 @@ pub mod attr {
             Ok(_) => attributes.push(dns_response_code(ResponseCode::NoError)),
             Err(e) => match response_code(e) {
                 Some(code) => attributes.push(dns_response_code(code)),
-                None => attributes.extend(otel_attributes::error_layers(&anyhow::Error::new(
-                    e.clone(),
-                ))),
+                None => attributes.push(net_error_type(e)),
             },
         }
 
@@ -73,6 +71,20 @@ pub mod attr {
         };
 
         KeyValue::new(KEY, mnemonic)
+    }
+
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "Only a few transport failures are worth telling apart."
+    )]
+    fn net_error_type(error: &NetError) -> KeyValue {
+        match error {
+            NetError::Io(io) => otel_attributes::io_error_type(io),
+            NetError::Timeout => otel_attributes::error_type("timeout"),
+            NetError::Proto(_) => otel_attributes::error_type("protocol"),
+            NetError::NoConnections => otel_attributes::error_type("no_connections"),
+            _ => otel_attributes::error_type("_OTHER"),
+        }
     }
 
     /// Extracts the DNS response code from a hickory lookup error, if it carries one.

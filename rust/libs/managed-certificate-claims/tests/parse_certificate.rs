@@ -3,12 +3,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use managed_certificate_claims::{
+    Claim, DetailField, ParsedCertificate, SigningAlgorithm, ValidationError, parse_certificate,
+};
 use rcgen::{
     CertificateParams, DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose, SanType,
     SerialNumber, date_time_ymd, string::Ia5String,
-};
-use x509_claims::{
-    Claim, DetailField, ParsedCertificate, SigningAlgorithm, ValidationError, parse_certificate,
 };
 
 const RSA_LEAF: &[u8] =
