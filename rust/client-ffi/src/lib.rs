@@ -907,7 +907,7 @@ fn protected_udp_socket_factory(callback: Arc<dyn ProtectSocket>) -> impl Socket
 
 /// Installs the `ring` crypto provider for rustls.
 fn install_rustls_crypto_provider() {
-    let existing = rustls::crypto::ring::default_provider().install_default();
+    let existing = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     if existing.is_err() {
         tracing::debug!("Skipping install of crypto provider because we already have one.");
