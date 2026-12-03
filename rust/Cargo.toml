@@ -102,6 +102,7 @@ arboard = { version = "3.6.1", default-features = false }
 async-runtime = { path = "libs/async-runtime" }
 async-trait = "0.1.89"
 atomicfs = { path = "libs/atomicfs" }
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8.8", default-features = false }
 aya = "0.16.0"
 aya-build = "0.2.1"
@@ -227,13 +228,12 @@ quinn-udp = { version = "0.6.0", features = ["fast-apple-datapath"] }
 quote = "1.0.45"
 rand = "0.10.1"
 rangemap = "1.7.1"
-rcgen = { version = "0.14.9", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14.9", default-features = false, features = ["aws_lc_rs"] }
 relay-client-proto = { path = "relay/client-proto" }
 relay-server-proto = { path = "relay/server-proto" }
 reqwest = { version = "0.13.4", default-features = false }
 resolv-conf = "0.7.6"
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
-ring = "0.17.14"
 ringbuffer = "0.16.0"
 roxmltree = "0.21.1"
 rpassword = "7.5.3"
