@@ -69,8 +69,8 @@ pub fn connection_agent(agent: &'static str) -> KeyValue {
     KeyValue::new("connection.agent", agent)
 }
 
-pub fn io_error_code(e: &io::Error) -> KeyValue {
-    KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64)
+pub fn io_error_code(e: &io::Error) -> Option<KeyValue> {
+    Some(KeyValue::new("error.code", e.raw_os_error()? as i64))
 }
 
 pub fn io_error_type(e: &io::Error) -> KeyValue {
@@ -168,11 +168,7 @@ pub fn error_layers_with(
 ) -> Vec<KeyValue> {
     error
         .chain()
-        .map(|e| {
-            classify(e)
-                .map(Value::from)
-                .unwrap_or_else(|| error_value(e))
-        })
+        .map(error_value)
         .zip(ERROR_TYPE_KEYS)
         .map(|(error, key)| KeyValue::new(key, error))
         .collect()

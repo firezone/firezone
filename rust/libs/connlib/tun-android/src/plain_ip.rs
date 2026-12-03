@@ -1,7 +1,6 @@
 use anyhow::{Context as _, ErrorExt, Result, bail};
 use futures::future::{self, Either};
 use ip_packet::IpPacket;
-use opentelemetry::KeyValue;
 use std::io;
 use std::mem;
 use std::os::fd::AsRawFd;
@@ -18,7 +17,7 @@ pub fn tun_send<T>(
 where
     T: AsRawFd + Clone,
 {
-    let dropped_packets_counter = otel_instruments::network_packet_dropped();
+    let dropped_packets_counter = otel_instruments::DroppedPackets::new();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -42,7 +41,12 @@ where
                         })
                         .await
                     {
-                        dropped_packets_counter.add(1, &drop_attributes(&e));
+                        dropped_packets_counter.record_error(
+                            otel_instruments::Interface::Tun,
+                            otel_instruments::Direction::Transmit,
+                            &e,
+                            1,
+                        );
                         tracing::warn!("Failed to write to TUN FD: {e}");
                     }
                 }
@@ -52,16 +56,6 @@ where
         })?;
 
     anyhow::Ok(())
-}
-
-/// Attributes for a dropped packet, including the OS error code so queue-full
-/// (`ENOSPC`) drops can be told apart from other write failures.
-fn drop_attributes(e: &io::Error) -> [KeyValue; 3] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
-    ]
 }
 
 pub fn tun_recv<T>(

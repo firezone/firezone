@@ -22,6 +22,7 @@ use std::{
 use std::{future, iter, mem};
 use tokio::sync::{mpsc, watch};
 use tun::Tun;
+use tunnel::DropReason;
 use tunnel::messages::client::{
     Authorization, AuthorizationCreated, AuthorizationCreationFailed, ClientDeviceAccessAuthorized,
     ClientDeviceAccessDenied, ClientIceCandidateError, ClientIceCandidates, ClientRejectAccess,
@@ -30,7 +31,6 @@ use tunnel::messages::client::{
     InitClient, Peer, PublicKeyChanged, ResourceAuthorization, ResourceFiltersUpdated,
 };
 use tunnel::messages::{IngestToken, RelaysPresence, SnownetCapabilities};
-use tunnel::unroutable_packet::RoutingError;
 use tunnel::{ClientEvent, ClientTunnel, DnsResourceRecord, IpConfig, TunConfig, TunnelError};
 
 /// In-memory cache for DNS resource records.
@@ -80,8 +80,6 @@ pub struct Eventloop {
     portal_cmd_tx: mpsc::Sender<PortalCommand>,
 
     logged_permission_denied: bool,
-
-    tunnel_errors: opentelemetry::metrics::Counter<u64>,
 }
 
 /// Commands that can be sent to the [`Eventloop`].
@@ -224,7 +222,6 @@ impl Eventloop {
             metrics_exporter,
             cmd_rx,
             logged_permission_denied: false,
-            tunnel_errors: otel_instruments::tunnel_errors(),
             portal_event_rx,
             portal_thread,
             portal_cmd_tx,
@@ -563,11 +560,6 @@ impl Eventloop {
 
     fn handle_tunnel_error(&mut self, mut e: TunnelError) -> Result<()> {
         for e in e.drain() {
-            self.tunnel_errors.add(
-                1,
-                &otel_attributes::error_layers_with(&e, tunnel_error_label),
-            );
-
             if e.any_downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
             {
@@ -589,14 +581,14 @@ impl Eventloop {
             }
 
             if e.any_downcast_ref::<tunnel::UnroutablePacket>()
-                .is_some_and(|e| e.reason() == RoutingError::RoutingLoop)
+                .is_some_and(|e| e.reason() == DropReason::RoutingLoop)
                 && telemetry::feature_flags::fail_on_routing_loop()
             {
                 return Err(e);
             }
 
-            if let Some(e) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
-                tracing::debug!(src = %e.source(), dst = %e.destination(), proto = %e.proto(), "{e:#}");
+            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+                tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }
 
@@ -1187,11 +1179,6 @@ fn parse_portal_domain(domain: &str) -> Option<dns_types::DomainName> {
             tracing::warn!(%domain, "Portal sent malformed device pool domain: {}", logging::err_with_src(e));
         })
         .ok()
-}
-
-fn tunnel_error_label(e: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    e.downcast_ref::<tunnel::UnknownConnection>()
-        .map(|e| e.metric_label())
 }
 
 #[cfg(test)]
