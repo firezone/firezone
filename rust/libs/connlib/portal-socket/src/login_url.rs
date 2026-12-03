@@ -82,15 +82,18 @@ impl LoginUrl<PublicKeyParam> {
     ) -> Result<Self, LoginUrlError<E>> {
         let mut url = url.try_into().map_err(LoginUrlError::InvalidUrl)?;
 
-        let mtls_host = if certificate.is_some() {
-            require_tls(&url)?;
-            mtls_host(&url)?
-        } else {
-            None
+        let tls_config = match &certificate {
+            Some(certificate) => {
+                require_tls(&url)?;
+
+                if let Some(mtls_host) = mtls_host(&url)? {
+                    set_host(&mut url, mtls_host)?;
+                }
+
+                Some(crate::tls::client_config(certificate).map_err(LoginUrlError::Tls)?)
+            }
+            None => None,
         };
-        if let Some(host) = mtls_host {
-            set_host(&mut url, host)?;
-        }
 
         let external_id = if uuid::Uuid::from_str(&device_id).is_ok() {
             hex::encode(sha2::Sha256::digest(device_id))
@@ -114,9 +117,15 @@ impl LoginUrl<PublicKeyParam> {
             device_info,
         )?;
 
-        let login_url = Self::new(url, certificate.as_ref())?;
+        let (host, port) = parse_host(&url)?;
 
-        Ok(login_url)
+        Ok(LoginUrl {
+            host,
+            port,
+            url,
+            tls_config,
+            phantom: PhantomData,
+        })
     }
 
     pub fn gateway<E>(
@@ -147,9 +156,15 @@ impl LoginUrl<PublicKeyParam> {
             },
         )?;
 
-        let login_url = Self::new(url, None)?;
+        let (host, port) = parse_host(&url)?;
 
-        Ok(login_url)
+        Ok(LoginUrl {
+            host,
+            port,
+            url,
+            tls_config: None,
+            phantom: PhantomData,
+        })
     }
 }
 
@@ -173,9 +188,15 @@ impl LoginUrl<NoParams> {
             Default::default(),
         )?;
 
-        let login_url = Self::new(url, None)?;
+        let (host, port) = parse_host(&url)?;
 
-        Ok(login_url)
+        Ok(LoginUrl {
+            host,
+            port,
+            url,
+            tls_config: None,
+            phantom: PhantomData,
+        })
     }
 }
 
@@ -208,22 +229,6 @@ impl<TFinish> LoginUrl<TFinish> {
 
     pub(crate) fn tls_client_config(&self) -> Option<Arc<rustls::ClientConfig>> {
         self.tls_config.clone()
-    }
-
-    fn new<E>(url: Url, certificate: Option<&ClientCertificate>) -> Result<Self, LoginUrlError<E>> {
-        let (host, port) = parse_host(&url)?;
-        let tls_config = (url.scheme() == "wss")
-            .then(|| crate::tls::client_config(certificate))
-            .transpose()
-            .map_err(LoginUrlError::Tls)?;
-
-        Ok(Self {
-            host,
-            port,
-            url,
-            tls_config,
-            phantom: PhantomData,
-        })
     }
 }
 
@@ -442,7 +447,6 @@ mod tests {
         .unwrap();
 
         assert_eq!(login_url.host_and_port(), ("localhost", 8081));
-        assert!(login_url.tls_client_config().is_none());
     }
 
     #[test]
@@ -515,7 +519,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(login_url.host_and_port(), ("portal.example.com", 443));
-        assert!(login_url.tls_client_config().is_some());
+        assert!(login_url.tls_client_config().is_none());
     }
 
     #[test]
@@ -530,7 +534,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(login_url.host_and_port(), ("api.firezone.dev", 443));
-        assert!(login_url.tls_client_config().is_some());
+        assert!(login_url.tls_client_config().is_none());
     }
 
     #[test]
@@ -558,40 +562,6 @@ mod tests {
                 ),
             ])
         );
-    }
-
-    #[test]
-    fn portal_connections_prefer_hybrid_key_exchange() {
-        let url = "https://portal.example.com";
-        let gateway = LoginUrl::gateway(url, "id".to_owned(), None, None).unwrap();
-        let clients = [None, Some(certificate())].map(|certificate| {
-            LoginUrl::client(
-                url,
-                "id".to_owned(),
-                None,
-                DeviceInfo::default(),
-                certificate,
-            )
-            .unwrap()
-        });
-
-        for login_url in clients.into_iter().chain([gateway]) {
-            let mut client = rustls::ClientConnection::new(
-                login_url.tls_client_config().unwrap(),
-                login_url.host_and_port().0.to_owned().try_into().unwrap(),
-            )
-            .unwrap();
-            let mut hello = Vec::new();
-            client.write_tls(&mut hello).unwrap();
-
-            let mut acceptor = rustls::server::Acceptor::default();
-            acceptor.read_tls(&mut hello.as_slice()).unwrap();
-            let accepted = acceptor.accept().unwrap().unwrap();
-            assert_eq!(
-                accepted.client_hello().named_groups().unwrap().first(),
-                Some(&rustls::NamedGroup::X25519MLKEM768)
-            );
-        }
     }
 
     #[test]

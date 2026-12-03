@@ -20,7 +20,7 @@ os_info = { workspace = true }
 otel-attributes = { workspace = true }
 otel-instruments = { workspace = true }
 rand = { workspace = true }
-rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum"] }
+rustls = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
