@@ -93,11 +93,20 @@ struct Connected<TOutboundMsg> {
 
 impl<T> Connected<T> {
     fn record_end(&self, reason: DisconnectReason) {
+        let error_type = match reason {
+            DisconnectReason::ClosedByPortal | DisconnectReason::ClosedLocally => None,
+            DisconnectReason::Timeout
+            | DisconnectReason::NetworkError
+            | DisconnectReason::InvalidToken
+            | DisconnectReason::CertificateRevoked
+            | DisconnectReason::Other => Some(otel_attributes::error_type(<&str>::from(reason))),
+        };
+
         otel_instruments::portal_connection_duration().record(
             jiff::Timestamp::now()
                 .duration_since(self.connected_at)
                 .as_secs_f64(),
-            &[opentelemetry::KeyValue::new("reason", <&str>::from(reason))],
+            error_type.as_slice(),
         );
     }
 }
@@ -332,6 +341,7 @@ enum ConnectFailureReason {
     Http4xx,
     #[strum(serialize = "http_5xx")]
     Http5xx,
+    #[strum(serialize = "_OTHER")]
     Other,
 }
 
@@ -344,6 +354,7 @@ enum DisconnectReason {
     CertificateRevoked,
     ClosedByPortal,
     ClosedLocally,
+    #[strum(serialize = "_OTHER")]
     Other,
 }
 
@@ -630,10 +641,9 @@ where
                 if let Err(e) = &result {
                     otel_instruments::portal_connect_failures().add(
                         1,
-                        &[opentelemetry::KeyValue::new(
-                            "reason",
-                            <&str>::from(e.connect_failure_reason()),
-                        )],
+                        &[otel_attributes::error_type(<&str>::from(
+                            e.connect_failure_reason(),
+                        ))],
                     );
                 }
 
