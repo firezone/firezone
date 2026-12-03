@@ -8,7 +8,9 @@ replay_binary="$fuzz_target_dir/fuzz-replay/x86_64-unknown-linux-gnu/release/fuz
 
 build_afl() {
     # Override cargo-afl's native CPU so cached crates work across CI runners.
-    AFLRS_NO_CMPLOG=1 RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=x86-64" cargo afl build --locked --release -p fuzz --bin fuzz \
+    # aws-lc reads the kernel's entropy directly, bypassing seeded-rng, so make it deterministic.
+    CFLAGS_x86_64_unknown_linux_gnu="${CFLAGS_x86_64_unknown_linux_gnu:-} -DBORINGSSL_UNSAFE_DETERMINISTIC_MODE" \
+        AFLRS_NO_CMPLOG=1 RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=x86-64" cargo afl build --locked --release -p fuzz --bin fuzz \
         --target x86_64-unknown-linux-gnu --target-dir "$fuzz_target_dir/afl"
 }
 
