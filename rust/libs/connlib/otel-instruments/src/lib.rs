@@ -5,18 +5,20 @@
 //! Individual data points are differentiated through attributes instead.
 
 mod dropped_packets;
+mod packet_count;
 
 pub use dropped_packets::{Direction, DropError, DropReason, DroppedPackets, Interface};
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
+pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// How many packets we have processed.
-pub fn network_packets() -> Counter<u64> {
+/// How many packets we have transferred.
+pub fn network_packet_count() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.network.packets")
-        .with_description("The number of packets processed.")
+        .u64_counter("connlib.network.packet.count")
+        .with_description("The number of packets transferred.")
         .with_unit("{packet}")
         .build()
 }
@@ -60,9 +62,9 @@ pub fn network_send_blocked_duration() -> Histogram<f64> {
 /// How many packets we have processed in a single syscall.
 ///
 /// The batch is the syscall: one packet per record means the IO path is not batching at all.
-pub fn network_packets_batch_count() -> Histogram<u64> {
+pub fn network_packet_batch_count() -> Histogram<u64> {
     connlib_meter()
-        .u64_histogram("connlib.network.packets.batch_count")
+        .u64_histogram("connlib.network.packet.batch_count")
         .with_description("How many packets we have processed in a single syscall.")
         .with_unit("{packet}")
         // Small batches are by far the most common, so keep unit steps over the range a single

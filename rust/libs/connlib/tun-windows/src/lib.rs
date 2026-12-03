@@ -281,9 +281,10 @@ fn send_worker<D>(mut packet_rx: tun::OutboundRx, device: D, should_coalesce_tcp
 where
     D: Device,
 {
-    let batch_size_histogram = otel_instruments::network_packets_batch_count();
+    let batch_size_histogram = otel_instruments::network_packet_batch_count();
     let write_retry_histogram = otel_instruments::network_retries();
     let dropped_packets_counter = otel_instruments::DroppedPackets::new();
+    let packet_counter = otel_instruments::network_packet_count();
 
     let mut tcp_coalescer = PacketCoalescer::new([Protocol::Tcp], ChecksumMode::Complete);
     let mut passthrough = PacketCoalescer::passthrough();
@@ -303,6 +304,8 @@ where
             coalescer.enqueue(packet);
         }
 
+        let mut transmitted = otel_instruments::TunPacketCounts::transmit(&packet_counter);
+
         'next_packet: for packet in coalescer.take().iter() {
             let num_segments = packet.num_segments();
 
@@ -311,6 +314,8 @@ where
             loop {
                 match device.send(packet) {
                     Ok(()) => {
+                        transmitted.record_raw(packet.packet(), num_segments);
+
                         if num_segments > 1 {
                             batch_size_histogram.record(num_segments as u64, &metric_attributes());
                         }

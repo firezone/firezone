@@ -1,3 +1,5 @@
+//! Classifies the UDP payloads connlib sends and receives by protocol.
+
 use std::fmt;
 
 #[derive(Debug)]
