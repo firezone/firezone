@@ -16,7 +16,7 @@ use bin_shared::{
 use clap::Parser;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
-use managed_certificate::ValidationError;
+use managed_tls_identity::ValidationError;
 use opentelemetry_otlp::WithExportConfig as _;
 use portal_socket::PortalSocket;
 use portal_socket::get_user_agent;
@@ -189,7 +189,7 @@ enum Cmd {
     },
 
     /// Show the managed certificate the platform keystore holds
-    ManagedCertificate,
+    ManagedTlsIdentity,
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -232,8 +232,8 @@ fn try_main() -> Result<()> {
 
             return Ok(());
         }
-        Some(Cmd::ManagedCertificate) => {
-            handle_managed_certificate()?;
+        Some(Cmd::ManagedTlsIdentity) => {
+            handle_managed_tls_identity()?;
 
             return Ok(());
         }
@@ -341,7 +341,7 @@ fn try_main() -> Result<()> {
 
     // The certificate is optional device attestation. A keystore or private-key failure must
     // not prevent a token-authenticated session from reaching the portal.
-    let certificate = match managed_certificate::identity() {
+    let certificate = match managed_tls_identity::identity() {
         Ok(Some(identity)) => match identity.client_certificate() {
             Ok(certificate) => Some(certificate),
             Err(error) => {
@@ -542,8 +542,8 @@ fn try_main() -> Result<()> {
     clippy::print_stdout,
     reason = "This diagnostics command is designed to print to stdout"
 )]
-fn handle_managed_certificate() -> Result<()> {
-    let Some(identity) = managed_certificate::identity()? else {
+fn handle_managed_tls_identity() -> Result<()> {
+    let Some(identity) = managed_tls_identity::identity()? else {
         println!("The platform keystore holds no Firezone client certificate.");
 
         return Ok(());

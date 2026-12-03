@@ -55,9 +55,9 @@ members = [
     "libs/incremental-inet-checksum",
     "libs/known-dirs",
     "libs/logging",
-    "libs/managed-certificate",
     "libs/managed-certificate-claims",
     "libs/managed-certificate-claims-ffi",
+    "libs/managed-tls-identity",
     "libs/otel-attributes",
     "libs/otel-azure-export",
     "libs/otel-metric-patterns",
@@ -187,9 +187,9 @@ libc = "0.2.186"
 logging = { path = "libs/logging" }
 lru = "0.19.0"
 mach2 = "0.7.0"
-managed-certificate = { path = "libs/managed-certificate" }
 managed-certificate-claims = { path = "libs/managed-certificate-claims" }
 managed-certificate-claims-ffi = { path = "libs/managed-certificate-claims-ffi" }
+managed-tls-identity = { path = "libs/managed-tls-identity" }
 memchr = "2.7.4"
 mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.0" }
 mio = "1.2.1"

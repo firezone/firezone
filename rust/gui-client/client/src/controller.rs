@@ -49,8 +49,8 @@ pub struct Controller<I: GuiIntegration> {
     // Sign-in state with the portal / deep links
     auth: auth::Auth,
     clear_logs_callback: Option<oneshot::Sender<Result<(), String>>>,
-    managed_certificate:
-        Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
+    managed_tls_identity:
+        Result<Option<managed_tls_identity::ParsedCertificate>, managed_tls_identity::Error>,
     ipc_client: ipc::ClientWrite<service::ClientMsg>,
     ipc_rx: ipc::ClientRead<service::ServerMsg>,
     integration: I,
@@ -95,7 +95,7 @@ pub trait GuiIntegration {
     fn notify_logs_recounted(&self, file_count: &FileCount) -> Result<()>;
     fn notify_device_trust_changed(
         &self,
-        certificate: Option<&managed_certificate::ParsedCertificate>,
+        certificate: Option<&managed_tls_identity::ParsedCertificate>,
     ) -> Result<()>;
 
     /// Also opens non-URLs
@@ -235,7 +235,7 @@ impl<I: GuiIntegration> Controller<I> {
 
         let (mut ipc_rx, mut ipc_client) = connect_to_tunnel_service(socket).await?;
 
-        let (firezone_id, advanced_settings, mdm_settings, managed_certificate) =
+        let (firezone_id, advanced_settings, mdm_settings, managed_tls_identity) =
             receive_hello(&mut ipc_rx)
                 .await
                 .map_err(FailedToReceiveHello)?;
@@ -306,7 +306,7 @@ impl<I: GuiIntegration> Controller<I> {
             legacy_advanced_settings_path,
             auth,
             clear_logs_callback: None,
-            managed_certificate,
+            managed_tls_identity,
             ipc_client,
             ipc_rx,
             integration,
@@ -929,8 +929,8 @@ impl<I: GuiIntegration> Controller<I> {
                 self.integration
                     .show_notification("Failed to save settings", &err)?;
             }
-            service::ServerMsg::ManagedCertificate(result) => {
-                self.managed_certificate = result;
+            service::ServerMsg::ManagedTlsIdentity(result) => {
+                self.managed_tls_identity = result;
 
                 self.notify_device_trust_changed()?;
                 self.refresh_ui_state();
@@ -1390,16 +1390,16 @@ impl<I: GuiIntegration> Controller<I> {
     ///
     /// Sent for every shown window: the tray menu re-shows the same windows for the life of
     /// the process, so only this keeps the Device Trust page's certificate current. Fire-and-forget:
-    /// the fresh read arrives as an ordinary [`service::ServerMsg::ManagedCertificate`] push.
+    /// the fresh read arrives as an ordinary [`service::ServerMsg::ManagedTlsIdentity`] push.
     async fn reload_device_trust(&mut self) -> Result<()> {
-        self.send_ipc(&service::ClientMsg::ReloadManagedCertificate)
+        self.send_ipc(&service::ClientMsg::ReloadManagedTlsIdentity)
             .await
     }
 
     /// Tells the GUI what the Tunnel service last loaded from the keystore.
     fn notify_device_trust_changed(&self) -> Result<()> {
         let certificate = self
-            .managed_certificate
+            .managed_tls_identity
             .as_ref()
             .ok()
             .and_then(Option::as_ref);
@@ -1496,7 +1496,7 @@ async fn receive_hello(
     String,
     AdvancedSettings,
     MdmSettings,
-    Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
+    Result<Option<managed_tls_identity::ParsedCertificate>, managed_tls_identity::Error>,
 )> {
     const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -1512,7 +1512,7 @@ async fn receive_hello(
         firezone_id,
         advanced_settings,
         mdm_settings,
-        managed_certificate,
+        managed_tls_identity,
     } = server_msg
     else {
         bail!("Expected `Hello` from tunnel service but got `{server_msg}`")
@@ -1522,7 +1522,7 @@ async fn receive_hello(
         firezone_id,
         advanced_settings,
         mdm_settings,
-        managed_certificate,
+        managed_tls_identity,
     ))
 }
 
@@ -1662,7 +1662,7 @@ mod tests {
         mock_tunnel.send_hello().await;
 
         // Startup shows the overview page.
-        mock_tunnel.rx_reload_managed_certificate().await;
+        mock_tunnel.rx_reload_managed_tls_identity().await;
 
         for window in [system_tray::Window::Settings, system_tray::Window::About] {
             test_controller
@@ -1673,12 +1673,12 @@ mod tests {
                 .await
                 .unwrap();
 
-            mock_tunnel.rx_reload_managed_certificate().await;
+            mock_tunnel.rx_reload_managed_tls_identity().await;
         }
     }
 
     #[tokio::test]
-    async fn forwards_the_pushed_managed_certificate_to_the_gui() {
+    async fn forwards_the_pushed_managed_tls_identity_to_the_gui() {
         let _guard = logging::test("debug");
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
@@ -1687,18 +1687,18 @@ mod tests {
         let expected = Some(parsed_certificate());
         mock_tunnel
             .tx
-            .send(&service::ServerMsg::ManagedCertificate(
+            .send(&service::ServerMsg::ManagedTlsIdentity(
                 Ok(expected.clone()),
             ))
             .await
             .unwrap();
 
         // The greeting's certificate is the first; the pushed one has to land after it.
-        let managed_certificate = test_controller
-            .wait_integration(|i| i.managed_certificate.get(1).cloned())
+        let managed_tls_identity = test_controller
+            .wait_integration(|i| i.managed_tls_identity.get(1).cloned())
             .await;
 
-        assert_eq!(managed_certificate, expected);
+        assert_eq!(managed_tls_identity, expected);
     }
 
     #[tokio::test]
@@ -1707,18 +1707,18 @@ mod tests {
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel
-            .send_hello_with_managed_certificate(Err(
-                managed_certificate::Error::UnreadableKeystore {
+            .send_hello_with_managed_tls_identity(Err(
+                managed_tls_identity::Error::UnreadableKeystore {
                     message: "Failed to enumerate PKCS#11 tokens".to_owned(),
                 },
             ))
             .await;
 
-        let managed_certificate = test_controller
-            .wait_integration(|i| i.managed_certificate.first().cloned())
+        let managed_tls_identity = test_controller
+            .wait_integration(|i| i.managed_tls_identity.first().cloned())
             .await;
 
-        assert_eq!(managed_certificate, None);
+        assert_eq!(managed_tls_identity, None);
     }
 
     #[tokio::test]
@@ -1727,10 +1727,10 @@ mod tests {
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel
-            .send_hello_with_managed_certificate(Ok(Some(parsed_certificate())))
+            .send_hello_with_managed_tls_identity(Ok(Some(parsed_certificate())))
             .await;
         test_controller
-            .wait_integration(|i| i.managed_certificate.first().cloned())
+            .wait_integration(|i| i.managed_tls_identity.first().cloned())
             .await
             .expect("the greeting's certificate should reach the GUI");
 
@@ -1762,7 +1762,7 @@ mod tests {
         });
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel
-            .send_hello_with_managed_certificate(Ok(Some(parsed_certificate())))
+            .send_hello_with_managed_tls_identity(Ok(Some(parsed_certificate())))
             .await;
 
         let connect =
@@ -2708,7 +2708,7 @@ mod tests {
                     firezone_id: "test-firezone-id".to_owned(),
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: mdm_settings.clone(),
-                    managed_certificate: Ok(None),
+                    managed_tls_identity: Ok(None),
                 })
                 .await
                 .unwrap();
@@ -2987,7 +2987,7 @@ mod tests {
         signed_in_with: Vec<Option<SignInSettings>>,
         advanced_settings: Vec<AdvancedSettings>,
         file_counts: Vec<FileCount>,
-        managed_certificate: Vec<Option<managed_certificate::ParsedCertificate>>,
+        managed_tls_identity: Vec<Option<managed_tls_identity::ParsedCertificate>>,
         opened_urls: Vec<String>,
         tray_icons: Vec<system_tray::Icon>,
         tray_states: Vec<system_tray::AppState>,
@@ -3048,9 +3048,9 @@ mod tests {
 
         fn notify_device_trust_changed(
             &self,
-            certificate: Option<&managed_certificate::ParsedCertificate>,
+            certificate: Option<&managed_tls_identity::ParsedCertificate>,
         ) -> Result<()> {
-            self.lock().managed_certificate.push(certificate.cloned());
+            self.lock().managed_tls_identity.push(certificate.cloned());
 
             Ok(())
         }
@@ -3145,14 +3145,14 @@ mod tests {
 
     impl MockTunnel {
         async fn send_hello(&mut self) {
-            self.send_hello_with_managed_certificate(Ok(None)).await
+            self.send_hello_with_managed_tls_identity(Ok(None)).await
         }
 
-        async fn send_hello_with_managed_certificate(
+        async fn send_hello_with_managed_tls_identity(
             &mut self,
-            managed_certificate: Result<
-                Option<managed_certificate::ParsedCertificate>,
-                managed_certificate::Error,
+            managed_tls_identity: Result<
+                Option<managed_tls_identity::ParsedCertificate>,
+                managed_tls_identity::Error,
             >,
         ) {
             self.tx
@@ -3160,7 +3160,7 @@ mod tests {
                     firezone_id: "test-firezone-id".to_owned(),
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: MdmSettings::default(),
-                    managed_certificate,
+                    managed_tls_identity,
                 })
                 .await
                 .unwrap();
@@ -3171,7 +3171,7 @@ mod tests {
             loop {
                 let msg = self.rx.next().await.unwrap().unwrap();
 
-                if matches!(msg, service::ClientMsg::ReloadManagedCertificate) {
+                if matches!(msg, service::ClientMsg::ReloadManagedTlsIdentity) {
                     continue;
                 }
 
@@ -3180,11 +3180,11 @@ mod tests {
         }
 
         /// Awaits the keystore reload the GUI sends for a shown window.
-        async fn rx_reload_managed_certificate(&mut self) {
+        async fn rx_reload_managed_tls_identity(&mut self) {
             let msg = self.rx.next().await.unwrap().unwrap();
             assert!(
-                matches!(msg, service::ClientMsg::ReloadManagedCertificate),
-                "expected `ReloadManagedCertificate` but got {msg:?}"
+                matches!(msg, service::ClientMsg::ReloadManagedTlsIdentity),
+                "expected `ReloadManagedTlsIdentity` but got {msg:?}"
             );
         }
 
@@ -3341,10 +3341,10 @@ mod tests {
         }
     }
 
-    fn parsed_certificate() -> managed_certificate::ParsedCertificate {
-        let claim = |value: Option<String>| managed_certificate::Claim { value, error: None };
+    fn parsed_certificate() -> managed_tls_identity::ParsedCertificate {
+        let claim = |value: Option<String>| managed_tls_identity::Claim { value, error: None };
 
-        managed_certificate::ParsedCertificate {
+        managed_tls_identity::ParsedCertificate {
             subject_cn: Some("dev.firezone.device-trust".to_owned()),
             subject: "CN=dev.firezone.device-trust".to_owned(),
             subject_alternative_names: vec![],

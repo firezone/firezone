@@ -92,7 +92,7 @@ jiff = { workspace = true, features = ["tz-system", "tzdb-bundle-platform", "tzd
 keyring-core = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }
-managed-certificate = { workspace = true }
+managed-tls-identity = { workspace = true }
 native-dialog = { workspace = true }
 otel-attributes = { workspace = true }
 otel-metrics-export = { workspace = true }

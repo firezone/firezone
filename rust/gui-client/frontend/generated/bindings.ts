@@ -106,14 +106,14 @@ developerSettingsChanged: DeveloperSettingsChanged,
 generalSettingsChanged: GeneralSettingsChanged,
 logFilterChanged: LogFilterChanged,
 logsRecounted: LogsRecounted,
-managedCertificateChanged: ManagedCertificateChanged,
+managedTlsIdentityChanged: ManagedTlsIdentityChanged,
 sessionChanged: SessionChanged
 }>({
 developerSettingsChanged: "developer-settings-changed",
 generalSettingsChanged: "general-settings-changed",
 logFilterChanged: "log-filter-changed",
 logsRecounted: "logs-recounted",
-managedCertificateChanged: "managed-certificate-changed",
+managedTlsIdentityChanged: "managed-tls-identity-changed",
 sessionChanged: "session-changed"
 })
 
@@ -158,14 +158,6 @@ export type LogFilterChanged = LogFilterViewModel
 export type LogFilterViewModel = { log_filter: string; log_filter_is_managed: boolean }
 export type LogsRecounted = FileCount
 /**
- * A certificate the Tunnel service loaded from the platform keystore.
- */
-export type ManagedCertificate = { fields: ManagedCertificateDetailField[] }
-/**
- * The platform keystore's certificate as the device trust page renders it.
- */
-export type ManagedCertificateChanged = ManagedCertificate | null
-/**
  * A label-value row of the certificate, and what is wrong with it.
  */
 export type ManagedCertificateDetailField = { label: string;
@@ -178,9 +170,17 @@ value: string | null;
  */
 problem: ManagedCertificateValidationError | null }
 /**
- * Mirrors [`managed_certificate::ValidationError`].
+ * Mirrors [`managed_tls_identity::ValidationError`].
  */
 export type ManagedCertificateValidationError = "Empty" | "TooLong" | "Ambiguous" | "PlaceholderIdentifier" | "UnknownAttribute" | "NotYetValid" | "Expired" | "MissingClientAuthEku" | "DigitalSignatureNotAllowed"
+/**
+ * A certificate the Tunnel service loaded from the platform keystore.
+ */
+export type ManagedTlsIdentity = { fields: ManagedCertificateDetailField[] }
+/**
+ * The platform keystore's certificate as the device trust page renders it.
+ */
+export type ManagedTlsIdentityChanged = ManagedTlsIdentity | null
 export type SessionChanged = SessionViewModel
 export type SessionViewModel = { SignedIn: { account_slug: string; actor_name: string } } | "Loading" | "SignedOut"
 export type SignInSettingsViewModel = { account_slug: string; control_plane: ControlPlane; auth_url: string; api_url: string }

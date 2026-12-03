@@ -166,11 +166,11 @@ pub struct LogsRecounted(pub FileCount);
 
 /// The platform keystore's certificate as the device trust page renders it.
 #[derive(Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
-pub struct ManagedCertificateChanged(pub Option<ManagedCertificate>);
+pub struct ManagedTlsIdentityChanged(pub Option<ManagedTlsIdentity>);
 
 /// A certificate the Tunnel service loaded from the platform keystore.
 #[derive(Clone, serde::Serialize, specta::Type)]
-pub struct ManagedCertificate {
+pub struct ManagedTlsIdentity {
     pub fields: Vec<ManagedCertificateDetailField>,
 }
 
@@ -184,7 +184,7 @@ pub struct ManagedCertificateDetailField {
     pub problem: Option<ManagedCertificateValidationError>,
 }
 
-/// Mirrors [`managed_certificate::ValidationError`].
+/// Mirrors [`managed_tls_identity::ValidationError`].
 #[derive(Clone, serde::Serialize, specta::Type)]
 pub enum ManagedCertificateValidationError {
     Empty,
@@ -198,14 +198,14 @@ pub enum ManagedCertificateValidationError {
     DigitalSignatureNotAllowed,
 }
 
-impl From<Option<&managed_certificate::ParsedCertificate>> for ManagedCertificateChanged {
-    fn from(certificate: Option<&managed_certificate::ParsedCertificate>) -> Self {
-        Self(certificate.map(ManagedCertificate::from))
+impl From<Option<&managed_tls_identity::ParsedCertificate>> for ManagedTlsIdentityChanged {
+    fn from(certificate: Option<&managed_tls_identity::ParsedCertificate>) -> Self {
+        Self(certificate.map(ManagedTlsIdentity::from))
     }
 }
 
-impl From<&managed_certificate::ParsedCertificate> for ManagedCertificate {
-    fn from(certificate: &managed_certificate::ParsedCertificate) -> Self {
+impl From<&managed_tls_identity::ParsedCertificate> for ManagedTlsIdentity {
+    fn from(certificate: &managed_tls_identity::ParsedCertificate) -> Self {
         Self {
             fields: certificate
                 .detail_fields()
@@ -216,8 +216,8 @@ impl From<&managed_certificate::ParsedCertificate> for ManagedCertificate {
     }
 }
 
-impl From<managed_certificate::DetailField> for ManagedCertificateDetailField {
-    fn from(field: managed_certificate::DetailField) -> Self {
+impl From<managed_tls_identity::DetailField> for ManagedCertificateDetailField {
+    fn from(field: managed_tls_identity::DetailField) -> Self {
         Self {
             label: field.label,
             value: field.value,
@@ -226,22 +226,22 @@ impl From<managed_certificate::DetailField> for ManagedCertificateDetailField {
     }
 }
 
-impl From<managed_certificate::ValidationError> for ManagedCertificateValidationError {
-    fn from(error: managed_certificate::ValidationError) -> Self {
+impl From<managed_tls_identity::ValidationError> for ManagedCertificateValidationError {
+    fn from(error: managed_tls_identity::ValidationError) -> Self {
         match error {
-            managed_certificate::ValidationError::Empty => Self::Empty,
-            managed_certificate::ValidationError::TooLong => Self::TooLong,
-            managed_certificate::ValidationError::Ambiguous => Self::Ambiguous,
-            managed_certificate::ValidationError::PlaceholderIdentifier => {
+            managed_tls_identity::ValidationError::Empty => Self::Empty,
+            managed_tls_identity::ValidationError::TooLong => Self::TooLong,
+            managed_tls_identity::ValidationError::Ambiguous => Self::Ambiguous,
+            managed_tls_identity::ValidationError::PlaceholderIdentifier => {
                 Self::PlaceholderIdentifier
             }
-            managed_certificate::ValidationError::UnknownAttribute => Self::UnknownAttribute,
-            managed_certificate::ValidationError::NotYetValid => Self::NotYetValid,
-            managed_certificate::ValidationError::Expired => Self::Expired,
-            managed_certificate::ValidationError::MissingClientAuthEku => {
+            managed_tls_identity::ValidationError::UnknownAttribute => Self::UnknownAttribute,
+            managed_tls_identity::ValidationError::NotYetValid => Self::NotYetValid,
+            managed_tls_identity::ValidationError::Expired => Self::Expired,
+            managed_tls_identity::ValidationError::MissingClientAuthEku => {
                 Self::MissingClientAuthEku
             }
-            managed_certificate::ValidationError::DigitalSignatureNotAllowed => {
+            managed_tls_identity::ValidationError::DigitalSignatureNotAllowed => {
                 Self::DigitalSignatureNotAllowed
             }
         }
@@ -445,7 +445,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             LogFilterChanged,
             DeveloperSettingsChanged,
             LogsRecounted,
-            ManagedCertificateChanged,
+            ManagedTlsIdentityChanged,
         ])
         .commands(tauri_specta::collect_commands![
             clear_logs,

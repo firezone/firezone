@@ -494,7 +494,7 @@ fn pin_protected() -> LoginFlags {
 }
 
 /// The bytes the tests ask the token to sign, standing in for a TLS handshake transcript.
-const MESSAGE: &[u8] = b"managed-certificate PKCS#11 signing test";
+const MESSAGE: &[u8] = b"managed-tls-identity PKCS#11 signing test";
 
 /// The PIN the tests give the token, both for its security officer and for its user.
 const PIN: &str = "firezone-test-pin";

@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  ManagedCertificate,
+  ManagedTlsIdentity,
   ManagedCertificateDetailField,
   ManagedCertificateValidationError,
 } from "../generated/bindings";
@@ -49,7 +49,7 @@ function presentField(
 }
 
 // What the card says Firezone does with the certificate, and the mark that leads it.
-function SummaryCard({ certificate }: { certificate: ManagedCertificate }) {
+function SummaryCard({ certificate }: { certificate: ManagedTlsIdentity }) {
   const fields = certificate.fields;
   const commonName = presentField(fields, "Common Name");
   const subject = presentField(fields, "Subject");
@@ -106,7 +106,7 @@ function DetailFields({ fields }: { fields: ManagedCertificateDetailField[] }) {
 export default function DeviceTrustPage({
   certificate,
 }: {
-  certificate: ManagedCertificate;
+  certificate: ManagedTlsIdentity;
 }) {
   return (
     <div className="page max-w-3xl space-y-4">

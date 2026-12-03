@@ -112,7 +112,7 @@ fn names_the_cause_behind_a_cng_failure() {
 }
 
 /// The bytes the tests ask CNG to sign, standing in for a TLS handshake transcript.
-const MESSAGE: &[u8] = b"managed-certificate Windows CNG signing test";
+const MESSAGE: &[u8] = b"managed-tls-identity Windows CNG signing test";
 
 /// Serialises the tests, which all add to and remove from the shared `LocalMachine\My` store.
 ///

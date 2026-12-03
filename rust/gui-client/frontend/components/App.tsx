@@ -16,7 +16,7 @@ import {
   GeneralSettingsViewModel,
   LogFilterViewModel,
   SessionViewModel,
-  ManagedCertificate,
+  ManagedTlsIdentity,
 } from "../generated/bindings";
 
 export default function App() {
@@ -26,7 +26,7 @@ export default function App() {
     useState<GeneralSettingsViewModel | null>(null);
   const [logFilter, setLogFilter] = useState<LogFilterViewModel | null>(null);
   const [deviceTrustCertificate, setDeviceTrustCertificate] =
-    useState<ManagedCertificate | null>();
+    useState<ManagedTlsIdentity | null>();
   const [developerSettings, setDeveloperSettings] =
     useState<DeveloperSettingsViewModel | null>(null);
 
@@ -55,8 +55,8 @@ export default function App() {
         console.log("logs_recounted", { file_count: event.payload });
         setLogCount(event.payload);
       }),
-      events.managedCertificateChanged.listen((event) => {
-        console.log("managed_certificate_changed", {
+      events.managedTlsIdentityChanged.listen((event) => {
+        console.log("managed_tls_identity_changed", {
           certificate: event.payload,
         });
         setDeviceTrustCertificate(event.payload);
