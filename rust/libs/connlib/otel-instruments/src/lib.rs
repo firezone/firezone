@@ -13,6 +13,7 @@ pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
 
 /// How many packets we have transferred.
 pub fn network_packet_count() -> Counter<u64> {
@@ -96,31 +97,65 @@ pub fn flow_socket_evictions() -> Counter<u64> {
         .build()
 }
 
-/// For how long the session has been running, including time asleep, to turn counts of rare events into rates per device-hour.
+/// For how long the session has been running, split into time awake and asleep, to turn counts of rare events into rates per device-hour.
 pub struct Uptime {
     counter: Counter<u64>,
-    counted_until: jiff::Timestamp,
+    start: jiff::Timestamp,
+    start_instant: Instant,
+    counted_secs: u64,
+    counted_asleep_secs: u64,
 }
 
 impl Uptime {
     pub fn new(now: jiff::Timestamp) -> Self {
+        Self::with_instant(now, Instant::now())
+    }
+
+    fn with_instant(now: jiff::Timestamp, instant: Instant) -> Self {
         Self {
             counter: connlib_meter()
                 .u64_counter("connlib.uptime")
                 .with_description(
-                    "For how long the session has been running, including time asleep.",
+                    "For how long the session has been running, by whether the system was awake or asleep.",
                 )
                 .with_unit("s")
                 .build(),
-            counted_until: now,
+            start: now,
+            start_instant: instant,
+            counted_secs: 0,
+            counted_asleep_secs: 0,
         }
     }
 
     /// Adds the whole seconds since the last call.
+    ///
+    /// Time asleep is how much further `now` advanced than [`Instant`], which excludes suspend on Linux, Android and Apple platforms.
     pub fn record(&mut self, now: jiff::Timestamp) {
-        let secs = now.duration_since(self.counted_until).as_secs().max(0);
-        self.counted_until += jiff::SignedDuration::from_secs(secs);
-        self.counter.add(secs as u64, &[]);
+        let (awake, asleep) = self.advance(now, Instant::now());
+
+        self.counter.add(awake, &[KeyValue::new("state", "awake")]);
+        self.counter
+            .add(asleep, &[KeyValue::new("state", "asleep")]);
+    }
+
+    /// Returns the whole seconds awake and asleep not yet counted.
+    fn advance(&mut self, now: jiff::Timestamp, instant: Instant) -> (u64, u64) {
+        let total = now.duration_since(self.start).unsigned_abs();
+        let awake = instant
+            .saturating_duration_since(self.start_instant)
+            .min(total);
+
+        let total_secs = total.as_secs().max(self.counted_secs);
+        let asleep_secs =
+            (total_secs - awake.as_secs().min(total_secs)).max(self.counted_asleep_secs);
+
+        let asleep = asleep_secs - self.counted_asleep_secs;
+        let awake = (total_secs - self.counted_secs) - asleep;
+
+        self.counted_secs = total_secs;
+        self.counted_asleep_secs = asleep_secs;
+
+        (awake, asleep)
     }
 }
 
@@ -456,4 +491,40 @@ fn connlib_meter() -> Meter {
 
 fn relay_meter() -> Meter {
     opentelemetry::global::meter("relay")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn uptime_splits_whole_seconds_into_awake_and_asleep() {
+        let start = jiff::Timestamp::UNIX_EPOCH;
+        let instant = Instant::now();
+        let mut uptime = Uptime::with_instant(start, instant);
+
+        assert_eq!(
+            uptime.advance(
+                start + Duration::from_millis(1500),
+                instant + Duration::from_millis(1500)
+            ),
+            (1, 0)
+        );
+        // Suspended for 1h between samples.
+        assert_eq!(
+            uptime.advance(
+                start + Duration::from_millis(3_602_000),
+                instant + Duration::from_millis(2000)
+            ),
+            (1, 3600)
+        );
+        assert_eq!(
+            uptime.advance(
+                start + Duration::from_millis(3_603_000),
+                instant + Duration::from_millis(3000)
+            ),
+            (1, 0)
+        );
+    }
 }
