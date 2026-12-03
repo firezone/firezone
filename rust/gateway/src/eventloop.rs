@@ -50,6 +50,7 @@ pub struct Eventloop {
     account_slug: account_slug::Cache,
 
     metrics_exporter: otel_metrics_export::Exporter,
+    _session: otel_metrics_export::Session,
 
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
@@ -116,6 +117,7 @@ impl Eventloop {
             flow_logs_dir,
             local_flow_logs,
             account_slug,
+            _session: metrics_exporter.start_session(),
             metrics_exporter,
             resolve_tasks: futures_bounded::FuturesTupleSet::new(
                 || futures_bounded::Delay::tokio(DNS_RESOLUTION_TIMEOUT),

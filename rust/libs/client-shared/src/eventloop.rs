@@ -68,6 +68,7 @@ pub struct Eventloop {
     local_flow_logs: bool,
 
     metrics_exporter: otel_metrics_export::ExporterHandle,
+    _session: otel_metrics_export::Session,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -221,6 +222,7 @@ impl Eventloop {
             resolver_bypass,
             flow_logs_dir,
             local_flow_logs,
+            _session: metrics_exporter.start_session(),
             metrics_exporter,
             cmd_rx,
             logged_permission_denied: false,

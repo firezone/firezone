@@ -18,6 +18,7 @@ opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "met
 opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader"] }
 otel-attributes = { workspace = true }
 otel-instruments = { workspace = true }
+parking_lot = { workspace = true }
 process-memory = { workspace = true }
 prost = { workspace = true, features = ["std"] }
 secrecy = { workspace = true }
