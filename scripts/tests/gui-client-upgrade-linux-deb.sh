@@ -16,6 +16,7 @@ released="$RUNNER_TEMP/firezone-client-gui-linux_${version}_${ARCH}.deb"
 curl --fail --location --silent --show-error --output "$released" \
     "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$(basename "$released")"
 
+sudo apt-get update
 sudo apt-get install --yes "$released"
 sudo apt-get install --yes "$DEB_PATH"
 

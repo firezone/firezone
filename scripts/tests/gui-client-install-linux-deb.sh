@@ -12,6 +12,7 @@ function debug_exit() {
 }
 
 DEB_PATH=$(realpath "$1")
+sudo apt-get update
 sudo apt-get install "$DEB_PATH"
 
 # Debug-print the files. The icons and all three binaries should be in here
