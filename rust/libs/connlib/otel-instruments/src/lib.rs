@@ -97,12 +97,31 @@ pub fn flow_socket_evictions() -> Counter<u64> {
 }
 
 /// For how long the session has been running, including time asleep, to turn counts of rare events into rates per device-hour.
-pub fn uptime() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.uptime")
-        .with_description("For how long the session has been running, including time asleep.")
-        .with_unit("s")
-        .build()
+pub struct Uptime {
+    counter: Counter<u64>,
+    counted_until: jiff::Timestamp,
+}
+
+impl Uptime {
+    pub fn new(now: jiff::Timestamp) -> Self {
+        Self {
+            counter: connlib_meter()
+                .u64_counter("connlib.uptime")
+                .with_description(
+                    "For how long the session has been running, including time asleep.",
+                )
+                .with_unit("s")
+                .build(),
+            counted_until: now,
+        }
+    }
+
+    /// Adds the whole seconds since the last call.
+    pub fn record(&mut self, now: jiff::Timestamp) {
+        let secs = now.duration_since(self.counted_until).as_secs().max(0);
+        self.counted_until += jiff::SignedDuration::from_secs(secs);
+        self.counter.add(secs as u64, &[]);
+    }
 }
 
 /// Round-trip time of a request to a relay.

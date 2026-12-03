@@ -6,6 +6,7 @@ license = { workspace = true }
 
 [dependencies]
 anyhow = { workspace = true }
+jiff = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
 packet-kind = { workspace = true }
 smallvec = { workspace = true }
