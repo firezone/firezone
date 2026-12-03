@@ -78,39 +78,59 @@ impl DroppedPackets {
         &self,
         interface: Interface,
         direction: Direction,
-        error: &anyhow::Error,
+        error: &impl DropError,
         num_packets: usize,
     ) {
+        let io_error = error.io_error();
+        let reason = error
+            .drop_reason()
+            .or(io_error.map(|e| {
+                if e.kind() == io::ErrorKind::StorageFull {
+                    DropReason::QueueFull
+                } else {
+                    DropReason::IoError
+                }
+            }))
+            .unwrap_or(DropReason::Unclassified);
+
         self.record(
             interface,
             direction,
-            DropReason::of(error),
-            num_packets as u64,
-            [],
-        );
-    }
-
-    /// Records packets that failed to be written to the TUN device.
-    ///
-    /// A full device queue surfaces as [`io::ErrorKind::StorageFull`] and is recorded as back-pressure rather than a failure.
-    #[cold]
-    #[inline(never)]
-    pub fn record_tun_write_failure(&self, error: &io::Error, num_packets: u64) {
-        let reason = if error.kind() == io::ErrorKind::StorageFull {
-            DropReason::QueueFull
-        } else {
-            DropReason::TunWriteFailed
-        };
-
-        self.record(
-            Interface::Tun,
-            Direction::Transmit,
             reason,
-            num_packets,
-            error
-                .raw_os_error()
+            num_packets as u64,
+            io_error
+                .and_then(io::Error::raw_os_error)
                 .map(|code| KeyValue::new("error.code", code as i64)),
         );
+    }
+}
+
+/// An error that caused packets to be dropped.
+pub trait DropError {
+    /// The [`DropReason`] attached to the error, if any.
+    fn drop_reason(&self) -> Option<DropReason>;
+
+    /// The first [`io::Error`] in the error's chain, if any.
+    fn io_error(&self) -> Option<&io::Error>;
+}
+
+impl DropError for anyhow::Error {
+    fn drop_reason(&self) -> Option<DropReason> {
+        self.any_downcast_ref::<DropReason>().copied()
+    }
+
+    fn io_error(&self) -> Option<&io::Error> {
+        self.any_downcast_ref::<io::Error>()
+    }
+}
+
+impl DropError for io::Error {
+    fn drop_reason(&self) -> Option<DropReason> {
+        None
+    }
+
+    fn io_error(&self) -> Option<&io::Error> {
+        Some(self)
     }
 }
 
@@ -149,22 +169,12 @@ pub enum DropReason {
     QueueFull,
     #[error("Buffer full")]
     BufferFull,
-    #[error("TUN write failed")]
-    TunWriteFailed,
+    #[error("I/O error")]
+    IoError,
     #[error("Destination unreachable")]
     DestinationUnreachable,
     #[error("Unclassified")]
     Unclassified,
-}
-
-impl DropReason {
-    /// The reason attached anywhere in `error`'s chain, or [`DropReason::Unclassified`].
-    pub fn of(error: &anyhow::Error) -> Self {
-        error
-            .any_downcast_ref::<DropReason>()
-            .copied()
-            .unwrap_or(DropReason::Unclassified)
-    }
 }
 
 impl From<DropReason> for opentelemetry::Value {
@@ -181,7 +191,7 @@ mod tests {
     fn reads_tagged_reason() {
         let error = anyhow::anyhow!("boom").context(DropReason::NotAllowed);
 
-        assert_eq!(DropReason::of(&error), DropReason::NotAllowed);
+        assert_eq!(error.drop_reason(), Some(DropReason::NotAllowed));
     }
 
     #[test]
@@ -190,13 +200,13 @@ mod tests {
             .context(DropReason::QueueFull)
             .context("Failed to handle packet");
 
-        assert_eq!(DropReason::of(&error), DropReason::QueueFull);
+        assert_eq!(error.drop_reason(), Some(DropReason::QueueFull));
     }
 
     #[test]
     fn untagged_is_unclassified() {
         let error = anyhow::anyhow!("boom").context("Failed to handle packet");
 
-        assert_eq!(DropReason::of(&error), DropReason::Unclassified);
+        assert_eq!(error.drop_reason(), None);
     }
 }

@@ -265,12 +265,22 @@ where
                 }
             }
             Err(e) if num_segments > 1 && e.raw_os_error() == Some(libc::EINVAL) => {
-                dropped_packets_counter.record_tun_write_failure(&e, num_segments as u64);
+                dropped_packets_counter.record_error(
+                    otel_instruments::Interface::Tun,
+                    otel_instruments::Direction::Transmit,
+                    &e,
+                    num_segments,
+                );
 
                 gso_failed = true;
             }
             Err(e) => {
-                dropped_packets_counter.record_tun_write_failure(&e, num_segments as u64);
+                dropped_packets_counter.record_error(
+                    otel_instruments::Interface::Tun,
+                    otel_instruments::Direction::Transmit,
+                    &e,
+                    num_segments,
+                );
                 tracing::warn!("Failed to write to TUN FD: {e}");
             }
         }

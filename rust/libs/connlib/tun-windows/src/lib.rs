@@ -329,7 +329,12 @@ where
                     }
                     Err(e) => {
                         record_write_retries(&write_retry_histogram, attempt);
-                        dropped_packets_counter.record_tun_write_failure(&e, num_segments as u64);
+                        dropped_packets_counter.record_error(
+                            otel_instruments::Interface::Tun,
+                            otel_instruments::Direction::Transmit,
+                            &e,
+                            num_segments,
+                        );
 
                         if is_ring_full(&e) {
                             // The ring buffer is still full after all retries; dropping is by design, like for any congested network device.

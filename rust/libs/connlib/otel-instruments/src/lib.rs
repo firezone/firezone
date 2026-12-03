@@ -6,7 +6,7 @@
 
 mod dropped_packets;
 
-pub use dropped_packets::{Direction, DropReason, DroppedPackets, Interface};
+pub use dropped_packets::{Direction, DropError, DropReason, DroppedPackets, Interface};
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 
 use opentelemetry::KeyValue;

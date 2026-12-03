@@ -147,7 +147,12 @@ where
                                 .iter()
                                 .map(CoalescedPacket::num_segments)
                                 .sum::<usize>();
-                            dropped_packets.record_tun_write_failure(&e, dropped as u64);
+                            dropped_packets.record_error(
+                                otel_instruments::Interface::Tun,
+                                otel_instruments::Direction::Transmit,
+                                &e,
+                                dropped,
+                            );
 
                             if e.raw_os_error() == Some(libc::ENOSPC) {
                                 // The TUN queue is full; like any congested device, dropping is by design.
