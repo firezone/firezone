@@ -123,9 +123,10 @@ impl Uptime {
     pub fn record(&mut self, now: jiff::Timestamp, late_by: Duration) {
         let (awake, asleep) = self.advance(now, late_by);
 
-        self.counter.add(awake, &[KeyValue::new("state", "awake")]);
         self.counter
-            .add(asleep, &[KeyValue::new("state", "asleep")]);
+            .add(awake, &[KeyValue::new("connlib.uptime.state", "awake")]);
+        self.counter
+            .add(asleep, &[KeyValue::new("connlib.uptime.state", "asleep")]);
     }
 
     /// Returns the whole seconds awake and asleep not yet counted.
