@@ -50,6 +50,7 @@ members = [
     "libs/device-key-linux",
     "libs/eventloop-budget",
     "libs/fast-random-state",
+    "libs/firezone-tls-identity",
     "libs/flow-log-spool",
     "libs/flow-log-upload",
     "libs/flow-log-writer",

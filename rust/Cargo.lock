@@ -2951,6 +2951,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "firezone-tls-identity"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "bytes",
+ "client-tls-identity",
+ "device-key",
+ "futures",
+ "http",
+ "http-client",
+ "jiff 1.0.3",
+ "rand 0.10.4",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "socket-factory",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tunnel-bypass-resolver",
+ "url",
+ "x509-parser",
+]
+
+[[package]]
 name = "flate2"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

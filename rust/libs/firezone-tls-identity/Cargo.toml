@@ -1,0 +1,41 @@
+[package]
+name = "firezone-tls-identity"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+description = "Gets the Firezone TLS identity of a device key and renews it."
+
+[dependencies]
+anyhow = { workspace = true }
+atomicfs = { workspace = true }
+base64 = { workspace = true, features = ["std"] }
+bytes = { workspace = true }
+client-tls-identity = { workspace = true }
+device-key = { workspace = true }
+futures = { workspace = true }
+http = { workspace = true }
+http-client = { workspace = true }
+jiff = { workspace = true }
+rand = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+socket-factory = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tracing = { workspace = true }
+tunnel-bypass-resolver = { workspace = true }
+url = { workspace = true }
+x509-parser = { workspace = true }
+
+[target.'cfg(system_certs)'.dependencies]
+rustls-native-certs = { workspace = true }
+
+[dev-dependencies]
+aws-lc-rs = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
