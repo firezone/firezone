@@ -602,7 +602,7 @@ impl ThreadedUdpSocket {
                 let socket = Arc::new(socket);
 
                 let send = runtime.spawn({
-                    let io_error_counter = io_error_counter.clone();
+                    let dropped_packets = otel_instruments::DroppedPackets::new();
                     let error_tx = error_tx.clone();
                     let socket = socket.clone();
 
@@ -619,23 +619,20 @@ impl ThreadedUdpSocket {
                                 return Ok(());
                             }
 
+                            let dst = datagram.dst;
+                            let num_segments =
+                                datagram.packet.len().div_ceil(datagram.segment_size);
+
                             let Err(e) = socket.send(datagram).await else {
                                 return Ok(());
                             };
 
-                            if let Some(io) = e.any_downcast_ref::<io::Error>() {
-                                io_error_counter.add(
-                                    1,
-                                    &[
-                                        otel::attr::network_io_direction_transmit(),
-                                        otel::attr::network_type_for_addr(preferred_addr),
-                                        otel::attr::io_error_type(io),
-                                    ]
-                                    .into_iter()
-                                    .chain(otel::attr::io_error_code(io))
-                                    .collect::<Vec<_>>(),
-                                );
-                            }
+                            dropped_packets.record_error(
+                                otel_instruments::Interface::Udp(dst),
+                                otel_instruments::Direction::Transmit,
+                                &e,
+                                num_segments,
+                            );
 
                             // Dedicated channel so errors can't hold up received datagrams, dropped
                             // when full so they can't hold up the datagrams to send either.
