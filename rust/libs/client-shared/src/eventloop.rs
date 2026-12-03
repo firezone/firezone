@@ -273,15 +273,15 @@ impl Eventloop {
     /// Performs a final flush of all metrics recorded up until now.
     ///
     /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
-    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
-    /// The returned future waits until that flush has completed.
+    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour.
+    /// The returned future waits until the portal thread has stopped and the flush has completed.
     fn flush_metrics(self) -> impl Future<Output = ()> {
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
 
         async move {
             let _ = portal_thread.await;
-            metrics_exporter.await;
+            metrics_exporter.flush().await;
         }
     }
 
@@ -986,10 +986,6 @@ impl Eventloop {
 
         if let Poll::Ready(event) = self.portal_event_rx.poll_recv(cx) {
             return Poll::Ready(CombinedEvent::Portal(event));
-        }
-
-        if let Poll::Ready(e) = self.metrics_exporter.poll_thread_stopped(cx) {
-            tracing::info!("Metrics export stopped: {e:#}");
         }
 
         if let Poll::Ready(result) = self.portal_thread.poll_unpin(cx) {

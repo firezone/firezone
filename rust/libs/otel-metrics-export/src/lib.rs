@@ -15,7 +15,7 @@ use anyhow::{Context as _, Result};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::Bytes;
 use futures::{
-    FutureExt as _, Stream,
+    FutureExt as _,
     future::{Either, select},
 };
 use http::{StatusCode, header};
@@ -23,7 +23,7 @@ use http_client::{HttpClient, TlsConfig};
 use opentelemetry::KeyValue;
 use secrecy::{ExposeSecret as _, SecretString};
 use socket_factory::{SocketFactory, TcpSocket};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 use url::{Origin, Url};
 
 pub use pipeline::install_meter_provider;
@@ -35,11 +35,12 @@ const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 /// Handle to the thread exporting metrics to the portal.
 ///
 /// Dropping the [`Exporter`] returned by [`Exporter::spawn`] makes the thread export once more and stop;
-/// awaiting it also waits for that. A handle from [`Exporter::handle`] only configures the thread.
+/// awaiting it also waits for that. A handle from [`Exporter::handle`] only configures and flushes the thread.
 pub struct Exporter {
     config: Weak<watch::Sender<Option<Config>>>,
     /// Dropping the last sender stops the thread.
     _owner: Option<Arc<watch::Sender<Option<Config>>>>,
+    flush: mpsc::UnboundedSender<oneshot::Sender<()>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
 }
 
@@ -48,25 +49,38 @@ impl Exporter {
     pub fn spawn(socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Self {
         let (config, rx) = watch::channel(None);
         let config = Arc::new(config);
+        let (flush, flush_rx) = mpsc::unbounded_channel();
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
             tokio::spawn(sample_memory_usage());
-            run(rx, socket_factory).await;
+            run(rx, flush_rx, socket_factory).await;
         });
 
         Self {
             config: Arc::downgrade(&config),
             _owner: Some(config),
+            flush,
             thread: Some(thread),
         }
     }
 
-    /// Returns a handle that configures the same thread but neither stops nor flushes it when dropped.
+    /// Returns a handle that configures the same thread but does not stop it when dropped.
     pub fn handle(&self) -> Self {
         Self {
             config: self.config.clone(),
             _owner: None,
+            flush: self.flush.clone(),
             thread: None,
+        }
+    }
+
+    /// Exports everything recorded so far without stopping the thread; resolves once that export is done.
+    pub fn flush(&self) -> impl Future<Output = ()> + use<> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.flush.send(tx);
+
+        async move {
+            let _ = rx.await;
         }
     }
 
@@ -108,34 +122,11 @@ impl Exporter {
             }
         };
 
-        self.set_config(config);
-    }
-
-    /// Replaces the config; `None` stops exporting.
-    pub fn set_config(&self, config: Option<Config>) {
         let Some(sender) = self.config.upgrade() else {
             return;
         };
 
         sender.send_replace(config);
-    }
-
-    /// Yields the current config and every one applied after it, until the export thread stops.
-    pub fn config_updates(&self) -> impl Stream<Item = Option<Config>> + Send + 'static {
-        let receiver = self.config.upgrade().map(|sender| {
-            let mut receiver = sender.subscribe();
-            receiver.mark_changed();
-
-            receiver
-        });
-
-        futures::stream::unfold(receiver, |receiver| async move {
-            let mut receiver = receiver?;
-            receiver.changed().await.ok()?;
-            let config = receiver.borrow_and_update().clone();
-
-            Some((config, Some(receiver)))
-        })
     }
 }
 
@@ -157,50 +148,14 @@ impl IntoFuture for Exporter {
     }
 }
 
-/// Where, how often and with which token to export, until the token expires.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(try_from = "RawConfig", into = "RawConfig")]
-pub struct Config {
+#[derive(Clone)]
+struct Config {
     endpoint: Url,
     interval: Duration,
     token: SecretString,
     patterns: Vec<String>,
     /// Shortly before the token's `exp`, so the last export still carries a valid token.
     valid_until: jiff::Timestamp,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct RawConfig {
-    endpoint: String,
-    export_interval_secs: u64,
-    token: String,
-    patterns: Vec<String>,
-}
-
-impl TryFrom<RawConfig> for Config {
-    type Error = anyhow::Error;
-
-    fn try_from(raw: RawConfig) -> Result<Self> {
-        let config = Self::new(
-            &raw.endpoint,
-            raw.export_interval_secs,
-            SecretString::from(raw.token),
-            raw.patterns,
-        )?;
-
-        Ok(config)
-    }
-}
-
-impl From<Config> for RawConfig {
-    fn from(config: Config) -> Self {
-        Self {
-            endpoint: config.endpoint.to_string(),
-            export_interval_secs: config.interval.as_secs(),
-            token: config.token.expose_secret().to_owned(),
-            patterns: config.patterns,
-        }
-    }
 }
 
 impl Config {
@@ -262,6 +217,7 @@ fn token_expiry(token: &SecretString) -> Result<jiff::Timestamp> {
 
 async fn run(
     mut config: watch::Receiver<Option<Config>>,
+    mut flush_requests: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
 ) {
     let mut connection = Connection {
@@ -277,7 +233,7 @@ async fn run(
         let Some(current) = config.borrow_and_update().clone() else {
             pipeline::discard();
 
-            if config.changed().await.is_err() {
+            if !config_changed(&mut config, &mut flush_requests).await {
                 return;
             }
 
@@ -289,7 +245,7 @@ async fn run(
             tracing::debug!("Metrics token expired; waiting for a new one");
             pipeline::discard();
 
-            if config.changed().await.is_err() {
+            if !config_changed(&mut config, &mut flush_requests).await {
                 return;
             }
 
@@ -301,8 +257,9 @@ async fn run(
             .max(retry_at)
             .min(current.expiry_deadline());
 
-        match wait_until(deadline, &mut config).await {
-            Wake::Deadline => {}
+        let flush = match wait_until(deadline, &mut config, &mut flush_requests).await {
+            Wake::Deadline => None,
+            Wake::Flush(reply) => Some(reply),
             Wake::ConfigChanged => continue,
             Wake::Closed => {
                 match export(&current, &mut connection).await {
@@ -315,12 +272,15 @@ async fn run(
 
                 return;
             }
-        }
+        };
 
         last_export = Instant::now();
         uptime.record();
 
-        let response = match export(&current, &mut connection).await {
+        let result = export(&current, &mut connection).await;
+        drop(flush);
+
+        let response = match result {
             Ok(Some(response)) => response,
             Ok(None) => continue,
             Err(e) => {
@@ -345,7 +305,7 @@ async fn run(
             Outcome::TokenRejected => {
                 tracing::debug!("Portal rejected metrics token; waiting for a new one");
 
-                if config.changed().await.is_err() {
+                if !config_changed(&mut config, &mut flush_requests).await {
                     return;
                 }
             }
@@ -401,18 +361,42 @@ impl Uptime {
 
 enum Wake {
     Deadline,
+    Flush(oneshot::Sender<()>),
     ConfigChanged,
     Closed,
 }
 
-async fn wait_until(deadline: Instant, config: &mut watch::Receiver<Option<Config>>) -> Wake {
+async fn wait_until(
+    deadline: Instant,
+    config: &mut watch::Receiver<Option<Config>>,
+    flush_requests: &mut mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+) -> Wake {
     let sleep = pin!(tokio::time::sleep_until(deadline.into()));
+    let flush = pin!(flush_requests.recv());
     let changed = pin!(config.changed());
 
-    match select(sleep, changed).await {
-        Either::Left(((), _)) => Wake::Deadline,
+    match select(select(sleep, flush), changed).await {
+        Either::Left((Either::Left(((), _)), _)) => Wake::Deadline,
+        Either::Left((Either::Right((Some(reply), _)), _)) => Wake::Flush(reply),
+        Either::Left((Either::Right((None, _)), _)) | Either::Right((Err(_), _)) => Wake::Closed,
         Either::Right((Ok(()), _)) => Wake::ConfigChanged,
-        Either::Right((Err(_), _)) => Wake::Closed,
+    }
+}
+
+/// Waits for the config to change and answers flush requests meanwhile; `false` once the [`Exporter`] is dropped.
+async fn config_changed(
+    config: &mut watch::Receiver<Option<Config>>,
+    flush_requests: &mut mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+) -> bool {
+    loop {
+        let changed = pin!(config.changed());
+        let flush = pin!(flush_requests.recv());
+
+        match select(changed, flush).await {
+            Either::Left((result, _)) => return result.is_ok(),
+            Either::Right((Some(_), _)) => continue,
+            Either::Right((None, changed)) => return changed.await.is_ok(),
+        }
     }
 }
 
