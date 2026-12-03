@@ -1,9 +1,9 @@
 use crate::otel;
-use crate::packet_counts::UdpPacketCounts;
 use anyhow::{Context as _, ErrorExt as _, Result};
 use futures::{FutureExt as _, future::BoxFuture, ready};
 use ip_packet::IpVersion;
 use opentelemetry::metrics::Counter;
+use otel_instruments::UdpPacketCounts;
 use snownet::Transmit;
 use socket_factory::{
     DatagramBatch, DatagramIn, DatagramOut, PerfUdpSocket, SocketFactory, UdpSocket,

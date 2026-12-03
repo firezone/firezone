@@ -1,12 +1,6 @@
 pub mod attr {
     pub use otel_attributes::*;
 
-    pub fn network_protocol_name(kind: crate::packet_kind::Kind) -> KeyValue {
-        const KEY: &str = "network.protocol.name";
-
-        KeyValue::new(KEY, kind)
-    }
-
     /// The transport a DNS query was received / forwarded on.
     pub fn network_transport(transport: crate::dns::Transport) -> KeyValue {
         const KEY: &str = "network.transport";

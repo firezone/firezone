@@ -7,7 +7,7 @@
 mod packet_count;
 
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
-pub use packet_count::{IpVersion, TunPacketCounts};
+pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};

@@ -1,4 +1,7 @@
+use std::net::SocketAddr;
+
 use opentelemetry::{KeyValue, metrics::Counter};
+use packet_kind::Kind;
 
 /// The IP version of a packet, recorded as the `network.type` attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +85,62 @@ impl Drop for TunPacketCounts<'_> {
                     KeyValue::new("network.io.direction", self.direction),
                 ],
             );
+        }
+    }
+}
+
+/// Counts UDP packets by their [`Kind`] and IP version and adds them to `counter` when dropped.
+pub struct UdpPacketCounts<'a> {
+    counter: &'a Counter<u64>,
+    direction: &'static str,
+    counts: [[u64; 2]; Kind::ALL.len()],
+}
+
+impl<'a> UdpPacketCounts<'a> {
+    pub fn receive(counter: &'a Counter<u64>) -> Self {
+        Self::new(counter, "receive")
+    }
+
+    pub fn transmit(counter: &'a Counter<u64>) -> Self {
+        Self::new(counter, "transmit")
+    }
+
+    fn new(counter: &'a Counter<u64>, direction: &'static str) -> Self {
+        Self {
+            counter,
+            direction,
+            counts: [[0; 2]; Kind::ALL.len()],
+        }
+    }
+
+    pub fn record(&mut self, peer: SocketAddr, packet: &[u8]) {
+        self.counts[packet_kind::classify(packet) as usize][usize::from(peer.is_ipv6())] += 1;
+    }
+
+    /// Forgets the packets recorded so far.
+    pub fn discard(&mut self) {
+        self.counts = [[0; 2]; Kind::ALL.len()];
+    }
+}
+
+impl Drop for UdpPacketCounts<'_> {
+    fn drop(&mut self) {
+        for (kind, [ipv4, ipv6]) in Kind::ALL.into_iter().zip(self.counts) {
+            for (count, version) in [(ipv4, IpVersion::V4), (ipv6, IpVersion::V6)] {
+                if count == 0 {
+                    continue;
+                }
+
+                self.counter.add(
+                    count,
+                    &[
+                        KeyValue::new("network.protocol.name", kind.as_str()),
+                        KeyValue::new("network.transport", "udp"),
+                        version.network_type(),
+                        KeyValue::new("network.io.direction", self.direction),
+                    ],
+                );
+            }
         }
     }
 }
