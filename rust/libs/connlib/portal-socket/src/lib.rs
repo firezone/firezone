@@ -138,7 +138,7 @@ async fn create_and_connect_websocket(
 
         let connector = tls_client_config.map(Connector::Rustls);
         let (stream, _) = client_async_tls_with_config(
-            make_request(url, host, user_agent, &headers),
+            make_request(url, user_agent, &headers),
             socket,
             None,
             connector,
@@ -978,19 +978,17 @@ fn bearer(token: &SecretString) -> SecretString {
 }
 
 // This is basically the same as tungstenite does but we add some new headers (namely user-agent)
-fn make_request(
-    url: Url,
-    host: String,
-    user_agent: String,
-    headers: &[(&'static str, SecretString)],
-) -> Request {
+fn make_request(url: Url, user_agent: String, headers: &[(&'static str, SecretString)]) -> Request {
     let r: [u8; 16] = rand::random();
     let key = base64::engine::general_purpose::STANDARD.encode(r);
 
     let user_agent = user_agent.replace(|c: char| !c.is_ascii(), "");
     let mut builder = Request::builder()
         .method("GET")
-        .header("Host", host)
+        .header(
+            "Host",
+            &url[url::Position::BeforeHost..url::Position::AfterPort],
+        )
         .header("Connection", "Upgrade")
         .header("Upgrade", "websocket")
         .header("Sec-WebSocket-Version", "13")
@@ -1230,10 +1228,22 @@ mod tests {
     }
 
     #[test]
+    fn make_request_preserves_the_port_in_the_host_header() {
+        for (url, authority) in [
+            ("wss://example.com:8443/websocket", "example.com:8443"),
+            ("wss://[::1]:8443/websocket", "[::1]:8443"),
+            ("wss://example.com/websocket", "example.com"),
+        ] {
+            let request = make_request(Url::parse(url).unwrap(), "test-agent".to_string(), &[]);
+
+            assert_eq!(request.headers()["Host"], authority);
+        }
+    }
+
+    #[test]
     fn make_request_strips_newline_from_token() {
         let request = make_request(
             Url::parse("ws://example.com/websocket").unwrap(),
-            "example.com".to_string(),
             "test-agent".to_string(),
             &[(
                 "X-Authorization",
@@ -1253,7 +1263,6 @@ mod tests {
     fn make_request_strips_carriage_return_from_token() {
         let request = make_request(
             Url::parse("ws://example.com/websocket").unwrap(),
-            "example.com".to_string(),
             "test-agent".to_string(),
             &[(
                 "X-Authorization",
@@ -1273,7 +1282,6 @@ mod tests {
     fn make_request_accepts_valid_token() {
         let request = make_request(
             Url::parse("ws://example.com/websocket").unwrap(),
-            "example.com".to_string(),
             "test-agent".to_string(),
             &[(
                 "X-Authorization",
