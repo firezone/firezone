@@ -1,5 +1,5 @@
 [package]
-name = "x509-claims"
+name = "managed-certificate-claims"
 version = "0.1.0"
 edition = { workspace = true }
 authors = ["Firezone, Inc."]

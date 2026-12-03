@@ -6,9 +6,9 @@ authors = ["Firezone, Inc."]
 license = { workspace = true }
 
 [dependencies]
+managed-certificate-claims = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-x509-claims = { workspace = true }
 x509-credential = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

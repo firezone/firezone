@@ -6,10 +6,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arbitrary::Arbitrary;
-use sha2::{Digest as _, Sha256};
-use x509_claims::{
+use managed_certificate_claims::{
     Claim, DEVICE_CERTIFICATE_COMMON_NAME, ParsedCertificate, ValidationError, parse_certificate,
 };
+use sha2::{Digest as _, Sha256};
 
 pub fn test(input: Input<'_>) {
     let Some(certificate) = parse_certificate(input.der, instant(input.seconds_since_epoch)) else {

@@ -1,14 +1,14 @@
-//! UniFFI bindings for the [`x509_claims`] certificate parser.
+//! UniFFI bindings for the [`managed_certificate_claims`] certificate parser.
 //!
 //! Only the mobile and Apple clients go through here. The parsing itself lives in
-//! `x509-claims`, which stays free of `uniffi` so the GUI and headless clients can
+//! `managed-certificate-claims`, which stays free of `uniffi` so the GUI and headless clients can
 //! depend on it directly.
 
 use std::time::SystemTime;
 
 uniffi::setup_scaffolding!();
 
-/// A row for certificate diagnostics screens, mirroring [`x509_claims::DetailField`].
+/// A row for certificate diagnostics screens, mirroring [`managed_certificate_claims::DetailField`].
 ///
 /// The value reads on top and the problem, if there is one, underneath it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -20,7 +20,7 @@ pub struct DetailField {
 }
 
 /// What a certificate says about one of the claims the clients read, mirroring
-/// [`x509_claims::Claim`].
+/// [`managed_certificate_claims::Claim`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Claim {
     /// What the certificate carries, `None` when it carries nothing.
@@ -30,7 +30,7 @@ pub struct Claim {
 }
 
 /// Why a diagnostics row is not usable as what it names, mirroring
-/// [`x509_claims::ValidationError`].
+/// [`managed_certificate_claims::ValidationError`].
 ///
 /// The clients word these from their own string resources, so the error crosses the binding
 /// as itself rather than as a sentence.
@@ -47,7 +47,7 @@ pub enum ValidationError {
     DigitalSignatureNotAllowed,
 }
 
-/// Metadata parsed from a client certificate, mirroring [`x509_claims::ParsedCertificate`].
+/// Metadata parsed from a client certificate, mirroring [`managed_certificate_claims::ParsedCertificate`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ParsedCertificate {
     pub subject_cn: Option<String>,
@@ -82,13 +82,13 @@ pub struct ParsedCertificate {
 /// Returns [`None`] if the bytes are not a valid X.509 certificate.
 #[uniffi::export]
 pub fn parse_client_certificate(der: Vec<u8>) -> Option<ParsedCertificate> {
-    let parsed = x509_claims::parse_certificate(&der, SystemTime::now())?;
+    let parsed = managed_certificate_claims::parse_certificate(&der, SystemTime::now())?;
 
     Some(ParsedCertificate::from(parsed))
 }
 
-impl From<x509_claims::ParsedCertificate> for ParsedCertificate {
-    fn from(parsed: x509_claims::ParsedCertificate) -> Self {
+impl From<managed_certificate_claims::ParsedCertificate> for ParsedCertificate {
+    fn from(parsed: managed_certificate_claims::ParsedCertificate) -> Self {
         let is_currently_valid = parsed.is_currently_valid();
         let is_device_certificate = parsed.is_device_certificate();
         let detail_fields = parsed
@@ -123,8 +123,8 @@ impl From<x509_claims::ParsedCertificate> for ParsedCertificate {
     }
 }
 
-impl From<x509_claims::DetailField> for DetailField {
-    fn from(field: x509_claims::DetailField) -> Self {
+impl From<managed_certificate_claims::DetailField> for DetailField {
+    fn from(field: managed_certificate_claims::DetailField) -> Self {
         Self {
             label: field.label,
             value: field.value,
@@ -133,8 +133,8 @@ impl From<x509_claims::DetailField> for DetailField {
     }
 }
 
-impl From<x509_claims::Claim> for Claim {
-    fn from(claim: x509_claims::Claim) -> Self {
+impl From<managed_certificate_claims::Claim> for Claim {
+    fn from(claim: managed_certificate_claims::Claim) -> Self {
         Self {
             value: claim.value,
             error: claim.error.map(ValidationError::from),
@@ -142,18 +142,22 @@ impl From<x509_claims::Claim> for Claim {
     }
 }
 
-impl From<x509_claims::ValidationError> for ValidationError {
-    fn from(error: x509_claims::ValidationError) -> Self {
+impl From<managed_certificate_claims::ValidationError> for ValidationError {
+    fn from(error: managed_certificate_claims::ValidationError) -> Self {
         match error {
-            x509_claims::ValidationError::Empty => Self::Empty,
-            x509_claims::ValidationError::TooLong => Self::TooLong,
-            x509_claims::ValidationError::Ambiguous => Self::Ambiguous,
-            x509_claims::ValidationError::PlaceholderIdentifier => Self::PlaceholderIdentifier,
-            x509_claims::ValidationError::UnknownAttribute => Self::UnknownAttribute,
-            x509_claims::ValidationError::NotYetValid => Self::NotYetValid,
-            x509_claims::ValidationError::Expired => Self::Expired,
-            x509_claims::ValidationError::MissingClientAuthEku => Self::MissingClientAuthEku,
-            x509_claims::ValidationError::DigitalSignatureNotAllowed => {
+            managed_certificate_claims::ValidationError::Empty => Self::Empty,
+            managed_certificate_claims::ValidationError::TooLong => Self::TooLong,
+            managed_certificate_claims::ValidationError::Ambiguous => Self::Ambiguous,
+            managed_certificate_claims::ValidationError::PlaceholderIdentifier => {
+                Self::PlaceholderIdentifier
+            }
+            managed_certificate_claims::ValidationError::UnknownAttribute => Self::UnknownAttribute,
+            managed_certificate_claims::ValidationError::NotYetValid => Self::NotYetValid,
+            managed_certificate_claims::ValidationError::Expired => Self::Expired,
+            managed_certificate_claims::ValidationError::MissingClientAuthEku => {
+                Self::MissingClientAuthEku
+            }
+            managed_certificate_claims::ValidationError::DigitalSignatureNotAllowed => {
                 Self::DigitalSignatureNotAllowed
             }
         }
