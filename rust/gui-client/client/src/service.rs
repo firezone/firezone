@@ -459,7 +459,7 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
     ) -> Result<Self> {
-        dns_controller.deactivate()?;
+        dns_controller.deactivate();
 
         tunnel_bypass_resolver::configure(
             Arc::new(tcp_socket_factory),
@@ -722,7 +722,7 @@ impl<'a> Handler<'a> {
             client_shared::Event::Disconnected(error) => {
                 self.session = Session::None;
                 telemetry::set_account_slug(None);
-                self.dns_controller.deactivate()?;
+                self.dns_controller.deactivate();
                 self.send_ipc(ServerMsg::OnDisconnect {
                     user_msg: error.user_message(),
                     log_msg: error.log_message(),
@@ -826,7 +826,7 @@ impl<'a> Handler<'a> {
             ClientMsg::Disconnect => {
                 self.session = Session::None;
                 telemetry::set_account_slug(None);
-                self.dns_controller.deactivate()?;
+                self.dns_controller.deactivate();
 
                 // Always send `DisconnectedGracefully` even if we weren't connected,
                 // so this will be idempotent.
@@ -1130,7 +1130,7 @@ pub fn run_smoke_test() -> Result<()> {
     };
     // Deactivate Firezone DNS control in case the system or Tunnel service crashed
     // and we need to recover. <https://github.com/firezone/firezone/issues/4899>
-    dns_controller.deactivate()?;
+    dns_controller.deactivate();
     let mut signals = signals::Terminate::new()?;
 
     // Couldn't get the loop to work here yet, so SIGHUP is not implemented

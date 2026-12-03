@@ -4,6 +4,9 @@
 //! All call sites recording to the same instrument must use a single, consistent definition.
 //! Individual data points are differentiated through attributes instead.
 
+mod dropped_packets;
+
+pub use dropped_packets::{Direction, DropError, DropReason, DroppedPackets, Interface};
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 
 use opentelemetry::KeyValue;
@@ -14,15 +17,6 @@ pub fn network_packets() -> Counter<u64> {
     connlib_meter()
         .u64_counter("connlib.network.packets")
         .with_description("The number of packets processed.")
-        .with_unit("{packet}")
-        .build()
-}
-
-/// How many packets were dropped or discarded.
-pub fn network_packet_dropped() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.network.dropped")
-        .with_description("Count of packets that are dropped or discarded")
         .with_unit("{packet}")
         .build()
 }
@@ -133,21 +127,25 @@ pub fn relay_allocations_freed() -> Counter<u64> {
         .build()
 }
 
-/// Number of errors encountered while processing a packet batch.
-pub fn tunnel_errors() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("tunnel.error")
-        .with_description("Number of errors encountered while processing a packet batch.")
-        .with_unit("{error}")
-        .build()
-}
-
 /// Number of portal connection hiccups by cause.
 pub fn portal_connection_hiccups() -> Counter<u64> {
     connlib_meter()
         .u64_counter("connlib.portal.connection.hiccup")
         .with_description("Number of portal connection hiccups by cause.")
         .with_unit("{hiccup}")
+        .build()
+}
+
+/// How long a portal connection lasted, recorded when it ends.
+pub fn portal_connection_duration() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.portal.connection.duration")
+        .with_description("How long a portal connection lasted, by the reason it ended.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0, 604_800.0,
+        ])
         .build()
 }
 

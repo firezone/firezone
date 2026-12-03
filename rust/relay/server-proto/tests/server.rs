@@ -12,7 +12,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 use stun_codec::rfc5389::attributes::{ErrorCode, MessageIntegrity, Nonce, Username};
-use stun_codec::rfc5389::errors::StaleNonce;
+use stun_codec::rfc5389::errors::{StaleNonce, Unauthorized};
 use stun_codec::rfc5766::attributes::{
     ChannelNumber, Lifetime, RequestedTransport, XorPeerAddress,
 };
@@ -444,6 +444,53 @@ fn requests_with_a_stale_nonce_do_not_use_the_budget() {
 }
 
 #[test]
+fn errors_to_unsigned_requests_are_not_signed() {
+    let mut relay = TestRelay::with_allocation();
+
+    let response = relay
+        .try_send_signed_with(REFRESH, [], None)
+        .expect("the relay sends a response");
+
+    assert_eq!(error_code(&response), Unauthorized::CODEPOINT);
+    assert!(response.get_attribute::<MessageIntegrity>().is_none());
+}
+
+#[test]
+fn errors_to_requests_signed_with_another_password_are_not_signed() {
+    let mut relay = TestRelay::with_allocation();
+
+    let response = relay
+        .try_send_signed_with(REFRESH, [], Some("not-the-password"))
+        .expect("the relay sends a response");
+
+    assert_eq!(error_code(&response), Unauthorized::CODEPOINT);
+    assert!(response.get_attribute::<MessageIntegrity>().is_none());
+}
+
+#[test]
+fn errors_to_signed_requests_are_signed() {
+    let mut relay = TestRelay::with_allocation();
+    relay.nonce = Nonce::new("0:00".to_owned()).unwrap();
+
+    let response = relay.send(REFRESH, []);
+
+    assert_eq!(error_code(&response), StaleNonce::CODEPOINT);
+    assert!(relay.is_signed(&response));
+}
+
+#[test]
+fn errors_to_requests_signed_with_expired_credentials_are_signed() {
+    let mut relay = TestRelay::new();
+    relay.username = username(relay.account, 0, DEVICE);
+    relay.now = T0 + SignedDuration::from_secs(1);
+
+    let response = relay.allocate();
+
+    assert_eq!(error_code(&response), Unauthorized::CODEPOINT);
+    assert!(relay.is_signed(&response));
+}
+
+#[test]
 fn clients_over_budget_get_no_response_to_any_stun_message() {
     let mut relay = TestRelay::with_allocation();
     while relay.try_send(REFRESH, []).is_some() {}
@@ -753,6 +800,18 @@ impl TestRelay {
         method: Method,
         attributes: impl IntoIterator<Item = Attribute>,
     ) -> Option<Message<Attribute>> {
+        let password = self.password();
+
+        self.try_send_signed_with(method, attributes, Some(&password))
+    }
+
+    /// Sends a request signed with `password`, or unsigned if [`None`], and returns the relay's response, if any.
+    fn try_send_signed_with(
+        &mut self,
+        method: Method,
+        attributes: impl IntoIterator<Item = Attribute>,
+        password: Option<&str>,
+    ) -> Option<Message<Attribute>> {
         let mut message = Message::<Attribute>::new(
             MessageClass::Request,
             method,
@@ -764,15 +823,16 @@ impl TestRelay {
         message.add_attribute(self.username.clone());
         message.add_attribute(self.nonce.clone());
 
-        let password = auth::generate_password(self.server.auth_secret(), self.username.name());
-        let integrity = MessageIntegrity::new_long_term_credential(
-            &message,
-            &self.username,
-            &auth::FIREZONE,
-            &password,
-        )
-        .expect("a valid request has valid message integrity");
-        message.add_attribute(integrity);
+        if let Some(password) = password {
+            let integrity = MessageIntegrity::new_long_term_credential(
+                &message,
+                &self.username,
+                &auth::FIREZONE,
+                password,
+            )
+            .expect("a valid request has valid message integrity");
+            message.add_attribute(integrity);
+        }
 
         let request = MessageEncoder::new()
             .encode_into_bytes(message)
@@ -787,6 +847,21 @@ impl TestRelay {
                 None => return None,
             }
         }
+    }
+
+    fn password(&self) -> String {
+        auth::generate_password(self.server.auth_secret(), self.username.name())
+    }
+
+    /// Returns `true` if `response` is signed with the password of the current `username`.
+    fn is_signed(&self, response: &Message<Attribute>) -> bool {
+        response
+            .get_attribute::<MessageIntegrity>()
+            .is_some_and(|integrity| {
+                integrity
+                    .check_long_term_credential(&self.username, &auth::FIREZONE, &self.password())
+                    .is_ok()
+            })
     }
 
     /// The relay's next command, starting with those it emitted ahead of earlier responses.
@@ -815,6 +890,13 @@ fn issue_nonce(server: &mut Server<StdRng>, client: ClientSocket, now: Timestamp
         .get_attribute::<Nonce>()
         .cloned()
         .expect("a `401` carries a nonce")
+}
+
+fn error_code(response: &Message<Attribute>) -> u16 {
+    response
+        .get_attribute::<ErrorCode>()
+        .expect("the response is an error")
+        .code()
 }
 
 fn decode(payload: &[u8]) -> Message<Attribute> {

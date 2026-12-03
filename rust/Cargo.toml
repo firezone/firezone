@@ -144,7 +144,6 @@ etc-hosts-dns-client = { path = "libs/connlib/etc-hosts-dns-client" }
 eventloop-budget = { path = "libs/eventloop-budget" }
 fast-random-state = { path = "libs/fast-random-state" }
 fastrand = "2.3.0"
-filetime = "0.2.29"
 flow-log-spool = { path = "libs/flow-log-spool" }
 flow-log-upload = { path = "libs/flow-log-upload" }
 flow-log-writer = { path = "libs/flow-log-writer" }

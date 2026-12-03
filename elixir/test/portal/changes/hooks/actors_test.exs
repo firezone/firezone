@@ -229,6 +229,63 @@ defmodule Portal.Changes.Hooks.ActorsTest do
       refute Repo.get_by(Portal.PortalSession, account_id: account.id, id: portal_session.id)
     end
 
+    test "deletes OAuth grants and their tokens when the password hash changes" do
+      account = account_fixture()
+      actor = admin_actor_fixture(account: account)
+      {token, _encoded, _refresh} = oauth_token_fixture(account: account, actor: actor)
+
+      old_data = %{
+        "id" => actor.id,
+        "account_id" => account.id,
+        "type" => "account_admin_user",
+        "is_disabled" => false,
+        "password_hash" => "old-hash"
+      }
+
+      assert :ok == on_update(0, old_data, %{old_data | "password_hash" => "new-hash"})
+
+      refute Repo.get_by(Portal.OAuthGrant, account_id: account.id, id: token.oauth_grant_id)
+      refute Repo.get_by(Portal.OAuthToken, account_id: account.id, id: token.id)
+    end
+
+    test "deletes OAuth grants and their tokens when the email changes" do
+      account = account_fixture()
+      actor = admin_actor_fixture(account: account)
+      {token, _encoded, _refresh} = oauth_token_fixture(account: account, actor: actor)
+
+      old_data = %{
+        "id" => actor.id,
+        "account_id" => account.id,
+        "type" => "account_admin_user",
+        "is_disabled" => false,
+        "email" => "old@example.com"
+      }
+
+      assert :ok == on_update(0, old_data, %{old_data | "email" => "new@example.com"})
+
+      refute Repo.get_by(Portal.OAuthGrant, account_id: account.id, id: token.oauth_grant_id)
+      refute Repo.get_by(Portal.OAuthToken, account_id: account.id, id: token.id)
+    end
+
+    test "keeps OAuth grants when the email is unchanged" do
+      account = account_fixture()
+      actor = admin_actor_fixture(account: account)
+      {token, _encoded, _refresh} = oauth_token_fixture(account: account, actor: actor)
+
+      old_data = %{
+        "id" => actor.id,
+        "account_id" => account.id,
+        "type" => "account_admin_user",
+        "is_disabled" => false,
+        "email" => "same@example.com",
+        "name" => "Old"
+      }
+
+      assert :ok == on_update(0, old_data, %{old_data | "name" => "New"})
+
+      assert Repo.get_by(Portal.OAuthToken, account_id: account.id, id: token.id)
+    end
+
     test "keeps client tokens and portal sessions when the password hash is unchanged" do
       account = account_fixture()
       actor = actor_fixture(account: account)

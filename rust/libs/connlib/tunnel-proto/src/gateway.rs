@@ -6,6 +6,7 @@ use peer_batch::{Decision, PeerBatch};
 
 pub(crate) use crate::gateway::client_on_gateway::ClientOnGateway;
 
+use crate::DropReason;
 use crate::authorization_rejections::AuthorizationRejections;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::gateway::client_on_gateway::{
@@ -223,6 +224,7 @@ impl GatewayState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
+            .context(DropReason::DecapsulationFailed)
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
