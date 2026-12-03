@@ -580,6 +580,9 @@ mod tests {
 
     #[test]
     fn portal_tls_prefers_hybrid_key_exchange() {
+        // Without a certificate, `tokio-tungstenite` builds its configuration from the process-default provider the binaries install.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
         let mtls = LoginUrl::client(
             "wss://api.firezone.dev",
             "id".to_owned(),
@@ -591,8 +594,6 @@ mod tests {
         .tls_client_config()
         .unwrap();
 
-        // Without a certificate, `tokio-tungstenite` builds its configuration from the process-default provider the binaries install.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let default = Arc::new(
             rustls::ClientConfig::builder()
                 .with_root_certificates(rustls::RootCertStore::empty())
