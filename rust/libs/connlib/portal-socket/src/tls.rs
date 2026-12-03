@@ -43,7 +43,7 @@ fn build_client_config(
     certificate: &ClientCertificate,
 ) -> Result<Arc<rustls::ClientConfig>, ClientTlsAuthError> {
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
     .with_root_certificates(root_store())
@@ -96,6 +96,40 @@ mod tests {
     #[test]
     fn without_certificate_has_no_tls_configuration() {
         assert!(ClientTlsAuth::none().client_config().is_none());
+    }
+
+    #[test]
+    fn portal_tls_prefers_hybrid_key_exchange() {
+        // Without a certificate, `tokio-tungstenite` builds its configuration from the process-default provider the binaries install.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+        let mtls = ClientTlsAuth::new(Some(&certificate()))
+            .unwrap()
+            .client_config()
+            .unwrap();
+
+        let default = Arc::new(
+            rustls::ClientConfig::builder()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth(),
+        );
+
+        for config in [mtls, default] {
+            let mut client =
+                rustls::ClientConnection::new(config, "api.firezone.dev".try_into().unwrap())
+                    .unwrap();
+            let mut hello = Vec::new();
+            client.write_tls(&mut hello).unwrap();
+
+            let mut acceptor = rustls::server::Acceptor::default();
+            acceptor.read_tls(&mut hello.as_slice()).unwrap();
+            let accepted = acceptor.accept().unwrap().unwrap();
+
+            assert_eq!(
+                accepted.client_hello().named_groups().unwrap().first(),
+                Some(&rustls::NamedGroup::X25519MLKEM768)
+            );
+        }
     }
 
     fn certificate() -> ClientCertificate {

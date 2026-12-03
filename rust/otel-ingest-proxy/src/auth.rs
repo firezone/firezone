@@ -1,9 +1,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::signature::{ED25519, UnparsedPublicKey};
 use rustls_pki_types::SubjectPublicKeyInfoDer;
 use rustls_pki_types::pem::PemObject as _;
 use serde::Deserialize;
@@ -45,6 +45,20 @@ impl DeviceType {
         match self {
             DeviceType::Client => "client",
             DeviceType::Gateway => "gateway",
+        }
+    }
+
+    /// Whether a device of this type may report itself as `service_name`.
+    pub fn allows_service_name(&self, service_name: &str) -> bool {
+        match self {
+            DeviceType::Client => matches!(
+                service_name,
+                "firezone-headless-client"
+                    | "firezone-client-tunnel"
+                    | "apple-client"
+                    | "android-client"
+            ),
+            DeviceType::Gateway => service_name == "firezone-gateway",
         }
     }
 }

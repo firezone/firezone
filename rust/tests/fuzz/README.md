@@ -5,7 +5,7 @@ One executable exercises four targets, each with its own corpus:
 - `ip-packet`: packet parsing and mutation.
 - `relay`: the [relay simulation](../simulation/README.md), a relay client and a relay checked against a model.
 - `tunnel`: the [tunnel simulation](../simulation/README.md), checked against a model.
-- `x509-claims`: certificate parsing and identity claims.
+- `managed-certificate-claims`: certificate parsing and identity claims.
 
 ## Execution model
 
@@ -16,6 +16,7 @@ In-memory state left by one input cannot affect another; external state is not r
 Replay runs saved inputs in persistent batches for speed, using the same target functions and assertions as discovery.
 Any failing input fails the replay.
 Because replay retains process state between inputs, it checks regressions but does not establish discovery determinism.
+The determinism check instead replays a sample of inputs, each alone in a fresh process, and requires every copy to consume identical randomness.
 
 ## Corpora
 

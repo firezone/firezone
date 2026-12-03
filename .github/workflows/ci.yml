@@ -280,7 +280,7 @@ jobs:
       # own commits, so a re-render does not chain into the next one.
       - name: Push the re-rendered screenshots
         id: push
-        uses: firezone/actions/commit@f92afb7395591f2205bdcfd42b975c8dcf51bb6b # main
+        uses: firezone/actions/commit@958a4363f2131ea1333f06a69c3f0641f40fa1a4 # main
         with:
           token: ${{ github.token }}
           branch: ${{ github.head_ref }}
@@ -544,5 +544,5 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           parallel-finished: true
-          carryforward: portal,rust-test-Linux,rust-test-macOS,rust-test-Windows,rust-fuzz-ip-packet,rust-fuzz-relay,rust-fuzz-tunnel,rust-fuzz-x509-claims,swift-test,kotlin-test,kotlin-emulator
+          carryforward: portal,rust-test-Linux,rust-test-macOS,rust-test-Windows,rust-fuzz-ip-packet,rust-fuzz-relay,rust-fuzz-tunnel,rust-fuzz-managed-certificate-claims,swift-test,kotlin-test,kotlin-emulator
           fail-on-error: false # Make CI less flaky

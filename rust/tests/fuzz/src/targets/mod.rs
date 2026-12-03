@@ -1,2 +1,2 @@
 pub mod ip_packet;
-pub mod x509_claims;
+pub mod managed_certificate_claims;

@@ -437,9 +437,10 @@ mod tests {
             "/relay/v2/websocket"
         )
     }
+
     fn client_tls_config() -> rustls::ClientConfig {
         rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
+            rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
         .unwrap()

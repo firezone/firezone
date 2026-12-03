@@ -67,7 +67,8 @@ pub struct Eventloop {
     /// uploads disabled.
     local_flow_logs: bool,
 
-    metrics_exporter: otel_metrics_export::Exporter,
+    metrics_exporter: otel_metrics_export::ExporterHandle,
+    uptime: otel_instruments::Uptime,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -169,7 +170,7 @@ impl Eventloop {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
-        metrics_exporter: otel_metrics_export::Exporter,
+        metrics_exporter: otel_metrics_export::ExporterHandle,
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -187,6 +188,7 @@ impl Eventloop {
         let (portal_event_tx, portal_event_rx) = mpsc::channel(128);
         let (portal_cmd_tx, portal_cmd_rx) = mpsc::channel(128);
         let clock = Clock::new();
+        let uptime = otel_instruments::Uptime::new(clock.now());
 
         let mut tunnel = ClientTunnel::new(
             tcp_socket_factory.clone(),
@@ -219,6 +221,7 @@ impl Eventloop {
             resolver_bypass,
             flow_logs_dir,
             local_flow_logs,
+            uptime,
             metrics_exporter,
             cmd_rx,
             logged_permission_denied: false,
@@ -270,15 +273,17 @@ impl Eventloop {
     /// Performs a final flush of all metrics recorded up until now.
     ///
     /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
-    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
-    /// The returned future waits until that flush has completed.
-    fn flush_metrics(self) -> impl Future<Output = ()> {
+    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour.
+    /// The returned future waits until the portal thread has stopped and the flush has completed.
+    fn flush_metrics(mut self) -> impl Future<Output = ()> {
+        self.uptime.record(self.clock.now(), Duration::ZERO);
+
         let portal_thread = self.portal_thread;
         let metrics_exporter = self.metrics_exporter;
 
         async move {
             let _ = portal_thread.await;
-            metrics_exporter.await;
+            metrics_exporter.flush().await;
         }
     }
 
@@ -296,6 +301,8 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
+                self.uptime.record(now, late_by);
+
                 if late_by >= Duration::from_secs(30) {
                     let result = self
                         .handle_eventloop_command(Command::Reset(format!(
@@ -978,10 +985,6 @@ impl Eventloop {
 
         if let Poll::Ready(event) = self.portal_event_rx.poll_recv(cx) {
             return Poll::Ready(CombinedEvent::Portal(event));
-        }
-
-        if let Poll::Ready(e) = self.metrics_exporter.poll_thread_stopped(cx) {
-            tracing::info!("Metrics export stopped: {e:#}");
         }
 
         if let Poll::Ready(result) = self.portal_thread.poll_unpin(cx) {
