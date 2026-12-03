@@ -273,14 +273,8 @@ impl EventLoop {
                 run(tunnel, runtime, now)
             }
             AnyHost::Gateway(gateway) => {
-                let mut tunnel = GatewayTunnel::new(
-                    tcp,
-                    udp,
-                    BTreeSet::new(),
-                    DEFAULT_LISTEN_PORT,
-                    now,
-                    anchor,
-                );
+                let mut tunnel =
+                    GatewayTunnel::new(tcp, udp, BTreeSet::new(), DEFAULT_LISTEN_PORT, now, anchor);
                 *tunnel.state_mut() = gateway.into_state();
                 tunnel.set_tun(tun);
 
