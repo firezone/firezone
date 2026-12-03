@@ -188,8 +188,8 @@ enum Cmd {
         force: bool,
     },
 
-    /// Show the X.509 client certificate the platform keystore holds
-    X509,
+    /// Show the managed certificate the platform keystore holds
+    ManagedCertificate,
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -232,8 +232,8 @@ fn try_main() -> Result<()> {
 
             return Ok(());
         }
-        Some(Cmd::X509) => {
-            handle_x509()?;
+        Some(Cmd::ManagedCertificate) => {
+            handle_managed_certificate()?;
 
             return Ok(());
         }
@@ -538,7 +538,7 @@ fn try_main() -> Result<()> {
     clippy::print_stdout,
     reason = "This diagnostics command is designed to print to stdout"
 )]
-fn handle_x509() -> Result<()> {
+fn handle_managed_certificate() -> Result<()> {
     let Some(identity) = managed_certificate::identity()? else {
         println!("The platform keystore holds no Firezone client certificate.");
 
