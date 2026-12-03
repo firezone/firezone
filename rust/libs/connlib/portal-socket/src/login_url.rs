@@ -578,6 +578,45 @@ mod tests {
         assert_eq!(login_url.to_url(NoParams).path(), "/relay/v2/websocket")
     }
 
+    #[test]
+    fn portal_tls_prefers_hybrid_key_exchange() {
+        let mtls = LoginUrl::client(
+            "wss://api.firezone.dev",
+            "id".to_owned(),
+            None,
+            DeviceInfo::default(),
+            Some(certificate()),
+        )
+        .unwrap()
+        .tls_client_config()
+        .unwrap();
+
+        // Without a certificate, `tokio-tungstenite` builds its configuration from the process-default provider the binaries install.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let default = Arc::new(
+            rustls::ClientConfig::builder()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth(),
+        );
+
+        for config in [mtls, default] {
+            let mut client =
+                rustls::ClientConnection::new(config, "api.firezone.dev".try_into().unwrap())
+                    .unwrap();
+            let mut hello = Vec::new();
+            client.write_tls(&mut hello).unwrap();
+
+            let mut acceptor = rustls::server::Acceptor::default();
+            acceptor.read_tls(&mut hello.as_slice()).unwrap();
+            let accepted = acceptor.accept().unwrap().unwrap();
+
+            assert_eq!(
+                accepted.client_hello().named_groups().unwrap().first(),
+                Some(&rustls::NamedGroup::X25519MLKEM768)
+            );
+        }
+    }
+
     fn certificate() -> ClientCertificate {
         ClientCertificate::new(
             vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
