@@ -313,6 +313,8 @@ async fn run(
             Wake::Flush(reply) => Some(reply),
             Wake::ConfigChanged => continue,
             Wake::Closed => {
+                uptime.add(sessions.lock().take_secs(), &[]);
+
                 match export(&current, &mut connection).await {
                     Ok(Some(response)) if !response.status().is_success() => {
                         tracing::debug!(status = %response.status(), "Failed to export metrics on shutdown");
