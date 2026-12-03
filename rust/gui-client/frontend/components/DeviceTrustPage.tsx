@@ -1,22 +1,23 @@
 import React from "react";
 import {
-  X509Certificate,
-  X509DetailField,
-  X509ValidationError,
+  ManagedCertificate,
+  ManagedCertificateDetailField,
+  ManagedCertificateValidationError,
 } from "../generated/bindings";
 import RemixIcon from "./RemixIcon";
 
-const VALIDATION_ERROR_TEXT: Record<X509ValidationError, string> = {
-  Empty: "Empty",
-  TooLong: "Too long",
-  Ambiguous: "Ambiguous",
-  PlaceholderIdentifier: "Placeholder identifier",
-  UnknownAttribute: "Unrecognized attribute",
-  NotYetValid: "Not yet valid",
-  Expired: "Expired",
-  MissingClientAuthEku: "Missing client authentication EKU",
-  DigitalSignatureNotAllowed: "Digital signature not allowed",
-};
+const VALIDATION_ERROR_TEXT: Record<ManagedCertificateValidationError, string> =
+  {
+    Empty: "Empty",
+    TooLong: "Too long",
+    Ambiguous: "Ambiguous",
+    PlaceholderIdentifier: "Placeholder identifier",
+    UnknownAttribute: "Unrecognized attribute",
+    NotYetValid: "Not yet valid",
+    Expired: "Expired",
+    MissingClientAuthEku: "Missing client authentication EKU",
+    DigitalSignatureNotAllowed: "Digital signature not allowed",
+  };
 
 function FieldValue({ value }: { value: string | null }) {
   if (value === null) {
@@ -27,7 +28,11 @@ function FieldValue({ value }: { value: string | null }) {
 }
 
 // Reads underneath the value it belongs to, the way a form shows an error on its input.
-function FieldProblem({ problem }: { problem: X509ValidationError }) {
+function FieldProblem({
+  problem,
+}: {
+  problem: ManagedCertificateValidationError;
+}) {
   return (
     <span className="mt-1 flex gap-1.5 font-sans text-warning">
       <RemixIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" name="alert" />
@@ -36,12 +41,15 @@ function FieldProblem({ problem }: { problem: X509ValidationError }) {
   );
 }
 
-function presentField(fields: X509DetailField[], label: string): string | null {
+function presentField(
+  fields: ManagedCertificateDetailField[],
+  label: string
+): string | null {
   return fields.find((field) => field.label === label)?.value ?? null;
 }
 
 // What the card says Firezone does with the certificate, and the mark that leads it.
-function SummaryCard({ certificate }: { certificate: X509Certificate }) {
+function SummaryCard({ certificate }: { certificate: ManagedCertificate }) {
   const fields = certificate.fields;
   const commonName = presentField(fields, "Common Name");
   const subject = presentField(fields, "Subject");
@@ -72,7 +80,7 @@ function SummaryCard({ certificate }: { certificate: X509Certificate }) {
   );
 }
 
-function DetailFields({ fields }: { fields: X509DetailField[] }) {
+function DetailFields({ fields }: { fields: ManagedCertificateDetailField[] }) {
   return (
     <section className="panel p-4">
       <dl className="divide-y divide-border">
@@ -98,7 +106,7 @@ function DetailFields({ fields }: { fields: X509DetailField[] }) {
 export default function DeviceTrustPage({
   certificate,
 }: {
-  certificate: X509Certificate;
+  certificate: ManagedCertificate;
 }) {
   return (
     <div className="page max-w-3xl space-y-4">

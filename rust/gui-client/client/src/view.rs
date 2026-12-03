@@ -166,27 +166,27 @@ pub struct LogsRecounted(pub FileCount);
 
 /// The platform keystore's certificate as the device trust page renders it.
 #[derive(Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
-pub struct X509CertificateChanged(pub Option<X509Certificate>);
+pub struct ManagedCertificateChanged(pub Option<ManagedCertificate>);
 
 /// A certificate the Tunnel service loaded from the platform keystore.
 #[derive(Clone, serde::Serialize, specta::Type)]
-pub struct X509Certificate {
-    pub fields: Vec<X509DetailField>,
+pub struct ManagedCertificate {
+    pub fields: Vec<ManagedCertificateDetailField>,
 }
 
 /// A label-value row of the certificate, and what is wrong with it.
 #[derive(Clone, serde::Serialize, specta::Type)]
-pub struct X509DetailField {
+pub struct ManagedCertificateDetailField {
     pub label: String,
     /// What the row carries, [`None`] when it carries nothing.
     pub value: Option<String>,
     /// Why the value is not usable as what the row names, [`None`] when it is.
-    pub problem: Option<X509ValidationError>,
+    pub problem: Option<ManagedCertificateValidationError>,
 }
 
 /// Mirrors [`managed_certificate::ValidationError`].
 #[derive(Clone, serde::Serialize, specta::Type)]
-pub enum X509ValidationError {
+pub enum ManagedCertificateValidationError {
     Empty,
     TooLong,
     Ambiguous,
@@ -198,35 +198,35 @@ pub enum X509ValidationError {
     DigitalSignatureNotAllowed,
 }
 
-impl From<Option<&managed_certificate::ParsedCertificate>> for X509CertificateChanged {
+impl From<Option<&managed_certificate::ParsedCertificate>> for ManagedCertificateChanged {
     fn from(certificate: Option<&managed_certificate::ParsedCertificate>) -> Self {
-        Self(certificate.map(X509Certificate::from))
+        Self(certificate.map(ManagedCertificate::from))
     }
 }
 
-impl From<&managed_certificate::ParsedCertificate> for X509Certificate {
+impl From<&managed_certificate::ParsedCertificate> for ManagedCertificate {
     fn from(certificate: &managed_certificate::ParsedCertificate) -> Self {
         Self {
             fields: certificate
                 .detail_fields()
                 .into_iter()
-                .map(X509DetailField::from)
+                .map(ManagedCertificateDetailField::from)
                 .collect(),
         }
     }
 }
 
-impl From<managed_certificate::DetailField> for X509DetailField {
+impl From<managed_certificate::DetailField> for ManagedCertificateDetailField {
     fn from(field: managed_certificate::DetailField) -> Self {
         Self {
             label: field.label,
             value: field.value,
-            problem: field.problem.map(X509ValidationError::from),
+            problem: field.problem.map(ManagedCertificateValidationError::from),
         }
     }
 }
 
-impl From<managed_certificate::ValidationError> for X509ValidationError {
+impl From<managed_certificate::ValidationError> for ManagedCertificateValidationError {
     fn from(error: managed_certificate::ValidationError) -> Self {
         match error {
             managed_certificate::ValidationError::Empty => Self::Empty,
@@ -445,7 +445,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             LogFilterChanged,
             DeveloperSettingsChanged,
             LogsRecounted,
-            X509CertificateChanged,
+            ManagedCertificateChanged,
         ])
         .commands(tauri_specta::collect_commands![
             clear_logs,

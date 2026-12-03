@@ -16,7 +16,7 @@ import {
   GeneralSettingsViewModel,
   LogFilterViewModel,
   SessionViewModel,
-  X509Certificate,
+  ManagedCertificate,
 } from "../generated/bindings";
 
 export default function App() {
@@ -26,7 +26,7 @@ export default function App() {
     useState<GeneralSettingsViewModel | null>(null);
   const [logFilter, setLogFilter] = useState<LogFilterViewModel | null>(null);
   const [deviceTrustCertificate, setDeviceTrustCertificate] =
-    useState<X509Certificate | null>();
+    useState<ManagedCertificate | null>();
   const [developerSettings, setDeveloperSettings] =
     useState<DeveloperSettingsViewModel | null>(null);
 
@@ -55,8 +55,10 @@ export default function App() {
         console.log("logs_recounted", { file_count: event.payload });
         setLogCount(event.payload);
       }),
-      events.x509CertificateChanged.listen((event) => {
-        console.log("x509_certificate_changed", { certificate: event.payload });
+      events.managedCertificateChanged.listen((event) => {
+        console.log("managed_certificate_changed", {
+          certificate: event.payload,
+        });
         setDeviceTrustCertificate(event.payload);
       }),
     ]).then((newUnlisten) => {

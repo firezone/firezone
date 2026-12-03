@@ -49,7 +49,8 @@ pub struct Controller<I: GuiIntegration> {
     // Sign-in state with the portal / deep links
     auth: auth::Auth,
     clear_logs_callback: Option<oneshot::Sender<Result<(), String>>>,
-    x509: Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
+    managed_certificate:
+        Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
     ipc_client: ipc::ClientWrite<service::ClientMsg>,
     ipc_rx: ipc::ClientRead<service::ServerMsg>,
     integration: I,
@@ -234,9 +235,10 @@ impl<I: GuiIntegration> Controller<I> {
 
         let (mut ipc_rx, mut ipc_client) = connect_to_tunnel_service(socket).await?;
 
-        let (firezone_id, advanced_settings, mdm_settings, x509) = receive_hello(&mut ipc_rx)
-            .await
-            .map_err(FailedToReceiveHello)?;
+        let (firezone_id, advanced_settings, mdm_settings, managed_certificate) =
+            receive_hello(&mut ipc_rx)
+                .await
+                .map_err(FailedToReceiveHello)?;
 
         // The GUI bootstraps logging with a default filter before connecting;
         // now that the authoritative settings have arrived, apply the effective
@@ -304,7 +306,7 @@ impl<I: GuiIntegration> Controller<I> {
             legacy_advanced_settings_path,
             auth,
             clear_logs_callback: None,
-            x509,
+            managed_certificate,
             ipc_client,
             ipc_rx,
             integration,
@@ -927,8 +929,8 @@ impl<I: GuiIntegration> Controller<I> {
                 self.integration
                     .show_notification("Failed to save settings", &err)?;
             }
-            service::ServerMsg::X509Certificate(result) => {
-                self.x509 = result;
+            service::ServerMsg::ManagedCertificate(result) => {
+                self.managed_certificate = result;
 
                 self.notify_device_trust_changed()?;
                 self.refresh_ui_state();
@@ -1388,14 +1390,19 @@ impl<I: GuiIntegration> Controller<I> {
     ///
     /// Sent for every shown window: the tray menu re-shows the same windows for the life of
     /// the process, so only this keeps the Device Trust page's certificate current. Fire-and-forget:
-    /// the fresh read arrives as an ordinary [`service::ServerMsg::X509Certificate`] push.
+    /// the fresh read arrives as an ordinary [`service::ServerMsg::ManagedCertificate`] push.
     async fn reload_device_trust(&mut self) -> Result<()> {
-        self.send_ipc(&service::ClientMsg::ReloadX509).await
+        self.send_ipc(&service::ClientMsg::ReloadManagedCertificate)
+            .await
     }
 
     /// Tells the GUI what the Tunnel service last loaded from the keystore.
     fn notify_device_trust_changed(&self) -> Result<()> {
-        let certificate = self.x509.as_ref().ok().and_then(Option::as_ref);
+        let certificate = self
+            .managed_certificate
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref);
         self.integration.notify_device_trust_changed(certificate)?;
 
         Ok(())
@@ -1505,7 +1512,7 @@ async fn receive_hello(
         firezone_id,
         advanced_settings,
         mdm_settings,
-        x509_certificate,
+        managed_certificate,
     } = server_msg
     else {
         bail!("Expected `Hello` from tunnel service but got `{server_msg}`")
@@ -1515,7 +1522,7 @@ async fn receive_hello(
         firezone_id,
         advanced_settings,
         mdm_settings,
-        x509_certificate,
+        managed_certificate,
     ))
 }
 
@@ -1655,7 +1662,7 @@ mod tests {
         mock_tunnel.send_hello().await;
 
         // Startup shows the overview page.
-        mock_tunnel.rx_reload_x509().await;
+        mock_tunnel.rx_reload_managed_certificate().await;
 
         for window in [system_tray::Window::Settings, system_tray::Window::About] {
             test_controller
@@ -1666,12 +1673,12 @@ mod tests {
                 .await
                 .unwrap();
 
-            mock_tunnel.rx_reload_x509().await;
+            mock_tunnel.rx_reload_managed_certificate().await;
         }
     }
 
     #[tokio::test]
-    async fn forwards_the_pushed_x509_certificate_to_the_gui() {
+    async fn forwards_the_pushed_managed_certificate_to_the_gui() {
         let _guard = logging::test("debug");
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
@@ -1680,16 +1687,18 @@ mod tests {
         let expected = Some(parsed_certificate());
         mock_tunnel
             .tx
-            .send(&service::ServerMsg::X509Certificate(Ok(expected.clone())))
+            .send(&service::ServerMsg::ManagedCertificate(
+                Ok(expected.clone()),
+            ))
             .await
             .unwrap();
 
         // The greeting's certificate is the first; the pushed one has to land after it.
-        let x509 = test_controller
-            .wait_integration(|i| i.x509.get(1).cloned())
+        let managed_certificate = test_controller
+            .wait_integration(|i| i.managed_certificate.get(1).cloned())
             .await;
 
-        assert_eq!(x509, expected);
+        assert_eq!(managed_certificate, expected);
     }
 
     #[tokio::test]
@@ -1698,16 +1707,18 @@ mod tests {
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel
-            .send_hello_with_x509(Err(managed_certificate::Error::UnreadableKeystore {
-                message: "Failed to enumerate PKCS#11 tokens".to_owned(),
-            }))
+            .send_hello_with_managed_certificate(Err(
+                managed_certificate::Error::UnreadableKeystore {
+                    message: "Failed to enumerate PKCS#11 tokens".to_owned(),
+                },
+            ))
             .await;
 
-        let x509 = test_controller
-            .wait_integration(|i| i.x509.first().cloned())
+        let managed_certificate = test_controller
+            .wait_integration(|i| i.managed_certificate.first().cloned())
             .await;
 
-        assert_eq!(x509, None);
+        assert_eq!(managed_certificate, None);
     }
 
     #[tokio::test]
@@ -1716,10 +1727,10 @@ mod tests {
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel
-            .send_hello_with_x509(Ok(Some(parsed_certificate())))
+            .send_hello_with_managed_certificate(Ok(Some(parsed_certificate())))
             .await;
         test_controller
-            .wait_integration(|i| i.x509.first().cloned())
+            .wait_integration(|i| i.managed_certificate.first().cloned())
             .await
             .expect("the greeting's certificate should reach the GUI");
 
@@ -1751,7 +1762,7 @@ mod tests {
         });
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel
-            .send_hello_with_x509(Ok(Some(parsed_certificate())))
+            .send_hello_with_managed_certificate(Ok(Some(parsed_certificate())))
             .await;
 
         let connect =
@@ -2697,7 +2708,7 @@ mod tests {
                     firezone_id: "test-firezone-id".to_owned(),
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: mdm_settings.clone(),
-                    x509_certificate: Ok(None),
+                    managed_certificate: Ok(None),
                 })
                 .await
                 .unwrap();
@@ -2976,7 +2987,7 @@ mod tests {
         signed_in_with: Vec<Option<SignInSettings>>,
         advanced_settings: Vec<AdvancedSettings>,
         file_counts: Vec<FileCount>,
-        x509: Vec<Option<managed_certificate::ParsedCertificate>>,
+        managed_certificate: Vec<Option<managed_certificate::ParsedCertificate>>,
         opened_urls: Vec<String>,
         tray_icons: Vec<system_tray::Icon>,
         tray_states: Vec<system_tray::AppState>,
@@ -3039,7 +3050,7 @@ mod tests {
             &self,
             certificate: Option<&managed_certificate::ParsedCertificate>,
         ) -> Result<()> {
-            self.lock().x509.push(certificate.cloned());
+            self.lock().managed_certificate.push(certificate.cloned());
 
             Ok(())
         }
@@ -3134,12 +3145,12 @@ mod tests {
 
     impl MockTunnel {
         async fn send_hello(&mut self) {
-            self.send_hello_with_x509(Ok(None)).await
+            self.send_hello_with_managed_certificate(Ok(None)).await
         }
 
-        async fn send_hello_with_x509(
+        async fn send_hello_with_managed_certificate(
             &mut self,
-            x509_certificate: Result<
+            managed_certificate: Result<
                 Option<managed_certificate::ParsedCertificate>,
                 managed_certificate::Error,
             >,
@@ -3149,7 +3160,7 @@ mod tests {
                     firezone_id: "test-firezone-id".to_owned(),
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: MdmSettings::default(),
-                    x509_certificate,
+                    managed_certificate,
                 })
                 .await
                 .unwrap();
@@ -3160,7 +3171,7 @@ mod tests {
             loop {
                 let msg = self.rx.next().await.unwrap().unwrap();
 
-                if matches!(msg, service::ClientMsg::ReloadX509) {
+                if matches!(msg, service::ClientMsg::ReloadManagedCertificate) {
                     continue;
                 }
 
@@ -3169,11 +3180,11 @@ mod tests {
         }
 
         /// Awaits the keystore reload the GUI sends for a shown window.
-        async fn rx_reload_x509(&mut self) {
+        async fn rx_reload_managed_certificate(&mut self) {
             let msg = self.rx.next().await.unwrap().unwrap();
             assert!(
-                matches!(msg, service::ClientMsg::ReloadX509),
-                "expected `ReloadX509` but got {msg:?}"
+                matches!(msg, service::ClientMsg::ReloadManagedCertificate),
+                "expected `ReloadManagedCertificate` but got {msg:?}"
             );
         }
 

@@ -56,10 +56,10 @@ pub(crate) use platform::ProcessToken;
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub enum ClientMsg {
     ClearLogs,
-    /// Reload the held keystore reference; the result arrives as [`ServerMsg::X509Certificate`].
+    /// Reload the held keystore reference; the result arrives as [`ServerMsg::ManagedCertificate`].
     ///
     /// Fire-and-forget: the GUI sends it for every shown window and never awaits it.
-    ReloadX509,
+    ReloadManagedCertificate,
     Connect {
         #[serde(serialize_with = "serialize_token")]
         token: SecretString,
@@ -101,7 +101,7 @@ pub enum ServerMsg {
         firezone_id: String,
         advanced_settings: AdvancedSettings,
         mdm_settings: MdmSettings,
-        x509_certificate:
+        managed_certificate:
             Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
     },
     /// The Tunnel service finished clearing its log dir.
@@ -130,8 +130,8 @@ pub enum ServerMsg {
     AdvancedSettingsApplied(Result<AdvancedSettings, String>),
     /// What the platform keystore holds, pushed whenever it may have changed.
     ///
-    /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadX509`].
-    X509Certificate(
+    /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadManagedCertificate`].
+    ManagedCertificate(
         Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error>,
     ),
     /// The Tunnel service is terminating, maybe due to a software update
@@ -392,7 +392,7 @@ async fn load_identity() -> Result<Option<managed_certificate::Identity>, manage
 }
 
 /// What the GUI shows of a held keystore load.
-fn x509_of(
+fn managed_certificate_of(
     keystore: &Result<Option<managed_certificate::Identity>, managed_certificate::Error>,
 ) -> Result<Option<managed_certificate::ParsedCertificate>, managed_certificate::Error> {
     if let Err(error) = keystore {
@@ -532,7 +532,7 @@ impl<'a> Handler<'a> {
                 firezone_id: device_id.id.clone(),
                 advanced_settings: advanced_settings.clone(),
                 mdm_settings: mdm_settings.clone(),
-                x509_certificate: x509_of(&keystore),
+                managed_certificate: managed_certificate_of(&keystore),
             })
             .await
             .context("Failed to greet to new GUI process")?; // Greet the GUI process. If the GUI process doesn't receive this after connecting, it knows that the tunnel service isn't responding.
@@ -822,10 +822,12 @@ impl<'a> Handler<'a> {
 
                 self.handle_connect_result(result).await?;
             }
-            ClientMsg::ReloadX509 => {
+            ClientMsg::ReloadManagedCertificate => {
                 self.keystore = load_identity().await;
-                self.send_ipc(ServerMsg::X509Certificate(x509_of(&self.keystore)))
-                    .await?;
+                self.send_ipc(ServerMsg::ManagedCertificate(managed_certificate_of(
+                    &self.keystore,
+                )))
+                .await?;
             }
             ClientMsg::Disconnect => {
                 self.session = Session::None;

@@ -13,9 +13,9 @@ import {
   GeneralSettingsViewModel,
   LogFilterViewModel,
   SessionViewModel,
-  X509Certificate,
-  X509DetailField,
-  X509ValidationError,
+  ManagedCertificate,
+  ManagedCertificateDetailField,
+  ManagedCertificateValidationError,
 } from "./generated/bindings";
 import "./main.css";
 
@@ -34,7 +34,7 @@ interface Screen {
   generalSettings?: GeneralSettingsViewModel;
   logFilter?: LogFilterViewModel;
   /// The certificate the keystore holds, when the device trust tab is available.
-  deviceTrustCertificate?: X509Certificate;
+  deviceTrustCertificate?: ManagedCertificate;
   logCount?: FileCount;
   // Whether the user unlocked the developer settings, which adds their tab.
   developerSettingsUnlocked?: boolean;
@@ -90,10 +90,13 @@ interface Certificate {
 // One row as the parser hands it over: what the certificate said, and what is wrong with it.
 interface Row {
   value: string | null;
-  problem?: X509ValidationError;
+  problem?: ManagedCertificateValidationError;
 }
 
-function row(label: string, { value, problem }: Row): X509DetailField {
+function row(
+  label: string,
+  { value, problem }: Row
+): ManagedCertificateDetailField {
   return { label, value, problem: problem ?? null };
 }
 
@@ -102,7 +105,7 @@ function present(value: string): Row {
 }
 
 // The rows in the order `managed_certificate_claims::ParsedCertificate::detail_fields` builds them.
-function loadedCertificate(certificate: Certificate): X509Certificate {
+function loadedCertificate(certificate: Certificate): ManagedCertificate {
   // `detail_fields` puts rows with a problem first, so a mock that left them in
   // place would draw a screen the client cannot produce.
   const fields = [
@@ -304,7 +307,7 @@ for (const [name, screen] of Object.entries(screens)) {
         if (screen.logFilter)
           await events.logFilterChanged.emit(screen.logFilter);
         if (screen.deviceTrustCertificate)
-          await events.x509CertificateChanged.emit(
+          await events.managedCertificateChanged.emit(
             screen.deviceTrustCertificate
           );
         if (screen.logCount) await events.logsRecounted.emit(screen.logCount);

@@ -15,7 +15,7 @@ use crate::{
     updates,
     view::{
         DeveloperSettingsChanged, GeneralSettingsChanged, LogFilterChanged, LogsRecounted,
-        SessionChanged, SessionViewModel, X509CertificateChanged,
+        ManagedCertificateChanged, SessionChanged, SessionViewModel,
     },
 };
 use anyhow::{Context, Result, bail};
@@ -158,9 +158,9 @@ impl GuiIntegration for TauriIntegration {
         &self,
         certificate: Option<&managed_certificate::ParsedCertificate>,
     ) -> Result<()> {
-        X509CertificateChanged::from(certificate)
+        ManagedCertificateChanged::from(certificate)
             .emit(&self.app)
-            .context("Failed to emit `x509_certificate_changed` event")?;
+            .context("Failed to emit `managed_certificate_changed` event")?;
 
         Ok(())
     }
