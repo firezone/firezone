@@ -106,7 +106,7 @@ portal-socket = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 rfd = { workspace = true }
-rustls = { workspace = true, features = ["ring"] }
+rustls = { workspace = true }
 sadness-generator = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 semver = { workspace = true, features = ["serde"] }

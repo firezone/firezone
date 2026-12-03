@@ -10,7 +10,7 @@ use firezone_gui_client::service;
 use std::path::PathBuf;
 
 fn main() -> Result<()> {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow!("Failed to install default crypto provider"))?;
 

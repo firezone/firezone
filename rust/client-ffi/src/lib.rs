@@ -698,7 +698,7 @@ fn connect(
         uploader
     });
 
-    let metrics_exporter = otel_metrics_export::Exporter::spawn(tcp_socket_factory.clone());
+    let metrics_exporter = metrics_exporter(tcp_socket_factory.clone());
 
     let config = client_shared::SessionConfig::default()
         .with_internet_resource_active(is_internet_resource_active)
@@ -721,6 +721,41 @@ fn connect(
         }),
         events: Arc::new(EventStream(Mutex::new(events))),
     })
+}
+
+/// Returns a handle to the process-wide metrics exporter, which dials with the latest session's socket factory.
+fn metrics_exporter(
+    tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
+) -> otel_metrics_export::ExporterHandle {
+    static EXPORTER: parking_lot::Mutex<Option<otel_metrics_export::Exporter>> =
+        parking_lot::Mutex::new(None);
+    static SOCKET_FACTORY: parking_lot::RwLock<Option<Arc<dyn SocketFactory<TcpSocket>>>> =
+        parking_lot::RwLock::new(None);
+
+    struct LatestSocketFactory;
+
+    impl SocketFactory<TcpSocket> for LatestSocketFactory {
+        fn bind(&self, local: std::net::SocketAddr) -> std::io::Result<TcpSocket> {
+            SOCKET_FACTORY
+                .read()
+                .as_ref()
+                .ok_or(std::io::ErrorKind::NotConnected)?
+                .bind(local)
+        }
+
+        fn reset(&self) {
+            if let Some(factory) = SOCKET_FACTORY.read().as_ref() {
+                factory.reset();
+            }
+        }
+    }
+
+    *SOCKET_FACTORY.write() = Some(tcp_socket_factory);
+
+    EXPORTER
+        .lock()
+        .get_or_insert_with(|| otel_metrics_export::Exporter::spawn(Arc::new(LatestSocketFactory)))
+        .handle()
 }
 
 fn start_telemetry_inner(tcp: Arc<dyn SocketFactory<TcpSocket>>) {
@@ -872,7 +907,7 @@ fn protected_udp_socket_factory(callback: Arc<dyn ProtectSocket>) -> impl Socket
 
 /// Installs the `ring` crypto provider for rustls.
 fn install_rustls_crypto_provider() {
-    let existing = rustls::crypto::ring::default_provider().install_default();
+    let existing = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     if existing.is_err() {
         tracing::debug!("Skipping install of crypto provider because we already have one.");
