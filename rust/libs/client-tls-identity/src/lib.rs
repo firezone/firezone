@@ -80,9 +80,25 @@ pub enum SigningError {
     /// The keystore cannot produce a signature for the scheme rustls picked.
     #[error("the keystore cannot sign with {0:?}")]
     UnsupportedScheme(SignatureScheme),
+    /// The keystore failed to sign this time but may sign on the next attempt, e.g. once it has loaded the key into a TPM that was reset.
+    #[error("the keystore failed to sign this time: {0}")]
+    Transient(String),
     /// The keystore failed to sign for a reason that is neither the key's absence nor a refusal.
     #[error("the keystore failed to sign: {0}")]
     Keystore(String),
+}
+
+impl SigningError {
+    /// Whether a new handshake with the same identity may succeed.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            SigningError::KeyUnavailable(_) => false,
+            SigningError::AccessDenied(_) => false,
+            SigningError::UnsupportedScheme(_) => false,
+            SigningError::Transient(_) => true,
+            SigningError::Keystore(_) => false,
+        }
+    }
 }
 
 /// A certificate chain offered as a client identity had no elements.

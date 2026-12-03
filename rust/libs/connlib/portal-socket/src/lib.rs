@@ -417,11 +417,11 @@ impl InternalError {
         }
     }
 
-    /// Extracts the message of a client-certificate signing failure that happened during the TLS handshake.
+    /// Extracts a client-certificate signing failure that happened during the TLS handshake.
     ///
     /// Signing with a platform key can fail for good, e.g. because the user declined the keystore prompt.
     /// Retrying such a connection is pointless, so it must not be mistaken for one of the many transient IO errors.
-    fn client_certificate_signing_error(&self) -> Option<String> {
+    fn client_certificate_signing_error(&self) -> Option<&client_tls_identity::SigningError> {
         let Self::WebSocket(tungstenite::Error::Io(error)) = self else {
             return None;
         };
@@ -434,7 +434,7 @@ impl InternalError {
             .0
             .downcast_ref::<client_tls_identity::SigningError>()?;
 
-        Some(error.to_string())
+        Some(error)
     }
 
     /// Parses a Retry-After header value into a Duration.
@@ -768,9 +768,11 @@ where
                         self.state = State::Closed;
                         return Poll::Ready(Err(error));
                     }
-                    Poll::Ready(Err(e))
-                        if let Some(message) = e.client_certificate_signing_error() =>
+                    Poll::Ready(Err(ref e))
+                        if let Some(error) = e.client_certificate_signing_error()
+                            && !error.is_transient() =>
                     {
+                        let message = error.to_string();
                         self.state = State::Closed;
                         return Poll::Ready(Err(Error::ClientCertificateSigningFailed(
                             message.into(),
@@ -1048,7 +1050,10 @@ mod tests {
         let error = InternalError::WebSocket(tungstenite::Error::Io(io::Error::other(tls_error)));
 
         assert_eq!(
-            error.client_certificate_signing_error().as_deref(),
+            error
+                .client_certificate_signing_error()
+                .map(ToString::to_string)
+                .as_deref(),
             Some(
                 "the keystore refused to use the private key: provider interaction is unavailable"
             )
