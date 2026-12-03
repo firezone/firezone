@@ -82,12 +82,14 @@ impl LoginUrl<PublicKeyParam> {
     ) -> Result<Self, LoginUrlError<E>> {
         let mut url = url.try_into().map_err(LoginUrlError::InvalidUrl)?;
 
-        if certificate.is_some() {
+        let mtls_host = if certificate.is_some() {
             require_tls(&url)?;
-
-            if let Some(mtls_host) = mtls_host(&url)? {
-                set_host(&mut url, mtls_host)?;
-            }
+            mtls_host(&url)?
+        } else {
+            None
+        };
+        if let Some(host) = mtls_host {
+            set_host(&mut url, host)?;
         }
 
         let external_id = if uuid::Uuid::from_str(&device_id).is_ok() {
@@ -560,12 +562,11 @@ mod tests {
 
     #[test]
     fn portal_connections_prefer_hybrid_key_exchange() {
-        let host = "portal.example.com";
-        let gateway =
-            LoginUrl::gateway("https://portal.example.com", "id".to_owned(), None, None).unwrap();
-        let configs = [None, Some(certificate())].map(|certificate| {
+        let url = "https://portal.example.com";
+        let gateway = LoginUrl::gateway(url, "id".to_owned(), None, None).unwrap();
+        let clients = [None, Some(certificate())].map(|certificate| {
             LoginUrl::client(
-                "https://portal.example.com",
+                url,
                 "id".to_owned(),
                 None,
                 DeviceInfo::default(),
@@ -574,10 +575,10 @@ mod tests {
             .unwrap()
         });
 
-        for login_url in configs.into_iter().chain([gateway]) {
+        for login_url in clients.into_iter().chain([gateway]) {
             let mut client = rustls::ClientConnection::new(
                 login_url.tls_client_config().unwrap(),
-                host.try_into().unwrap(),
+                login_url.host_and_port().0.to_owned().try_into().unwrap(),
             )
             .unwrap();
             let mut hello = Vec::new();

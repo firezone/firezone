@@ -1,12 +1,13 @@
-//! Assembling the TLS configuration for the portal connection.
-//!
-//! TLS and mutual TLS use the same crypto provider and server trust roots.
-
 use std::sync::Arc;
 
 use x509_credential::ClientCertificate;
 
 /// Builds the portal TLS configuration with hybrid key exchange preferred.
+///
+/// A client certificate affects client authentication only. Server verification uses the same trust roots for both modes.
+///
+/// # Errors
+/// Returns a [`rustls::Error`] if the provider does not support the default protocol versions.
 pub(crate) fn client_config(
     certificate: Option<&ClientCertificate>,
 ) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
