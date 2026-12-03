@@ -161,11 +161,18 @@ fn copy_packet(pkt: &wintun::Packet, buf: &mut [u8]) -> Option<usize> {
 }
 
 fn io_error(e: wintun::Error) -> io::Error {
-    if let wintun::Error::Io(e) = e {
-        return e;
+    // See <https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499->.
+    const ERROR_BUFFER_OVERFLOW: i32 = 0x6F;
+
+    let wintun::Error::Io(e) = e else {
+        return io::Error::other(e);
+    };
+
+    if e.raw_os_error() == Some(ERROR_BUFFER_OVERFLOW) {
+        return io::Error::new(io::ErrorKind::StorageFull, e);
     }
 
-    io::Error::other(e)
+    e
 }
 
 impl tun::Tun for Io {
@@ -276,7 +283,7 @@ where
 {
     let batch_size_histogram = otel_instruments::network_packet_batch_count();
     let write_retry_histogram = otel_instruments::network_retries();
-    let dropped_packets_counter = otel_instruments::network_packet_dropped();
+    let dropped_packets_counter = otel_instruments::DroppedPackets::new();
     let packet_counter = otel_instruments::network_packet_count();
 
     let mut tcp_coalescer = PacketCoalescer::new([Protocol::Tcp], ChecksumMode::Complete);
@@ -327,7 +334,12 @@ where
                     }
                     Err(e) => {
                         record_write_retries(&write_retry_histogram, attempt);
-                        dropped_packets_counter.add(num_segments as u64, &drop_attributes(&e));
+                        dropped_packets_counter.record_error(
+                            otel_instruments::Interface::Tun,
+                            otel_instruments::Direction::Transmit,
+                            &e,
+                            num_segments,
+                        );
 
                         if is_ring_full(&e) {
                             // The ring buffer is still full after all retries; dropping is by design, like for any congested network device.
@@ -350,10 +362,7 @@ where
 ///
 /// Dropping in this case is expected back-pressure; any other error is a genuine failure.
 fn is_ring_full(e: &io::Error) -> bool {
-    // See <https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499->.
-    const ERROR_BUFFER_OVERFLOW: i32 = 0x6F;
-
-    e.raw_os_error() == Some(ERROR_BUFFER_OVERFLOW)
+    e.kind() == io::ErrorKind::StorageFull
 }
 
 /// Briefly back off after a full ring buffer before trying again.
@@ -385,16 +394,6 @@ fn metric_attributes() -> [KeyValue; 2] {
     [
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "transmit"),
-    ]
-}
-
-/// Attributes for a dropped packet, including the OS error code so ring-full
-/// drops can be told apart from other write failures.
-fn drop_attributes(e: &io::Error) -> [KeyValue; 3] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
     ]
 }
 

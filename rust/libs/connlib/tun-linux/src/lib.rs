@@ -193,7 +193,7 @@ where
     D: Device,
 {
     let batch_size_histogram = otel_instruments::network_packet_batch_count();
-    let dropped_packets_counter = otel_instruments::network_packet_dropped();
+    let dropped_packets_counter = otel_instruments::DroppedPackets::new();
     let packet_counter = otel_instruments::network_packet_count();
 
     tokio::runtime::Builder::new_current_thread()
@@ -249,7 +249,7 @@ async fn write_all<D>(
     device: &D,
     ready: &[CoalescedPacket],
     batch_size_histogram: &opentelemetry::metrics::Histogram<u64>,
-    dropped_packets_counter: &opentelemetry::metrics::Counter<u64>,
+    dropped_packets_counter: &otel_instruments::DroppedPackets,
     packet_counter: &opentelemetry::metrics::Counter<u64>,
 ) -> bool
 where
@@ -271,12 +271,22 @@ where
                 }
             }
             Err(e) if num_segments > 1 && e.raw_os_error() == Some(libc::EINVAL) => {
-                dropped_packets_counter.add(num_segments as u64, &drop_attributes(&e));
+                dropped_packets_counter.record_error(
+                    otel_instruments::Interface::Tun,
+                    otel_instruments::Direction::Transmit,
+                    &e,
+                    num_segments,
+                );
 
                 gso_failed = true;
             }
             Err(e) => {
-                dropped_packets_counter.add(num_segments as u64, &drop_attributes(&e));
+                dropped_packets_counter.record_error(
+                    otel_instruments::Interface::Tun,
+                    otel_instruments::Direction::Transmit,
+                    &e,
+                    num_segments,
+                );
                 tracing::warn!("Failed to write to TUN FD: {e}");
             }
         }
@@ -401,13 +411,5 @@ fn recv_metric_attributes() -> [KeyValue; 2] {
     [
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "receive"),
-    ]
-}
-
-fn drop_attributes(e: &io::Error) -> [KeyValue; 3] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
     ]
 }
