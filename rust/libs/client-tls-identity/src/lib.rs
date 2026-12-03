@@ -3,8 +3,13 @@
 //! The private key of such a certificate is managed by a platform keystore and is not exportable, so signing is delegated to the keystore through [`PrivateKey`].
 //! Adapting that interface to rustls happens here, which keeps the keystore backends and the portal connection unaware of each other.
 //! Backends implement [`PrivateKey`]: the Apple clients through UniFFI, Windows through CNG and Linux through PKCS#11.
+//! An [`IdentitySource`] issues identities to the device and replaces them over time.
+
+mod source;
 
 use std::{fmt, sync::Arc};
+
+pub use source::{IdentitySource, IssueError};
 
 use rustls::{
     SignatureAlgorithm, SignatureScheme,
@@ -37,6 +42,11 @@ impl ClientTlsIdentity {
         let certified_key = CertifiedKey::new(chain, Arc::new(PlatformSigningKey(key)));
 
         Ok(Self(Arc::new(certified_key)))
+    }
+
+    /// Whether `other` is this same identity, rather than an equal one.
+    pub fn is(&self, other: &ClientTlsIdentity) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Offers this certificate whenever the portal asks for a client identity.
