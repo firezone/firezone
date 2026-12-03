@@ -24,7 +24,7 @@ use criterion::measurement::Measurement;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use socket_factory::{PerfUdpSocket, SocketFactory, TcpSocket, UdpSocket};
 use tokio::runtime::Runtime;
-use tunnel::{ClientTunnel, GatewayTunnel, Role, TunChannelClosed, Tunnel};
+use tunnel::{ClientTunnel, DEFAULT_LISTEN_PORT, GatewayTunnel, Role, TunChannelClosed, Tunnel};
 
 use crate::fixture::{AnyHost, RESOURCES, SIZE, Side, connect};
 use crate::measure::Stage;
@@ -273,7 +273,7 @@ impl EventLoop {
                 run(tunnel, runtime, now)
             }
             AnyHost::Gateway(gateway) => {
-                let mut tunnel = GatewayTunnel::new(tcp, udp, BTreeSet::new(), now, anchor);
+                let mut tunnel = GatewayTunnel::new(tcp, udp, BTreeSet::new(), DEFAULT_LISTEN_PORT, now, anchor);
                 *tunnel.state_mut() = gateway.into_state();
                 tunnel.set_tun(tun);
 
