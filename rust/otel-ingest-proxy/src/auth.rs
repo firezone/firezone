@@ -47,6 +47,20 @@ impl DeviceType {
             DeviceType::Gateway => "gateway",
         }
     }
+
+    /// Whether a device of this type may report itself as `service_name`.
+    pub fn allows_service_name(&self, service_name: &str) -> bool {
+        match self {
+            DeviceType::Client => matches!(
+                service_name,
+                "firezone-headless-client"
+                    | "firezone-client-tunnel"
+                    | "apple-client"
+                    | "android-client"
+            ),
+            DeviceType::Gateway => service_name == "firezone-gateway",
+        }
+    }
 }
 
 #[derive(Deserialize)]
