@@ -194,6 +194,7 @@ where
 {
     let batch_size_histogram = otel_instruments::network_packet_batch_count();
     let dropped_packets_counter = otel_instruments::network_packet_dropped();
+    let packet_counter = otel_instruments::network_packet_count();
 
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -221,6 +222,7 @@ where
                     &coalescer.take(),
                     &batch_size_histogram,
                     &dropped_packets_counter,
+                    &packet_counter,
                 )
                 .await;
 
@@ -248,11 +250,13 @@ async fn write_all<D>(
     ready: &[CoalescedPacket],
     batch_size_histogram: &opentelemetry::metrics::Histogram<u64>,
     dropped_packets_counter: &opentelemetry::metrics::Counter<u64>,
+    packet_counter: &opentelemetry::metrics::Counter<u64>,
 ) -> bool
 where
     D: Device,
 {
     let mut gso_failed = false;
+    let mut transmitted = otel_instruments::TunPacketCounts::transmit(packet_counter);
 
     for outgoing in ready {
         let num_segments = outgoing.num_segments();
@@ -260,6 +264,8 @@ where
 
         match device.write(&header, outgoing.packet()).await {
             Ok(_) => {
+                transmitted.record_raw(outgoing.packet(), num_segments);
+
                 if num_segments > 1 {
                     batch_size_histogram.record(num_segments as u64, &send_metric_attributes());
                 }

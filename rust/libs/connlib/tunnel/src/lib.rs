@@ -17,7 +17,8 @@ use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
 use io::{CryptoWorkers, Io};
 use jiff::Timestamp;
-use packet_counts::{DroppedTunPackets, TunPacketCounts, UdpPacketCounts};
+use otel_instruments::TunPacketCounts;
+use packet_counts::{DroppedTunPackets, UdpPacketCounts, ip_version};
 use prefetch::IteratorExt as _;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use sockets::Sockets;
@@ -416,7 +417,6 @@ impl ClientTunnel {
         while let Some(mut tick) = budget.next() {
             let mut udp_received = UdpPacketCounts::receive(&self.packet_counter);
             let mut tun_received = TunPacketCounts::receive(&self.packet_counter);
-            let mut tun_transmitted = TunPacketCounts::transmit(&self.packet_counter);
 
             // Pass up existing events.
             if let Some(event) = self.role_state.poll_event() {
@@ -431,7 +431,6 @@ impl ClientTunnel {
 
             // Drain all buffered IP packets.
             while let Some(packet) = self.role_state.poll_packets() {
-                tun_transmitted.record(&packet);
                 self.io.queue_tun(packet);
                 tick.want_continue();
             }
@@ -472,7 +471,7 @@ impl ClientTunnel {
 
                     let mut packets = packets
                         .prefetching()
-                        .inspect(|p| tun_received.record(p))
+                        .inspect(|p| tun_received.record(ip_version(p), 1))
                         .peekable();
 
                     while let Some(packet) = packets.next() {
@@ -567,7 +566,6 @@ impl ClientTunnel {
                                 Ok(Some(packet)) => {
                                     let packet = packet.with_ecn_from_transport(ecn);
 
-                                    tun_transmitted.record(&packet);
                                     self.io.queue_tun(packet);
                                 }
                                 Ok(None) => self.needs_timeout = true,
@@ -659,7 +657,6 @@ impl GatewayTunnel {
         while let Some(mut tick) = budget.next() {
             let mut udp_received = UdpPacketCounts::receive(&self.packet_counter);
             let mut tun_received = TunPacketCounts::receive(&self.packet_counter);
-            let mut tun_transmitted = TunPacketCounts::transmit(&self.packet_counter);
 
             // Pass up existing events.
             if let Some(other) = self.role_state.poll_event() {
@@ -719,7 +716,7 @@ impl GatewayTunnel {
 
                     let mut packets = packets
                         .prefetching()
-                        .inspect(|p| tun_received.record(p))
+                        .inspect(|p| tun_received.record(ip_version(p), 1))
                         .peekable();
 
                     while let Some(packet) = packets.next() {
@@ -814,7 +811,6 @@ impl GatewayTunnel {
                                 Ok(Some(packet)) => {
                                     let packet = packet.with_ecn_from_transport(ecn);
 
-                                    tun_transmitted.record(&packet);
                                     self.io.queue_tun(packet);
                                 }
                                 Ok(None) => self.needs_timeout = true,

@@ -96,6 +96,7 @@ where
 {
     let batch_count = otel_instruments::network_packet_batch_count();
     let dropped_packets = otel_instruments::network_packet_dropped();
+    let packet_counter = otel_instruments::network_packet_count();
 
     let mut coalescer = match max_coalesced_len {
         Some(max) => {
@@ -120,6 +121,7 @@ where
                 }
 
                 let packets = coalescer.take();
+                let mut transmitted = otel_instruments::TunPacketCounts::transmit(&packet_counter);
 
                 let mut offset = 0;
                 while offset < packets.len() {
@@ -130,6 +132,10 @@ where
                         // on `offset += 0`.
                         Ok(0) => break,
                         Ok(n) => {
+                            for packet in &packets[offset..offset + n] {
+                                transmitted.record_raw(packet.packet(), packet.num_segments());
+                            }
+
                             batch_count.record(
                                 n as u64,
                                 &[
