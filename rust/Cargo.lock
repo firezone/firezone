@@ -2120,6 +2120,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-key-linux"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "atomicfs",
+ "aws-lc-rs",
+ "device-key",
+ "sha2 0.11.1",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
