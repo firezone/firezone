@@ -94,7 +94,12 @@ fn run() -> ExitCode {
             tracing::info!(%action, ?elapsed, "completed");
             ExitCode::SUCCESS
         }
-        Err(e) if e.any_is::<NotSupported>() => {
+        // The MSI `LaunchCondition` in `sparse-package.wxs` should make this
+        // unreachable, but if it does happen the MSI still installs fine without the package.
+        Err(e)
+            if e.any_downcast_ref::<DeploymentFailed>()
+                .is_some_and(|d| d.hr == APPMODEL_ERROR_PACKAGE_NOT_SUPPORTED) =>
+        {
             tracing::info!(
                 %action,
                 ?elapsed,
@@ -175,27 +180,34 @@ impl fmt::Display for Action {
     }
 }
 
-/// Marker attached (via `anyhow::Error::new`) to a deployment error
-/// when the AppX deployment service reports
-/// `APPMODEL_ERROR_PACKAGE_NOT_SUPPORTED`. The MSI `LaunchCondition`
-/// in `sparse-package.wxs` requires Win10 21H2 / build 19044+, so
-/// this shouldn't fire in practice; `main` still downcasts on it for
-/// graceful skip rather than failing the install if it somehow does.
-#[derive(Debug)]
-struct NotSupported;
+/// `APPMODEL_ERROR_PACKAGE_NOT_SUPPORTED`: the package's `MinVersion` floor isn't met or the OS
+/// image has external-location sparse MSIX support disabled.
+const APPMODEL_ERROR_PACKAGE_NOT_SUPPORTED: u32 = 0x80073D54;
 
-impl fmt::Display for NotSupported {
+/// The AppX deployment service completed an operation with a failure code.
+#[derive(Debug)]
+struct DeploymentFailed {
+    op: &'static str,
+    hr: u32,
+    error_text: String,
+}
+
+impl fmt::Display for DeploymentFailed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("sparse MSIX not supported on this Windows build")
+        write!(
+            f,
+            "deployment {} failed: {:#010x} ({})",
+            self.op, self.hr, self.error_text
+        )
     }
 }
 
-impl std::error::Error for NotSupported {}
+impl std::error::Error for DeploymentFailed {}
 
 #[cfg(windows)]
 mod imp {
-    use super::NotSupported;
-    use anyhow::{Context, Result, anyhow};
+    use super::DeploymentFailed;
+    use anyhow::{Context, ErrorExt, Result};
     use firezone_gui_client::PACKAGE_FAMILY_NAME;
     use std::{path::PathBuf, time::Instant};
     use windows::{
@@ -287,10 +299,24 @@ mod imp {
 
         remove_existing_packages(&pm, &pfn)?;
 
-        run_deployment("deprovision", || {
+        /// `ERROR_NOT_FOUND`: the package isn't provisioned, so there is nothing to undo.
+        const ERROR_NOT_FOUND: u32 = 0x80070490;
+
+        let result = run_deployment("deprovision", || {
             tracing::info!(pfn = %pfn.to_string_lossy(), "calling DeprovisionPackageForAllUsersAsync");
             Ok(pm.DeprovisionPackageForAllUsersAsync(&pfn)?.join()?)
-        })
+        });
+
+        match result {
+            Err(e)
+                if e.any_downcast_ref::<DeploymentFailed>()
+                    .is_some_and(|d| d.hr == ERROR_NOT_FOUND) =>
+            {
+                tracing::info!(pfn = %pfn.to_string_lossy(), "package was not provisioned");
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     /// Enumerates every package the kernel has registered under our
@@ -344,19 +370,13 @@ mod imp {
     /// Calls a `PackageManager::*Async` deployment method, awaits
     /// it, logs the `DeploymentResult` fields (timing + AppX
     /// `ExtendedErrorCode` + `ErrorText` + `ActivityId`), and
-    /// propagates either a [`NotSupported`] (graceful skip in
-    /// `main`) or a regular error. The closure returns
+    /// returns a [`DeploymentFailed`] if the operation failed. The closure returns
     /// `Result<DeploymentResult>` so callers use `?` on the
     /// underlying `windows_core::Result`s.
     fn run_deployment(
-        op_name: &str,
+        op_name: &'static str,
         do_op: impl FnOnce() -> Result<DeploymentResult>,
     ) -> Result<()> {
-        /// `APPMODEL_ERROR_PACKAGE_NOT_SUPPORTED`. Returned by AppX
-        /// when the package's `MinVersion` floor isn't met or the OS
-        /// image has external-location-sparse-MSIX support disabled.
-        const APPMODEL_ERROR_PACKAGE_NOT_SUPPORTED: u32 = 0x80073D54;
-
         let started = Instant::now();
         let result = do_op().with_context(|| format!("{op_name} failed"))?;
         let elapsed = started.elapsed();
@@ -380,12 +400,11 @@ mod imp {
         if hr.is_ok() {
             return Ok(());
         }
-        if hr.0 as u32 == APPMODEL_ERROR_PACKAGE_NOT_SUPPORTED {
-            return Err(anyhow::Error::new(NotSupported));
-        }
-        Err(anyhow!(
-            "deployment {op_name} failed: {hr:?} ({error_text})"
-        ))
+        Err(anyhow::Error::new(DeploymentFailed {
+            op: op_name,
+            hr: hr.0 as u32,
+            error_text,
+        }))
     }
 
     fn package_manager() -> Result<PackageManager> {
