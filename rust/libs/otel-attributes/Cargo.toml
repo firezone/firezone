@@ -8,11 +8,6 @@ license = { workspace = true }
 anyhow = { workspace = true }
 ip-packet = { workspace = true }
 opentelemetry = { workspace = true }
-uuid = { workspace = true }
-
-[dev-dependencies]
-thiserror = { workspace = true }
-tokio-tungstenite = { workspace = true }
 
 [lints]
 workspace = true
