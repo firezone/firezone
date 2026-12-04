@@ -1863,6 +1863,8 @@ defmodule PortalAPI.Client.Protocol do
         protocol_version: protocol_version(socket)
       )
 
+    :ok = delete_lapsed_authorizations(socket, cache)
+
     # Hydrate the policy_authorizations caches so the channel can react to filter
     # changes and policy_authorization deletions for resources another client has been
     # authorized to access via this one.
@@ -1898,6 +1900,21 @@ defmodule PortalAPI.Client.Protocol do
 
       {:noreply, socket}
     end
+  end
+
+  # A grant was made for the connection that asked for it. One whose policy does not
+  # hold for this connection, such as one from another network, is deleted, and the
+  # delete tells its gateway to drop it.
+  defp delete_lapsed_authorizations(socket, cache) do
+    %{client: client, subject: subject} = socket.assigns
+    auth_provider_id = Credential.auth_provider_id(subject.credential)
+
+    conforming_policy_ids =
+      for {id, policy} <- cache.policies,
+          {:ok, _expires_at} <- [Portal.Policies.Evaluator.ensure_policy_conforms(policy, client, auth_provider_id)],
+          do: Ecto.UUID.load!(id)
+
+    Database.delete_lapsed_policy_authorizations(client, conforming_policy_ids)
   end
 
   defp init(socket, resources, relays) do
@@ -3066,6 +3083,19 @@ Relays.render(relays, relay_owner(socket)),
 
     # Nothing else clears these when a channel stops, so a cut session would
     # otherwise leave its grants behind.
+    def delete_lapsed_policy_authorizations(client, conforming_policy_ids) do
+      {_count, nil} =
+        from(a in Portal.PolicyAuthorization,
+          where: a.account_id == ^client.account_id,
+          where: a.initiating_device_id == ^client.id,
+          where: a.policy_id not in ^conforming_policy_ids
+        )
+        |> Portal.Safe.unscoped()
+        |> Portal.Safe.delete_all()
+
+      :ok
+    end
+
     def delete_policy_authorizations(client) do
       from(a in Portal.PolicyAuthorization,
         where: a.account_id == ^client.account_id,
