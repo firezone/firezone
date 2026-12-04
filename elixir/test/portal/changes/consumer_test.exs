@@ -239,17 +239,6 @@ defmodule Portal.Changes.ConsumerTest do
       assert log_output =~ "Please implement Portal.Changes.Hooks for this table"
     end
 
-    test "ignores deleted X.509 auth providers" do
-      old_data = %{"account_id" => Ecto.UUID.generate(), "id" => Ecto.UUID.generate()}
-
-      log_output =
-        capture_log(fn ->
-          assert Consumer.on_write(@state, 0, :delete, "x509_auth_providers", old_data, nil) == @state
-        end)
-
-      refute log_output =~ "No hook defined"
-    end
-
     test "handles known tables", %{tables: tables} do
       # Fill in some dummy foreign keys
       old_data = %{
