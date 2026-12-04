@@ -144,6 +144,8 @@ pub enum DropReason {
     NotAllowed,
     #[error("Expired NAT session")]
     ExpiredNatSession,
+    #[error("NAT table full")]
+    NatTableFull,
     #[error("Not a Firezone peer")]
     NotAPeer,
     #[error("No peer state")]

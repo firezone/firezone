@@ -1,4 +1,5 @@
 //! A stateful symmetric NAT table that performs conversion between a client's picked proxy ip and the actual resource's IP.
+use crate::DropReason;
 use anyhow::{Context, Result};
 use bimap::BiHashMap;
 use fast_random_state::FastRandomState;
@@ -114,7 +115,9 @@ impl NatTable {
 
         let inside = Inside(src, dst);
 
-        anyhow::ensure!(self.table.len() < MAX_ENTRIES, "NAT table is full");
+        if self.table.len() >= MAX_ENTRIES {
+            return Err(anyhow::Error::new(DropReason::NatTableFull));
+        }
 
         // Find the first available public port, starting from the port of the to-be-mapped packet.
         // This will re-assign the same port in most cases, even after the mapping expires.
@@ -122,7 +125,7 @@ impl NatTable {
             .chain(1..src.value())
             .map(|p| Outside(src.with_value(p), outside_dst))
             .find(|outside| !self.table.contains_right(outside))
-            .context("Exhausted NAT")?;
+            .ok_or(DropReason::NatTableFull)?;
 
         self.table.insert(inside, outside);
         self.state_by_inside.insert(inside, EntryState::new(now));
@@ -368,6 +371,7 @@ pub enum TranslateIncomingResult {
 mod tests {
     use super::*;
     use ip_packet::{IpPacket, make::TcpFlags, proptest::*};
+    use otel_instruments::DropError;
     use proptest::prelude::*;
 
     const T0: Timestamp = Timestamp::UNIX_EPOCH;
@@ -395,11 +399,10 @@ mod tests {
                 .unwrap();
         }
 
-        assert!(
-            table
-                .translate_outgoing(&udp_packet(MAX_ENTRIES + 1), outside_dst, now)
-                .is_err()
-        );
+        let err = table
+            .translate_outgoing(&udp_packet(MAX_ENTRIES + 1), outside_dst, now)
+            .unwrap_err();
+        assert_eq!(err.drop_reason(), Some(DropReason::NatTableFull));
         assert!(
             table
                 .translate_outgoing(&udp_packet(1), outside_dst, now)
