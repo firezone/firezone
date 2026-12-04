@@ -75,10 +75,7 @@ defmodule Portal.Changes.Consumer do
   @impl true
   def on_logical_message(state, _msg), do: state
 
-  # The migration that removed X.509 authentication deleted these rows, one per account.
   @impl true
-  def on_write(state, _lsn, :delete, "x509_auth_providers", _old_data, _data), do: state
-
   def on_write(state, lsn, op, table, old_data, data) do
     hook = Map.get(@tables_to_hooks, table)
     position = (state.commit_lsn <<< 64) + lsn
