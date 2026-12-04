@@ -371,7 +371,7 @@ pub enum TranslateIncomingResult {
 mod tests {
     use super::*;
     use ip_packet::{IpPacket, make::TcpFlags, proptest::*};
-    use otel_instruments::DropError;
+    use otel_instruments::DropError as _;
     use proptest::prelude::*;
 
     const T0: Timestamp = Timestamp::UNIX_EPOCH;
