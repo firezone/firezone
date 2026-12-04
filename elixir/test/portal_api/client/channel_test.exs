@@ -4644,6 +4644,87 @@ defmodule PortalAPI.Client.ChannelTest do
       assert pa.resource_id == resource_id
     end
 
+    test "writes a grant whose policy, resource and device are unchanged at its flush", ctx do
+      %{account: account, dns_resource: resource, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      refute_receive {:reject_access, %Portal.PolicyAuthorization{}}, 200
+      assert [_grant] = Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id))
+    end
+
+    test "rejects a grant whose policy is disabled before its flush", ctx do
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      policy |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose policy changed after the channel decided it", ctx do
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      policy
+      |> Ecto.Changeset.change(conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}])
+      |> Repo.update!()
+
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose resource changed after the channel decided it", ctx do
+      %{dns_resource: resource, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      resource |> Ecto.Changeset.change(address: "moved.example.com") |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose device is unverified before its flush", ctx do
+      %{dns_resource: resource, client: client, subject: subject} = ctx
+
+      client = client |> Ecto.Changeset.change(verified_at: DateTime.utc_now()) |> Repo.update!()
+
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      client |> Ecto.Changeset.change(verified_at: nil) |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
     test "returns online gateway connected to an internet resource", %{
       account: account,
       membership: membership,
@@ -10675,5 +10756,20 @@ defmodule PortalAPI.Client.ChannelTest do
     start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
   end
 
+  defp connect_flow_peers(%{global_relay: relay, gateway: gateway, gateway_token: gateway_token}) do
+    :ok = Portal.Presence.Relays.connect(relay)
+    :ok = PG.register(gateway.id)
+    :ok = connect_gateway_presence(gateway, gateway_token.id)
+  end
 
+  defp assert_lapsed_grant_rejected(%{account: account, client: client, dns_resource: resource}) do
+    client_id = client.id
+    resource_id = resource.id
+
+    assert_receive {:reject_access,
+                    %Portal.PolicyAuthorization{initiating_device_id: ^client_id, resource_id: ^resource_id}},
+                   500
+
+    assert Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id)) == []
+  end
 end
