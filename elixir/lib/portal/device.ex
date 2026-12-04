@@ -287,10 +287,11 @@ defmodule Portal.Device do
   # carries no firezone_id at all: the column stays NULL and can never resolve
   # the row back to a client-supplied value. Every attested row pins a
   # certificate fingerprint, whether or not its certificate also carried an MDM
-  # device id, so that is what marks the row as certificate-identified.
-  # Unattested clients still require a firezone_id.
+  # device id, so that is what marks the row as certificate-identified. A client
+  # enrolled with the device CA is identified by its key in the same way.
+  # Other clients still require a firezone_id.
   defp validate_client_firezone_id(changeset) do
-    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) do
+    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) and is_nil(get_field(changeset, :key_hash)) do
       validate_required(changeset, [:firezone_id])
     else
       changeset

@@ -54,6 +54,8 @@ defmodule PortalAPI.Client.DeviceTrust do
     "iru-id" => :last_attested_mdm_device_id
   }
 
+  @identifier_fields Enum.uniq(Map.values(@idtype_columns))
+
   @typed_uri_regex ~r{^firezone://([^/]+)/(.+)$}i
 
   # Intune emits every SAN row as one comma-joined URI value. Splitting only
@@ -168,6 +170,20 @@ defmodule PortalAPI.Client.DeviceTrust do
          {:ok, anchor_ids} <- validate_leaf(leaf, der, anchors) do
       attest_validated(der, leaf, anchor_ids, subject)
     end
+  end
+
+  @doc """
+  Returns the device fields that record an attestation. An identifier the certificate does not
+  assert is nil.
+  """
+  @spec attested_fields(verified()) :: map()
+  def attested_fields(verified) do
+    Map.merge(Map.new(@identifier_fields, &{&1, Map.get(verified.identifiers, &1)}), %{
+      last_attested_cert_serial: verified.last_attested_cert_serial,
+      last_attested_cert_fingerprint: verified.last_attested_cert_fingerprint,
+      last_attested_cert_issuer: verified.last_attested_cert_issuer,
+      last_attested_at: DateTime.utc_now()
+    })
   end
 
   defp attest_validated(der, leaf, anchor_ids, subject) do
