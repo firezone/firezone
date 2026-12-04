@@ -13,28 +13,6 @@ defmodule PortalAPI.Client.Socket do
   import Ecto.Changeset
   import Portal.Changeset
 
-  @certificate_authentication_errors [
-    :certificate_revoked,
-    :invalid_certificate,
-    :invalid_x509_identity,
-    :malformed_cert_issuer,
-    :malformed_cert_serial,
-    :missing_client_auth_eku,
-    :missing_digital_signature_key_usage,
-    :no_device_identifiers,
-    :no_trust_anchors,
-    :outside_validity_window,
-    :untrusted_chain,
-    :x509_account_disabled,
-    :x509_account_not_found,
-    :x509_authentication_disabled,
-    :x509_authentication_not_found,
-    :x509_user_disabled,
-    :x509_user_not_authorized,
-    :x509_user_not_found,
-    :x509_user_type_not_allowed
-  ]
-
   ## Channels
 
   channel "client", PortalAPI.Client.Channel
@@ -64,15 +42,18 @@ defmodule PortalAPI.Client.Socket do
       context = PortalAPI.Sockets.auth_context(connect_info, :client)
       attrs = normalize_device_attrs(attrs)
 
-      case DeviceTrust.prepare_authentication(connect_info) do
-        {:ok, authentication} ->
-          authenticate_with_certificate(authentication, context, attrs, socket, connect_info)
+      with {:ok, token} <- PortalAPI.Sockets.extract_token(attrs, connect_info),
+           :ok <- PortalAPI.Sockets.RateLimit.check(connect_info, token: token),
+           {:ok, %{credential: %Credential.ClientToken{id: token_id}} = subject} <-
+             Authentication.authenticate(token, context) do
+        do_connect(subject, token_id, attrs, socket, connect_info)
+      else
+        {:error, :invalid_token} ->
+          OpenTelemetry.Tracer.set_status(:error, "invalid_token")
+          {:error, :invalid_token}
 
-        {:error, :not_x509_identity} ->
-          connect_with_token(context, attrs, socket, connect_info)
-
-        {:error, reason} ->
-          handle_certificate_authentication_error(reason)
+        error ->
+          error
       end
     end
   end
@@ -84,49 +65,14 @@ defmodule PortalAPI.Client.Socket do
 
   ## Private functions
 
-  defp authenticate_with_certificate(authentication, context, attrs, socket, connect_info) do
-    # The fixed discriminator makes this an IP-only bucket. The bearer header
-    # is irrelevant once X.509 identity claims are present, so allowing it to
-    # vary the key would let a caller evade this pre-authentication limit.
-    with :ok <- PortalAPI.Sockets.RateLimit.check(connect_info, token: "x509"),
-         {:ok, subject, proof} <- DeviceTrust.authenticate(authentication, context) do
-      do_connect(subject, nil, proof, attrs, socket)
-    else
-      {:error, :not_x509_identity} ->
-        connect_with_token(context, attrs, socket, connect_info)
-
-      {:error, :rate_limit} = error ->
-        error
-
-      {:error, reason} ->
-        handle_certificate_authentication_error(reason)
-    end
-  end
-
-  defp connect_with_token(context, attrs, socket, connect_info) do
-    with {:ok, token} <- PortalAPI.Sockets.extract_token(attrs, connect_info),
-         :ok <- PortalAPI.Sockets.RateLimit.check(connect_info, token: token),
-         {:ok, %{credential: %Credential.ClientToken{id: token_id}} = subject} <-
-           Authentication.authenticate(token, context) do
-      do_connect(subject, token_id, nil, attrs, socket, connect_info)
-    else
-      {:error, :invalid_token} ->
-        OpenTelemetry.Tracer.set_status(:error, "invalid_token")
-        {:error, :invalid_token}
-
-      error ->
-        error
-    end
-  end
-
-  defp do_connect(subject, token_id, proof, attrs, socket, connect_info \\ nil) do
+  defp do_connect(subject, token_id, attrs, socket, connect_info) do
     with false <- Portal.Billing.client_connect_restricted?(subject.account),
          false <- Portal.Billing.client_seat_restricted?(subject.account, subject.actor.id),
          {:ok, public_key} <- validate_public_key(attrs),
          changeset = insert_changeset(subject.actor, subject, attrs),
          {:ok, _} <- apply_action(changeset, :validate),
          {:ok, identity} <- device_identity(connect_info, subject),
-         {:ok, proof} <- attest_device(proof, identity, connect_info, subject),
+         {:ok, proof} <- attest_device(identity, connect_info, subject),
          version = derive_version(subject.context.user_agent),
          check = &connect_checks(&1, subject, version),
          {:ok, client, attested?} <- resolve_client(changeset, proof, identity, subject, check) do
@@ -189,8 +135,6 @@ defmodule PortalAPI.Client.Socket do
 
   # A certificate from the account's device CA finds the row by its key. Any other certificate
   # is for device trust.
-  defp device_identity(nil, _subject), do: {:ok, nil}
-
   defp device_identity(connect_info, subject) do
     case DeviceIdentity.verify(connect_info, subject.account.id) do
       {:error, :not_device_ca_certificate} -> {:ok, nil}
@@ -239,28 +183,14 @@ defmodule PortalAPI.Client.Socket do
     end
   end
 
-  defp handle_certificate_authentication_error(reason)
-       when reason in @certificate_authentication_errors do
-    Logger.warning("Refusing client connect: X.509 authentication failed", reason: reason)
-    OpenTelemetry.Tracer.set_status(:error, Atom.to_string(reason))
-    {:error, reason}
-  end
-
-  defp handle_certificate_authentication_error(reason) do
-    Logger.warning("Refusing client connect: X.509 authentication failed", reason: reason)
-    OpenTelemetry.Tracer.set_status(:error, "device_untrusted")
-    {:error, :device_untrusted}
-  end
-
   # Arriving on the mutual-TLS host is the client claiming it holds a device
   # certificate, so failing to prove one there refuses the connect instead of
   # silently downgrading to an unattested session. A connect on any other host
   # is unattested and carries on; whether that device may reach a given
   # resource is a policy question, not a socket one.
-  defp attest_device(%{} = proof, _identity, _connect_info, _subject), do: {:ok, proof}
-  defp attest_device(nil, %{} = _identity, _connect_info, _subject), do: {:ok, nil}
+  defp attest_device(%{} = _identity, _connect_info, _subject), do: {:ok, nil}
 
-  defp attest_device(nil, nil, connect_info, subject) do
+  defp attest_device(nil, connect_info, subject) do
     case DeviceTrust.attest(connect_info, subject) do
       {:ok, proof} ->
         {:ok, proof}
@@ -418,10 +348,10 @@ defmodule PortalAPI.Client.Socket do
       lat: subject.context.remote_ip_location_lat,
       lon: subject.context.remote_ip_location_lon,
       version: version,
-      account_id: subject.account.id
+      account_id: subject.account.id,
+      token_id: token_id
     }
 
-    attributes = if token_id, do: Map.put(attributes, :token_id, token_id), else: attributes
     OpenTelemetry.Tracer.set_attributes(attributes)
   end
 

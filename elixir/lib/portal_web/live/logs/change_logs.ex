@@ -437,8 +437,7 @@ defmodule PortalWeb.Logs.ChangeLogs do
       {"Portal sessions", "portal_sessions"},
       {"Resources", "resources"},
       {"Sites", "sites"},
-      {"Userpass auth providers", "userpass_auth_providers"},
-      {"X.509 auth providers", "x509_auth_providers"}
+      {"Userpass auth providers", "userpass_auth_providers"}
     ]
 
     def filters do

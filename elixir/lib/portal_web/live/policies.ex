@@ -29,7 +29,6 @@ defmodule PortalWeb.Policies do
       |> assign(page_title: "Policies")
       |> assign_async(:policies_count, fn -> {:ok, %{policies_count: Database.count_policies(subject)}} end)
       |> assign(selected_policy: nil, policy_providers: [], policy_disabled_providers: [])
-      |> assign(x509_auth_assigns(socket, subject))
       |> assign(
         policy_authorizations: [],
         policy_authorizations_page: 1,
@@ -354,8 +353,6 @@ defmodule PortalWeb.Policies do
         policy={@selected_policy}
         providers={@policy_providers}
         disabled_providers={@policy_disabled_providers}
-        x509_auth_provider_id={@x509_auth_provider_id}
-        has_trust_anchors?={@has_trust_anchors?}
         subject={@subject}
         panel={policy_panel_state(assigns)}
         conditions_state={policy_conditions_state(assigns)}
@@ -1147,19 +1144,6 @@ defmodule PortalWeb.Policies do
   defp cond_values(nil), do: []
   defp cond_values(cond), do: cond.values
 
-  # These only drive a warning in the policy form, so the static render goes
-  # without them rather than querying for them twice.
-  defp x509_auth_assigns(socket, subject) do
-    if connected?(socket) do
-      [
-        x509_auth_provider_id: Database.x509_auth_provider_id(subject),
-        has_trust_anchors?: Database.has_trust_anchors?(subject)
-      ]
-    else
-      [x509_auth_provider_id: nil, has_trust_anchors?: false]
-    end
-  end
-
   defp mark_stale_if_unreflected(socket, change) do
     LiveTable.mark_stale_unless_reflected(socket, "policies", socket.assigns.policies, change)
   end
@@ -1341,7 +1325,7 @@ defmodule PortalWeb.Policies do
     end
 
     def list_providers(subject) do
-      schemas = [
+      [
         Portal.Userpass.AuthProvider,
         Portal.EmailOTP.AuthProvider,
         Portal.OIDC.AuthProvider,
@@ -1350,37 +1334,11 @@ defmodule PortalWeb.Policies do
         Portal.Entra.AuthProvider,
         Portal.Okta.AuthProvider
       ]
-
-      schemas =
-        if Portal.Features.enabled?(:x509_auth) do
-          [Portal.X509.AuthProvider | schemas]
-        else
-          schemas
-        end
-
-      Enum.flat_map(schemas, fn schema ->
+      |> Enum.flat_map(fn schema ->
         schema
         |> Safe.scoped(subject)
         |> Safe.all()
       end)
-    end
-
-    def x509_auth_provider_id(subject) do
-      if Portal.Features.enabled?(:x509_auth) do
-        Portal.X509.AuthProvider
-        |> Safe.scoped(subject)
-        |> Safe.one()
-        |> case do
-          %Portal.X509.AuthProvider{id: id} -> id
-          _ -> nil
-        end
-      end
-    end
-
-    def has_trust_anchors?(subject) do
-      from(t in Portal.TrustAnchorCertificate, where: not t.system)
-      |> Safe.scoped(subject)
-      |> Safe.exists?()
     end
 
     def count_policies(subject) do
