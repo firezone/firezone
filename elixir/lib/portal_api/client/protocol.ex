@@ -500,8 +500,12 @@ defmodule PortalAPI.Client.Protocol do
         }
       )
 
-    dispatch_failed_policy_authorizations(failed)
-    dispatch_confirmed_policy_authorizations(entries, failed)
+    failed_ids = MapSet.new(failed, fn {attrs, _snapshot} -> attrs.id end)
+    written = Enum.reject(entries, fn {attrs, _snapshot} -> MapSet.member?(failed_ids, attrs.id) end)
+    lapsed = delete_lapsed_policy_authorizations(written)
+
+    dispatch_failed_policy_authorizations(failed ++ lapsed)
+    dispatch_confirmed_policy_authorizations(entries, failed ++ lapsed)
 
     if failed != [] do
       Logger.warning(
@@ -509,8 +513,39 @@ defmodule PortalAPI.Client.Protocol do
       )
     end
 
-    inserted
+    inserted - length(lapsed)
   end
+
+  # A grant is decided on the channel's cache, which can still hold a policy, resource or device
+  # state that a change has since replaced, and it is written up to a flush later. The change's
+  # own delete runs after that change commits, so a grant it missed was written after the change
+  # and this check, run after the write, sees it.
+  defp delete_lapsed_policy_authorizations([]), do: []
+
+  defp delete_lapsed_policy_authorizations(entries) do
+    current = Database.grant_inputs(Enum.map(entries, fn {attrs, _snapshot} -> attrs end))
+    lapsed = Enum.filter(entries, &lapsed_grant?(&1, current))
+
+    :ok = Database.delete_policy_authorizations_by_id(Enum.map(lapsed, fn {attrs, _snapshot} -> attrs end))
+    lapsed
+  end
+
+  defp lapsed_grant?({_attrs, nil}, _current), do: true
+
+  defp lapsed_grant?({attrs, snapshot}, current) do
+    case Map.get(current, attrs.id) do
+      %{policy_disabled?: false} = inputs ->
+        not same_time?(inputs.policy_updated_at, snapshot.policy_updated_at) or
+          not same_time?(inputs.resource_updated_at, snapshot.resource_updated_at) or
+          (snapshot.device_verified? and is_nil(inputs.device_verified_at))
+
+      _disabled_or_gone ->
+        true
+    end
+  end
+
+  defp same_time?(%DateTime{} = left, %DateTime{} = right), do: DateTime.compare(left, right) == :eq
+  defp same_time?(_left, _right), do: false
 
   defp dispatch_failed_policy_authorizations(failed) do
     for {attrs, _metadata} <- failed do
@@ -881,6 +916,7 @@ defmodule PortalAPI.Client.Protocol do
       policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
       case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+             metadata: grant_snapshot(socket, attrs),
              dispatch: fn ->
                PG.deliver(
                  gateway.id,
@@ -963,6 +999,7 @@ defmodule PortalAPI.Client.Protocol do
       policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
       case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+             metadata: grant_snapshot(socket, attrs),
              dispatch: fn ->
                PG.deliver(
                  gateway.id,
@@ -1251,6 +1288,7 @@ defmodule PortalAPI.Client.Protocol do
         policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
         case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+               metadata: grant_snapshot(socket, attrs),
                dispatch: fn ->
                  PG.deliver(
                    gateway.id,
@@ -1668,6 +1706,7 @@ defmodule PortalAPI.Client.Protocol do
     policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
     case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+           metadata: grant_snapshot(socket, attrs),
            dispatch: fn ->
              PG.deliver(
                target_client_id,
@@ -2529,6 +2568,24 @@ Relays.render(relays, relay_owner(socket)),
   # `:allow_access` and any later `:reject_access` (from the Queue's
   # `:on_failed` callback when the insert fails FK) share a sender pid, so the
   # gateway sees them in send order.
+  # The versions a grant was decided on, which the flush compares against current state.
+  defp grant_snapshot(socket, attrs) do
+    %{cache: cache, client: client} = socket.assigns
+
+    %{
+      policy_updated_at: cached_updated_at(cache.policies, attrs.policy_id),
+      resource_updated_at: cached_updated_at(cache.resources, attrs.resource_id),
+      device_verified?: not is_nil(client.verified_at)
+    }
+  end
+
+  defp cached_updated_at(cached, id) do
+    case Map.get(cached, Ecto.UUID.dump!(id)) do
+      %{updated_at: updated_at} -> updated_at
+      nil -> nil
+    end
+  end
+
   defp policy_authorization_attrs(
          policy_authorization_id,
          %Portal.Device{
@@ -3054,7 +3111,7 @@ Relays.render(relays, relay_owner(socket)),
   end
 
   defmodule Database do
-    import Ecto.Query, only: [from: 2, dynamic: 1]
+    import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
     alias Portal.Resource.DeviceMembershipCriteria
 
     def fetch_device_with_actor_and_account(%Device{} = client) do
@@ -3090,6 +3147,54 @@ Relays.render(relays, relay_owner(socket)),
           where: a.initiating_device_id == ^client.id,
           where: a.policy_id not in ^conforming_policy_ids
         )
+        |> Portal.Safe.unscoped()
+        |> Portal.Safe.delete_all()
+
+      :ok
+    end
+
+    def grant_inputs(attrs_list) do
+      ids_by_account = Enum.group_by(attrs_list, & &1.account_id, & &1.id)
+
+      conditions =
+        Enum.reduce(ids_by_account, dynamic(false), fn {account_id, ids}, acc ->
+          dynamic([a], ^acc or (a.account_id == ^account_id and a.id in ^ids))
+        end)
+
+      from(a in Portal.PolicyAuthorization,
+        join: p in Portal.Policy,
+        on: p.account_id == a.account_id and p.id == a.policy_id,
+        join: r in Portal.Resource,
+        on: r.account_id == a.account_id and r.id == a.resource_id,
+        join: d in Device,
+        on: d.account_id == a.account_id and d.id == a.initiating_device_id,
+        where: ^conditions,
+        select:
+          {a.id,
+           %{
+             policy_disabled?: p.is_disabled,
+             policy_updated_at: p.updated_at,
+             resource_updated_at: r.updated_at,
+             device_verified_at: d.verified_at
+           }}
+      )
+      |> Portal.Safe.unscoped()
+      |> Portal.Safe.all()
+      |> Map.new()
+    end
+
+    def delete_policy_authorizations_by_id([]), do: :ok
+
+    def delete_policy_authorizations_by_id(attrs_list) do
+      ids_by_account = Enum.group_by(attrs_list, & &1.account_id, & &1.id)
+
+      conditions =
+        Enum.reduce(ids_by_account, dynamic(false), fn {account_id, ids}, acc ->
+          dynamic([a], ^acc or (a.account_id == ^account_id and a.id in ^ids))
+        end)
+
+      {_count, nil} =
+        from(a in Portal.PolicyAuthorization, where: ^conditions)
         |> Portal.Safe.unscoped()
         |> Portal.Safe.delete_all()
 

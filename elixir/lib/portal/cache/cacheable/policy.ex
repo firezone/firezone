@@ -6,7 +6,8 @@ defmodule Portal.Cache.Cacheable.Policy do
     :conditions,
     :postures,
     :flow_log_uploads_enabled,
-    :device_trust
+    :device_trust,
+    :updated_at
   ]
 
   @type condition :: %{
@@ -35,6 +36,7 @@ defmodule Portal.Cache.Cacheable.Policy do
           conditions: [condition()],
           postures: Portal.Policies.Postures.t() | nil,
           flow_log_uploads_enabled: boolean(),
-          device_trust: :none | :organization
+          device_trust: :none | :organization,
+          updated_at: DateTime.t()
         }
 end
