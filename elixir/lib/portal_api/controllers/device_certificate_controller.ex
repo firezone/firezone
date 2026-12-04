@@ -3,11 +3,16 @@ defmodule PortalAPI.DeviceCertificateController do
   Enrolls a device and issues its certificate before the device connects, as an MDM does for
   the devices it manages. The device sends its token and a CSR for its key. The key finds the
   device row, or makes a new one, and the certificate names that row by its id.
+
+  A Client that sends the request on the mutual-TLS host with its MDM certificate proves both
+  identities at once, so the MDM's device and the key end up on the same row.
   """
   use PortalAPI, :controller
   import Ecto.Changeset
   alias Portal.{Authentication, Device, DeviceCA}
+  alias PortalAPI.Client.DeviceTrust
   alias PortalAPI.ProblemDetails
+  alias PortalAPI.Sockets.DeviceIdentity
   alias __MODULE__.Database
 
   # The vault answers in seconds, and a missing CA appears within minutes.
@@ -22,7 +27,8 @@ defmodule PortalAPI.DeviceCertificateController do
          :ok <- rate_limit(conn, "device_certificate:account:" <> account_id, :account_refill_rate, :account_capacity),
          {:ok, csr} <- decode_csr(params),
          {:ok, point} <- DeviceCA.verify_csr(csr),
-         {:ok, device} <- enroll(owner, DeviceCA.key_hash(point), params, subject),
+         {:ok, attestation} <- attest(owner, conn, subject),
+         {:ok, device} <- enroll(owner, DeviceCA.key_hash(point), attestation, params, subject),
          {:ok, issued} <- DeviceCA.issue(account_id, device.id, point) do
       json(conn, %{
         certificate: Portal.Crypto.X509.pem_encode(issued.certificate),
@@ -62,18 +68,52 @@ defmodule PortalAPI.DeviceCertificateController do
     end
   end
 
+  # A certificate from the account's device CA proves nothing the key does not.
+  defp attest(:client, conn, subject) do
+    connect_info = %{uri: %URI{host: conn.host, port: conn.port}, peer_data: get_peer_data(conn)}
+
+    case DeviceIdentity.verify(connect_info, subject.account.id) do
+      {:error, :not_device_ca_certificate} -> attest_mdm(connect_info, subject)
+      _other -> {:ok, nil}
+    end
+  end
+
+  defp attest(_gateway_token, _conn, _subject), do: {:ok, nil}
+
+  defp attest_mdm(connect_info, subject) do
+    case DeviceTrust.attest(connect_info, subject) do
+      {:ok, attestation} -> {:ok, attestation}
+      {:error, :certificate_revoked} -> {:error, :certificate_revoked}
+      {:error, _reason} -> {:error, :device_untrusted}
+    end
+  end
+
   # A key that has a device keeps it: renewal and a certificate lost by the device both land on
   # the same row. A key belongs to the machine, so any user of the account renews a Client.
-  defp enroll(:client, key_hash, params, subject) do
+  defp enroll(:client, key_hash, nil, params, subject) do
     case Database.find_by_key_hash(key_hash, subject) do
       %Device{type: :client} = client -> {:ok, client}
       %Device{} -> {:error, :device_key_conflict}
-      nil -> insert_client(key_hash, params, subject)
+      nil -> insert_client(key_hash, nil, params, subject)
+    end
+  end
+
+  # The MDM certificate and the key are both proven, so they lead to one row. The MDM's device
+  # takes the key, and the key's device takes the MDM's identifiers.
+  defp enroll(:client, key_hash, attestation, params, subject) do
+    case {Database.find_by_key_hash(key_hash, subject), attestation.device} do
+      {%Device{type: :client, id: id} = client, %Device{id: id}} -> {:ok, client}
+      {%Device{type: :client} = client, nil} -> Database.update(client, DeviceTrust.attested_fields(attestation))
+      {nil, %Device{} = client} -> Database.update(client, %{key_hash: key_hash})
+      {nil, nil} -> insert_client(key_hash, attestation, params, subject)
+      {%Device{type: :client}, %Device{}} -> {:error, :device_identity_conflict}
+      {%Device{}, _client} -> {:error, :device_key_conflict}
     end
   end
 
   # A token that names one Gateway binds that Gateway's first key.
-  defp enroll(%Portal.DeviceToken{device_id: device_id}, key_hash, _params, subject) when not is_nil(device_id) do
+  defp enroll(%Portal.DeviceToken{device_id: device_id}, key_hash, _attestation, _params, subject)
+       when not is_nil(device_id) do
     with {:ok, gateway} <- Database.fetch_gateway(device_id, subject) do
       case gateway do
         %Device{key_hash: ^key_hash} -> {:ok, gateway}
@@ -84,7 +124,7 @@ defmodule PortalAPI.DeviceCertificateController do
   end
 
   # A key never moves a Gateway to another site.
-  defp enroll(%Portal.DeviceToken{site_id: site_id}, key_hash, params, subject) do
+  defp enroll(%Portal.DeviceToken{site_id: site_id}, key_hash, _attestation, params, subject) do
     with {:ok, site} <- Database.fetch_site(site_id, subject) do
       site_id = site.id
 
@@ -96,13 +136,14 @@ defmodule PortalAPI.DeviceCertificateController do
     end
   end
 
-  defp insert_client(key_hash, params, subject) do
+  defp insert_client(key_hash, attestation, params, subject) do
     %Device{}
     |> cast(params, [:name])
     |> put_default_name(&Portal.NameGenerator.generate/0)
     |> put_change(:type, :client)
     |> put_change(:account_id, subject.account.id)
     |> put_change(:key_hash, key_hash)
+    |> put_attested_fields(attestation)
     |> Device.changeset()
     |> Database.insert(Portal.Devices.owner_name(subject.actor), key_hash, subject)
   end
@@ -118,6 +159,9 @@ defmodule PortalAPI.DeviceCertificateController do
     |> Device.changeset()
     |> Database.insert(nil, key_hash, subject)
   end
+
+  defp put_attested_fields(changeset, nil), do: changeset
+  defp put_attested_fields(changeset, attestation), do: change(changeset, DeviceTrust.attested_fields(attestation))
 
   defp put_default_name(changeset, generate) do
     if get_field(changeset, :name), do: changeset, else: put_change(changeset, :name, generate.())
@@ -171,6 +215,21 @@ defmodule PortalAPI.DeviceCertificateController do
 
   defp error(conn, :device_key_conflict),
     do: ProblemDetails.send_with_code(conn, 409, :device_key_conflict, "This key belongs to another device")
+
+  defp error(conn, :device_identity_conflict),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_identity_conflict,
+        "The MDM certificate and the key belong to different devices"
+      )
+
+  defp error(conn, :device_untrusted),
+    do: ProblemDetails.send_with_code(conn, 403, :device_untrusted, "The device certificate is not trusted")
+
+  defp error(conn, :certificate_revoked),
+    do: ProblemDetails.send_with_code(conn, 403, :certificate_revoked, "The device certificate was revoked")
 
   defp error(conn, :device_in_use),
     do: ProblemDetails.send_with_code(conn, 409, :device_in_use, "The device is connected without a key")
@@ -249,6 +308,30 @@ defmodule PortalAPI.DeviceCertificateController do
       end
     end
 
+    # A racing request may give the key or the MDM's identity to another device first.
+    def update(device, changes) do
+      device
+      |> Ecto.Changeset.change(changes)
+      |> Device.changeset()
+      |> Safe.unscoped()
+      |> Safe.update()
+      |> case do
+        {:ok, device} -> {:ok, device}
+        {:error, %Ecto.Changeset{errors: errors} = changeset} -> {:error, conflict(errors) || changeset}
+      end
+    end
+
+    defp conflict(errors) do
+      cond do
+        Keyword.has_key?(errors, :key_hash) -> :device_key_conflict
+        attested_taken?(errors) -> :device_identity_conflict
+        true -> nil
+      end
+    end
+
+    defp attested_taken?(errors),
+      do: Keyword.has_key?(errors, :last_attested_mdm_device_id) or Keyword.has_key?(errors, :last_attested_cert_serial)
+
     # A request with the same key that ran at the same time may insert first, and two devices
     # with the same name may race for a slug.
     def insert(changeset, owner_name, key_hash, subject, attempt \\ 1) do
@@ -269,6 +352,7 @@ defmodule PortalAPI.DeviceCertificateController do
       cond do
         Keyword.has_key?(errors, :key_hash) -> {:ok, find_by_key_hash(key_hash, subject)} |> same_type(changeset)
         Keyword.has_key?(errors, :slug) and attempt < 3 -> insert(changeset, owner_name, key_hash, subject, attempt + 1)
+        attested_taken?(errors) -> {:error, :device_identity_conflict}
         true -> error
       end
     end

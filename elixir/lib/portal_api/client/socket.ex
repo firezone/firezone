@@ -673,17 +673,7 @@ defmodule PortalAPI.Client.Socket do
     end
 
     defp put_proof_changes(changeset, proof) do
-      proof.identifiers
-      |> Enum.reduce(changeset, fn {field, value}, cs ->
-        Ecto.Changeset.put_change(cs, field, value)
-      end)
-      |> Ecto.Changeset.put_change(:last_attested_cert_serial, proof.last_attested_cert_serial)
-      |> Ecto.Changeset.put_change(
-        :last_attested_cert_fingerprint,
-        proof.last_attested_cert_fingerprint
-      )
-      |> Ecto.Changeset.put_change(:last_attested_cert_issuer, proof.last_attested_cert_issuer)
-      |> Ecto.Changeset.put_change(:last_attested_at, DateTime.utc_now())
+      Ecto.Changeset.change(changeset, PortalAPI.Client.DeviceTrust.attested_fields(proof))
     end
 
     defp replace_proof(client, proof) do

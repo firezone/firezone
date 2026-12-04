@@ -4,10 +4,14 @@ defmodule PortalAPI.DeviceCertificateControllerTest do
   import Portal.AccountFixtures
   import Portal.ActorFixtures
   import Portal.DeviceFixtures
+  import Portal.DeviceTrustFixtures, only: [pki: 0, client_cert: 2]
   import Portal.SiteFixtures
   import Portal.TokenFixtures
+  import Portal.TrustAnchorFixtures
 
   alias Portal.DeviceCA
+
+  @mdm_device_id "5f2e7b7a-9d54-4bd2-9d4f-8f6c2a01f9d3"
 
   setup do
     %{account: account_fixture()}
@@ -192,6 +196,94 @@ defmodule PortalAPI.DeviceCertificateControllerTest do
       assert json_response(conn, 429)
       assert get_resp_header(conn, "retry-after") == ["10"]
     end
+  end
+
+  describe "create/2 on the mutual-TLS host" do
+    setup %{account: account} do
+      Portal.Config.put_env_override(:portal, :mtls_external_url, "https://mtls.firezone.test/")
+      pki = pki()
+      trust_anchor_fixture(account: account, certs: [pki.ca_der])
+      actor = actor_fixture(account: account)
+
+      %{pki: pki, actor: actor, token: encode_token(client_token_fixture(account: account, actor: actor))}
+    end
+
+    test "gives the key to the device of the MDM certificate", %{conn: conn, account: account} = context do
+      client = client_fixture(account: account, actor: context.actor, last_attested_mdm_device_id: @mdm_device_id)
+      {point, private_key} = device_key()
+
+      conn = conn |> mtls(client_cert(context.pki, :rsa)) |> request(context.token, csr(point, private_key))
+
+      assert certificate_device_id(conn, account) == client.id
+      assert Repo.get_by!(Portal.Device, id: client.id).key_hash == DeviceCA.key_hash(point)
+    end
+
+    test "gives the MDM identity to the device of the key", %{conn: conn, account: account} = context do
+      {point, private_key} = device_key()
+      device_id = conn |> request(context.token, csr(point, private_key)) |> certificate_device_id(account)
+
+      assert conn
+             |> mtls(client_cert(context.pki, :rsa))
+             |> request(context.token, csr(point, private_key))
+             |> certificate_device_id(account) == device_id
+
+      device = Repo.get_by!(Portal.Device, id: device_id)
+      assert device.last_attested_mdm_device_id == @mdm_device_id
+      assert device.last_attested_device_serial == "C02XK1ZGJGH5"
+    end
+
+    test "makes one device for a new key and a new MDM certificate", %{conn: conn, account: account} = context do
+      {point, private_key} = device_key()
+
+      device_id =
+        conn
+        |> mtls(client_cert(context.pki, :rsa))
+        |> request(context.token, csr(point, private_key))
+        |> certificate_device_id(account)
+
+      device = Repo.get_by!(Portal.Device, id: device_id)
+      assert device.key_hash == DeviceCA.key_hash(point)
+      assert device.last_attested_mdm_device_id == @mdm_device_id
+    end
+
+    test "refuses an MDM certificate and a key of different devices", %{conn: conn, account: account} = context do
+      client_fixture(account: account, actor: context.actor, last_attested_mdm_device_id: @mdm_device_id)
+      {point, private_key} = device_key()
+      conn |> request(context.token, csr(point, private_key)) |> certificate_device_id(account)
+
+      assert %{"code" => "device_identity_conflict"} =
+               conn
+               |> mtls(client_cert(context.pki, :rsa))
+               |> request(context.token, csr(point, private_key))
+               |> json_response(409)
+    end
+
+    test "refuses a certificate that is not trusted", %{conn: conn} = context do
+      {point, private_key} = device_key()
+
+      assert %{"code" => "device_untrusted"} =
+               conn
+               |> mtls(client_cert(context.pki, :untrusted))
+               |> request(context.token, csr(point, private_key))
+               |> json_response(403)
+    end
+
+    test "renews with the device's own certificate", %{conn: conn, account: account} = context do
+      {point, private_key} = device_key()
+      first = request(conn, context.token, csr(point, private_key))
+      device_id = certificate_device_id(first, account)
+      %{"certificate" => certificate} = json_response(first, 200)
+
+      assert conn
+             |> mtls(der(certificate))
+             |> request(context.token, csr(point, private_key))
+             |> certificate_device_id(account) == device_id
+    end
+  end
+
+  defp mtls(conn, der) do
+    %{conn | host: "mtls.firezone.test", port: 443}
+    |> Plug.Test.put_peer_data(%{address: {127, 0, 0, 1}, port: 443, ssl_cert: der})
   end
 
   defp request(conn, token, csr, params \\ []) do
