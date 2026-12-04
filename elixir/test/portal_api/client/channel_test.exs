@@ -393,6 +393,90 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "resource_deleted", ^dns_resource_id
     end
 
+    test "deletes the grants whose policy does not hold for this connection", %{
+      account: account,
+      actor: actor,
+      group: group,
+      membership: membership,
+      client: client,
+      subject: subject,
+      site: site,
+      gateway: gateway,
+      dns_resource: dns_resource,
+      dns_resource_policy: dns_resource_policy
+    } do
+      office_resource = dns_resource_fixture(account: account, site: site)
+
+      office_policy =
+        policy_fixture(
+          account: account,
+          group: group,
+          resource: office_resource,
+          conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}]
+        )
+
+      grant_attrs = [
+        account: account,
+        actor: actor,
+        client: client,
+        gateway: gateway,
+        group: group,
+        membership: membership
+      ]
+
+      office_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: office_resource, policy: office_policy])
+
+      kept_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: dns_resource, policy: dns_resource_policy])
+
+      subject = %{subject | context: %{subject.context | remote_ip: {198, 51, 100, 7}}}
+      join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      refute Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: office_grant.id)
+      assert Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: kept_grant.id)
+    end
+
+    test "keeps a grant whose address condition still holds", %{
+      account: account,
+      actor: actor,
+      group: group,
+      membership: membership,
+      client: client,
+      subject: subject,
+      site: site,
+      gateway: gateway
+    } do
+      office_resource = dns_resource_fixture(account: account, site: site)
+
+      office_policy =
+        policy_fixture(
+          account: account,
+          group: group,
+          resource: office_resource,
+          conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}]
+        )
+
+      office_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
+          account: account,
+          actor: actor,
+          client: client,
+          gateway: gateway,
+          group: group,
+          membership: membership,
+          resource: office_resource,
+          policy: office_policy
+        )
+
+      subject = %{subject | context: %{subject.context | remote_ip: {192, 0, 2, 7}}}
+      join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      assert Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: office_grant.id)
+    end
+
     test "disconnects when the actor is disabled before it joins", %{
       actor: actor,
       client: client,
@@ -1475,6 +1559,48 @@ defmodule PortalAPI.Client.ChannelTest do
                account_id: account.id,
                id: authorization.id
              )
+    end
+
+    test "cuts the session through its certificate group when the device row names another certificate",
+         %{account: account, client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
+      join_channel(client, subject, attestation: attestation)
+      assert_push "init", _init_payload
+
+      refute fetch_device!(client).last_attested_cert_serial == attestation.serial
+
+      assert :ok =
+               PG.deliver(
+                 PG.certificate_key(account.id, attestation.issuer, attestation.serial),
+                 {:certificate_revoked, attestation.issuer, attestation.serial}
+               )
+
+      assert_push "disconnect", %{reason: "certificate_revoked"}
+      assert_receive :socket_drain
+    end
+
+    test "disconnects at its first registration when the session certificate is already revoked", %{
+      account: account,
+      client: client,
+      subject: subject
+    } do
+      Process.flag(:trap_exit, true)
+      attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
+
+      crl_revocation_fixture(
+        account: account,
+        issuer: attestation.issuer,
+        serial: attestation.serial,
+        distribution_point: "http://crl.example.test/ca.crl"
+      )
+
+      assert {:shutdown, _call} = catch_exit(join_channel(client, subject, attestation: attestation))
+
+      assert_push "disconnect", %{reason: "certificate_revoked"}
+      assert_receive :socket_drain
+      assert_receive {:EXIT, _pid, :shutdown}
+      refute_push "init", _init_payload
     end
 
     test "reconnects an attested session when a trust anchor certificate is deleted", %{
@@ -3647,6 +3773,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
         account: account,
+        actor: subject.actor,
         client: client,
         gateway: gateway
       )
@@ -4102,6 +4229,7 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client = client_fixture(account: account) |> fetch_device!()
       Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
         account: account,
+        actor: subject.actor,
         client: client,
         gateway: target_client
       )
@@ -4514,6 +4642,87 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:reject_access, %Portal.PolicyAuthorization{} = pa}, 500
       assert pa.initiating_device_id == client_id
       assert pa.resource_id == resource_id
+    end
+
+    test "writes a grant whose policy, resource and device are unchanged at its flush", ctx do
+      %{account: account, dns_resource: resource, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      refute_receive {:reject_access, %Portal.PolicyAuthorization{}}, 200
+      assert [_grant] = Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id))
+    end
+
+    test "rejects a grant whose policy is disabled before its flush", ctx do
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      policy |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose policy changed after the channel decided it", ctx do
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      policy
+      |> Ecto.Changeset.change(conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}])
+      |> Repo.update!()
+
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose resource changed after the channel decided it", ctx do
+      %{dns_resource: resource, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      resource |> Ecto.Changeset.change(address: "moved.example.com") |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose device is unverified before its flush", ctx do
+      %{dns_resource: resource, client: client, subject: subject} = ctx
+
+      client = client |> Ecto.Changeset.change(verified_at: DateTime.utc_now()) |> Repo.update!()
+
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      client |> Ecto.Changeset.change(verified_at: nil) |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
     end
 
     test "returns online gateway connected to an internet resource", %{
@@ -10547,5 +10756,20 @@ defmodule PortalAPI.Client.ChannelTest do
     start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
   end
 
+  defp connect_flow_peers(%{global_relay: relay, gateway: gateway, gateway_token: gateway_token}) do
+    :ok = Portal.Presence.Relays.connect(relay)
+    :ok = PG.register(gateway.id)
+    :ok = connect_gateway_presence(gateway, gateway_token.id)
+  end
 
+  defp assert_lapsed_grant_rejected(%{account: account, client: client, dns_resource: resource}) do
+    client_id = client.id
+    resource_id = resource.id
+
+    assert_receive {:reject_access,
+                    %Portal.PolicyAuthorization{initiating_device_id: ^client_id, resource_id: ^resource_id}},
+                   500
+
+    assert Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id)) == []
+  end
 end

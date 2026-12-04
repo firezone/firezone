@@ -166,7 +166,7 @@ defmodule Portal.Ocsp.Sync do
       :ok
     else
       Database.put_status(endpoint, serial, status)
-      if newly_revoked?(status, previous), do: notify(endpoint, serial)
+      if status.status == :revoked, do: notify(endpoint, serial)
       :ok
     end
   end
@@ -179,16 +179,15 @@ defmodule Portal.Ocsp.Sync do
     DateTime.compare(incoming, cached) == :lt
   end
 
-  defp newly_revoked?(%{status: :revoked}, nil), do: true
-  defp newly_revoked?(%{status: :revoked}, %{status: status}), do: status != "revoked"
-  defp newly_revoked?(_status, _previous), do: false
-
   # The same message the list path sends, so a session riding on the revoked
-  # certificate is cut rather than waiting for the device to reconnect.
+  # certificate is cut rather than waiting for the device to reconnect. It is
+  # sent for every revoked answer, so a run that stopped after storing one still
+  # has its sessions cut by the next.
   defp notify(endpoint, serial) do
-    Enum.each(Database.devices_with_serial(endpoint, serial), fn device ->
-      Portal.PG.deliver(device.id, {:certificate_revoked, endpoint.issuer, serial})
-    end)
+    Portal.PG.deliver(
+      Portal.PG.certificate_key(endpoint.account_id, endpoint.issuer, serial),
+      {:certificate_revoked, endpoint.issuer, serial}
+    )
   end
 
   # A responder that has no record of a certificate our own anchor issued is
@@ -337,16 +336,6 @@ defmodule Portal.Ocsp.Sync do
       )
       |> Safe.unscoped()
       |> Safe.one()
-    end
-
-    def devices_with_serial(endpoint, serial) do
-      from(d in Portal.Device,
-        where: d.account_id == ^endpoint.account_id,
-        where: d.last_attested_cert_issuer == ^endpoint.issuer,
-        where: d.last_attested_cert_serial == ^serial
-      )
-      |> Safe.unscoped()
-      |> Safe.all()
     end
 
     def put_status(endpoint, serial, status) do
