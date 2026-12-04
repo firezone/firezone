@@ -16,7 +16,7 @@ defmodule Portal.DeviceCA do
   @doc "Creates the account's key, or a new version of it, and returns it with its public key."
   @callback create_key(account_id :: Ecto.UUID.t()) :: {:ok, new_key()} | {:error, term()}
 
-  @doc "Signs a SHA-256 digest with the key and returns the DER ECDSA signature."
+  @doc "Signs a SHA-384 digest with the key and returns the DER ECDSA signature."
   @callback sign(key :: key(), digest :: binary()) :: {:ok, binary()} | {:error, term()}
 
   @doc "Deletes the account's key. A key that does not exist is already deleted."
@@ -24,8 +24,9 @@ defmodule Portal.DeviceCA do
 
   @ec_public_key {1, 2, 840, 10_045, 2, 1}
   @p256 {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}}
+  @p384 {:namedCurve, {1, 3, 132, 0, 34}}
   @ecdsa_with_sha256_oid {1, 2, 840, 10_045, 4, 3, 2}
-  @ecdsa_with_sha256 {:SignatureAlgorithm, @ecdsa_with_sha256_oid, :asn1_NOVALUE}
+  @ecdsa_with_sha384 {:SignatureAlgorithm, {1, 2, 840, 10_045, 4, 3, 3}, :asn1_NOVALUE}
   @common_name {2, 5, 4, 3}
   @organization {2, 5, 4, 10}
   @basic_constraints {2, 5, 29, 19}
@@ -71,7 +72,7 @@ defmodule Portal.DeviceCA do
   end
 
   @doc """
-  Issues a device certificate for the P-256 key in a CSR, signed by the account's CA. The
+  Issues a device certificate for the P-256 key in a CSR, signed by the account's P-384 CA. The
   certificate names the key, not a device: the key binds to a device row when the device
   connects. Returns the certificate with the CA certificate and the hash of the key.
   """
@@ -143,14 +144,14 @@ defmodule Portal.DeviceCA do
     end
   end
 
-  defp self_signed_certificate(adapter, account_id, key, {{:ECPoint, point}, @p256} = public_key) do
+  defp self_signed_certificate(adapter, account_id, key, {{:ECPoint, point}, @p384} = public_key) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     name = ca_name(account_id)
 
     tbs =
-      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha256, name,
+      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha384, name,
        {:Validity, x509_time(now), x509_time(DateTime.add(now, @ca_lifetime_days, :day))}, name,
-       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p256}, {:ECPoint, point}},
+       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p384}, {:ECPoint, point}},
        :asn1_NOVALUE, :asn1_NOVALUE,
        [
          {:Extension, @basic_constraints, true, {:BasicConstraints, true, 0}},
@@ -158,11 +159,11 @@ defmodule Portal.DeviceCA do
          {:Extension, @subject_key_identifier, false, key_identifier(point)}
        ]}
 
-    digest = :crypto.hash(:sha256, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
+    digest = :crypto.hash(:sha384, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
 
     with {:ok, signature} <- adapter.sign(key, digest),
          :ok <- verify(digest, signature, public_key) do
-      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha256, signature}, :otp)}
+      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha384, signature}, :otp)}
     end
   end
 
@@ -176,7 +177,7 @@ defmodule Portal.DeviceCA do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     tbs =
-      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha256, ca_name,
+      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha384, ca_name,
        {:Validity, x509_time(DateTime.add(now, -@clock_skew_seconds)),
         x509_time(DateTime.add(now, @device_lifetime_days, :day))},
        {:rdnSequence,
@@ -192,12 +193,12 @@ defmodule Portal.DeviceCA do
           {:AuthorityKeyIdentifier, key_identifier(ca_point), :asn1_NOVALUE, :asn1_NOVALUE}}
        ]}
 
-    digest = :crypto.hash(:sha256, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
+    digest = :crypto.hash(:sha384, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
     key = %{key_id: ca.key_id, private_key: ca.private_key}
 
     with {:ok, signature} <- adapter.sign(key, digest),
-         :ok <- verify(digest, signature, {{:ECPoint, ca_point}, @p256}) do
-      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha256, signature}, :otp)}
+         :ok <- verify(digest, signature, {{:ECPoint, ca_point}, @p384}) do
+      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha384, signature}, :otp)}
     end
   end
 
@@ -250,7 +251,7 @@ defmodule Portal.DeviceCA do
   end
 
   defp verify(digest, signature, public_key) do
-    if :public_key.verify({:digest, digest}, :sha256, signature, public_key),
+    if :public_key.verify({:digest, digest}, :sha384, signature, public_key),
       do: :ok,
       else: {:error, :bad_signature}
   end
