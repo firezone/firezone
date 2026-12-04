@@ -394,11 +394,8 @@ defmodule PortalAPI.Client.Protocol do
     handle_info(:disconnect, socket)
   end
 
-  # A CA revoked a certificate. The session is only cut if it is the one this
-  # connection actually presented: the device columns the sync job matched on
-  # record the last certificate a device ever showed, so a device that attested
-  # once and has since been connecting without a certificate would otherwise be
-  # dropped over a certificate it is not using.
+  # A CA revoked the certificate this connection presented. It arrives through
+  # the certificate group the channel joined at registration.
   #
   # Its authorizations go too. The tunnel is being torn down either way, so the
   # client has to re-authorize on its next connect regardless, and nothing else
@@ -2720,14 +2717,21 @@ Relays.render(relays, relay_owner(socket)),
       {:joined, socket, previous_pid} ->
         :ok = register_device(socket)
         :ok = PG.join(socket.assigns.subject.credential.id)
+        :ok = join_certificate(socket)
 
-        # The account CDC subscription is already active. Checking current state
-        # after subscribing closes the connect race: an earlier change is seen
-        # here, while a later one arrives through the CDC-derived broadcast.
-        if trust_anchor_kept?(socket) do
-          register_session(socket, previous_pid)
-        else
-          Session.close_transport(socket)
+        # The account CDC subscription and the certificate group are already
+        # joined. Checking current state after that closes the connect race: an
+        # earlier change is seen here, while a later one is delivered.
+        cond do
+          not trust_anchor_kept?(socket) ->
+            Session.close_transport(socket)
+
+          certificate_revoked?(socket) ->
+            %{issuer: issuer, serial: serial} = socket.assigns.attestation
+            handle_info({:certificate_revoked, issuer, serial}, socket)
+
+          true ->
+            register_session(socket, previous_pid)
         end
 
       result ->
@@ -2809,19 +2813,12 @@ Relays.render(relays, relay_owner(socket)),
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deletion or certificate revocation sent while the scope was down
-  # missed its PG delivery.
+  # A token deletion sent while the scope was down missed its PG delivery.
   defp register_session(socket, _current_pid) do
-    cond do
-      not client_token_kept?(socket) ->
-        handle_info(:disconnect, socket)
-
-      certificate_revoked?(socket) ->
-        %{issuer: issuer, serial: serial} = socket.assigns.attestation
-        handle_info({:certificate_revoked, issuer, serial}, socket)
-
-      true ->
-        {:noreply, socket}
+    if client_token_kept?(socket) do
+      {:noreply, socket}
+    else
+      handle_info(:disconnect, socket)
     end
   end
 
@@ -2834,6 +2831,11 @@ Relays.render(relays, relay_owner(socket)),
     do: Database.certificate_revoked?(socket.assigns.client.account_id, issuer, serial)
 
   defp certificate_revoked?(_socket), do: false
+
+  defp join_certificate(%{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket),
+    do: PG.join(PG.certificate_key(socket.assigns.client.account_id, issuer, serial))
+
+  defp join_certificate(_socket), do: :ok
 
   defp track_presence(socket) do
     range = proto_range(socket)

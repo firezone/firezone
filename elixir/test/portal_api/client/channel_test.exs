@@ -1477,6 +1477,48 @@ defmodule PortalAPI.Client.ChannelTest do
              )
     end
 
+    test "cuts the session through its certificate group when the device row names another certificate",
+         %{account: account, client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
+      join_channel(client, subject, attestation: attestation)
+      assert_push "init", _init_payload
+
+      refute fetch_device!(client).last_attested_cert_serial == attestation.serial
+
+      assert :ok =
+               PG.deliver(
+                 PG.certificate_key(account.id, attestation.issuer, attestation.serial),
+                 {:certificate_revoked, attestation.issuer, attestation.serial}
+               )
+
+      assert_push "disconnect", %{reason: "certificate_revoked"}
+      assert_receive :socket_drain
+    end
+
+    test "disconnects at its first registration when the session certificate is already revoked", %{
+      account: account,
+      client: client,
+      subject: subject
+    } do
+      Process.flag(:trap_exit, true)
+      attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
+
+      crl_revocation_fixture(
+        account: account,
+        issuer: attestation.issuer,
+        serial: attestation.serial,
+        distribution_point: "http://crl.example.test/ca.crl"
+      )
+
+      assert {:shutdown, _call} = catch_exit(join_channel(client, subject, attestation: attestation))
+
+      assert_push "disconnect", %{reason: "certificate_revoked"}
+      assert_receive :socket_drain
+      assert_receive {:EXIT, _pid, :shutdown}
+      refute_push "init", _init_payload
+    end
+
     test "reconnects an attested session when a trust anchor certificate is deleted", %{
       account: account,
       client: client,
