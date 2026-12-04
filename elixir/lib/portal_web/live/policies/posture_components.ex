@@ -59,7 +59,7 @@ defmodule PortalWeb.Policies.PostureComponents do
         <div>
           <p class="text-xs font-semibold text-body">Device trust</p>
           <p class="text-xs text-subtle">
-            Let in only devices that prove who they are with a certificate
+            Only allow managed devices that carry your organization's certificate.
           </p>
           <p :if={not @state.trust_anchors?} class="text-xs text-subtle">
             Add a
