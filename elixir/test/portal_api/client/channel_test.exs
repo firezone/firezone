@@ -393,6 +393,90 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "resource_deleted", ^dns_resource_id
     end
 
+    test "deletes the grants whose policy does not hold for this connection", %{
+      account: account,
+      actor: actor,
+      group: group,
+      membership: membership,
+      client: client,
+      subject: subject,
+      site: site,
+      gateway: gateway,
+      dns_resource: dns_resource,
+      dns_resource_policy: dns_resource_policy
+    } do
+      office_resource = dns_resource_fixture(account: account, site: site)
+
+      office_policy =
+        policy_fixture(
+          account: account,
+          group: group,
+          resource: office_resource,
+          conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}]
+        )
+
+      grant_attrs = [
+        account: account,
+        actor: actor,
+        client: client,
+        gateway: gateway,
+        group: group,
+        membership: membership
+      ]
+
+      office_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: office_resource, policy: office_policy])
+
+      kept_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: dns_resource, policy: dns_resource_policy])
+
+      subject = %{subject | context: %{subject.context | remote_ip: {198, 51, 100, 7}}}
+      join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      refute Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: office_grant.id)
+      assert Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: kept_grant.id)
+    end
+
+    test "keeps a grant whose address condition still holds", %{
+      account: account,
+      actor: actor,
+      group: group,
+      membership: membership,
+      client: client,
+      subject: subject,
+      site: site,
+      gateway: gateway
+    } do
+      office_resource = dns_resource_fixture(account: account, site: site)
+
+      office_policy =
+        policy_fixture(
+          account: account,
+          group: group,
+          resource: office_resource,
+          conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}]
+        )
+
+      office_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
+          account: account,
+          actor: actor,
+          client: client,
+          gateway: gateway,
+          group: group,
+          membership: membership,
+          resource: office_resource,
+          policy: office_policy
+        )
+
+      subject = %{subject | context: %{subject.context | remote_ip: {192, 0, 2, 7}}}
+      join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      assert Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: office_grant.id)
+    end
+
     test "disconnects when the actor is disabled before it joins", %{
       actor: actor,
       client: client,
@@ -3647,6 +3731,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
         account: account,
+        actor: subject.actor,
         client: client,
         gateway: gateway
       )
@@ -4102,6 +4187,7 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client = client_fixture(account: account) |> fetch_device!()
       Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
         account: account,
+        actor: subject.actor,
         client: client,
         gateway: target_client
       )
