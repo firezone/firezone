@@ -19,7 +19,7 @@ defmodule Portal.AuthProvider do
   schema "auth_providers" do
     belongs_to :account, Portal.Account, primary_key: true
     field :id, :binary_id, primary_key: true
-    field :type, Ecto.Enum, values: ~w[google github okta entra oidc email_otp userpass x509]a
+    field :type, Ecto.Enum, values: ~w[google github okta entra oidc email_otp userpass]a
 
     has_one :email_otp_auth_provider, Portal.EmailOTP.AuthProvider,
       references: :id,
