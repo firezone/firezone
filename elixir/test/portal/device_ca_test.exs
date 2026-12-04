@@ -15,11 +15,12 @@ defmodule Portal.DeviceCATest do
       assert :public_key.pkix_is_self_signed(ca.certificate)
 
       certificate = :public_key.pkix_decode_cert(ca.certificate, :otp)
-      assert {:ok, {{:ECPoint, <<4, _x::binary-size(32), _y::binary-size(32)>>}, {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}}} =
+      assert {:ok, {{:ECPoint, <<4, _x::binary-size(48), _y::binary-size(48)>>}, {:namedCurve, {1, 3, 132, 0, 34}}} =
                public_key} = Portal.Crypto.X509.subject_public_key(certificate)
 
       assert :public_key.pkix_verify(ca.certificate, public_key)
 
+      assert Portal.Crypto.X509.signature_algorithm(certificate) == "ecdsa-with-SHA384"
       assert Portal.Crypto.X509.ca_certificate?(certificate)
       assert Portal.Crypto.X509.key_cert_sign_allowed?(certificate)
       assert Portal.Crypto.X509.subject_common_name(certificate) == "Firezone device CA " <> account.id
@@ -90,7 +91,10 @@ defmodule Portal.DeviceCATest do
       assert key_hash == :crypto.hash(:sha256, point)
 
       otp = :public_key.pkix_decode_cert(certificate, :otp)
-      assert {:ok, {{:ECPoint, ^point}, _curve}} = Portal.Crypto.X509.subject_public_key(otp)
+      assert {:ok, {{:ECPoint, ^point}, {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}}}} =
+               Portal.Crypto.X509.subject_public_key(otp)
+
+      assert Portal.Crypto.X509.signature_algorithm(otp) == "ecdsa-with-SHA384"
       assert Portal.Crypto.X509.subject_common_name(otp) == Base.encode16(key_hash, case: :lower)
       assert Portal.Crypto.X509.client_auth_eku?(otp)
       refute Portal.Crypto.X509.ca_certificate?(otp)
@@ -154,10 +158,10 @@ defmodule Portal.DeviceCATest do
   describe "Local" do
     test "signs with the key it created" do
       {:ok, %{public_key: public_key} = key} = DeviceCA.Local.create_key(Ecto.UUID.generate())
-      digest = :crypto.hash(:sha256, "message")
+      digest = :crypto.hash(:sha384, "message")
 
       {:ok, signature} = DeviceCA.Local.sign(key, digest)
-      assert :public_key.verify({:digest, digest}, :sha256, signature, public_key)
+      assert :public_key.verify({:digest, digest}, :sha384, signature, public_key)
     end
 
     test "gives each account its own key" do
@@ -168,7 +172,7 @@ defmodule Portal.DeviceCATest do
     end
 
     test "signs only with a key from the database" do
-      assert DeviceCA.Local.sign(%{key_id: "https://vault.example.test/keys/a/1", private_key: nil}, :crypto.hash(:sha256, "")) ==
+      assert DeviceCA.Local.sign(%{key_id: "https://vault.example.test/keys/a/1", private_key: nil}, :crypto.hash(:sha384, "")) ==
                {:error, :unknown_key}
     end
   end

@@ -7,7 +7,7 @@ defmodule Portal.DeviceCA.Local do
   @impl true
   def create_key(_account_id) do
     {:ECPrivateKey, _version, _private, parameters, point, _attributes} =
-      private_key = :public_key.generate_key({:namedCurve, :secp256r1})
+      private_key = :public_key.generate_key({:namedCurve, :secp384r1})
 
     {:ok,
      %{
@@ -19,7 +19,7 @@ defmodule Portal.DeviceCA.Local do
 
   @impl true
   def sign(%{private_key: private_key}, digest) when is_binary(private_key) do
-    {:ok, :public_key.sign({:digest, digest}, :sha256, :public_key.der_decode(:ECPrivateKey, private_key))}
+    {:ok, :public_key.sign({:digest, digest}, :sha384, :public_key.der_decode(:ECPrivateKey, private_key))}
   end
 
   def sign(_key, _digest), do: {:error, :unknown_key}
