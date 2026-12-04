@@ -49,7 +49,8 @@ defmodule Portal.DeviceCATest do
       account = account_fixture()
       {:ok, _ca} = DeviceCA.ensure(account.id)
 
-      assert PortalAPI.Client.DeviceTrust.Database.fetch_anchors(account.id) == []
+      subject = Portal.SubjectFixtures.subject_fixture(account: account, type: :client)
+      assert PortalAPI.Client.DeviceTrust.Database.fetch_anchors(subject) == []
       refute Portal.Policy.Database.trust_anchors?(account.id)
     end
 

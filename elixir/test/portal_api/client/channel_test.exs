@@ -10,7 +10,6 @@ defmodule PortalAPI.Client.ChannelTest do
 
   import Portal.AccountFixtures
   import Portal.ActorFixtures
-  import Portal.AuthProviderFixtures
   import Portal.DeviceFixtures
   import Portal.GroupFixtures
   import Portal.IdentityFixtures
@@ -149,40 +148,6 @@ defmodule PortalAPI.Client.ChannelTest do
 
   defp put_user_agent(subject, user_agent) do
     %{subject | context: %{subject.context | user_agent: user_agent}}
-  end
-
-  defp assert_x509_account_disable_disconnects_channel(
-         %{account: account, client: client, subject: subject},
-         channel
-       ) do
-    Process.flag(:trap_exit, true)
-    provider = x509_provider_fixture(account: account, is_disabled: false)
-
-    credential = %Portal.Authentication.Credential.X509{
-      id: Ecto.UUID.generate(),
-      auth_provider_id: provider.id
-    }
-
-    join_channel(client, %{subject | credential: credential}, channel: channel)
-    assert_push "init", _init_payload
-
-    account |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
-
-    old_data = %{
-      "id" => account.id,
-      "is_disabled" => false
-    }
-
-    assert :ok =
-             Portal.Changes.Hooks.Accounts.on_update(
-               1,
-               old_data,
-               %{old_data | "is_disabled" => true}
-             )
-
-    assert_push "disconnect", %{reason: "token_expired"}
-    assert_receive :socket_drain
-    assert_receive {:EXIT, _pid, :shutdown}
   end
 
   defp gateway_authorization_generation(channel_pid, resource_id) do
@@ -1478,86 +1443,6 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
-    test "disconnects an X.509 channel when actor CDC reports it disabled", %{
-      account: account,
-      actor: actor,
-      client: client,
-      subject: subject
-    } do
-      Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
-
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
-
-      join_channel(client, %{subject | credential: credential})
-      assert_push "init", _init_payload
-
-      actor |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
-
-      old_data = %{
-        "id" => actor.id,
-        "account_id" => account.id,
-        "type" => actor.type,
-        "is_disabled" => false
-      }
-
-      assert :ok =
-               Portal.Changes.Hooks.Actors.on_update(
-                 1,
-                 old_data,
-                 %{old_data | "is_disabled" => true}
-               )
-
-      assert_push "disconnect", %{reason: "token_expired"}
-      assert_receive {:EXIT, _pid, :shutdown}
-    end
-
-    test "disconnects an X.509 channel when provider CDC reports it disabled", %{
-      account: account,
-      client: client,
-      subject: subject
-    } do
-      Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
-
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
-
-      join_channel(client, %{subject | credential: credential})
-      assert_push "init", _init_payload
-
-      provider |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
-
-      old_data = %{
-        "id" => provider.id,
-        "account_id" => account.id,
-        "is_disabled" => false
-      }
-
-      assert :ok =
-               Portal.Changes.Hooks.X509AuthProviders.on_update(
-                 1,
-                 old_data,
-                 %{old_data | "is_disabled" => true}
-               )
-
-      assert_push "disconnect", %{reason: "token_expired"}
-      assert_receive {:EXIT, _pid, :shutdown}
-    end
-
-    test "disconnects an X.509 v1 channel when account CDC reports it disabled", context do
-      assert_x509_account_disable_disconnects_channel(context, PortalAPI.Client.Channel)
-    end
-
-    test "disconnects an X.509 v2 channel when account CDC reports it disabled", context do
-      assert_x509_account_disable_disconnects_channel(context, PortalAPI.Client.V2.Channel)
-    end
-
     test "cuts the session when its own certificate is revoked", %{
       account: account,
       client: client,
@@ -1590,33 +1475,6 @@ defmodule PortalAPI.Client.ChannelTest do
                account_id: account.id,
                id: authorization.id
              )
-    end
-
-    test "reconnects an X.509 session when a trust anchor certificate is deleted", %{
-      account: account,
-      client: client,
-      subject: subject
-    } do
-      Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
-
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
-
-      join_channel(client, %{subject | credential: credential})
-      assert_push "init", _init_payload
-
-      assert :ok =
-               Portal.Changes.Hooks.TrustAnchorCertificates.on_delete(1, %{
-                 "id" => Ecto.UUID.generate(),
-                 "account_id" => account.id
-               })
-
-      refute_push "disconnect", %{}
-      assert_receive :socket_drain
-      assert_receive {:EXIT, _pid, :shutdown}
     end
 
     test "reconnects an attested session when a trust anchor certificate is deleted", %{
@@ -1654,32 +1512,6 @@ defmodule PortalAPI.Client.ChannelTest do
 
       refute_receive :socket_drain
       assert Process.alive?(socket.channel_pid)
-    end
-
-    test "reconnects an X.509 session that joins after its trust anchor certificate is deleted",
-         %{account: account, client: client, subject: subject} do
-      Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
-      trust_anchor = trust_anchor_fixture(account: account)
-      certificate_ids = Enum.map(trust_anchor.certificates, & &1.id)
-      Repo.delete!(trust_anchor)
-
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
-
-      assert {:shutdown, _call} =
-               catch_exit(
-                 join_channel(client, %{subject | credential: credential},
-                   attestation: %{issuer: <<"i">>, serial: "AABBCC"},
-                   trust_anchor_certificate_ids: certificate_ids
-                 )
-               )
-
-      assert_receive :socket_drain
-      assert_receive {:EXIT, _pid, :shutdown}
-      refute_push "init", _init_payload
     end
 
     test "reconnects an attested session that joins after its trust anchor certificate is deleted",

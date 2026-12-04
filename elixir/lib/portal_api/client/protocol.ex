@@ -2062,47 +2062,6 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  # X.509 AUTH PROVIDERS
-
-  defp handle_change(
-         %Change{
-           op: :update,
-           old_struct: %Portal.X509.AuthProvider{
-             id: auth_provider_id,
-             is_disabled: false
-           },
-           struct: %Portal.X509.AuthProvider{
-             id: auth_provider_id,
-             is_disabled: true
-           }
-         },
-         %{
-           assigns: %{
-             subject: %{
-               credential: %Credential.X509{auth_provider_id: auth_provider_id}
-             }
-           }
-         } = socket
-       ) do
-    handle_info(:disconnect, socket)
-  end
-
-  defp handle_change(
-         %Change{
-           op: :delete,
-           old_struct: %Portal.X509.AuthProvider{id: auth_provider_id}
-         },
-         %{
-           assigns: %{
-             subject: %{
-               credential: %Credential.X509{auth_provider_id: auth_provider_id}
-             }
-           }
-         } = socket
-       ) do
-    handle_info(:disconnect, socket)
-  end
-
   # ACCOUNTS
 
   defp handle_change(
@@ -2765,10 +2724,10 @@ Relays.render(relays, relay_owner(socket)),
         # The account CDC subscription is already active. Checking current state
         # after subscribing closes the connect race: an earlier change is seen
         # here, while a later one arrives through the CDC-derived broadcast.
-        cond do
-          not x509_session_enabled?(socket) -> handle_info(:disconnect, socket)
-          not trust_anchor_kept?(socket) -> Session.close_transport(socket)
-          true -> register_session(socket, previous_pid)
+        if trust_anchor_kept?(socket) do
+          register_session(socket, previous_pid)
+        else
+          Session.close_transport(socket)
         end
 
       result ->
@@ -2812,19 +2771,6 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  defp x509_session_enabled?(%{
-         assigns: %{
-           subject: %{
-             actor: %{id: actor_id},
-             credential: %Credential.X509{auth_provider_id: auth_provider_id}
-           }
-         }
-       }) do
-    Database.x509_session_enabled?(auth_provider_id, actor_id)
-  end
-
-  defp x509_session_enabled?(_socket), do: true
-
   defp expire_attestation(%{assigns: %{client: %{attested?: true, attested_until: %DateTime{} = attested_until}}} = socket) do
     if DateTime.compare(DateTime.utc_now(), attested_until) == :gt do
       socket
@@ -2837,7 +2783,6 @@ Relays.render(relays, relay_owner(socket)),
 
   defp expire_attestation(socket), do: socket
 
-  defp certificate_session?(%{assigns: %{subject: %{credential: %Credential.X509{}}}}), do: true
   defp certificate_session?(socket), do: not is_nil(socket.assigns[:attestation])
 
   defp trust_anchor_kept?(%{assigns: %{trust_anchor_certificate_ids: [_ | _] = ids}} = socket),
@@ -3092,19 +3037,6 @@ Relays.render(relays, relay_owner(socket)),
   defmodule Database do
     import Ecto.Query, only: [from: 2, dynamic: 1]
     alias Portal.Resource.DeviceMembershipCriteria
-
-    def x509_session_enabled?(auth_provider_id, actor_id) do
-      from(auth_provider in Portal.X509.AuthProvider,
-        join: actor in Portal.Actor,
-        on: actor.account_id == auth_provider.account_id,
-        where: auth_provider.id == ^auth_provider_id,
-        where: auth_provider.is_disabled == false,
-        where: actor.id == ^actor_id,
-        where: actor.is_disabled == false
-      )
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
-    end
 
     def fetch_device_with_actor_and_account(%Device{} = client) do
       from(device in Device,
