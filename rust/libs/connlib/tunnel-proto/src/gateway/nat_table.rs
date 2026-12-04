@@ -125,7 +125,7 @@ impl NatTable {
             .chain(1..src.value())
             .map(|p| Outside(src.with_value(p), outside_dst))
             .find(|outside| !self.table.contains_right(outside))
-            .ok_or(DropReason::NatTableFull)?;
+            .ok_or(DropReason::NatPortsExhausted)?;
 
         self.table.insert(inside, outside);
         self.state_by_inside.insert(inside, EntryState::new(now));

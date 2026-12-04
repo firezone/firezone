@@ -146,6 +146,8 @@ pub enum DropReason {
     ExpiredNatSession,
     #[error("NAT table full")]
     NatTableFull,
+    #[error("NAT ports exhausted")]
+    NatPortsExhausted,
     #[error("Not a Firezone peer")]
     NotAPeer,
     #[error("No peer state")]
