@@ -76,63 +76,70 @@ defmodule Portal.DeviceCATest do
     end
   end
 
-  describe "issue/2" do
-    test "issues a client certificate for the device's key, chained to the account's CA" do
-      account = account_fixture()
+  describe "verify_csr/1" do
+    test "returns the key of a CSR signed with it" do
       {point, private_key} = device_key()
-
-      assert {:ok, %{certificate: certificate, ca_certificate: ca_certificate, key_hash: key_hash}} =
-               DeviceCA.issue(account.id, csr(point, private_key))
-
-      {:ok, ca} = DeviceCA.ensure(account.id)
-      assert ca_certificate == ca.certificate
-      assert {:ok, _result} = :public_key.pkix_path_validation(ca.certificate, [certificate], [])
-      assert key_hash == :crypto.hash(:sha256, point)
-
-      otp = :public_key.pkix_decode_cert(certificate, :otp)
-      assert {:ok, {{:ECPoint, ^point}, _curve}} = Portal.Crypto.X509.subject_public_key(otp)
-      assert Portal.Crypto.X509.subject_common_name(otp) == Base.encode16(key_hash, case: :lower)
-      assert Portal.Crypto.X509.client_auth_eku?(otp)
-      refute Portal.Crypto.X509.ca_certificate?(otp)
-
-      lifetime = DateTime.diff(Portal.Crypto.X509.not_after(otp), Portal.Crypto.X509.not_before(otp), :day)
-      assert lifetime == 90
+      assert DeviceCA.verify_csr(csr(point, private_key)) == {:ok, point}
     end
 
     test "refuses a CSR whose signature does not match its key" do
       {point, _private_key} = device_key()
       {_other_point, other_key} = device_key()
 
-      assert DeviceCA.issue(account_fixture().id, csr(point, other_key)) ==
-               {:error, :invalid_csr}
+      assert DeviceCA.verify_csr(csr(point, other_key)) == {:error, :invalid_csr}
     end
 
     test "refuses a key that is not P-256" do
       {:ECPrivateKey, _, _, curve, point, _} = private_key = :public_key.generate_key({:namedCurve, :secp384r1})
 
-      assert DeviceCA.issue(account_fixture().id, csr(point, private_key, curve)) ==
-               {:error, :unsupported_key}
+      assert DeviceCA.verify_csr(csr(point, private_key, curve)) == {:error, :unsupported_key}
     end
 
     test "refuses bytes that are not a CSR" do
-      assert DeviceCA.issue(account_fixture().id, "not a csr") == {:error, :invalid_csr}
+      assert DeviceCA.verify_csr("not a csr") == {:error, :invalid_csr}
+    end
+  end
+
+  describe "issue/3" do
+    test "issues a client certificate for the device's key, chained to the account's CA" do
+      account = account_fixture()
+      device_id = Ecto.UUID.generate()
+      {point, _private_key} = device_key()
+
+      assert {:ok, %{certificate: certificate, ca_certificate: ca_certificate}} =
+               DeviceCA.issue(account.id, device_id, point)
+
+      {:ok, ca} = DeviceCA.ensure(account.id)
+      assert ca_certificate == ca.certificate
+      assert {:ok, _result} = :public_key.pkix_path_validation(ca.certificate, [certificate], [])
+
+      otp = :public_key.pkix_decode_cert(certificate, :otp)
+      assert {:ok, {{:ECPoint, ^point}, _curve}} = Portal.Crypto.X509.subject_public_key(otp)
+      assert Portal.Crypto.X509.subject_common_name(otp) == Base.encode16(DeviceCA.key_hash(point), case: :lower)
+      assert Portal.Crypto.X509.san_uris(otp) == ["firezone://account/#{account.id}/device/#{device_id}"]
+      assert Portal.Crypto.X509.client_auth_eku?(otp)
+      refute Portal.Crypto.X509.ca_certificate?(otp)
+
+      lifetime = DateTime.diff(Portal.Crypto.X509.not_after(otp), Portal.Crypto.X509.not_before(otp), :day)
+      assert lifetime == 90
     end
   end
 
   describe "verify_certificate/2" do
-    test "returns the key hash and expiry of a certificate from the account's CA" do
+    test "returns the device, key hash and expiry of a certificate from the account's CA" do
       account = account_fixture()
+      device_id = Ecto.UUID.generate()
       key = Portal.DeviceCAFixtures.device_key()
-      certificate = Portal.DeviceCAFixtures.device_certificate(account, key)
+      certificate = Portal.DeviceCAFixtures.device_certificate(account, device_id, key)
       not_after = certificate |> :public_key.pkix_decode_cert(:otp) |> Portal.Crypto.X509.not_after()
 
       assert DeviceCA.verify_certificate(account.id, certificate) ==
-               {:ok, %{key_hash: key.key_hash, not_after: not_after}}
+               {:ok, %{device_id: device_id, key_hash: key.key_hash, not_after: not_after}}
     end
 
     test "tells apart a certificate from another CA" do
       account = account_fixture()
-      certificate = Portal.DeviceCAFixtures.device_certificate(account_fixture())
+      certificate = Portal.DeviceCAFixtures.device_certificate(account_fixture(), Ecto.UUID.generate())
 
       assert {:ok, _ca} = DeviceCA.ensure(account.id)
       assert DeviceCA.verify_certificate(account.id, certificate) == {:error, :not_device_ca_certificate}
@@ -142,13 +149,14 @@ defmodule Portal.DeviceCATest do
 
     test "refuses a certificate from an earlier CA of the account" do
       account = account_fixture()
-      certificate = Portal.DeviceCAFixtures.device_certificate(account)
+      certificate = Portal.DeviceCAFixtures.device_certificate(account, Ecto.UUID.generate())
 
       Repo.delete_all(from(ca in DeviceCertificateAuthority, where: ca.account_id == ^account.id))
       assert {:ok, _ca} = DeviceCA.ensure(account.id)
 
       assert DeviceCA.verify_certificate(account.id, certificate) == {:error, :invalid_device_certificate}
     end
+
   end
 
   describe "Local" do

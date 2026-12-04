@@ -1,12 +1,14 @@
 defmodule PortalAPI.DeviceCertificateController do
   @moduledoc """
-  Issues a device certificate before the device connects. The device sends its token and a CSR
-  for its key. The key binds to a device row only when the device connects with the
-  certificate, so this changes no row.
+  Enrolls a device and issues its certificate before the device connects, as an MDM does for
+  the devices it manages. The device sends its token and a CSR for its key. The key finds the
+  device row, or makes a new one, and the certificate names that row by its id.
   """
   use PortalAPI, :controller
-  alias Portal.{Authentication, DeviceCA}
+  import Ecto.Changeset
+  alias Portal.{Authentication, Device, DeviceCA}
   alias PortalAPI.ProblemDetails
+  alias __MODULE__.Database
 
   # The vault answers in seconds, and a missing CA appears within minutes.
   @vault_retry_after_seconds 10
@@ -15,10 +17,13 @@ defmodule PortalAPI.DeviceCertificateController do
   def create(conn, params) do
     with {:ok, token} <- bearer_token(conn),
          :ok <- rate_limit(conn, token_key(token), :token_refill_rate, :token_capacity),
-         {:ok, account_id} <- authenticate(conn, token),
+         {:ok, owner, subject} <- authenticate(conn, token),
+         account_id = subject.account.id,
          :ok <- rate_limit(conn, "device_certificate:account:" <> account_id, :account_refill_rate, :account_capacity),
          {:ok, csr} <- decode_csr(params),
-         {:ok, issued} <- DeviceCA.issue(account_id, csr) do
+         {:ok, point} <- DeviceCA.verify_csr(csr),
+         {:ok, device} <- enroll(owner, DeviceCA.key_hash(point), params, subject),
+         {:ok, issued} <- DeviceCA.issue(account_id, device.id, point) do
       json(conn, %{
         certificate: Portal.Crypto.X509.pem_encode(issued.certificate),
         ca_certificate: Portal.Crypto.X509.pem_encode(issued.ca_certificate)
@@ -39,18 +44,83 @@ defmodule PortalAPI.DeviceCertificateController do
   # Gateway and Client tokens share a format, so the token itself says which one it is.
   defp authenticate(conn, token) do
     if Authentication.gateway_token?(token) do
-      case Authentication.verify_gateway_token(token) do
-        {:ok, gateway_token} -> {:ok, gateway_token.account_id}
+      context = Authentication.Context.build(conn.remote_ip, user_agent(conn), conn.req_headers, :gateway)
+
+      with {:ok, gateway_token} <- Authentication.verify_gateway_token(token),
+           {:ok, subject} <- Authentication.build_subject(gateway_token, context) do
+        {:ok, gateway_token, subject}
+      else
         {:error, _reason} -> {:error, :invalid_token}
       end
     else
       context = Authentication.Context.build(conn.remote_ip, user_agent(conn), conn.req_headers, :client)
 
       case Authentication.authenticate(token, context) do
-        {:ok, subject} -> {:ok, subject.account.id}
-        {:error, _reason} -> {:error, :invalid_token}
+        {:ok, %{credential: %Authentication.Credential.ClientToken{}} = subject} -> {:ok, :client, subject}
+        _other -> {:error, :invalid_token}
       end
     end
+  end
+
+  # A key that has a device keeps it: renewal and a certificate lost by the device both land on
+  # the same row. A key belongs to the machine, so any user of the account renews a Client.
+  defp enroll(:client, key_hash, params, subject) do
+    case Database.find_by_key_hash(key_hash, subject) do
+      %Device{type: :client} = client -> {:ok, client}
+      %Device{} -> {:error, :device_key_conflict}
+      nil -> insert_client(key_hash, params, subject)
+    end
+  end
+
+  # A token that names one Gateway binds that Gateway's first key.
+  defp enroll(%Portal.DeviceToken{device_id: device_id}, key_hash, _params, subject) when not is_nil(device_id) do
+    with {:ok, gateway} <- Database.fetch_gateway(device_id, subject) do
+      case gateway do
+        %Device{key_hash: ^key_hash} -> {:ok, gateway}
+        %Device{key_hash: nil} -> Database.bind_key(gateway, key_hash, subject)
+        %Device{} -> {:error, :device_key_conflict}
+      end
+    end
+  end
+
+  # A key never moves a Gateway to another site.
+  defp enroll(%Portal.DeviceToken{site_id: site_id}, key_hash, params, subject) do
+    with {:ok, site} <- Database.fetch_site(site_id, subject) do
+      site_id = site.id
+
+      case Database.find_by_key_hash(key_hash, subject) do
+        %Device{type: :gateway, site_device: %{site_id: ^site_id}} = gateway -> {:ok, gateway}
+        %Device{} -> {:error, :device_key_conflict}
+        nil -> insert_gateway(site, key_hash, params, subject)
+      end
+    end
+  end
+
+  defp insert_client(key_hash, params, subject) do
+    %Device{}
+    |> cast(params, [:name])
+    |> put_default_name(&Portal.NameGenerator.generate/0)
+    |> put_change(:type, :client)
+    |> put_change(:account_id, subject.account.id)
+    |> put_change(:key_hash, key_hash)
+    |> Device.changeset()
+    |> Database.insert(Portal.Devices.owner_name(subject.actor), key_hash, subject)
+  end
+
+  defp insert_gateway(site, key_hash, params, subject) do
+    %Device{}
+    |> cast(params, [:name])
+    |> put_default_name(fn -> Portal.Crypto.random_token(5, encoder: :user_friendly) end)
+    |> put_change(:type, :gateway)
+    |> put_change(:account_id, site.account_id)
+    |> put_change(:key_hash, key_hash)
+    |> put_assoc(:site_device, Portal.Devices.site_device_changeset(site))
+    |> Device.changeset()
+    |> Database.insert(nil, key_hash, subject)
+  end
+
+  defp put_default_name(changeset, generate) do
+    if get_field(changeset, :name), do: changeset, else: put_change(changeset, :name, generate.())
   end
 
   defp rate_limit(conn, key, refill_rate_key, capacity_key) do
@@ -88,12 +158,28 @@ defmodule PortalAPI.DeviceCertificateController do
   defp error(conn, :missing_token), do: ProblemDetails.send_with_code(conn, 401, :missing_token, "Missing token")
   defp error(conn, :invalid_token), do: ProblemDetails.send_with_code(conn, 401, :invalid_token, "Invalid token")
 
+  # The token's Site or Gateway was deleted.
+  defp error(conn, :not_found), do: ProblemDetails.send_with_code(conn, 401, :invalid_token, "Invalid token")
+
   defp error(conn, :invalid_csr),
     do: ProblemDetails.send_with_code(conn, 400, :invalid_csr, "The CSR is not a valid, signed request")
 
   defp error(conn, :unsupported_key),
     do: ProblemDetails.send_with_code(conn, 400, :unsupported_key, "The CSR must be for a P-256 key signed with SHA-256")
 
+  defp error(conn, %Ecto.Changeset{} = changeset), do: PortalAPI.Error.handle(conn, {:error, changeset})
+
+  defp error(conn, :device_key_conflict),
+    do: ProblemDetails.send_with_code(conn, 409, :device_key_conflict, "This key belongs to another device")
+
+  defp error(conn, :device_in_use),
+    do: ProblemDetails.send_with_code(conn, 409, :device_in_use, "The device is connected without a key")
+
+  defp error(conn, :enrollment_limit_reached),
+    do:
+      ProblemDetails.send_with_code(conn, 409, :enrollment_limit_reached, "The token has enrolled all the devices it can")
+
+  defp error(conn, {:rate_limit, retry_after_ms}), do: ProblemDetails.rate_limited(conn, retry_after_ms)
   defp error(conn, :throttled), do: ProblemDetails.rate_limited(conn, @vault_retry_after_seconds * 1000)
   defp error(conn, :no_key_storage), do: unavailable(conn, @no_ca_retry_after_seconds)
   defp error(conn, _reason), do: unavailable(conn, @vault_retry_after_seconds)
@@ -104,5 +190,117 @@ defmodule PortalAPI.DeviceCertificateController do
     |> ProblemDetails.send_with_code(503, :device_certificate_unavailable, "Try again later", %{
       retry_after_seconds: retry_after
     })
+  end
+
+  defmodule Database do
+    @moduledoc false
+    import Ecto.Query
+    alias Portal.{Authentication, Device, Safe, Site}
+
+    def find_by_key_hash(key_hash, subject) do
+      from(d in Device, where: d.key_hash == ^key_hash, preload: :site_device)
+      |> Safe.scoped(subject)
+      |> Safe.one()
+    end
+
+    def fetch_gateway(id, subject) do
+      from(d in Device, where: d.id == ^id and d.type == :gateway)
+      |> Safe.scoped(subject)
+      |> Safe.one()
+      |> found()
+    end
+
+    def fetch_site(id, subject) do
+      from(s in Site, where: s.id == ^id)
+      |> Safe.scoped(subject)
+      |> Safe.one()
+      |> found()
+    end
+
+    # A Gateway connected without a key keeps that connection. A racing request that bound
+    # another key first, or gave this key to another device first, leaves the row unchanged.
+    def bind_key(gateway, key_hash, subject) do
+      if Portal.PG.members(gateway.id) == [] do
+        from(d in Device,
+          where: d.account_id == ^gateway.account_id and d.id == ^gateway.id and is_nil(d.key_hash),
+          select: d,
+          update: [set: [key_hash: ^key_hash]]
+        )
+        |> Safe.unscoped()
+        |> Safe.update_all([])
+        |> case do
+          {1, [gateway]} -> {:ok, gateway}
+          {0, []} -> bound_meanwhile(gateway.id, key_hash, subject)
+        end
+      else
+        {:error, :device_in_use}
+      end
+    rescue
+      error in Postgrex.Error ->
+        if Device.key_hash_taken?(error), do: {:error, :device_key_conflict}, else: reraise(error, __STACKTRACE__)
+    end
+
+    # A request with the same key that ran at the same time won.
+    defp bound_meanwhile(id, key_hash, subject) do
+      case fetch_gateway(id, subject) do
+        {:ok, %Device{key_hash: ^key_hash} = gateway} -> {:ok, gateway}
+        {:ok, %Device{}} -> {:error, :device_key_conflict}
+        error -> error
+      end
+    end
+
+    # A request with the same key that ran at the same time may insert first, and two devices
+    # with the same name may race for a slug.
+    def insert(changeset, owner_name, key_hash, subject, attempt \\ 1) do
+      with :ok <- Portal.Devices.RegistrationRateLimit.check(subject.account) do
+        changeset
+        |> Portal.Devices.put_free_slug(subject.account.id, owner_name)
+        |> Portal.Devices.enroll(subject)
+        |> inserted(changeset, owner_name, key_hash, subject, attempt)
+      end
+    end
+
+    defp inserted({:ok, device}, _changeset, _owner_name, _key_hash, subject, _attempt) do
+      insert_device_actor(device, subject)
+      {:ok, device}
+    end
+
+    defp inserted({:error, %Ecto.Changeset{errors: errors}} = error, changeset, owner_name, key_hash, subject, attempt) do
+      cond do
+        Keyword.has_key?(errors, :key_hash) -> {:ok, find_by_key_hash(key_hash, subject)} |> same_type(changeset)
+        Keyword.has_key?(errors, :slug) and attempt < 3 -> insert(changeset, owner_name, key_hash, subject, attempt + 1)
+        true -> error
+      end
+    end
+
+    defp inserted(error, _changeset, _owner_name, _key_hash, _subject, _attempt), do: error
+
+    defp same_type({:ok, %Device{type: type} = device}, changeset) do
+      if type == Ecto.Changeset.get_field(changeset, :type),
+        do: {:ok, device},
+        else: {:error, :device_key_conflict}
+    end
+
+    defp same_type({:ok, nil}, _changeset), do: {:error, :device_key_conflict}
+
+    # Gateways have no users.
+    defp insert_device_actor(%Device{type: :gateway}, _subject), do: :ok
+
+    defp insert_device_actor(device, %Authentication.Subject{actor: actor}) do
+      now = DateTime.utc_now()
+
+      Safe.unscoped()
+      |> Safe.insert_all(
+        Portal.DeviceActor,
+        [%{account_id: device.account_id, device_id: device.id, actor_id: actor.id, first_seen_at: now, last_seen_at: now}],
+        on_conflict: :nothing
+      )
+
+      :ok
+    end
+
+    defp found(nil), do: {:error, :not_found}
+    defp found({:error, _reason} = error), do: error
+    defp found(record), do: {:ok, record}
   end
 end
