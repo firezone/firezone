@@ -646,8 +646,18 @@ impl ClientOnGateway {
         Ok(InboundRewrite::Source(proto, ip))
     }
 
-    pub(crate) fn is_allowed(&self, resource: ResourceId) -> bool {
-        self.resources.contains_key(&resource)
+    /// Whether `resource` is a DNS resource of this client whose address covers `domain`.
+    pub(crate) fn allows_dns_resource_domain(
+        &self,
+        resource: ResourceId,
+        domain: &DomainName,
+    ) -> bool {
+        match self.resources.get(&resource).map(|r| &r.value) {
+            Some(ResourceOnGateway::Dns { address, .. }) => {
+                crate::dns::is_subdomain(domain, address)
+            }
+            Some(ResourceOnGateway::Cidr { .. } | ResourceOnGateway::Internet) | None => false,
+        }
     }
 
     pub(crate) fn allows_site_dns_query(&self, query: &Query) -> bool {
@@ -1065,6 +1075,31 @@ mod tests {
         assert!(!peer.allows_site_dns_query(&query("foo.com", RecordType::A)));
         assert!(!peer.allows_site_dns_query(&query("other.com", RecordType::TXT)));
         assert!(!peer.allows_site_dns_query(&query("10.0.0.1", RecordType::TXT)));
+    }
+
+    #[test]
+    fn dns_resource_domains_require_a_dns_resource_that_covers_them() {
+        let mut peer = ClientOnGateway::new(
+            client_id(),
+            client_key(),
+            client_tun(),
+            gateway_tun(),
+            MAX_DNS_DOMAINS,
+        );
+        let internet = internet_resource();
+        let internet_id = internet.id();
+        peer.add_resource(foo_dns_resource(), None, T0);
+        peer.add_resource(bar_cidr_resource(), None, T0);
+        peer.add_resource(internet, None, T0);
+
+        let domain = |name: &str| name.parse::<DomainName>().unwrap();
+
+        assert!(peer.allows_dns_resource_domain(foo_resource_id(), &domain("foo.com")));
+        assert!(!peer.allows_dns_resource_domain(foo_resource_id(), &domain("other.com")));
+        assert!(!peer.allows_dns_resource_domain(foo_resource_id(), &domain("sub.foo.com")));
+        assert!(!peer.allows_dns_resource_domain(bar_resource_id(), &domain("foo.com")));
+        assert!(!peer.allows_dns_resource_domain(internet_id, &domain("foo.com")));
+        assert!(!peer.allows_dns_resource_domain(baz_resource_id(), &domain("foo.com")));
     }
 
     #[test]
