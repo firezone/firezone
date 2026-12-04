@@ -523,8 +523,14 @@ defmodule PortalAPI.Client.Protocol do
   defp delete_lapsed_policy_authorizations([]), do: []
 
   defp delete_lapsed_policy_authorizations(entries) do
-    current = Database.grant_inputs(Enum.map(entries, fn {attrs, _snapshot} -> attrs end))
-    lapsed = Enum.filter(entries, &lapsed_grant?(&1, current))
+    attrs_list = Enum.map(entries, fn {attrs, _snapshot} -> attrs end)
+    current = Database.grant_inputs(attrs_list)
+    departed = departed_pool_receivers(attrs_list, current)
+
+    lapsed =
+      Enum.filter(entries, fn {attrs, _snapshot} = entry ->
+        MapSet.member?(departed, attrs.id) or lapsed_grant?(entry, current)
+      end)
 
     :ok = Database.delete_policy_authorizations_by_id(Enum.map(lapsed, fn {attrs, _snapshot} -> attrs end))
     lapsed
@@ -543,6 +549,29 @@ defmodule PortalAPI.Client.Protocol do
         true
     end
   end
+
+  # A pool grant also lapses when its receiver has left the pool, as when its user leaves the
+  # pool's group. Pools that hold each asker's own devices are left to the device's users.
+  defp departed_pool_receivers(attrs_list, current) do
+    attrs_list
+    |> Enum.flat_map(&shared_pool_grant(&1, Map.get(current, &1.id)))
+    |> Enum.group_by(fn {pool, _attrs} -> pool end, fn {_pool, attrs} -> attrs end)
+    |> Enum.flat_map(fn {{account_id, criteria}, pool_attrs} ->
+      members = Database.pool_members(account_id, criteria, Enum.map(pool_attrs, & &1.receiving_device_id))
+      for attrs <- pool_attrs, not MapSet.member?(members, attrs.receiving_device_id), do: attrs.id
+    end)
+    |> MapSet.new()
+  end
+
+  defp shared_pool_grant(attrs, %{resource_type: :device_pool, criteria: criteria}) do
+    if Portal.Resource.DeviceMembershipCriteria.per_actor?(criteria) do
+      []
+    else
+      [{{attrs.account_id, criteria}, attrs}]
+    end
+  end
+
+  defp shared_pool_grant(_attrs, _inputs), do: []
 
   defp same_time?(%DateTime{} = left, %DateTime{} = right), do: DateTime.compare(left, right) == :eq
   defp same_time?(_left, _right), do: false
@@ -3175,12 +3204,22 @@ Relays.render(relays, relay_owner(socket)),
              policy_disabled?: p.is_disabled,
              policy_updated_at: p.updated_at,
              resource_updated_at: r.updated_at,
+             resource_type: r.type,
+             criteria: r.device_membership_criteria,
              device_verified_at: d.verified_at
            }}
       )
       |> Portal.Safe.unscoped()
       |> Portal.Safe.all()
       |> Map.new()
+    end
+
+    def pool_members(account_id, criteria, device_ids) do
+      from(d in Device, as: :devices, where: d.account_id == ^account_id and d.id in ^device_ids, select: d.id)
+      |> DeviceMembershipCriteria.where_members(criteria, :all)
+      |> Portal.Safe.unscoped()
+      |> Portal.Safe.all()
+      |> MapSet.new()
     end
 
     def delete_policy_authorizations_by_id([]), do: :ok

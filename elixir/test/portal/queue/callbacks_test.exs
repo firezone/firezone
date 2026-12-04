@@ -767,6 +767,49 @@ defmodule Portal.Queue.CallbacksTest do
       refute Repo.get_by(PolicyAuthorization, id: authorization_id, account_id: ctx.account.id)
       assert_receive {:reject_access, %PolicyAuthorization{id: ^authorization_id}}
     end
+
+    test "writes a pool grant whose receiver is still in the pool's group", ctx do
+      {attrs, snapshot, _target_membership} = group_pool_grant(ctx)
+      authorization_id = attrs.id
+      on_flush = Keyword.fetch!(PortalAPI.Client.Protocol.policy_authorization_queue_opts(), :on_flush)
+
+      assert 1 = on_flush.([{attrs, snapshot}])
+      assert Repo.get_by(PolicyAuthorization, id: authorization_id, account_id: ctx.account.id)
+      assert_receive {:confirm_authz_durability, ^authorization_id}
+    end
+
+    test "rejects a pool grant whose receiver left the pool's group before its flush", ctx do
+      {attrs, snapshot, target_membership} = group_pool_grant(ctx)
+      authorization_id = attrs.id
+      Repo.delete!(target_membership)
+      on_flush = Keyword.fetch!(PortalAPI.Client.Protocol.policy_authorization_queue_opts(), :on_flush)
+
+      assert 0 = on_flush.([{attrs, snapshot}])
+      refute Repo.get_by(PolicyAuthorization, id: authorization_id, account_id: ctx.account.id)
+      assert_receive {:reject_access, %PolicyAuthorization{id: ^authorization_id}}
+      refute_received {:confirm_authz_durability, ^authorization_id}
+    end
+  end
+
+  defp group_pool_grant(ctx) do
+    group = group_fixture(account: ctx.account)
+    pool = actor_group_pool_resource_fixture(account: ctx.account, group: group)
+    policy = policy_fixture(account: ctx.account, group: group, resource: pool)
+    target_actor = actor_fixture(account: ctx.account)
+    target_membership = membership_fixture(account: ctx.account, actor: target_actor, group: group)
+    target = client_fixture(account: ctx.account, actor: target_actor)
+    :ok = PG.register(target.id)
+
+    attrs =
+      policy_authorization_attrs(ctx, %{
+        policy_id: policy.id,
+        resource_id: pool.id,
+        receiving_device_id: target.id,
+        membership_id: nil
+      })
+
+    snapshot = %{policy_updated_at: policy.updated_at, resource_updated_at: pool.updated_at, device_verified?: false}
+    {attrs, snapshot, target_membership}
   end
 
   defp grant_snapshot(ctx) do
