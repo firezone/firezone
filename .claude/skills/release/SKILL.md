@@ -42,9 +42,7 @@ TestFlight.
 
 - **Do not dispatch `cd.yml` (Continuous Delivery) to make drafts.** CD builds
   images, not release drafts, and it does not build the GUI Client.
-- **To include newly merged changes, just dispatch again.** Before doing so,
-  cancel runs of the same workflows that are still in progress, so an older
-  build cannot upload over the newer one.
+- **To include newly merged changes, just dispatch again.**
 - `_kotlin.yml` and `_swift.yml` take `force_rebuild` (default `false`). While a
   release is locked for store review they skip the rebuild. Only set it when the
   user asks to replace a build that is under review.
@@ -54,9 +52,7 @@ TestFlight.
 After a run's draft job finishes, list the drafts
 (`gh api repos/firezone/firezone/releases --jq '.[]|select(.draft)'`): there
 should be exactly one per component, with `target_commitish` at the commit you
-built. If there are duplicates, keep the one at that commit and ask the user to
-delete the rest. Claude Code sessions cannot create, edit or delete releases
-(the API returns 403), so give them the release ids and a command.
+built. If there are duplicates, tell the user.
 
 ## Publishing GitHub releases (GUI, headless, Gateway)
 
@@ -67,7 +63,8 @@ and `firezone/website`. Do not publish on the user's behalf.
 
 ## Submitting for store review (Apple, Android)
 
-Once the `_swift.yml` or `_kotlin.yml` build has succeeded, dispatch:
+Only when the user asks to submit for review, and once the `_swift.yml` or
+`_kotlin.yml` build has succeeded, dispatch:
 
 | Store     | Workflow                     | Inputs                                                  |
 | --------- | ---------------------------- | ------------------------------------------------------- |
