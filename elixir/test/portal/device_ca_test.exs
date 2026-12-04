@@ -116,7 +116,10 @@ defmodule Portal.DeviceCATest do
       otp = :public_key.pkix_decode_cert(certificate, :otp)
       assert {:ok, {{:ECPoint, ^point}, _curve}} = Portal.Crypto.X509.subject_public_key(otp)
       assert Portal.Crypto.X509.subject_common_name(otp) == Base.encode16(DeviceCA.key_hash(point), case: :lower)
-      assert Portal.Crypto.X509.san_uris(otp) == ["firezone://account/#{account.id}/device/#{device_id}"]
+      assert Portal.Crypto.X509.san_uris(otp) == [
+               "firezone://account-id/#{account.id}",
+               "firezone://device-id/#{device_id}"
+             ]
       assert Portal.Crypto.X509.client_auth_eku?(otp)
       refute Portal.Crypto.X509.ca_certificate?(otp)
 

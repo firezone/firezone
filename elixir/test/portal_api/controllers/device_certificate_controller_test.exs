@@ -202,9 +202,12 @@ defmodule PortalAPI.DeviceCertificateControllerTest do
 
   defp certificate_device_id(conn, account) do
     %{"certificate" => certificate} = json_response(conn, 200)
-    [uri] = certificate |> der() |> :public_key.pkix_decode_cert(:otp) |> Portal.Crypto.X509.san_uris()
-    assert String.starts_with?(uri, "firezone://account/#{account.id}/device/")
-    String.replace_prefix(uri, "firezone://account/#{account.id}/device/", "")
+    account_uri = "firezone://account-id/#{account.id}"
+
+    assert [^account_uri, "firezone://device-id/" <> device_id] =
+             certificate |> der() |> :public_key.pkix_decode_cert(:otp) |> Portal.Crypto.X509.san_uris()
+
+    device_id
   end
 
   defp der(pem), do: pem |> :public_key.pem_decode() |> hd() |> elem(1)

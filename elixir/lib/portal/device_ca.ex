@@ -102,16 +102,17 @@ defmodule Portal.DeviceCA do
   end
 
   @doc """
-  Issues a certificate for the device's P-256 key, signed by the account's CA. Its URI SAN
-  `firezone://account/<account_id>/device/<device_id>` names the device, the way an MDM
-  certificate names the device by its MDM id. Returns the certificate with the CA certificate.
+  Issues a certificate for the device's P-256 key, signed by the account's CA. Its URI SANs
+  `firezone://account-id/<account_id>` and `firezone://device-id/<device_id>` name the device
+  the way an MDM certificate names it, for example with `firezone://intune-id/<id>`. Returns the
+  certificate with the CA certificate.
   """
   @spec issue(Ecto.UUID.t(), Ecto.UUID.t(), binary()) ::
           {:ok, %{certificate: binary(), ca_certificate: binary()}} | {:error, term()}
   def issue(account_id, device_id, point) do
     with {:ok, ca} <- ensure(account_id),
          {:ok, adapter} <- fetch_adapter(),
-         {:ok, certificate} <- device_certificate(adapter, ca, device_uri(account_id, device_id), point) do
+         {:ok, certificate} <- device_certificate(adapter, ca, device_uris(account_id, device_id), point) do
       {:ok, %{certificate: certificate, ca_certificate: ca.certificate}}
     end
   end
@@ -198,7 +199,7 @@ defmodule Portal.DeviceCA do
 
   defp self_signed_certificate(_adapter, _account_id, _key, _public_key), do: {:error, :unsupported_key}
 
-  defp device_certificate(adapter, ca, device_uri, point) do
+  defp device_certificate(adapter, ca, device_uris, point) do
     {:OTPCertificate, {:OTPTBSCertificate, _, _, _, _, _, ca_name, ca_key_info, _, _, _}, _, _} =
       :public_key.pkix_decode_cert(ca.certificate, :otp)
 
@@ -217,7 +218,8 @@ defmodule Portal.DeviceCA do
          {:Extension, @basic_constraints, true, {:BasicConstraints, false, :asn1_NOVALUE}},
          {:Extension, @key_usage, true, [:digitalSignature]},
          {:Extension, @extended_key_usage, false, [@client_auth]},
-         {:Extension, @subject_alt_name, false, [{:uniformResourceIdentifier, String.to_charlist(device_uri)}]},
+         {:Extension, @subject_alt_name, false,
+          Enum.map(device_uris, &{:uniformResourceIdentifier, String.to_charlist(&1)})},
          {:Extension, @subject_key_identifier, false, key_identifier(point)},
          {:Extension, @authority_key_identifier, false,
           {:AuthorityKeyIdentifier, key_identifier(ca_point), :asn1_NOVALUE, :asn1_NOVALUE}}
@@ -255,16 +257,13 @@ defmodule Portal.DeviceCA do
     _not_a_certificate -> {:error, :invalid_device_certificate}
   end
 
-  defp device_uri(account_id, device_id), do: "firezone://account/#{account_id}/device/#{device_id}"
+  defp device_uris(account_id, device_id),
+    do: ["firezone://account-id/#{account_id}", "firezone://device-id/#{device_id}"]
 
-  # Exactly one device URI, for this account.
+  # Exactly the URIs that issue/3 writes, for this account.
   defp device_id(account_id, leaf) do
-    prefix = "firezone://account/#{account_id}/device/"
-
-    with [uri] <- leaf |> Portal.Crypto.X509.san_uris() |> Enum.filter(&String.starts_with?(&1, "firezone://")),
-         true <- String.starts_with?(uri, prefix) do
-      uri |> String.replace_prefix(prefix, "") |> Ecto.UUID.cast()
-    else
+    case Portal.Crypto.X509.san_uris(leaf) do
+      ["firezone://account-id/" <> ^account_id, "firezone://device-id/" <> device_id] -> Ecto.UUID.cast(device_id)
       _other -> :error
     end
   end
