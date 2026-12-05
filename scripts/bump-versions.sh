@@ -18,7 +18,7 @@ fi
 # the bump (`version`).
 # Keep blank lines between components so concurrent release bumps merge cleanly.
 current_apple_client_version="1.5.25"
-next_apple_client_version="1.5.26"
+next_apple_client_version="1.6.0"
 
 current_android_client_version="1.5.18"
 next_android_client_version="1.5.19"
