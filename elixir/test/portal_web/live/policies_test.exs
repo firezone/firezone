@@ -18,7 +18,6 @@ defmodule PortalWeb.PoliciesTest do
   import Portal.DevicePostureFixtures
   import Portal.ActorFixtures
   import Portal.AuthProviderFixtures
-  import Portal.FeaturesFixtures
   import Portal.GroupFixtures
   import Portal.MembershipFixtures
   import Portal.PolicyAuthorizationFixtures
@@ -988,60 +987,6 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "is not in"
     end
 
-    test "warns when X.509 is selected and the account has no trust anchors", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      enable_feature(:x509_auth)
-      x509_provider = x509_provider_fixture(account: account, is_disabled: false)
-      group = group_fixture(account: account)
-      resource = resource_fixture(account: account)
-      policy = policy_fixture(group: group, resource: resource)
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/policies/#{policy.id}/edit")
-
-      render_click(lv, "toggle_conditions_dropdown")
-      render_click(lv, "add_condition", %{"type" => "auth_provider_id"})
-
-      html = render_click(lv, "toggle_auth_provider_value", %{"id" => x509_provider.id})
-
-      assert html =~ "No devices will be able to use this authentication provider"
-
-      assert has_element?(
-               lv,
-               "a[href='/#{account.slug}/settings/trust_anchors']",
-               "Trust Anchors"
-             )
-    end
-
-    test "does not warn for a selected X.509 provider when a trust anchor exists", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      enable_feature(:x509_auth)
-      x509_provider = x509_provider_fixture(account: account, is_disabled: false)
-      _anchor = trust_anchor_fixture(account: account)
-      group = group_fixture(account: account)
-      resource = resource_fixture(account: account)
-      policy = policy_fixture(group: group, resource: resource)
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/policies/#{policy.id}/edit")
-
-      render_click(lv, "toggle_conditions_dropdown")
-      render_click(lv, "add_condition", %{"type" => "auth_provider_id"})
-      html = render_click(lv, "toggle_auth_provider_value", %{"id" => x509_provider.id})
-
-      refute html =~ "No devices will be able to use this authentication provider"
-    end
-
     test "manages time-of-day conditions via add range form", %{
       conn: conn,
       account: account,
@@ -1374,63 +1319,6 @@ defmodule PortalWeb.PoliciesTest do
       refute has_element?(lv, "[data-auth-provider-status='deleted']")
       refute has_element?(lv, "#{value_input}[value='#{deleted_id}']")
       assert has_element?(lv, "#{value_input}[value='#{disabled.id}']")
-    end
-
-    test "warns when a saved policy condition uses X.509 without a trust anchor", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      enable_feature(:x509_auth)
-      x509_provider = x509_provider_fixture(account: account, is_disabled: false)
-      group = group_fixture(account: account)
-      resource = resource_fixture(account: account)
-
-      policy =
-        policy_fixture(
-          group: group,
-          resource: resource,
-          conditions: [
-            %{
-              property: :auth_provider_id,
-              operator: :is_in,
-              values: [x509_provider.id]
-            }
-          ]
-        )
-
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/policies/#{policy.id}")
-
-      assert html =~ "No devices will be able to use this authentication provider"
-      assert html =~ "/#{account.slug}/settings/trust_anchors"
-    end
-
-    test "looks up the X.509 trust anchor warning only after the socket connects", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      enable_feature(:x509_auth)
-      x509_provider = x509_provider_fixture(account: account, is_disabled: false)
-
-      policy =
-        policy_fixture(
-          group: group_fixture(account: account),
-          resource: resource_fixture(account: account),
-          conditions: [%{property: :auth_provider_id, operator: :is_in, values: [x509_provider.id]}]
-        )
-
-      conn = authorize_conn(conn, actor)
-      warning = "No devices will be able to use this authentication provider"
-
-      static = conn |> get(~p"/#{account}/policies/#{policy.id}") |> html_response(200)
-      refute static =~ warning
-
-      {:ok, _lv, html} = live(conn, ~p"/#{account}/policies/#{policy.id}")
-      assert html =~ warning
     end
 
     test "renders ip_range condition from saved policy", %{

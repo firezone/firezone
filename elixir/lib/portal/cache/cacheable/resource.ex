@@ -9,7 +9,8 @@ defmodule Portal.Cache.Cacheable.Resource do
     :ip_stack,
     :filters,
     :devices,
-    :site
+    :site,
+    :updated_at
   ]
 
   @type filter :: %{
@@ -33,6 +34,7 @@ defmodule Portal.Cache.Cacheable.Resource do
           ip_stack: atom(),
           filters: [filter()],
           devices: [pool_device()] | nil,
-          site: Portal.Cache.Cacheable.Site.t() | nil
+          site: Portal.Cache.Cacheable.Site.t() | nil,
+          updated_at: DateTime.t()
         }
 end

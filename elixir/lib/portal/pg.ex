@@ -71,6 +71,12 @@ defmodule Portal.PG do
   end
 
   @doc """
+  The group of the sessions that connected with a device certificate, so a
+  revocation reaches them whatever the device row records.
+  """
+  def certificate_key(account_id, issuer, serial), do: {:certificate, account_id, issuer, serial}
+
+  @doc """
   Returns the pid of the pg scope process, or nil if not running.
 
   Channel processes should monitor this pid and re-register if it crashes,

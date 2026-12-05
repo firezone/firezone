@@ -1396,13 +1396,6 @@ defmodule PortalWeb.Components.Core do
     }
   end
 
-  defp provider_icon_spec("x509") do
-    %{
-      type: :icon,
-      name: "ri-shield-keyhole-line"
-    }
-  end
-
   defp provider_icon_spec("splunk") do
     %{
       type: :image,

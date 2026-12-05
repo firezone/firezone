@@ -8,22 +8,22 @@ defmodule Portal.DeviceCA.KeyVault do
 
   @api_version "7.4"
   @scope "https://vault.azure.net"
-  @p256 {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}}
+  @p384 {:namedCurve, {1, 3, 132, 0, 34}}
 
   @impl true
   def create_key(account_id) do
     body = %{
       kty: "EC",
-      crv: "P-256",
+      crv: "P-384",
       key_ops: ["sign", "verify"],
       attributes: %{exportable: false},
       tags: %{account_id: account_id}
     }
 
     case request(:post, vault_url() <> "/keys/device-ca-#{account_id}/create", body) do
-      {:ok, %{status: 200, body: %{"key" => %{"kid" => key_id, "crv" => "P-256", "x" => x, "y" => y}}}} ->
+      {:ok, %{status: 200, body: %{"key" => %{"kid" => key_id, "crv" => "P-384", "x" => x, "y" => y}}}} ->
         point = <<4>> <> decode!(x) <> decode!(y)
-        {:ok, %{key_id: key_id, private_key: nil, public_key: {{:ECPoint, point}, @p256}}}
+        {:ok, %{key_id: key_id, private_key: nil, public_key: {{:ECPoint, point}, @p384}}}
 
       other ->
         failed(:create_key, account_id, other)
@@ -41,7 +41,7 @@ defmodule Portal.DeviceCA.KeyVault do
   @impl true
   def sign(%{key_id: key_id}, digest) when is_binary(key_id) do
     with :ok <- in_vault(key_id) do
-      body = %{alg: "ES256", value: Base.url_encode64(digest, padding: false)}
+      body = %{alg: "ES384", value: Base.url_encode64(digest, padding: false)}
 
       # The device waits and tries again itself, so only a closed pooled connection is retried.
       case request(:post, key_id <> "/sign", body, retry: &retry_closed_connection/2, max_retries: 1) do
@@ -99,7 +99,7 @@ defmodule Portal.DeviceCA.KeyVault do
   defp decode!(value), do: Base.url_decode64!(value, padding: false)
 
   # The vault returns r and s side by side. X.509 wants them DER encoded.
-  defp der_signature(<<r::unsigned-size(256), s::unsigned-size(256)>>),
+  defp der_signature(<<r::unsigned-size(384), s::unsigned-size(384)>>),
     do: {:ok, :public_key.der_encode(:"ECDSA-Sig-Value", {:"ECDSA-Sig-Value", r, s})}
 
   defp der_signature(_value), do: {:error, :bad_signature}
