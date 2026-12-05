@@ -340,9 +340,9 @@ jobs:
     # Skip builds on CD (push to main) - only needed for PR validation and releases
     if: github.event_name != 'push'
     needs: update-release-draft
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
-      XCODE_VERSION: "26.2"
+      XCODE_VERSION: "27.2"
     permissions:
       contents: write # for attaching the build artifacts to the release
       id-token: write # OIDC auth

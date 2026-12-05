@@ -10,6 +10,7 @@ self-hosted-runner:
     - windows-2022-xlarge
     - windows-2025-xlarge
     - windows-latest-xlarge
+    - xcode-27
 paths:
   # actionlint does not know `concurrency.queue` yet.
   .github/workflows/{_apt,_rpm,publish-release}.yml:
