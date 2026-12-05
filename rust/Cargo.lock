@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-cli"
-version = "1.5.23"
+version = "1.6.0"
 dependencies = [
  "anyhow-ext",
  "clap",
@@ -2680,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-gui-client"
-version = "1.5.23"
+version = "1.6.0"
 dependencies = [
  "admx-macro",
  "anyhow-ext",
