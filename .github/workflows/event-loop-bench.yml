@@ -47,7 +47,7 @@ jobs:
       # Runs each benchmark once, so a broken one fails here instead of on Bencher.
       - name: Test bench
         run: cargo bench -p tunnel-bench --bench throughput -- --test
-      - uses: bencherdev/bencher@ee597380226aee1d6a6e09646842ccbe3921878a # v0.6.18
+      - uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
         if: env.BENCHER == 'true'
       - name: Push image to the Bencher registry
         if: env.BENCHER == 'true'
@@ -107,6 +107,7 @@ jobs:
               if [ "$measure" = throughput ]; then lower=0.99; upper=_; else lower=_; upper=0.99; fi
               branch+=(
                 --threshold-measure "$measure"
+                --threshold-metric value
                 --threshold-test t_test
                 --threshold-max-sample-size 64
                 --threshold-min-sample-size 10
@@ -127,7 +128,7 @@ jobs:
             --iter 3 \
             --fold median \
             "${branch[@]}" \
-            --adapter json \
+            --adapter json_v1 \
             --file /tmp/tunnel-bench.json \
             --github-actions "$GH_TOKEN" \
             --ci-id event-loop \

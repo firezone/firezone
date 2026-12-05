@@ -123,7 +123,12 @@ pub fn bench<M: Measurement + Copy>(c: &mut Criterion<M>, measurement: M, group_
     if let Some(path) = std::env::var_os(BENCHER_JSON_ENV) {
         let json = report
             .iter()
-            .map(|(name, measures)| (name.clone(), measures.bmf()))
+            .map(|(name, measures)| {
+                (
+                    name.clone(),
+                    serde_json::json!([{ "measures": measures.bmf() }]),
+                )
+            })
             .collect::<serde_json::Map<_, _>>();
         std::fs::write(path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
     }
