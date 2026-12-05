@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # mark:next-gui-version
-      RELEASE_NAME: gui-client-1.5.22
+      RELEASE_NAME: gui-client-1.5.23
     steps:
       - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
@@ -204,16 +204,16 @@ jobs:
             pkg-extension: msi
     env:
       # mark:next-gui-version
-      ARTIFACT_SRC: ./rust/gui-client/firezone-client-gui-${{ matrix.os }}_1.5.22_${{ matrix.arch }}
+      ARTIFACT_SRC: ./rust/gui-client/firezone-client-gui-${{ matrix.os }}_1.5.23_${{ matrix.arch }}
       # mark:next-gui-version
-      ARTIFACT_DST: firezone-client-gui-${{ matrix.os }}_1.5.22_${{ matrix.arch }}
+      ARTIFACT_DST: firezone-client-gui-${{ matrix.os }}_1.5.23_${{ matrix.arch }}
       AZURE_KEY_VAULT_URI: ${{ vars.AZURE_CODESIGNING_KEY_VAULT_URI }}
       AZURE_CERT_NAME: ${{ vars.AZURE_CODESIGNING_CERTIFICATE_NAME }}
       # mark:next-gui-version
-      BINARY_DEST_PATH: firezone-client-gui-${{ matrix.os }}_1.5.22_${{ matrix.arch }}
+      BINARY_DEST_PATH: firezone-client-gui-${{ matrix.os }}_1.5.23_${{ matrix.arch }}
       # Seems like there's no way to de-dupe env vars that depend on each other
       # mark:next-gui-version
-      FIREZONE_GUI_VERSION: 1.5.22
+      FIREZONE_GUI_VERSION: 1.5.23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -398,7 +398,7 @@ jobs:
             arch: aarch64
     env:
       # mark:next-gui-version
-      MSI_NAME: firezone-client-gui-windows_1.5.22_${{ matrix.arch }}
+      MSI_NAME: firezone-client-gui-windows_1.5.23_${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -453,9 +453,9 @@ jobs:
             arch: aarch64
     env:
       # mark:next-gui-version
-      MSI_NAME: firezone-client-gui-windows_1.5.22_${{ matrix.arch }}
+      MSI_NAME: firezone-client-gui-windows_1.5.23_${{ matrix.arch }}
       # mark:next-gui-version
-      FIREZONE_GUI_VERSION: 1.5.22
+      FIREZONE_GUI_VERSION: 1.5.23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -491,7 +491,7 @@ jobs:
             arch: aarch64
     env:
       # mark:next-gui-version
-      DEB_NAME: firezone-client-gui-linux_1.5.22_${{ matrix.arch }}
+      DEB_NAME: firezone-client-gui-linux_1.5.23_${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -517,9 +517,9 @@ jobs:
             arch: aarch64
     env:
       # mark:next-gui-version
-      DEB_NAME: firezone-client-gui-linux_1.5.22_${{ matrix.arch }}
+      DEB_NAME: firezone-client-gui-linux_1.5.23_${{ matrix.arch }}
       # mark:next-gui-version
-      FIREZONE_GUI_VERSION: 1.5.22
+      FIREZONE_GUI_VERSION: 1.5.23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
