@@ -27,7 +27,7 @@ current_gui_client_version="1.5.21"
 next_gui_client_version="1.5.22"
 
 current_headless_client_version="1.5.17"
-next_headless_client_version="1.5.18"
+next_headless_client_version="1.6.0"
 
 current_gateway_version="1.6.5"
 next_gateway_version="1.6.6"
