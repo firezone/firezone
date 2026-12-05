@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::future;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
-use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
+use portal_socket::{
+    ClientTlsAuth, DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam,
+};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -364,10 +366,94 @@ async fn includes_ip_from_hostname() {
     let (server, port) = spawn_idle_server().await;
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
 
-    // Without any IPs, the channel has to resolve them from the URL's host itself.
-    channel.connect(vec![], Duration::ZERO, PublicKeyParam([0u8; 32]));
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, async |_| {
+        Ok(vec![])
+    });
     poll_until_connected(&mut channel).await;
 
+    server.abort();
+}
+
+#[test_case("api.firez.one", true, "mtls.firez.one" ; "production mTLS host")]
+#[test_case("api.firezone.dev", true, "mtls.firezone.dev" ; "staging mTLS host")]
+#[test_case("eu.api.firezone.dev", true, "eu.mtls.firezone.dev" ; "EU mTLS host")]
+#[test_case("portal.example.com", true, "portal.example.com" ; "self-hosted mTLS host")]
+#[test_case("api.firez.one", false, "api.firez.one" ; "production host without client TLS")]
+#[test_case("portal.example.com", false, "portal.example.com" ; "self-hosted host without client TLS")]
+#[tokio::test]
+async fn resolves_the_dial_host(host: &str, with_client_tls: bool, expected_host: &str) {
+    let client_tls_auth = if with_client_tls {
+        client_tls_auth()
+    } else {
+        ClientTlsAuth::none()
+    };
+    let mut channel =
+        make_test_channel_with_auth(&format!("wss://{host}"), client_tls_auth, default_backoff);
+
+    let (resolved_host_tx, mut resolved_host_rx) = tokio::sync::oneshot::channel();
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, |host| async move {
+        resolved_host_tx.send(host).unwrap();
+        anyhow::bail!("test DNS failure")
+    });
+
+    assert_eq!(
+        resolved_host_rx.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    );
+    let hiccup = poll_until_hiccup(&mut channel).await;
+    assert_eq!(
+        hiccup.error,
+        "Connection hiccup: failed to resolve portal host: test DNS failure"
+    );
+    assert_eq!(resolved_host_rx.try_recv().unwrap(), expected_host);
+}
+
+#[tokio::test]
+async fn dns_failure_waits_for_retry_backoff() {
+    let mut channel = make_test_channel("localhost", 80, default_backoff);
+    let resolve = async |_| anyhow::bail!("test DNS failure");
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, resolve);
+
+    let backoff = poll_until_hiccup(&mut channel).await.backoff;
+    channel.connect(PublicKeyParam([0; 32]), backoff, resolve);
+
+    assert!(futures::poll!(future::poll_fn(|cx| channel.poll(cx))).is_pending());
+}
+
+#[tokio::test]
+async fn invalid_client_tls_configuration_is_terminal() {
+    let mut channel =
+        make_test_channel_with_auth("ws://localhost", client_tls_auth(), default_backoff);
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, async |_| {
+        panic!("invalid URLs must fail before DNS resolution")
+    });
+
+    assert!(matches!(
+        future::poll_fn(|cx| channel.poll(cx)).await,
+        Err(Error::InvalidConfiguration(_))
+    ));
+    assert!(matches!(
+        future::poll_fn(|cx| channel.poll(cx)).await,
+        Ok(Event::Closed)
+    ));
+}
+
+#[tokio::test]
+async fn reconnect_cancels_pending_dns_resolution() {
+    let (server, port) = spawn_idle_server().await;
+    let mut channel = make_test_channel("localhost", port, default_backoff);
+    let (dns_tx, dns_rx) = tokio::sync::oneshot::channel();
+    channel.connect(PublicKeyParam([0; 32]), Duration::ZERO, |_| async move {
+        Ok(dns_rx.await?)
+    });
+
+    assert!(futures::poll!(future::poll_fn(|cx| channel.poll(cx))).is_pending());
+    assert!(!dns_tx.is_closed());
+
+    connect(&mut channel, Duration::ZERO);
+
+    assert!(dns_tx.is_closed());
+    poll_until_connected(&mut channel).await;
     server.abort();
 }
 
@@ -519,13 +605,42 @@ async fn rejected_certificate_does_not_require_sign_in(problem_details: &str) {
     assert!(!error.requires_sign_in());
 }
 
+fn client_tls_auth() -> ClientTlsAuth {
+    let certificate = x509_credential::ClientCertificate::new(
+        vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
+        Arc::new(StubKey),
+    )
+    .unwrap();
+
+    ClientTlsAuth::new(Some(&certificate)).unwrap()
+}
+
+#[derive(Debug)]
+struct StubKey;
+
+impl x509_credential::PrivateKey for StubKey {
+    fn supported_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        vec![rustls::SignatureScheme::ECDSA_NISTP256_SHA256]
+    }
+
+    fn algorithm(&self) -> rustls::SignatureAlgorithm {
+        rustls::SignatureAlgorithm::ECDSA
+    }
+
+    fn sign(
+        &self,
+        _: rustls::SignatureScheme,
+        _: &[u8],
+    ) -> Result<Vec<u8>, x509_credential::SigningError> {
+        panic!("test connections do not complete a TLS handshake")
+    }
+}
+
 /// Connects the channel to localhost after waiting for `backoff`.
 fn connect(channel: &mut TestChannel, backoff: Duration) {
-    channel.connect(
-        vec![IpAddr::from(Ipv4Addr::LOCALHOST)],
-        backoff,
-        PublicKeyParam([0u8; 32]),
-    );
+    channel.connect(PublicKeyParam([0; 32]), backoff, async |_| {
+        Ok(vec![Ipv4Addr::LOCALHOST.into()])
+    });
 }
 
 /// Polls the channel until it is connected, panicking on any other event.
@@ -627,17 +742,29 @@ fn make_test_channel(
     port: u16,
     make_reconnect_backoff: impl Fn() -> backoff::ExponentialBackoff + Send + 'static,
 ) -> TestChannel {
+    make_test_channel_with_auth(
+        &format!("ws://{host}:{port}"),
+        ClientTlsAuth::none(),
+        make_reconnect_backoff,
+    )
+}
+
+fn make_test_channel_with_auth(
+    url: &str,
+    client_tls_auth: ClientTlsAuth,
+    make_reconnect_backoff: impl Fn() -> backoff::ExponentialBackoff + Send + 'static,
+) -> TestChannel {
     let url = LoginUrl::client(
-        format!("ws://{host}:{port}").as_str(),
+        url,
         "test-device-id".to_string(),
         Some("test-device".to_string()),
         DeviceInfo::default(),
-        None,
     )
     .unwrap();
 
     PortalSocket::disconnected(
         url,
+        client_tls_auth,
         SecretString::from("test_token"),
         "test-user-agent".to_string(),
         make_reconnect_backoff,

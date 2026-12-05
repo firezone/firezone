@@ -1068,8 +1068,9 @@ async fn portal_socket_event_loop(
         dns_servers,
     );
 
-    let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
-    portal.connect(ips, Duration::ZERO, public_key.clone());
+    portal.connect(public_key.clone(), Duration::ZERO, |host| {
+        resolve_portal_host_ips(bootstrap_dns_client.clone(), host)
+    });
 
     loop {
         // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
@@ -1084,8 +1085,9 @@ async fn portal_socket_event_loop(
             Either::Left((Some(PortalCommand::Connect(new_public_key)), _)) => {
                 public_key = new_public_key; // Important! Update the current public key so we can reuse on connection hiccups!
 
-                let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
-                portal.connect(ips, Duration::ZERO, public_key.clone());
+                portal.connect(public_key.clone(), Duration::ZERO, |host| {
+                    resolve_portal_host_ips(bootstrap_dns_client.clone(), host)
+                });
             }
             Either::Left((Some(PortalCommand::UpdateDnsServers(servers)), _)) => {
                 bootstrap_dns_client = BootstrapDnsClient::new(
@@ -1126,8 +1128,9 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
-                portal.connect(ips, backoff, public_key.clone());
+                portal.connect(public_key.clone(), backoff, |host| {
+                    resolve_portal_host_ips(bootstrap_dns_client.clone(), host)
+                });
             }
             Either::Right((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -1157,9 +1160,9 @@ async fn portal_socket_event_loop(
 /// If any of these fail, we simply default to an empty list of IPs.
 /// This is fine as this routine will be triggered again if we ever run out of IPs to use.
 async fn resolve_portal_host_ips(
-    bootstrap_dns_client: &BootstrapDnsClient,
+    bootstrap_dns_client: BootstrapDnsClient,
     host: String,
-) -> Vec<IpAddr> {
+) -> Result<Vec<IpAddr>> {
     let dns_ips = bootstrap_dns_client
         .resolve(host.clone())
         .await
@@ -1172,7 +1175,7 @@ async fn resolve_portal_host_ips(
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .unwrap_or_default();
 
-    iter::empty().chain(dns_ips).chain(etc_hosts_ips).collect()
+    Ok(iter::empty().chain(dns_ips).chain(etc_hosts_ips).collect())
 }
 
 fn parse_portal_domain(domain: &str) -> Option<dns_types::DomainName> {

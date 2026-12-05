@@ -365,10 +365,14 @@ fn try_main() -> Result<()> {
             device_uuid: device_info::uuid(),
             ..Default::default()
         },
-        certificate,
     )?;
+    let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
 
     if cli.check {
+        anyhow::ensure!(
+            certificate.is_none() || matches!(cli.api_url.scheme(), "https" | "wss"),
+            "A client certificate requires an https or wss portal URL"
+        );
         tracing::info!("Check passed");
         return Ok(());
     }
@@ -399,6 +403,7 @@ fn try_main() -> Result<()> {
         // When running interactively, it is useful for the user to see that we can't reach the portal.
         let portal = PortalSocket::disconnected(
             url,
+            client_tls_auth,
             token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
             move || {

@@ -673,12 +673,13 @@ fn connect(
         device_id.clone(),
         device_name,
         device_info,
-        certificate,
     )
     .context("Failed to create login URL")?;
+    let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
 
     let portal = PortalSocket::disconnected(
         url,
+        client_tls_auth,
         token,
         get_user_agent(platform::COMPONENT, platform::VERSION),
         || {
@@ -1107,6 +1108,12 @@ impl From<connlib_model::ResourceStatus> for ResourceStatus {
 impl From<anyhow::Error> for ConnlibError {
     fn from(value: anyhow::Error) -> Self {
         Self(value)
+    }
+}
+
+impl From<portal_socket::ClientTlsAuthError> for ConnlibError {
+    fn from(value: portal_socket::ClientTlsAuthError) -> Self {
+        Self(value.into())
     }
 }
 

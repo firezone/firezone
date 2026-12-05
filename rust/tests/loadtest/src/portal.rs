@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
 
-/// Overall deadline for the fetch (connect + join + receive the relay list).
+/// Overall deadline for the fetch (resolve + connect + receive the relay list).
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// TURN credentials obtained from the portal, scoped to a single relay.
@@ -59,19 +59,14 @@ pub async fn fetch_relay(
     let token = load_token(token_path)?;
 
     let device_id = uuid::Uuid::new_v4().to_string();
-    let url = LoginUrl::client(
-        portal_url.clone(),
-        device_id,
-        None,
-        DeviceInfo::default(),
-        None,
-    )
-    .map_err(|e| anyhow!("invalid portal URL: {e:?}"))?;
+    let url = LoginUrl::client(portal_url.clone(), device_id, None, DeviceInfo::default())
+        .map_err(|e| anyhow!("invalid portal URL: {e:?}"))?;
 
     let socket_factory = Arc::new(socket_factory::tcp) as Arc<dyn SocketFactory<TcpSocket>>;
 
     let mut channel = PortalSocket::<NoEgress, IngressMessages, PublicKeyParam>::disconnected(
         url,
+        portal_socket::ClientTlsAuth::none(),
         token,
         // The portal only accepts connections from recognised clients, so we
         // present the loadtest as a headless-client.
@@ -80,15 +75,15 @@ pub async fn fetch_relay(
         socket_factory,
     );
 
-    let host = channel.host();
-
     channel.connect(
-        resolve(&host).await?,
-        Duration::ZERO,
         PublicKeyParam(rand::random()),
+        Duration::ZERO,
+        async |host: String| {
+            let ips = resolve(&host).await?;
+            tracing::info!(%host, "Connecting to portal to fetch relay credentials");
+            Ok(ips)
+        },
     );
-
-    tracing::info!(%host, "Connecting to portal to fetch relay credentials");
 
     let credentials = tokio::time::timeout(FETCH_TIMEOUT, drive(&mut channel, prefer))
         .await

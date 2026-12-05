@@ -261,6 +261,7 @@ async fn try_main(cli: Cli) -> Result<()> {
 
     let portal = PortalSocket::disconnected(
         login,
+        portal_socket::ClientTlsAuth::none(),
         token,
         get_user_agent("gateway", env!("CARGO_PKG_VERSION")),
         move || {
