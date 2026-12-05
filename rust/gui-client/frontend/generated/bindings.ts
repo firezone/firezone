@@ -106,15 +106,15 @@ developerSettingsChanged: DeveloperSettingsChanged,
 generalSettingsChanged: GeneralSettingsChanged,
 logFilterChanged: LogFilterChanged,
 logsRecounted: LogsRecounted,
-sessionChanged: SessionChanged,
-x509CertificateChanged: X509CertificateChanged
+managedTlsIdentityChanged: ManagedTlsIdentityChanged,
+sessionChanged: SessionChanged
 }>({
 developerSettingsChanged: "developer-settings-changed",
 generalSettingsChanged: "general-settings-changed",
 logFilterChanged: "log-filter-changed",
 logsRecounted: "logs-recounted",
-sessionChanged: "session-changed",
-x509CertificateChanged: "x509-certificate-changed"
+managedTlsIdentityChanged: "managed-tls-identity-changed",
+sessionChanged: "session-changed"
 })
 
 /** user-defined constants **/
@@ -157,21 +157,10 @@ signed_in_with: SignInSettingsViewModel | null }
 export type LogFilterChanged = LogFilterViewModel
 export type LogFilterViewModel = { log_filter: string; log_filter_is_managed: boolean }
 export type LogsRecounted = FileCount
-export type SessionChanged = SessionViewModel
-export type SessionViewModel = { SignedIn: { account_slug: string; actor_name: string } } | "Loading" | "SignedOut"
-export type SignInSettingsViewModel = { account_slug: string; control_plane: ControlPlane; auth_url: string; api_url: string }
-/**
- * A certificate the Tunnel service loaded from the platform keystore.
- */
-export type X509Certificate = { fields: X509DetailField[] }
-/**
- * The platform keystore's certificate as the device trust page renders it.
- */
-export type X509CertificateChanged = X509Certificate | null
 /**
  * A label-value row of the certificate, and what is wrong with it.
  */
-export type X509DetailField = { label: string;
+export type ManagedCertificateDetailField = { label: string;
 /**
  * What the row carries, [`None`] when it carries nothing.
  */
@@ -179,11 +168,22 @@ value: string | null;
 /**
  * Why the value is not usable as what the row names, [`None`] when it is.
  */
-problem: X509ValidationError | null }
+problem: ManagedCertificateValidationError | null }
 /**
- * Mirrors [`x509_keystore::ValidationError`].
+ * Mirrors [`managed_tls_identity::ValidationError`].
  */
-export type X509ValidationError = "Empty" | "TooLong" | "Ambiguous" | "PlaceholderIdentifier" | "UnknownAttribute" | "NotYetValid" | "Expired" | "MissingClientAuthEku" | "DigitalSignatureNotAllowed"
+export type ManagedCertificateValidationError = "Empty" | "TooLong" | "Ambiguous" | "PlaceholderIdentifier" | "UnknownAttribute" | "NotYetValid" | "Expired" | "MissingClientAuthEku" | "DigitalSignatureNotAllowed"
+/**
+ * A certificate the Tunnel service loaded from the platform keystore.
+ */
+export type ManagedTlsIdentity = { fields: ManagedCertificateDetailField[] }
+/**
+ * The platform keystore's certificate as the device trust page renders it.
+ */
+export type ManagedTlsIdentityChanged = ManagedTlsIdentity | null
+export type SessionChanged = SessionViewModel
+export type SessionViewModel = { SignedIn: { account_slug: string; actor_name: string } } | "Loading" | "SignedOut"
+export type SignInSettingsViewModel = { account_slug: string; control_plane: ControlPlane; auth_url: string; api_url: string }
 
 /** tauri-specta globals **/
 

@@ -77,7 +77,7 @@ jobs:
       - run: mise run //rust:install-ebpf-toolchain
         if: runner.os == 'Linux'
       - uses: ./.github/actions/free-disk-space
-      # `x509-keystore`'s PKCS#11 tests sign with a SoftHSM token served through
+      # `managed-tls-identity`'s PKCS#11 tests sign with a SoftHSM token served through
       # `p11-kit remote`. They fail rather than skip when either piece is missing, so that
       # a run cannot report coverage it did not have.
       - uses: ./.github/actions/apt-install

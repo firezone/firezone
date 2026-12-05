@@ -2710,6 +2710,7 @@ dependencies = [
  "known-dirs",
  "ksni",
  "logging",
+ "managed-tls-identity",
  "mimalloc",
  "native-dialog",
  "nix",
@@ -2761,7 +2762,6 @@ dependencies = [
  "windows-security",
  "windows-service",
  "winreg",
- "x509-keystore",
  "zip",
 ]
 
@@ -2783,6 +2783,7 @@ dependencies = [
  "ip_network",
  "known-dirs",
  "logging",
+ "managed-tls-identity",
  "mimalloc",
  "nix",
  "opentelemetry-otlp",
@@ -2799,7 +2800,6 @@ dependencies = [
  "tunnel-bypass-resolver",
  "url",
  "windows-security",
- "x509-keystore",
 ]
 
 [[package]]
@@ -5051,6 +5051,26 @@ version = "0.1.0"
 dependencies = [
  "managed-certificate-claims",
  "uniffi",
+]
+
+[[package]]
+name = "managed-tls-identity"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "cryptoki",
+ "managed-certificate-claims",
+ "rustls",
+ "secrecy",
+ "serde",
+ "sha2 0.11.1",
+ "tracing",
+ "windows",
+ "windows-core",
+ "x509-credential",
+ "x509-parser",
 ]
 
 [[package]]
@@ -10912,26 +10932,6 @@ version = "0.1.0"
 dependencies = [
  "rustls",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "x509-keystore"
-version = "0.1.0"
-dependencies = [
- "anyhow-ext",
- "aws-lc-rs",
- "base64 0.23.1",
- "cryptoki",
- "managed-certificate-claims",
- "rustls",
- "secrecy",
- "serde",
- "sha2 0.11.1",
- "tracing",
- "windows",
- "windows-core",
- "x509-credential",
- "x509-parser",
 ]
 
 [[package]]
