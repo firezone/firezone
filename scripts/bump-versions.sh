@@ -29,8 +29,8 @@ next_gui_client_version="1.5.22"
 current_headless_client_version="1.5.16"
 next_headless_client_version="1.5.17"
 
-current_gateway_version="1.6.5"
-next_gateway_version="1.6.6"
+current_gateway_version="1.6.6"
+next_gateway_version="1.6.7"
 
 function cargo_update_workspace() {
     pushd rust >/dev/null
