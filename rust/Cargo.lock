@@ -4308,6 +4308,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "io-bottleneck"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "io-kit-sys"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5959,6 +5966,7 @@ dependencies = [
  "futures",
  "http",
  "http-client",
+ "io-bottleneck",
  "jiff 1.0.3",
  "opentelemetry",
  "opentelemetry-proto",
@@ -5971,6 +5979,7 @@ dependencies = [
  "serde",
  "serde_json",
  "socket-factory",
+ "thread-cpu",
  "tokio",
  "tracing",
  "tunnel-bypass-resolver",
@@ -8742,6 +8751,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread-cpu"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "libc",
+ "mach2 0.7.0",
+ "windows",
+]
+
+[[package]]
 name = "thread_local"
 version = "1.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9267,6 +9286,7 @@ name = "tun"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
+ "io-bottleneck",
  "ip-packet",
  "logging",
  "otel-attributes",
@@ -9394,6 +9414,7 @@ dependencies = [
  "futures",
  "futures-bounded",
  "http-client",
+ "io-bottleneck",
  "ip-packet",
  "itertools 0.15.0",
  "jiff 1.0.3",
