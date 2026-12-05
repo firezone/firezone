@@ -54,7 +54,7 @@ fn generate_completions() {
 
 /// `<target>/<profile>/completions`, next to the binary itself.
 ///
-/// `tauri.conf.json` has to name these files, and `OUT_DIR` carries a build hash.
+/// The packaging configs have to name these files, and `OUT_DIR` carries a build hash.
 fn completions_dir() -> PathBuf {
     let out_dir = std::env::var_os("OUT_DIR").expect("Cargo always sets `OUT_DIR`");
 
