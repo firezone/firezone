@@ -29,6 +29,7 @@ defmodule PortalAPI.Gateway.Socket do
     with {:ok, assigns} <- Connection.connect(attrs, connect_info) do
       {:ok, assign(socket, assigns)}
     end
+    |> PortalAPI.Sockets.register_connected()
   end
 
   @impl true

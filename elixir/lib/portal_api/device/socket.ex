@@ -22,6 +22,7 @@ defmodule PortalAPI.Device.Socket do
          iceless_capable: Map.get(attrs, "frostlink") == "true"
        )}
     end
+    |> PortalAPI.Sockets.register_connected()
   end
 
   # The token id is the credential id for both kinds, so revoking a token disconnects it.
