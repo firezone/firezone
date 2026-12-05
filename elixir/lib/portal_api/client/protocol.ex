@@ -23,6 +23,7 @@ defmodule PortalAPI.Client.Protocol do
     MetricsRule,
     PubSub,
     Presence,
+    Relay.CandidateIPs,
     Routing,
     SchemaHelpers,
     Authentication
@@ -207,6 +208,7 @@ defmodule PortalAPI.Client.Protocol do
   #############################################################
 
   def handle_info({:ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+    report_candidate_ips(socket, candidates)
     Protocol.push(socket, "gateway_ice_candidates", %{gateway_id: gateway_id, candidates: candidates})
     {:noreply, socket}
   end
@@ -221,6 +223,7 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   def handle_info({:ice_candidates, %{type: :client, id: client_id}, candidates}, socket) do
+    report_candidate_ips(socket, candidates)
     Protocol.push(socket, "client_ice_candidates", %{client_id: client_id, candidates: candidates})
     {:noreply, socket}
   end
@@ -3137,6 +3140,16 @@ Relays.render(relays, relay_owner(socket)),
       {:ok, _expires_at_unix, cache} -> assign(socket, :outbound_authorizations_cache, cache)
       :error -> socket
     end
+  end
+
+  # The client binds channels on its own relays towards these candidates.
+  @doc false
+  def report_candidate_ips(socket, candidates) do
+    CandidateIPs.report(
+      socket.assigns[:cached_relay_ids] || MapSet.new(),
+      socket.assigns.client.account_id,
+      candidates
+    )
   end
 
   defmodule Database do
