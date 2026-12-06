@@ -1433,49 +1433,30 @@ defmodule PortalWeb.Sites.Components do
     ~H"""
     <div class="p-5 space-y-4">
       <p class="text-xs text-body">
-        Step 1: Add the Firezone APT repository:
-      </p>
-      <Core.code_block
-        id="deploy-code-debian-repo"
-        class="w-full text-xs whitespace-pre-line"
-        phx-no-format
-        phx-update="ignore"
-      ><%= gateway_debian_apt_repository() %></Core.code_block>
-
-      <p class="text-xs text-body">
-        Step 2: Install the Firezone Gateway:
+        Step 1: Install the Gateway:
       </p>
       <Core.code_block
         id="deploy-code-debian-install"
         class="w-full text-xs whitespace-pre-line"
         phx-no-format
         phx-update="ignore"
-      ><%= gateway_debian_install(@deploy_env) %></Core.code_block>
+      ><%= gateway_debian_install_commands(@deploy_env) %></Core.code_block>
 
       <p class="text-xs text-body">
-        Step 3: Authenticate the Firezone Gateway:
+        Step 2: Connect it, and paste this token when asked:
       </p>
       <Core.code_block
-        id="deploy-code-debian-auth"
+        id="deploy-code-debian-connect"
         class="w-full text-xs whitespace-pre-line"
         phx-no-format
         phx-update="ignore"
-      ><%= gateway_debian_authenticate() %></Core.code_block>
-
-      <p class="text-xs text-body">
-        Step 4: Use this token when prompted:
-      </p>
+      ><%= gateway_debian_connect_command() %></Core.code_block>
       <Core.code_block
         id="deploy-code-debian-token"
         class="w-full text-xs whitespace-pre-line"
         phx-no-format
         phx-update="ignore"
       ><%= gateway_token(@deploy_env) %></Core.code_block>
-
-      <p class="text-xs text-body">
-        Step 5: You are now ready to manage the Gateway using the <code class="font-mono">firezone</code>
-        CLI.
-      </p>
     </div>
     """
   end
@@ -2141,7 +2122,7 @@ defmodule PortalWeb.Sites.Components do
   defp gateway_debian_install(env) do
     """
     sudo apt update
-    sudo apt install firezone-gateway
+    sudo apt install -y firezone-gateway
     """ <> gateway_debian_api_url(gateway_api_url(env))
   end
 
@@ -2160,10 +2141,14 @@ defmodule PortalWeb.Sites.Components do
     gateway_debian_apt_repository() <> gateway_debian_install(env)
   end
 
-  defp gateway_debian_authenticate do
-    """
-    sudo firezone-gateway authenticate
-    """
+  @doc """
+  The command that stores the Gateway token and starts the packaged service. It
+  prompts for the token, so it can't share a block with the install commands: the
+  lines pasted after it would be read as the token.
+  """
+  @spec gateway_debian_connect_command() :: String.t()
+  def gateway_debian_connect_command do
+    "sudo firezone-gateway authenticate && sudo firezone-gateway enable-service"
   end
 
   defp gateway_manual_env(env) do
