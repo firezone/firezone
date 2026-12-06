@@ -1495,11 +1495,22 @@ assert site_ids == [site.id]
       socket = join_channel(gateway, site, token)
       assert_push "init", _init_payload
 
-      assert_receive :duplicate_connection
+      assert_receive {:superseded, _claim}
       assert Process.alive?(socket.channel_pid)
 
       :ok = PG.join(gateway.id)
-      refute_receive :duplicate_connection
+      refute_receive {:superseded, _claim}
+    end
+
+    test "a replaced connection tells the gateway why it closes", %{gateway: gateway, site: site, token: token} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, {:superseded, {System.os_time() + 1_000_000_000, self()}})
+
+      assert_push "disconnect", %{reason: "replaced"}
+      assert_receive {:EXIT, _pid, _reason}
     end
 
     test "stays connected on leave notifications and self joins", %{

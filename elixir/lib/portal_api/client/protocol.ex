@@ -438,6 +438,8 @@ defmodule PortalAPI.Client.Protocol do
     Session.close_transport(socket)
   end
 
+  def handle_info({:superseded, other}, socket), do: Session.handle_superseded(other, socket)
+
   # A Client before 1.6.0 connected with the same device id. A connection that keeps its first
   # connection stays and closes the newcomer when it joins. Any other connection ends.
   def handle_info(:replaced, socket) do
@@ -2853,12 +2855,11 @@ Relays.render(relays, relay_owner(socket)),
 
     case registration(socket) do
       :first_wins ->
-        register_first_wins(client_id, socket.assigns.subject.actor.id)
+        register_first_wins(socket, client_id, socket.assigns.subject.actor.id)
 
       :replace ->
         :ok = PG.join(client_id)
-        for pid <- PG.members(client_id), pid != self(), do: send(pid, :duplicate_connection)
-        :ok
+        Session.supersede(socket, PG.members(client_id))
 
       :newest_wins ->
         for pid <- PG.members(client_id), pid != self(), do: send(pid, :replaced)
@@ -2866,7 +2867,7 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  defp register_first_wins(client_id, actor_id) do
+  defp register_first_wins(socket, client_id, actor_id) do
     actor_key = PG.device_actor_key(client_id, actor_id)
     # Joined before the device group, so the members notified of this join see whose it is.
     :ok = PG.join(actor_key)
@@ -2874,7 +2875,7 @@ Relays.render(relays, relay_owner(socket)),
     {_ref, _members} = PG.monitor(client_id)
 
     if PG.other_actor_members(client_id, actor_id) == [] do
-      for pid <- PG.members(actor_key), pid != self(), do: send(pid, :duplicate_connection)
+      Session.supersede(socket, PG.members(actor_key))
     else
       send(self(), :duplicate_connection)
     end

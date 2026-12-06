@@ -157,6 +157,16 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert WebSocketClient.recv_control(ws) == {:close, 4002, "certificate_revoked"}
     end
 
+    test "closes with 4003 when a newer connection replaces it", ctx do
+      {ws, firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+      [pid] = PG.members(client_id(firezone_id))
+
+      send(pid, {:superseded, {System.os_time() + 1_000_000_000, self()}})
+
+      assert WebSocketClient.recv_control(ws) == {:close, 4003, "replaced"}
+    end
+
     test "closes with 1012 when the node drains", ctx do
       {ws, firezone_id} = connect_client(ctx)
       {:ok, _init} = WebSocketClient.recv_message(ws, "init")

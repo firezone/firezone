@@ -1750,7 +1750,7 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
-      assert_receive :duplicate_connection
+      assert_receive {:superseded, _claim}
       assert Process.alive?(socket.channel_pid)
     end
 
@@ -1773,7 +1773,7 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(client, subject, client_version: "1.6.0")
       assert_push "init", _init_payload
 
-      assert_receive :duplicate_connection
+      assert_receive {:superseded, _claim}
       assert Process.alive?(socket.channel_pid)
     end
 
@@ -1825,6 +1825,29 @@ defmodule PortalAPI.Client.ChannelTest do
       :ok = PG.join(client.id)
 
       refute_receive :duplicate_connection
+    end
+
+    test "a replaced connection tells the Client why it closes", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, {:superseded, {System.os_time() + 1_000_000_000, self()}})
+
+      assert_push "disconnect", %{reason: "replaced"}
+      assert_receive {:EXIT, _pid, _reason}
+    end
+
+    test "of two connections that replace each other, the newer stays", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, {:superseded, {0, self()}})
+
+      assert_receive {:superseded, {_registered_at, pid}}
+      assert pid == socket.channel_pid
+      assert Process.alive?(socket.channel_pid)
+      refute_push "disconnect", _payload
     end
 
     test "a duplicate connection of a device with a key closes", %{client: client, subject: subject} do

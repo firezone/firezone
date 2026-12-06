@@ -427,6 +427,8 @@ defmodule PortalAPI.Gateway.Protocol do
     Session.close_transport(socket)
   end
 
+  def handle_info({:superseded, other}, socket), do: Session.handle_superseded(other, socket)
+
   def handle_info({_ref, :leave, gateway_id, _pids}, socket)
       when gateway_id == socket.assigns.gateway.id do
     {:noreply, socket}
@@ -784,7 +786,7 @@ defmodule PortalAPI.Gateway.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket.assigns.gateway)
+        :ok = register_device(socket, socket.assigns.gateway)
         :ok = PG.join(socket.assigns.token_id)
 
         register_session(socket, previous_pid)
@@ -798,7 +800,7 @@ defmodule PortalAPI.Gateway.Protocol do
   # connections, and a connection that finds another already there closes itself. Two that join
   # at once both close, and reconnect backoff jitter settles it. A gateway with a key replaces
   # its other connections. Monitors die with the scope, so this re-arms on every registration.
-  defp register_device(%Device{key_hash: nil} = gateway) do
+  defp register_device(_socket, %Device{key_hash: nil} = gateway) do
     :ok = PG.join(gateway.id)
     {_ref, members} = PG.monitor(gateway.id)
 
@@ -809,10 +811,9 @@ defmodule PortalAPI.Gateway.Protocol do
     :ok
   end
 
-  defp register_device(%Device{} = gateway) do
+  defp register_device(socket, %Device{} = gateway) do
     :ok = PG.join(gateway.id)
-    for pid <- PG.members(gateway.id), pid != self(), do: send(pid, :duplicate_connection)
-    :ok
+    Session.supersede(socket, PG.members(gateway.id))
   end
 
   # Only enqueue + arm on the first successful registration; re-registrations
