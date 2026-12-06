@@ -841,13 +841,26 @@ defmodule PortalAPI.Client.SocketTest do
       assert is_nil(socket.assigns.client.key_hash)
     end
 
-    test "a 1.6.0 Client without a key keeps its first connection", %{token: token} do
+    test "a 1.6.0 Client without a key refuses another user's connection", %{account: account, token: token} do
+      other = actor_fixture(account: account)
       attrs = connect_attrs([])
       info = fn -> build_connect_info(token: token, user_agent: "Ubuntu/24.4.0 headless-client/1.6.0 (x86_64; 6.8.0)") end
       assert {:ok, socket} = connect(Socket, attrs, connect_info: info.())
+      :ok = Portal.PG.join(Portal.PG.device_actor_key(socket.assigns.client.id, other.id))
       :ok = Portal.PG.join(socket.assigns.client.id)
 
       assert connect(Socket, attrs, connect_info: info.()) == {:error, :device_in_use}
+    end
+
+    test "a 1.6.0 Client without a key keeps the same user's newest connection", %{actor: actor, token: token} do
+      attrs = connect_attrs([])
+      info = fn -> build_connect_info(token: token, user_agent: "Ubuntu/24.4.0 headless-client/1.6.0 (x86_64; 6.8.0)") end
+      assert {:ok, socket} = connect(Socket, attrs, connect_info: info.())
+      :ok = Portal.PG.join(Portal.PG.device_actor_key(socket.assigns.client.id, actor.id))
+      :ok = Portal.PG.join(socket.assigns.client.id)
+
+      assert {:ok, next} = connect(Socket, attrs, connect_info: info.())
+      assert next.assigns.client.id == socket.assigns.client.id
     end
 
     test "an older Client without a key keeps its newest connection", %{token: token} do

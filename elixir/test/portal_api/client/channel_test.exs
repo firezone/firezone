@@ -1754,7 +1754,7 @@ defmodule PortalAPI.Client.ChannelTest do
       assert Process.alive?(socket.channel_pid)
     end
 
-    test "a 1.6.0 Client without a key closes when it finds a connection already there", %{
+    test "a 1.6.0 Client without a key closes when it finds another user's connection", %{
       client: client,
       subject: subject
     } do
@@ -1765,6 +1765,16 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_receive {:EXIT, _pid, _reason}
       refute_push "disconnect", _payload
+    end
+
+    test "a 1.6.0 Client without a key replaces the same user's connection", %{client: client, subject: subject} do
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+      :ok = PG.join(client.id)
+      socket = join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      assert_receive :duplicate_connection
+      assert Process.alive?(socket.channel_pid)
     end
 
     test "a 1.6.0 Client without a key stays when an older Client connects", %{client: client, subject: subject} do
@@ -1790,7 +1800,10 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:EXIT, _pid, _reason}
     end
 
-    test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do
+    test "a 1.6.0 Client without a key keeps its first connection against another user", %{
+      client: client,
+      subject: subject
+    } do
       socket = join_channel(client, subject, client_version: "1.6.0")
       assert_push "init", _init_payload
 
@@ -1799,6 +1812,19 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive :duplicate_connection
       assert Process.alive?(socket.channel_pid)
       refute_push "disconnect", _payload
+    end
+
+    test "a 1.6.0 Client without a key leaves the same user's later connection open", %{
+      client: client,
+      subject: subject
+    } do
+      join_channel(client, subject, client_version: "1.6.0")
+      assert_push "init", _init_payload
+
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+      :ok = PG.join(client.id)
+
+      refute_receive :duplicate_connection
     end
 
     test "a duplicate connection of a device with a key closes", %{client: client, subject: subject} do

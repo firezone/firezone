@@ -77,6 +77,19 @@ defmodule Portal.PG do
   def certificate_key(account_id, issuer, serial), do: {:certificate, account_id, issuer, serial}
 
   @doc """
+  The group of one user's connections to one device, so a new connection can
+  tell its own user's earlier connections from another user's.
+  """
+  def device_actor_key(device_id, actor_id), do: {:device_actor, device_id, actor_id}
+
+  @doc """
+  Returns the pids connected to `device_id` for a user other than `actor_id`.
+  """
+  def other_actor_members(device_id, actor_id) do
+    members(device_id) -- members(device_actor_key(device_id, actor_id))
+  end
+
+  @doc """
   Returns the pid of the pg scope process, or nil if not running.
 
   Channel processes should monitor this pid and re-register if it crashes,
