@@ -85,6 +85,10 @@ url_api = "https://api.github.com/repos/tamtom/play-console-cli/releases/assets/
 [[tools.java]]
 version = "openjdk-17.0.2"
 backend = "core:java"
+unsupported_platforms = [
+    "linux-arm64-musl",
+    "linux-x64-musl",
+]
 
 [tools.java."platforms.linux-arm64"]
 checksum = "sha256:13bfd976acf8803f862e82c7113fb0e9311ca5458b1decaef8a09ffd91119fa4"
