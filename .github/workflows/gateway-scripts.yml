@@ -1,0 +1,49 @@
+name: Gateway scripts
+run-name: Triggered by ${{ github.actor }} on ${{ github.event_name }}
+"on":
+  pull_request:
+    paths:
+      - "scripts/gateway-systemd-install.sh"
+      - "scripts/gateway-docker-upgrade.sh"
+      - "scripts/tests/gateway-*.sh"
+      - ".github/workflows/gateway-scripts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    name: ${{ matrix.script }}
+    # PRs from forks get no secrets.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: gateway-systemd-install
+            token: GATEWAY_SYSTEMD_TOKEN
+          - script: gateway-docker-upgrade
+            token: GATEWAY_DOCKER_TOKEN
+    runs-on: ubuntu-24.04
+    # Each token admits one connected Gateway at a time.
+    concurrency:
+      group: gateway-scripts-${{ matrix.script }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Smoke test
+        env:
+          FIREZONE_TOKEN: ${{ secrets[matrix.token] }}
+          SCRIPT: ${{ matrix.script }}
+        run: scripts/tests/"$SCRIPT".sh
+      - name: Gateway logs
+        if: failure()
+        run: |
+          sudo journalctl --no-pager -u firezone-gateway-init -u firezone-gateway || true
+          docker logs firezone-gateway || true
+      - name: Stop Gateway
+        if: always()
+        run: |
+          sudo systemctl stop firezone-gateway || true
+          docker rm -f firezone-gateway || true

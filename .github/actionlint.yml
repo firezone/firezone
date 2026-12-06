@@ -13,6 +13,6 @@ self-hosted-runner:
     - xcode-27
 paths:
   # actionlint does not know `concurrency.queue` yet.
-  .github/workflows/{_apt,_rpm,publish-release}.yml:
+  .github/workflows/{_apt,_rpm,gateway-scripts,publish-release}.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
