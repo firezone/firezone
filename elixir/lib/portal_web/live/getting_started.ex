@@ -581,7 +581,7 @@ defmodule PortalWeb.GettingStarted do
         <Core.code_block
           id="getting-started-gateway-debian-install"
           class="text-xs rounded"
-        >{SiteComponents.gateway_debian_install_commands(@gateway_env) |> String.trim()}</Core.code_block>
+        >{SiteComponents.gateway_debian_install_commands(@gateway_env)}</Core.code_block>
         <p class="pt-1 text-xs text-body">2. Connect it, and paste this token when asked:</p>
         <Core.code_block
           id="getting-started-gateway-debian-connect"
