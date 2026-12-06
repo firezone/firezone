@@ -146,14 +146,16 @@ defmodule PortalAPI.Client.Socket do
   defp resolve_client(changeset, nil, identity, subject), do: Database.resolve_keyed_client(changeset, identity, subject)
 
   defp connect_checks(client, subject, version) do
-    with :ok <- ensure_not_in_use(client, version) do
+    with :ok <- ensure_not_in_use(client, subject, version) do
       check_connected_devices(subject, client)
     end
   end
 
-  # Older Clients and Clients with a key keep the newest connection.
-  defp ensure_not_in_use(client, version) do
-    if Version.client_first_connection_wins?(client, version) and PG.members(client.id) != [] do
+  # Older Clients and Clients with a key keep the newest connection. A 1.6.0 Client without a key
+  # keeps the newest connection of the same user and refuses another user's.
+  defp ensure_not_in_use(client, subject, version) do
+    if Version.client_first_connection_wins?(client, version) and
+         PG.other_actor_members(client.id, subject.actor.id) != [] do
       {:error, :device_in_use}
     else
       :ok

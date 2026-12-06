@@ -421,12 +421,13 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  # A connection that joins after the first one of a Client that keeps its first connection,
-  # past the check at connect, is told to close.
+  # Another user's connection that joins after the first one of a Client that keeps its first
+  # connection, past the check at connect, is told to close.
   def handle_info({_ref, :join, client_id, pids}, socket)
       when client_id == socket.assigns.client.id do
     if registration(socket) == :first_wins do
-      for pid <- pids, pid != self(), do: send(pid, :duplicate_connection)
+      same_user = PG.members(PG.device_actor_key(client_id, socket.assigns.subject.actor.id))
+      for pid <- pids, pid != self(), pid not in same_user, do: send(pid, :duplicate_connection)
     end
 
     {:noreply, socket}
@@ -2842,22 +2843,17 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  # A Client without a key from 1.6.0 keeps its first connection: a connection that finds
-  # another already there closes itself, and two that join at once both close. A Client with a
-  # key replaces its other connections. An older Client replaces the older Clients' connections.
+  # A Client without a key from 1.6.0 keeps the first connection against other users: a
+  # connection that finds another user's already there closes itself, and two that join at once
+  # both close. It replaces the same user's connections, so a roam or a restart reconnects at
+  # once. A Client with a key replaces its other connections. An older Client replaces the older
+  # Clients' connections.
   defp register_device(socket) do
     client_id = socket.assigns.client.id
 
     case registration(socket) do
       :first_wins ->
-        :ok = PG.join(client_id)
-        {_ref, members} = PG.monitor(client_id)
-
-        if Enum.any?(members, &(&1 != self())) do
-          send(self(), :duplicate_connection)
-        end
-
-        :ok
+        register_first_wins(client_id, socket.assigns.subject.actor.id)
 
       :replace ->
         :ok = PG.join(client_id)
@@ -2868,6 +2864,22 @@ Relays.render(relays, relay_owner(socket)),
         for pid <- PG.members(client_id), pid != self(), do: send(pid, :replaced)
         PG.join(client_id)
     end
+  end
+
+  defp register_first_wins(client_id, actor_id) do
+    actor_key = PG.device_actor_key(client_id, actor_id)
+    # Joined before the device group, so the members notified of this join see whose it is.
+    :ok = PG.join(actor_key)
+    :ok = PG.join(client_id)
+    {_ref, _members} = PG.monitor(client_id)
+
+    if PG.other_actor_members(client_id, actor_id) == [] do
+      for pid <- PG.members(actor_key), pid != self(), do: send(pid, :duplicate_connection)
+    else
+      send(self(), :duplicate_connection)
+    end
+
+    :ok
   end
 
   defp registration(%{assigns: %{client: client, client_version: version}}) do
