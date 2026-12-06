@@ -12,6 +12,7 @@ FIREZONE_VERSION=${FIREZONE_VERSION:-latest}
 # version and the SHA-256 of its x86_64, aarch64 and armv7 binaries. Release CI
 # adds a row for every Gateway release.
 GATEWAY_CHECKSUMS="
+1.6.6 e1ec3582baf365abb479f80acfa35553a2d85077348cf5abddd66ea52555855e c72e844d3d34b2c0f47c03b5531f29c8a4f025190e1be138a45beba9b9433d14 a21b0f18ae273b31f04f6220b86e8b6fdbac66d6593d2b68e2ea4103026ca793
 1.6.5 61257e30246fba6b67bc2029a71c52b3ea2969112a6ce104692c7696e7e57799 156104333bea8c4ca942257b1d7be02bd096aa582aaa88968afb74c37e7681fc 9c565b4c6501ca3d2e6f3820e39247a686c71754fb0bd7c9c8039bc6f5cbcc9c
 1.6.4 3af25c212aaea6f6b9a7b9789d96a84a6f8315e6bee60a4de11e989d8879ed3c 1110976293bb7398b9f287e8b283bc1e600b8a07254519e638e9cfdb2e2544e2 4422d00afdfd1c7a7377fcac24cb2339e7af444297db6dcbb4f91a9b0bf803df
 1.6.3 c8e774118539c784b07d3b79217bf3a70913a5a6923ae185f44c0cb19f857cc6 8f8ea894db3f4e2bbd8b79957f1075382e0863c220c82263563d0eb6d436bd1f 7dce114a1b6035412289958a1b1a14f224d03700dc541a249a580f37d96c3988
@@ -63,6 +64,11 @@ fi
 log_format_environment=""
 if [ -n "$FIREZONE_LOG_FORMAT" ]; then
     log_format_environment="Environment=\"FIREZONE_LOG_FORMAT=$FIREZONE_LOG_FORMAT\""
+fi
+
+otlp_grpc_endpoint_environment=""
+if [ -n "$FIREZONE_OTLP_GRPC_ENDPOINT" ]; then
+    otlp_grpc_endpoint_environment="Environment=\"OTLP_GRPC_ENDPOINT=$FIREZONE_OTLP_GRPC_ENDPOINT\""
 fi
 
 # FIREZONE_ID is optional. Without one the Gateway generates an ID and keeps it in
@@ -153,7 +159,7 @@ Environment="RUST_LOG=$RUST_LOG"
 Environment="RUST_LOG_STYLE=never"
 $log_format_environment
 Environment="GOOGLE_CLOUD_PROJECT_ID=$FIREZONE_GOOGLE_CLOUD_PROJECT_ID"
-Environment="OTLP_GRPC_ENDPOINT=$FIREZONE_OTLP_GRPC_ENDPOINT"
+$otlp_grpc_endpoint_environment
 
 # ExecStart script
 ExecStart=/opt/firezone/bin/firezone-gateway

@@ -57,7 +57,9 @@ Where no rule fits, apply the principle.
   Use `futures::future::select` and match on the `Either`, or write a helper function that polls.
 - Don't rename imports with `as`.
   Refer to the item through its module instead, e.g. `expiring_map::Event`, and name modules and types such that this reads well without stutter.
-  Importing a trait `as _` and giving per-platform modules a common name (`use linux as platform`) are fine.
+  Giving per-platform modules a common name (`use linux as platform`) is fine.
+- Import a trait that is only needed for its methods as `_`, e.g. `use std::io::Write as _;`.
+  This keeps its name out of scope, where it could clash with other items.
 - Use `#[expect(...)]` instead of `#[allow(...)]` so the attribute fails once it is no longer necessary, and apply it to the smallest item possible.
   Prefix an intentionally unused binding with `_` instead of allowing `dead_code`.
 - Hide platform differences behind a cross-platform API so that callers need no `#[cfg(target_os)]`.

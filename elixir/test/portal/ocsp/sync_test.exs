@@ -133,32 +133,33 @@ defmodule Portal.Ocsp.SyncTest do
       pki: pki
     } do
       leaf = leaf(pki, :rsa)
-      device = attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf)
+      attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf)
       endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      issuer = X509.subject(pki.ca_der)
+      serial = cert_serial_hex(leaf)
 
-      Portal.PG.register(device.id)
+      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, issuer, serial))
       stub(ocsp_response(pki.ca, leaf, status: :revoked))
 
       assert perform(endpoint) == {:ok, :refreshed}
-
-      issuer = X509.subject(pki.ca_der)
-      serial = cert_serial_hex(leaf)
       assert_receive {:certificate_revoked, ^issuer, ^serial}
     end
 
-    test "does not cut a session twice for the same revocation", %{account: account, pki: pki} do
+    test "cuts the session again when a revocation is already cached", %{account: account, pki: pki} do
       leaf = leaf(pki, :rsa)
-      device = attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf)
+      attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf)
       endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      issuer = X509.subject(pki.ca_der)
+      serial = cert_serial_hex(leaf)
 
       stub(ocsp_response(pki.ca, leaf, status: :revoked, next_update: nil))
       assert perform(endpoint) == {:ok, :refreshed}
 
-      Portal.PG.register(device.id)
+      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, issuer, serial))
       stub(ocsp_response(pki.ca, leaf, status: :revoked, next_update: nil))
       assert perform(endpoint) == {:ok, :refreshed}
 
-      refute_receive {:certificate_revoked, _issuer, _serial}
+      assert_receive {:certificate_revoked, ^issuer, ^serial}
     end
 
     test "keeps a revocation when an older answer is replayed", %{account: account, pki: pki} do

@@ -8034,64 +8034,6 @@
         "title": "string scalar provider comparison",
         "type": "object"
       },
-      "X509AuthProvider": {
-        "description": "X.509 Auth Provider",
-        "properties": {
-          "account_id": {
-            "description": "Account ID",
-            "example": "5e6f7d8c-9b0a-1c2d-3e4f-5a6b7c8d9e0f",
-            "format": "uuid",
-            "type": "string"
-          },
-          "context": {
-            "description": "Context",
-            "enum": [
-              "clients_only"
-            ],
-            "example": "clients_only",
-            "type": "string"
-          },
-          "id": {
-            "description": "Provider ID",
-            "example": "42a7f82f-831a-4a9d-8f17-c66c2bb6e205",
-            "format": "uuid",
-            "type": "string"
-          },
-          "inserted_at": {
-            "description": "Creation timestamp",
-            "example": "2025-01-01T00:00:00Z",
-            "format": "date-time",
-            "type": "string"
-          },
-          "is_disabled": {
-            "description": "Whether provider is disabled",
-            "example": true,
-            "type": "boolean"
-          },
-          "name": {
-            "description": "Provider name",
-            "example": "X.509",
-            "type": "string"
-          },
-          "updated_at": {
-            "description": "Update timestamp",
-            "example": "2025-01-15T10:30:00Z",
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "account_id",
-          "context",
-          "id",
-          "inserted_at",
-          "is_disabled",
-          "name",
-          "updated_at"
-        ],
-        "title": "X509AuthProvider",
-        "type": "object"
-      },
       "ActorsResponse": {
         "description": "Response schema for multiple Actors",
         "properties": {
@@ -9564,16 +9506,6 @@
           "value"
         ],
         "title": "datetime scalar device comparison",
-        "type": "object"
-      },
-      "X509AuthProviderResponse": {
-        "description": "Response schema for a single X.509 Auth Provider",
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/X509AuthProvider"
-          }
-        },
-        "title": "X509AuthProviderResponse",
         "type": "object"
       },
       "ClientTokenCreate": {
@@ -20069,109 +20001,6 @@
         "summary": "Update an Intune posture provider",
         "tags": [
           "Intune Posture Providers"
-        ]
-      }
-    },
-    "/x509_auth_provider": {
-      "get": {
-        "callbacks": {},
-        "operationId": "PortalAPI.X509AuthProviderController.show",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/X509AuthProviderResponse"
-                }
-              }
-            },
-            "description": "X.509 Auth Provider Response"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "example": {
-                  "detail": "The request could not be processed.",
-                  "status": 400,
-                  "title": "Bad Request",
-                  "type": "about:blank"
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "example": {
-                  "detail": "Authentication credentials were missing or invalid.",
-                  "status": 401,
-                  "title": "Unauthorized",
-                  "type": "about:blank"
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "example": {
-                  "detail": "You do not have permission to perform this action.",
-                  "status": 403,
-                  "title": "Forbidden",
-                  "type": "about:blank"
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "example": {
-                  "detail": "The requested resource could not be found.",
-                  "status": 404,
-                  "title": "Not Found",
-                  "type": "about:blank"
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "example": {
-                  "detail": "Rate limit exceeded. Retry after the time indicated in the Retry-After header.",
-                  "status": 429,
-                  "title": "Too Many Requests",
-                  "type": "about:blank"
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          }
-        },
-        "summary": "Show X.509 Auth Provider",
-        "tags": [
-          "X.509 Auth Providers"
         ]
       }
     },

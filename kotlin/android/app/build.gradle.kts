@@ -67,7 +67,7 @@ android {
         targetSdk = 36
         versionCode = (System.currentTimeMillis() / 1000 / 10).toInt()
         // mark:next-android-version
-        versionName = "1.5.19"
+        versionName = "1.6.0"
         multiDexEnabled = true
         testInstrumentationRunner = "dev.firezone.android.core.HiltTestRunner"
 
@@ -349,7 +349,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
 
     // Sentry
-    implementation("io.sentry:sentry-android:8.65.0")
+    implementation("io.sentry:sentry-android:8.66.0")
 
     // Compose
     val composeBom = platform("androidx.compose:compose-bom:2026.11.01")

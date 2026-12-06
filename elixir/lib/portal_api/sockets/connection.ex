@@ -14,7 +14,7 @@ defmodule PortalAPI.Sockets.Connection do
     * The portal closes with 1000 when it ends the session, 1012 when the node drains, 1003 on
       a binary frame and 1007 on a frame that is not a message. When the device must not
       reconnect with the same credential, it closes with a code in the 4000 range and the
-      reason: 4001 `token_expired` and 4002 `certificate_revoked`.
+      reason: 4001 `token_expired`, 4002 `certificate_revoked` and 4003 `replaced`.
 
   The connection process runs the protocol module itself, so the device's state, presence and
   `Portal.PG` groups belong to the one process that holds the WebSocket.
@@ -27,7 +27,7 @@ defmodule PortalAPI.Sockets.Connection do
 
   @ping_interval :timer.seconds(10)
 
-  @close_codes %{"token_expired" => 4001, "certificate_revoked" => 4002}
+  @close_codes %{"token_expired" => 4001, "certificate_revoked" => 4002, "replaced" => 4003}
 
   @doc "Starts the registry that lists the open connections of each socket module."
   def registry_child_spec do
