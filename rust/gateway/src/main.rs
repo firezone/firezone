@@ -221,6 +221,7 @@ async fn try_main(cli: Cli) -> Result<()> {
 
     let otlp_exporter = cli
         .otlp_grpc_endpoint
+        .filter(|endpoint| !endpoint.is_empty())
         .map(tonic_otlp_exporter)
         .transpose()?;
     otel_metrics_export::install_meter_provider(|builder| {
