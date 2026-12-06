@@ -90,18 +90,6 @@ defmodule Portal.PG do
   end
 
   @doc """
-  The group of a device's connections that stop when a newer connection replaces them.
-  """
-  def replaceable_key(device_id), do: {:replaceable, device_id}
-
-  @doc """
-  Returns the pids connected to `device_id` that a newer connection cannot replace.
-  """
-  def irreplaceable_members(device_id) do
-    members(device_id) -- members(replaceable_key(device_id))
-  end
-
-  @doc """
   Returns the pid of the pg scope process, or nil if not running.
 
   Channel processes should monitor this pid and re-register if it crashes,

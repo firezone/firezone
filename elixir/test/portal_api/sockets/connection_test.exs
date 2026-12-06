@@ -179,7 +179,7 @@ defmodule PortalAPI.Sockets.ConnectionTest do
   end
 
   describe "/gateway/v4" do
-    test "sends init and refuses a second connection of the same gateway", ctx do
+    test "sends init and replaces an earlier connection of the same gateway", ctx do
       gateway_token = gateway_token_fixture(account: ctx.account, site: ctx.site)
       params = gateway_params()
 
@@ -190,21 +190,10 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       [pid] = PG.members(gateway.id)
       assert pid in PortalAPI.Gateway.V4.Socket.connections()
 
-      assert {:error, 409, _headers, body} = connect_gateway(ctx, gateway_token, params)
-      assert %{"code" => "gateway_already_connected"} = JSON.decode!(body)
-    end
-
-    test "replaces the connection of a gateway from 1.6.7", ctx do
-      gateway_token = gateway_token_fixture(account: ctx.account, site: ctx.site)
-      params = gateway_params()
-
-      {:ok, old_ws} = connect_gateway(ctx, gateway_token, params, "1.6.7")
-      {:ok, _init} = WebSocketClient.recv_message(old_ws, "init")
-
-      {:ok, new_ws} = connect_gateway(ctx, gateway_token, params, "1.6.7")
+      {:ok, new_ws} = connect_gateway(ctx, gateway_token, params)
       {:ok, _init} = WebSocketClient.recv_message(new_ws, "init")
 
-      assert WebSocketClient.recv_control(old_ws) == {:close, 4003, "replaced"}
+      assert WebSocketClient.recv(ws) |> skip_messages(ws) == {:close, 4003, "replaced"}
     end
 
     test "authorizes a client on /client/v5", ctx do
@@ -293,10 +282,10 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     {ws, params["external_id"]}
   end
 
-  defp connect_gateway(ctx, gateway_token, params, version \\ "1.5.0") do
+  defp connect_gateway(ctx, gateway_token, params) do
     WebSocketClient.connect(ctx.port, "/gateway/v4/websocket?" <> URI.encode_query(params), [
       {"x-authorization", "Bearer #{encode_gateway_token(gateway_token)}"},
-      {"user-agent", "Linux/6.8 connlib/#{version}"}
+      {"user-agent", "Linux/6.8 connlib/1.5.0"}
     ])
   end
 

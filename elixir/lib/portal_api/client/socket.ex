@@ -75,7 +75,7 @@ defmodule PortalAPI.Client.Socket do
          {:ok, proof} <- attest_device(identity, connect_info, subject),
          version = derive_version(subject.context.user_agent),
          {:ok, client, attested?} <- resolve_client(changeset, proof, identity, subject),
-         :ok <- connect_checks(client, subject, version) do
+         :ok <- connect_checks(client, subject) do
       {context, version} = PortalAPI.Sockets.truncate_session_fields(subject.context, version)
       subject = %{subject | context: context}
 
@@ -145,22 +145,23 @@ defmodule PortalAPI.Client.Socket do
   defp resolve_client(changeset, proof, nil, subject), do: Database.resolve_client(changeset, proof, subject)
   defp resolve_client(changeset, nil, identity, subject), do: Database.resolve_keyed_client(changeset, identity, subject)
 
-  defp connect_checks(client, subject, version) do
-    with :ok <- ensure_not_in_use(client, subject, version) do
+  defp connect_checks(client, subject) do
+    with :ok <- ensure_not_in_use(client, subject) do
       check_connected_devices(subject, client)
     end
   end
 
-  # Older Clients and Clients with a key keep the newest connection. A 1.6.0 Client without a key
-  # keeps the newest connection of the same user and refuses another user's.
-  defp ensure_not_in_use(client, subject, version) do
-    if Version.client_first_connection_wins?(client, version) and
-         PG.other_actor_members(client.id, subject.actor.id) != [] do
-      {:error, :device_in_use}
-    else
+  # A Client without a key refuses another user's connection while one is up. The same user's
+  # newest connection replaces the others. A Client with a key replaces all its connections.
+  defp ensure_not_in_use(%{key_hash: nil} = client, subject) do
+    if PG.other_actor_members(client.id, subject.actor.id) == [] do
       :ok
+    else
+      {:error, :device_in_use}
     end
   end
+
+  defp ensure_not_in_use(_client, _subject), do: :ok
 
   defp check_connected_devices(subject, client) do
     if Portal.Billing.connected_devices_limit_reached?(

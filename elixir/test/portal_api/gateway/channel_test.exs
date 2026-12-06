@@ -1404,7 +1404,31 @@ assert site_ids == [site.id]
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
-    test "duplicate connection is evicted, first connection wins", %{
+    test "an exempt gateway in another site with the same firezone_id stays connected", %{
+      account: account,
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      other_site = site_fixture(account: account)
+      other = gateway_fixture(account: account, site: other_site)
+
+      Repo.query!("UPDATE devices SET firezone_id_exempt = true, firezone_id = $1 WHERE id = $2", [
+        gateway.firezone_id,
+        Ecto.UUID.dump!(other.id)
+      ])
+
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      join_channel(other, other_site, gateway_token_fixture(account: account, site: other_site))
+      assert_push "init", _init_payload
+
+      refute_push "disconnect", _payload
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "the newest connection replaces the earlier one", %{
       gateway: gateway,
       site: site,
       token: token
@@ -1417,14 +1441,11 @@ assert site_ids == [site.id]
       socket2 = join_channel(gateway, site, token)
       assert_push "init", _init_payload
 
-      # The established channel observes the new join in its gateway id group
-      # and closes the newcomer without token_expired, which makes gateways exit
-      channel2 = socket2.channel_pid
-      assert_receive {:EXIT, ^channel2, :shutdown}
-      assert_receive :socket_drain
-      refute_push "disconnect", _payload
+      channel1 = socket1.channel_pid
+      assert_push "disconnect", %{reason: "replaced"}
+      assert_receive {:EXIT, ^channel1, :shutdown}
 
-      assert Process.alive?(socket1.channel_pid)
+      assert Process.alive?(socket2.channel_pid)
     end
 
     test "targeted disconnect stops the channel whose session_ref matches", %{
@@ -1462,35 +1483,7 @@ assert site_ids == [site.id]
   end
 
   describe "handle_info/2 pg group monitoring" do
-    test "boots a newcomer that joins the gateway id group", %{
-      gateway: gateway,
-      site: site,
-      token: token
-    } do
-      socket = join_channel(gateway, site, token)
-      assert_push "init", _init_payload
-
-      # Simulate a duplicate connection registering from another node
-      :ok = PG.join(gateway.id)
-
-      # The established channel tells the newcomer to close and stays up
-      assert_receive :duplicate_connection
-      assert Process.alive?(socket.channel_pid)
-      refute_push "disconnect", _payload
-    end
-
-    test "closes when it finds a connection already there", %{gateway: gateway, site: site, token: token} do
-      Process.flag(:trap_exit, true)
-      :ok = PG.join(gateway.id)
-      join_channel(gateway, site, token)
-      assert_push "init", _init_payload
-
-      assert_receive {:EXIT, _pid, _reason}
-      refute_push "disconnect", _payload
-    end
-
-    test "a gateway with a key replaces its other connections", %{gateway: gateway, site: site, token: token} do
-      gateway = gateway |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+    test "a gateway replaces its other connections", %{gateway: gateway, site: site, token: token} do
       :ok = PG.join(gateway.id)
       socket = join_channel(gateway, site, token)
       assert_push "init", _init_payload
@@ -1500,49 +1493,6 @@ assert site_ids == [site.id]
 
       :ok = PG.join(gateway.id)
       refute_receive {:superseded, _claim}
-    end
-
-    test "a 1.6.7 gateway without a key replaces a 1.6.7 connection", %{gateway: gateway, site: site, token: token} do
-      :ok = PG.join(PG.replaceable_key(gateway.id))
-      :ok = PG.join(gateway.id)
-      socket = join_channel(gateway, site, token, version: "1.6.7")
-      assert_push "init", _init_payload
-
-      assert_receive {:superseded, _claim}
-      assert Process.alive?(socket.channel_pid)
-    end
-
-    test "a 1.6.7 gateway without a key closes when an older connection is there", %{
-      gateway: gateway,
-      site: site,
-      token: token
-    } do
-      Process.flag(:trap_exit, true)
-      :ok = PG.join(gateway.id)
-      join_channel(gateway, site, token, version: "1.6.7")
-      assert_push "init", _init_payload
-
-      assert_receive {:EXIT, _pid, _reason}
-      refute_receive {:superseded, _claim}
-    end
-
-    test "an older gateway without a key replaces a 1.6.7 connection", %{gateway: gateway, site: site, token: token} do
-      :ok = PG.join(PG.replaceable_key(gateway.id))
-      :ok = PG.join(gateway.id)
-      socket = join_channel(gateway, site, token, version: "1.6.6")
-      assert_push "init", _init_payload
-
-      assert_receive {:superseded, _claim}
-      assert Process.alive?(socket.channel_pid)
-    end
-
-    test "a 1.6.7 gateway without a key leaves a later connection open", %{gateway: gateway, site: site, token: token} do
-      join_channel(gateway, site, token, version: "1.6.7")
-      assert_push "init", _init_payload
-
-      :ok = PG.join(gateway.id)
-
-      refute_receive :duplicate_connection
     end
 
     test "a replaced connection tells the gateway why it closes", %{gateway: gateway, site: site, token: token} do
