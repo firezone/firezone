@@ -11,6 +11,27 @@ self:
 }:
 let
   cfg = config.services.firezone.gui-client;
+
+  mesa = self.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.mesa;
+
+  # The tunnel daemon's peer check resolves /proc/<pid>/exe, which still
+  # lands on the package's own ELF through this extra wrapper.
+  guiPackage =
+    if cfg.useBundledMesa then
+      pkgs.symlinkJoin {
+        inherit (cfg.package) name meta;
+        paths = [ cfg.package ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        postBuild = ''
+          wrapProgram $out/bin/firezone-client-gui \
+            --set __EGL_VENDOR_LIBRARY_FILENAMES ${mesa}/share/glvnd/egl_vendor.d/50_mesa.json \
+            --set GBM_BACKENDS_PATH ${mesa}/lib/gbm \
+            --set LIBGL_DRIVERS_PATH ${mesa}/lib/dri \
+            --prefix LD_LIBRARY_PATH : ${mesa}/lib
+        '';
+      }
+    else
+      cfg.package;
 in
 {
   # nixpkgs ships a community-maintained module under the same option
@@ -25,6 +46,20 @@ in
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.firezone-gui-client;
       defaultText = lib.literalExpression "firezone.packages.<system>.firezone-gui-client";
       description = "The firezone-gui-client package to use.";
+    };
+
+    useBundledMesa = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Run the GUI with the Mesa from the nixpkgs this flake pins, instead
+        of the system's graphics driver. Use this when the GUI window
+        crashes with "Could not create default EGL display" because the
+        system's Mesa is much newer than the pinned one. Only Mesa drivers
+        are used, so this does not work with the proprietary NVIDIA driver.
+        Programs the GUI starts, such as the browser for sign-in, inherit
+        these settings.
+      '';
     };
 
     allowedUsers = lib.mkOption {
@@ -64,7 +99,7 @@ in
     ];
 
     # Desktop entry, deep-link handler and CLI on PATH.
-    environment.systemPackages = [ cfg.package ];
+    environment.systemPackages = [ guiPackage ];
 
     users.groups.firezone-client = {
       members = cfg.allowedUsers;

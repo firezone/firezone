@@ -65,6 +65,9 @@ The `gateway` module then builds from the `gateway-1.5.3` checkout and the `gui-
 
 - `services.firezone.gui-client.allowedUsers` is required: list the desktop users that may talk to the tunnel daemon.
   The group membership takes effect on next login.
+- If the GUI window crashes on startup with `Could not create default EGL display: EGL_BAD_PARAMETER`, your system's Mesa is too far ahead of the Mesa in the nixpkgs this flake pins.
+  Update the `firezone` input, or set `services.firezone.gui-client.useBundledMesa = true` to run the GUI with the pinned Mesa.
+  The option only works with Mesa drivers, not the proprietary NVIDIA driver.
 - The session token is stored via the Secret Service API.
   The module enables gnome-keyring by default; desktops that ship their own provider (e.g. KWallet) can override with `services.gnome.gnome-keyring.enable = lib.mkForce false`.
 - The tray icon uses the StatusNotifierItem protocol.

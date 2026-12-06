@@ -40,6 +40,7 @@ let
         services.firezone.gui-client = {
           enable = true;
           allowedUsers = [ "alice" ];
+          useBundledMesa = true;
         };
       }
     ];
