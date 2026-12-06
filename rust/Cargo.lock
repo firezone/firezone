@@ -831,7 +831,7 @@ dependencies = [
  "rtnetlink",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smbios-lib",
  "socket-factory",
  "telemetry",
@@ -2666,7 +2666,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "socket-factory",
  "telemetry",
  "tempfile",
@@ -2728,7 +2728,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_variant",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "socket-factory",
  "specta",
  "specta-typescript",
@@ -3235,7 +3235,7 @@ dependencies = [
  "libc",
  "managed-certificate-claims",
  "seeded-rng",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "simulation",
 ]
 
@@ -5040,7 +5040,7 @@ dependencies = [
  "base64 0.23.1",
  "rcgen",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "uuid",
  "x509-parser",
 ]
@@ -6291,7 +6291,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "socket-factory",
  "strum",
  "test-case",
@@ -6803,7 +6803,7 @@ dependencies = [
  "rand 0.10.4",
  "secrecy",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smallvec",
  "special-use-ip",
  "stun_codec",
@@ -7628,9 +7628,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -7712,7 +7712,7 @@ dependencies = [
  "relay-server-proto",
  "secrecy",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smallvec",
  "snownet",
  "socket-factory",
@@ -8602,7 +8602,7 @@ dependencies = [
  "sentry",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smallvec",
  "socket-factory",
  "thiserror 2.0.21",
@@ -10371,7 +10371,7 @@ dependencies = [
 name = "windows-package-identity"
 version = "0.1.0"
 dependencies = [
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -10926,7 +10926,7 @@ dependencies = [
  "rustls",
  "secrecy",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tracing",
  "windows",
  "windows-core",
