@@ -66,6 +66,11 @@ if [ -n "$FIREZONE_LOG_FORMAT" ]; then
     log_format_environment="Environment=\"FIREZONE_LOG_FORMAT=$FIREZONE_LOG_FORMAT\""
 fi
 
+otlp_grpc_endpoint_environment=""
+if [ -n "$FIREZONE_OTLP_GRPC_ENDPOINT" ]; then
+    otlp_grpc_endpoint_environment="Environment=\"OTLP_GRPC_ENDPOINT=$FIREZONE_OTLP_GRPC_ENDPOINT\""
+fi
+
 # FIREZONE_ID is optional. Without one the Gateway generates an ID and keeps it in
 # its state directory, so only pin it in the unit when one was given or migrated.
 firezone_id_environment=""
@@ -154,7 +159,7 @@ Environment="RUST_LOG=$RUST_LOG"
 Environment="RUST_LOG_STYLE=never"
 $log_format_environment
 Environment="GOOGLE_CLOUD_PROJECT_ID=$FIREZONE_GOOGLE_CLOUD_PROJECT_ID"
-Environment="OTLP_GRPC_ENDPOINT=$FIREZONE_OTLP_GRPC_ENDPOINT"
+$otlp_grpc_endpoint_environment
 
 # ExecStart script
 ExecStart=/opt/firezone/bin/firezone-gateway

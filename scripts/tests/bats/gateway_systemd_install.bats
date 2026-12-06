@@ -299,6 +299,25 @@ refute_file_contains() {
     refute_file_contains '^Environment="LOG_FORMAT=' "$(service_file)"
 }
 
+@test "gateway-systemd-install: leaves OTLP_GRPC_ENDPOINT out of the unit when unset" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    refute_file_contains 'OTLP_GRPC_ENDPOINT' "$(service_file)"
+}
+
+@test "gateway-systemd-install: passes OTLP_GRPC_ENDPOINT to the Gateway" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        OTLP_GRPC_ENDPOINT="127.0.0.1:4317" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    grep -q '^Environment="OTLP_GRPC_ENDPOINT=127.0.0.1:4317"$' "$(service_file)"
+}
+
 @test "gateway-systemd-install: migrates token and ID from legacy unit" {
     export SERVICE_FILE="$BATS_TEST_TMPDIR/legacy-firezone-gateway.service"
     export TOKEN_FILE="$BATS_TEST_TMPDIR/gateway-token"
