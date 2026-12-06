@@ -103,11 +103,12 @@ defmodule PortalAPI.Gateway.Connection do
     end
   end
 
-  # First-wins for a gateway without a key: one that appears connected must disconnect before a
-  # replacement is allowed. A gateway with a key proves it is the same device, so its newest
-  # connection replaces the others. Cross-node registration races are resolved after join.
+  # A gateway without a key is refused while a connection that cannot be replaced is up: one from
+  # before 1.6.7 reconnects when replaced and would take its session back. A gateway with a key
+  # proves it is the same device, so its newest connection replaces the others. Cross-node
+  # registration races are resolved after join.
   defp ensure_gateway_not_connected(%Device{key_hash: nil} = gateway) do
-    if PG.members(gateway.id) == [] do
+    if PG.irreplaceable_members(gateway.id) == [] do
       :ok
     else
       {:error, :conflict}

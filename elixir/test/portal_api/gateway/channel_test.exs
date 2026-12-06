@@ -1502,6 +1502,49 @@ assert site_ids == [site.id]
       refute_receive {:superseded, _claim}
     end
 
+    test "a 1.6.7 gateway without a key replaces a 1.6.7 connection", %{gateway: gateway, site: site, token: token} do
+      :ok = PG.join(PG.replaceable_key(gateway.id))
+      :ok = PG.join(gateway.id)
+      socket = join_channel(gateway, site, token, version: "1.6.7")
+      assert_push "init", _init_payload
+
+      assert_receive {:superseded, _claim}
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a 1.6.7 gateway without a key closes when an older connection is there", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      Process.flag(:trap_exit, true)
+      :ok = PG.join(gateway.id)
+      join_channel(gateway, site, token, version: "1.6.7")
+      assert_push "init", _init_payload
+
+      assert_receive {:EXIT, _pid, _reason}
+      refute_receive {:superseded, _claim}
+    end
+
+    test "an older gateway without a key replaces a 1.6.7 connection", %{gateway: gateway, site: site, token: token} do
+      :ok = PG.join(PG.replaceable_key(gateway.id))
+      :ok = PG.join(gateway.id)
+      socket = join_channel(gateway, site, token, version: "1.6.6")
+      assert_push "init", _init_payload
+
+      assert_receive {:superseded, _claim}
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a 1.6.7 gateway without a key leaves a later connection open", %{gateway: gateway, site: site, token: token} do
+      join_channel(gateway, site, token, version: "1.6.7")
+      assert_push "init", _init_payload
+
+      :ok = PG.join(gateway.id)
+
+      refute_receive :duplicate_connection
+    end
+
     test "a replaced connection tells the gateway why it closes", %{gateway: gateway, site: site, token: token} do
       Process.flag(:trap_exit, true)
       socket = join_channel(gateway, site, token)

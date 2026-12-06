@@ -39,6 +39,17 @@ defmodule Portal.Version do
 
   def client_first_connection_wins?(_client, _version), do: false
 
+  # From 1.6.7 a Gateway stops when a newer connection replaces it, so it does not reconnect and
+  # take its session back.
+  def gateway_replaceable?(version) when is_binary(version) do
+    case Version.parse(version) do
+      {:ok, version} -> Version.compare(version, "1.6.7") != :lt
+      :error -> false
+    end
+  end
+
+  def gateway_replaceable?(_version), do: false
+
   @site_payload_min_versions %{
     apple: "1.5.11",
     headless: "1.5.6",

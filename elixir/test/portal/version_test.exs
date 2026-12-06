@@ -66,6 +66,19 @@ defmodule Portal.VersionTest do
     end
   end
 
+  describe "gateway_replaceable?/1" do
+    test "is true for a Gateway from 1.6.7" do
+      assert gateway_replaceable?("1.6.7")
+      assert gateway_replaceable?("1.7.0")
+    end
+
+    test "is false for an older Gateway" do
+      refute gateway_replaceable?("1.6.6")
+      refute gateway_replaceable?(nil)
+      refute gateway_replaceable?("nope")
+    end
+  end
+
   describe "client_supports_sites_payload?/1" do
     test "uses component-specific minimum versions" do
       cases = [

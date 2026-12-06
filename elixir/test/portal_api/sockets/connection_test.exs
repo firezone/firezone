@@ -194,6 +194,19 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert %{"code" => "gateway_already_connected"} = JSON.decode!(body)
     end
 
+    test "replaces the connection of a gateway from 1.6.7", ctx do
+      gateway_token = gateway_token_fixture(account: ctx.account, site: ctx.site)
+      params = gateway_params()
+
+      {:ok, old_ws} = connect_gateway(ctx, gateway_token, params, "1.6.7")
+      {:ok, _init} = WebSocketClient.recv_message(old_ws, "init")
+
+      {:ok, new_ws} = connect_gateway(ctx, gateway_token, params, "1.6.7")
+      {:ok, _init} = WebSocketClient.recv_message(new_ws, "init")
+
+      assert WebSocketClient.recv_control(old_ws) == {:close, 4003, "replaced"}
+    end
+
     test "authorizes a client on /client/v5", ctx do
       resource = cidr_resource_fixture(account: ctx.account, site: ctx.site, address: "10.0.0.0/24")
       policy_fixture(account: ctx.account, group: ctx.group, resource: resource)
@@ -280,10 +293,10 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     {ws, params["external_id"]}
   end
 
-  defp connect_gateway(ctx, gateway_token, params) do
+  defp connect_gateway(ctx, gateway_token, params, version \\ "1.5.0") do
     WebSocketClient.connect(ctx.port, "/gateway/v4/websocket?" <> URI.encode_query(params), [
       {"x-authorization", "Bearer #{encode_gateway_token(gateway_token)}"},
-      {"user-agent", "Linux/6.8 connlib/1.5.0"}
+      {"user-agent", "Linux/6.8 connlib/#{version}"}
     ])
   end
 
