@@ -1546,7 +1546,7 @@ defmodule PortalWeb.Sites.Components do
     ~H"""
     <div class="p-5 space-y-4">
       <p class="text-xs text-body">
-        Use `FIREZONE_TOKEN` in your Terraform-managed gateway environment:
+        Add this token to the <code class="font-mono">firezone_tokens</code> input of the Firezone Gateway module:
       </p>
       <Core.code_block
         id="deploy-code-terraform"
@@ -1555,7 +1555,7 @@ defmodule PortalWeb.Sites.Components do
         phx-update="ignore"
       ><%= gateway_token(@deploy_env) %></Core.code_block>
       <p :if={gateway_api_url(@deploy_env)} class="text-xs text-body">
-        Set `FIREZONE_API_URL` to:
+        Set the module's <code class="font-mono">firezone_api_url</code> input to:
       </p>
       <Core.code_block
         :if={gateway_api_url(@deploy_env)}
