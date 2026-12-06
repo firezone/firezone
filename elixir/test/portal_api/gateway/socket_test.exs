@@ -667,7 +667,7 @@ defmodule PortalAPI.Gateway.SocketTest do
                connect(Socket, attrs, connect_info: build_connect_info())
     end
 
-    test "rejects connection when the gateway is already connected" do
+    test "connects while the gateway is already connected" do
       account = account_fixture()
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
@@ -678,10 +678,10 @@ defmodule PortalAPI.Gateway.SocketTest do
 
       attrs = connect_attrs(token: encode_gateway_token(token))
 
-      assert {:error, :conflict} = connect(Socket, attrs, connect_info: build_connect_info())
+      assert {:ok, _socket} = connect(Socket, attrs, connect_info: build_connect_info())
     end
 
-    test "rejects reconnect for an already-connected multi-owner gateway" do
+    test "reconnects an already-connected multi-owner gateway" do
       account = account_fixture()
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
@@ -691,7 +691,7 @@ defmodule PortalAPI.Gateway.SocketTest do
 
       attrs = connect_attrs(token: encode_gateway_token(token), external_id: gateway.firezone_id)
 
-      assert {:error, :conflict} = connect(Socket, attrs, connect_info: build_connect_info())
+      assert {:ok, _socket} = connect(Socket, attrs, connect_info: build_connect_info())
     end
 
     test "connecting with the replacement token deletes the rotated one" do

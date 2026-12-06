@@ -1750,28 +1750,40 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
-      assert_receive :duplicate_connection
+      assert_receive {:superseded, _claim}
       assert Process.alive?(socket.channel_pid)
     end
 
-    test "a 1.6.0 Client without a key closes when it finds a connection already there", %{
+    test "a Client without a key closes when it finds another user's connection", %{
       client: client,
       subject: subject
     } do
       Process.flag(:trap_exit, true)
       :ok = PG.join(client.id)
-      join_channel(client, subject, client_version: "1.6.0")
+      join_channel(client, subject)
       assert_push "init", _init_payload
 
       assert_receive {:EXIT, _pid, _reason}
       refute_push "disconnect", _payload
     end
 
-    test "a 1.6.0 Client without a key stays when an older Client connects", %{client: client, subject: subject} do
-      socket = join_channel(client, subject, client_version: "1.6.0")
+    test "a Client without a key replaces the same user's connection", %{client: client, subject: subject} do
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+      :ok = PG.join(client.id)
+      socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
-      send(socket.channel_pid, :replaced)
+      assert_receive {:superseded, _claim}
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a Client without a key keeps its first connection against another user", %{
+      client: client,
+      subject: subject
+    } do
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
       :ok = PG.join(client.id)
 
       assert_receive :duplicate_connection
@@ -1779,24 +1791,38 @@ defmodule PortalAPI.Client.ChannelTest do
       refute_push "disconnect", _payload
     end
 
-    test "an older Client ends when another older Client connects", %{client: client, subject: subject} do
-      Process.flag(:trap_exit, true)
-      socket = join_channel(client, subject, client_version: "1.5.0")
+    test "a Client without a key leaves the same user's later connection open", %{
+      client: client,
+      subject: subject
+    } do
+      join_channel(client, subject)
       assert_push "init", _init_payload
 
-      send(socket.channel_pid, :replaced)
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+      :ok = PG.join(client.id)
 
-      assert_push "disconnect", %{reason: "token_expired"}
+      refute_receive :duplicate_connection
+    end
+
+    test "a replaced connection tells the Client why it closes", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, {:superseded, {System.os_time() + 1_000_000_000, self()}})
+
+      assert_push "disconnect", %{reason: "replaced"}
       assert_receive {:EXIT, _pid, _reason}
     end
 
-    test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do
-      socket = join_channel(client, subject, client_version: "1.6.0")
+    test "of two connections that replace each other, the newer stays", %{client: client, subject: subject} do
+      socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
-      :ok = PG.join(client.id)
+      send(socket.channel_pid, {:superseded, {0, self()}})
 
-      assert_receive :duplicate_connection
+      assert_receive {:superseded, {_registered_at, pid}}
+      assert pid == socket.channel_pid
       assert Process.alive?(socket.channel_pid)
       refute_push "disconnect", _payload
     end
