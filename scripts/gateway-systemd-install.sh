@@ -7,6 +7,7 @@ FIREZONE_TOKEN=${FIREZONE_TOKEN:-}
 FIREZONE_API_URL=${FIREZONE_API_URL:-wss://api.firezone.dev}
 RUST_LOG=${RUST_LOG:-info}
 FIREZONE_VERSION=${FIREZONE_VERSION:-latest}
+FIREZONE_ARTIFACT_BASE_URL=${FIREZONE_ARTIFACT_BASE_URL:-https://www.firezone.dev/dl/firezone-gateway}
 
 # The Gateway versions this script can install, newest first. Each row is the
 # version and the SHA-256 of its x86_64, aarch64 and armv7 binaries. Release CI
@@ -21,6 +22,11 @@ GATEWAY_CHECKSUMS="
 1.6.0 eb3f69a9c510da31b29ef3eca9c1f14bdfcab76665cf450ef1a453677414c521 3e47e7235ea347a2e05a2a9ab991a2ab5f52a21b8cc5be5bd88c0e7cbd91b63f 99d7226daa5a23dc63a51562530b961a2f5e707ca9b9d19c1b62fdb67c21776e
 1.5.2 1f1d7e575a01e592d64aa93ea9c6025ee33e7b77dc9c507c18695600c1c41cc0 0772158376371a16d773ecfc1e5cffc6c7f0b92418df6623d6aed61945dda82b 57db065b1ac89e55c2d3be436164f1674130136419e242736ad9ddbf0b2b1fb1
 "
+
+# FIREZONE_GATEWAY_CHECKSUMS adds rows in the same format, for example to install
+# a Gateway build that is not released yet. Its rows come before the table.
+GATEWAY_CHECKSUMS="${FIREZONE_GATEWAY_CHECKSUMS:-}
+$GATEWAY_CHECKSUMS"
 
 if [ "$FIREZONE_VERSION" = "latest" ]; then
     checksum_row=$(printf '%s\n' "$GATEWAY_CHECKSUMS" | awk 'NF == 4 { print; exit }')
@@ -242,7 +248,7 @@ set -ue
 # Define the target directory and binary path
 TARGET_DIR="/opt/firezone/bin"
 BINARY_PATH="\$TARGET_DIR/firezone-gateway"
-ARTIFACT_BASE_URL="https://www.firezone.dev/dl/firezone-gateway"
+ARTIFACT_BASE_URL="${FIREZONE_ARTIFACT_BASE_URL}"
 GATEWAY_VERSION="${GATEWAY_VERSION}"
 
 case "\$(uname -m)" in
