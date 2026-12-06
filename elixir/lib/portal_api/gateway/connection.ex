@@ -5,7 +5,7 @@ defmodule PortalAPI.Gateway.Connection do
   its site and its authorizations.
   """
   alias Portal.Authentication
-  alias Portal.{Device, PG, Version}
+  alias Portal.{Device, Version}
   alias PortalAPI.Sockets.DeviceIdentity
   alias __MODULE__.Database
   require Logger
@@ -46,7 +46,6 @@ defmodule PortalAPI.Gateway.Connection do
          {:ok, public_key} <- validate_public_key(attrs),
          {:ok, identity} <- device_identity(connect_info, subject),
          {:ok, site, gateway} <- resolve_gateway(gateway_token, attrs, identity, subject),
-         :ok <- ensure_gateway_not_connected(gateway),
          {:ok, gateway} <- put_reported_metadata(gateway, attrs, subject),
          {:ok, gateway} <- maybe_put_firezone_id(gateway, site, attrs, subject) do
       version = derive_version(context.user_agent)
@@ -102,19 +101,6 @@ defmodule PortalAPI.Gateway.Connection do
       result -> result
     end
   end
-
-  # First-wins for a gateway without a key: one that appears connected must disconnect before a
-  # replacement is allowed. A gateway with a key proves it is the same device, so its newest
-  # connection replaces the others. Cross-node registration races are resolved after join.
-  defp ensure_gateway_not_connected(%Device{key_hash: nil} = gateway) do
-    if PG.members(gateway.id) == [] do
-      :ok
-    else
-      {:error, :conflict}
-    end
-  end
-
-  defp ensure_gateway_not_connected(%Device{}), do: :ok
 
   # Multi-owner (site) token: gateways are identified by their reported
   # firezone_id and created on the fly, or by the device their certificate names.
