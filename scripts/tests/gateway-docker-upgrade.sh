@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 
-# Starts the previous Gateway release as ghcr.io/firezone/gateway:1, the tag the
-# docs tell users to run, then upgrades it with scripts/gateway-docker-upgrade.sh.
-# The Gateway must reach the portal before and after the upgrade.
+# Starts the newest Gateway release as ghcr.io/firezone/gateway:1, the tag the
+# docs tell users to run, then upgrades it to the given image with
+# scripts/gateway-docker-upgrade.sh. The Gateway must reach the portal at
+# FIREZONE_API_URL before and after the upgrade.
 
 set -euo pipefail
 
 script=$PWD/scripts/gateway-docker-upgrade.sh
 image=ghcr.io/firezone/gateway
+target=$1
 
 : "${FIREZONE_TOKEN:?FIREZONE_TOKEN is required}"
+: "${FIREZONE_API_URL:?FIREZONE_API_URL is required}"
 
-previous=$(sed -n '/^GATEWAY_CHECKSUMS="$/,/^"$/p' scripts/gateway-systemd-install.sh | awk 'NF == 4 { print $1 }' | sed -n 2p)
+previous=$(sed -n '/^GATEWAY_CHECKSUMS="$/,/^"$/p' scripts/gateway-systemd-install.sh | awk 'NF == 4 { print $1; exit }')
 
 wait_ready() {
     local ip
@@ -40,6 +43,7 @@ docker run -d \
     --cap-add=NET_ADMIN \
     --env FIREZONE_ID="$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)" \
     --env FIREZONE_TOKEN \
+    --env FIREZONE_API_URL \
     --sysctl net.ipv4.ip_forward=1 \
     --sysctl net.ipv4.conf.all.src_valid_mark=1 \
     --sysctl net.ipv6.conf.all.disable_ipv6=0 \
@@ -52,10 +56,10 @@ wait_ready
 
 echo "Upgrading Gateway"
 # The upgrade script writes its env file to the working directory.
-(cd "$(mktemp -d)" && bash "$script")
+(cd "$(mktemp -d)" && FIREZONE_IMAGE="$target" bash "$script")
 
 running_id=$(docker inspect --format '{{.Image}}' firezone-gateway)
-latest_id=$(docker image inspect --format '{{.Id}}' "$image:1")
+latest_id=$(docker image inspect --format '{{.Id}}' "$target")
 if [ "$running_id" = "$previous_id" ] || [ "$running_id" != "$latest_id" ]; then
     echo "Gateway runs $running_id, expected $latest_id" >&2
     exit 1
