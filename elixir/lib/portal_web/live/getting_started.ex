@@ -568,9 +568,7 @@ defmodule PortalWeb.GettingStarted do
   attr :gateway_env, :list, required: true
   attr :target, :any, required: true
 
-  # Each method in as few steps as it allows. The Debian package asks for the token
-  # interactively, so connecting it is its own line: pasted together with the
-  # install commands, the lines after it would be read as the token.
+  # Each method in as few steps as it allows.
   defp gateway_install(assigns) do
     assigns = assign(assigns, tabs: @deploy_tabs)
 
@@ -583,12 +581,12 @@ defmodule PortalWeb.GettingStarted do
         <Core.code_block
           id="getting-started-gateway-debian-install"
           class="text-xs rounded"
-        >{SiteComponents.gateway_debian_install_commands(@gateway_env) |> String.trim()}</Core.code_block>
+        >{SiteComponents.gateway_debian_install_commands(@gateway_env)}</Core.code_block>
         <p class="pt-1 text-xs text-body">2. Connect it, and paste this token when asked:</p>
         <Core.code_block
           id="getting-started-gateway-debian-connect"
           class="text-xs rounded"
-        >sudo firezone-gateway authenticate && sudo firezone-gateway enable-service</Core.code_block>
+        >{SiteComponents.gateway_debian_connect_command()}</Core.code_block>
         <Core.code_block
           id="getting-started-gateway-debian-token"
           class="text-xs rounded"
