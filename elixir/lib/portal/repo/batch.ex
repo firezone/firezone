@@ -8,6 +8,28 @@ defmodule Portal.Repo.Batch do
   @type fk_partition_kind :: :simple | :composite | :composite_optional
   @type fk_partition :: {fk_partition_kind(), atom(), module()}
 
+  @default_delete_batch_size 1_000
+
+  @doc """
+  Deletes the rows of an `(account_id, id)` keyed schema that `queryable` matches, at most
+  `batch_size` rows per transaction, and returns how many it deleted.
+
+  Each batch commits on its own, so no transaction holds every matched row's locks and the
+  change consumers, which read whole transactions at once, get the deletes in bounded
+  batches.
+  """
+  @spec delete_all(Ecto.Queryable.t(), pos_integer()) :: {non_neg_integer(), nil}
+  def delete_all(queryable, batch_size \\ @default_delete_batch_size) do
+    {do_delete_all(queryable, batch_size, 0), nil}
+  end
+
+  defp do_delete_all(queryable, batch_size, deleted) do
+    case Database.delete_batch(queryable, batch_size) do
+      {count, _} when count < batch_size -> deleted + count
+      {count, _} -> do_delete_all(queryable, batch_size, deleted + count)
+    end
+  end
+
   @spec insert_all(module(), [entry()], keyword()) :: {non_neg_integer(), [entry()]}
   def insert_all(schema, entries, opts \\ [])
 
@@ -123,6 +145,23 @@ defmodule Portal.Repo.Batch do
       |> Safe.unscoped()
       |> Safe.all()
       |> MapSet.new()
+    end
+
+    def delete_batch(queryable, batch_size) do
+      %Ecto.Query{from: %{source: {_source, schema}}} = Ecto.Queryable.to_query(queryable)
+
+      batch =
+        from(r in queryable,
+          select: %{account_id: r.account_id, id: r.id},
+          limit: ^batch_size
+        )
+
+      from(r in schema,
+        join: b in subquery(batch),
+        on: b.account_id == r.account_id and b.id == r.id
+      )
+      |> Safe.unscoped()
+      |> Safe.delete_all()
     end
 
     def existing_pairs(schema, ids_by_account) do
