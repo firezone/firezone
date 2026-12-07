@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 use stun_codec::{
-    DecodedMessage, Message, MessageClass, MessageDecoder, MessageEncoder, Method, TransactionId,
+    DecodedMessage, Message, MessageClass, MessageDecoder, MessageEncoder, TransactionId,
     rfc5389::{
         attributes::{
             ErrorCode, MessageIntegrity, Nonce, Realm, Software, Username, XorMappedAddress,
@@ -259,16 +259,6 @@ pub enum FreeReason {
     AllocationQuotaReached,
 }
 
-fn method_name(method: Method) -> &'static str {
-    match method {
-        BINDING => "binding",
-        ALLOCATE => "allocate",
-        REFRESH => "refresh",
-        CHANNEL_BIND => "channel_bind",
-        _ => "_OTHER",
-    }
-}
-
 impl From<&FreeReason> for otel_attributes::Value {
     fn from(reason: &FreeReason) -> Self {
         match reason {
@@ -481,10 +471,7 @@ impl Allocation {
         self.update_rtt(rtt);
         let attributes = [
             otel_attributes::network_type_for_addr(from),
-            otel_attributes::KeyValue::new(
-                "connlib.relay.rtt.method",
-                method_name(message.method()),
-            ),
+            otel_attributes::stun_method(message.method()),
         ]
         .into_iter()
         .chain(

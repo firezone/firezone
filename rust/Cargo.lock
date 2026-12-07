@@ -5909,6 +5909,7 @@ dependencies = [
  "anyhow-ext",
  "ip-packet",
  "opentelemetry",
+ "stun_codec",
 ]
 
 [[package]]
