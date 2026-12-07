@@ -906,32 +906,49 @@ defmodule Portal.Cache.Client do
     alias Portal.Resource.DeviceMembershipCriteria
     alias Portal.Safe
 
+    # Starts from the actor's own memberships so the cost follows how many groups the
+    # actor is in, not how many members the account's policy groups have. The resource
+    # and site are joined on the account so their lookups use the primary keys.
     def all_policies_for_actor_id!(actor_id, subject) do
+      account_id = subject.account.id
+
+      member_group_ids =
+        from(m in Portal.Membership,
+          where: m.account_id == ^account_id and m.actor_id == ^actor_id,
+          select: m.group_id
+        )
+
       # Service accounts don't get access to the "Everyone" group - they must have explicit memberships
-      include_everyone_group = subject.actor.type in [:account_user, :account_admin_user]
+      group_filter =
+        if subject.actor.type in [:account_user, :account_admin_user] do
+          everyone_group_ids =
+            from(g in Portal.Group,
+              where: g.account_id == ^account_id,
+              where: g.type == :managed and g.name == "Everyone",
+              select: g.id
+            )
+
+          dynamic(
+            [policies: p],
+            p.group_id in subquery(member_group_ids) or
+              p.group_id in subquery(everyone_group_ids)
+          )
+        else
+          dynamic([policies: p], p.group_id in subquery(member_group_ids))
+        end
 
       from(p in Portal.Policy, as: :policies)
       |> where([policies: p], p.is_disabled == false)
-      |> join(:inner, [policies: p], ag in Portal.Group,
-        on: ag.id == p.group_id and ag.account_id == p.account_id,
-        as: :group
+      |> where(^group_filter)
+      |> join(:inner, [policies: p], r in assoc(p, :resource),
+        on: r.account_id == p.account_id,
+        as: :resource
       )
-      |> join(:inner, [policies: p], actor in Portal.Actor,
-        on: actor.id == ^actor_id and actor.account_id == p.account_id,
-        as: :actor
+      |> join(:left, [resource: r], s in assoc(r, :site),
+        on: s.account_id == r.account_id,
+        as: :site
       )
-      |> join(:left, [group: ag], m in Portal.Membership,
-        on: m.group_id == ag.id and m.account_id == ag.account_id,
-        as: :memberships
-      )
-      |> where(
-        [memberships: m, group: ag, actor: a],
-        m.actor_id == ^actor_id or
-          (^include_everyone_group and
-             ag.type == :managed and
-             ag.name == "Everyone")
-      )
-      |> preload(resource: :site)
+      |> preload([resource: r, site: s], resource: {r, site: s})
       |> Safe.scoped(subject)
       |> Safe.all()
     end
