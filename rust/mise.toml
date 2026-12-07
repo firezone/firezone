@@ -35,7 +35,7 @@ os = ["linux"]
 bin = "gungraun-runner"
 
 [tools."github:bencherdev/bencher"]
-version = "0.6.17"
+version = "0.6.18"
 bin = "bencher"
 
 [tools."github:bencherdev/bencher".platforms]
