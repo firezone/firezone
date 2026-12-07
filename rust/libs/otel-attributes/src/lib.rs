@@ -77,6 +77,14 @@ pub fn io_error_type(e: &io::Error) -> KeyValue {
     error_type(format!("io::ErrorKind::{:?}", e.kind()))
 }
 
+pub fn stun_method(method: &'static str) -> KeyValue {
+    KeyValue::new("stun.method", method)
+}
+
+pub fn stun_error_code(code: u16) -> KeyValue {
+    KeyValue::new("stun.error_code", i64::from(code))
+}
+
 pub fn error_type(value: impl Into<Value>) -> KeyValue {
     KeyValue::new("error.type", value)
 }

@@ -9,7 +9,7 @@ use hex_display::HexDisplayExt as _;
 use is::Candidate;
 use jiff::{SignedDuration, Timestamp};
 use logging::err_with_src;
-use otel_instruments::Histogram;
+use otel_instruments::{Counter, Histogram};
 use rand::{SeedableRng as _, rngs::StdRng};
 use ringbuffer::{AllocRingBuffer, RingBuffer as _};
 use smallvec::SmallVec;
@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 use stun_codec::{
-    DecodedMessage, Message, MessageClass, MessageDecoder, MessageEncoder, TransactionId,
+    DecodedMessage, Message, MessageClass, MessageDecoder, MessageEncoder, Method, TransactionId,
     rfc5389::{
         attributes::{
             ErrorCode, MessageIntegrity, Nonce, Realm, Software, Username, XorMappedAddress,
@@ -104,6 +104,7 @@ pub struct Allocation {
     /// average over response times. `None` until we receive the first response.
     rtt: Option<Duration>,
     rtt_histogram: Histogram<f64>,
+    error_responses: Counter<u64>,
 
     rng: StdRng,
 }
@@ -259,6 +260,15 @@ pub enum FreeReason {
     AllocationQuotaReached,
 }
 
+fn method_name(method: Method) -> &'static str {
+    match method {
+        ALLOCATE => "allocate",
+        REFRESH => "refresh",
+        CHANNEL_BIND => "channel_bind",
+        _ => "_OTHER",
+    }
+}
+
 impl From<&FreeReason> for otel_attributes::Value {
     fn from(reason: &FreeReason) -> Self {
         match reason {
@@ -306,6 +316,7 @@ impl Allocation {
             explicit_failure: Default::default(),
             rtt: None,
             rtt_histogram: otel_instruments::relay_rtt(),
+            error_responses: otel_instruments::relay_error_responses(),
             rng: StdRng::from_seed(seed),
         };
 
@@ -488,6 +499,14 @@ impl Allocation {
         }
 
         if let Some(error) = message.get_attribute::<ErrorCode>() {
+            self.error_responses.add(
+                1,
+                &[
+                    otel_attributes::stun_method(method_name(message.method())),
+                    otel_attributes::stun_error_code(error.code()),
+                ],
+            );
+
             // If we sent a nonce but receive 401 instead of 438 then our credentials are invalid.
             if error.code() == Unauthorized::CODEPOINT
                 && original_request.get_attribute::<Nonce>().is_some()
