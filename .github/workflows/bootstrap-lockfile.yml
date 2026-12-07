@@ -14,6 +14,14 @@ jobs:
         with:
           persist-credentials: false
       - run: gh extension install github/gh-actions-lock --pin v0.4.1
+      - continue-on-error: true
+        run: |
+          for r in aquasecurity/trivy-action aquasecurity/setup-trivy actions/cache; do
+            gh api "repos/$r" --jq '"\(.full_name) \(.id) \(.owner.id) \(.private)"' || true
+            gh api graphql -f query="{repository(owner:\"${r%/*}\",name:\"${r#*/}\"){databaseId owner{login}}}" || true
+          done
+          gh api repos/aquasecurity/trivy-action/commits/ed142fd0673e97e23eac54620cfb913e5ce36c25 --jq .sha || true
+          gh api repos/aquasecurity/setup-trivy/commits/3fb12ec12f41e471780db15c232d5dd185dcb514 --jq .sha || true
       - run: git rm -q .github/workflows/bootstrap-lockfile.yml
       - run: gh actions-lock --migrate-local-actions || { cat ~/.cache/gh-actions-lock/logs/*.json; exit 1; }
       - run: git add -A && git diff --cached
