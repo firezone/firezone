@@ -35,11 +35,6 @@ backend = "cargo:cargo-deb"
 [[tools."github:DevinR528/cargo-sort"]]
 version = "2.1.4"
 backend = "github:DevinR528/cargo-sort"
-unsupported_platforms = [
-    "linux-arm64",
-    "linux-arm64-musl",
-    "windows-arm64",
-]
 
 [tools."github:DevinR528/cargo-sort"."platforms.linux-x64"]
 checksum = "sha256:c35c3df1f2e512890ee2ffd6151aa265fbfe06accbea0d9226e0bb14d821845b"
@@ -64,7 +59,6 @@ url_api = "https://api.github.com/repos/DevinR528/cargo-sort/releases/assets/405
 [[tools."github:EmbarkStudios/cargo-deny"]]
 version = "0.19.4"
 backend = "github:EmbarkStudios/cargo-deny"
-unsupported_platforms = ["windows-arm64"]
 
 [tools."github:EmbarkStudios/cargo-deny"."platforms.linux-arm64"]
 checksum = "sha256:c32ded194b38b48e0b44a838a0d85c856120801e1253fc7febf6f2e48ccb84d8"
@@ -174,6 +168,13 @@ checksum = "sha256:423311c24282f84121372c3749c699728565bdbf166e5f61bd03a09de2f57
 url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-macos-arm-64"
 url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096373"
 provenance = "github-attestations"
+
+[[tools."github:bencherdev/bencher"]]
+version = "0.6.17"
+backend = "github:bencherdev/bencher"
+
+[tools."github:bencherdev/bencher".options]
+asset_pattern = "bencher-*-macos-x86-64"
 
 [[tools."github:bencherdev/bencher"]]
 version = "0.6.17"
@@ -323,7 +324,6 @@ url_api = "https://api.github.com/repos/gungraun/gungraun/releases/assets/591084
 [[tools."github:taiki-e/cargo-llvm-cov"]]
 version = "0.6.21"
 backend = "github:taiki-e/cargo-llvm-cov"
-unsupported_platforms = ["windows-arm64"]
 
 [tools."github:taiki-e/cargo-llvm-cov"."platforms.linux-arm64"]
 checksum = "sha256:8187c40fa3cbef6fe65e426bee24ddcfefee943dc68bdb0617f0293a092941af"

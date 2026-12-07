@@ -27,6 +27,16 @@ checksum = "sha256:5b963646eb39d51f8b1ac44466bf5e23fc2e41ae25debaa1b221c883a17a8
 url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/4.11.0/asc_4.11.0_linux_amd64"
 url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/535062671"
 
+[tools."github:rorkai/App-Store-Connect-CLI"."platforms.macos-arm64"]
+checksum = "sha256:b928a12dec6be975271a2d374ba811717447a211089c6c89d3318d32c61c8202"
+url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/4.11.0/asc_4.11.0_macOS_arm64"
+url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/535063002"
+
+[tools."github:rorkai/App-Store-Connect-CLI"."platforms.macos-x64"]
+checksum = "sha256:276b0ca833041294983fa2506e428b2a5ad29915a141b709251ea90e4a4ef3b4"
+url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/4.11.0/asc_4.11.0_macOS_amd64"
+url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/535062944"
+
 [[tools.swiftlint]]
 version = "0.65.1"
 backend = "aqua:realm/SwiftLint"
