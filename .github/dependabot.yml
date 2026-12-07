@@ -264,3 +264,13 @@ updates:
         patterns:
           - "alpine"
           - "hexpm/elixir"
+
+  # The GUI client links Mesa from the pinned nixpkgs, and NixOS loads the GPU
+  # driver from the system's nixpkgs. A stale pin breaks the GUI window.
+  - package-ecosystem: nix
+    target-branch: main
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 100
+

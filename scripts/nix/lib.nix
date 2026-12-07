@@ -115,6 +115,10 @@ rec {
         ];
 
         env = cargoEnv // (args.env or { });
+
+        # Link the C libraries the crates vendor, like the official release
+        # builds, instead of the nixpkgs ones `cargoSetupHook` forces.
+        dontCargoUseSystemLibs = true;
       }
       # Reading the vendored sources straight from the store (rather than from
       # a copy in the build tree, as `cargoDeps` would) bakes their paths into
