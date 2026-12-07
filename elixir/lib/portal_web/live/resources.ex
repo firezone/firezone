@@ -1128,6 +1128,7 @@ defmodule PortalWeb.Resources do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.resource_grant.postures)
+      |> Postures.put_device_trust(socket.assigns.resource_grant.postures)
 
     result =
       Enum.reduce_while(selected_group_ids, :ok, fn group_id, :ok ->
@@ -1964,7 +1965,7 @@ defmodule PortalWeb.Resources do
     def insert_policy(attrs, subject) do
       changeset =
         %Portal.Policy{}
-        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust postures]a)
+        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
         |> validate_required(~w[group_id resource_id]a)
         |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
         |> Portal.Policy.changeset()

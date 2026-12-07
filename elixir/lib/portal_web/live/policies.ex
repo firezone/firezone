@@ -473,7 +473,7 @@ defmodule PortalWeb.Policies do
       tab: :overview
     }) ++
       init_condition_assigns(policy, socket) ++
-      [policy_postures: Postures.for_account(socket.assigns.account, policy.postures, policy.device_trust)]
+      [policy_postures: Postures.for_account(socket.assigns.account, policy)]
   end
 
   defp edit_changeset(socket, params) do
@@ -487,7 +487,7 @@ defmodule PortalWeb.Policies do
   # authorization the policy granted.
   defp breaking_change?(changeset) do
     Enum.any?(
-      ~w[group_id resource_id conditions postures flow_log_uploads_enabled device_trust]a,
+      ~w[group_id resource_id conditions postures flow_log_uploads_enabled device_trust trust_anchor_ids]a,
       &Map.has_key?(changeset.changes, &1)
     )
   end
@@ -664,6 +664,7 @@ defmodule PortalWeb.Policies do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.policy_postures)
+      |> Postures.put_device_trust(socket.assigns.policy_postures)
 
     changeset =
       if socket.assigns.live_action == :new do
@@ -682,6 +683,7 @@ defmodule PortalWeb.Policies do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.policy_postures)
+      |> Postures.put_device_trust(socket.assigns.policy_postures)
 
     if socket.assigns.live_action == :new do
       case create_policy(params, socket.assigns.subject) do
@@ -954,7 +956,7 @@ defmodule PortalWeb.Policies do
 
   defp new_policy(attrs, %Authentication.Subject{} = subject) do
     %Policy{}
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust postures]a)
+    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()
@@ -971,7 +973,7 @@ defmodule PortalWeb.Policies do
 
   defp change_policy(%Policy{} = policy, attrs \\ %{}) do
     policy
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust postures]a)
+    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()

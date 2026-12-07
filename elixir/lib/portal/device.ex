@@ -43,6 +43,8 @@ defmodule Portal.Device do
           proto_range: Portal.Version.proto_range() | nil,
           attested?: boolean(),
           attested_until: DateTime.t() | nil,
+          certificate_until: DateTime.t() | nil,
+          trust_anchor_ids: [Ecto.UUID.t()],
           firezone_id_merged?: boolean(),
           public_key: String.t() | nil,
           last_seen_user_agent: String.t() | nil,
@@ -162,6 +164,13 @@ defmodule Portal.Device do
 
     # When the certificate that attested THIS connection expires.
     field :attested_until, :utc_datetime_usec, virtual: true
+
+    # When the certificate THIS connection presented expires, whether Firezone's CA or one of
+    # the account's trust anchors issued it.
+    field :certificate_until, :utc_datetime_usec, virtual: true
+
+    # The trust anchors that certificate chains to. Empty for a certificate from Firezone's CA.
+    field :trust_anchor_ids, {:array, :binary_id}, virtual: true, default: []
 
     # Posture provider rows matched to this device, by provider type. Live
     # connection state loaded at connect, read by policy postures.
