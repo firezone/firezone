@@ -2,9 +2,8 @@ defmodule Portal.Types.DeviceTrust do
   @moduledoc """
   A policy's device trust: `:off`, `:any` or `:selected`.
 
-  Rows store either the names or the strings they replace (`none` for `:off`, `organization`
-  for `:selected`), so every node reads both while the rows move to the names. Writes keep the
-  replaced strings, which nodes without this type can still read.
+  Rows store the names. A node still running an older release can write the strings they
+  replace (`none` for `:off`, `organization` for `:selected`), so those are read too.
   """
 
   use Ecto.Type
@@ -24,8 +23,8 @@ defmodule Portal.Types.DeviceTrust do
   def load(value) when value in ["selected", "organization"], do: {:ok, :selected}
   def load(_value), do: :error
 
-  def dump(:off), do: {:ok, "none"}
+  def dump(:off), do: {:ok, "off"}
   def dump(:any), do: {:ok, "any"}
-  def dump(:selected), do: {:ok, "organization"}
+  def dump(:selected), do: {:ok, "selected"}
   def dump(_value), do: :error
 end
