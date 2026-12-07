@@ -235,11 +235,20 @@ pub fn connection_setup_duration() -> Histogram<f64> {
         .build()
 }
 
-/// Number of connections that failed, by reason.
+/// Number of connections that failed to be established, by reason.
 pub fn connection_failed() -> Counter<u64> {
     connlib_meter()
         .u64_counter("connlib.connection.failed")
-        .with_description("Number of connections that failed, by reason.")
+        .with_description("Number of connections that failed to be established, by reason.")
+        .with_unit("{connection}")
+        .build()
+}
+
+/// Number of established connections that were lost, by reason.
+pub fn connection_lost() -> Counter<u64> {
+    connlib_meter()
+        .u64_counter("connlib.connection.lost")
+        .with_description("Number of established connections that were lost, by reason.")
         .with_unit("{connection}")
         .build()
 }
