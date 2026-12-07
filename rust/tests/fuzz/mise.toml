@@ -17,6 +17,7 @@ components = ["llvm-tools"]
 # Cargo tool installation must override the workspace rust-toolchain.toml too.
 RUSTUP_TOOLCHAIN = "nightly-2026-10-17"
 CARGO_PROFILE_RELEASE_LTO = "false"
+AFLRS_NO_UPDATE_CHECK = "1"
 # Match the assertions enabled by cargo-afl in the fast replay builds too.
 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS = "true"
 CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS = "true"
