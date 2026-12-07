@@ -166,6 +166,15 @@ pub fn relay_allocations_freed() -> Counter<u64> {
         .build()
 }
 
+/// Number of successful connections to the portal.
+pub fn portal_connects() -> Counter<u64> {
+    connlib_meter()
+        .u64_counter("connlib.portal.connect")
+        .with_description("Number of successful connections to the portal.")
+        .with_unit("{connection}")
+        .build()
+}
+
 /// Number of attempts to connect to the portal that failed, by cause.
 pub fn portal_connect_failures() -> Counter<u64> {
     connlib_meter()

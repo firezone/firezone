@@ -649,13 +649,14 @@ where
                 )
                 .await;
 
-                if let Err(e) = &result {
-                    otel_instruments::portal_connect_failures().add(
+                match &result {
+                    Ok(_) => otel_instruments::portal_connects().add(1, &[]),
+                    Err(e) => otel_instruments::portal_connect_failures().add(
                         1,
                         &[otel_attributes::error_type(<&str>::from(
                             e.connect_failure_reason(),
                         ))],
-                    );
+                    ),
                 }
 
                 result
