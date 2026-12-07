@@ -311,9 +311,9 @@ defmodule PortalWeb.SitesTest do
       assert html =~ "Choose your deployment environment"
 
       # Currently defaults to Debian/Ubuntu instructions
-      assert html =~ "Add the Firezone APT repository"
-      assert html =~ "sudo firezone-gateway authenticate"
-      assert html =~ "Use this token when prompted"
+      assert html =~ "sudo apt install -y firezone-gateway"
+      assert html =~ "sudo firezone-gateway authenticate &amp;&amp; sudo firezone-gateway enable-service"
+      assert html =~ "paste this token when asked"
 
       html = render_click(lv, "deploy_tab_selected", %{"tab" => "systemd-instructions"})
       assert html =~ "Install via systemd"
