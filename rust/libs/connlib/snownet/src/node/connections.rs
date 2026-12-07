@@ -133,6 +133,7 @@ where
             .established
             .remove(id)
             .or_else(|| self.closing.remove(id).map(|(c, _)| c))?;
+        connection.record_removal(now);
 
         self.established_by_tunnel_id
             .remove(&connection.tunnel.id());
@@ -544,6 +545,7 @@ where
                 continue;
             };
 
+            conn.record_removal(now);
             events.push_back(Event::ConnectionFailed(id));
 
             for (tunnel_id, _) in self.established_by_tunnel_id.extract_if(|_, c| *c == id) {
@@ -900,6 +902,8 @@ mod tests {
             intent_sent_at: T0,
             candidate_timeout: None,
             first_handshake_completed_at: None,
+            setup_recorded: false,
+            failure: None,
             default_ice_config: IceConfig::client_default(),
             idle_ice_config: IceConfig::client_idle(),
             poll_timeout_cache: Default::default(),
