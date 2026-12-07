@@ -115,7 +115,7 @@ fn window_config() -> WindowConfig {
         .with_size(ui::WINDOW_SIZE.0, ui::WINDOW_SIZE.1)
         .with_title("Firezone")
         .with_app_id("firezone-client-gui")
-        .with_icon(LaunchConfig::window_icon(WINDOW_ICON))
+        .with_icon_bytes(WINDOW_ICON)
         .with_decorations(false)
         .with_transparency(true)
         .with_background(Color::TRANSPARENT)

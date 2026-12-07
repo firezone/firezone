@@ -689,9 +689,9 @@ impl Window {
     }
 
     fn click_at(&mut self, at: (f64, f64)) {
-        // `click_cursor` presses where the pointer is not, so hover handlers would not run.
-        self.t.move_cursor(at);
-        self.t.click_cursor(at);
+        // `click_at` presses where the pointer is not, so hover handlers would not run.
+        self.t.move_cursor_to(at);
+        self.t.click_at(at);
         self.settle();
     }
 
