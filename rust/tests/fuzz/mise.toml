@@ -6,7 +6,7 @@ includes = ["mise-tasks"]
 binstall = false
 
 [tools]
-"cargo:cargo-afl" = { version = "0.18.2", os = ["linux"] }
+"cargo:cargo-afl" = { version = "0.19.2", os = ["linux"] }
 
 [tools.rust]
 version = "nightly-2026-10-17"
