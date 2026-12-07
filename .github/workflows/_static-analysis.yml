@@ -65,6 +65,9 @@ jobs:
       - uses: ./.github/actions/setup-mise
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: gh-actions-lock --verify
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         name: Restore pip cache
         id: pip-cache

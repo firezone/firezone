@@ -16,6 +16,9 @@ bats = "1.14.0"       # Bash unit testing
 actionlint = "1.7.12" # Linting GitHub Actions
 uv = "0.13.9"         # CI Python scripts
 
+# Verifying .github/workflows/actions.lock
+"github:github/gh-actions-lock" = { version = "0.4.1", bin = "gh-actions-lock" }
+
 [monorepo]
 config_roots = [
   "elixir",
