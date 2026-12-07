@@ -194,9 +194,8 @@ jobs:
         env:
           IMAGE_REF: ${{ steps.manifest.outputs.ref }}
         run: |
-          export MISE_ENABLE_TOOLS="${MISE_ENABLE_TOOLS:+$MISE_ENABLE_TOOLS,}trivy"
           mise install trivy
-          mise exec trivy -- trivy image --ignore-unfixed --format sarif --output trivy-results.sarif "$IMAGE_REF"
+          env ${MISE_ENABLE_TOOLS:+MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"} mise exec trivy -- trivy image --ignore-unfixed --format sarif --output trivy-results.sarif "$IMAGE_REF"
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
