@@ -95,16 +95,17 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ inputs.sha }}
 
+      - uses: ./.github/actions/setup-mise
+        if: ${{ matrix.image_name == 'portal' }}
+        with:
+          install: false
       - name: Run Trivy vulnerability scanner
         if: ${{ matrix.image_name == 'portal' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ steps.login.outputs.registry }}/firezone/${{ matrix.image_name }}:${{ inputs.sha }}
-          format: sarif
-          output: trivy-results.sarif
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
+        env:
+          IMAGE_REF: ${{ steps.login.outputs.registry }}/firezone/${{ matrix.image_name }}:${{ inputs.sha }}
+        run: |
+          mise install trivy
+          mise exec trivy -- trivy image --ignore-unfixed --format sarif --output trivy-results.sarif "$IMAGE_REF"
       - name: Upload Trivy scan results to GitHub Security tab
         if: ${{ matrix.image_name == 'portal' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
