@@ -82,8 +82,10 @@ async fn sends_secret_headers_with_the_upgrade_request() {
     assert_eq!(server.await.unwrap().as_deref(), Some("secret"));
 }
 
+#[test_case(4001, "token_expired" => "InvalidToken"; "token expired")]
+#[test_case(4003, "replaced" => "Replaced"; "replaced")]
 #[tokio::test]
-async fn token_expired_close_requires_sign_in() {
+async fn close_code_maps_to_error(code: u16, reason: &'static str) -> String {
     let _guard = logging::test("debug,wire::api=trace");
 
     let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
@@ -93,8 +95,8 @@ async fn token_expired_close_requires_sign_in() {
         let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
 
         ws.close(Some(CloseFrame {
-            code: CloseCode::from(4001),
-            reason: "token_expired".into(),
+            code: CloseCode::from(code),
+            reason: reason.into(),
         }))
         .await
         .unwrap();
@@ -110,9 +112,9 @@ async fn token_expired_close_requires_sign_in() {
             break e;
         }
     };
-
-    assert!(error.requires_sign_in(), "got {error:?}");
     server.abort();
+
+    format!("{error:?}")
 }
 
 #[tokio::test]
