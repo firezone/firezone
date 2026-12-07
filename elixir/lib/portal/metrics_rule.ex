@@ -77,7 +77,9 @@ defmodule Portal.MetricsRule do
 
   @doc """
   How many devices `match` matches, with the attributes of `attributes/2`. A
-  Client matches `actor_id` if any of its actors has signed in on it.
+  Client matches `actor_id` if any of its actors has signed in on it. Only
+  devices last seen on a version that exports metrics count, see
+  `Database.min_versions/0`.
   """
   @spec count_devices(map()) :: non_neg_integer()
   defdelegate count_devices(match), to: Database
@@ -85,6 +87,18 @@ defmodule Portal.MetricsRule do
   defmodule Database do
     import Ecto.Query
     alias Portal.{Account, Device, DeviceActor, MetricsRule, Safe}
+
+    # The first release of each component that connects on the sockets
+    # sending `metrics_config`.
+    @min_versions %{
+      apple: [1, 5, 25],
+      android: [1, 5, 19],
+      gui: [1, 5, 22],
+      headless: [1, 5, 17],
+      gateway: [1, 6, 6]
+    }
+
+    def min_versions, do: @min_versions
 
     def list_matching(attributes) do
       from(r in MetricsRule,
@@ -128,6 +142,39 @@ defmodule Portal.MetricsRule do
             da.actor_id,
             d.id,
             d.type
+          ),
+        where:
+          fragment(
+            """
+            string_to_array(substring(? from '^\\d+\\.\\d+\\.\\d+'), '.')::bigint[] >= CASE
+              WHEN ? = 'gateway' THEN ?
+              WHEN ? LIKE '%headless-client/%' THEN ?
+              WHEN ? LIKE '%gui-client/%' THEN ?
+              WHEN ? LIKE '%apple-client/%' THEN ?
+              WHEN ? LIKE '%android-client/%' THEN ?
+              WHEN ? LIKE 'Mac OS%' OR ? LIKE 'macOS%' OR ? LIKE 'iOS%' THEN ?
+              WHEN ? LIKE 'Android%' THEN ?
+              ELSE ?
+            END
+            """,
+            d.last_seen_version,
+            d.type,
+            type(^@min_versions.gateway, {:array, :integer}),
+            d.last_seen_user_agent,
+            type(^@min_versions.headless, {:array, :integer}),
+            d.last_seen_user_agent,
+            type(^@min_versions.gui, {:array, :integer}),
+            d.last_seen_user_agent,
+            type(^@min_versions.apple, {:array, :integer}),
+            d.last_seen_user_agent,
+            type(^@min_versions.android, {:array, :integer}),
+            d.last_seen_user_agent,
+            d.last_seen_user_agent,
+            d.last_seen_user_agent,
+            type(^@min_versions.apple, {:array, :integer}),
+            d.last_seen_user_agent,
+            type(^@min_versions.android, {:array, :integer}),
+            type(^@min_versions.gui, {:array, :integer})
           ),
         distinct: true,
         select: d.id
