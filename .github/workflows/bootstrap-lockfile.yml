@@ -15,5 +15,5 @@ jobs:
           persist-credentials: false
       - run: gh extension install github/gh-actions-lock --pin v0.4.1
       - run: git rm -q .github/workflows/bootstrap-lockfile.yml
-      - run: gh actions-lock --migrate-local-actions
+      - run: gh actions-lock --migrate-local-actions || { cat ~/.cache/gh-actions-lock/logs/*.json; exit 1; }
       - run: git add -A && git diff --cached
