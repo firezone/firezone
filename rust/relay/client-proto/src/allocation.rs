@@ -9,7 +9,7 @@ use hex_display::HexDisplayExt as _;
 use is::Candidate;
 use jiff::{SignedDuration, Timestamp};
 use logging::err_with_src;
-use otel_instruments::{Counter, Histogram};
+use otel_instruments::Histogram;
 use rand::{SeedableRng as _, rngs::StdRng};
 use ringbuffer::{AllocRingBuffer, RingBuffer as _};
 use smallvec::SmallVec;
@@ -104,7 +104,6 @@ pub struct Allocation {
     /// average over response times. `None` until we receive the first response.
     rtt: Option<Duration>,
     rtt_histogram: Histogram<f64>,
-    error_responses: Counter<u64>,
 
     rng: StdRng,
 }
@@ -262,6 +261,7 @@ pub enum FreeReason {
 
 fn method_name(method: Method) -> &'static str {
     match method {
+        BINDING => "binding",
         ALLOCATE => "allocate",
         REFRESH => "refresh",
         CHANNEL_BIND => "channel_bind",
@@ -316,7 +316,6 @@ impl Allocation {
             explicit_failure: Default::default(),
             rtt: None,
             rtt_histogram: otel_instruments::relay_rtt(),
-            error_responses: otel_instruments::relay_error_responses(),
             rng: StdRng::from_seed(seed),
         };
 
@@ -480,10 +479,21 @@ impl Allocation {
         Span::current().record("rtt", field::debug(rtt));
 
         self.update_rtt(rtt);
-        self.rtt_histogram.record(
-            rtt.as_secs_f64(),
-            &[otel_attributes::network_type_for_addr(from)],
-        );
+        let attributes = [
+            otel_attributes::network_type_for_addr(from),
+            otel_attributes::KeyValue::new(
+                "connlib.relay.rtt.method",
+                method_name(message.method()),
+            ),
+        ]
+        .into_iter()
+        .chain(
+            message
+                .get_attribute::<ErrorCode>()
+                .map(|error| otel_attributes::error_type(error.code().to_string())),
+        )
+        .collect::<SmallVec<[_; 3]>>();
+        self.rtt_histogram.record(rtt.as_secs_f64(), &attributes);
 
         if tracing::enabled!(target: "wire::turn", tracing::Level::DEBUG) {
             let request = original_request
@@ -499,14 +509,6 @@ impl Allocation {
         }
 
         if let Some(error) = message.get_attribute::<ErrorCode>() {
-            self.error_responses.add(
-                1,
-                &[
-                    otel_attributes::stun_method(method_name(message.method())),
-                    otel_attributes::stun_error_code(error.code()),
-                ],
-            );
-
             // If we sent a nonce but receive 401 instead of 438 then our credentials are invalid.
             if error.code() == Unauthorized::CODEPOINT
                 && original_request.get_attribute::<Nonce>().is_some()
