@@ -1750,7 +1750,7 @@ defmodule PortalWeb.Resources do
     def get_resource(id, subject) do
       from(r in Resource, as: :resources)
       |> where([resources: r], r.id == ^id)
-      |> preload(:site)
+      |> preload_site()
       |> Safe.scoped(subject)
       |> Safe.one()
     end
@@ -1765,9 +1765,20 @@ defmodule PortalWeb.Resources do
     def get_internet_resource(subject) do
       from(r in Resource, as: :resources)
       |> where([resources: r], r.type == :internet)
-      |> preload(:site)
+      |> preload_site()
       |> Safe.scoped(subject)
       |> Safe.one()
+    end
+
+    # Sites are keyed by (account_id, id); joining on the account looks the site up by
+    # its primary key rather than by id alone.
+    defp preload_site(query) do
+      query
+      |> join(:left, [resources: r], s in assoc(r, :site),
+        on: s.account_id == r.account_id,
+        as: :site
+      )
+      |> preload([site: s], site: s)
     end
 
     def count_resources(subject) do

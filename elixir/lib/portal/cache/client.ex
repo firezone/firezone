@@ -995,8 +995,12 @@ defmodule Portal.Cache.Client do
 
     def fetch_resource_by_id(id, subject) do
       result =
-        from(r in Portal.Resource, where: r.id == ^id)
-        |> preload([:site])
+        from(r in Portal.Resource,
+          left_join: s in assoc(r, :site),
+          on: s.account_id == r.account_id,
+          where: r.id == ^id,
+          preload: [site: s]
+        )
         |> Safe.scoped(subject)
         |> Safe.one()
 
