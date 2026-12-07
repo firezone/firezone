@@ -93,6 +93,7 @@ runs:
       shell: bash
       # secrets/misconfig scanners produce noise on bundled stdlib trees
       run: |
+        export MISE_ENABLE_TOOLS="${MISE_ENABLE_TOOLS:+$MISE_ENABLE_TOOLS,}trivy"
         mise install trivy
         mise exec trivy -- trivy rootfs --scanners vuln --ignore-unfixed --format sarif --output trivy-mise.sarif "$MISE_SCAN_PATH"
 

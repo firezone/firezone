@@ -104,6 +104,7 @@ jobs:
         env:
           IMAGE_REF: ${{ steps.login.outputs.registry }}/firezone/${{ matrix.image_name }}:${{ inputs.sha }}
         run: |
+          export MISE_ENABLE_TOOLS="${MISE_ENABLE_TOOLS:+$MISE_ENABLE_TOOLS,}trivy"
           mise install trivy
           mise exec trivy -- trivy image --ignore-unfixed --format sarif --output trivy-results.sarif "$IMAGE_REF"
       - name: Upload Trivy scan results to GitHub Security tab
