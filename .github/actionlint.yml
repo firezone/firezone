@@ -16,3 +16,7 @@ paths:
   .github/workflows/{_apt,_rpm,publish-release}.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+  # actionlint does not know `$/` local action references yet (rhysd/actionlint#711).
+  .github/workflows/**/*.yml:
+    ignore:
+      - 'specifying action "\$/[^"]*" in invalid format because ref is missing'

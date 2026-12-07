@@ -16,6 +16,6 @@ jobs:
       - run: gh extension install github/gh-actions-lock --pin v0.4.1
       # Probe only: aquasecurity's IP allow list blocks resolving trivy-action from runners.
       - run: grep -rl 'aquasecurity/trivy-action@' .github | xargs sed -i 's#aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25#actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9#'
-      - run: git rm -q .github/workflows/bootstrap-lockfile.yml
+      - run: git rm -qf .github/workflows/bootstrap-lockfile.yml
       - run: gh actions-lock --migrate-local-actions || { cat ~/.cache/gh-actions-lock/logs/*.json; exit 1; }
       - run: git add -A && git diff --cached
