@@ -2,7 +2,8 @@ defmodule Portal.Repo.Migrations.AddPoliciesTrustAnchorIds do
   use Ecto.Migration
 
   # A policy that required the organization's certificates now names the anchors it accepts,
-  # so each one gets every anchor its account has today.
+  # so each one gets every anchor its account has today. The check allows the names next to the
+  # strings they replace, so the rows can move to the names in a later deploy.
   def up do
     execute("SET LOCAL lock_timeout TO '2s'")
 
@@ -13,7 +14,7 @@ defmodule Portal.Repo.Migrations.AddPoliciesTrustAnchorIds do
     execute("ALTER TABLE policies DROP CONSTRAINT IF EXISTS policies_device_trust_check")
 
     create(
-      constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('none', 'any', 'organization')")
+      constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('none', 'off', 'any', 'organization', 'selected')")
     )
 
     execute("""
@@ -29,7 +30,8 @@ defmodule Portal.Repo.Migrations.AddPoliciesTrustAnchorIds do
 
   def down do
     execute("SET LOCAL lock_timeout TO '2s'")
-    execute("UPDATE policies SET device_trust = 'organization' WHERE device_trust = 'any'")
+    execute("UPDATE policies SET device_trust = 'none' WHERE device_trust = 'off'")
+    execute("UPDATE policies SET device_trust = 'organization' WHERE device_trust IN ('any', 'selected')")
     execute("ALTER TABLE policies DROP CONSTRAINT IF EXISTS policies_device_trust_check")
     create(constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('none', 'organization')"))
 

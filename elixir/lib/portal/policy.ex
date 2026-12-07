@@ -41,9 +41,8 @@ defmodule Portal.Policy do
 
     field :flow_log_uploads_enabled, :boolean, default: true
     # What certificate the connection must show: none, any the account trusts, Firezone's
-    # included, or one that chains to the selected trust anchors. The stored values predate
-    # the names.
-    field :device_trust, Ecto.Enum, values: [off: "none", any: "any", selected: "organization"], default: :off
+    # included, or one that chains to the selected trust anchors.
+    field :device_trust, Portal.Types.DeviceTrust, default: :off
     field :trust_anchor_ids, {:array, :binary_id}, default: []
     # Deprecated: kept in sync with device_trust until the column is dropped.
     field :require_attestation, :boolean, default: false

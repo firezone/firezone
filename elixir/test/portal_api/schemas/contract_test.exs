@@ -192,11 +192,11 @@ defmodule PortalAPI.Schemas.ContractTest do
   defp expected_type({:array, _}), do: {:array, nil}
   defp expected_type(Portal.Types.IP), do: {:string, nil}
 
-  # JSON carries the names, which may differ from the stored values.
-  defp expected_type({:parameterized, {Ecto.Enum, %{mappings: mappings}}}) do
-    {:enum, mappings |> Keyword.keys() |> Enum.map(&Atom.to_string/1) |> Enum.sort()}
+  defp expected_type({:parameterized, {Ecto.Enum, %{on_load: values}}}) do
+    {:enum, values |> Map.keys() |> Enum.sort()}
   end
 
+  defp expected_type(Portal.Types.DeviceTrust), do: {:enum, ~w[any off selected]}
   defp expected_type(_other), do: nil
 
   defp drop_unreturned({:enum, values}, unreturned), do: {:enum, values -- unreturned}
