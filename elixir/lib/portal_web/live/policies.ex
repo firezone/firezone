@@ -1177,7 +1177,19 @@ defmodule PortalWeb.Policies do
     def get_policy(id, subject) do
       from(p in Policy, as: :policies)
       |> where([policies: p], p.id == ^id)
-      |> preload(group: [:directory], resource: [])
+      |> join(:left, [policies: p], g in assoc(p, :group),
+        on: g.account_id == p.account_id,
+        as: :group
+      )
+      |> join(:left, [group: g], d in assoc(g, :directory),
+        on: d.account_id == g.account_id,
+        as: :directory
+      )
+      |> join(:inner, [policies: p], r in assoc(p, :resource),
+        on: r.account_id == p.account_id,
+        as: :resource
+      )
+      |> preload([group: g, directory: d, resource: r], group: {g, directory: d}, resource: r)
       |> Safe.scoped(subject)
       |> Safe.one()
     end

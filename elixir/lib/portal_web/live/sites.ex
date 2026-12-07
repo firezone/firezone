@@ -1910,10 +1910,18 @@ defmodule PortalWeb.Sites do
     end
 
     def get_internet_resource(subject) do
+      account_id = subject.account.id
+
+      gateway_query =
+        from(d in Portal.Device, where: d.account_id == ^account_id and d.type == :gateway)
+
+      site_query =
+        from(s in Site, where: s.account_id == ^account_id, preload: [gateways: ^gateway_query])
+
       resource =
         from(r in Resource, as: :resources)
         |> where([resources: r], r.type == :internet)
-        |> preload(site: [gateways: ^from(d in Portal.Device, where: d.type == :gateway)])
+        |> preload(site: ^site_query)
         |> Safe.scoped(subject)
         |> Safe.one()
 

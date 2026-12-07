@@ -69,6 +69,31 @@ defmodule Portal.Splunk.SyncTest do
       assert cursor.last_synced_at
     end
 
+    test "a live cursor records the delivered time and still reads rows written just before it",
+         %{account: account} do
+      sink = splunk_log_sink_fixture(account: account, enabled_streams: [:session])
+      assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+
+      log = session_log_fixture(account: account)
+      assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_receive {:hec, _conn, [_event]}
+
+      cursor = get_cursor(sink, :session, :live)
+      assert_in_delta DateTime.diff(cursor.cursor_at, log.timestamp, :millisecond), 0, 1
+
+      late =
+        session_log_fixture(
+          account: account,
+          timestamp: DateTime.add(log.timestamp, -30, :minute)
+        )
+
+      assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_receive {:hec, _conn, [event]}
+      assert event["event"]["log_id"] == late.log_id
+
+      assert get_cursor(sink, :session, :live).cursor_at == cursor.cursor_at
+    end
+
     test "delivers every enabled stream with its own sourcetype", %{account: account} do
       sink = splunk_log_sink_fixture(account: account)
       assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
@@ -170,7 +195,7 @@ defmodule Portal.Splunk.SyncTest do
 
       Portal.LogSinks.Delivery.Database.seed_missing_cursors(sink)
       backfill = get_cursor(sink, :session, :backfill)
-      {:ok, drained} = Portal.LogSinks.Delivery.Database.advance_cursor(backfill, log.seq, 1, 0)
+      {:ok, drained} = Portal.LogSinks.Delivery.Database.advance_cursor(backfill, log.seq, nil, 1, 0)
 
       # A transaction holding a seq below until_seq may commit up to a lag
       # window after the cursor was seeded, so a freshly seeded cursor must
