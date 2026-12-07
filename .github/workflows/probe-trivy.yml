@@ -1,0 +1,19 @@
+name: Probe trivy via mise
+on:
+  push:
+    branches: [trivy-via-mise]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mise
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          install_args: shfmt
+      - run: ls -la trivy-mise.sarif && jq '.runs[0].results | length' trivy-mise.sarif
