@@ -44,6 +44,7 @@ defmodule PortalAPI.Client.ChannelTest do
       end)
 
     session_ref = Keyword.get_lazy(opts, :session_ref, fn -> make_ref() end)
+    attested_until = Keyword.get_lazy(opts, :attested_until, fn -> attested_until(opts) end)
 
     # Apply the connection snapshot onto the Device struct to match what
     # Socket.connect does
@@ -61,7 +62,9 @@ defmodule PortalAPI.Client.ChannelTest do
         last_seen_version: client_version,
         last_seen_at: DateTime.utc_now(),
         attested?: Keyword.get(opts, :attested?, false),
-        attested_until: Keyword.get_lazy(opts, :attested_until, fn -> attested_until(opts) end),
+        attested_until: attested_until,
+        certificate_until: Keyword.get(opts, :certificate_until, attested_until),
+        trust_anchor_ids: Keyword.get(opts, :trust_anchor_ids, []),
         posture: Keyword.get(opts, :posture, %{})
     }
 
@@ -2941,8 +2944,8 @@ defmodule PortalAPI.Client.ChannelTest do
           ip_stack: :ipv4_only
         )
 
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
 
       membership =
         membership_fixture(
@@ -2970,7 +2973,7 @@ defmodule PortalAPI.Client.ChannelTest do
       Process.unlink(unattested_socket.channel_pid)
       Process.exit(unattested_socket.channel_pid, :shutdown)
 
-      join_channel(client, subject, attested?: true)
+      join_channel(client, subject, attested?: true, trust_anchor_ids: [anchor.id])
       assert_push "init", %{resources: resources}
       assert Enum.any?(resources, &(&1.id == resource.id))
     end
@@ -2986,13 +2989,13 @@ defmodule PortalAPI.Client.ChannelTest do
       site = site_fixture(account: account)
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
 
       membership_fixture(account: account, actor: actor, group: group)
 
       client = verify_device(client)
-      socket = join_channel(client, subject, attested?: true)
+      socket = join_channel(client, subject, attested?: true, trust_anchor_ids: [anchor.id])
       assert_push "init", %{resources: resources}
       assert Enum.any?(resources, &(&1.id == resource.id))
 
@@ -3019,16 +3022,17 @@ defmodule PortalAPI.Client.ChannelTest do
       site = site_fixture(account: account)
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
       membership_fixture(account: account, actor: actor, group: group)
 
-      socket = join_channel(client, subject, attested?: true)
+      socket = join_channel(client, subject, attested?: true, trust_anchor_ids: [anchor.id])
       assert_push "init", %{resources: resources}
       assert Enum.any?(resources, &(&1.id == resource.id))
 
       :sys.replace_state(socket.channel_pid, fn state ->
-        client = %{state.assigns.client | attested_until: DateTime.add(DateTime.utc_now(), -1, :second)}
+        expired = DateTime.add(DateTime.utc_now(), -1, :second)
+        client = %{state.assigns.client | attested_until: expired, certificate_until: expired}
         %{state | assigns: %{state.assigns | client: client}}
       end)
 
@@ -4586,11 +4590,11 @@ defmodule PortalAPI.Client.ChannelTest do
       subject: subject
     } do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
 
       attested_until = DateTime.add(DateTime.utc_now(), 10, :second)
-      socket = join_channel(client, subject, attested?: true, attested_until: attested_until)
+      socket = join_channel(client, subject, attested?: true, attested_until: attested_until, trust_anchor_ids: [anchor.id])
       assert_push "init", _init_payload
 
       :ok = Portal.Presence.Relays.connect(global_relay)
