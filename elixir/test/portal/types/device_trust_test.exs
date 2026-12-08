@@ -21,10 +21,10 @@ defmodule Portal.Types.DeviceTrustTest do
     assert DeviceTrust.cast(:hardware) == :error
   end
 
-  test "writes the strings nodes without the names can read" do
-    assert DeviceTrust.dump(:off) == {:ok, "none"}
+  test "writes the names" do
+    assert DeviceTrust.dump(:off) == {:ok, "off"}
     assert DeviceTrust.dump(:any) == {:ok, "any"}
-    assert DeviceTrust.dump(:selected) == {:ok, "organization"}
+    assert DeviceTrust.dump(:selected) == {:ok, "selected"}
     assert DeviceTrust.dump(:hardware) == :error
   end
 end
