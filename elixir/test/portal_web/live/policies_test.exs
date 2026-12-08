@@ -1549,7 +1549,7 @@ defmodule PortalWeb.PoliciesTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/policies/#{policy.id}/edit")
 
-      assert lv |> element(~s(#policy-postures-device-trust option[value="selected"][selected])) |> has_element?()
+      assert lv |> element(~s(#policy-postures-device-trust--selected[checked])) |> has_element?()
 
       choose_device_trust(lv, "off")
 
@@ -1575,7 +1575,7 @@ defmodule PortalWeb.PoliciesTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/policies/new")
 
-      assert lv |> element(~s(#policy-postures-device-trust option[value="selected"])) |> has_element?()
+      assert lv |> element("#policy-postures-device-trust--selected") |> has_element?()
     end
   end
 
@@ -2315,6 +2315,6 @@ defmodule PortalWeb.PoliciesTest do
   end
 
   defp choose_device_trust(lv, value) do
-    lv |> element("#policy-postures-device-trust") |> render_change(%{"policy" => %{"device_trust" => value}})
+    lv |> element("#policy-postures-device-trust--#{value}") |> render_change(%{"policy" => %{"device_trust" => value}})
   end
 end

@@ -2285,7 +2285,7 @@ defmodule PortalWeb.Policies.Components do
   end
 
   defp device_trust_label(%Portal.Policy{device_trust: :off}), do: "Off"
-  defp device_trust_label(%Portal.Policy{device_trust: :any}), do: "Any certificate"
+  defp device_trust_label(%Portal.Policy{device_trust: :any}), do: "Any"
   defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: [_id]}), do: "1 selected anchor"
   defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: ids}), do: "#{length(ids)} selected anchors"
 end
