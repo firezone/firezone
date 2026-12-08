@@ -142,12 +142,12 @@ impl Uptime {
     }
 }
 
-/// Round-trip time of a request to a relay.
-pub fn relay_rtt() -> Histogram<f64> {
+/// Duration of a request to a relay, from its first transmission until its response.
+pub fn relay_request_duration() -> Histogram<f64> {
     connlib_meter()
-        .f64_histogram("connlib.relay.rtt")
+        .f64_histogram("connlib.relay.request.duration")
         .with_description(
-            "Round-trip time of a request to a relay, measured from its first transmission.",
+            "Duration of a request to a relay, from its first transmission until its response.",
         )
         .with_unit("s")
         .with_boundaries(vec![
