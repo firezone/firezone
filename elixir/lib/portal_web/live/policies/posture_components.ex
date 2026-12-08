@@ -13,6 +13,12 @@ defmodule PortalWeb.Policies.PostureComponents do
     "sophos" => "Sophos"
   }
 
+  @device_trust_options [
+    {:off, "Off", "No certificate needed"},
+    {:any, "Any", "Chains to any valid trust anchor"},
+    {:selected, "Selected anchors", "Chains to one of the selected trust anchors"}
+  ]
+
   @editor_class "font-mono text-xs leading-5 px-2 py-1.5 whitespace-pre"
   @mark_class "underline decoration-wavy decoration-error underline-offset-2 bg-error/10"
 
@@ -53,24 +59,32 @@ defmodule PortalWeb.Policies.PostureComponents do
   attr :state, :map, required: true
 
   def device_trust_select(assigns) do
+    assigns = assign(assigns, :options, @device_trust_options)
+
     ~H"""
     <div class="border-t border-border pt-4">
-      <div class="flex items-center justify-between gap-4 py-1">
-        <div>
-          <p class="text-xs font-semibold text-body">Device trust</p>
-          <p class="text-xs text-subtle">{device_trust_description(@state.device_trust)}</p>
-        </div>
-        <select
-          id={@id}
-          name="policy[device_trust]"
-          phx-change="postures_device_trust"
-          class="shrink-0 text-xs rounded border border-border bg-raised text-heading px-2 py-1.5 outline-none focus:border-border-focus focus:ring-1 focus:ring-border-focus/30 transition-colors"
-        >
-          <option value="off" selected={@state.device_trust == :off}>Off</option>
-          <option value="any" selected={@state.device_trust == :any}>Any certificate</option>
-          <option value="selected" selected={@state.device_trust == :selected}>Selected anchors</option>
-        </select>
-      </div>
+      <p class="text-xs font-semibold text-body mb-1.5">Device trust</p>
+      <ul id={@id} class="grid w-full gap-3 grid-cols-3">
+        <li :for={{value, label, help} <- @options}>
+          <Form.input
+            id={"#{@id}--#{value}"}
+            type="radio_button_group"
+            name="policy[device_trust]"
+            value={value}
+            checked={@state.device_trust == value}
+            phx-change="postures_device_trust"
+          />
+          <label
+            for={"#{@id}--#{value}"}
+            class="inline-flex items-center justify-between w-full h-full p-3 text-body bg-surface border border-border rounded cursor-pointer peer-checked:border-brand peer-checked:text-brand hover:text-heading hover:bg-raised transition-colors"
+          >
+            <div class="block">
+              <div class="w-full font-semibold mb-1 text-xs">{label}</div>
+              <div class="w-full text-[10px]">{help}</div>
+            </div>
+          </label>
+        </li>
+      </ul>
       <div :if={@state.device_trust == :selected} id={"#{@id}-anchors"} class="mt-2">
         <p :if={@state.trust_anchors == []} class="text-xs text-subtle">
           Add a
@@ -461,7 +475,4 @@ defmodule PortalWeb.Policies.PostureComponents do
     for {platform, icon} <- @platform_icons, platform in platforms, do: icon
   end
 
-  defp device_trust_description(:off), do: "Any signed-in device can connect."
-  defp device_trust_description(:any), do: "Devices must present a certificate from Firezone or one of your trust anchors."
-  defp device_trust_description(:selected), do: "Devices must present a certificate from one of these anchors."
 end
