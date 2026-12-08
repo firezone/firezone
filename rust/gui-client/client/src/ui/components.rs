@@ -2,6 +2,7 @@
 
 use std::{borrow::Cow, time::Duration};
 
+use freya::animation::*;
 use freya::prelude::*;
 
 use super::{MONO, Page, theme};
@@ -80,21 +81,78 @@ pub(crate) fn icon(icon: Icon, size: f32, color: Color) -> SvgViewer {
         .show_loader(false)
 }
 
+/// Fades to `color` the way the old UI's `transition-colors` did.
+fn use_fade(color: Color) -> Color {
+    let fade = use_animation_transition(color, |from, to| {
+        AnimColor::new(from, to)
+            .time(150)
+            .function(Function::Cubic)
+            .ease(Ease::InOut)
+    });
+
+    fade.read().value()
+}
+
 /// A borderless button showing an icon, named by `name`.
 pub(crate) fn icon_button(
     with: Icon,
     name: &'static str,
     on_press: impl Into<EventHandler<Event<PressEventData>>>,
-) -> Button {
-    let p = pal();
+) -> IconButton {
+    IconButton {
+        icon: with,
+        name,
+        enabled: true,
+        on_press: on_press.into(),
+    }
+}
 
-    // Freya names a button by the value of its first child that has one.
-    Button::new()
-        .flat()
-        .compact()
-        .padding(8.)
-        .on_press(on_press)
-        .child(icon(with, 16., p.body).a11y_builder(move |node| node.set_value(name)))
+#[derive(PartialEq)]
+pub(crate) struct IconButton {
+    icon: Icon,
+    name: &'static str,
+    enabled: bool,
+    on_press: EventHandler<Event<PressEventData>>,
+}
+
+impl IconButton {
+    pub(crate) fn enabled(self, enabled: bool) -> Self {
+        Self { enabled, ..self }
+    }
+}
+
+impl Component for IconButton {
+    fn render(&self) -> impl IntoElement {
+        let p = pal();
+        let name = self.name;
+        let mut hovering = use_state(|| false);
+        let background = use_fade(if hovering() && self.enabled {
+            p.hover
+        } else {
+            p.hover.with_a(0)
+        });
+
+        rect()
+            .on_pointer_enter(move |_| hovering.set(true))
+            .on_pointer_leave(move |_| hovering.set(false))
+            .child(
+                // Freya names a button by the value of its first child that has one.
+                Button::new()
+                    .flat()
+                    .compact()
+                    .padding(8.)
+                    .enabled(self.enabled)
+                    .theme_colors(
+                        ButtonColorsThemePartial::new()
+                            .background(background)
+                            .hover_background(background),
+                    )
+                    .on_press(self.on_press.clone())
+                    .child(
+                        icon(self.icon, 16., p.body).a11y_builder(move |node| node.set_value(name)),
+                    ),
+            )
+    }
 }
 
 /// A panel whose rows are divided by lines.
@@ -394,18 +452,8 @@ impl Component for TextSetting {
             .filter(|(draft, _)| *draft == current)
             .map(|(_, problem)| problem.clone());
         let is_draft = current != *value.read();
-        let marker: Element = if is_draft {
-            rect()
-                .width(Size::px(8.))
-                .height(Size::px(8.))
-                .corner_radius(4.)
-                .background(p.brand)
-                .into()
-        } else if saved() {
-            icon(Icon::Check, 16., p.success).into()
-        } else {
-            rect().into()
-        };
+        let draft_opacity = use_animation_transition(is_draft, fade_opacity);
+        let saved_opacity = use_animation_transition(!is_draft && saved(), fade_opacity);
         let input = Input::new(text)
             .a11y_id(a11y_id)
             .width(Size::fill())
@@ -431,7 +479,21 @@ impl Component for TextSetting {
                     .height(Size::px(16.))
                     .margin((0., 12., 0., 8.))
                     .center()
-                    .child(marker),
+                    .child(
+                        rect()
+                            .position(Position::new_absolute())
+                            .opacity(draft_opacity.read().value())
+                            .width(Size::px(8.))
+                            .height(Size::px(8.))
+                            .corner_radius(4.)
+                            .background(p.brand),
+                    )
+                    .child(
+                        rect()
+                            .position(Position::new_absolute())
+                            .opacity(saved_opacity.read().value())
+                            .child(icon(Icon::Check, 16., p.success)),
+                    ),
             );
         // Freya's `Input` names itself by its value, so the group around it carries the label.
         // It also stays focused when a press elsewhere is handled, so the group unfocuses it.
@@ -452,6 +514,12 @@ impl Component for TextSetting {
 
         setting_row(self.label, self.managed, true, input, problem)
     }
+}
+
+fn fade_opacity(from: bool, to: bool) -> AnimNum {
+    let opacity = |shown| if shown { 1. } else { 0. };
+
+    AnimNum::new(opacity(from), opacity(to)).time(300)
 }
 
 /// A modal question over a dimmed window, which Escape cancels.
@@ -524,31 +592,11 @@ pub(crate) fn sidebar(
     developer: bool,
 ) -> impl IntoElement {
     let p = pal();
-    let item = |with: Icon, label: &'static str, target: Page| {
-        let active = current == target;
-        let color = if active { p.brand } else { p.body };
-
-        // The label is a direct child so that Freya names the item by it.
-        SideBarItem::new()
-            .maybe(active, |item| {
-                item.theme(
-                    SideBarItemThemePartial::new()
-                        .background(p.brand_muted)
-                        .hover_background(p.brand_muted)
-                        .color(p.brand),
-                )
-            })
-            .on_press(move |_| page.set(target))
-            .child(icon(with, 16., color).position(Position::new_absolute().top(2.)))
-            .child(
-                text(label, 14.)
-                    .margin((0., 0., 0., 26.))
-                    .font_weight(if active {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    }),
-            )
+    let item = |icon: Icon, label: &'static str, target: Page| NavItem {
+        icon,
+        label,
+        active: current == target,
+        on_press: EventHandler::from(move |_| page.set(target)),
     };
 
     rect()
@@ -566,6 +614,66 @@ pub(crate) fn sidebar(
         .child(item(Icon::Database, "Diagnostics", Page::Diagnostics))
         .child(item(Icon::Information, "About", Page::About))
         .maybe_child(developer.then(|| item(Icon::Code, "Developer", Page::Developer)))
+}
+
+#[derive(PartialEq)]
+struct NavItem {
+    icon: Icon,
+    label: &'static str,
+    active: bool,
+    on_press: EventHandler<Event<PressEventData>>,
+}
+
+impl Component for NavItem {
+    fn render(&self) -> impl IntoElement {
+        let p = pal();
+        let theme = get_theme!(
+            &None::<SideBarItemThemePartial>,
+            SideBarItemThemePreference,
+            "sidebar_item"
+        );
+        let mut hovering = use_state(|| false);
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
+        let (background, color, icon_color) = match (self.active, hovering()) {
+            (true, _) => (p.brand_muted, p.brand, p.brand),
+            (false, true) => (theme.hover_background, theme.color, p.body),
+            (false, false) => (theme.background, theme.color, p.body),
+        };
+        let background = use_fade(background);
+        let color = use_fade(color);
+        let icon_color = use_fade(icon_color);
+        let on_press = self.on_press.clone();
+
+        // The label is a direct child so that Freya names the item by it.
+        rect()
+            .a11y_id(a11y_id)
+            .a11y_focusable(true)
+            .a11y_role(AccessibilityRole::Link)
+            .on_press(move |e| on_press.call(e))
+            .on_pointer_enter(move |_| hovering.set(true))
+            .on_pointer_leave(move |_| hovering.set(false))
+            .width(Size::fill())
+            .margin(theme.margin)
+            .padding(theme.padding)
+            .corner_radius(theme.corner_radius)
+            .font_size(theme.font_size)
+            .color(color)
+            .background(background)
+            .maybe(focus() == Focus::Keyboard, |r| {
+                r.border(border(theme.focus_border_fill).width(2.))
+            })
+            .child(icon(self.icon, 16., icon_color).position(Position::new_absolute().top(2.)))
+            .child(
+                text(self.label, 14.)
+                    .margin((0., 0., 0., 26.))
+                    .font_weight(if self.active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    }),
+            )
+    }
 }
 
 /// A page that scrolls.
