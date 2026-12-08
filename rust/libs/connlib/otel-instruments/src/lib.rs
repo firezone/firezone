@@ -166,6 +166,15 @@ pub fn relay_allocations_freed() -> Counter<u64> {
         .build()
 }
 
+/// Number of successful connections to the portal.
+pub fn portal_connects() -> Counter<u64> {
+    connlib_meter()
+        .u64_counter("connlib.portal.connect")
+        .with_description("Number of successful connections to the portal.")
+        .with_unit("{connection}")
+        .build()
+}
+
 /// Number of attempts to connect to the portal that failed, by cause.
 pub fn portal_connect_failures() -> Counter<u64> {
     connlib_meter()
@@ -235,11 +244,20 @@ pub fn connection_setup_duration() -> Histogram<f64> {
         .build()
 }
 
-/// Number of connections that failed, by reason.
+/// Number of connections that failed to be established, by reason.
 pub fn connection_failed() -> Counter<u64> {
     connlib_meter()
         .u64_counter("connlib.connection.failed")
-        .with_description("Number of connections that failed, by reason.")
+        .with_description("Number of connections that failed to be established, by reason.")
+        .with_unit("{connection}")
+        .build()
+}
+
+/// Number of established connections that were lost, by reason.
+pub fn connection_lost() -> Counter<u64> {
+    connlib_meter()
+        .u64_counter("connlib.connection.lost")
+        .with_description("Number of established connections that were lost, by reason.")
         .with_unit("{connection}")
         .build()
 }
