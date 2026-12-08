@@ -114,8 +114,8 @@ specta = { workspace = true, features = ["url"] }
 specta-typescript = { workspace = true }
 strum = { workspace = true, features = ["derive"] }
 subtle = { workspace = true }
+rfd = { workspace = true }
 tauri = { workspace = true, features = ["image-png"] }
-tauri-plugin-dialog = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tauri-runtime = { workspace = true }
 tauri-specta = { workspace = true, features = ["derive", "typescript"] }
