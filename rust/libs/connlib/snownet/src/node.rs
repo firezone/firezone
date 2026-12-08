@@ -1014,8 +1014,6 @@ where
             disconnected_at: None,
             last_proactive_handshake_sent_at: None,
             first_handshake_completed_at: None,
-            setup_recorded: false,
-            failure: None,
             default_ice_config,
             idle_ice_config,
             poll_timeout_cache: Default::default(),
@@ -1575,10 +1573,6 @@ struct Connection<RId> {
     candidate_timeout: Option<Timestamp>,
 
     first_handshake_completed_at: Option<Timestamp>,
-    /// Whether [`otel_instruments::connection_setup_duration`] recorded this connection as established.
-    setup_recorded: bool,
-    /// Why the connection failed, if it did.
-    failure: Option<&'static str>,
 
     default_ice_config: IceConfig,
     idle_ice_config: IceConfig,
@@ -1622,9 +1616,40 @@ where
         now.duration_since(self.intent_sent_at)
     }
 
-    fn fail(&mut self, reason: &'static str) {
-        self.failure = Some(reason);
+    fn fail(&mut self, reason: &'static str, now: Timestamp) {
+        self.record_end(Some(reason), now);
         self.state = ConnectionState::Failed;
+    }
+
+    /// Ends a connection that did not fail.
+    pub(crate) fn close(&mut self, now: Timestamp) {
+        if !self.is_failed() {
+            self.record_end(None, now);
+        }
+        self.state = ConnectionState::Failed;
+    }
+
+    /// Records how an established connection ended, or why its setup failed.
+    fn record_end(&self, error: Option<&'static str>, now: Timestamp) {
+        let agent = otel_attributes::connection_agent(self.agent.kind());
+        let error = error.map(otel_attributes::error_type);
+
+        match self.first_handshake_completed_at {
+            Some(established_at) if self.state.has_nominated_socket() => {
+                otel_instruments::connection_duration().record(
+                    now.duration_since(established_at).as_secs_f64().max(0.0),
+                    &iter::once(agent).chain(error).collect::<Vec<_>>(),
+                );
+            }
+            _ => {
+                if let Some(error) = error {
+                    otel_instruments::connection_setup_duration().record(
+                        self.duration_since_intent(now).as_secs_f64(),
+                        &[error, agent],
+                    );
+                }
+            }
+        }
     }
 
     fn signal_established<TId>(
@@ -1633,9 +1658,7 @@ where
         now: Timestamp,
         pending_events: &mut VecDeque<Event<TId, RId>>,
     ) {
-        if !self.setup_recorded
-            && let Some(peer_socket) = self.state.peer_socket()
-        {
+        if let Some(peer_socket) = self.state.peer_socket() {
             otel_instruments::connection_setup_duration().record(
                 self.duration_since_intent(now).as_secs_f64(),
                 &[
@@ -1643,40 +1666,9 @@ where
                     otel_attributes::connection_agent(self.agent.kind()),
                 ],
             );
-            self.setup_recorded = true;
         }
 
         pending_events.push_back(Event::ConnectionEstablished(cid));
-    }
-
-    /// Records the outcome of the connection when it is removed.
-    ///
-    /// A failure before establishment ends its setup; otherwise an established connection ends.
-    /// A connection removed during setup without failing records nothing.
-    fn record_removal(&self, now: Timestamp) {
-        let agent = otel_attributes::connection_agent(self.agent.kind());
-        let error = self.failure.map(otel_attributes::error_type);
-
-        if !self.setup_recorded {
-            if let Some(error) = error {
-                otel_instruments::connection_setup_duration().record(
-                    self.duration_since_intent(now).as_secs_f64(),
-                    &[error, agent],
-                );
-            }
-
-            return;
-        }
-
-        let Some(established_at) = self.first_handshake_completed_at else {
-            return;
-        };
-        let attributes = iter::once(agent).chain(error).collect::<Vec<_>>();
-
-        otel_instruments::connection_duration().record(
-            now.duration_since(established_at).as_secs_f64().max(0.0),
-            &attributes,
-        );
     }
 
     /// Returns the socket to send application packets on, if the connection can encrypt them.
@@ -1725,7 +1717,7 @@ where
 
             if self.candidate_timeout.is_some_and(|timeout| now >= timeout) {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (no candidates received)");
-                self.fail("NoCandidates");
+                self.fail("NoCandidates", now);
                 return;
             }
 
@@ -1734,7 +1726,7 @@ where
                 .is_some_and(|timeout| now >= timeout)
             {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (ICE timeout)");
-                self.fail("IceTimeout");
+                self.fail("IceTimeout", now);
                 return;
             }
 
@@ -2001,9 +1993,9 @@ where
                 sanstun::Event::ConnectionExpired => {
                     tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (wireguard tunnel expired)");
                     if self.first_handshake_completed_at.is_some() {
-                        self.fail("WireGuardExpired");
+                        self.fail("WireGuardExpired", now);
                     } else {
-                        self.fail("HandshakeTimeout");
+                        self.fail("HandshakeTimeout", now);
                     }
                 }
             }
