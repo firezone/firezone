@@ -469,17 +469,15 @@ impl Allocation {
         Span::current().record("rtt", field::debug(rtt));
 
         self.update_rtt(rtt);
-        let attributes = [
-            otel_attributes::network_type_for_addr(from),
-            otel_attributes::stun_method(message.method()),
-        ]
-        .into_iter()
-        .chain(
-            message
-                .get_attribute::<ErrorCode>()
-                .map(|error| otel_attributes::error_type(error.code().to_string())),
-        )
-        .collect::<SmallVec<[_; 3]>>();
+        let attributes = iter::empty()
+            .chain(Some(otel_attributes::network_type_for_addr(from)))
+            .chain(Some(otel_attributes::stun_method(message.method())))
+            .chain(
+                message
+                    .get_attribute::<ErrorCode>()
+                    .map(|error| otel_attributes::error_type(error.code().to_string())),
+            )
+            .collect::<SmallVec<[_; 3]>>();
         self.rtt_histogram.record(rtt.as_secs_f64(), &attributes);
 
         if tracing::enabled!(target: "wire::turn", tracing::Level::DEBUG) {
