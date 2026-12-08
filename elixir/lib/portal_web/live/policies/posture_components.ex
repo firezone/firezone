@@ -63,7 +63,12 @@ defmodule PortalWeb.Policies.PostureComponents do
 
     ~H"""
     <div>
-      <p class="text-xs font-semibold text-body mb-1.5">Device trust</p>
+      <div class="mb-2">
+        <p class="text-xs font-semibold text-body">Device trust</p>
+        <p class="text-xs text-subtle">
+          Optionally require devices to present a trusted certificate when connecting to the control plane
+        </p>
+      </div>
       <ul id={@id} class="grid w-full gap-3 grid-cols-3">
         <li :for={{value, label, help} <- @options}>
           <Form.input
