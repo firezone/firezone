@@ -7813,6 +7813,7 @@ dependencies = [
  "sanstun",
  "smallvec",
  "str0m-proto",
+ "strum",
  "stun_codec",
  "thiserror 2.0.21",
  "tracing",
