@@ -32,6 +32,7 @@ export const SidebarCollapse = {
         });
       }
       if (chevron) chevron.classList.add("rotate-180");
+      this.el.setAttribute("aria-expanded", "false");
     } else {
       sidebar.classList.replace("w-14", "w-56");
       labels.forEach((el) => {
@@ -54,6 +55,7 @@ export const SidebarCollapse = {
         });
       }
       if (chevron) chevron.classList.remove("rotate-180");
+      this.el.setAttribute("aria-expanded", "true");
     }
   },
 

@@ -61,6 +61,56 @@ fn rebuilds_resource_from_claims() {
 }
 
 #[test]
+fn keeps_service_name_allowed_for_device_type() {
+    let request = sanitize(
+        request_with_service_name("firezone-headless-client"),
+        &claims(&["*"]),
+    )
+    .unwrap();
+
+    assert_eq!(
+        service_name(&request),
+        Some(&string_attribute(
+            "service.name",
+            "firezone-headless-client"
+        ))
+    );
+}
+
+#[test]
+fn replaces_service_name_of_other_device_type() {
+    let request = sanitize(
+        request_with_service_name("firezone-gateway"),
+        &claims(&["*"]),
+    )
+    .unwrap();
+
+    assert_eq!(
+        service_name(&request),
+        Some(&string_attribute("service.name", "client"))
+    );
+}
+
+fn request_with_service_name(name: &str) -> ExportMetricsServiceRequest {
+    let mut request = request(&[&["connlib.a"]]);
+    request.resource_metrics[0].resource = Some(Resource {
+        attributes: vec![string_attribute("service.name", name)],
+        ..Default::default()
+    });
+
+    request
+}
+
+fn service_name(request: &ExportMetricsServiceRequest) -> Option<&KeyValue> {
+    request.resource_metrics[0]
+        .resource
+        .as_ref()?
+        .attributes
+        .iter()
+        .find(|attribute| attribute.key == "service.name")
+}
+
+#[test]
 fn labels_resource_with_actor_and_device_if_token_asks() {
     let mut claims = claims(&["*"]);
     claims.label_devices = true;

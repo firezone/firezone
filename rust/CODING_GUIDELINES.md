@@ -57,7 +57,9 @@ Where no rule fits, apply the principle.
   Use `futures::future::select` and match on the `Either`, or write a helper function that polls.
 - Don't rename imports with `as`.
   Refer to the item through its module instead, e.g. `expiring_map::Event`, and name modules and types such that this reads well without stutter.
-  Importing a trait `as _` and giving per-platform modules a common name (`use linux as platform`) are fine.
+  Giving per-platform modules a common name (`use linux as platform`) is fine.
+- Import a trait that is only needed for its methods as `_`, e.g. `use std::io::Write as _;`.
+  This keeps its name out of scope, where it could clash with other items.
 - Use `#[expect(...)]` instead of `#[allow(...)]` so the attribute fails once it is no longer necessary, and apply it to the smallest item possible.
   Prefix an intentionally unused binding with `_` instead of allowing `dead_code`.
 - Hide platform differences behind a cross-platform API so that callers need no `#[cfg(target_os)]`.
@@ -157,6 +159,17 @@ Where no rule fits, apply the principle.
   Write your own only when the test depends on its exact output.
 - For connlib behaviour that only matters in the context of packet flow, extend the `tunnel` target of the [fuzzer](tests/fuzz) (a new `Transition`, sampling a new input) instead of writing unit tests that construct `ClientState` or `GatewayState`.
   Self-contained unit tests for small components and wire formats are fine.
+
+## Metrics
+
+- Every metric is pooled across the Clients and Gateways of all customers, split only by account, service, OS and version.
+  Decide which ratio, distribution or comparison between versions answers the question before choosing the instrument.
+  A count that grows with traffic or uptime needs its denominator exported too, e.g. packets for dropped packets.
+- Follow the [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/).
+  Check the [attribute registry](https://opentelemetry.io/docs/specs/semconv/registry/attributes/) for an existing metric or attribute before defining a new one.
+- Namespace an attribute under the metric it belongs to: `connlib.uptime.state`, not `state`.
+  Only attributes shared across metrics, such as `network.transport`, stand on their own.
+- Give every instrument a unit in [UCUM](https://ucum.org/) notation: `s`, `By`, or a curly-brace annotation such as `{packet}` for counts.
 
 ## Architecture
 

@@ -71,7 +71,6 @@ defmodule PortalAPI.Schemas.ContractTest do
     %{schema: PortalAPI.Schemas.OktaAuthProvider.Schema, struct: Portal.Okta.AuthProvider},
     %{schema: PortalAPI.Schemas.OIDCAuthProvider.Schema, struct: Portal.OIDC.AuthProvider},
     %{schema: PortalAPI.Schemas.EmailOTPAuthProvider.Schema, struct: Portal.EmailOTP.AuthProvider},
-    %{schema: PortalAPI.Schemas.X509AuthProvider.Schema, struct: Portal.X509.AuthProvider},
     %{schema: PortalAPI.Schemas.EntraDirectory.Schema, struct: Portal.Entra.Directory},
     %{schema: PortalAPI.Schemas.GoogleDirectory.Schema, struct: Portal.Google.Directory},
     %{schema: PortalAPI.Schemas.OktaDirectory.Schema, struct: Portal.Okta.Directory},
@@ -197,6 +196,7 @@ defmodule PortalAPI.Schemas.ContractTest do
     {:enum, values |> Map.keys() |> Enum.sort()}
   end
 
+  defp expected_type(Portal.Types.DeviceTrust), do: {:enum, ~w[any off selected]}
   defp expected_type(_other), do: nil
 
   defp drop_unreturned({:enum, values}, unreturned), do: {:enum, values -- unreturned}

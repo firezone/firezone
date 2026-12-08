@@ -215,11 +215,15 @@ product name and the bundle identifier. They must never change, or upgrades brea
         </InstallExecuteSequence>
 
         <!-- Hack for removing duplicate service binary. Can be removed in later versions when most/all users have upgraded to a newer version of Firezone. -->
+        <SetProperty Id="DeleteOldServiceFile" Sequence="execute" Before="DeleteOldServiceFile"
+            Value="&quot;[System64Folder]cmd.exe&quot; /c del /f /q &quot;[INSTALLDIR]firezone-client-ipc.exe&quot;" />
+        <!-- `WixQuietExec64` runs the command without a console window. -->
         <CustomAction Id="DeleteOldServiceFile"
-            Directory="INSTALLDIR"
+            BinaryKey="WixCA"
+            DllEntry="WixQuietExec64"
             Execute="deferred"
-            Return="ignore"
-            ExeCommand="powershell.exe -NoProfile -WindowStyle Hidden -Command &quot;Remove-Item -Path '[INSTALLDIR]firezone-client-ipc.exe' -Force -ErrorAction SilentlyContinue&quot;" />
+            Impersonate="no"
+            Return="ignore" />
 
         <InstallExecuteSequence>
             <Custom Action="DeleteOldServiceFile" Before="InstallFinalize">NOT Installed</Custom>

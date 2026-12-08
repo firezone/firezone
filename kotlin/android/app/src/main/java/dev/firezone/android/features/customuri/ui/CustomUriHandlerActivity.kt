@@ -58,6 +58,10 @@ class CustomUriHandlerActivity : AppCompatActivity() {
                                         it.errors.joinToString(separator = "\n"),
                                 )
                             }
+
+                            CustomUriViewModel.ViewAction.Ignored -> {
+                                Unit
+                            }
                         }
 
                         viewModel.clearAction()

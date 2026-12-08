@@ -1,7 +1,7 @@
 [package]
 name = "firezone-gui-client"
 # mark:next-gui-version
-version = "1.5.22"
+version = "1.6.0"
 description = "Firezone"
 edition = { workspace = true }
 default-run = "firezone-gui-client"
@@ -101,7 +101,7 @@ png = { workspace = true } # `png` is mostly free since we already need it for T
 portal-socket = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
-rustls = { workspace = true, features = ["ring"] }
+rustls = { workspace = true }
 sadness-generator = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 semver = { workspace = true, features = ["serde"] }

@@ -4,6 +4,8 @@ use std::iter;
 use std::net::IpAddr;
 
 use anyhow::{Context, ErrorExt, Result, bail};
+
+use crate::DropReason;
 use connlib_model::{ClientId, ResourceId};
 use dns_types::{DomainName, Query, RecordType};
 use fast_random_state::FastRandomState;
@@ -521,7 +523,8 @@ impl ClientOnGateway {
 
         let rewrite = self.transform_tun_to_network(packet, now)?;
 
-        self.ensure_client_ip(packet.destination())?;
+        self.ensure_client_ip(packet.destination())
+            .context(DropReason::NotClientIp)?;
         ensure_not_peer_ip(packet.source())
             .with_context(|| UnroutablePacket::not_allowed(packet))?;
 
@@ -643,8 +646,18 @@ impl ClientOnGateway {
         Ok(InboundRewrite::Source(proto, ip))
     }
 
-    pub(crate) fn is_allowed(&self, resource: ResourceId) -> bool {
-        self.resources.contains_key(&resource)
+    /// Whether `resource` is a DNS resource of this client whose address covers `domain`.
+    pub(crate) fn allows_dns_resource_domain(
+        &self,
+        resource: ResourceId,
+        domain: &DomainName,
+    ) -> bool {
+        match self.resources.get(&resource).map(|r| &r.value) {
+            Some(ResourceOnGateway::Dns { address, .. }) => {
+                crate::dns::is_subdomain(domain, address)
+            }
+            Some(ResourceOnGateway::Cidr { .. } | ResourceOnGateway::Internet) | None => false,
+        }
     }
 
     pub(crate) fn allows_site_dns_query(&self, query: &Query) -> bool {
@@ -911,12 +924,12 @@ mod tests {
     use ip_packet::make::TcpFlags;
 
     use crate::{
+        DropReason,
         gateway::nat_table,
         messages::{
             Filter, PortRange,
             gateway::{ResourceDescriptionCidr, ResourceDescriptionDns},
         },
-        unroutable_packet::RoutingError,
     };
 
     const T0: Timestamp = Timestamp::UNIX_EPOCH;
@@ -1062,6 +1075,31 @@ mod tests {
         assert!(!peer.allows_site_dns_query(&query("foo.com", RecordType::A)));
         assert!(!peer.allows_site_dns_query(&query("other.com", RecordType::TXT)));
         assert!(!peer.allows_site_dns_query(&query("10.0.0.1", RecordType::TXT)));
+    }
+
+    #[test]
+    fn dns_resource_domains_require_a_dns_resource_that_covers_them() {
+        let mut peer = ClientOnGateway::new(
+            client_id(),
+            client_key(),
+            client_tun(),
+            gateway_tun(),
+            MAX_DNS_DOMAINS,
+        );
+        let internet = internet_resource();
+        let internet_id = internet.id();
+        peer.add_resource(foo_dns_resource(), None, T0);
+        peer.add_resource(bar_cidr_resource(), None, T0);
+        peer.add_resource(internet, None, T0);
+
+        let domain = |name: &str| name.parse::<DomainName>().unwrap();
+
+        assert!(peer.allows_dns_resource_domain(foo_resource_id(), &domain("foo.com")));
+        assert!(!peer.allows_dns_resource_domain(foo_resource_id(), &domain("other.com")));
+        assert!(!peer.allows_dns_resource_domain(foo_resource_id(), &domain("sub.foo.com")));
+        assert!(!peer.allows_dns_resource_domain(bar_resource_id(), &domain("foo.com")));
+        assert!(!peer.allows_dns_resource_domain(internet_id, &domain("foo.com")));
+        assert!(!peer.allows_dns_resource_domain(baz_resource_id(), &domain("foo.com")));
     }
 
     #[test]
@@ -1311,7 +1349,7 @@ mod tests {
             .downcast::<UnroutablePacket>()
             .unwrap();
 
-        assert_eq!(error.reason(), RoutingError::NotAllowed);
+        assert_eq!(error.reason(), DropReason::NotAllowed);
     }
 
     #[test]
@@ -1384,7 +1422,7 @@ mod tests {
             .downcast::<UnroutablePacket>()
             .unwrap();
 
-        assert_eq!(err.reason(), RoutingError::ExpiredNatSession);
+        assert_eq!(err.reason(), DropReason::ExpiredNatSession);
     }
 
     #[test]
@@ -1875,7 +1913,7 @@ mod tests {
         let error = peer.translate_outbound(icmp_unreachable, T0).unwrap_err();
         let error = error.any_downcast_ref::<UnroutablePacket>().unwrap();
 
-        assert_eq!(error.to_string(), "Unroutable packet: OutboundIcmpError");
+        assert_eq!(error.reason(), DropReason::OutboundIcmpError);
         assert_eq!(error.source().to_string(), "100.64.0.1");
         assert_eq!(error.destination().to_string(), "100.96.0.1");
         assert_eq!(error.proto().to_string(), "ICMP");
