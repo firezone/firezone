@@ -69,7 +69,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Calling `install_default` only once per process should always succeed");
 
@@ -97,6 +97,12 @@ fn main() -> ExitCode {
             let exit_code = if needs_new_token(&e) {
                 tracing::info!(
                     "Replace the token in `/etc/firezone/gateway-token` and start the service again"
+                );
+
+                ExitCode::from(EX_CONFIG)
+            } else if was_replaced(&e) {
+                tracing::info!(
+                    "Give each Gateway its own `FIREZONE_ID` and start the service again"
                 );
 
                 ExitCode::from(EX_CONFIG)
@@ -221,6 +227,7 @@ async fn try_main(cli: Cli) -> Result<()> {
 
     let otlp_exporter = cli
         .otlp_grpc_endpoint
+        .filter(|endpoint| !endpoint.is_empty())
         .map(tonic_otlp_exporter)
         .transpose()?;
     otel_metrics_export::install_meter_provider(|builder| {
@@ -329,6 +336,12 @@ struct EventloopFailed;
 fn needs_new_token(e: &anyhow::Error) -> bool {
     e.any_downcast_ref::<portal_socket::Error>()
         .is_some_and(portal_socket::Error::requires_sign_in)
+}
+
+/// Returns whether a newer connection with our `FIREZONE_ID` took over our session.
+fn was_replaced(e: &anyhow::Error) -> bool {
+    e.any_downcast_ref::<portal_socket::Error>()
+        .is_some_and(|e| matches!(e, portal_socket::Error::Replaced))
 }
 
 fn tonic_otlp_exporter(
@@ -547,6 +560,17 @@ mod tests {
 
         assert!(needs_new_token(&invalid_token));
         assert!(!needs_new_token(&unrelated));
+    }
+
+    #[test]
+    fn only_a_replaced_session_was_replaced() {
+        let replaced = anyhow::Error::new(portal_socket::Error::Replaced).context(EventloopFailed);
+        let invalid_token =
+            anyhow::Error::new(portal_socket::Error::InvalidToken).context(EventloopFailed);
+
+        assert!(was_replaced(&replaced));
+        assert!(!was_replaced(&invalid_token));
+        assert!(!needs_new_token(&replaced));
     }
 
     #[test]

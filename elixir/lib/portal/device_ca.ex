@@ -16,7 +16,7 @@ defmodule Portal.DeviceCA do
   @doc "Creates the account's key, or a new version of it, and returns it with its public key."
   @callback create_key(account_id :: Ecto.UUID.t()) :: {:ok, new_key()} | {:error, term()}
 
-  @doc "Signs a SHA-256 digest with the key and returns the DER ECDSA signature."
+  @doc "Signs a SHA-384 digest with the key and returns the DER ECDSA signature."
   @callback sign(key :: key(), digest :: binary()) :: {:ok, binary()} | {:error, term()}
 
   @doc "Deletes the account's key. A key that does not exist is already deleted."
@@ -24,8 +24,9 @@ defmodule Portal.DeviceCA do
 
   @ec_public_key {1, 2, 840, 10_045, 2, 1}
   @p256 {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}}
+  @p384 {:namedCurve, {1, 3, 132, 0, 34}}
   @ecdsa_with_sha256_oid {1, 2, 840, 10_045, 4, 3, 2}
-  @ecdsa_with_sha256 {:SignatureAlgorithm, @ecdsa_with_sha256_oid, :asn1_NOVALUE}
+  @ecdsa_with_sha384 {:SignatureAlgorithm, {1, 2, 840, 10_045, 4, 3, 3}, :asn1_NOVALUE}
   @common_name {2, 5, 4, 3}
   @organization {2, 5, 4, 10}
   @basic_constraints {2, 5, 29, 19}
@@ -33,6 +34,7 @@ defmodule Portal.DeviceCA do
   @subject_key_identifier {2, 5, 29, 14}
   @authority_key_identifier {2, 5, 29, 35}
   @extended_key_usage {2, 5, 29, 37}
+  @subject_alt_name {2, 5, 29, 17}
   @client_auth {1, 3, 6, 1, 5, 5, 7, 3, 2}
   @ca_lifetime_days 20 * 365
   @device_lifetime_days 90
@@ -71,34 +73,64 @@ defmodule Portal.DeviceCA do
   end
 
   @doc """
-  Issues a device certificate for the P-256 key in a CSR, signed by the account's CA. The
-  certificate names the key, not a device: the key binds to a device row when the device
-  connects. Returns the certificate with the CA certificate and the hash of the key.
+  Returns the P-256 public point of a CSR once its signature proves that the device holds the
+  key. Only P-256 keys signed with SHA-256 are accepted.
   """
-  @spec issue(Ecto.UUID.t(), binary()) ::
-          {:ok, %{certificate: binary(), ca_certificate: binary(), key_hash: binary()}} | {:error, term()}
-  def issue(account_id, csr) do
-    with {:ok, point} <- csr_public_point(csr),
-         {:ok, ca} <- ensure(account_id),
+  @spec verify_csr(binary()) :: {:ok, binary()} | {:error, :invalid_csr | :unsupported_key}
+  def verify_csr(csr) do
+    {:CertificationRequest, info, {_, signature_algorithm, _}, signature} =
+      :public_key.der_decode(:CertificationRequest, csr)
+
+    {:CertificationRequestInfo, _version, _subject,
+     {_, {_, key_algorithm, {:asn1_OPENTYPE, parameters}}, point}, _attributes} = info
+
+    curve = :public_key.der_decode(:EcpkParameters, parameters)
+    signed_info = :public_key.der_encode(:CertificationRequestInfo, info)
+
+    cond do
+      {key_algorithm, curve, signature_algorithm} != {@ec_public_key, @p256, @ecdsa_with_sha256_oid} ->
+        {:error, :unsupported_key}
+
+      match?(<<4, _xy::binary-size(64)>>, point) and
+          :public_key.verify(signed_info, :sha256, signature, {{:ECPoint, point}, @p256}) ->
+        {:ok, point}
+
+      true ->
+        {:error, :invalid_csr}
+    end
+  rescue
+    _exception -> {:error, :invalid_csr}
+  end
+
+  @doc """
+  Issues a certificate for the device's P-256 key, signed by the account's P-384 CA. Its URI SANs
+  `firezone://account-id/<account_id>` and `firezone://device-id/<device_id>` name the device
+  the way an MDM certificate names it, for example with `firezone://intune-id/<id>`. Returns the
+  certificate with the CA certificate.
+  """
+  @spec issue(Ecto.UUID.t(), Ecto.UUID.t(), binary()) ::
+          {:ok, %{certificate: binary(), ca_certificate: binary()}} | {:error, term()}
+  def issue(account_id, device_id, point) do
+    with {:ok, ca} <- ensure(account_id),
          {:ok, adapter} <- fetch_adapter(),
-         {:ok, certificate} <- device_certificate(adapter, ca, point) do
-      {:ok, %{certificate: certificate, ca_certificate: ca.certificate, key_hash: key_hash(point)}}
+         {:ok, certificate} <- device_certificate(adapter, ca, device_uris(account_id, device_id), point) do
+      {:ok, %{certificate: certificate, ca_certificate: ca.certificate}}
     end
   end
 
   @doc """
-  Checks a device certificate against the account's current CA, and returns the hash of its key
-  and its expiry. `{:error, :not_device_ca_certificate}` means another CA issued it. A
-  certificate from an earlier CA of the account fails the signature check, so the device gets a
-  new one.
+  Checks a device certificate against the account's current CA, and returns the device it
+  names, the hash of its key and its expiry. `{:error, :not_device_ca_certificate}` means
+  another CA issued it. A certificate from an earlier CA of the account fails the signature
+  check, so the device gets a new one.
   """
   @spec verify_certificate(Ecto.UUID.t(), binary()) ::
-          {:ok, %{key_hash: binary(), not_after: DateTime.t()}}
+          {:ok, %{device_id: Ecto.UUID.t(), key_hash: binary(), not_after: DateTime.t()}}
           | {:error, :not_device_ca_certificate | :invalid_device_certificate}
   def verify_certificate(account_id, der) do
     with %DeviceCertificateAuthority{certificate: ca_der} <- Database.fetch(account_id),
          true <- issued_by?(der, ca_der) do
-      validate_device_certificate(der, ca_der)
+      validate_device_certificate(account_id, der, ca_der)
     else
       _not_issued_by_ca -> {:error, :not_device_ca_certificate}
     end
@@ -143,14 +175,14 @@ defmodule Portal.DeviceCA do
     end
   end
 
-  defp self_signed_certificate(adapter, account_id, key, {{:ECPoint, point}, @p256} = public_key) do
+  defp self_signed_certificate(adapter, account_id, key, {{:ECPoint, point}, @p384} = public_key) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     name = ca_name(account_id)
 
     tbs =
-      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha256, name,
+      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha384, name,
        {:Validity, x509_time(now), x509_time(DateTime.add(now, @ca_lifetime_days, :day))}, name,
-       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p256}, {:ECPoint, point}},
+       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p384}, {:ECPoint, point}},
        :asn1_NOVALUE, :asn1_NOVALUE,
        [
          {:Extension, @basic_constraints, true, {:BasicConstraints, true, 0}},
@@ -158,17 +190,17 @@ defmodule Portal.DeviceCA do
          {:Extension, @subject_key_identifier, false, key_identifier(point)}
        ]}
 
-    digest = :crypto.hash(:sha256, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
+    digest = :crypto.hash(:sha384, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
 
     with {:ok, signature} <- adapter.sign(key, digest),
          :ok <- verify(digest, signature, public_key) do
-      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha256, signature}, :otp)}
+      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha384, signature}, :otp)}
     end
   end
 
   defp self_signed_certificate(_adapter, _account_id, _key, _public_key), do: {:error, :unsupported_key}
 
-  defp device_certificate(adapter, ca, point) do
+  defp device_certificate(adapter, ca, device_uris, point) do
     {:OTPCertificate, {:OTPTBSCertificate, _, _, _, _, _, ca_name, ca_key_info, _, _, _}, _, _} =
       :public_key.pkix_decode_cert(ca.certificate, :otp)
 
@@ -176,7 +208,7 @@ defmodule Portal.DeviceCA do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     tbs =
-      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha256, ca_name,
+      {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha384, ca_name,
        {:Validity, x509_time(DateTime.add(now, -@clock_skew_seconds)),
         x509_time(DateTime.add(now, @device_lifetime_days, :day))},
        {:rdnSequence,
@@ -187,17 +219,19 @@ defmodule Portal.DeviceCA do
          {:Extension, @basic_constraints, true, {:BasicConstraints, false, :asn1_NOVALUE}},
          {:Extension, @key_usage, true, [:digitalSignature]},
          {:Extension, @extended_key_usage, false, [@client_auth]},
+         {:Extension, @subject_alt_name, false,
+          Enum.map(device_uris, &{:uniformResourceIdentifier, String.to_charlist(&1)})},
          {:Extension, @subject_key_identifier, false, key_identifier(point)},
          {:Extension, @authority_key_identifier, false,
           {:AuthorityKeyIdentifier, key_identifier(ca_point), :asn1_NOVALUE, :asn1_NOVALUE}}
        ]}
 
-    digest = :crypto.hash(:sha256, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
+    digest = :crypto.hash(:sha384, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
     key = %{key_id: ca.key_id, private_key: ca.private_key}
 
     with {:ok, signature} <- adapter.sign(key, digest),
-         :ok <- verify(digest, signature, {{:ECPoint, ca_point}, @p256}) do
-      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha256, signature}, :otp)}
+         :ok <- verify(digest, signature, {{:ECPoint, ca_point}, @p384}) do
+      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha384, signature}, :otp)}
     end
   end
 
@@ -209,13 +243,14 @@ defmodule Portal.DeviceCA do
     _not_a_certificate -> false
   end
 
-  defp validate_device_certificate(der, ca_der) do
+  defp validate_device_certificate(account_id, der, ca_der) do
     with {:ok, {{@ec_public_key, {:ECPoint, point}, @p256}, _policy_tree}} <-
            :public_key.pkix_path_validation(ca_der, [der], []),
          {:ok, leaf} <- Portal.Crypto.X509.decode_der_certificate(der, :otp),
          true <- Portal.Crypto.X509.client_auth_eku?(leaf),
+         {:ok, device_id} <- device_id(account_id, leaf),
          %DateTime{} = not_after <- Portal.Crypto.X509.not_after(leaf) do
-      {:ok, %{key_hash: key_hash(point), not_after: not_after}}
+      {:ok, %{device_id: device_id, key_hash: key_hash(point), not_after: not_after}}
     else
       _invalid -> {:error, :invalid_device_certificate}
     end
@@ -223,34 +258,19 @@ defmodule Portal.DeviceCA do
     _not_a_certificate -> {:error, :invalid_device_certificate}
   end
 
-  # The CSR proves the device holds the key. Only P-256 keys signed with SHA-256 are accepted.
-  defp csr_public_point(csr) do
-    {:CertificationRequest, info, {_, signature_algorithm, _}, signature} =
-      :public_key.der_decode(:CertificationRequest, csr)
+  defp device_uris(account_id, device_id),
+    do: ["firezone://account-id/#{account_id}", "firezone://device-id/#{device_id}"]
 
-    {:CertificationRequestInfo, _version, _subject,
-     {_, {_, key_algorithm, {:asn1_OPENTYPE, parameters}}, point}, _attributes} = info
-
-    curve = :public_key.der_decode(:EcpkParameters, parameters)
-    signed_info = :public_key.der_encode(:CertificationRequestInfo, info)
-
-    cond do
-      {key_algorithm, curve, signature_algorithm} != {@ec_public_key, @p256, @ecdsa_with_sha256_oid} ->
-        {:error, :unsupported_key}
-
-      match?(<<4, _xy::binary-size(64)>>, point) and
-          :public_key.verify(signed_info, :sha256, signature, {{:ECPoint, point}, @p256}) ->
-        {:ok, point}
-
-      true ->
-        {:error, :invalid_csr}
+  # Exactly the URIs that issue/3 writes, for this account.
+  defp device_id(account_id, leaf) do
+    case Portal.Crypto.X509.san_uris(leaf) do
+      ["firezone://account-id/" <> ^account_id, "firezone://device-id/" <> device_id] -> Ecto.UUID.cast(device_id)
+      _other -> :error
     end
-  rescue
-    _exception -> {:error, :invalid_csr}
   end
 
   defp verify(digest, signature, public_key) do
-    if :public_key.verify({:digest, digest}, :sha256, signature, public_key),
+    if :public_key.verify({:digest, digest}, :sha384, signature, public_key),
       do: :ok,
       else: {:error, :bad_signature}
   end

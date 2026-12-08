@@ -270,7 +270,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
       <div
         id="api-client-new-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -325,7 +325,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
       <div
         id="api-client-edit-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",

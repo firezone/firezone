@@ -413,7 +413,6 @@ defmodule PortalWeb.Components.Page do
   def page_header(assigns) do
     ~H"""
     <div class="relative overflow-hidden px-4 pt-4 pb-3 md:px-6 md:pt-6 md:pb-4 border-b border-border bg-surface">
-      <div class="absolute inset-x-0 top-0 h-[2px] bg-brand opacity-50"></div>
       <div class="flex items-start gap-5">
         <div :if={not Enum.empty?(@icon)} class="hidden md:block shrink-0 mt-0.5">
           {render_slot(@icon)}

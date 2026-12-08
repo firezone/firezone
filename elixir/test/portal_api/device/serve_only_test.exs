@@ -293,7 +293,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
   end
 
   describe "a second connection" do
-    test "is refused on /gateway while it is connected", %{token: token} do
+    test "is accepted on /gateway while it is connected", %{token: token} do
       socket = join_gateway(token)
       assert_push "init", _
 
@@ -303,9 +303,10 @@ defmodule PortalAPI.Device.ServeOnlyTest do
         "public_key" => generate_public_key()
       }
 
-      assert connect(PortalAPI.Gateway.Socket, attrs,
-               connect_info: build_connect_info(token: encode_gateway_token(token))
-             ) == {:error, :conflict}
+      assert {:ok, _socket} =
+               connect(PortalAPI.Gateway.Socket, attrs,
+                 connect_info: build_connect_info(token: encode_gateway_token(token))
+               )
     end
 
     test "that races past the check is told to close", %{token: token} do

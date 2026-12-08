@@ -82,8 +82,10 @@ async fn sends_secret_headers_with_the_upgrade_request() {
     assert_eq!(server.await.unwrap().as_deref(), Some("secret"));
 }
 
+#[test_case(4001, "token_expired" => "InvalidToken"; "token expired")]
+#[test_case(4003, "replaced" => "Replaced"; "replaced")]
 #[tokio::test]
-async fn token_expired_close_requires_sign_in() {
+async fn close_code_maps_to_error(code: u16, reason: &'static str) -> String {
     let _guard = logging::test("debug,wire::api=trace");
 
     let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
@@ -93,8 +95,41 @@ async fn token_expired_close_requires_sign_in() {
         let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
 
         ws.close(Some(CloseFrame {
-            code: CloseCode::from(4001),
-            reason: "token_expired".into(),
+            code: CloseCode::from(code),
+            reason: reason.into(),
+        }))
+        .await
+        .unwrap();
+
+        while ws.next().await.is_some() {}
+    });
+    let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
+
+    connect(&mut channel, Duration::ZERO);
+
+    let error = loop {
+        if let Err(e) = future::poll_fn(|cx| channel.poll(cx)).await {
+            break e;
+        }
+    };
+    server.abort();
+
+    format!("{error:?}")
+}
+
+#[tokio::test]
+async fn replaced_close_stops_without_sign_in() {
+    let _guard = logging::test("debug,wire::api=trace");
+
+    let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+        ws.close(Some(CloseFrame {
+            code: CloseCode::from(4003),
+            reason: "replaced".into(),
         }))
         .await
         .unwrap();
@@ -111,7 +146,8 @@ async fn token_expired_close_requires_sign_in() {
         }
     };
 
-    assert!(error.requires_sign_in(), "got {error:?}");
+    assert!(matches!(error, Error::Replaced), "got {error:?}");
+    assert!(!error.requires_sign_in());
     server.abort();
 }
 

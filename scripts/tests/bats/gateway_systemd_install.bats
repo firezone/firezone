@@ -254,7 +254,7 @@ refute_file_contains() {
 
     grep -q '^ARTIFACT_BASE_URL="https://www.firezone.dev/dl/firezone-gateway"$' "$(init_script)"
     # mark:current-gateway-version
-    grep -q '^GATEWAY_VERSION="1.6.5"$' "$(init_script)"
+    grep -q '^GATEWAY_VERSION="1.6.6"$' "$(init_script)"
     grep -q 'download_url="$ARTIFACT_BASE_URL/$GATEWAY_VERSION/$arch"' "$(init_script)"
     [ "$(grep -Ec 'expected_sha256="[0-9a-f]{64}"' "$(init_script)")" -eq 3 ]
     grep -q 'failed checksum verification' "$(init_script)"
@@ -297,6 +297,25 @@ refute_file_contains() {
     [ "$status" -eq 0 ]
     grep -q '^Environment="FIREZONE_LOG_FORMAT=json"$' "$(service_file)"
     refute_file_contains '^Environment="LOG_FORMAT=' "$(service_file)"
+}
+
+@test "gateway-systemd-install: leaves OTLP_GRPC_ENDPOINT out of the unit when unset" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    refute_file_contains 'OTLP_GRPC_ENDPOINT' "$(service_file)"
+}
+
+@test "gateway-systemd-install: passes OTLP_GRPC_ENDPOINT to the Gateway" {
+    run env \
+        FIREZONE_TOKEN="test-secret-token" \
+        OTLP_GRPC_ENDPOINT="127.0.0.1:4317" \
+        "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    grep -q '^Environment="OTLP_GRPC_ENDPOINT=127.0.0.1:4317"$' "$(service_file)"
 }
 
 @test "gateway-systemd-install: migrates token and ID from legacy unit" {

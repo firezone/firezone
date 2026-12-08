@@ -1950,7 +1950,11 @@ where
                 }
                 sanstun::Event::ConnectionExpired => {
                     tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (wireguard tunnel expired)");
-                    record_connection_failed("WireGuardExpired", self.agent.kind());
+                    if self.first_handshake_completed_at.is_some() {
+                        record_connection_lost("WireGuardExpired", self.agent.kind());
+                    } else {
+                        record_connection_failed("HandshakeTimeout", self.agent.kind());
+                    }
                     self.state = ConnectionState::Failed;
                 }
             }
@@ -2483,6 +2487,16 @@ where
 
 fn record_connection_failed(reason: &'static str, agent: &'static str) {
     otel_instruments::connection_failed().add(
+        1,
+        &[
+            otel_attributes::error_type(reason),
+            otel_attributes::connection_agent(agent),
+        ],
+    );
+}
+
+fn record_connection_lost(reason: &'static str, agent: &'static str) {
+    otel_instruments::connection_lost().add(
         1,
         &[
             otel_attributes::error_type(reason),

@@ -17,20 +17,20 @@ fi
 # (invoked from scripts/open-version-bump-pr.sh during a release) and consumed by
 # the bump (`version`).
 # Keep blank lines between components so concurrent release bumps merge cleanly.
-current_apple_client_version="1.5.24"
-next_apple_client_version="1.5.25"
+current_apple_client_version="1.5.25"
+next_apple_client_version="1.6.0"
 
-current_android_client_version="1.5.18"
-next_android_client_version="1.5.19"
+current_android_client_version="1.5.19"
+next_android_client_version="1.6.0"
 
-current_gui_client_version="1.5.21"
-next_gui_client_version="1.5.22"
+current_gui_client_version="1.5.22"
+next_gui_client_version="1.6.0"
 
-current_headless_client_version="1.5.16"
-next_headless_client_version="1.5.17"
+current_headless_client_version="1.5.17"
+next_headless_client_version="1.6.0"
 
-current_gateway_version="1.6.5"
-next_gateway_version="1.6.6"
+current_gateway_version="1.6.6"
+next_gateway_version="1.6.7"
 
 function cargo_update_workspace() {
     pushd rust >/dev/null

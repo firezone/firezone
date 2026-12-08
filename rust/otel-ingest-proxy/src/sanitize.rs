@@ -7,9 +7,9 @@ use crate::auth::Claims;
 
 /// Keeps only the metrics that `claims` allow and attributes them to the device in `claims`.
 ///
-/// The resource is rebuilt from `claims`, keeping only `os.type` from the device. Only a token
-/// with `label_devices` labels the resource with the device and its actor. Data-point attributes
-/// in the `firezone` namespace and exemplars are dropped.
+/// The resource is rebuilt from `claims`, keeping only `os.type` and an allowed `service.name`
+/// from the device. Only a token with `label_devices` labels the resource with the device and its
+/// actor. Data-point attributes in the `firezone` namespace and exemplars are dropped.
 ///
 /// Returns `None` if no metric is left.
 pub fn sanitize(
@@ -62,21 +62,33 @@ pub fn count_data_points(request: &ExportMetricsServiceRequest) -> u64 {
 }
 
 fn resource(device_resource: Option<Resource>, claims: &Claims) -> Resource {
-    let os_type = device_resource
-        .into_iter()
-        .flat_map(|resource| resource.attributes)
-        .find(|attribute| attribute.key == "os.type");
+    let device_attributes = device_resource
+        .map(|resource| resource.attributes)
+        .unwrap_or_default();
+    let service_name = device_attributes
+        .iter()
+        .find(|attribute| attribute.key == "service.name")
+        .and_then(|attribute| {
+            let any_value::Value::StringValue(name) = attribute.value.as_ref()?.value.as_ref()?
+            else {
+                return None;
+            };
+
+            Some(name.as_str())
+        })
+        .filter(|name| claims.device_type.allows_service_name(name))
+        .unwrap_or(claims.device_type.as_str());
 
     let attributes = [
-        Some(string_attribute(
-            "service.name",
-            claims.device_type.as_str(),
-        )),
+        Some(string_attribute("service.name", service_name)),
         claims
             .device_version
             .as_deref()
             .map(|version| string_attribute("service.version", version)),
-        os_type,
+        device_attributes
+            .iter()
+            .find(|attribute| attribute.key == "os.type")
+            .cloned(),
         Some(string_attribute("firezone.account.id", &claims.account_id)),
         Some(string_attribute(
             "firezone.account.slug",

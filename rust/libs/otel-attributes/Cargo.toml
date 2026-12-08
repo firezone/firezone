@@ -8,6 +8,7 @@ license = { workspace = true }
 anyhow = { workspace = true }
 ip-packet = { workspace = true }
 opentelemetry = { workspace = true }
+stun_codec = { workspace = true }
 
 [lints]
 workspace = true

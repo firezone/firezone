@@ -113,22 +113,22 @@ defmodule PortalAPI.Device.SocketTest do
       assert Repo.aggregate(where(Portal.Device, account_id: ^account.id), :count) == 2
     end
 
-    test "refuses a device-bound gateway that is connected on /gateway", %{account: account, site: site} do
+    test "accepts a device-bound gateway that is connected on /gateway", %{account: account, site: site} do
       gateway = gateway_fixture(account: account, site: site)
       encoded_token = gateway_token_fixture(gateway: gateway) |> encode_gateway_token()
 
       :ok = Portal.PG.join(gateway.id)
 
-      assert connect_device(encoded_token, @range) == {:error, :conflict}
+      assert {:ok, _socket} = connect_device(encoded_token, @range)
     end
 
-    test "refuses a site-token gateway that is connected on /gateway", %{account: account, site: site} do
+    test "accepts a site-token gateway that is connected on /gateway", %{account: account, site: site} do
       gateway = gateway_fixture(account: account, site: site)
       encoded_token = gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
 
       :ok = Portal.PG.join(gateway.id)
 
-      assert connect_device(encoded_token, @range, gateway.firezone_id) == {:error, :conflict}
+      assert {:ok, _socket} = connect_device(encoded_token, @range, gateway.firezone_id)
     end
 
     test "refuses a deleted token", %{account: account, site: site} do

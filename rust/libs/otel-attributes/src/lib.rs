@@ -78,6 +78,23 @@ pub fn thread(name: &str) -> KeyValue {
     KeyValue::new("thread", name.to_owned())
 }
 
+pub fn stun_method(method: stun_codec::Method) -> KeyValue {
+    use stun_codec::{
+        rfc5389::methods::BINDING,
+        rfc5766::methods::{ALLOCATE, CHANNEL_BIND, REFRESH},
+    };
+
+    let name = match method {
+        BINDING => "binding",
+        ALLOCATE => "allocate",
+        REFRESH => "refresh",
+        CHANNEL_BIND => "channel_bind",
+        _ => "_OTHER",
+    };
+
+    KeyValue::new("stun.method", name)
+}
+
 pub fn io_error_code(e: &io::Error) -> Option<KeyValue> {
     Some(KeyValue::new("error.code", e.raw_os_error()? as i64))
 }

@@ -288,8 +288,8 @@ defmodule PortalWeb.Settings.ApiClients.IndexTest do
       refute html =~ ~s(value="policies:read" checked)
 
       # anything unrecognised selects nothing rather than widening the grant
-      html = render_click(lv, "select_scopes", %{"preset" => "everything"})
-      refute html =~ "checked"
+      render_click(lv, "select_scopes", %{"preset" => "everything"})
+      refute has_element?(lv, "input[type=checkbox][checked]")
     end
 
     test "changes the scopes of an existing token", %{conn: conn, account: account, actor: actor} do

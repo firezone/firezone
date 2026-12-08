@@ -280,7 +280,7 @@ jobs:
       # own commits, so a re-render does not chain into the next one.
       - name: Push the re-rendered screenshots
         id: push
-        uses: firezone/actions/commit@f92afb7395591f2205bdcfd42b975c8dcf51bb6b # main
+        uses: firezone/actions/commit@958a4363f2131ea1333f06a69c3f0641f40fa1a4 # main
         with:
           token: ${{ github.token }}
           branch: ${{ github.head_ref }}
@@ -489,6 +489,7 @@ jobs:
     with:
       id: integration
       api_fuzz: true
+      gateway_scripts: true
       gateway_image: ${{ needs.gateway.outputs.gateway_image }}
       client_image: ${{ needs.headless-client.outputs.client_image }}
       relay_image: ${{ needs.relay.outputs.relay_image }}
