@@ -31,23 +31,32 @@ internal class PendingAuthSession
         }
 
         fun complete(uri: Uri?): AuthCallbackOutcome {
-            val callback =
-                when (val parsed = parseCallback(uri)) {
-                    is ParsedCallback.Invalid -> return AuthCallbackOutcome.Error(parsed.errors)
-                    is ParsedCallback.Valid -> parsed
-                }
+            if (uri?.scheme != AUTH_CALLBACK_SCHEME || uri.host != AUTH_CALLBACK_HOST) {
+                return AuthCallbackOutcome.Unsolicited("Unknown authentication callback URI")
+            }
+
+            val state = uri.getQueryParameter(QUERY_CLIENT_STATE)
+            if (state.isNullOrBlank()) {
+                return AuthCallbackOutcome.Unsolicited("State parameter was missing or empty")
+            }
+
+            val fragment = uri.getQueryParameter(QUERY_CLIENT_AUTH_FRAGMENT)
 
             return synchronized(lock) {
                 val request =
                     pendingRequest
-                        ?: return@synchronized AuthCallbackOutcome.Error("No pending authentication request")
+                        ?: return@synchronized AuthCallbackOutcome.Unsolicited("No pending authentication request")
 
-                if (!constantTimeEquals(request.state, callback.state)) {
-                    return@synchronized AuthCallbackOutcome.Error("Invalid state parameter")
+                if (!constantTimeEquals(request.state, state)) {
+                    return@synchronized AuthCallbackOutcome.Unsolicited("Invalid state parameter")
+                }
+
+                if (fragment.isNullOrBlank()) {
+                    return@synchronized AuthCallbackOutcome.Error("Auth fragment was missing or empty")
                 }
 
                 pendingRequest = null
-                AuthCallbackOutcome.Success(request.nonce + callback.fragment, request.signedInWith)
+                AuthCallbackOutcome.Success(request.nonce + fragment, request.signedInWith)
             }
         }
 
@@ -61,33 +70,6 @@ internal class PendingAuthSession
         }
 
         fun hasPendingRequest(): Boolean = synchronized(lock) { pendingRequest != null }
-
-        private fun parseCallback(uri: Uri?): ParsedCallback {
-            if (uri?.scheme != AUTH_CALLBACK_SCHEME || uri.host != AUTH_CALLBACK_HOST) {
-                return ParsedCallback.Invalid("Unknown authentication callback URI")
-            }
-
-            val state = uri.getQueryParameter(QUERY_CLIENT_STATE)
-            val fragment = uri.getQueryParameter(QUERY_CLIENT_AUTH_FRAGMENT)
-            val errors =
-                buildList {
-                    if (state.isNullOrBlank()) {
-                        add("State parameter was missing or empty")
-                    }
-                    if (fragment.isNullOrBlank()) {
-                        add("Auth fragment was missing or empty")
-                    }
-                }
-
-            if (errors.isNotEmpty()) {
-                return ParsedCallback.Invalid(errors)
-            }
-
-            return ParsedCallback.Valid(
-                state = checkNotNull(state),
-                fragment = checkNotNull(fragment),
-            )
-        }
 
         private fun constantTimeEquals(
             expected: String,
@@ -103,19 +85,6 @@ internal class PendingAuthSession
             val state: String,
             val signedInWith: SignInSettings,
         )
-
-        private sealed interface ParsedCallback {
-            data class Valid(
-                val state: String,
-                val fragment: String,
-            ) : ParsedCallback
-
-            data class Invalid(
-                val errors: List<String>,
-            ) : ParsedCallback {
-                constructor(vararg errors: String) : this(errors.toList())
-            }
-        }
 
         private companion object {
             const val QUERY_CLIENT_STATE = "state"
@@ -134,4 +103,9 @@ internal sealed interface AuthCallbackOutcome {
     ) : AuthCallbackOutcome {
         constructor(vararg errors: String) : this(errors.toList())
     }
+
+    // Any app can open the callback URI, so one without the pending state is not the user's sign-in.
+    data class Unsolicited(
+        val reason: String,
+    ) : AuthCallbackOutcome
 }
