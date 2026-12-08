@@ -1622,6 +1622,10 @@ impl<RId> Connection<RId> {
         self.poll_timeout_cache.update(timeout)
     }
 
+    fn seconds_since(&self, then: Timestamp) -> f64 {
+        self.last_now.duration_since(then).as_secs_f64().max(0.0)
+    }
+
     fn disconnect_timeout(&self) -> Option<Timestamp> {
         let disconnected_at = self.disconnected_at?;
 
@@ -1633,33 +1637,35 @@ impl<RId> Drop for Connection<RId> {
     /// Records how an established connection ended, or why its setup failed.
     fn drop(&mut self) {
         let agent = otel_attributes::connection_agent(self.agent.kind());
-        let error = match self.state {
-            ConnectionState::Failed(reason) => Some(otel_attributes::error_type(reason)),
-            ConnectionState::Connecting { .. }
-            | ConnectionState::Connected { .. }
-            | ConnectionState::Idle { .. } => None,
-        };
 
-        match self.first_handshake_completed_at {
-            Some(established_at) if self.state.has_nominated_socket() => {
+        match (&self.state, self.first_handshake_completed_at) {
+            (ConnectionState::Failed(reason), Some(established_at)) => {
                 self.connection_duration.record(
-                    self.last_now
-                        .duration_since(established_at)
-                        .as_secs_f64()
-                        .max(0.0),
-                    &iter::once(agent).chain(error).collect::<Vec<_>>(),
+                    self.seconds_since(established_at),
+                    &[agent, otel_attributes::error_type(*reason)],
                 );
             }
-            _ => {
-                if let Some(error) = error {
-                    self.connection_setup_duration.record(
-                        self.last_now
-                            .duration_since(self.intent_sent_at)
-                            .as_secs_f64(),
-                        &[error, agent],
-                    );
-                }
+            (ConnectionState::Failed(reason), None) => {
+                self.connection_setup_duration.record(
+                    self.seconds_since(self.intent_sent_at),
+                    &[agent, otel_attributes::error_type(*reason)],
+                );
             }
+            (
+                ConnectionState::Connecting { .. }
+                | ConnectionState::Connected { .. }
+                | ConnectionState::Idle { .. },
+                Some(established_at),
+            ) => {
+                self.connection_duration
+                    .record(self.seconds_since(established_at), &[agent]);
+            }
+            (
+                ConnectionState::Connecting { .. }
+                | ConnectionState::Connected { .. }
+                | ConnectionState::Idle { .. },
+                None,
+            ) => {}
         }
     }
 }
@@ -1695,7 +1701,8 @@ where
         now.duration_since(self.intent_sent_at)
     }
 
-    fn fail(&mut self, reason: ConnectionFailure) {
+    fn fail(&mut self, reason: ConnectionFailure, now: Timestamp) {
+        self.last_now = now;
         self.state = ConnectionState::Failed(reason);
     }
 
@@ -1746,7 +1753,7 @@ where
 
             if self.candidate_timeout.is_some_and(|timeout| now >= timeout) {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (no candidates received)");
-                self.fail(ConnectionFailure::NoCandidates);
+                self.fail(ConnectionFailure::NoCandidates, now);
                 return;
             }
 
@@ -1755,7 +1762,7 @@ where
                 .is_some_and(|timeout| now >= timeout)
             {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (ICE timeout)");
-                self.fail(ConnectionFailure::IceTimeout);
+                self.fail(ConnectionFailure::IceTimeout, now);
                 return;
             }
 
@@ -1975,7 +1982,6 @@ where
         TId: Copy + fmt::Display,
         RId: Copy + Ord + Hash + fmt::Display,
     {
-        self.last_now = now;
         while let Some(event) = self.tunnel.poll_event() {
             match event {
                 sanstun::Event::SendHandshakeInitiation(init) => match &mut self.agent {
@@ -2003,9 +2009,9 @@ where
                 sanstun::Event::ConnectionExpired => {
                     tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (wireguard tunnel expired)");
                     if self.first_handshake_completed_at.is_some() {
-                        self.fail(ConnectionFailure::WireGuardExpired);
+                        self.fail(ConnectionFailure::WireGuardExpired, now);
                     } else {
-                        self.fail(ConnectionFailure::HandshakeTimeout);
+                        self.fail(ConnectionFailure::HandshakeTimeout, now);
                     }
                 }
             }
@@ -2023,7 +2029,6 @@ where
     ) where
         TId: Copy + fmt::Display,
     {
-        self.last_now = now;
         match &mut self.state {
             ConnectionState::Connecting { wg_buffer } => {
                 tracing::debug!(
@@ -2071,7 +2076,6 @@ where
     where
         TId: fmt::Display,
     {
-        self.last_now = now;
         self.state
             .on_outgoing(cid, &mut self.agent, self.default_ice_config, packet, now);
 
@@ -2129,7 +2133,6 @@ where
         TId: fmt::Display,
         RId: Ord + Hash + fmt::Display + Copy,
     {
-        self.last_now = now;
         let path = (destination, from);
 
         match packet {
@@ -2193,7 +2196,6 @@ where
         TId: fmt::Display + Copy,
         RId: Ord + fmt::Display + Copy,
     {
-        self.last_now = now;
         if !probes.is_empty() {
             let probes = self
                 .tunnel
@@ -2252,7 +2254,6 @@ where
         TId: fmt::Display,
         RId: Ord + fmt::Display + Copy,
     {
-        self.last_now = now;
         match &mut self.state {
             ConnectionState::Connecting { wg_buffer, .. } => {
                 tracing::debug!(%cid, "No socket has been nominated yet, buffering WG packet");
@@ -2303,7 +2304,6 @@ where
     where
         RId: Ord + Hash + fmt::Display + Copy,
     {
-        self.last_now = now;
         self.agent.rebuild_frostlink(|_| true, now);
     }
 
@@ -2318,7 +2318,6 @@ where
         TId: fmt::Display,
         RId: Ord + Hash + fmt::Display + Copy,
     {
-        self.last_now = now;
         debug_assert!(
             self.agent.is_frostlink(),
             "reset_path_for_relay_replacement is frostlink-only"
@@ -2342,7 +2341,6 @@ where
     ) where
         RId: Copy,
     {
-        self.last_now = now;
         let Some(socket) = self.socket() else {
             tracing::debug!("Cannot initiate WG session without a socket");
             return;
@@ -2384,7 +2382,6 @@ where
     ) where
         TId: fmt::Display + Copy,
     {
-        self.last_now = now;
         if let Some(candidate) = self
             .agent
             .add_local_candidate(candidate.clone(), origin, now)
@@ -2406,7 +2403,6 @@ where
     ) where
         TId: fmt::Display,
     {
-        self.last_now = now;
         if candidate.kind() != CandidateKind::Relayed {
             debug_assert_eq!(
                 candidate.kind(),
@@ -2426,7 +2422,6 @@ where
         pending_events: &mut VecDeque<Event<TId, RId>>,
         now: Timestamp,
     ) {
-        self.last_now = now;
         let was_present = self.agent.invalidate_candidate(candidate, now);
 
         if was_present {
@@ -2441,7 +2436,6 @@ where
     where
         TId: fmt::Display,
     {
-        self.last_now = now;
         self.agent.add_remote_candidate(candidate, now);
         self.candidate_timeout = None;
 
@@ -2456,7 +2450,6 @@ where
     where
         TId: fmt::Display,
     {
-        self.last_now = now;
         self.agent.invalidate_candidate(&candidate, now);
         self.agent.handle_timeout(now); // We may have invalidated the last candidate, ensure we check our nomination state.
 
@@ -2469,7 +2462,6 @@ where
     where
         TId: fmt::Display + Copy,
     {
-        self.last_now = now;
         if !self.agent.is_frostlink() {
             return;
         }
@@ -2516,7 +2508,6 @@ where
     ) where
         TId: fmt::Display + Copy,
     {
-        self.last_now = now;
         let Some(rid) = allocations.sample() else {
             return;
         };
