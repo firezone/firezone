@@ -177,7 +177,7 @@ ip_network_table = { version = "0.2.0", default-features = false }
 is = "0.12.0"
 itertools = "0.15.0"
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }
-jsonschema = { version = "0.59.0", default-features = false }
+jsonschema = { version = "0.63.2", default-features = false }
 keyring-core = "1.0.0"
 known-dirs = { path = "libs/known-dirs" }
 known-folders = "1.4.2"
@@ -192,7 +192,7 @@ mach2 = "0.7.0"
 managed-certificate-claims = { path = "libs/managed-certificate-claims" }
 managed-certificate-claims-ffi = { path = "libs/managed-certificate-claims-ffi" }
 memchr = "2.7.4"
-mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.0" }
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.1" }
 mio = "1.2.1"
 moka = "0.12.15"
 native-dialog = "0.9.0"

@@ -1,7 +1,7 @@
 defmodule Portal.Ops do
   alias __MODULE__.Database
   alias Portal.{Banner, Billing, EmailSuppression, Mailer, SlugRegistry}
-  alias Portal.Workers.{DeleteAccount, SyncStripeCustomer}
+  alias Portal.Workers.{DeleteAccount, DeleteDisabledAccount, SyncStripeCustomer}
   alias Portal.Ops.AuthProviderNotices
 
   @max_bcc_per_message 50
@@ -141,11 +141,12 @@ defmodule Portal.Ops do
   end
 
   @doc """
-  Deletes a disabled account at once and queues the cancellation of its Stripe subscriptions
-  and the delete of its profile photos.
+  Queues the delete of a disabled account. The job also queues the cancellation of its Stripe
+  subscriptions and the delete of its profile photos and device CA.
   """
   def delete_disabled_account(id) do
-    {:ok, _account} = Database.delete_disabled_account(id)
+    %Portal.Account{} = Database.get_disabled_account!(id)
+    {:ok, _job} = DeleteDisabledAccount.insert(id)
     :ok
   end
 
@@ -659,25 +660,11 @@ defmodule Portal.Ops do
   defmodule Database do
     import Ecto.Query
     alias Portal.{Account, Actor, ExternalIdentity, Safe}
-    alias Portal.Workers.DeleteSubscription
 
-    def delete_disabled_account(id) do
-      Safe.transact(fn ->
-        account =
-          from(a in Account,
-            where: a.id == ^id,
-            where: a.is_disabled == true
-          )
-          |> Safe.unscoped()
-          |> Safe.one!()
-
-        with {:ok, account} <- account |> Safe.unscoped() |> Safe.delete(),
-             {:ok, _job} <- maybe_insert_delete_subscription_job(account),
-             {:ok, _job} <- Portal.Avatars.DeleteAccount.insert(account.id),
-             {:ok, _job} <- Portal.Workers.DeleteDeviceCA.insert(account.id) do
-          {:ok, account}
-        end
-      end)
+    def get_disabled_account!(id) do
+      from(a in Account, where: a.id == ^id and a.is_disabled)
+      |> Safe.unscoped()
+      |> Safe.one!()
     end
 
     def set_account_slug(account_id, slug) do
@@ -896,19 +883,6 @@ defmodule Portal.Ops do
 
     defp maybe_filter_account_ids(query, account_ids) when is_list(account_ids) do
       where(query, [a], a.account_id in ^account_ids)
-    end
-
-    defp maybe_insert_delete_subscription_job(%Account{} = account) do
-      customer_id =
-        get_in(account, [Access.key(:metadata), Access.key(:stripe), Access.key(:customer_id)])
-
-      if customer_id do
-        %{"customer_id" => customer_id}
-        |> DeleteSubscription.new()
-        |> Oban.insert()
-      else
-        {:ok, nil}
-      end
     end
   end
 end

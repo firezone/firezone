@@ -103,7 +103,7 @@ pub struct Allocation {
     /// Smoothed round-trip time to the relay, computed via an exponential moving
     /// average over response times. `None` until we receive the first response.
     rtt: Option<Duration>,
-    rtt_histogram: Histogram<f64>,
+    request_duration: Histogram<f64>,
 
     rng: StdRng,
 }
@@ -305,7 +305,7 @@ impl Allocation {
                 .expect("description has less then 128 chars"),
             explicit_failure: Default::default(),
             rtt: None,
-            rtt_histogram: otel_instruments::relay_rtt(),
+            request_duration: otel_instruments::relay_request_duration(),
             rng: StdRng::from_seed(seed),
         };
 
@@ -469,10 +469,16 @@ impl Allocation {
         Span::current().record("rtt", field::debug(rtt));
 
         self.update_rtt(rtt);
-        self.rtt_histogram.record(
-            rtt.as_secs_f64(),
-            &[otel_attributes::network_type_for_addr(from)],
-        );
+        let attributes = iter::empty()
+            .chain(Some(otel_attributes::network_type_for_addr(from)))
+            .chain(Some(otel_attributes::stun_method(message.method())))
+            .chain(
+                message
+                    .get_attribute::<ErrorCode>()
+                    .map(|error| otel_attributes::error_type(error.code().to_string())),
+            )
+            .collect::<SmallVec<[_; 3]>>();
+        self.request_duration.record(rtt.as_secs_f64(), &attributes);
 
         if tracing::enabled!(target: "wire::turn", tracing::Level::DEBUG) {
             let request = original_request

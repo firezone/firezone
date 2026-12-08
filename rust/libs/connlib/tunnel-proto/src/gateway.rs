@@ -778,8 +778,8 @@ fn handle_assigned_ips_event(
         return None;
     };
 
-    if !peer.is_allowed(req.resource) {
-        tracing::warn!(cid = %peer.id(), rid = %req.resource, domain = %req.domain, "Received `AssignedIpsEvent` for resource that is not allowed");
+    if !peer.allows_dns_resource_domain(req.resource, &req.domain) {
+        tracing::warn!(cid = %peer.id(), rid = %req.resource, domain = %req.domain, "Received `AssignedIpsEvent` for a domain the resource does not allow");
 
         return inactive_domain_status(req.resource, req.domain);
     }

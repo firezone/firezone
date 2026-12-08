@@ -596,13 +596,14 @@
             "type": "string"
           },
           "device_trust": {
-            "default": "none",
-            "description": "The certificate the Client must present on its current connection. `none` asks for none. `organization` asks for one that chains to one of the account's trust anchors, and returns 422 when the account has no trust anchors.",
+            "default": "off",
+            "description": "The certificate the Client must present on its current connection. `off` asks for none. `any` asks for one from Firezone or from any of the account's trust anchors. `selected` asks for one that chains to a trust anchor in `trust_anchor_ids`.",
             "enum": [
-              "none",
-              "organization"
+              "off",
+              "any",
+              "selected"
             ],
-            "example": "none",
+            "example": "off",
             "type": "string"
           },
           "flow_log_uploads_enabled": {
@@ -678,7 +679,7 @@
           "require_attestation": {
             "default": false,
             "deprecated": true,
-            "description": "Deprecated: use `device_trust`. `true` is `organization` and `false` is `none`. Ignored when `device_trust` is also given.",
+            "description": "Deprecated: use `device_trust`. `true` is `selected` with every trust anchor of the account, and `false` is `off`. Ignored when `device_trust` is also given.",
             "example": false,
             "type": "boolean"
           },
@@ -687,6 +688,14 @@
             "example": "a9f60587-793c-46ae-8525-597f43ab2fb1",
             "format": "uuid",
             "type": "string"
+          },
+          "trust_anchor_ids": {
+            "description": "The trust anchors whose certificates `selected` accepts. Required when `device_trust` is `selected`, and cleared for any other value.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -8503,10 +8512,11 @@
             "type": "string"
           },
           "device_trust": {
-            "description": "The certificate the Client must present on its current connection. `none` asks for none. `organization` asks for one that chains to one of the account's trust anchors, and returns 422 when the account has no trust anchors.",
+            "description": "The certificate the Client must present on its current connection. `off` asks for none. `any` asks for one from Firezone or from any of the account's trust anchors. `selected` asks for one that chains to a trust anchor in `trust_anchor_ids`.",
             "enum": [
-              "none",
-              "organization"
+              "off",
+              "any",
+              "selected"
             ],
             "type": "string"
           },
@@ -8579,13 +8589,21 @@
           },
           "require_attestation": {
             "deprecated": true,
-            "description": "Deprecated: use `device_trust`. `true` is `organization` and `false` is `none`. Ignored when `device_trust` is also given.",
+            "description": "Deprecated: use `device_trust`. `true` is `selected` with every trust anchor of the account, and `false` is `off`. Ignored when `device_trust` is also given.",
             "type": "boolean"
           },
           "resource_id": {
             "description": "Resource ID",
             "format": "uuid",
             "type": "string"
+          },
+          "trust_anchor_ids": {
+            "description": "The trust anchors whose certificates `selected` accepts. Required when `device_trust` is `selected`, and cleared for any other value.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "title": "PolicyUpdateParams",
@@ -11433,10 +11451,11 @@
           "device_trust": {
             "description": "The certificate the Client must present on its current connection",
             "enum": [
-              "none",
-              "organization"
+              "off",
+              "any",
+              "selected"
             ],
-            "example": "none",
+            "example": "off",
             "type": "string"
           },
           "flow_log_uploads_enabled": {
@@ -11516,7 +11535,7 @@
           },
           "require_attestation": {
             "deprecated": true,
-            "description": "Deprecated: use `device_trust`. True when `device_trust` is `organization`.",
+            "description": "Deprecated: use `device_trust`. True when `device_trust` is `selected`.",
             "example": false,
             "type": "boolean"
           },
@@ -11525,6 +11544,15 @@
             "example": "a9f60587-793c-46ae-8525-597f43ab2fb1",
             "format": "uuid",
             "type": "string"
+          },
+          "trust_anchor_ids": {
+            "description": "The trust anchors whose certificates `selected` accepts",
+            "example": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -11536,6 +11564,7 @@
           "is_disabled",
           "postures",
           "device_trust",
+          "trust_anchor_ids",
           "require_attestation",
           "resource_id"
         ],

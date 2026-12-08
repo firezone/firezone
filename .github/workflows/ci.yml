@@ -489,6 +489,7 @@ jobs:
     with:
       id: integration
       api_fuzz: true
+      gateway_scripts: true
       gateway_image: ${{ needs.gateway.outputs.gateway_image }}
       client_image: ${{ needs.headless-client.outputs.client_image }}
       relay_image: ${{ needs.relay.outputs.relay_image }}
