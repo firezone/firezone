@@ -1599,7 +1599,10 @@ struct Connection<RId> {
 
     poll_timeout_cache: TimeoutCache,
 
-    /// The most recent `now` this connection has seen.
+    /// The most recent `now` this connection has seen, used as the end time when it is dropped.
+    ///
+    /// Only updated on timeouts, failures and removal, so a connection dropped any other way
+    /// (e.g. together with the [`Node`]) records an end time up to one timeout interval early.
     last_now: Timestamp,
 
     #[debug(skip)]
