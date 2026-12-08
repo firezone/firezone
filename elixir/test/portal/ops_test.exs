@@ -4,13 +4,6 @@ defmodule Portal.OpsTest do
   import Portal.AccountFixtures
   import Portal.ActorFixtures
   import Portal.OutboundEmailTestHelpers
-  import Portal.GroupFixtures
-  import Portal.IdentityFixtures
-  import Portal.DeviceFixtures
-  import Portal.PolicyFixtures
-  import Portal.RelayFixtures
-  import Portal.ResourceFixtures
-  import Portal.TokenFixtures
   import Portal.ObanJobFixtures
   import Portal.SlugRegistryHelpers
   import ExUnit.CaptureLog
@@ -137,47 +130,20 @@ defmodule Portal.OpsTest do
       end
     end
 
-    test "deletes account along with all related entities" do
-      account = account_fixture()
-      group_fixture(account: account)
-      actor_fixture(type: :account_user, account: account)
-      identity_fixture(account: account)
-      client_fixture(account: account)
-      gateway_fixture(account: account)
-      policy_fixture(account: account)
-      relay_fixture(account: account)
-      resource_fixture(account: account)
-      api_token_fixture(account: account)
-
-      account =
-        update_account(account, %{is_disabled: true, disabled_reason: "Testing"})
-
-      assert delete_disabled_account(account.id) == :ok
-
-      assert_raise Ecto.NoResultsError, fn ->
-        delete_disabled_account(account.id)
-      end
-
-      refute Repo.one(Portal.Account)
-    end
-
-    test "queues the cancellation of the account's Stripe subscriptions" do
-      account =
-        update_account(account_fixture(), %{
-          is_disabled: true,
-          metadata: %{stripe: %{customer_id: "cus_deleted"}}
-        })
+    test "queues the delete and leaves the account until the job runs" do
+      account = update_account(account_fixture(), %{is_disabled: true})
 
       assert delete_disabled_account(account.id) == :ok
 
       assert [job] =
                jobs_for_worker_and_arg(
-                 "Portal.Workers.DeleteSubscription",
-                 "customer_id",
-                 "cus_deleted"
+                 "Portal.Workers.DeleteDisabledAccount",
+                 "account_id",
+                 account.id
                )
 
-      assert job.args == %{"customer_id" => "cus_deleted"}
+      assert job.args == %{"account_id" => account.id}
+      assert Repo.get_by(Portal.Account, id: account.id)
     end
   end
 
