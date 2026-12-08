@@ -62,8 +62,13 @@ defmodule PortalWeb.Policies.PostureComponents do
     assigns = assign(assigns, :options, @device_trust_options)
 
     ~H"""
-    <div class="border-t border-border pt-4">
-      <p class="text-xs font-semibold text-body mb-1.5">Device trust</p>
+    <div>
+      <div class="mb-2">
+        <p class="text-xs font-semibold text-body">Device trust</p>
+        <p class="text-xs text-subtle">
+          Optionally require devices to present a trusted certificate when connecting to the control plane
+        </p>
+      </div>
       <ul id={@id} class="grid w-full gap-3 grid-cols-3">
         <li :for={{value, label, help} <- @options}>
           <Form.input
