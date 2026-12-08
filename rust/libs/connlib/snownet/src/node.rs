@@ -406,7 +406,9 @@ where
                 self.connection_setup_duration.record(
                     0.0,
                     &[
-                        otel_attributes::error_type(ConnectionFailure::InvalidPeerKey.as_str()),
+                        otel_attributes::error_type(<&str>::from(
+                            ConnectionFailure::InvalidPeerKey,
+                        )),
                         otel_attributes::connection_agent(agent_kind),
                     ],
                 );
@@ -1619,25 +1621,13 @@ impl<RId> Connection<RId> {
 }
 
 /// Why a connection failed.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
 enum ConnectionFailure {
     InvalidPeerKey,
     NoCandidates,
     IceTimeout,
     HandshakeTimeout,
     WireGuardExpired,
-}
-
-impl ConnectionFailure {
-    fn as_str(self) -> &'static str {
-        match self {
-            ConnectionFailure::InvalidPeerKey => "InvalidPeerKey",
-            ConnectionFailure::NoCandidates => "NoCandidates",
-            ConnectionFailure::IceTimeout => "IceTimeout",
-            ConnectionFailure::HandshakeTimeout => "HandshakeTimeout",
-            ConnectionFailure::WireGuardExpired => "WireGuardExpired",
-        }
-    }
 }
 
 impl<RId> Connection<RId>
@@ -1662,16 +1652,17 @@ where
 
     /// Ends a connection that did not fail.
     pub(crate) fn close(&mut self, now: Timestamp) {
-        if !self.is_failed() {
-            self.record_end(None, now);
+        if self.is_failed() {
+            return;
         }
+        self.record_end(None, now);
         self.state = ConnectionState::Failed;
     }
 
     /// Records how an established connection ended, or why its setup failed.
     fn record_end(&self, error: Option<ConnectionFailure>, now: Timestamp) {
         let agent = otel_attributes::connection_agent(self.agent.kind());
-        let error = error.map(|e| otel_attributes::error_type(e.as_str()));
+        let error = error.map(|e| otel_attributes::error_type(<&str>::from(e)));
 
         match self.first_handshake_completed_at {
             Some(established_at) if self.state.has_nominated_socket() => {
