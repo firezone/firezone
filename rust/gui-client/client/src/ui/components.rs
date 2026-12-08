@@ -483,10 +483,16 @@ impl Component for TextSetting {
                         rect()
                             .position(Position::new_absolute())
                             .opacity(draft_opacity.read().value())
-                            .width(Size::px(8.))
-                            .height(Size::px(8.))
-                            .corner_radius(4.)
-                            .background(p.brand),
+                            .width(Size::px(16.))
+                            .height(Size::px(16.))
+                            .center()
+                            .child(
+                                rect()
+                                    .width(Size::px(8.))
+                                    .height(Size::px(8.))
+                                    .corner_radius(4.)
+                                    .background(p.brand),
+                            ),
                     )
                     .child(
                         rect()
