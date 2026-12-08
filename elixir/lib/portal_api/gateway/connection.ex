@@ -436,8 +436,10 @@ defmodule PortalAPI.Gateway.Connection do
     # while the row still has that key.
     def find_keyed_gateway(site, identity, subject) do
       from(d in Device,
+        left_join: sd in assoc(d, :site_device),
+        on: sd.account_id == d.account_id,
         where: d.id == ^identity.device_id and d.key_hash == ^identity.key_hash,
-        preload: :site_device
+        preload: [site_device: sd]
       )
       |> Safe.scoped(subject)
       |> Safe.one()

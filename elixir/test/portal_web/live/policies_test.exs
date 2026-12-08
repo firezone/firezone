@@ -1449,7 +1449,7 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "Require Verified Device"
     end
 
-    test "organization device trust is disabled without trust anchors", %{conn: conn, account: account, actor: actor} do
+    test "selected anchors asks for a trust anchor when there is none", %{conn: conn, account: account, actor: actor} do
       policy = policy_fixture(account: account)
 
       {:ok, lv, _html} =
@@ -1457,14 +1457,11 @@ defmodule PortalWeb.PoliciesTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/policies/#{policy.id}/edit")
 
-      assert lv |> element(~s(#policy-postures-device-trust option[value="organization"][disabled])) |> has_element?()
-
-      choose_device_trust(lv, "organization")
-      refute lv |> element(~s(#policy-postures-device-trust option[value="organization"][selected])) |> has_element?()
+      html = choose_device_trust(lv, "selected")
+      assert html =~ "to select it here"
     end
 
-    test "saves organization device trust", %{conn: conn, account: account, actor: actor} do
-      trust_anchor_fixture(account: account)
+    test "saves any certificate", %{conn: conn, account: account, actor: actor} do
       group = group_fixture(account: account)
       resource = resource_fixture(account: account)
       policy = policy_fixture(group: group, resource: resource)
@@ -1474,7 +1471,32 @@ defmodule PortalWeb.PoliciesTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/policies/#{policy.id}/edit")
 
-      choose_device_trust(lv, "organization")
+      choose_device_trust(lv, "any")
+
+      lv
+      |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
+      |> render_submit()
+
+      html = render_click(lv, "save_policy_breaking_change")
+      assert html =~ "updated successfully"
+
+      assert Repo.get_by!(Policy, id: policy.id, account_id: account.id).device_trust == :any
+    end
+
+    test "saves selected anchors", %{conn: conn, account: account, actor: actor} do
+      anchor = trust_anchor_fixture(account: account)
+      trust_anchor_fixture(account: account, certs: [Portal.TrustAnchorFixtures.sample_additional_ca_pem()])
+      group = group_fixture(account: account)
+      resource = resource_fixture(account: account)
+      policy = policy_fixture(group: group, resource: resource)
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/policies/#{policy.id}/edit")
+
+      choose_device_trust(lv, "selected")
+      lv |> element("#policy-postures-device-trust-anchor-#{anchor.id}") |> render_click()
 
       html =
         lv
@@ -1485,10 +1507,33 @@ defmodule PortalWeb.PoliciesTest do
       html = render_click(lv, "save_policy_breaking_change")
       assert html =~ "updated successfully"
 
-      assert Repo.get_by!(Policy, id: policy.id, account_id: account.id).device_trust == :organization
+      policy = Repo.get_by!(Policy, id: policy.id, account_id: account.id)
+      assert policy.device_trust == :selected
+      assert policy.trust_anchor_ids == [anchor.id]
     end
 
-    test "turns off organization device trust after the last trust anchor is gone", %{
+    test "refuses selected anchors with none selected", %{conn: conn, account: account, actor: actor} do
+      trust_anchor_fixture(account: account)
+      group = group_fixture(account: account)
+      resource = resource_fixture(account: account)
+      policy = policy_fixture(group: group, resource: resource)
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/policies/#{policy.id}/edit")
+
+      choose_device_trust(lv, "selected")
+
+      lv
+      |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
+      |> render_submit()
+
+      render_click(lv, "save_policy_breaking_change")
+      assert Repo.get_by!(Policy, id: policy.id, account_id: account.id).device_trust == :off
+    end
+
+    test "turns device trust off after the last selected anchor is gone", %{
       conn: conn,
       account: account,
       actor: actor
@@ -1496,7 +1541,7 @@ defmodule PortalWeb.PoliciesTest do
       group = group_fixture(account: account)
       resource = resource_fixture(account: account)
       anchor = trust_anchor_fixture(account: account)
-      policy = policy_fixture(group: group, resource: resource, device_trust: :organization)
+      policy = policy_fixture(group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
       Repo.delete!(anchor)
 
       {:ok, lv, _html} =
@@ -1504,19 +1549,20 @@ defmodule PortalWeb.PoliciesTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/policies/#{policy.id}/edit")
 
-      assert lv |> element(~s(#policy-postures-device-trust option[value="organization"][selected])) |> has_element?()
-      refute lv |> element(~s(#policy-postures-device-trust option[value="organization"][disabled])) |> has_element?()
+      assert lv |> element(~s(#policy-postures-device-trust option[value="selected"][selected])) |> has_element?()
 
-      choose_device_trust(lv, "none")
+      choose_device_trust(lv, "off")
 
       lv
-      |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id, device_trust: "none"})
+      |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
       |> render_submit()
 
       html = render_click(lv, "save_policy_breaking_change")
       assert html =~ "updated successfully"
 
-      assert Repo.get_by!(Policy, id: policy.id, account_id: account.id).device_trust == :none
+      policy = Repo.get_by!(Policy, id: policy.id, account_id: account.id)
+      assert policy.device_trust == :off
+      assert policy.trust_anchor_ids == []
     end
 
     test "is available without the policy conditions feature", %{conn: conn} do
@@ -1529,7 +1575,7 @@ defmodule PortalWeb.PoliciesTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/policies/new")
 
-      refute lv |> element(~s(#policy-postures-device-trust option[value="organization"][disabled])) |> has_element?()
+      assert lv |> element(~s(#policy-postures-device-trust option[value="selected"])) |> has_element?()
     end
   end
 
@@ -1587,8 +1633,7 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "Connect Intune or Iru to use this check."
       assert html =~ "to configure over 300 posture fields"
       assert html =~ "kb/device-posture/grammar?utm_source=product"
-      assert html =~ "settings/trust_anchors"
-      refute html =~ "Devices without a certificate are matched on the serial number their Client reports"
+      refute html =~ "matched on the serial number their Client reports"
 
       assert toggle(lv, "disk_encryption") =~ "disabled"
       refute toggle(lv, "client_up_to_date") =~ "disabled"
@@ -1596,7 +1641,7 @@ defmodule PortalWeb.PoliciesTest do
       html = render_click(lv, "postures_toggle_check", %{"name" => "client_up_to_date"})
       assert toggle(lv, "client_up_to_date") =~ "checked"
       assert html =~ ~s(&quot;field&quot;:&quot;firezone.last_seen_version&quot;)
-      assert html =~ "Devices without a certificate are matched on the serial number their Client reports"
+      assert html =~ "matched on the serial number their Client reports"
       assert html =~ "kb/device-trust?utm_source=product#device-attributes"
 
       html =
@@ -1631,7 +1676,7 @@ defmodule PortalWeb.PoliciesTest do
       assert toggle(lv, "app_allowlisting") =~ "disabled"
     end
 
-    test "connected providers unlock checks and organization device trust silences the warning", %{
+    test "connected providers unlock checks and selected anchors silence the warning", %{
       conn: conn,
       account: account,
       actor: actor
@@ -1651,10 +1696,10 @@ defmodule PortalWeb.PoliciesTest do
       html = render_click(lv, "postures_toggle_check", %{"name" => "disk_encryption"})
       assert html =~ ~s(&quot;field&quot;:&quot;intune.compliance_state&quot;)
       assert html =~ ~s(&quot;field&quot;:&quot;iru.filevault_enabled&quot;)
-      assert html =~ "Devices without a certificate are matched on the serial number their Client reports"
+      assert html =~ "matched on the serial number their Client reports"
 
-      html = choose_device_trust(lv, "organization")
-      refute html =~ "Devices without a certificate are matched on the serial number their Client reports"
+      html = choose_device_trust(lv, "selected")
+      refute html =~ "matched on the serial number their Client reports"
 
       html = render_click(lv, "postures_toggle_check", %{"name" => "compliant"})
       refute html =~ ~s(&quot;field&quot;:&quot;intune.compliance_state&quot;)

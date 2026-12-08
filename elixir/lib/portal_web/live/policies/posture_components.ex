@@ -58,16 +58,7 @@ defmodule PortalWeb.Policies.PostureComponents do
       <div class="flex items-center justify-between gap-4 py-1">
         <div>
           <p class="text-xs font-semibold text-body">Device trust</p>
-          <p class="text-xs text-subtle">
-            Let in only devices that prove who they are with a certificate
-          </p>
-          <p :if={not @state.trust_anchors?} class="text-xs text-subtle">
-            Add a
-            <Navigation.link navigate={~p"/#{@account}/settings/trust_anchors"} class="font-medium underline hover:no-underline">
-              trust anchor
-            </Navigation.link>
-            to require your organization's certificates.
-          </p>
+          <p class="text-xs text-subtle">{device_trust_description(@state.device_trust)}</p>
         </div>
         <select
           id={@id}
@@ -75,15 +66,30 @@ defmodule PortalWeb.Policies.PostureComponents do
           phx-change="postures_device_trust"
           class="shrink-0 text-xs rounded border border-border bg-raised text-heading px-2 py-1.5 outline-none focus:border-border-focus focus:ring-1 focus:ring-border-focus/30 transition-colors"
         >
-          <option value="none" selected={@state.device_trust == :none}>Not required</option>
-          <option
-            value="organization"
-            selected={@state.device_trust == :organization}
-            disabled={not @state.trust_anchors? and @state.device_trust != :organization}
-          >
-            Organization PKI
-          </option>
+          <option value="off" selected={@state.device_trust == :off}>Off</option>
+          <option value="any" selected={@state.device_trust == :any}>Any certificate</option>
+          <option value="selected" selected={@state.device_trust == :selected}>Selected anchors</option>
         </select>
+      </div>
+      <div :if={@state.device_trust == :selected} id={"#{@id}-anchors"} class="mt-2">
+        <p :if={@state.trust_anchors == []} class="text-xs text-subtle">
+          Add a
+          <Navigation.link navigate={~p"/#{@account}/settings/trust_anchors"} class="font-medium underline hover:no-underline">
+            trust anchor
+          </Navigation.link>
+          to select it here.
+        </p>
+        <ul :if={@state.trust_anchors != []} class="rounded-lg border border-border divide-y divide-border">
+          <li :for={anchor <- @state.trust_anchors} class="flex items-center justify-between gap-4 px-3 py-2 text-xs text-body">
+            <span class="truncate">{anchor.name}</span>
+            <Core.toggle
+              id={"#{@id}-anchor-#{anchor.id}"}
+              checked={anchor.id in @state.trust_anchor_ids}
+              phx-click="postures_toggle_trust_anchor"
+              phx-value-id={anchor.id}
+            />
+          </li>
+        </ul>
       </div>
     </div>
     """
@@ -158,12 +164,12 @@ defmodule PortalWeb.Policies.PostureComponents do
         </div>
       </div>
       <div
-        :if={@state.availability == :enabled and not is_nil(@state.wire) and @state.device_trust == :none}
+        :if={@state.availability == :enabled and not is_nil(@state.wire) and @state.device_trust != :selected}
         class="mb-3 flex items-start gap-1.5 rounded border border-warning-light bg-warning-light px-3 py-2 text-xs text-warning"
       >
         <Core.icon name="ri-error-warning-line" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
         <span>
-          Device trust is off. Devices without a certificate are matched on the serial number their Client reports, which a user can change.
+          Set device trust to selected anchors to match devices on their MDM certificate. Otherwise they are matched on the serial number their Client reports, which a user can change.
           <Navigation.website_link path="/kb/device-trust" fragment="device-attributes" class="font-medium underline hover:no-underline">
             Learn more
           </Navigation.website_link>
@@ -454,4 +460,8 @@ defmodule PortalWeb.Policies.PostureComponents do
   defp platform_icons(platforms) do
     for {platform, icon} <- @platform_icons, platform in platforms, do: icon
   end
+
+  defp device_trust_description(:off), do: "Any signed-in device can connect."
+  defp device_trust_description(:any), do: "Devices must present a certificate from Firezone or one of your trust anchors."
+  defp device_trust_description(:selected), do: "Devices must present a certificate from one of these anchors."
 end

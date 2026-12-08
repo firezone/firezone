@@ -52,6 +52,11 @@ on:
         required: false
         type: boolean
         default: false
+      gateway_scripts:
+        description: "Also upgrade the newest Gateway release to this Gateway with the install and upgrade scripts. Only depends on the portal and the Gateway, so one invocation is enough."
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   collect-images:
@@ -105,6 +110,69 @@ jobs:
         with:
           name: schemathesis-report-${{ inputs.id }}
           path: schemathesis-report
+      - uses: ./.github/actions/show-compose-logs
+        if: "!cancelled()"
+        with:
+          services: portal postgres
+
+  # Upgrades the newest Gateway release to this Gateway with the scripts in the
+  # docs, against a seeded portal.
+  gateway-scripts:
+    name: ${{ matrix.script }}
+    if: inputs.gateway_scripts
+    runs-on: ubuntu-24.04
+    needs: collect-images
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        script: [gateway-systemd-install, gateway-docker-upgrade]
+    env:
+      PORTAL_IMAGE: ${{ inputs.portal_image }}
+      PORTAL_TAG: ${{ inputs.portal_tag }}
+      ELIXIR_IMAGE: ${{ inputs.elixir_image }}
+      ELIXIR_TAG: ${{ inputs.elixir_tag }}
+      GATEWAY: ${{ inputs.gateway_image }}:${{ inputs.gateway_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-docker
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images-${{ inputs.id }}
+      - name: Load pre-pulled images
+        run: zstd -dc --long=30 images.tar.zst | docker load
+      - uses: ./.github/actions/setup-scripts
+      - name: Seed database
+        run: docker compose run --pull never elixir /bin/sh -c 'mix ecto.migrate && mix ecto.seed'
+      - name: Start the portal
+        run: retry docker compose up -d --wait portal --no-build --pull never
+      - name: Smoke test
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: |
+          set -xe
+
+          FIREZONE_TOKEN=$(docker compose config --format json | jq -r .services.gateway.environment.FIREZONE_TOKEN)
+          export FIREZONE_TOKEN
+
+          if [ "$SCRIPT" = gateway-systemd-install ]; then
+            container=$(docker create --pull never "$GATEWAY")
+            docker cp "$container:/bin/firezone-gateway" "$RUNNER_TEMP/firezone-gateway"
+            docker rm "$container"
+
+            FIREZONE_API_URL=ws://127.0.0.1:8081 scripts/tests/"$SCRIPT".sh "$RUNNER_TEMP/firezone-gateway"
+          else
+            # The Gateway container reaches the portal's published port through the bridge.
+            bridge=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+
+            FIREZONE_API_URL=ws://$bridge:8081 scripts/tests/"$SCRIPT".sh "$GATEWAY"
+          fi
+      - name: Gateway logs
+        if: "!cancelled()"
+        run: |
+          sudo journalctl --no-pager -u firezone-gateway-init -u firezone-gateway || true
+          docker logs firezone-gateway || true
       - uses: ./.github/actions/show-compose-logs
         if: "!cancelled()"
         with:
