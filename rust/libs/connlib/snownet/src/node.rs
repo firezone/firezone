@@ -111,6 +111,7 @@ pub struct Node<TId, RId> {
 
     connection_count: Histogram<u64>,
     next_connection_count: Timestamp,
+    connection_setup_duration: Histogram<f64>,
 
     rng: StdRng,
 }
@@ -202,6 +203,7 @@ where
             buffered_candidates: Default::default(),
             connection_count: otel_instruments::connection_count(),
             next_connection_count: now,
+            connection_setup_duration: otel_instruments::connection_setup_duration(),
         }
     }
 
@@ -401,10 +403,10 @@ where
             Ok(connection) => connection,
             Err(e) => {
                 tracing::info!("Connection failed (invalid WireGuard peer key: {e})");
-                otel_instruments::connection_setup_duration().record(
+                self.connection_setup_duration.record(
                     0.0,
                     &[
-                        otel_attributes::error_type("InvalidPeerKey"),
+                        otel_attributes::error_type(ConnectionFailure::InvalidPeerKey.as_str()),
                         otel_attributes::connection_agent(agent_kind),
                     ],
                 );
@@ -724,6 +726,21 @@ where
 
         if let Event::ConnectionClosed(id) | Event::ConnectionFailed(id) = &event {
             self.inflight_stun_requests.remove_by_conn_id(*id);
+        }
+
+        if let Event::ConnectionEstablished(id) = &event
+            && let Some(connection) = self.connections.get_established(id)
+            && let Some(peer_socket) = connection.state.peer_socket()
+        {
+            self.connection_setup_duration.record(
+                connection
+                    .duration_since_intent(self.last_now)
+                    .as_secs_f64(),
+                &[
+                    otel_attributes::connection_socket(peer_socket.kind()),
+                    otel_attributes::connection_agent(connection.agent.kind()),
+                ],
+            );
         }
 
         Some(event)
@@ -1601,6 +1618,28 @@ impl<RId> Connection<RId> {
     }
 }
 
+/// Why a connection failed.
+#[derive(Debug, Clone, Copy)]
+enum ConnectionFailure {
+    InvalidPeerKey,
+    NoCandidates,
+    IceTimeout,
+    HandshakeTimeout,
+    WireGuardExpired,
+}
+
+impl ConnectionFailure {
+    fn as_str(self) -> &'static str {
+        match self {
+            ConnectionFailure::InvalidPeerKey => "InvalidPeerKey",
+            ConnectionFailure::NoCandidates => "NoCandidates",
+            ConnectionFailure::IceTimeout => "IceTimeout",
+            ConnectionFailure::HandshakeTimeout => "HandshakeTimeout",
+            ConnectionFailure::WireGuardExpired => "WireGuardExpired",
+        }
+    }
+}
+
 impl<RId> Connection<RId>
 where
     RId: PartialEq + Eq + Hash + fmt::Debug + fmt::Display + Copy + Ord,
@@ -1616,7 +1655,7 @@ where
         now.duration_since(self.intent_sent_at)
     }
 
-    fn fail(&mut self, reason: &'static str, now: Timestamp) {
+    fn fail(&mut self, reason: ConnectionFailure, now: Timestamp) {
         self.record_end(Some(reason), now);
         self.state = ConnectionState::Failed;
     }
@@ -1630,9 +1669,9 @@ where
     }
 
     /// Records how an established connection ended, or why its setup failed.
-    fn record_end(&self, error: Option<&'static str>, now: Timestamp) {
+    fn record_end(&self, error: Option<ConnectionFailure>, now: Timestamp) {
         let agent = otel_attributes::connection_agent(self.agent.kind());
-        let error = error.map(otel_attributes::error_type);
+        let error = error.map(|e| otel_attributes::error_type(e.as_str()));
 
         match self.first_handshake_completed_at {
             Some(established_at) if self.state.has_nominated_socket() => {
@@ -1650,25 +1689,6 @@ where
                 }
             }
         }
-    }
-
-    fn signal_established<TId>(
-        &mut self,
-        cid: TId,
-        now: Timestamp,
-        pending_events: &mut VecDeque<Event<TId, RId>>,
-    ) {
-        if let Some(peer_socket) = self.state.peer_socket() {
-            otel_instruments::connection_setup_duration().record(
-                self.duration_since_intent(now).as_secs_f64(),
-                &[
-                    otel_attributes::connection_socket(peer_socket.kind()),
-                    otel_attributes::connection_agent(self.agent.kind()),
-                ],
-            );
-        }
-
-        pending_events.push_back(Event::ConnectionEstablished(cid));
     }
 
     /// Returns the socket to send application packets on, if the connection can encrypt them.
@@ -1717,7 +1737,7 @@ where
 
             if self.candidate_timeout.is_some_and(|timeout| now >= timeout) {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (no candidates received)");
-                self.fail("NoCandidates", now);
+                self.fail(ConnectionFailure::NoCandidates, now);
                 return;
             }
 
@@ -1726,7 +1746,7 @@ where
                 .is_some_and(|timeout| now >= timeout)
             {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (ICE timeout)");
-                self.fail("IceTimeout", now);
+                self.fail(ConnectionFailure::IceTimeout, now);
                 return;
             }
 
@@ -1802,7 +1822,7 @@ where
                             // running ICE, the connection only becomes usable now that a socket is
                             // nominated, so this is when we signal establishment.
                             if self.first_handshake_completed_at.is_some() {
-                                self.signal_established(cid, now, pending_events);
+                                pending_events.push_back(Event::ConnectionEstablished(cid));
                             }
 
                             None
@@ -1987,15 +2007,15 @@ where
                     // Only signal establishment once we can actually send, i.e. ICE has nominated
                     // a socket. Otherwise, the event is emitted once a socket is nominated.
                     if self.state.has_nominated_socket() {
-                        self.signal_established(cid, confirmed_at, pending_events);
+                        pending_events.push_back(Event::ConnectionEstablished(cid));
                     }
                 }
                 sanstun::Event::ConnectionExpired => {
                     tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (wireguard tunnel expired)");
                     if self.first_handshake_completed_at.is_some() {
-                        self.fail("WireGuardExpired", now);
+                        self.fail(ConnectionFailure::WireGuardExpired, now);
                     } else {
-                        self.fail("HandshakeTimeout", now);
+                        self.fail(ConnectionFailure::HandshakeTimeout, now);
                     }
                 }
             }
@@ -2032,7 +2052,7 @@ where
                 // selected, so this is when we signal establishment if the
                 // WireGuard handshake already completed.
                 if self.first_handshake_completed_at.is_some() {
-                    self.signal_established(cid, now, pending_events);
+                    pending_events.push_back(Event::ConnectionEstablished(cid));
                 }
             }
             ConnectionState::Connected {
