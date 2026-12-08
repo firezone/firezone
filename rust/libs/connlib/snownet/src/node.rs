@@ -406,9 +406,7 @@ where
                 self.connection_setup_duration.record(
                     0.0,
                     &[
-                        otel_attributes::error_type(<&str>::from(
-                            ConnectionFailure::InvalidPeerKey,
-                        )),
+                        otel_attributes::error_type(ConnectionFailure::InvalidPeerKey),
                         otel_attributes::connection_agent(agent_kind),
                     ],
                 );
@@ -1630,6 +1628,12 @@ enum ConnectionFailure {
     WireGuardExpired,
 }
 
+impl From<ConnectionFailure> for otel_attributes::Value {
+    fn from(value: ConnectionFailure) -> Self {
+        Self::from(<&'static str>::from(value))
+    }
+}
+
 impl<RId> Connection<RId>
 where
     RId: PartialEq + Eq + Hash + fmt::Debug + fmt::Display + Copy + Ord,
@@ -1662,7 +1666,7 @@ where
     /// Records how an established connection ended, or why its setup failed.
     fn record_end(&self, error: Option<ConnectionFailure>, now: Timestamp) {
         let agent = otel_attributes::connection_agent(self.agent.kind());
-        let error = error.map(|e| otel_attributes::error_type(<&str>::from(e)));
+        let error = error.map(otel_attributes::error_type);
 
         match self.first_handshake_completed_at {
             Some(established_at) if self.state.has_nominated_socket() => {
