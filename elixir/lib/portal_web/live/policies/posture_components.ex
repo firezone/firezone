@@ -63,7 +63,7 @@ defmodule PortalWeb.Policies.PostureComponents do
 
     ~H"""
     <div class="border-t border-border pt-4">
-      <p class="text-xs font-semibold text-body mb-1.5">Device trust</p>
+      <h4 class="mb-3 text-[10px] font-semibold tracking-widest uppercase text-subtle">Device trust</h4>
       <ul id={@id} class="grid w-full gap-3 grid-cols-3">
         <li :for={{value, label, help} <- @options}>
           <Form.input
