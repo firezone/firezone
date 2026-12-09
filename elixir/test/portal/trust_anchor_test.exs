@@ -452,4 +452,143 @@ defmodule Portal.TrustAnchorTest do
       refute Repo.get_by(Portal.TrustAnchorCertificate, id: original.id)
     end
   end
+
+  describe "insert/2 and update/2 limits" do
+    setup do
+      account = account_fixture()
+      subject = Portal.SubjectFixtures.admin_subject_fixture(account: account)
+      %{account: account, subject: subject}
+    end
+
+    defp ca_ders(count, prefix) do
+      Enum.map(1..count, &Portal.DeviceTrustFixtures.ca_der("#{prefix} CA #{&1}"))
+    end
+
+    # Bypasses the caps, as rows written before them would.
+    defp insert_uncapped_anchor!(account, name, certs) do
+      %TrustAnchor{}
+      |> cast(%{name: name, certs: certs}, [:name, :certs])
+      |> put_assoc(:account, account)
+      |> TrustAnchor.changeset()
+      |> Repo.insert!()
+    end
+
+    defp insert_anchors!(account, count) do
+      for index <- 1..count do
+        Repo.insert!(%TrustAnchor{account_id: account.id, name: "Existing #{index}"})
+      end
+    end
+
+    defp new_changeset(subject, attrs) do
+      %TrustAnchor{account_id: subject.account.id}
+      |> cast(attrs, [:name, :certs])
+      |> TrustAnchor.changeset()
+    end
+
+    defp edit_changeset(trust_anchor, attrs) do
+      trust_anchor
+      |> Repo.preload(:certificates)
+      |> cast(attrs, [:name, :certs])
+      |> TrustAnchor.changeset()
+    end
+
+    test "inserts the tenth trust anchor", %{account: account, subject: subject} do
+      insert_anchors!(account, 9)
+
+      assert {:ok, %TrustAnchor{}} =
+               subject
+               |> new_changeset(%{name: "Tenth", certs: [sample_cert_der()]})
+               |> TrustAnchor.insert(subject)
+    end
+
+    test "refuses an eleventh trust anchor", %{account: account, subject: subject} do
+      insert_anchors!(account, 10)
+
+      assert {:error, changeset} =
+               subject
+               |> new_changeset(%{name: "Eleventh", certs: [sample_cert_der()]})
+               |> TrustAnchor.insert(subject)
+
+      assert %{name: ["an account may have at most 10 trust anchors"]} = errors_on(changeset)
+      assert Repo.aggregate(TrustAnchor, :count) == 10
+    end
+
+    test "does not count the system trust anchor", %{account: account, subject: subject} do
+      {:ok, _ca} = Portal.DeviceCA.ensure(account.id)
+      insert_anchors!(account, 9)
+
+      assert {:ok, %TrustAnchor{}} =
+               subject
+               |> new_changeset(%{name: "Tenth", certs: ca_ders(20, "New")})
+               |> TrustAnchor.insert(subject)
+    end
+
+    test "lets the system trust anchor in when the account is at the caps", %{account: account} do
+      insert_anchors!(account, 10)
+      insert_uncapped_anchor!(account, "Bundle", ca_ders(20, "Bundle"))
+
+      assert {:ok, _ca} = Portal.DeviceCA.ensure(account.id)
+      assert Repo.get_by!(TrustAnchor, account_id: account.id, system: true)
+    end
+
+    test "inserts a trust anchor that brings the account to 20 certificates", %{
+      account: account,
+      subject: subject
+    } do
+      insert_uncapped_anchor!(account, "Existing", ca_ders(10, "Existing"))
+
+      assert {:ok, %TrustAnchor{}} =
+               subject
+               |> new_changeset(%{name: "New", certs: ca_ders(10, "New")})
+               |> TrustAnchor.insert(subject)
+    end
+
+    test "refuses a trust anchor that takes the account past 20 certificates", %{
+      account: account,
+      subject: subject
+    } do
+      insert_uncapped_anchor!(account, "Existing", ca_ders(10, "Existing"))
+
+      assert {:error, changeset} =
+               subject
+               |> new_changeset(%{name: "New", certs: ca_ders(11, "New")})
+               |> TrustAnchor.insert(subject)
+
+      assert %{certs: ["an account may have at most 20 CA certificates"]} = errors_on(changeset)
+      assert Repo.aggregate(TrustAnchorCertificate, :count) == 10
+    end
+
+    test "updates a trust anchor up to 20 certificates", %{account: account, subject: subject} do
+      insert_uncapped_anchor!(account, "Other", ca_ders(18, "Other"))
+      trust_anchor = insert_uncapped_anchor!(account, "Edited", ca_ders(1, "Edited"))
+
+      assert {:ok, %TrustAnchor{}} =
+               trust_anchor
+               |> edit_changeset(%{certs: ca_ders(2, "Edited")})
+               |> TrustAnchor.update(subject)
+    end
+
+    test "refuses an update that adds certificates past 20", %{account: account, subject: subject} do
+      insert_uncapped_anchor!(account, "Other", ca_ders(18, "Other"))
+      trust_anchor = insert_uncapped_anchor!(account, "Edited", ca_ders(1, "Edited"))
+
+      assert {:error, changeset} =
+               trust_anchor
+               |> edit_changeset(%{certs: ca_ders(3, "Edited")})
+               |> TrustAnchor.update(subject)
+
+      assert %{certs: ["an account may have at most 20 CA certificates"]} = errors_on(changeset)
+    end
+
+    test "keeps an account already over the caps editable", %{account: account, subject: subject} do
+      insert_anchors!(account, 10)
+      certs = ca_ders(21, "Over")
+      trust_anchor = insert_uncapped_anchor!(account, "Over", certs)
+
+      assert {:ok, %TrustAnchor{name: "Renamed"}} =
+               trust_anchor
+               |> edit_changeset(%{name: "Renamed", certs: certs})
+               |> TrustAnchor.update(subject)
+    end
+  end
 end
