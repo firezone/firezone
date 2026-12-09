@@ -430,6 +430,12 @@ defmodule Portal.Telemetry do
   Records the Getting started guide opening by itself for an admin who hasn't
   picked a goal or closed it yet. Opening it from the sidebar or user menu is
   counted separately, as the guide's `open` LiveComponent event.
+
+  This counts each time the guide is shown, not each admin: an admin who leaves
+  it open is counted again whenever the page reconnects (after a deploy or a
+  network blip) and once for every browser tab the portal is open in. That
+  matches `dismiss`, which is also counted per showing, but don't read it as a
+  number of admins.
   """
   @spec getting_started_auto_opened() :: :ok
   def getting_started_auto_opened do
@@ -802,104 +808,115 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_liveview_lifecycle_metric(list(), map(), map(), map()) :: :ok
-  def handle_liveview_lifecycle_metric([:phoenix, :live_view, :mount, :stop], measurements, metadata, config) do
-    attrs = %{
-      "live_view" => inspect(metadata.socket.view),
-      "node_name" => config.node_name
-    }
-
-    duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
-    meter = :opentelemetry_experimental.get_meter()
-    ctx = :otel_ctx.get_current()
-
-    :otel_counter.add(ctx, meter, :"phoenix.live_view.mounts", 1, Map.merge(attrs, account_attributes(metadata.socket)))
-    :otel_histogram.record(ctx, meter, :"phoenix.live_view.mount.duration", duration_ms, attrs)
-    :ok
+  def handle_liveview_lifecycle_metric([:phoenix, :live_view, :mount, :stop] = event, measurements, metadata, config) do
+    record_liveview_metric(
+      event,
+      measurements,
+      metadata,
+      config,
+      :"phoenix.live_view.mounts",
+      :"phoenix.live_view.mount.duration"
+    )
   end
 
   def handle_liveview_lifecycle_metric(
-        [:phoenix, :live_view, :handle_params, :stop],
+        [:phoenix, :live_view, :handle_params, :stop] = event,
         measurements,
         metadata,
         config
       ) do
-    attrs = %{
-      "live_view" => inspect(metadata.socket.view),
-      "node_name" => config.node_name
-    }
+    record_liveview_metric(
+      event,
+      measurements,
+      metadata,
+      config,
+      :"phoenix.live_view.handle_params",
+      :"phoenix.live_view.handle_params.duration"
+    )
+  end
 
+  @doc false
+  @spec handle_liveview_event_metric(list(), map(), map(), map()) :: :ok
+  def handle_liveview_event_metric([:phoenix, :live_view, :handle_event, :stop] = event, measurements, metadata, config) do
+    record_liveview_metric(
+      event,
+      measurements,
+      metadata,
+      config,
+      :"phoenix.live_view.handle_events",
+      :"phoenix.live_view.handle_event.duration"
+    )
+  end
+
+  def handle_liveview_event_metric(
+        [:phoenix, :live_component, :handle_event, :stop] = event,
+        measurements,
+        metadata,
+        config
+      ) do
+    record_liveview_metric(
+      event,
+      measurements,
+      metadata,
+      config,
+      :"phoenix.live_component.handle_events",
+      :"phoenix.live_component.handle_event.duration"
+    )
+  end
+
+  defp record_liveview_metric(event, measurements, metadata, config, counter, histogram) do
+    %{counter: counter_attrs, histogram: histogram_attrs} = liveview_metric_attributes(event, metadata, config)
     duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
     meter = :opentelemetry_experimental.get_meter()
     ctx = :otel_ctx.get_current()
 
-    :otel_counter.add(
-      ctx,
-      meter,
-      :"phoenix.live_view.handle_params",
-      1,
-      Map.merge(attrs, account_attributes(metadata.socket))
-    )
-
-    :otel_histogram.record(ctx, meter, :"phoenix.live_view.handle_params.duration", duration_ms, attrs)
+    :otel_counter.add(ctx, meter, counter, 1, counter_attrs)
+    :otel_histogram.record(ctx, meter, histogram, duration_ms, histogram_attrs)
     :ok
   end
 
-  # The account a signed-in page view belongs to, for the page view counters only.
-  # The duration histograms leave it out: each of their samples carries every
-  # bucket, so a per-account label would multiply their size many times over.
+  # The attributes recorded on a LiveView or LiveComponent metric's counter and on
+  # its duration histogram. Page view counters (mounts and handle_params) also
+  # carry the signed-in account. Their duration histograms leave it out: each
+  # histogram sample carries every bucket, so a per-account label would multiply
+  # their size many times over. Event metrics carry the event's tab, when it has one.
+  @doc false
+  @spec liveview_metric_attributes(list(), map(), map()) :: %{
+          counter: %{optional(String.t()) => String.t()},
+          histogram: %{optional(String.t()) => String.t()}
+        }
+  def liveview_metric_attributes([:phoenix, :live_view, kind, :stop], metadata, config)
+      when kind in [:mount, :handle_params] do
+    attrs = %{"live_view" => inspect(metadata.socket.view), "node_name" => config.node_name}
+    %{counter: Map.merge(attrs, account_attributes(metadata.socket)), histogram: attrs}
+  end
+
+  def liveview_metric_attributes([:phoenix, :live_view, :handle_event, :stop], metadata, config) do
+    attrs =
+      Map.merge(
+        %{"live_view" => inspect(metadata.socket.view), "event" => metadata.event, "node_name" => config.node_name},
+        event_tab_attributes(metadata[:params])
+      )
+
+    %{counter: attrs, histogram: attrs}
+  end
+
+  def liveview_metric_attributes([:phoenix, :live_component, :handle_event, :stop], metadata, config) do
+    attrs =
+      Map.merge(
+        %{"component" => inspect(metadata.component), "event" => metadata.event, "node_name" => config.node_name},
+        event_tab_attributes(metadata[:params])
+      )
+
+    %{counter: attrs, histogram: attrs}
+  end
+
   @doc false
   @spec account_attributes(map()) :: %{optional(String.t()) => String.t()}
   def account_attributes(%{assigns: %{subject: %Portal.Authentication.Subject{account: %{id: id}}}}),
     do: %{"account_id" => id}
 
   def account_attributes(_socket), do: %{}
-
-  @doc false
-  @spec handle_liveview_event_metric(list(), map(), map(), map()) :: :ok
-  def handle_liveview_event_metric([:phoenix, :live_view, :handle_event, :stop], measurements, metadata, config) do
-    attrs =
-      Map.merge(
-        %{
-          "live_view" => inspect(metadata.socket.view),
-          "event" => metadata.event,
-          "node_name" => config.node_name
-        },
-        event_tab_attributes(metadata[:params])
-      )
-
-    duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
-    meter = :opentelemetry_experimental.get_meter()
-    ctx = :otel_ctx.get_current()
-
-    :otel_counter.add(ctx, meter, :"phoenix.live_view.handle_events", 1, attrs)
-    :otel_histogram.record(ctx, meter, :"phoenix.live_view.handle_event.duration", duration_ms, attrs)
-    :ok
-  end
-
-  def handle_liveview_event_metric(
-        [:phoenix, :live_component, :handle_event, :stop],
-        measurements,
-        metadata,
-        config
-      ) do
-    attrs =
-      Map.merge(
-        %{
-          "component" => inspect(metadata.component),
-          "event" => metadata.event,
-          "node_name" => config.node_name
-        },
-        event_tab_attributes(metadata[:params])
-      )
-
-    duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
-    meter = :opentelemetry_experimental.get_meter()
-    ctx = :otel_ctx.get_current()
-
-    :otel_counter.add(ctx, meter, :"phoenix.live_component.handle_events", 1, attrs)
-    :otel_histogram.record(ctx, meter, :"phoenix.live_component.handle_event.duration", duration_ms, attrs)
-    :ok
-  end
 
   @doc false
   @spec event_tab_attributes(map() | nil) :: %{optional(String.t()) => String.t()}

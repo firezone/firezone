@@ -404,34 +404,17 @@ defmodule Portal.TelemetryTest do
     test "tags a signed-in page view with its account" do
       account_id = Ecto.UUID.generate()
 
-      subject = %Portal.Authentication.Subject{
-        actor: nil,
-        account: %Portal.Account{id: account_id},
-        credential: nil,
-        expires_at: nil,
-        context: nil
-      }
-
-      assert Portal.Telemetry.account_attributes(%{assigns: %{subject: subject}}) ==
+      assert Portal.Telemetry.account_attributes(%{assigns: %{subject: subject(account_id)}}) ==
                %{"account_id" => account_id}
     end
 
     test "adds nothing to a page view without a signed-in subject" do
       assert Portal.Telemetry.account_attributes(%{assigns: %{}}) == %{}
       assert Portal.Telemetry.account_attributes(%{assigns: %{subject: nil}}) == %{}
-      assert Portal.Telemetry.account_attributes(%{view: PortalWeb.SignUp}) == %{}
     end
 
     test "page view counters accept a signed-in socket" do
-      subject = %Portal.Authentication.Subject{
-        actor: nil,
-        account: %Portal.Account{id: Ecto.UUID.generate()},
-        credential: nil,
-        expires_at: nil,
-        context: nil
-      }
-
-      socket = %{view: PortalWeb.Sites, assigns: %{subject: subject}}
+      socket = %{view: PortalWeb.Sites, assigns: %{subject: subject(Ecto.UUID.generate())}}
 
       for event <- [[:phoenix, :live_view, :mount, :stop], [:phoenix, :live_view, :handle_params, :stop]] do
         assert :ok =
@@ -442,6 +425,70 @@ defmodule Portal.TelemetryTest do
                    @config
                  )
       end
+    end
+  end
+
+  describe "liveview_metric_attributes/3" do
+    for kind <- [:mount, :handle_params] do
+      test "puts the account on the #{kind} counter but not its histogram" do
+        account_id = Ecto.UUID.generate()
+        socket = %{view: PortalWeb.Sites, assigns: %{subject: subject(account_id)}}
+
+        assert Portal.Telemetry.liveview_metric_attributes(
+                 [:phoenix, :live_view, unquote(kind), :stop],
+                 %{socket: socket, params: %{}},
+                 @config
+               ) == %{
+                 counter: %{"live_view" => "PortalWeb.Sites", "node_name" => "test", "account_id" => account_id},
+                 histogram: %{"live_view" => "PortalWeb.Sites", "node_name" => "test"}
+               }
+      end
+
+      test "leaves the account off a signed-out #{kind}" do
+        socket = %{view: PortalWeb.SignUp, assigns: %{}}
+        attrs = %{"live_view" => "PortalWeb.SignUp", "node_name" => "test"}
+
+        assert Portal.Telemetry.liveview_metric_attributes(
+                 [:phoenix, :live_view, unquote(kind), :stop],
+                 %{socket: socket, params: %{}},
+                 @config
+               ) == %{counter: attrs, histogram: attrs}
+      end
+    end
+
+    test "puts the tab on a LiveView event" do
+      attrs = %{"live_view" => "PortalWeb.Actors", "event" => "change_tab", "node_name" => "test", "tab" => "groups"}
+
+      assert Portal.Telemetry.liveview_metric_attributes(
+               [:phoenix, :live_view, :handle_event, :stop],
+               %{socket: %{view: PortalWeb.Actors}, event: "change_tab", params: %{"tab" => "groups"}},
+               @config
+             ) == %{counter: attrs, histogram: attrs}
+    end
+
+    test "puts the tab on a LiveComponent event" do
+      attrs = %{
+        "component" => "PortalWeb.GettingStarted",
+        "event" => "client_tab",
+        "node_name" => "test",
+        "tab" => "macos"
+      }
+
+      assert Portal.Telemetry.liveview_metric_attributes(
+               [:phoenix, :live_component, :handle_event, :stop],
+               %{component: PortalWeb.GettingStarted, event: "client_tab", params: %{"tab" => "macos"}},
+               @config
+             ) == %{counter: attrs, histogram: attrs}
+    end
+
+    test "leaves the tab off an event without one" do
+      attrs = %{"live_view" => "PortalWeb.Actors", "event" => "save", "node_name" => "test"}
+
+      assert Portal.Telemetry.liveview_metric_attributes(
+               [:phoenix, :live_view, :handle_event, :stop],
+               %{socket: %{view: PortalWeb.Actors}, event: "save", params: %{"name" => "x"}},
+               @config
+             ) == %{counter: attrs, histogram: attrs}
     end
   end
 
@@ -508,7 +555,8 @@ defmodule Portal.TelemetryTest do
     # started, setup instructions) are covered by the allowlist directly.
     test "knows every tab named in a portal template" do
       tabs =
-        Path.wildcard("lib/portal_web/**/*.ex")
+        Path.expand("../../lib/portal_web/**/*.ex", __DIR__)
+        |> Path.wildcard()
         |> Enum.flat_map(fn path ->
           Regex.scan(~r/(?:phx-value-tab|\btab)="([^"]+)"/, File.read!(path), capture: :all_but_first)
         end)
@@ -845,5 +893,15 @@ defmodule Portal.TelemetryTest do
 
   defp metric_names do
     Enum.map(Portal.Telemetry.metrics(), & &1.name)
+  end
+
+  defp subject(account_id) do
+    %Portal.Authentication.Subject{
+      actor: nil,
+      account: %Portal.Account{id: account_id},
+      credential: nil,
+      expires_at: nil,
+      context: nil
+    }
   end
 end
