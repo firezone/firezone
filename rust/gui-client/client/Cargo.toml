@@ -17,7 +17,7 @@ revision = ""
 priority = "optional"
 depends = "libdbus-1-3, libfontconfig1, libfreetype6, libxkbcommon0"
 # Loaded at run time on X11.
-recommends = "libx11-6, libx11-xcb1, libxfixes3, libxi6, libxkbcommon-x11-0, p11-kit-modules, firezone-archive-keyring, zenity, xdg-desktop-portal"
+recommends = "libx11-6, libx11-xcb1, libxfixes3, libxi6, libxkbcommon-x11-0, p11-kit-modules, firezone-archive-keyring, xdg-desktop-portal"
 maintainer-scripts = "linux_package/"
 assets = [
     ["target/release/firezone-gui-client", "usr/bin/firezone-client-gui", "755"],
@@ -68,7 +68,6 @@ assets = [
 [package.metadata.generate-rpm.recommends]
 p11-kit = "*"
 xdg-desktop-portal = "*"
-zenity = "*"
 
 [dependencies]
 accesskit = { workspace = true }
