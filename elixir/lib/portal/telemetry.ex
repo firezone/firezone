@@ -812,7 +812,7 @@ defmodule Portal.Telemetry do
     meter = :opentelemetry_experimental.get_meter()
     ctx = :otel_ctx.get_current()
 
-    :otel_counter.add(ctx, meter, :"phoenix.live_view.mounts", 1, attrs)
+    :otel_counter.add(ctx, meter, :"phoenix.live_view.mounts", 1, Map.merge(attrs, account_attributes(metadata.socket)))
     :otel_histogram.record(ctx, meter, :"phoenix.live_view.mount.duration", duration_ms, attrs)
     :ok
   end
@@ -832,10 +832,27 @@ defmodule Portal.Telemetry do
     meter = :opentelemetry_experimental.get_meter()
     ctx = :otel_ctx.get_current()
 
-    :otel_counter.add(ctx, meter, :"phoenix.live_view.handle_params", 1, attrs)
+    :otel_counter.add(
+      ctx,
+      meter,
+      :"phoenix.live_view.handle_params",
+      1,
+      Map.merge(attrs, account_attributes(metadata.socket))
+    )
+
     :otel_histogram.record(ctx, meter, :"phoenix.live_view.handle_params.duration", duration_ms, attrs)
     :ok
   end
+
+  # The account a signed-in page view belongs to, for the page view counters only.
+  # The duration histograms leave it out: each of their samples carries every
+  # bucket, so a per-account label would multiply their size many times over.
+  @doc false
+  @spec account_attributes(map()) :: %{optional(String.t()) => String.t()}
+  def account_attributes(%{assigns: %{subject: %Portal.Authentication.Subject{account: %{id: id}}}}),
+    do: %{"account_id" => id}
+
+  def account_attributes(_socket), do: %{}
 
   @doc false
   @spec handle_liveview_event_metric(list(), map(), map(), map()) :: :ok

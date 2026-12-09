@@ -400,6 +400,51 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "account_attributes/1" do
+    test "tags a signed-in page view with its account" do
+      account_id = Ecto.UUID.generate()
+
+      subject = %Portal.Authentication.Subject{
+        actor: nil,
+        account: %Portal.Account{id: account_id},
+        credential: nil,
+        expires_at: nil,
+        context: nil
+      }
+
+      assert Portal.Telemetry.account_attributes(%{assigns: %{subject: subject}}) ==
+               %{"account_id" => account_id}
+    end
+
+    test "adds nothing to a page view without a signed-in subject" do
+      assert Portal.Telemetry.account_attributes(%{assigns: %{}}) == %{}
+      assert Portal.Telemetry.account_attributes(%{assigns: %{subject: nil}}) == %{}
+      assert Portal.Telemetry.account_attributes(%{view: PortalWeb.SignUp}) == %{}
+    end
+
+    test "page view counters accept a signed-in socket" do
+      subject = %Portal.Authentication.Subject{
+        actor: nil,
+        account: %Portal.Account{id: Ecto.UUID.generate()},
+        credential: nil,
+        expires_at: nil,
+        context: nil
+      }
+
+      socket = %{view: PortalWeb.Sites, assigns: %{subject: subject}}
+
+      for event <- [[:phoenix, :live_view, :mount, :stop], [:phoenix, :live_view, :handle_params, :stop]] do
+        assert :ok =
+                 Portal.Telemetry.handle_liveview_lifecycle_metric(
+                   event,
+                   %{duration: 1_000},
+                   %{socket: socket, params: %{}, session: %{}, uri: "https://example.com"},
+                   @config
+                 )
+      end
+    end
+  end
+
   describe "handle_liveview_event_metric/4" do
     test "returns :ok for a LiveView handle_event" do
       socket = %{view: PortalWeb.SignInLive}
