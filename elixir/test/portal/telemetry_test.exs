@@ -720,6 +720,40 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "getting_started_auto_opened/0" do
+    test "emits a count of one" do
+      test_pid = self()
+      handler_id = "test-getting-started-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler_id,
+        [:portal, :getting_started, :auto_opened],
+        fn event, measurements, metadata, _config ->
+          if self() == test_pid, do: send(test_pid, {event, measurements, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      assert :ok = Portal.Telemetry.getting_started_auto_opened()
+
+      assert_receive {[:portal, :getting_started, :auto_opened], %{count: 1}, %{}}
+    end
+  end
+
+  describe "handle_getting_started_metric/4" do
+    test "returns :ok for an automatic open" do
+      assert :ok =
+               Portal.Telemetry.handle_getting_started_metric(
+                 [:portal, :getting_started, :auto_opened],
+                 %{count: 1},
+                 %{},
+                 @config
+               )
+    end
+  end
+
   describe "handle_flow_log_metric/4" do
     test "returns :ok for an unauthorized upload" do
       assert :ok =

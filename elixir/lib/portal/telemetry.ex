@@ -72,6 +72,12 @@ defmodule Portal.Telemetry do
         [:portal, :flow_logs, :upload_denied],
         [:portal, :flow_logs, :upload_unauthorized]
       ]
+    },
+    getting_started: %{
+      handler_id: "portal-getting-started-metrics",
+      events: [
+        [:portal, :getting_started, :auto_opened]
+      ]
     }
   }
 
@@ -420,6 +426,16 @@ defmodule Portal.Telemetry do
     :telemetry.execute([:portal, :flow_logs, :upload_unauthorized], %{count: 1}, %{reason: reason})
   end
 
+  @doc """
+  Records the Getting started guide opening by itself for an admin who hasn't
+  picked a goal or closed it yet. Opening it from the sidebar or user menu is
+  counted separately, as the guide's `open` LiveComponent event.
+  """
+  @spec getting_started_auto_opened() :: :ok
+  def getting_started_auto_opened do
+    :telemetry.execute([:portal, :getting_started, :auto_opened], %{count: 1}, %{})
+  end
+
   defp register_otel_instruments do
     meter = :opentelemetry_experimental.get_meter()
     node_attrs = %{"node_name" => to_string(node())}
@@ -698,6 +714,12 @@ defmodule Portal.Telemetry do
       meter,
       :"portal.flow_logs.uploads_unauthorized",
       %{description: "Flow-log uploads refused with a 401, by reason", unit: :"1"}
+    )
+
+    :otel_meter.create_counter(
+      meter,
+      :"portal.getting_started.auto_opens",
+      %{description: "Times the Getting started guide opened by itself", unit: :"1"}
     )
 
     :ok
@@ -1022,6 +1044,20 @@ defmodule Portal.Telemetry do
     :ok
   end
 
+  @doc false
+  @spec handle_getting_started_metric(list(), map(), map(), map()) :: :ok
+  def handle_getting_started_metric([:portal, :getting_started, :auto_opened], %{count: count}, _metadata, config) do
+    :otel_counter.add(
+      :otel_ctx.get_current(),
+      :opentelemetry_experimental.get_meter(),
+      :"portal.getting_started.auto_opens",
+      count,
+      %{"node_name" => config.node_name}
+    )
+
+    :ok
+  end
+
   @spec enable_metrics(atom()) :: :ok | {:error, :already_enabled} | {:error, :unknown_group}
   def enable_metrics(group) do
     case Map.fetch(@metric_groups, group) do
@@ -1075,6 +1111,7 @@ defmodule Portal.Telemetry do
   defp metric_group_handler(:authorizations), do: &__MODULE__.handle_authorization_metric/4
   defp metric_group_handler(:ice_candidates), do: &__MODULE__.handle_ice_candidates_metric/4
   defp metric_group_handler(:flow_logs), do: &__MODULE__.handle_flow_log_metric/4
+  defp metric_group_handler(:getting_started), do: &__MODULE__.handle_getting_started_metric/4
 
   @doc false
   @spec endpoint_name(Plug.Conn.t()) :: String.t()
