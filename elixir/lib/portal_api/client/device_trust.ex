@@ -119,7 +119,8 @@ defmodule PortalAPI.Client.DeviceTrust do
           not_after: DateTime.t(),
           device: Portal.Device.t() | nil,
           matched_on: :mdm_device_id | :cert_identity | nil,
-          trust_anchor_certificate_ids: [Ecto.UUID.t()]
+          trust_anchor_certificate_ids: [Ecto.UUID.t()],
+          trust_anchor_ids: [Ecto.UUID.t()]
         }
 
   @type reason ::
@@ -167,8 +168,8 @@ defmodule PortalAPI.Client.DeviceTrust do
     with {:ok, der} <- DeviceIdentity.presented_certificate(connect_info),
          {:ok, anchors} <- fetch_anchors(subject),
          {:ok, leaf} <- decode_leaf(der),
-         {:ok, anchor_ids} <- validate_leaf(leaf, der, anchors) do
-      attest_validated(der, leaf, anchor_ids, subject)
+         {:ok, matched} <- validate_leaf(leaf, der, anchors) do
+      attest_validated(der, leaf, matched, subject)
     end
   end
 
@@ -186,7 +187,7 @@ defmodule PortalAPI.Client.DeviceTrust do
     })
   end
 
-  defp attest_validated(der, leaf, anchor_ids, subject) do
+  defp attest_validated(der, leaf, matched, subject) do
     with {:ok, serial} <- cert_serial(leaf),
          {:ok, issuer} <- cert_issuer(der),
          state =
@@ -211,7 +212,8 @@ defmodule PortalAPI.Client.DeviceTrust do
          not_after: not_after(leaf),
          device: state.device,
          matched_on: state.matched_on,
-         trust_anchor_certificate_ids: anchor_ids
+         trust_anchor_certificate_ids: matched |> Enum.map(& &1.id) |> Enum.uniq(),
+         trust_anchor_ids: matched |> Enum.map(& &1.trust_anchor_id) |> Enum.uniq()
        }}
     end
   end
@@ -266,9 +268,9 @@ defmodule PortalAPI.Client.DeviceTrust do
   defp validate_chain(leaf_der, anchors) do
     anchor_ders = Enum.map(anchors, & &1.der)
 
-    case anchors |> Enum.filter(&chains_to?(leaf_der, &1.der, anchor_ders)) |> Enum.map(& &1.id) do
+    case Enum.filter(anchors, &chains_to?(leaf_der, &1.der, anchor_ders)) do
       [] -> {:error, :untrusted_chain}
-      ids -> {:ok, Enum.uniq(ids)}
+      matched -> {:ok, matched}
     end
   end
 
@@ -825,7 +827,7 @@ defmodule PortalAPI.Client.DeviceTrust do
     def fetch_anchors(%Portal.Authentication.Subject{} = subject) do
       from(c in Portal.TrustAnchorCertificate,
         where: not c.system,
-        select: %{id: c.id, pem: c.pem}
+        select: %{id: c.id, trust_anchor_id: c.trust_anchor_id, pem: c.pem}
       )
       |> Safe.scoped(subject)
       |> Safe.all()
@@ -840,12 +842,12 @@ defmodule PortalAPI.Client.DeviceTrust do
 
     # One uploaded anchor may hold several certificates, so each DER carries the
     # row it came from.
-    defp decode_anchor_pem(%{id: id, pem: pem}) do
+    defp decode_anchor_pem(%{id: id, trust_anchor_id: trust_anchor_id, pem: pem}) do
       case X509.pem_decode(pem) do
         {:ok, entries} ->
           entries
           |> Enum.filter(&X509.certificate_entry?/1)
-          |> Enum.map(fn {_type, der, _info} -> %{id: id, der: der} end)
+          |> Enum.map(fn {_type, der, _info} -> %{id: id, trust_anchor_id: trust_anchor_id, der: der} end)
 
         {:error, _reason} ->
           []

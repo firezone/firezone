@@ -100,6 +100,12 @@ fn main() -> ExitCode {
                 );
 
                 ExitCode::from(EX_CONFIG)
+            } else if was_replaced(&e) {
+                tracing::info!(
+                    "Give each Gateway its own `FIREZONE_ID` and start the service again"
+                );
+
+                ExitCode::from(EX_CONFIG)
             } else {
                 ExitCode::FAILURE
             };
@@ -332,6 +338,12 @@ fn needs_new_token(e: &anyhow::Error) -> bool {
         .is_some_and(portal_socket::Error::requires_sign_in)
 }
 
+/// Returns whether a newer connection with our `FIREZONE_ID` took over our session.
+fn was_replaced(e: &anyhow::Error) -> bool {
+    e.any_downcast_ref::<portal_socket::Error>()
+        .is_some_and(|e| matches!(e, portal_socket::Error::Replaced))
+}
+
 fn tonic_otlp_exporter(
     endpoint: String,
 ) -> Result<opentelemetry_otlp::MetricExporter, anyhow::Error> {
@@ -548,6 +560,17 @@ mod tests {
 
         assert!(needs_new_token(&invalid_token));
         assert!(!needs_new_token(&unrelated));
+    }
+
+    #[test]
+    fn only_a_replaced_session_was_replaced() {
+        let replaced = anyhow::Error::new(portal_socket::Error::Replaced).context(EventloopFailed);
+        let invalid_token =
+            anyhow::Error::new(portal_socket::Error::InvalidToken).context(EventloopFailed);
+
+        assert!(was_replaced(&replaced));
+        assert!(!was_replaced(&invalid_token));
+        assert!(!needs_new_token(&replaced));
     }
 
     #[test]
