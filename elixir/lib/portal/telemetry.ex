@@ -876,19 +876,34 @@ defmodule Portal.Telemetry do
   end
 
   # The attributes recorded on a LiveView or LiveComponent metric's counter and on
-  # its duration histogram. Page view counters (mounts and handle_params) also
-  # carry the signed-in account. Their duration histograms leave it out: each
-  # histogram sample carries every bucket, so a per-account label would multiply
-  # their size many times over. Event metrics carry the event's tab, when it has one.
+  # its duration histogram.
+  #
+  # Page view counters (mounts and handle_params) also carry:
+  #   * the signed-in account. The duration histograms leave it out: each histogram
+  #     sample carries every bucket, so a per-account label would multiply their
+  #     size many times over.
+  #   * whether the render was connected. A full page load runs mount and
+  #     handle_params twice, once for the static HTML and once when the WebSocket
+  #     connects, while navigating within the portal only runs the connected one.
+  #     Counting connected renders gives one per page view, and static renders
+  #     that never connect are traffic that didn't open a WebSocket (bots, monitors).
+  #
+  # Event metrics carry the event's tab, when it has one.
   @doc false
   @spec liveview_metric_attributes(list(), map(), map()) :: %{
-          counter: %{optional(String.t()) => String.t()},
+          counter: %{optional(String.t()) => String.t() | boolean()},
           histogram: %{optional(String.t()) => String.t()}
         }
   def liveview_metric_attributes([:phoenix, :live_view, kind, :stop], metadata, config)
       when kind in [:mount, :handle_params] do
     attrs = %{"live_view" => inspect(metadata.socket.view), "node_name" => config.node_name}
-    %{counter: Map.merge(attrs, account_attributes(metadata.socket)), histogram: attrs}
+
+    counter =
+      attrs
+      |> Map.merge(account_attributes(metadata.socket))
+      |> Map.put("connected", connected_render?(metadata.socket))
+
+    %{counter: counter, histogram: attrs}
   end
 
   def liveview_metric_attributes([:phoenix, :live_view, :handle_event, :stop], metadata, config) do
@@ -917,6 +932,10 @@ defmodule Portal.Telemetry do
     do: %{"account_id" => id}
 
   def account_attributes(_socket), do: %{}
+
+  # Same as `Phoenix.LiveView.connected?/1`, which only accepts a `%Socket{}`.
+  defp connected_render?(%{transport_pid: pid}) when is_pid(pid), do: true
+  defp connected_render?(_socket), do: false
 
   @doc false
   @spec event_tab_attributes(map() | nil) :: %{optional(String.t()) => String.t()}

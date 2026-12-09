@@ -432,27 +432,43 @@ defmodule Portal.TelemetryTest do
     for kind <- [:mount, :handle_params] do
       test "puts the account on the #{kind} counter but not its histogram" do
         account_id = Ecto.UUID.generate()
-        socket = %{view: PortalWeb.Sites, assigns: %{subject: subject(account_id)}}
+        socket = %{view: PortalWeb.Sites, transport_pid: self(), assigns: %{subject: subject(account_id)}}
 
         assert Portal.Telemetry.liveview_metric_attributes(
                  [:phoenix, :live_view, unquote(kind), :stop],
                  %{socket: socket, params: %{}},
                  @config
                ) == %{
-                 counter: %{"live_view" => "PortalWeb.Sites", "node_name" => "test", "account_id" => account_id},
+                 counter: %{
+                   "live_view" => "PortalWeb.Sites",
+                   "node_name" => "test",
+                   "account_id" => account_id,
+                   "connected" => true
+                 },
                  histogram: %{"live_view" => "PortalWeb.Sites", "node_name" => "test"}
                }
       end
 
       test "leaves the account off a signed-out #{kind}" do
-        socket = %{view: PortalWeb.SignUp, assigns: %{}}
+        socket = %{view: PortalWeb.SignUp, transport_pid: self(), assigns: %{}}
         attrs = %{"live_view" => "PortalWeb.SignUp", "node_name" => "test"}
 
         assert Portal.Telemetry.liveview_metric_attributes(
                  [:phoenix, :live_view, unquote(kind), :stop],
                  %{socket: socket, params: %{}},
                  @config
-               ) == %{counter: attrs, histogram: attrs}
+               ) == %{counter: Map.put(attrs, "connected", true), histogram: attrs}
+      end
+
+      test "marks a static #{kind} render as not connected, on the counter only" do
+        socket = %{view: PortalWeb.SignUp, transport_pid: nil, assigns: %{}}
+        attrs = %{"live_view" => "PortalWeb.SignUp", "node_name" => "test"}
+
+        assert Portal.Telemetry.liveview_metric_attributes(
+                 [:phoenix, :live_view, unquote(kind), :stop],
+                 %{socket: socket, params: %{}},
+                 @config
+               ) == %{counter: Map.put(attrs, "connected", false), histogram: attrs}
       end
     end
 
