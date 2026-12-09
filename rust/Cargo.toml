@@ -94,7 +94,7 @@ edition = "2024"
 
 [workspace.dependencies]
 admx-macro = { path = "gui-client/admx-macro" }
-afl = "0.18.2"
+afl = "0.19.0"
 anyhow = { package = "anyhow-ext", path = "libs/anyhow-ext" }
 arbitrary = "1.4.2"
 arboard = { version = "3.6.1", default-features = false }
