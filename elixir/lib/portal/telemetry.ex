@@ -3,6 +3,18 @@ defmodule Portal.Telemetry do
   import Telemetry.Metrics
   require Logger
 
+  # Values of the `tab` param that LiveView and LiveComponent events may be tagged
+  # with. The param comes from the client, so only known tabs are recorded and
+  # anything else becomes "other", keeping the metric's attribute values bounded.
+  # Add a tab here when adding one to the UI, or it is counted as "other".
+  @event_tabs ~w[
+    authorizations certificates cli client_sessions console curl custom-instructions
+    debian debian-instructions devices docker docker-instructions gateways groups
+    identities json linux macos members overview portal portal_sessions posture
+    resources revocation simple systemd systemd-instructions terraform
+    terraform-instructions tokens ui windows
+  ]
+
   @metric_groups %{
     http: %{
       handler_id: "portal-http-metrics",
@@ -806,11 +818,15 @@ defmodule Portal.Telemetry do
   @doc false
   @spec handle_liveview_event_metric(list(), map(), map(), map()) :: :ok
   def handle_liveview_event_metric([:phoenix, :live_view, :handle_event, :stop], measurements, metadata, config) do
-    attrs = %{
-      "live_view" => inspect(metadata.socket.view),
-      "event" => metadata.event,
-      "node_name" => config.node_name
-    }
+    attrs =
+      Map.merge(
+        %{
+          "live_view" => inspect(metadata.socket.view),
+          "event" => metadata.event,
+          "node_name" => config.node_name
+        },
+        event_tab_attributes(metadata[:params])
+      )
 
     duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
     meter = :opentelemetry_experimental.get_meter()
@@ -827,11 +843,15 @@ defmodule Portal.Telemetry do
         metadata,
         config
       ) do
-    attrs = %{
-      "component" => inspect(metadata.component),
-      "event" => metadata.event,
-      "node_name" => config.node_name
-    }
+    attrs =
+      Map.merge(
+        %{
+          "component" => inspect(metadata.component),
+          "event" => metadata.event,
+          "node_name" => config.node_name
+        },
+        event_tab_attributes(metadata[:params])
+      )
 
     duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
     meter = :opentelemetry_experimental.get_meter()
@@ -841,6 +861,12 @@ defmodule Portal.Telemetry do
     :otel_histogram.record(ctx, meter, :"phoenix.live_component.handle_event.duration", duration_ms, attrs)
     :ok
   end
+
+  @doc false
+  @spec event_tab_attributes(map() | nil) :: %{optional(String.t()) => String.t()}
+  def event_tab_attributes(%{"tab" => tab}) when tab in @event_tabs, do: %{"tab" => tab}
+  def event_tab_attributes(%{"tab" => _tab}), do: %{"tab" => "other"}
+  def event_tab_attributes(_params), do: %{}
 
   @doc false
   @spec handle_channel_metric(list(), map(), map(), map()) :: :ok

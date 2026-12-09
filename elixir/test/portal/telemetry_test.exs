@@ -422,6 +422,61 @@ defmodule Portal.TelemetryTest do
                  @config
                )
     end
+
+    test "returns :ok for tab events from a LiveView and a LiveComponent" do
+      assert :ok =
+               Portal.Telemetry.handle_liveview_event_metric(
+                 [:phoenix, :live_view, :handle_event, :stop],
+                 %{duration: 1_000},
+                 %{socket: %{view: PortalWeb.Actors}, event: "change_tab", params: %{"tab" => "groups"}},
+                 @config
+               )
+
+      assert :ok =
+               Portal.Telemetry.handle_liveview_event_metric(
+                 [:phoenix, :live_component, :handle_event, :stop],
+                 %{duration: 1_000},
+                 %{component: PortalWeb.GettingStarted, event: "client_tab", params: %{"tab" => "macos"}},
+                 @config
+               )
+    end
+  end
+
+  describe "event_tab_attributes/1" do
+    test "tags a known tab" do
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => "groups"}) == %{"tab" => "groups"}
+    end
+
+    test "records an unknown or non-string tab as other" do
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => "<script>"}) == %{"tab" => "other"}
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => String.duplicate("a", 500)}) == %{"tab" => "other"}
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => %{"nested" => "groups"}}) == %{"tab" => "other"}
+    end
+
+    test "adds nothing when the event has no tab" do
+      assert Portal.Telemetry.event_tab_attributes(%{"id" => "123"}) == %{}
+      assert Portal.Telemetry.event_tab_attributes(%{}) == %{}
+      assert Portal.Telemetry.event_tab_attributes(nil) == %{}
+    end
+
+    # Tabs named in templates are the common case; dynamic tab lists (Getting
+    # started, setup instructions) are covered by the allowlist directly.
+    test "knows every tab named in a portal template" do
+      tabs =
+        Path.wildcard("lib/portal_web/**/*.ex")
+        |> Enum.flat_map(fn path ->
+          Regex.scan(~r/(?:phx-value-tab|\btab)="([^"]+)"/, File.read!(path), capture: :all_but_first)
+        end)
+        |> List.flatten()
+        |> Enum.uniq()
+
+      assert tabs != []
+
+      for tab <- tabs do
+        assert Portal.Telemetry.event_tab_attributes(%{"tab" => tab}) == %{"tab" => tab},
+               "tab #{inspect(tab)} is used in a template but missing from Portal.Telemetry's @event_tabs"
+      end
+    end
   end
 
   describe "handle_channel_metric/4" do
