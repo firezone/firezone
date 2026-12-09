@@ -268,6 +268,7 @@ skip = [
     "itertools", # ingot-macros 0.2 uses itertools 0.15; our crates are on 0.14. Build-time only, as ingot-macros is a proc-macro.
     "jni-sys",
     "linux-raw-sys",
+    "lock_api", # See `parking_lot`; dashmap 6 also depends on 0.4 directly (and `parking_lot_core` 0.9).
     "mach2", # smbios-lib 0.9.4 uses mach2 0.6; its own io-kit-sys 0.5 dependency is still on 0.5.
     "nom",
     "objc2", # AccessKit's macOS adapter (Freya) is on objc2 0.5; winit and `rfd` are on 0.6.
@@ -275,6 +276,8 @@ skip = [
     "objc2-foundation",
     "objc2-ui-kit",
     "object",
+    "parking_lot", # arboard, generational-box (Freya), hickory, moka and tracing-subscriber are still on 0.12.
+    "parking_lot_core",
     "png",
     "quick-error",
     "rand",
