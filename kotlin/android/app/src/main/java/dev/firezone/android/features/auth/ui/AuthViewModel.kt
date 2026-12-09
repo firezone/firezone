@@ -63,6 +63,10 @@ internal class AuthViewModel
                 is AuthCallbackOutcome.Error -> {
                     ViewAction.AuthFlowError(outcome.errors)
                 }
+
+                is AuthCallbackOutcome.Unsolicited -> {
+                    ViewAction.AuthFlowError(listOf(outcome.reason))
+                }
             }
 
         fun cancelAuthFlow() {

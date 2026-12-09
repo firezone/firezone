@@ -22,6 +22,7 @@ use std::{
 use std::{future, iter, mem};
 use tokio::sync::{mpsc, watch};
 use tun::Tun;
+use tunnel::DropReason;
 use tunnel::messages::client::{
     Authorization, AuthorizationCreated, AuthorizationCreationFailed, ClientDeviceAccessAuthorized,
     ClientDeviceAccessDenied, ClientIceCandidateError, ClientIceCandidates, ClientRejectAccess,
@@ -30,7 +31,6 @@ use tunnel::messages::client::{
     InitClient, Peer, PublicKeyChanged, ResourceAuthorization, ResourceFiltersUpdated,
 };
 use tunnel::messages::{IngestToken, RelaysPresence, SnownetCapabilities};
-use tunnel::unroutable_packet::RoutingError;
 use tunnel::{ClientEvent, ClientTunnel, DnsResourceRecord, IpConfig, TunConfig, TunnelError};
 
 /// In-memory cache for DNS resource records.
@@ -67,7 +67,8 @@ pub struct Eventloop {
     /// uploads disabled.
     local_flow_logs: bool,
 
-    metrics_exporter: otel_metrics_export::Exporter,
+    metrics_exporter: otel_metrics_export::ExporterHandle,
+    uptime: otel_instruments::Uptime,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -80,8 +81,6 @@ pub struct Eventloop {
     portal_cmd_tx: mpsc::Sender<PortalCommand>,
 
     logged_permission_denied: bool,
-
-    tunnel_errors: opentelemetry::metrics::Counter<u64>,
 }
 
 /// Commands that can be sent to the [`Eventloop`].
@@ -171,7 +170,7 @@ impl Eventloop {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
-        metrics_exporter: otel_metrics_export::Exporter,
+        metrics_exporter: otel_metrics_export::ExporterHandle,
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -189,6 +188,7 @@ impl Eventloop {
         let (portal_event_tx, portal_event_rx) = mpsc::channel(128);
         let (portal_cmd_tx, portal_cmd_rx) = mpsc::channel(128);
         let clock = Clock::new();
+        let uptime = otel_instruments::Uptime::new(clock.now());
 
         let mut tunnel = ClientTunnel::new(
             tcp_socket_factory.clone(),
@@ -221,10 +221,10 @@ impl Eventloop {
             resolver_bypass,
             flow_logs_dir,
             local_flow_logs,
+            uptime,
             metrics_exporter,
             cmd_rx,
             logged_permission_denied: false,
-            tunnel_errors: otel_instruments::tunnel_errors(),
             portal_event_rx,
             portal_thread,
             portal_cmd_tx,
@@ -251,6 +251,7 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
                     self.shut_down_tunnel().await?;
+                    self.flush_metrics().await;
 
                     return Ok(());
                 }
@@ -261,10 +262,28 @@ impl Eventloop {
 
                     // Ignore error from shutdown to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
+                    self.flush_metrics().await;
 
                     return Err(e);
                 }
             }
+        }
+    }
+
+    /// Performs a final flush of all metrics recorded up until now.
+    ///
+    /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
+    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour.
+    /// The returned future waits until the portal thread has stopped and the flush has completed.
+    fn flush_metrics(mut self) -> impl Future<Output = ()> {
+        self.uptime.record(self.clock.now(), Duration::ZERO);
+
+        let portal_thread = self.portal_thread;
+        let metrics_exporter = self.metrics_exporter;
+
+        async move {
+            let _ = portal_thread.await;
+            metrics_exporter.flush().await;
         }
     }
 
@@ -282,6 +301,8 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
+                self.uptime.record(now, late_by);
+
                 if late_by >= Duration::from_secs(30) {
                     let result = self
                         .handle_eventloop_command(Command::Reset(format!(
@@ -546,11 +567,6 @@ impl Eventloop {
 
     fn handle_tunnel_error(&mut self, mut e: TunnelError) -> Result<()> {
         for e in e.drain() {
-            self.tunnel_errors.add(
-                1,
-                &otel_attributes::error_layers_with(&e, tunnel_error_label),
-            );
-
             if e.any_downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
             {
@@ -572,14 +588,14 @@ impl Eventloop {
             }
 
             if e.any_downcast_ref::<tunnel::UnroutablePacket>()
-                .is_some_and(|e| e.reason() == RoutingError::RoutingLoop)
+                .is_some_and(|e| e.reason() == DropReason::RoutingLoop)
                 && telemetry::feature_flags::fail_on_routing_loop()
             {
                 return Err(e);
             }
 
-            if let Some(e) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
-                tracing::debug!(src = %e.source(), dst = %e.destination(), proto = %e.proto(), "{e:#}");
+            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+                tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }
 
@@ -971,10 +987,6 @@ impl Eventloop {
             return Poll::Ready(CombinedEvent::Portal(event));
         }
 
-        if let Poll::Ready(e) = self.metrics_exporter.poll_thread_stopped(cx) {
-            tracing::info!("Metrics export stopped: {e:#}");
-        }
-
         if let Poll::Ready(result) = self.portal_thread.poll_unpin(cx) {
             return Poll::Ready(CombinedEvent::PortalThreadStopped(result));
         }
@@ -1059,8 +1071,6 @@ async fn portal_socket_event_loop(
     let ips = resolve_portal_host_ips(&bootstrap_dns_client, portal.host()).await;
     portal.connect(ips, Duration::ZERO, public_key.clone());
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         // We process commands from the channel first (i.e. it is polled first) to update the DNS servers as quickly as possible.
         // This allows `Hiccup` events to use the updated `BootstrapDnsClient` to resolve the domain.
@@ -1113,7 +1123,6 @@ async fn portal_socket_event_loop(
                     body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
-                hiccups.add(1, &otel_attributes::error_layers(&error));
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
@@ -1173,11 +1182,6 @@ fn parse_portal_domain(domain: &str) -> Option<dns_types::DomainName> {
             tracing::warn!(%domain, "Portal sent malformed device pool domain: {}", logging::err_with_src(e));
         })
         .ok()
-}
-
-fn tunnel_error_label(e: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    e.downcast_ref::<tunnel::UnknownConnection>()
-        .map(|e| e.metric_label())
 }
 
 #[cfg(test)]

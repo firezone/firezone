@@ -13,6 +13,8 @@ defmodule PortalAPI.Schemas.PoolMember do
                :actor_id,
                :attested?,
                :attested_until,
+               :certificate_until,
+               :trust_anchor_ids,
                :token_id,
                :device_serial,
                :device_uuid,

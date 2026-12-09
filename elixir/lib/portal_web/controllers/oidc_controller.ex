@@ -2345,7 +2345,7 @@ defmodule PortalWeb.OIDCController do
       |> Safe.unscoped()
       |> Safe.update()
       |> case do
-        {:ok, identity} -> {:ok, Safe.preload(identity, [:actor, :account])}
+        {:ok, identity} -> {:ok, preload_actor_and_account(identity)}
         error -> error
       end
     end
@@ -2429,7 +2429,7 @@ defmodule PortalWeb.OIDCController do
       end)
       |> case do
         {:ok, {:verified, %ExternalIdentity{} = identity, pending_identity_ids}} ->
-          {:ok, Safe.preload(identity, [:actor, :account]), pending_identity_ids}
+          {:ok, preload_actor_and_account(identity), pending_identity_ids}
 
         {:ok, :invalid_code} ->
           {:error, :invalid_code}
@@ -2598,7 +2598,7 @@ defmodule PortalWeb.OIDCController do
           {:error, :actor_not_found}
 
         {_, [%ExternalIdentity{} = identity]} ->
-          {:ok, Safe.preload(identity, [:actor, :account])}
+          {:ok, preload_actor_and_account(identity)}
       end
     end
 
@@ -2781,6 +2781,15 @@ defmodule PortalWeb.OIDCController do
           _ ->
             reraise e, __STACKTRACE__
         end
+    end
+
+    # Actors are keyed by (account_id, id), so the preload is scoped to the account to look
+    # the actor up by its primary key.
+    defp preload_actor_and_account(%ExternalIdentity{account_id: account_id} = identity) do
+      Safe.preload(identity, [
+        :account,
+        actor: from(a in Portal.Actor, where: a.account_id == ^account_id)
+      ])
     end
 
     defp atomize_profile_attrs(attrs) do

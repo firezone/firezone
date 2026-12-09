@@ -65,7 +65,6 @@ defmodule Portal.PubSub do
             | :resources
             | :sites
             | :site_devices
-            | :x509_auth_providers
 
     @spec subscribe(String.t()) :: :ok | {:error, term()}
     def subscribe(account_id) do

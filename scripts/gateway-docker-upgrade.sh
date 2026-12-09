@@ -2,9 +2,11 @@
 
 set -eu
 
-TARGET_IMAGE="ghcr.io/firezone/gateway:1"
+IMAGE_REPOSITORY="ghcr.io/firezone/gateway"
+TARGET_IMAGE=${FIREZONE_IMAGE:-"$IMAGE_REPOSITORY:1"}
 
-CURRENTLY_RUNNING=$(docker ps --format "{{.Names}} {{.Image}}" | grep -e "$TARGET_IMAGE" | awk '{print $1}')
+# Match any tag, so a Gateway moved to another tag with FIREZONE_IMAGE is still upgraded later.
+CURRENTLY_RUNNING=$(docker ps --format "{{.Names}} {{.Image}}" | grep -e " $IMAGE_REPOSITORY:" | awk '{print $1}')
 if [ "$CURRENTLY_RUNNING" == "" ]; then
     echo "No Firezone gateway found running on this system. Exiting."
     exit 1

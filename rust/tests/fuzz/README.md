@@ -5,7 +5,7 @@ One executable exercises four targets, each with its own corpus:
 - `ip-packet`: packet parsing and mutation.
 - `relay`: the [relay simulation](../simulation/README.md), a relay client and a relay checked against a model.
 - `tunnel`: the [tunnel simulation](../simulation/README.md), checked against a model.
-- `x509-claims`: certificate parsing and identity claims.
+- `managed-certificate-claims`: certificate parsing and identity claims.
 
 ## Execution model
 
@@ -16,6 +16,7 @@ In-memory state left by one input cannot affect another; external state is not r
 Replay runs saved inputs in persistent batches for speed, using the same target functions and assertions as discovery.
 Any failing input fails the replay.
 Because replay retains process state between inputs, it checks regressions but does not establish discovery determinism.
+The determinism check instead replays a sample of inputs, each alone in a fresh process, and requires every copy to consume identical randomness.
 
 ## Corpora
 
@@ -47,6 +48,12 @@ mise run //rust/tests/fuzz:replay ip-packet --repeat 100
 
 Discovery requires `--seconds` and accepts `--workers`; replay reports iterations per second.
 For local discovery, follow AFL++'s startup diagnostics for host configuration.
+The discovery build uses AFL++ LLVM plugins, which need `llvm-config` matching the pinned nightly toolchain's LLVM (23):
+
+```console
+LLVM_CONFIG=llvm-config-23 cargo afl config --update --force --tag v5.03c
+LLVM_CONFIG=llvm-config-23 cargo afl config --build --plugins --force
+```
 
 To minimize and investigate a saved crash:
 

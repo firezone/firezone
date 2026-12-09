@@ -212,7 +212,7 @@ fn main() {
 }
 
 fn try_main() -> Result<()> {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow!("Failed to install default crypto provider"))?;
 
@@ -308,7 +308,7 @@ fn try_main() -> Result<()> {
     let mut dns_controller = DnsController { dns_control_method };
     // Deactivate Firezone DNS control in case the system or Tunnel service crashed
     // and we need to recover. <https://github.com/firezone/firezone/issues/4899>
-    dns_controller.deactivate()?;
+    dns_controller.deactivate();
 
     let rt = async_runtime::current_thread()?;
 
@@ -426,7 +426,7 @@ fn try_main() -> Result<()> {
             Arc::new(UdpSocketFactory::default()),
             portal,
             config,
-            metrics_exporter,
+            metrics_exporter.handle(),
         );
 
         analytics::new_session(firezone_id.clone(), cli.api_url.to_string());
@@ -521,8 +521,12 @@ fn try_main() -> Result<()> {
 
         drop(session);
 
-        // Drain the event-stream to allow the event-loop to gracefully shutdown.
-        let _ = tokio::time::timeout(Duration::from_secs(1), event_stream.drain()).await;
+        // Drain the event-stream to allow the event-loop to gracefully shutdown, then flush the metrics.
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            event_stream.drain().await;
+            metrics_exporter.await;
+        })
+        .await;
 
         telemetry::stop();
 

@@ -50,6 +50,7 @@ pub struct Eventloop {
     account_slug: account_slug::Cache,
 
     metrics_exporter: otel_metrics_export::Exporter,
+    uptime: otel_instruments::Uptime,
 
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
@@ -63,7 +64,6 @@ pub struct Eventloop {
 
     logged_permission_denied: bool,
 
-    tunnel_errors: opentelemetry::metrics::Counter<u64>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
 }
 
@@ -108,6 +108,7 @@ impl Eventloop {
             )
         });
 
+        let uptime = otel_instruments::Uptime::new(clock.now());
         Ok(Self {
             clock,
             tunnel: Some(tunnel),
@@ -116,13 +117,13 @@ impl Eventloop {
             flow_logs_dir,
             local_flow_logs,
             account_slug,
+            uptime,
             metrics_exporter,
             resolve_tasks: futures_bounded::FuturesTupleSet::new(
                 || futures_bounded::Delay::tokio(DNS_RESOLUTION_TIMEOUT),
                 1000,
             ),
             logged_permission_denied: false,
-            tunnel_errors: otel_instruments::tunnel_errors(),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
             portal_event_rx,
             portal_thread,
@@ -148,16 +149,35 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
                     self.shut_down_tunnel().await?;
+                    self.flush_metrics().await;
 
                     return Ok(());
                 }
                 Err(e) => {
                     // Ignore shutdown error here to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
+                    self.flush_metrics().await;
 
                     return Err(e);
                 }
             }
+        }
+    }
+
+    /// Performs a final flush of all metrics recorded up until now.
+    ///
+    /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
+    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
+    /// The returned future waits until that flush has completed.
+    fn flush_metrics(mut self) -> impl Future<Output = ()> {
+        self.uptime.record(self.clock.now(), Duration::ZERO);
+
+        let portal_thread = self.portal_thread;
+        let metrics_exporter = self.metrics_exporter;
+
+        async move {
+            let _ = portal_thread.await;
+            metrics_exporter.await;
         }
     }
 
@@ -209,6 +229,8 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
+                self.uptime.record(now, late_by);
+
                 if late_by >= Duration::from_secs(30) {
                     tracing::info!(?late_by, "Event loop ran late");
                 }
@@ -364,11 +386,6 @@ impl Eventloop {
 
     fn handle_tunnel_error(&mut self, mut e: TunnelError) -> Result<()> {
         for e in e.drain() {
-            self.tunnel_errors.add(
-                1,
-                &otel_attributes::error_layers_with(&e, tunnel_error_label),
-            );
-
             if e.any_downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
             {
@@ -389,8 +406,8 @@ impl Eventloop {
                 return Err(e);
             }
 
-            if let Some(e) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
-                tracing::debug!(src = %e.source(), dst = %e.destination(), proto = %e.proto(), "{e:#}");
+            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+                tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }
 
@@ -689,8 +706,6 @@ async fn portal_socket_event_loop(
     let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
     portal.connect(ips, Duration::ZERO, public_key.clone());
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
             Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
@@ -717,7 +732,6 @@ async fn portal_socket_event_loop(
                     body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
-                hiccups.add(1, &otel_attributes::error_layers(&error));
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
@@ -776,9 +790,4 @@ async fn resolve_portal_host_ips(resolver: &TokioResolver, host: String) -> Vec<
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .map(|ips| ips.iter().collect())
         .unwrap_or_default()
-}
-
-fn tunnel_error_label(e: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    e.downcast_ref::<tunnel::UnknownConnection>()
-        .map(|e| e.metric_label())
 }

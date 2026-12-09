@@ -81,7 +81,7 @@ impl Session {
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         config: SessionConfig,
-        metrics_exporter: otel_metrics_export::Exporter,
+        metrics_exporter: otel_metrics_export::ExporterHandle,
     ) -> (Self, EventStream) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let event_stream = EventStream::new(

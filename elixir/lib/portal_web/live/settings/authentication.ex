@@ -54,10 +54,7 @@ defmodule PortalWeb.Settings.Authentication do
 
   def mount(_params, _session, socket) do
     socket =
-      assign(socket,
-        page_title: "Authentication",
-        x509_auth_enabled?: Portal.Features.enabled?(:x509_auth)
-      )
+      assign(socket, page_title: "Authentication")
 
     if connected?(socket) do
       :ok = Portal.PubSub.Changes.subscribe(socket.assigns.account.id, :client_tokens)
@@ -740,7 +737,6 @@ defmodule PortalWeb.Settings.Authentication do
       else:
         assign(socket,
           providers: nil,
-          has_trust_anchors?: false,
           verification_error: nil,
           verified_domains: [],
           pending_confirm: nil,
@@ -750,15 +746,11 @@ defmodule PortalWeb.Settings.Authentication do
 
   defp init(socket) do
     providers =
-      Database.list_all_providers(
-        socket.assigns.subject,
-        socket.assigns.x509_auth_enabled?
-      )
+      Database.list_all_providers(socket.assigns.subject)
       |> Database.enrich_with_session_counts(socket.assigns.subject)
 
     assign(socket,
       providers: providers,
-      has_trust_anchors?: Database.has_trust_anchors?(socket.assigns.subject),
       verification_error: nil,
       verified_domains: [],
       pending_confirm: nil,
@@ -825,7 +817,6 @@ defmodule PortalWeb.Settings.Authentication do
                 type={provider_type(provider)}
                 account={@account}
                 provider={provider}
-                has_trust_anchors?={@has_trust_anchors?}
                 pending_confirm={@pending_confirm}
                 open_provider_actions_id={@open_provider_actions_id}
               />
@@ -837,7 +828,7 @@ defmodule PortalWeb.Settings.Authentication do
         <div
           id="add-provider-panel"
           class={[
-            "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+            "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
             "bg-elevated border-l border-border-strong",
             "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
             "transition-transform duration-200 ease-in-out",
@@ -986,7 +977,7 @@ defmodule PortalWeb.Settings.Authentication do
       <div
         id="edit-provider-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -1096,19 +1087,6 @@ defmodule PortalWeb.Settings.Authentication do
               </span>
             </div>
             <div class="font-mono text-[10px] text-subtle mt-0.5">{@provider.id}</div>
-            <p
-              :if={@type == "x509" and not @has_trust_anchors?}
-              class="flex items-start gap-1.5 mt-1.5 max-w-md text-xs text-warning"
-            >
-              <Core.icon name="ri-error-warning-line" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>
-                No devices will be able to use this authentication provider until you add one or more
-                <Navigation.link
-                  navigate={~p"/#{@account}/settings/trust_anchors"}
-                  class="underline hover:no-underline"
-                >Trust Anchors</Navigation.link>.
-              </span>
-            </p>
           </div>
         </div>
       </td>
@@ -1215,13 +1193,13 @@ defmodule PortalWeb.Settings.Authentication do
             </td>
             <td class="px-6 py-3">
               <div class="flex items-center gap-2.5 text-xs text-body tabular-nums">
-                <span :if={@type != "x509"}>
+                <span>
                   <span class="font-medium text-heading">
                     {@provider.portal_sessions_count}
                   </span>
                   portal
                 </span>
-                <span :if={@type != "x509"} class="w-px h-3 bg-border-strong shrink-0"></span>
+                <span class="w-px h-3 bg-border-strong shrink-0"></span>
                 <span>
                   <span class="font-medium text-heading">
                     {@provider.client_tokens_count}
@@ -1254,15 +1232,14 @@ defmodule PortalWeb.Settings.Authentication do
                     <Core.icon name="ri-star-fill" class="w-3.5 h-3.5 shrink-0" /> Remove default
                   </button>
                   <button
-                    :if={@show_default_action and not @can_be_default}
+                    :if={not @can_be_default}
                     disabled
                     class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left text-subtle cursor-default"
                   >
                     <Core.icon name="ri-star-line" class="w-3.5 h-3.5 shrink-0" /> Make default
                   </button>
-                  <div :if={@show_default_action} class="my-1 border-t border-border"></div>
+                  <div class="my-1 border-t border-border"></div>
                   <Navigation.link
-                    :if={@can_be_edited}
                     patch={~p"/#{@account}/settings/authentication/#{@type}/#{@provider.id}/edit"}
                     class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
                   >
@@ -1329,9 +1306,7 @@ defmodule PortalWeb.Settings.Authentication do
     %{
       is_default: provider_default?(provider),
       can_be_default: provider_action_allowed?(type),
-      show_default_action: type != "x509",
       can_be_deleted: provider_action_allowed?(type),
-      can_be_edited: type != "x509",
       has_sessions: provider_has_sessions?(provider),
       is_pending_toggle: pending_state == :toggle,
       is_pending_delete: pending_state == :delete,
@@ -1344,7 +1319,7 @@ defmodule PortalWeb.Settings.Authentication do
 
   defp provider_default?(provider), do: Map.get(provider, :is_default, false)
 
-  defp provider_action_allowed?(type), do: type not in ["email_otp", "userpass", "x509"]
+  defp provider_action_allowed?(type), do: type not in ["email_otp", "userpass"]
 
   defp provider_has_sessions?(provider) do
     provider.client_tokens_count > 0 or provider.portal_sessions_count > 0 or
@@ -2193,7 +2168,7 @@ defmodule PortalWeb.Settings.Authentication do
       socket.assigns.providers
       |> Enum.find(fn provider -> provider.id == provider_id end)
 
-    with true <- provider_type(provider) not in ["email_otp", "userpass", "x509"],
+    with true <- provider_type(provider) not in ["email_otp", "userpass"],
          {:ok, _result} <- Database.set_default_provider(provider, socket.assigns) do
       socket =
         socket
@@ -2315,12 +2290,12 @@ defmodule PortalWeb.Settings.Authentication do
   defp stale_event?(_event, _assigns), do: false
 
   defmodule Database do
-    alias Portal.{AuthProvider, EmailOTP, X509, Userpass, OIDC, Entra, Google, GitHub, Okta, Safe}
+    alias Portal.{AuthProvider, EmailOTP, Userpass, OIDC, Entra, Google, GitHub, Okta, Safe}
     import Ecto.Query
     import Ecto.Changeset
 
-    def list_all_providers(subject, include_x509?) do
-      providers = [
+    def list_all_providers(subject) do
+      [
         EmailOTP.AuthProvider |> Safe.scoped(subject) |> Safe.all(),
         Userpass.AuthProvider |> Safe.scoped(subject) |> Safe.all(),
         Google.AuthProvider |> Safe.scoped(subject) |> Safe.all(),
@@ -2329,22 +2304,7 @@ defmodule PortalWeb.Settings.Authentication do
         Okta.AuthProvider |> Safe.scoped(subject) |> Safe.all(),
         OIDC.AuthProvider |> Safe.scoped(subject) |> Safe.all()
       ]
-
-      providers =
-        if include_x509? do
-          [X509.AuthProvider |> Safe.scoped(subject) |> Safe.all() | providers]
-        else
-          providers
-        end
-
-      providers
       |> List.flatten()
-    end
-
-    def has_trust_anchors?(subject) do
-      from(t in Portal.TrustAnchorCertificate, where: not t.system)
-      |> Safe.scoped(subject)
-      |> Safe.exists?()
     end
 
     def get_provider!(schema, id, subject) do
@@ -2364,8 +2324,6 @@ defmodule PortalWeb.Settings.Authentication do
       |> Safe.scoped(subject)
       |> Safe.update()
     end
-
-    def delete_provider!(%X509.AuthProvider{}, _subject), do: {:error, :cannot_delete}
 
     def delete_provider!(provider, subject) do
       # Delete the parent auth_provider, which will CASCADE delete the child and tokens

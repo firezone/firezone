@@ -43,6 +43,7 @@ internal class CustomUriViewModel
             when (val outcome = authCallbackHandler.handle(intent.data)) {
                 is AuthCallbackOutcome.Success -> ViewAction.AuthFlowComplete
                 is AuthCallbackOutcome.Error -> ViewAction.AuthFlowError(outcome.errors)
+                is AuthCallbackOutcome.Unsolicited -> ViewAction.Ignored
             }
 
         fun clearAction() {
@@ -55,6 +56,8 @@ internal class CustomUriViewModel
 
         internal sealed class ViewAction {
             data object AuthFlowComplete : ViewAction()
+
+            data object Ignored : ViewAction()
 
             data class AuthFlowError(
                 val errors: Iterable<String>,

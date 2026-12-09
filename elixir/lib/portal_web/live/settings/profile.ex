@@ -40,7 +40,6 @@ defmodule PortalWeb.Settings.Profile do
     <div class="flex flex-col h-full">
       <%!-- Profile header --%>
       <div class="relative overflow-hidden px-6 pt-6 pb-5 border-b border-border">
-        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand opacity-50"></div>
         <div class="flex items-center gap-5">
           <Core.icon name="ri-user-line" class="shrink-0 w-16 h-16 text-brand" />
           <div class="flex-1 min-w-0">

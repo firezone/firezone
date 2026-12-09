@@ -5,6 +5,7 @@ defmodule Portal.Changes.Hooks.ExternalIdentitiesTest do
   import Portal.ActorFixtures
   import Portal.AuthProviderFixtures
   import Portal.IdentityFixtures
+  import Portal.OAuthFixtures
   import Portal.PortalSessionFixtures
   import Portal.TokenFixtures
 
@@ -69,6 +70,27 @@ defmodule Portal.Changes.Hooks.ExternalIdentitiesTest do
 
       assert :ok == on_delete(0, old_data)
       assert Repo.get_by(Portal.PortalSession, id: portal_session.id) == nil
+    end
+
+    test "deletes OAuth tokens for the matching issuer and actor" do
+      account = account_fixture()
+      actor = admin_actor_fixture(account: account)
+      oidc_provider = oidc_provider_fixture(account: account, issuer: "https://auth.example.com")
+
+      {token, _encoded, _refresh} =
+        oauth_token_fixture(account: account, actor: actor, auth_provider: oidc_provider.auth_provider)
+
+      {other_token, _encoded, _refresh} = oauth_token_fixture(account: account, actor: actor)
+
+      old_data = %{
+        "account_id" => account.id,
+        "actor_id" => actor.id,
+        "issuer" => "https://auth.example.com"
+      }
+
+      assert :ok == on_delete(0, old_data)
+      refute Repo.get_by(Portal.OAuthToken, account_id: account.id, id: token.id)
+      assert Repo.get_by(Portal.OAuthToken, account_id: account.id, id: other_token.id)
     end
 
     test "does not delete client tokens for a different actor" do

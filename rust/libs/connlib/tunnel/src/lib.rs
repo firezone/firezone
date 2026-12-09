@@ -11,13 +11,14 @@
 #![cfg_attr(test, allow(clippy::print_stdout))]
 #![cfg_attr(test, allow(clippy::print_stderr))]
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, ErrorExt as _, Result};
 use connlib_model::PublicKey;
 use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
 use io::{CryptoWorkers, Io};
 use jiff::Timestamp;
-use packet_counts::{DroppedTunPackets, TunPacketCounts, UdpPacketCounts};
+use otel_instruments::{Direction, DroppedPackets, Interface, TunPacketCounts, UdpPacketCounts};
+use packet_counts::ip_version;
 use prefetch::IteratorExt as _;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use sockets::Sockets;
@@ -43,7 +44,7 @@ pub use io::TunChannelClosed;
 pub use resolver::DnsResolverThreadStopped;
 pub use resolver::{ResolverControl, ResolverQuery, ResolverTaskEnds};
 pub use snownet::UnknownConnection;
-pub use sockets::{SocketThreadEnds, UdpSocketThreadStopped};
+pub use sockets::{DEFAULT_LISTEN_PORT, SocketThreadEnds, UdpSocketThreadStopped};
 pub use utils::turn;
 
 /// How many times we will at most loop before force-yielding from [`Tunnel::poll_next_event`].
@@ -114,7 +115,7 @@ pub struct Tunnel<TRoleState> {
 
     packet_counter: opentelemetry::metrics::Counter<u64>,
     socket_rebinds: opentelemetry::metrics::Counter<u64>,
-    dropped_tun_packets: DroppedTunPackets,
+    dropped_packets: DroppedPackets,
 
     /// The local IPs advertised as host candidates on our UDP port.
     additional_host_candidates: Vec<IpAddr>,
@@ -149,9 +150,9 @@ impl<TRoleState> Tunnel<TRoleState> {
                 tcp,
                 udp,
             ),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
-            dropped_tun_packets: DroppedTunPackets::new(),
+            dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         };
@@ -334,7 +335,7 @@ impl ClientTunnel {
     ) -> Self {
         Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone()),
+                Sockets::new(udp_socket_factory.clone(), DEFAULT_LISTEN_PORT),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
@@ -351,9 +352,9 @@ impl ClientTunnel {
                 now,
                 anchor,
             ),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
-            dropped_tun_packets: DroppedTunPackets::new(),
+            dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
@@ -416,7 +417,6 @@ impl ClientTunnel {
         while let Some(mut tick) = budget.next() {
             let mut udp_received = UdpPacketCounts::receive(&self.packet_counter);
             let mut tun_received = TunPacketCounts::receive(&self.packet_counter);
-            let mut tun_transmitted = TunPacketCounts::transmit(&self.packet_counter);
 
             // Pass up existing events.
             if let Some(event) = self.role_state.poll_event() {
@@ -431,7 +431,6 @@ impl ClientTunnel {
 
             // Drain all buffered IP packets.
             while let Some(packet) = self.role_state.poll_packets() {
-                tun_transmitted.record(&packet);
                 self.io.queue_tun(packet);
                 tick.want_continue();
             }
@@ -472,7 +471,7 @@ impl ClientTunnel {
 
                     let mut packets = packets
                         .prefetching()
-                        .inspect(|p| tun_received.record(p))
+                        .inspect(|p| tun_received.record(ip_version(p), 1))
                         .peekable();
 
                     while let Some(packet) = packets.next() {
@@ -480,7 +479,12 @@ impl ClientTunnel {
                             Ok(Some(tun_batch)) => tun_batch,
                             Ok(None) => continue,
                             Err(e) => {
-                                self.dropped_tun_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                                 continue;
                             }
@@ -495,7 +499,12 @@ impl ClientTunnel {
                         match tun_batch.finish() {
                             Ok((encapsulation, packets)) => jobs.add(encapsulation, packets),
                             Err(e) => {
-                                self.dropped_tun_packets.record(&e, num_packets);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    num_packets,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                             }
                         }
@@ -510,7 +519,7 @@ impl ClientTunnel {
                     let mut jobs = self.io.new_decrypt_jobs(received);
                     let (mut batches, segments) = jobs.split();
                     let mut segments = segments
-                        .inspect(|segment| udp_received.record(segment))
+                        .inspect(|segment| udp_received.record(segment.from(), segment))
                         .peekable();
 
                     while let Some(segment) = segments.next() {
@@ -519,6 +528,7 @@ impl ClientTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
+                            .map_err(with_decapsulation_drop_reason)
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -527,6 +537,12 @@ impl ClientTunnel {
                                 continue;
                             }
                             Err(e) => {
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e);
                                 continue;
                             }
@@ -557,6 +573,12 @@ impl ClientTunnel {
                         {
                             Ok(batch) => batch,
                             Err(e) => {
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context(FailedToHandleNetworkPacket { local, from }));
                                 continue;
                             }
@@ -567,12 +589,20 @@ impl ClientTunnel {
                                 Ok(Some(packet)) => {
                                     let packet = packet.with_ecn_from_transport(ecn);
 
-                                    tun_transmitted.record(&packet);
                                     self.io.queue_tun(packet);
                                 }
                                 Ok(None) => self.needs_timeout = true,
-                                Err(e) => error
-                                    .push(e.context(FailedToHandleNetworkPacket { local, from })),
+                                Err(e) => {
+                                    self.dropped_packets.record_error(
+                                        Interface::Udp(from),
+                                        Direction::Receive,
+                                        &e,
+                                        1,
+                                    );
+                                    error.push(
+                                        e.context(FailedToHandleNetworkPacket { local, from }),
+                                    );
+                                }
                             };
                         }
                     }
@@ -597,12 +627,13 @@ impl GatewayTunnel {
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         nameservers: BTreeSet<IpAddr>,
+        listen_port: u16,
         now: Timestamp,
         anchor: clock::Anchor,
     ) -> Self {
         Self {
             io: Io::new(
-                Sockets::new(udp_socket_factory.clone()),
+                Sockets::new(udp_socket_factory.clone(), listen_port),
                 CryptoWorkers::default(),
                 resolver::spawn(
                     tcp_socket_factory.clone(),
@@ -613,9 +644,9 @@ impl GatewayTunnel {
                 udp_socket_factory,
             ),
             role_state: GatewayState::new(rand::random(), now, anchor),
-            packet_counter: otel_instruments::network_packets(),
+            packet_counter: otel_instruments::network_packet_count(),
             socket_rebinds: otel_instruments::socket_rebinds(),
-            dropped_tun_packets: DroppedTunPackets::new(),
+            dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
@@ -659,7 +690,6 @@ impl GatewayTunnel {
         while let Some(mut tick) = budget.next() {
             let mut udp_received = UdpPacketCounts::receive(&self.packet_counter);
             let mut tun_received = TunPacketCounts::receive(&self.packet_counter);
-            let mut tun_transmitted = TunPacketCounts::transmit(&self.packet_counter);
 
             // Pass up existing events.
             if let Some(other) = self.role_state.poll_event() {
@@ -719,7 +749,7 @@ impl GatewayTunnel {
 
                     let mut packets = packets
                         .prefetching()
-                        .inspect(|p| tun_received.record(p))
+                        .inspect(|p| tun_received.record(ip_version(p), 1))
                         .peekable();
 
                     while let Some(packet) = packets.next() {
@@ -727,7 +757,12 @@ impl GatewayTunnel {
                             Ok(Some(tun_batch)) => tun_batch,
                             Ok(None) => continue,
                             Err(e) => {
-                                self.dropped_tun_packets.record(&e, 1);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                                 continue;
                             }
@@ -742,7 +777,12 @@ impl GatewayTunnel {
                         match tun_batch.finish() {
                             Ok((encapsulation, packets)) => jobs.add(encapsulation, packets),
                             Err(e) => {
-                                self.dropped_tun_packets.record(&e, num_packets);
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
+                                    &e,
+                                    num_packets,
+                                );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                             }
                         }
@@ -757,7 +797,7 @@ impl GatewayTunnel {
                     let mut jobs = self.io.new_decrypt_jobs(received);
                     let (mut batches, segments) = jobs.split();
                     let mut segments = segments
-                        .inspect(|segment| udp_received.record(segment))
+                        .inspect(|segment| udp_received.record(segment.from(), segment))
                         .peekable();
 
                     while let Some(segment) = segments.next() {
@@ -766,6 +806,7 @@ impl GatewayTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
+                            .map_err(with_decapsulation_drop_reason)
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -774,6 +815,12 @@ impl GatewayTunnel {
                                 continue;
                             }
                             Err(e) => {
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e);
                                 continue;
                             }
@@ -804,6 +851,12 @@ impl GatewayTunnel {
                         {
                             Ok(batch) => batch,
                             Err(e) => {
+                                self.dropped_packets.record_error(
+                                    Interface::Udp(from),
+                                    Direction::Receive,
+                                    &e,
+                                    1,
+                                );
                                 error.push(e.context(FailedToHandleNetworkPacket { local, from }));
                                 continue;
                             }
@@ -814,12 +867,20 @@ impl GatewayTunnel {
                                 Ok(Some(packet)) => {
                                     let packet = packet.with_ecn_from_transport(ecn);
 
-                                    tun_transmitted.record(&packet);
                                     self.io.queue_tun(packet);
                                 }
                                 Ok(None) => self.needs_timeout = true,
-                                Err(e) => error
-                                    .push(e.context(FailedToHandleNetworkPacket { local, from })),
+                                Err(e) => {
+                                    self.dropped_packets.record_error(
+                                        Interface::Udp(from),
+                                        Direction::Receive,
+                                        &e,
+                                        1,
+                                    );
+                                    error.push(
+                                        e.context(FailedToHandleNetworkPacket { local, from }),
+                                    );
+                                }
                             };
                         }
                     }
@@ -896,4 +957,12 @@ fn listen_sockets(ips: Vec<IpAddr>, port: u16) -> Vec<SocketAddr> {
     ips.into_iter()
         .map(|ip| SocketAddr::new(ip, port))
         .collect()
+}
+
+fn with_decapsulation_drop_reason(e: anyhow::Error) -> anyhow::Error {
+    if e.any_is::<UnknownConnection>() {
+        e.context(DropReason::UnknownConnection)
+    } else {
+        e.context(DropReason::DecapsulationFailed)
+    }
 }

@@ -87,6 +87,29 @@ struct Connected<TOutboundMsg> {
     read_deadline: Pin<Box<tokio::time::Sleep>>,
 
     pending_messages: VecDeque<TOutboundMsg>,
+
+    connected_at: jiff::Timestamp,
+}
+
+impl<T> Connected<T> {
+    fn record_end(&self, reason: DisconnectReason) {
+        let error_type = match reason {
+            DisconnectReason::ClosedByPortal | DisconnectReason::ClosedLocally => None,
+            DisconnectReason::Timeout
+            | DisconnectReason::NetworkError
+            | DisconnectReason::InvalidToken
+            | DisconnectReason::CertificateRevoked
+            | DisconnectReason::Replaced
+            | DisconnectReason::Other => Some(otel_attributes::error_type(<&str>::from(reason))),
+        };
+
+        otel_instruments::portal_connection_duration().record(
+            jiff::Timestamp::now()
+                .duration_since(self.connected_at)
+                .as_secs_f64(),
+            error_type.as_slice(),
+        );
+    }
 }
 
 async fn create_and_connect_websocket(
@@ -116,7 +139,7 @@ async fn create_and_connect_websocket(
 
         let connector = tls_client_config.map(Connector::Rustls);
         let (stream, _) = client_async_tls_with_config(
-            make_request(url, host, user_agent, &headers),
+            make_request(url, user_agent, &headers),
             socket,
             None,
             connector,
@@ -228,6 +251,13 @@ pub enum Error {
     /// It words its rejections for the user, so anything we wrap around one only repeats it.
     #[error("{0}")]
     CertificateRejected(String),
+    /// Another connection with this device's Firezone ID took over its session.
+    ///
+    /// Reconnecting would take the session back and knock the other one off in turn.
+    #[error(
+        "Another device connected with this device's Firezone ID, so this one was disconnected. Give each device its own Firezone ID."
+    )]
+    Replaced,
     #[error("The connection to the Firezone Portal was lost and could not be restored")]
     MaxRetriesReached {
         #[source]
@@ -252,19 +282,21 @@ impl Error {
             Error::ClientCertificateSigningFailed(_) => false,
             // The certificate is the credential the portal refused, so a new token cannot help.
             Error::CertificateRejected(_) => false,
+            Error::Replaced => false,
             Error::MaxRetriesReached { .. } => false,
             Error::FatalIo(_) => false,
         }
     }
 
     /// Classifies a close frame by its code. The portal closes with a code in the 4000 range when
-    /// the device must not reconnect with the same credential.
+    /// the device must not reconnect.
     fn from_close_frame(frame: &CloseFrame) -> Option<Self> {
         match u16::from(frame.code) {
             4001 => Some(Error::InvalidToken),
             4002 => Some(Error::CertificateRejected(
                 "This device's certificate has been revoked".to_owned(),
             )),
+            4003 => Some(Error::Replaced),
             _ => None,
         }
     }
@@ -308,7 +340,84 @@ enum InternalError {
     ReadTimeout,
 }
 
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+enum ConnectFailureReason {
+    NoAddresses,
+    Timeout,
+    NetworkError,
+    Tls,
+    #[strum(serialize = "http_4xx")]
+    Http4xx,
+    #[strum(serialize = "http_5xx")]
+    Http5xx,
+    #[strum(serialize = "_OTHER")]
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+enum DisconnectReason {
+    Timeout,
+    NetworkError,
+    InvalidToken,
+    CertificateRevoked,
+    Replaced,
+    ClosedByPortal,
+    ClosedLocally,
+    #[strum(serialize = "_OTHER")]
+    Other,
+}
+
 impl InternalError {
+    fn connect_failure_reason(&self) -> ConnectFailureReason {
+        match self {
+            Self::NoAddresses => ConnectFailureReason::NoAddresses,
+            Self::ConnectTimeout => ConnectFailureReason::Timeout,
+            Self::SocketConnection(_) | Self::WebSocket(tungstenite::Error::Io(_)) => {
+                ConnectFailureReason::NetworkError
+            }
+            Self::WebSocket(tungstenite::Error::Tls(_)) => ConnectFailureReason::Tls,
+            Self::WebSocket(tungstenite::Error::Http(response))
+                if response.status().is_client_error() =>
+            {
+                ConnectFailureReason::Http4xx
+            }
+            Self::WebSocket(tungstenite::Error::Http(response))
+                if response.status().is_server_error() =>
+            {
+                ConnectFailureReason::Http5xx
+            }
+            Self::WebSocket(_)
+            | Self::Serde(_)
+            | Self::WsClose(_)
+            | Self::StreamClosed
+            | Self::ReadTimeout => ConnectFailureReason::Other,
+        }
+    }
+
+    fn disconnect_reason(&self) -> DisconnectReason {
+        match self {
+            Self::ReadTimeout => DisconnectReason::Timeout,
+            Self::WsClose(frame) => close_frame_reason(frame.as_ref()),
+            Self::StreamClosed
+            | Self::WebSocket(
+                tungstenite::Error::Io(_)
+                | tungstenite::Error::Tls(_)
+                | tungstenite::Error::ConnectionClosed
+                | tungstenite::Error::AlreadyClosed
+                | tungstenite::Error::Protocol(
+                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+                ),
+            ) => DisconnectReason::NetworkError,
+            Self::WebSocket(_)
+            | Self::Serde(_)
+            | Self::SocketConnection(_)
+            | Self::NoAddresses
+            | Self::ConnectTimeout => DisconnectReason::Other,
+        }
+    }
+
     /// Extracts the message of a client-certificate signing failure that happened during the TLS handshake.
     ///
     /// Signing with a platform key can fail for good, e.g. because the user declined the keystore prompt.
@@ -501,7 +610,10 @@ where
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
-            State::Connected(connected) => close_websocket(connected.stream).boxed(),
+            State::Connected(connected) => {
+                connected.record_end(DisconnectReason::ClosedLocally);
+                close_websocket(connected.stream).boxed()
+            }
             State::Connecting(_) | State::Closed => std::future::ready(Ok(())).boxed(),
         };
 
@@ -525,7 +637,7 @@ where
                 }
 
                 tokio::time::sleep(backoff).await;
-                create_and_connect_websocket(
+                let result = create_and_connect_websocket(
                     url,
                     addresses,
                     host,
@@ -535,7 +647,19 @@ where
                     CONNECT_TIMEOUT,
                     tls_client_config,
                 )
-                .await
+                .await;
+
+                match &result {
+                    Ok(_) => otel_instruments::portal_connects().add(1, &[]),
+                    Err(e) => otel_instruments::portal_connect_failures().add(
+                        1,
+                        &[otel_attributes::error_type(<&str>::from(
+                            e.connect_failure_reason(),
+                        ))],
+                    ),
+                }
+
+                result
             }
         }));
         self.last_url = Some(url);
@@ -568,8 +692,9 @@ where
 
         match mem::replace(&mut self.state, State::Closed) {
             State::Connecting(_) => return Err(Connecting),
-            State::Connected(Connected { stream, .. }) => {
-                self.state = State::Closing(close_websocket(stream).boxed());
+            State::Connected(connected) => {
+                connected.record_end(DisconnectReason::ClosedLocally);
+                self.state = State::Closing(close_websocket(connected.stream).boxed());
             }
             State::Closing(stream) => {
                 self.state = State::Closing(stream);
@@ -587,6 +712,7 @@ where
                 stream,
                 read_deadline,
                 pending_messages,
+                ..
             } = match &mut self.state {
                 State::Connected(stream) => stream,
                 State::Closed => return Poll::Ready(Ok(Event::Closed)),
@@ -610,6 +736,7 @@ where
                             stream,
                             read_deadline: Box::pin(tokio::time::sleep(READ_TIMEOUT)),
                             pending_messages: VecDeque::with_capacity(MAX_BUFFERED_MESSAGES),
+                            connected_at: jiff::Timestamp::now(),
                         });
                         self.backoff = None;
                         self.was_connected = true;
@@ -725,7 +852,10 @@ where
                 Poll::Ready(Some(Ok(Message::Close(frame)))) => {
                     // Grab ownership of the `stream`.
                     let mut stream = match std::mem::replace(&mut self.state, State::Closed) {
-                        State::Connected(Connected { stream, .. }) => stream,
+                        State::Connected(connected) => {
+                            connected.record_end(close_frame_reason(frame.as_ref()));
+                            connected.stream
+                        }
                         State::Connecting(_) | State::Closing(_) | State::Closed => {
                             // Defense-in-depth: This should not happen but never know what kind of bugs we might introduce in the future.
                             debug_assert!(
@@ -801,7 +931,28 @@ where
     ///
     /// The [`PortalSocket::poll`] function will handle the error appropriately.
     fn handle_internal_error(&mut self, e: InternalError) {
+        if let State::Connected(connected) = &self.state {
+            connected.record_end(e.disconnect_reason());
+        }
+
         self.state = State::Connecting(future::ready(Err(e)).boxed())
+    }
+}
+
+fn close_frame_reason(frame: Option<&CloseFrame>) -> DisconnectReason {
+    match frame.and_then(Error::from_close_frame) {
+        Some(Error::InvalidToken) => DisconnectReason::InvalidToken,
+        Some(Error::CertificateRejected(_)) => DisconnectReason::CertificateRevoked,
+        Some(Error::Replaced) => DisconnectReason::Replaced,
+        _ => DisconnectReason::ClosedByPortal,
+    }
+}
+
+impl<TOutboundMsg, TInboundMsg, TFinish> Drop for PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
+    fn drop(&mut self) {
+        if let State::Connected(connected) = &self.state {
+            connected.record_end(DisconnectReason::ClosedLocally);
+        }
     }
 }
 
@@ -840,19 +991,17 @@ fn bearer(token: &SecretString) -> SecretString {
 }
 
 // This is basically the same as tungstenite does but we add some new headers (namely user-agent)
-fn make_request(
-    url: Url,
-    host: String,
-    user_agent: String,
-    headers: &[(&'static str, SecretString)],
-) -> Request {
+fn make_request(url: Url, user_agent: String, headers: &[(&'static str, SecretString)]) -> Request {
     let r: [u8; 16] = rand::random();
     let key = base64::engine::general_purpose::STANDARD.encode(r);
 
     let user_agent = user_agent.replace(|c: char| !c.is_ascii(), "");
     let mut builder = Request::builder()
         .method("GET")
-        .header("Host", host)
+        .header(
+            "Host",
+            &url[url::Position::BeforeHost..url::Position::AfterPort],
+        )
         .header("Connection", "Upgrade")
         .header("Upgrade", "websocket")
         .header("Sec-WebSocket-Version", "13")
@@ -983,6 +1132,10 @@ mod tests {
             Error::from_close_frame(&close(4002)),
             Some(Error::CertificateRejected(_))
         ));
+        assert!(matches!(
+            Error::from_close_frame(&close(4003)),
+            Some(Error::Replaced)
+        ));
         assert!(Error::from_close_frame(&close(1000)).is_none());
         assert!(Error::from_close_frame(&close(1012)).is_none());
     }
@@ -1092,10 +1245,22 @@ mod tests {
     }
 
     #[test]
+    fn make_request_preserves_the_port_in_the_host_header() {
+        for (url, authority) in [
+            ("wss://example.com:8443/websocket", "example.com:8443"),
+            ("wss://[::1]:8443/websocket", "[::1]:8443"),
+            ("wss://example.com/websocket", "example.com"),
+        ] {
+            let request = make_request(Url::parse(url).unwrap(), "test-agent".to_string(), &[]);
+
+            assert_eq!(request.headers()["Host"], authority);
+        }
+    }
+
+    #[test]
     fn make_request_strips_newline_from_token() {
         let request = make_request(
             Url::parse("ws://example.com/websocket").unwrap(),
-            "example.com".to_string(),
             "test-agent".to_string(),
             &[(
                 "X-Authorization",
@@ -1115,7 +1280,6 @@ mod tests {
     fn make_request_strips_carriage_return_from_token() {
         let request = make_request(
             Url::parse("ws://example.com/websocket").unwrap(),
-            "example.com".to_string(),
             "test-agent".to_string(),
             &[(
                 "X-Authorization",
@@ -1135,7 +1299,6 @@ mod tests {
     fn make_request_accepts_valid_token() {
         let request = make_request(
             Url::parse("ws://example.com/websocket").unwrap(),
-            "example.com".to_string(),
             "test-agent".to_string(),
             &[(
                 "X-Authorization",
