@@ -196,7 +196,6 @@ defmodule PortalAPI.Schemas.ContractTest do
     {:enum, values |> Map.keys() |> Enum.sort()}
   end
 
-  defp expected_type(Portal.Types.DeviceTrust), do: {:enum, ~w[any off selected]}
   defp expected_type(_other), do: nil
 
   defp drop_unreturned({:enum, values}, unreturned), do: {:enum, values -- unreturned}
