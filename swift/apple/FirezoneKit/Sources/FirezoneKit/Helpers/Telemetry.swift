@@ -33,7 +33,9 @@ public enum Telemetry {
       options.releaseName = releaseName()
       options.dist = distributionType()
       options.enableAppHangTracking = enableAppHangTracking
-      options.enableMetricKit = true
+      options.experimental.metrickit.enabledDiagnosticReports = Set(
+        SentryMetricKit.DiagnosticReport.allCases)
+      options.experimental.metrickit.hangReportingMode = .flamegraphAttachment
       options.enableLogs = true
       options.beforeSend = { event in
         retitleWithLocalizedDescription(event)
