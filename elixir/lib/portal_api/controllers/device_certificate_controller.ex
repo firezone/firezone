@@ -257,7 +257,12 @@ defmodule PortalAPI.DeviceCertificateController do
     alias Portal.{Authentication, Device, Safe, Site}
 
     def find_by_key_hash(key_hash, subject) do
-      from(d in Device, where: d.key_hash == ^key_hash, preload: :site_device)
+      from(d in Device,
+        left_join: sd in assoc(d, :site_device),
+        on: sd.account_id == d.account_id,
+        where: d.key_hash == ^key_hash,
+        preload: [site_device: sd]
+      )
       |> Safe.scoped(subject)
       |> Safe.one()
     end

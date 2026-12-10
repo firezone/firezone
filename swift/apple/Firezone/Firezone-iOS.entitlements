@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:app.firezone.dev</string>
+		<string>webcredentials:eu.app.firezone.dev</string>
+		<string>webcredentials:app.firez.one</string>
+		<string>applinks:app.firezone.dev</string>
+		<string>applinks:eu.app.firezone.dev</string>
+		<string>applinks:app.firez.one</string>
+	</array>
+	<key>com.apple.developer.networking.networkextension</key>
+	<array>
+		<string>packet-tunnel-provider</string>
+	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(APP_GROUP_ID)</string>
+		<!--
+		  App group id was updated in 1.4.0. Can be removed after all clients have
+		  upgraded to 1.4.0.
+		-->
+		<string>$(APP_GROUP_ID_PRE_1_4_0)</string>
+	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<!--
+		  The app's own group must come first: it stays the default group for items
+		  Firezone writes itself. The managed group is where MDM delivers the VPN
+		  identity used for mutual TLS.
+		-->
+		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+		<string>com.apple.managed.vpn.shared</string>
+	</array>
+</dict>
+</plist>

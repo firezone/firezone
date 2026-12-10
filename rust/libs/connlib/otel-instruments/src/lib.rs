@@ -142,12 +142,12 @@ impl Uptime {
     }
 }
 
-/// Round-trip time of a request to a relay.
-pub fn relay_rtt() -> Histogram<f64> {
+/// Duration of a request to a relay, from its first transmission until its response.
+pub fn relay_request_duration() -> Histogram<f64> {
     connlib_meter()
-        .f64_histogram("connlib.relay.rtt")
+        .f64_histogram("connlib.relay.request.duration")
         .with_description(
-            "Round-trip time of a request to a relay, measured from its first transmission.",
+            "Duration of a request to a relay, from its first transmission until its response.",
         )
         .with_unit("s")
         .with_boundaries(vec![
@@ -163,6 +163,15 @@ pub fn relay_allocations_freed() -> Counter<u64> {
         .u64_counter("connlib.relay.allocation.freed")
         .with_description("Number of relay allocations that were freed, by reason.")
         .with_unit("{allocation}")
+        .build()
+}
+
+/// Number of successful connections to the portal.
+pub fn portal_connects() -> Counter<u64> {
+    connlib_meter()
+        .u64_counter("connlib.portal.connect")
+        .with_description("Number of successful connections to the portal.")
+        .with_unit("{connection}")
         .build()
 }
 
@@ -223,11 +232,11 @@ pub fn socket_rebinds() -> Counter<u64> {
         .build()
 }
 
-/// How long a connection took to establish, from its creation until it can send packets.
+/// How long a connection took to establish or fail, from its creation until it can send packets or fails.
 pub fn connection_setup_duration() -> Histogram<f64> {
     connlib_meter()
         .f64_histogram("connlib.connection.setup.duration")
-        .with_description("Time from creating a connection until it is established.")
+        .with_description("Time from creating a connection until it is established or fails.")
         .with_unit("s")
         .with_boundaries(vec![
             0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0, 30.0, 60.0,
@@ -235,12 +244,16 @@ pub fn connection_setup_duration() -> Histogram<f64> {
         .build()
 }
 
-/// Number of connections that failed, by reason.
-pub fn connection_failed() -> Counter<u64> {
+/// How long an established connection lasted, from its first completed WireGuard handshake until it ends.
+pub fn connection_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.connection.failed")
-        .with_description("Number of connections that failed, by reason.")
-        .with_unit("{connection}")
+        .f64_histogram("connlib.connection.duration")
+        .with_description("How long an established connection lasted, by the reason it ended.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0,
+        ])
         .build()
 }
 

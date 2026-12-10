@@ -75,7 +75,7 @@ defmodule PortalAPI.Client.Socket do
          {:ok, proof} <- attest_device(identity, connect_info, subject),
          version = derive_version(subject.context.user_agent),
          {:ok, client, attested?} <- resolve_client(changeset, proof, identity, subject),
-         :ok <- connect_checks(client, subject, version) do
+         :ok <- connect_checks(client, subject) do
       {context, version} = PortalAPI.Sockets.truncate_session_fields(subject.context, version)
       subject = %{subject | context: context}
 
@@ -85,7 +85,7 @@ defmodule PortalAPI.Client.Socket do
 
       socket =
         socket
-        |> assign_connect(subject, client, version, attested?, proof)
+        |> assign_connect(subject, client, version, attested?, proof, identity)
         |> assign(:previous_public_key, previous_public_key)
 
       {:ok, socket}
@@ -145,22 +145,23 @@ defmodule PortalAPI.Client.Socket do
   defp resolve_client(changeset, proof, nil, subject), do: Database.resolve_client(changeset, proof, subject)
   defp resolve_client(changeset, nil, identity, subject), do: Database.resolve_keyed_client(changeset, identity, subject)
 
-  defp connect_checks(client, subject, version) do
-    with :ok <- ensure_not_in_use(client, subject, version) do
+  defp connect_checks(client, subject) do
+    with :ok <- ensure_not_in_use(client, subject) do
       check_connected_devices(subject, client)
     end
   end
 
-  # Older Clients and Clients with a key keep the newest connection. A 1.6.0 Client without a key
-  # keeps the newest connection of the same user and refuses another user's.
-  defp ensure_not_in_use(client, subject, version) do
-    if Version.client_first_connection_wins?(client, version) and
-         PG.other_actor_members(client.id, subject.actor.id) != [] do
-      {:error, :device_in_use}
-    else
+  # A Client without a key refuses another user's connection while one is up. The same user's
+  # newest connection replaces the others. A Client with a key replaces all its connections.
+  defp ensure_not_in_use(%{key_hash: nil} = client, subject) do
+    if PG.other_actor_members(client.id, subject.actor.id) == [] do
       :ok
+    else
+      {:error, :device_in_use}
     end
   end
+
+  defp ensure_not_in_use(_client, _subject), do: :ok
 
   defp check_connected_devices(subject, client) do
     if Portal.Billing.connected_devices_limit_reached?(
@@ -346,7 +347,7 @@ defmodule PortalAPI.Client.Socket do
     OpenTelemetry.Tracer.set_attributes(attributes)
   end
 
-  defp assign_connect(socket, subject, client, version, attested?, proof) do
+  defp assign_connect(socket, subject, client, version, attested?, proof, identity) do
     client = %{client | actor_id: subject.actor.id}
 
     socket
@@ -355,6 +356,8 @@ defmodule PortalAPI.Client.Socket do
       client
       | attested?: attested?,
         attested_until: attested_until(attested?, proof),
+        certificate_until: certificate_until(proof, identity),
+        trust_anchor_ids: trust_anchor_ids(proof),
         posture: posture_rows(client, subject)
     })
     |> assign(:attestation, attestation(attested?, proof))
@@ -388,6 +391,13 @@ defmodule PortalAPI.Client.Socket do
 
   defp trust_anchor_certificate_ids(%{trust_anchor_certificate_ids: ids}), do: ids
   defp trust_anchor_certificate_ids(_proof), do: []
+
+  defp certificate_until(%{not_after: %DateTime{} = not_after}, _identity), do: not_after
+  defp certificate_until(_proof, %{not_after: %DateTime{} = not_after}), do: not_after
+  defp certificate_until(_proof, _identity), do: nil
+
+  defp trust_anchor_ids(%{trust_anchor_ids: ids}), do: ids
+  defp trust_anchor_ids(_proof), do: []
 
   defp insert_changeset(actor, subject, attrs) do
     required_fields = ~w[firezone_id name]a

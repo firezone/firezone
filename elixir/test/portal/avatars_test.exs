@@ -62,7 +62,7 @@ defmodule Portal.AvatarsTest do
     test "is queued when an account is deleted", %{account: account} do
       {:ok, account} = account |> Ecto.Changeset.change(is_disabled: true) |> Repo.update()
 
-      assert :ok = Portal.Ops.delete_disabled_account(account.id)
+      assert :ok = perform_job(Portal.Workers.DeleteDisabledAccount, %{account_id: account.id})
 
       assert_enqueued(worker: Avatars.DeleteAccount, args: %{account_id: account.id})
     end
@@ -71,7 +71,7 @@ defmodule Portal.AvatarsTest do
       Portal.Config.put_env_override(:avatars_container_url, nil)
       {:ok, account} = account |> Ecto.Changeset.change(is_disabled: true) |> Repo.update()
 
-      assert :ok = Portal.Ops.delete_disabled_account(account.id)
+      assert :ok = perform_job(Portal.Workers.DeleteDisabledAccount, %{account_id: account.id})
 
       assert_enqueued(worker: Avatars.DeleteAccount, args: %{account_id: account.id})
       assert :ok = perform_job(Avatars.DeleteAccount, %{account_id: account.id})

@@ -28,6 +28,7 @@ ringbuffer = { workspace = true }
 sanstun = { workspace = true }
 smallvec = { workspace = true }
 str0m-proto = { workspace = true }
+strum = { workspace = true, features = ["derive"] }
 stun_codec = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

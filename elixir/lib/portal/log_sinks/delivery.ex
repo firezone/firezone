@@ -138,7 +138,7 @@ defmodule Portal.LogSinks.Delivery do
       {:ok, %Req.Response{} = response} ->
         case adapter.interpret(sink, response) do
           :accepted ->
-            advance(cursor, max_seq, length(chunk), 0)
+            advance(cursor, max_seq, chunk_frontier(cursor, chunk), length(chunk), 0)
 
           :payload_too_large ->
             handle_rejected_chunk(sink, adapter, cursor, chunk, response, :oversized)
@@ -231,10 +231,19 @@ defmodule Portal.LogSinks.Delivery do
     end
   end
 
-  defp advance(cursor, new_seq, delivered, dropped) do
-    case Database.advance_cursor(cursor, new_seq, delivered, dropped) do
+  defp advance(cursor, new_seq, frontier, delivered, dropped) do
+    case Database.advance_cursor(cursor, new_seq, frontier, delivered, dropped) do
       {:ok, cursor} -> {:ok, cursor}
       :error -> {:error, :cursor_conflict}
+    end
+  end
+
+  # An event's time is its row's partition key on the bounded streams, so the latest one
+  # in a delivered chunk is where the next page's partition bound is measured from.
+  defp chunk_frontier(cursor, chunk) do
+    if Database.partition_bounded?(cursor) do
+      {_seq, time, _json} = Enum.max_by(chunk, fn {_seq, time, _json} -> time end)
+      DateTime.from_unix!(trunc(time * 1_000_000), :microsecond)
     end
   end
 
@@ -500,6 +509,26 @@ defmodule Portal.LogSinks.Delivery do
       flow: {Portal.FlowLog, :inserted_at}
     }
 
+    # Live rows of these streams are written in about the order of their partition key:
+    # change logs in commit order, session logs within a queue flush of their timestamp,
+    # and API request logs at insert. A pending row therefore lies at most this margin
+    # before the delivered frontier, and a page reads only the partitions from there on
+    # instead of planning and probing every partition of the table. Flow logs are
+    # partitioned by flow start, which late uploads and closes leave arbitrarily far
+    # behind their seq, and backfills walk rows written before seq existed, so both read
+    # every partition.
+    @partition_bounded_streams %{
+      change: :timestamp,
+      session: :timestamp,
+      api_request: :inserted_at
+    }
+    @partition_bound_margin_seconds 3600
+
+    def partition_bounded?(%LogSinkCursor{phase: :live, stream: stream}),
+      do: Map.has_key?(@partition_bounded_streams, stream)
+
+    def partition_bounded?(%LogSinkCursor{}), do: false
+
     def get_sink(schema, account_id, id) do
       from(s in schema,
         join: a in Portal.Account,
@@ -568,12 +597,26 @@ defmodule Portal.LogSinks.Delivery do
         end
 
       query
+      |> where_partition_bound(cursor)
       |> Safe.unscoped()
       |> Safe.all()
     end
 
-    def advance_cursor(cursor, new_seq, delivered, dropped) do
+    defp where_partition_bound(query, %LogSinkCursor{cursor_at: %DateTime{} = cursor_at} = cursor) do
+      if partition_bounded?(cursor) do
+        column = Map.fetch!(@partition_bounded_streams, cursor.stream)
+        bound = DateTime.add(cursor_at, -@partition_bound_margin_seconds, :second)
+        where(query, [l], field(l, ^column) >= ^bound)
+      else
+        query
+      end
+    end
+
+    defp where_partition_bound(query, _cursor), do: query
+
+    def advance_cursor(cursor, new_seq, frontier, delivered, dropped) do
       now = DateTime.utc_now()
+      cursor_at = latest(cursor.cursor_at, frontier)
 
       {updated, _} =
         from(c in LogSinkCursor,
@@ -585,7 +628,7 @@ defmodule Portal.LogSinks.Delivery do
         )
         |> Safe.unscoped()
         |> Safe.update_all(
-          set: [cursor: new_seq, last_synced_at: now, updated_at: now],
+          set: [cursor: new_seq, cursor_at: cursor_at, last_synced_at: now, updated_at: now],
           inc: [synced_count: delivered, dropped_count: dropped]
         )
 
@@ -594,12 +637,20 @@ defmodule Portal.LogSinks.Delivery do
          %{
            cursor
            | cursor: new_seq,
+             cursor_at: cursor_at,
              synced_count: cursor.synced_count + delivered,
              dropped_count: cursor.dropped_count + dropped
          }}
       else
         :error
       end
+    end
+
+    defp latest(nil, frontier), do: frontier
+    defp latest(cursor_at, nil), do: cursor_at
+
+    defp latest(cursor_at, frontier) do
+      if DateTime.after?(frontier, cursor_at), do: frontier, else: cursor_at
     end
 
     # An empty guarded batch is not proof the backfill is done: rows at or

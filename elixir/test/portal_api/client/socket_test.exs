@@ -658,6 +658,9 @@ defmodule PortalAPI.Client.SocketTest do
       assert socket.assigns.trust_anchor_certificate_ids ==
                Enum.map(trust_anchor.certificates, & &1.id)
 
+      assert socket.assigns.client.certificate_until == socket.assigns.client.attested_until
+      assert socket.assigns.client.trust_anchor_ids == [trust_anchor.id]
+
       assert socket.assigns.client.last_attested_device_serial == "C02XK1ZGJGH5"
       assert socket.assigns.client.last_attested_cert_fingerprint
 
@@ -812,6 +815,16 @@ defmodule PortalAPI.Client.SocketTest do
       assert Repo.get_by!(Portal.Device, id: client.id).firezone_id == "fz-1"
     end
 
+    test "records the Firezone certificate the connection presented", %{client: client, key: key, token: token} do
+      connect_info = key_connect_info(client, key, token)
+      assert {:ok, socket} = connect(Socket, connect_attrs([]), connect_info: connect_info)
+
+      {:ok, leaf} = Portal.Crypto.X509.decode_der_certificate(connect_info.peer_data.ssl_cert, :otp)
+      not_after = Portal.Crypto.X509.not_after(leaf)
+      assert DateTime.truncate(socket.assigns.client.certificate_until, :second) == DateTime.truncate(not_after, :second)
+      assert socket.assigns.client.trust_anchor_ids == []
+    end
+
     test "any user of the account connects with the device's key", %{account: account, client: client, key: key} do
       other = actor_fixture(account: account)
       token = encode_token(client_token_fixture(account: account, actor: other))
@@ -841,7 +854,7 @@ defmodule PortalAPI.Client.SocketTest do
       assert is_nil(socket.assigns.client.key_hash)
     end
 
-    test "a 1.6.0 Client without a key refuses another user's connection", %{account: account, token: token} do
+    test "a Client without a key refuses another user's connection", %{account: account, token: token} do
       other = actor_fixture(account: account)
       attrs = connect_attrs([])
       info = fn -> build_connect_info(token: token, user_agent: "Ubuntu/24.4.0 headless-client/1.6.0 (x86_64; 6.8.0)") end
@@ -852,7 +865,7 @@ defmodule PortalAPI.Client.SocketTest do
       assert connect(Socket, attrs, connect_info: info.()) == {:error, :device_in_use}
     end
 
-    test "a 1.6.0 Client without a key keeps the same user's newest connection", %{actor: actor, token: token} do
+    test "a Client without a key keeps the same user's newest connection", %{actor: actor, token: token} do
       attrs = connect_attrs([])
       info = fn -> build_connect_info(token: token, user_agent: "Ubuntu/24.4.0 headless-client/1.6.0 (x86_64; 6.8.0)") end
       assert {:ok, socket} = connect(Socket, attrs, connect_info: info.())
@@ -863,13 +876,13 @@ defmodule PortalAPI.Client.SocketTest do
       assert next.assigns.client.id == socket.assigns.client.id
     end
 
-    test "an older Client without a key keeps its newest connection", %{token: token} do
+    test "an older Client without a key refuses another user's connection", %{token: token} do
       attrs = connect_attrs([])
       info = fn -> build_connect_info(token: token, user_agent: "Ubuntu/24.4.0 headless-client/1.5.6 (x86_64; 6.8.0)") end
       assert {:ok, socket} = connect(Socket, attrs, connect_info: info.())
       :ok = Portal.PG.join(socket.assigns.client.id)
 
-      assert {:ok, _socket} = connect(Socket, attrs, connect_info: info.())
+      assert {:error, :device_in_use} = connect(Socket, attrs, connect_info: info.())
     end
 
     test "a newer connection with the key replaces the first", %{client: client, key: key, token: token} do
