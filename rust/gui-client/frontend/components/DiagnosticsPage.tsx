@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { FileCount, LogFilterViewModel, Result } from "../generated/bindings";
+import { FileCount, LogFilterViewModel } from "../generated/bindings";
 import RemixIcon from "./RemixIcon";
 import SettingRow from "./SettingRow";
 import { ManagedSettingsNotice } from "./ManagedInput";
@@ -11,7 +11,11 @@ interface DiagnosticsPageProps {
   logFilter: LogFilterViewModel | null;
   exportLogs: () => void;
   clearLogs: () => void;
-  saveLogFilter: (logFilter: string) => Promise<Result<null, string>>;
+  saveLogFilter: (
+    logFilter: string
+  ) => Promise<
+    { status: "ok"; data: null } | { status: "error"; error: string }
+  >;
 }
 
 const defaultLogFilter: LogFilterViewModel = {

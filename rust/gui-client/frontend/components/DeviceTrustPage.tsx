@@ -18,8 +18,8 @@ const VALIDATION_ERROR_TEXT: Record<X509ValidationError, string> = {
   DigitalSignatureNotAllowed: "Digital signature not allowed",
 };
 
-function FieldValue({ value }: { value: string | null }) {
-  if (value === null) {
+function FieldValue({ value }: { value?: string | null }) {
+  if (value == null) {
     return <span className="text-subtle">Not present</span>;
   }
 
@@ -84,7 +84,7 @@ function DetailFields({ fields }: { fields: X509DetailField[] }) {
             <dt className="text-xs text-subtle">{field.label}</dt>
             <dd className="whitespace-pre-wrap break-all font-mono text-xs text-body">
               <FieldValue value={field.value} />
-              {field.problem !== null && (
+              {field.problem != null && (
                 <FieldProblem problem={field.problem} />
               )}
             </dd>

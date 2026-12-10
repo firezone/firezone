@@ -81,7 +81,7 @@ export default function GeneralSettingsPage({
   };
   const signedInWith = saved.signed_in_with;
   const signInPending =
-    signedInWith !== null &&
+    signedInWith != null &&
     (differs(savedSignIn, signedInWith) || differs(draftSignIn, signedInWith));
 
   const save = (changes: Partial<ClientSettingsForm>) => saveSettings(changes);

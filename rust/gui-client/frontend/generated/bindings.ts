@@ -10,27 +10,27 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	clearLogs: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_logs", undefined, options),
-	exportLogs: (options?: InvokeOptions) => __TAURI_INVOKE<null>("export_logs", undefined, options),
-	applyClientSettings: (settings: ClientSettingsForm_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_client_settings", { settings }, options),
-	resetClientSettings: (options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_client_settings", undefined, options),
-	applyLogFilter: (logFilter: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_log_filter", { logFilter }, options),
-	signIn: (options?: InvokeOptions) => __TAURI_INVOKE<null>("sign_in", undefined, options),
-	signOut: (options?: InvokeOptions) => __TAURI_INVOKE<null>("sign_out", undefined, options),
-	updateState: (options?: InvokeOptions) => __TAURI_INVOKE<null>("update_state", undefined, options),
-	resetConnlib: (options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_connlib", undefined, options),
-	setDeveloperSettingsUnlocked: (unlocked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_developer_settings_unlocked", { unlocked }, options),
-	setForceRelayedConnections: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_force_relayed_connections", { enabled }, options),
+	clearLogs: (options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("clear_logs", undefined, options)),
+	exportLogs: (options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("export_logs", undefined, options)),
+	applyClientSettings: (settings: ClientSettingsForm, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("apply_client_settings", { settings }, options)),
+	resetClientSettings: (options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("reset_client_settings", undefined, options)),
+	applyLogFilter: (logFilter: string, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("apply_log_filter", { logFilter }, options)),
+	signIn: (options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("sign_in", undefined, options)),
+	signOut: (options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("sign_out", undefined, options)),
+	updateState: (options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("update_state", undefined, options)),
+	resetConnlib: (options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("reset_connlib", undefined, options)),
+	setDeveloperSettingsUnlocked: (unlocked: boolean, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("set_developer_settings_unlocked", { unlocked }, options)),
+	setForceRelayedConnections: (enabled: boolean, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("set_force_relayed_connections", { enabled }, options)),
 };
 
 /** Events */
 export const events = {
 	developerSettingsChanged: makeEvent<DeveloperSettingsChanged, DeveloperSettingsChanged>("developer-settings-changed"),
-	generalSettingsChanged: makeEvent<GeneralSettingsChanged_Serialize, GeneralSettingsChanged_Deserialize>("general-settings-changed"),
+	generalSettingsChanged: makeEvent<GeneralSettingsChanged, GeneralSettingsChanged>("general-settings-changed"),
 	logFilterChanged: makeEvent<LogFilterChanged, LogFilterChanged>("log-filter-changed"),
 	logsRecounted: makeEvent<LogsRecounted, LogsRecounted>("logs-recounted"),
 	sessionChanged: makeEvent<SessionChanged, SessionChanged>("session-changed"),
-	x509CertificateChanged: makeEvent<X509CertificateChanged_Serialize, X509CertificateChanged_Deserialize>("x509-certificate-changed"),
+	x509CertificateChanged: makeEvent<X509CertificateChanged, X509CertificateChanged>("x509-certificate-changed"),
 };
 
 /** Built-in Tauri events */
@@ -70,9 +70,7 @@ export const tauriEvents = {
 };
 
 /* Types */
-export type ClientSettingsForm = ClientSettingsForm_Serialize | ClientSettingsForm_Deserialize;
-
-export type ClientSettingsForm_Deserialize = {
+export type ClientSettingsForm = {
 	start_minimized?: boolean | null,
 	start_on_login?: boolean | null,
 	connect_on_start?: boolean | null,
@@ -82,18 +80,6 @@ export type ClientSettingsForm_Deserialize = {
 	auth_url?: string | null,
 	/**  Only used for [`ControlPlane::Custom`]. */
 	api_url?: string | null,
-};
-
-export type ClientSettingsForm_Serialize = {
-	start_minimized: boolean | null,
-	start_on_login: boolean | null,
-	connect_on_start: boolean | null,
-	account_slug: string | null,
-	control_plane: ControlPlane | null,
-	/**  Only used for [`ControlPlane::Custom`]. */
-	auth_url: string | null,
-	/**  Only used for [`ControlPlane::Custom`]. */
-	api_url: string | null,
 };
 
 /**  The control plane a client signs in to: a Firezone Cloud deployment, or [`ControlPlane::Custom`] for any other URLs. */
@@ -113,15 +99,9 @@ export type FileCount = {
 	files: number,
 };
 
-export type GeneralSettingsChanged = GeneralSettingsChanged_Serialize | GeneralSettingsChanged_Deserialize;
+export type GeneralSettingsChanged = GeneralSettingsViewModel;
 
-export type GeneralSettingsChanged_Deserialize = GeneralSettingsViewModel_Deserialize;
-
-export type GeneralSettingsChanged_Serialize = GeneralSettingsViewModel_Serialize;
-
-export type GeneralSettingsViewModel = GeneralSettingsViewModel_Serialize | GeneralSettingsViewModel_Deserialize;
-
-export type GeneralSettingsViewModel_Deserialize = {
+export type GeneralSettingsViewModel = {
 	start_minimized: boolean,
 	start_on_login: boolean,
 	start_on_login_is_managed: boolean,
@@ -140,27 +120,6 @@ export type GeneralSettingsViewModel_Deserialize = {
 	custom_api_url: string,
 	/**  The settings captured when sign-in started, [`None`] when signed out. */
 	signed_in_with?: SignInSettingsViewModel | null,
-};
-
-export type GeneralSettingsViewModel_Serialize = {
-	start_minimized: boolean,
-	start_on_login: boolean,
-	start_on_login_is_managed: boolean,
-	connect_on_start: boolean,
-	connect_on_start_is_managed: boolean,
-	account_slug: string,
-	account_slug_is_managed: boolean,
-	control_plane: ControlPlane,
-	auth_url: string,
-	auth_url_is_managed: boolean,
-	api_url: string,
-	api_url_is_managed: boolean,
-	/**  What the auth URL field shows when [`ControlPlane::Custom`] is picked: the last saved custom URL, or else `auth_url`. */
-	custom_auth_url: string,
-	/**  What the API URL field shows when [`ControlPlane::Custom`] is picked: the last saved custom URL, or else `api_url`. */
-	custom_api_url: string,
-	/**  The settings captured when sign-in started, [`None`] when signed out. */
-	signed_in_with: SignInSettingsViewModel | null,
 };
 
 export type LogFilterChanged = LogFilterViewModel;
@@ -187,32 +146,15 @@ export type SignInSettingsViewModel = {
 };
 
 /**  A certificate the Tunnel service loaded from the platform keystore. */
-export type X509Certificate = X509Certificate_Serialize | X509Certificate_Deserialize;
-
-/**  The platform keystore's certificate as the device trust page renders it. */
-export type X509CertificateChanged = X509CertificateChanged_Serialize | X509CertificateChanged_Deserialize;
-
-/**  The platform keystore's certificate as the device trust page renders it. */
-export type X509CertificateChanged_Deserialize = X509Certificate_Deserialize | null;
-
-/**  The platform keystore's certificate as the device trust page renders it. */
-export type X509CertificateChanged_Serialize = X509Certificate_Serialize | null;
-
-/**  A certificate the Tunnel service loaded from the platform keystore. */
-export type X509Certificate_Deserialize = {
-	fields: X509DetailField_Deserialize[],
+export type X509Certificate = {
+	fields: X509DetailField[],
 };
 
-/**  A certificate the Tunnel service loaded from the platform keystore. */
-export type X509Certificate_Serialize = {
-	fields: X509DetailField_Serialize[],
-};
+/**  The platform keystore's certificate as the device trust page renders it. */
+export type X509CertificateChanged = X509Certificate | null;
 
 /**  A label-value row of the certificate, and what is wrong with it. */
-export type X509DetailField = X509DetailField_Serialize | X509DetailField_Deserialize;
-
-/**  A label-value row of the certificate, and what is wrong with it. */
-export type X509DetailField_Deserialize = {
+export type X509DetailField = {
 	label: string,
 	/**  What the row carries, [`None`] when it carries nothing. */
 	value?: string | null,
@@ -220,19 +162,19 @@ export type X509DetailField_Deserialize = {
 	problem?: X509ValidationError | null,
 };
 
-/**  A label-value row of the certificate, and what is wrong with it. */
-export type X509DetailField_Serialize = {
-	label: string,
-	/**  What the row carries, [`None`] when it carries nothing. */
-	value: string | null,
-	/**  Why the value is not usable as what the row names, [`None`] when it is. */
-	problem: X509ValidationError | null,
-};
-
 /**  Mirrors [`x509_keystore::ValidationError`]. */
 export type X509ValidationError = "Empty" | "TooLong" | "Ambiguous" | "PlaceholderIdentifier" | "UnknownAttribute" | "NotYetValid" | "Expired" | "MissingClientAuthEku" | "DigitalSignatureNotAllowed";
 
 /* Tauri Specta runtime */
+async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
+    try {
+        return { status: "ok", data: await result };
+    } catch (e) {
+        if (e instanceof Error) throw e;
+        return { status: "error", error: e as any };
+    }
+}
+
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
 
 type EventEmitTo<T> = [T] extends [null] ? (target: __TAURI_EVENT.EventTarget | string) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: T) => Promise<void>;

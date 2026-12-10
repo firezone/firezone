@@ -433,6 +433,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::DynRuntime> {
             set_force_relayed_connections,
         ])
         .typ::<Error>()
+        .error_handling(tauri_specta::ErrorHandlingMode::Result)
+        .disable_serde_phases()
         .dangerously_cast_bigints_to_number()
 }
 
