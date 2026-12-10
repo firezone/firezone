@@ -29,7 +29,7 @@ use tracing::debug_span;
 use tunnel_proto::dns::is_subdomain;
 use tunnel_proto::messages::client::{FailReason, ResourceAuthorization};
 use tunnel_proto::messages::gateway::Client;
-use tunnel_proto::messages::{IceCredentials, Key, SecretKey};
+use tunnel_proto::messages::{IceCredentials, Key, PeerSecrets, SecretKey};
 use tunnel_proto::{ClientEvent, GatewayEvent, messages::Interface};
 
 /// The actual system-under-test.
@@ -1301,12 +1301,16 @@ impl RealTunnelSystem {
                         Client {
                             id: src,
                             public_key: client_key.into(),
-                            preshared_key: preshared_key.clone(),
+                            preshared_key: None,
+                            psk_public_key: None,
                             ipv4: client_tun.v4,
                             ipv6: client_tun.v6,
                         },
-                        client_ice.clone(),
-                        gateway_ice.clone(),
+                        PeerSecrets::Portal {
+                            preshared_key: preshared_key.clone(),
+                            local: gateway_ice.clone(),
+                            remote: client_ice.clone(),
+                        },
                         None,
                         resource,
                         use_frostlink,
@@ -1345,9 +1349,11 @@ impl RealTunnelSystem {
                         gateway_key,
                         gateway.inner().state().tunnel_ip_config().unwrap(),
                         site_id,
-                        preshared_key,
-                        client_ice,
-                        gateway_ice,
+                        PeerSecrets::Portal {
+                            preshared_key,
+                            local: client_ice,
+                            remote: gateway_ice,
+                        },
                         use_frostlink,
                         test_ingest_token(),
                         now,
@@ -1418,9 +1424,11 @@ impl RealTunnelSystem {
                         src,
                         src_key,
                         src_tun,
-                        preshared_key.clone(),
-                        remote_client_ice.clone(),
-                        local_client_ice.clone(),
+                        PeerSecrets::Portal {
+                            preshared_key: preshared_key.clone(),
+                            local: remote_client_ice.clone(),
+                            remote: local_client_ice.clone(),
+                        },
                         tunnel_proto::messages::IceRole::Controlled,
                         use_frostlink,
                         "initiating client".to_owned(),
@@ -1439,9 +1447,11 @@ impl RealTunnelSystem {
                         remote_id,
                         remote_key,
                         remote_tun,
-                        preshared_key,
-                        local_client_ice,
-                        remote_client_ice,
+                        PeerSecrets::Portal {
+                            preshared_key,
+                            local: local_client_ice,
+                            remote: remote_client_ice,
+                        },
                         tunnel_proto::messages::IceRole::Controlling,
                         use_frostlink,
                         "target client".to_owned(),

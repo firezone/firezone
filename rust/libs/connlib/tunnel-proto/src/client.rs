@@ -34,7 +34,7 @@ use crate::dns::{
 use crate::filter_engine::FilterEngine;
 use crate::messages::IngestToken;
 use crate::messages::{
-    Filter, IceCredentials, IceRole, Interface as InterfaceConfig, SecretKey, client::FailReason,
+    Filter, IceRole, Interface as InterfaceConfig, PeerSecrets, client::FailReason,
 };
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::{Peer, PeerStore};
@@ -1066,9 +1066,7 @@ impl ClientState {
         gateway_key: PublicKey,
         gateway_tun: IpConfig,
         site_id: SiteId,
-        preshared_key: SecretKey,
-        client_ice: IceCredentials,
-        gateway_ice: IceCredentials,
+        secrets: PeerSecrets,
         use_frostlink: bool,
         flow_logs_ingest_token: IngestToken,
         now: Timestamp,
@@ -1080,6 +1078,22 @@ impl ClientState {
             !matches!(resource, Resource::DevicePool(_)),
             "Device pool cannot be authorized through a gateway"
         );
+
+        let (preshared_key, psk_mode, client_ice, gateway_ice) = match secrets {
+            PeerSecrets::Portal {
+                preshared_key,
+                local,
+                remote,
+            } => (
+                sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
+                snownet::PskMode::Portal,
+                local,
+                remote,
+            ),
+            PeerSecrets::DeviceV1 { .. } => {
+                anyhow::bail!("Device-derived PSKs aren't supported yet")
+            }
+        };
 
         let pending_authorizations = self
             .pending_authorizations
@@ -1093,8 +1107,8 @@ impl ClientState {
         self.node.upsert_connection(
             ClientOrGatewayId::Gateway(gid),
             gateway_key,
-            sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
-            snownet::PskMode::Portal,
+            preshared_key,
+            psk_mode,
             client_ice.into(),
             gateway_ice.into(),
             snownet::IceRole::Controlling,
@@ -1182,9 +1196,7 @@ impl ClientState {
         cid: ClientId,
         client_key: PublicKey,
         client_tun: IpConfig,
-        preshared_key: SecretKey,
-        local_client_ice: IceCredentials,
-        remote_client_ice: IceCredentials,
+        secrets: PeerSecrets,
         ice_role: IceRole,
         use_frostlink: bool,
         client_name: String,
@@ -1195,6 +1207,27 @@ impl ClientState {
         now: Timestamp,
     ) {
         tracing::debug!(%cid, "New device access authorized");
+
+        let (preshared_key, psk_mode, local_client_ice, remote_client_ice) = match secrets {
+            PeerSecrets::Portal {
+                preshared_key,
+                local,
+                remote,
+            } => (
+                sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
+                snownet::PskMode::Portal,
+                local,
+                remote,
+            ),
+            PeerSecrets::DeviceV1 { .. } => {
+                tracing::warn!(
+                    %cid,
+                    "Ignoring device access authorization: device-derived PSKs aren't supported yet"
+                );
+
+                return;
+            }
+        };
 
         let Some(local_tun) = self.tun_config.current().map(|c| c.ip) else {
             tracing::debug!("Ignoring device access authorization: no TUN configuration");
@@ -1215,8 +1248,8 @@ impl ClientState {
         self.node.upsert_connection(
             ClientOrGatewayId::Client(cid),
             client_key,
-            sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
-            snownet::PskMode::Portal,
+            preshared_key,
+            psk_mode,
             local_client_ice.into(),
             remote_client_ice.into(),
             ice_role.into(),

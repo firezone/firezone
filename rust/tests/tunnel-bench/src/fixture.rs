@@ -21,7 +21,9 @@ use snownet::{RelaySocket, Transmit};
 use socket_factory::{DatagramBatch, DatagramOut};
 use tun::PacketBatch;
 use tunnel::{ClientState, FakeTunnelEnds, GatewayState, Role, Tunnel};
-use tunnel_proto::messages::{IceCredentials, IngestToken, Interface, Key, SecretKey, gateway};
+use tunnel_proto::messages::{
+    IceCredentials, IngestToken, Interface, Key, PeerSecrets, SecretKey, gateway,
+};
 use tunnel_proto::{ClientEvent, GatewayEvent, IpConfig};
 use uuid::Uuid;
 
@@ -693,12 +695,16 @@ impl Network {
             gateway::Client {
                 id: client_id(index),
                 public_key: client.public_key().into(),
-                preshared_key: preshared_key(),
+                preshared_key: None,
+                psk_public_key: None,
                 ipv4: tun.v4,
                 ipv6: tun.v6,
             },
-            client_ice.clone(),
-            gateway_ice.clone(),
+            PeerSecrets::Portal {
+                preshared_key: preshared_key(),
+                local: gateway_ice.clone(),
+                remote: client_ice.clone(),
+            },
             None,
             serde_json::from_value(self.resource.description()).unwrap(),
             self.connectivity.frostlink(),
@@ -712,9 +718,11 @@ impl Network {
                 gateway.public_key(),
                 GATEWAY_TUN,
                 SITE,
-                preshared_key(),
-                client_ice,
-                gateway_ice,
+                PeerSecrets::Portal {
+                    preshared_key: preshared_key(),
+                    local: client_ice,
+                    remote: gateway_ice,
+                },
                 self.connectivity.frostlink(),
                 ingest_token(),
                 now,

@@ -13,7 +13,7 @@ use crate::gateway::client_on_gateway::{
     TooManyProxyIpsForDomain, TranslateOutboundResult,
 };
 use crate::messages::gateway::{Client, ResourceDescription};
-use crate::messages::{IceCredentials, IngestToken, Key};
+use crate::messages::{IngestToken, Key, PeerSecrets};
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
@@ -391,14 +391,31 @@ impl GatewayState {
     pub fn create_authorization(
         &mut self,
         client: Client,
-        client_ice: IceCredentials,
-        gateway_ice: IceCredentials,
+        secrets: PeerSecrets,
         expires_at: Option<Timestamp>,
         resource: ResourceDescription,
         use_frostlink: bool,
         now: Timestamp,
         flow_logs_ingest_token: IngestToken,
     ) {
+        let (preshared_key, psk_mode, gateway_ice, client_ice) = match secrets {
+            PeerSecrets::Portal {
+                preshared_key,
+                local,
+                remote,
+            } => (
+                sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
+                snownet::PskMode::Portal,
+                local,
+                remote,
+            ),
+            PeerSecrets::DeviceV1 { .. } => {
+                tracing::warn!("Ignoring authorization: device-derived PSKs aren't supported yet");
+
+                return;
+            }
+        };
+
         if self
             .peers
             .peer_by_id(&client.id)
@@ -412,8 +429,8 @@ impl GatewayState {
         self.node.upsert_connection(
             client.id,
             client.public_key.into(),
-            sanstun::StaticSecret::from(Zeroizing::new(client.preshared_key.expose_secret().0)),
-            snownet::PskMode::Portal,
+            preshared_key,
+            psk_mode,
             gateway_ice.into(),
             client_ice.into(),
             IceRole::Controlled,

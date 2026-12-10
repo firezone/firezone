@@ -29,7 +29,7 @@ use tunnel::messages::client::{
     DeviceDomainResolved, EgressMessages, FailReason, GatewayIceCandidates, IngressMessages,
     InitClient, Peer, PublicKeyChanged, ResourceAuthorization, ResourceFiltersUpdated,
 };
-use tunnel::messages::{IngestToken, RelaysPresence, SnownetCapabilities};
+use tunnel::messages::{IngestToken, PeerSecrets, RelaysPresence, SnownetCapabilities};
 use tunnel::{ClientEvent, ClientTunnel, DnsResourceRecord, IpConfig, TunConfig, TunnelError};
 use tunnel::{DropReason, ResetReason};
 
@@ -514,6 +514,7 @@ impl Eventloop {
                         ipv4,
                         ipv6,
                         preferred_gateways,
+                        psk_public_key: None,
                     }))
                     .await
                     .context("Failed to send message to portal")?;
@@ -755,13 +756,30 @@ impl Eventloop {
                 gateway_public_key,
                 gateway_ipv4,
                 gateway_ipv6,
+                psk_mode,
                 preshared_key,
                 client_ice_credentials,
                 gateway_ice_credentials,
+                gateway_psk_public_key,
                 use_frostlink,
                 flow_logs_ingest_token,
             }) => {
                 persist_ingest_token(self.flow_logs_dir.as_deref(), &flow_logs_ingest_token);
+
+                let secrets = match PeerSecrets::from_message(
+                    psk_mode,
+                    preshared_key,
+                    client_ice_credentials,
+                    gateway_ice_credentials,
+                    gateway_psk_public_key,
+                ) {
+                    Ok(secrets) => secrets,
+                    Err(e) => {
+                        tracing::warn!(%resource_id, ?psk_mode, "{e}");
+
+                        return Ok(());
+                    }
+                };
 
                 match tunnel.state_mut().handle_resource_access_authorized(
                     resource_id,
@@ -772,9 +790,7 @@ impl Eventloop {
                         v6: gateway_ipv6,
                     },
                     site_id,
-                    preshared_key,
-                    client_ice_credentials,
-                    gateway_ice_credentials,
+                    secrets,
                     use_frostlink,
                     flow_logs_ingest_token,
                     now,
@@ -814,6 +830,8 @@ impl Eventloop {
                     | FailReason::MissingAddress
                     | FailReason::InvalidAddress
                     | FailReason::NotADevice
+                    | FailReason::InvalidPskPublicKey
+                    | FailReason::PskRejected
                     | FailReason::Unknown => {}
                 }
             }
@@ -824,9 +842,12 @@ impl Eventloop {
                 client_public_key,
                 client_ipv4,
                 client_ipv6,
+                psk_mode,
                 preshared_key,
                 local_ice_credentials,
                 remote_ice_credentials,
+                psk_public_key,
+                reference: _,
                 ice_role,
                 use_frostlink,
                 resource_id,
@@ -835,6 +856,21 @@ impl Eventloop {
                 flow_logs_ingest_token,
             }) => {
                 persist_ingest_token(self.flow_logs_dir.as_deref(), &flow_logs_ingest_token);
+
+                let secrets = match PeerSecrets::from_message(
+                    psk_mode,
+                    preshared_key,
+                    local_ice_credentials,
+                    remote_ice_credentials,
+                    psk_public_key,
+                ) {
+                    Ok(secrets) => secrets,
+                    Err(e) => {
+                        tracing::warn!(%client_id, ?psk_mode, "{e}");
+
+                        return Ok(());
+                    }
+                };
 
                 // The portal only sends a resource to the target device; the
                 // initiating side receives `None` and relies on conntrack to
@@ -852,9 +888,7 @@ impl Eventloop {
                         v4: client_ipv4,
                         v6: client_ipv6,
                     },
-                    preshared_key,
-                    local_ice_credentials,
-                    remote_ice_credentials,
+                    secrets,
                     ice_role,
                     use_frostlink,
                     client_name,
@@ -917,6 +951,8 @@ impl Eventloop {
                     | FailReason::MissingAddress
                     | FailReason::InvalidAddress
                     | FailReason::NotADevice
+                    | FailReason::InvalidPskPublicKey
+                    | FailReason::PskRejected
                     | FailReason::Unknown => {}
                 }
             }

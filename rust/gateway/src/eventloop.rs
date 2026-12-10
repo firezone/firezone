@@ -24,7 +24,7 @@ use tunnel::messages::gateway::{
     Authorization, ClientIceCandidates, ClientsIceCandidates, EgressMessages, IngressMessages,
     InitGateway, PublicKeyChanged, RejectAccess,
 };
-use tunnel::messages::{self, RelaysPresence, SnownetCapabilities};
+use tunnel::messages::{self, PeerSecrets, RelaysPresence, SnownetCapabilities};
 use tunnel::{
     GatewayEvent, GatewayTunnel, IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, ResolveDnsRequest, TunnelError,
 };
@@ -425,7 +425,22 @@ impl Eventloop {
             return Ok(());
         };
         match msg {
-            IngressMessages::CreateAuthorization(msg) => {
+            IngressMessages::CreateAuthorization(mut msg) => {
+                let secrets = match PeerSecrets::from_message(
+                    msg.psk_mode,
+                    msg.client.preshared_key.take(),
+                    msg.gateway_ice_credentials.take(),
+                    msg.client_ice_credentials.take(),
+                    msg.client.psk_public_key,
+                ) {
+                    Ok(secrets) => secrets,
+                    Err(e) => {
+                        tracing::warn!(client = %msg.client.id, psk_mode = ?msg.psk_mode, "{e}");
+
+                        return Ok(());
+                    }
+                };
+
                 let token = &msg.flow_logs_ingest_token;
 
                 if token.claims().uploads_enabled {
@@ -447,8 +462,7 @@ impl Eventloop {
 
                 tunnel.state_mut().create_authorization(
                     msg.client,
-                    msg.client_ice_credentials,
-                    msg.gateway_ice_credentials,
+                    secrets,
                     msg.expires_at,
                     msg.resource,
                     msg.use_frostlink,
@@ -459,6 +473,7 @@ impl Eventloop {
                 self.portal_cmd_tx
                     .send(PortalCommand::Send(EgressMessages::AuthorizationCreated {
                         reference: msg.reference,
+                        psk_public_key: None,
                     }))
                     .await?;
             }

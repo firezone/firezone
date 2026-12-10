@@ -114,6 +114,71 @@ impl From<IceRole> for snownet::IceRole {
     }
 }
 
+/// How the portal made the secrets in an authorization message.
+///
+/// A missing `psk_mode` is [`PskMode::Portal`], so messages from before device-derived keys
+/// parse as they always have.
+#[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PskMode {
+    /// The message carries the preshared key and both ICE credentials.
+    #[default]
+    #[serde(rename = "portal")]
+    Portal,
+    /// The message carries the peer's PSK public key, and both sides derive the rest.
+    #[serde(rename = "device_v1")]
+    DeviceV1,
+    /// A mode this binary doesn't implement.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The secrets for one connection, as an authorization message carries them.
+pub enum PeerSecrets {
+    Portal {
+        preshared_key: SecretKey,
+        local: IceCredentials,
+        remote: IceCredentials,
+    },
+    DeviceV1 {
+        peer_psk_public_key: snownet::PskPublicKey,
+    },
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum SecretsError {
+    #[error("Authorization is missing the secrets for its PSK mode")]
+    Missing,
+    #[error("Authorization uses a PSK mode this binary doesn't implement")]
+    UnsupportedMode,
+}
+
+impl PeerSecrets {
+    /// Picks the secrets the message's `psk_mode` calls for.
+    ///
+    /// Fields that the mode doesn't use are ignored.
+    pub fn from_message(
+        mode: PskMode,
+        preshared_key: Option<SecretKey>,
+        local: Option<IceCredentials>,
+        remote: Option<IceCredentials>,
+        psk_public_key: Option<Key>,
+    ) -> Result<Self, SecretsError> {
+        match mode {
+            PskMode::Portal => Ok(Self::Portal {
+                preshared_key: preshared_key.ok_or(SecretsError::Missing)?,
+                local: local.ok_or(SecretsError::Missing)?,
+                remote: remote.ok_or(SecretsError::Missing)?,
+            }),
+            PskMode::DeviceV1 => Ok(Self::DeviceV1 {
+                peer_psk_public_key: snownet::PskPublicKey(
+                    psk_public_key.ok_or(SecretsError::Missing)?.0,
+                ),
+            }),
+            PskMode::Unknown => Err(SecretsError::UnsupportedMode),
+        }
+    }
+}
+
 /// Capabilities of a snownet implementation.
 ///
 /// Reported by clients and gateways to the portal on connect. The portal
@@ -436,6 +501,67 @@ mod tests {
         let config: FlowLogsConfig = serde_json::from_str(json).unwrap();
 
         assert!(config.upload_enabled());
+    }
+
+    #[test]
+    fn psk_mode_parses_known_and_unknown_values() {
+        for (json, expected) in [
+            (r#""portal""#, PskMode::Portal),
+            (r#""device_v1""#, PskMode::DeviceV1),
+            (r#""device_v2""#, PskMode::Unknown),
+            (r#""device""#, PskMode::Unknown),
+            (r#""""#, PskMode::Unknown),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<PskMode>(json).unwrap(),
+                expected,
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn peer_secrets_need_what_their_mode_uses() {
+        let psk = || Some(SecretKey::init_with(|| Key([1; 32])));
+        let creds = || {
+            Some(IceCredentials {
+                username: "user".to_owned(),
+                password: "password".to_owned(),
+            })
+        };
+        let key = Some(Key([2; 32]));
+
+        assert!(matches!(
+            PeerSecrets::from_message(PskMode::Portal, psk(), creds(), creds(), None),
+            Ok(PeerSecrets::Portal { .. })
+        ));
+        assert!(matches!(
+            PeerSecrets::from_message(PskMode::DeviceV1, None, None, None, key),
+            Ok(PeerSecrets::DeviceV1 { peer_psk_public_key }) if peer_psk_public_key.0 == [2; 32]
+        ));
+        // Fields the mode doesn't use are ignored.
+        assert!(matches!(
+            PeerSecrets::from_message(PskMode::Portal, psk(), creds(), creds(), key),
+            Ok(PeerSecrets::Portal { .. })
+        ));
+        assert!(matches!(
+            PeerSecrets::from_message(PskMode::DeviceV1, psk(), creds(), creds(), key),
+            Ok(PeerSecrets::DeviceV1 { .. })
+        ));
+
+        for missing in [
+            PeerSecrets::from_message(PskMode::Portal, None, creds(), creds(), key),
+            PeerSecrets::from_message(PskMode::Portal, psk(), None, creds(), key),
+            PeerSecrets::from_message(PskMode::Portal, psk(), creds(), None, key),
+            PeerSecrets::from_message(PskMode::DeviceV1, psk(), creds(), creds(), None),
+        ] {
+            assert!(matches!(missing, Err(SecretsError::Missing)));
+        }
+
+        assert!(matches!(
+            PeerSecrets::from_message(PskMode::Unknown, psk(), creds(), creds(), key),
+            Err(SecretsError::UnsupportedMode)
+        ));
     }
 
     #[test]

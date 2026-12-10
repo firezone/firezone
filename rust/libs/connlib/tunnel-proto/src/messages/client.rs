@@ -2,7 +2,7 @@
 
 use crate::messages::{
     Filter, FlowLogsConfig, IceCredentials, IceRole, IngestToken, Interface, Key, MetricsConfig,
-    Relay, RelaysPresence, SecretKey, SnownetCapabilities, WarnOnInvalidFilter,
+    PskMode, Relay, RelaysPresence, SecretKey, SnownetCapabilities, WarnOnInvalidFilter,
 };
 use connlib_model::{
     ClientId, GatewayId, IceCandidate, IpStack, RelayId, ResourceId, Site, SiteId,
@@ -129,9 +129,20 @@ pub struct AuthorizationCreated {
     pub gateway_ipv4: Ipv4Addr,
     pub gateway_ipv6: Ipv6Addr,
     pub site_id: SiteId,
-    pub preshared_key: SecretKey,
-    pub client_ice_credentials: IceCredentials,
-    pub gateway_ice_credentials: IceCredentials,
+    #[serde(default)]
+    pub psk_mode: PskMode,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub preshared_key: Option<SecretKey>,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub client_ice_credentials: Option<IceCredentials>,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub gateway_ice_credentials: Option<IceCredentials>,
+    /// Only in device mode.
+    #[serde(default)]
+    pub gateway_psk_public_key: Option<Key>,
     #[serde(rename = "use_iceless")]
     pub use_frostlink: bool,
 
@@ -160,9 +171,24 @@ pub struct ClientDeviceAccessAuthorized {
     pub client_public_key: Key,
     pub client_ipv4: Ipv4Addr,
     pub client_ipv6: Ipv6Addr,
-    pub preshared_key: SecretKey,
-    pub local_ice_credentials: IceCredentials,
-    pub remote_ice_credentials: IceCredentials,
+    #[serde(default)]
+    pub psk_mode: PskMode,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub preshared_key: Option<SecretKey>,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub local_ice_credentials: Option<IceCredentials>,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub remote_ice_credentials: Option<IceCredentials>,
+    /// The other client's PSK public key. Only in device mode.
+    #[serde(default)]
+    pub psk_public_key: Option<Key>,
+    /// Acknowledged with [`EgressMessages::ClientDeviceAuthorizationCreated`] once the
+    /// connection is set up. Only on the receiving side in device mode.
+    #[serde(rename = "ref", default)]
+    pub reference: Option<String>,
     pub ice_role: IceRole,
     #[serde(rename = "use_iceless")]
     pub use_frostlink: bool,
@@ -314,6 +340,8 @@ pub enum FailReason {
     MissingAddress,
     InvalidAddress,
     NotADevice,
+    InvalidPskPublicKey,
+    PskRejected,
     #[serde(other)]
     Unknown,
 }
@@ -416,6 +444,17 @@ pub enum EgressMessages {
         ipv6: Option<Ipv6Addr>,
         #[serde(rename = "connected_gateway_ids")]
         preferred_gateways: Vec<GatewayId>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        psk_public_key: Option<Key>,
+    },
+    /// Acknowledges a device-mode [`ClientDeviceAccessAuthorized`] on the receiving side.
+    ///
+    /// `psk_public_key` is `None` when this client rejected the initiator's key.
+    ClientDeviceAuthorizationCreated {
+        #[serde(rename = "ref")]
+        reference: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        psk_public_key: Option<Key>,
     },
     ResolveDeviceDomain {
         domain: String,
@@ -739,6 +778,256 @@ mod tests {
     }
 
     #[test]
+    fn portal_mode_authorizations_give_the_portal_secrets() {
+        use crate::messages::PeerSecrets;
+        use secrecy::ExposeSecret as _;
+
+        let token = flow_tracker::TEST_INGEST_TOKEN;
+        let created = format!(
+            r#"{{"event":"authorization_created","payload":{{"site_id":"ef42a07f-87d0-40da-baa7-e881e619ea1c","gateway_id":"d263d490-a0bb-452a-8990-01d27a1f1144","resource_id":"733e8d14-c18d-4931-af30-3639fa09c0c0","preshared_key":"anX2T9RH9mimT5Xd5+HqNGV0bfCodWDHQch1DLiFNls=","client_ice_credentials":{{"username":"resc","password":"rqi3ibvfikfaxj3wgp7muh"}},"gateway_ice_credentials":{{"username":"jbi4","password":"a6oeevhlutevykcifd5r2a"}},"gateway_public_key":"uMBCkAxTewfSgypIyxdQ18uCi84HLtKmQJy0wvQrYWY=","gateway_ipv4":"100.72.145.83","gateway_ipv6":"fd00:2021:1111::5:bcfd","use_iceless":false,"flow_logs_ingest_token":"{token}"}}}}"#
+        );
+        let IngressMessages::AuthorizationCreated(created) =
+            serde_json::from_str::<IngressMessages>(&created).unwrap()
+        else {
+            panic!("expected AuthorizationCreated");
+        };
+        assert_eq!(created.psk_mode, PskMode::Portal);
+
+        let Ok(PeerSecrets::Portal {
+            preshared_key,
+            local,
+            remote,
+        }) = PeerSecrets::from_message(
+            created.psk_mode,
+            created.preshared_key,
+            created.client_ice_credentials,
+            created.gateway_ice_credentials,
+            created.gateway_psk_public_key,
+        )
+        else {
+            panic!("expected portal secrets");
+        };
+        assert_eq!(
+            preshared_key.expose_secret().to_string(),
+            "anX2T9RH9mimT5Xd5+HqNGV0bfCodWDHQch1DLiFNls="
+        );
+        assert_eq!(local.username, "resc");
+        assert_eq!(remote.username, "jbi4");
+
+        let authorized = serde_json::json!({
+            "event": "client_device_access_authorized",
+            "payload": {
+                "client_id": "d263d490-a0bb-452a-8990-01d27a1f1144",
+                "client_name": "Test Device",
+                "client_slug": "test-device",
+                "client_public_key": "uMBCkAxTewfSgypIyxdQ18uCi84HLtKmQJy0wvQrYWY=",
+                "client_ipv4": "100.72.145.83",
+                "client_ipv6": "fd00:2021:1111::5:bcfd",
+                "preshared_key": "anX2T9RH9mimT5Xd5+HqNGV0bfCodWDHQch1DLiFNls=",
+                "local_ice_credentials": {"username": "resc", "password": "rqi3ibvfikfaxj3wgp7muh"},
+                "remote_ice_credentials": {"username": "jbi4", "password": "a6oeevhlutevykcifd5r2a"},
+                "ice_role": "controlled",
+                "use_iceless": false,
+                "flow_logs_ingest_token": token
+            }
+        });
+        let IngressMessages::ClientDeviceAccessAuthorized(authorized) =
+            serde_json::from_value::<IngressMessages>(authorized).unwrap()
+        else {
+            panic!("expected ClientDeviceAccessAuthorized");
+        };
+        assert_eq!(authorized.psk_mode, PskMode::Portal);
+        assert!(authorized.reference.is_none());
+        assert!(matches!(
+            PeerSecrets::from_message(
+                authorized.psk_mode,
+                authorized.preshared_key,
+                authorized.local_ice_credentials,
+                authorized.remote_ice_credentials,
+                authorized.psk_public_key,
+            ),
+            Ok(PeerSecrets::Portal { .. })
+        ));
+    }
+
+    #[test]
+    fn device_mode_authorizations_give_the_peer_key() {
+        use crate::messages::PeerSecrets;
+
+        let token = flow_tracker::TEST_INGEST_TOKEN;
+        let created = serde_json::json!({
+            "event": "authorization_created",
+            "payload": {
+                "site_id": "ef42a07f-87d0-40da-baa7-e881e619ea1c",
+                "gateway_id": "d263d490-a0bb-452a-8990-01d27a1f1144",
+                "resource_id": "733e8d14-c18d-4931-af30-3639fa09c0c0",
+                "psk_mode": "device_v1",
+                "gateway_psk_public_key": "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ=",
+                "gateway_public_key": "uMBCkAxTewfSgypIyxdQ18uCi84HLtKmQJy0wvQrYWY=",
+                "gateway_ipv4": "100.72.145.83",
+                "gateway_ipv6": "fd00:2021:1111::5:bcfd",
+                "use_iceless": false,
+                "flow_logs_ingest_token": token
+            }
+        });
+        let IngressMessages::AuthorizationCreated(created) =
+            serde_json::from_value::<IngressMessages>(created).unwrap()
+        else {
+            panic!("expected AuthorizationCreated");
+        };
+        assert!(matches!(
+            PeerSecrets::from_message(
+                created.psk_mode,
+                created.preshared_key,
+                created.client_ice_credentials,
+                created.gateway_ice_credentials,
+                created.gateway_psk_public_key,
+            ),
+            Ok(PeerSecrets::DeviceV1 { peer_psk_public_key })
+                if peer_psk_public_key.0 == "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ=".parse::<Key>().unwrap().0
+        ));
+
+        let authorized = serde_json::json!({
+            "event": "client_device_access_authorized",
+            "payload": {
+                "client_id": "d263d490-a0bb-452a-8990-01d27a1f1144",
+                "client_name": "Test Device",
+                "client_slug": "test-device",
+                "client_public_key": "uMBCkAxTewfSgypIyxdQ18uCi84HLtKmQJy0wvQrYWY=",
+                "client_ipv4": "100.72.145.83",
+                "client_ipv6": "fd00:2021:1111::5:bcfd",
+                "psk_mode": "device_v1",
+                "psk_public_key": "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ=",
+                "ref": "signed-reference",
+                "ice_role": "controlled",
+                "use_iceless": false,
+                "flow_logs_ingest_token": token
+            }
+        });
+        let IngressMessages::ClientDeviceAccessAuthorized(authorized) =
+            serde_json::from_value::<IngressMessages>(authorized).unwrap()
+        else {
+            panic!("expected ClientDeviceAccessAuthorized");
+        };
+        assert_eq!(authorized.reference.as_deref(), Some("signed-reference"));
+        assert!(matches!(
+            PeerSecrets::from_message(
+                authorized.psk_mode,
+                authorized.preshared_key,
+                authorized.local_ice_credentials,
+                authorized.remote_ice_credentials,
+                authorized.psk_public_key,
+            ),
+            Ok(PeerSecrets::DeviceV1 { .. })
+        ));
+    }
+
+    #[test]
+    fn unknown_psk_mode_still_parses_the_message() {
+        let token = flow_tracker::TEST_INGEST_TOKEN;
+        let created = serde_json::json!({
+            "event": "authorization_created",
+            "payload": {
+                "site_id": "ef42a07f-87d0-40da-baa7-e881e619ea1c",
+                "gateway_id": "d263d490-a0bb-452a-8990-01d27a1f1144",
+                "resource_id": "733e8d14-c18d-4931-af30-3639fa09c0c0",
+                "psk_mode": "device_v2",
+                "gateway_public_key": "uMBCkAxTewfSgypIyxdQ18uCi84HLtKmQJy0wvQrYWY=",
+                "gateway_ipv4": "100.72.145.83",
+                "gateway_ipv6": "fd00:2021:1111::5:bcfd",
+                "use_iceless": false,
+                "flow_logs_ingest_token": token
+            }
+        });
+
+        let IngressMessages::AuthorizationCreated(created) =
+            serde_json::from_value::<IngressMessages>(created).unwrap()
+        else {
+            panic!("expected AuthorizationCreated");
+        };
+        assert_eq!(created.psk_mode, PskMode::Unknown);
+    }
+
+    #[test]
+    fn can_deserialize_psk_fail_reasons() {
+        for (reason, expected) in [
+            ("invalid_psk_public_key", FailReason::InvalidPskPublicKey),
+            ("psk_rejected", FailReason::PskRejected),
+        ] {
+            let json = serde_json::json!({
+                "event": "authorization_creation_failed",
+                "payload": {
+                    "resource_id": "733e8d14-c18d-4931-af30-3639fa09c0c0",
+                    "reason": reason
+                }
+            });
+
+            let IngressMessages::AuthorizationCreationFailed(failed) =
+                serde_json::from_value::<IngressMessages>(json).unwrap()
+            else {
+                panic!("expected AuthorizationCreationFailed");
+            };
+            assert_eq!(
+                std::mem::discriminant(&failed.reason),
+                std::mem::discriminant(&expected)
+            );
+        }
+    }
+
+    #[test]
+    fn serialize_device_psk_egress_messages() {
+        let key = "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ="
+            .parse::<Key>()
+            .unwrap();
+
+        let request = EgressMessages::RequestAccess {
+            resource_ids: vec!["f16ecfa0-a94f-4bfd-a2ef-1cc1f2ef3da3".parse().unwrap()],
+            ipv4: None,
+            ipv6: None,
+            preferred_gateways: Vec::new(),
+            psk_public_key: Some(key),
+        };
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::json!({
+                "event": "request_access",
+                "payload": {
+                    "resource_ids": ["f16ecfa0-a94f-4bfd-a2ef-1cc1f2ef3da3"],
+                    "connected_gateway_ids": [],
+                    "psk_public_key": "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ="
+                }
+            })
+        );
+
+        let acknowledged = EgressMessages::ClientDeviceAuthorizationCreated {
+            reference: "signed-reference".to_owned(),
+            psk_public_key: Some(key),
+        };
+        assert_eq!(
+            serde_json::to_value(&acknowledged).unwrap(),
+            serde_json::json!({
+                "event": "client_device_authorization_created",
+                "payload": {
+                    "ref": "signed-reference",
+                    "psk_public_key": "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ="
+                }
+            })
+        );
+
+        let rejected = EgressMessages::ClientDeviceAuthorizationCreated {
+            reference: "signed-reference".to_owned(),
+            psk_public_key: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&rejected).unwrap(),
+            serde_json::json!({
+                "event": "client_device_authorization_created",
+                "payload": { "ref": "signed-reference" }
+            })
+        );
+    }
+
+    #[test]
     fn can_deserialize_config_changed_message() {
         let json = r#"
         {
@@ -936,6 +1225,7 @@ mod tests {
             ipv4: None,
             ipv6: None,
             preferred_gateways: Vec::new(),
+            psk_public_key: None,
         };
         let expected_json = r#"{"event":"request_access","payload":{"resource_ids":["f16ecfa0-a94f-4bfd-a2ef-1cc1f2ef3da3","73037362-715d-4a83-a749-f18eadd970e6"],"connected_gateway_ids":[]}}"#;
         let actual_json = serde_json::to_string(&message).unwrap();
@@ -953,6 +1243,7 @@ mod tests {
             ipv4: Some(Ipv4Addr::new(100, 65, 0, 1)),
             ipv6: None,
             preferred_gateways: Vec::new(),
+            psk_public_key: None,
         };
         let expected_json = r#"{"event":"request_access","payload":{"resource_ids":["f16ecfa0-a94f-4bfd-a2ef-1cc1f2ef3da3","73037362-715d-4a83-a749-f18eadd970e6"],"ipv4":"100.65.0.1","connected_gateway_ids":[]}}"#;
         let actual_json = serde_json::to_string(&message).unwrap();

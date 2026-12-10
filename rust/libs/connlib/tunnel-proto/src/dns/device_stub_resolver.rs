@@ -301,6 +301,8 @@ fn failure_response(query: &dns_types::Query, reason: &FailReason) -> dns_types:
         | FailReason::AmbiguousAddress
         | FailReason::MissingAddress
         | FailReason::InvalidAddress
+        | FailReason::InvalidPskPublicKey
+        | FailReason::PskRejected
         | FailReason::Unknown => dns_types::Response::servfail(query),
     }
 }

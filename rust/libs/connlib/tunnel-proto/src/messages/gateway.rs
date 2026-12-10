@@ -1,8 +1,8 @@
 //! Gateway related messages that are needed within connlib
 
 use crate::messages::{
-    Filter, FlowLogsConfig, IceCredentials, IngestToken, Interface, Key, MetricsConfig, Relay,
-    RelaysPresence, SecretKey, SnownetCapabilities, WarnOnInvalidFilter,
+    Filter, FlowLogsConfig, IceCredentials, IngestToken, Interface, Key, MetricsConfig, PskMode,
+    Relay, RelaysPresence, SecretKey, SnownetCapabilities, WarnOnInvalidFilter,
 };
 use connlib_model::{ClientId, IceCandidate, RelayId, ResourceId};
 use ip_network::IpNetwork;
@@ -130,7 +130,12 @@ pub enum IngressMessages {
 pub struct Client {
     pub id: ClientId,
     pub public_key: Key,
-    pub preshared_key: SecretKey,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub preshared_key: Option<SecretKey>,
+    /// Only in device mode.
+    #[serde(default)]
+    pub psk_public_key: Option<Key>,
     pub ipv4: Ipv4Addr,
     pub ipv6: Ipv6Addr,
 }
@@ -142,9 +147,15 @@ pub struct CreateAuthorization {
     pub reference: String,
 
     pub resource: ResourceDescription,
-    pub gateway_ice_credentials: IceCredentials,
+    #[serde(default)]
+    pub psk_mode: PskMode,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub gateway_ice_credentials: Option<IceCredentials>,
     pub client: Client,
-    pub client_ice_credentials: IceCredentials,
+    /// Only in portal mode.
+    #[serde(default)]
+    pub client_ice_credentials: Option<IceCredentials>,
 
     #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
     pub expires_at: Option<jiff::Timestamp>,
@@ -186,6 +197,10 @@ pub enum EgressMessages {
     AuthorizationCreated {
         #[serde(rename = "ref")]
         reference: String,
+        /// This gateway's PSK public key, in device mode only. `None` in device mode when the
+        /// gateway rejected the client's key.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        psk_public_key: Option<Key>,
     },
     NoRelays {
         excluded_relay_ids: Vec<RelayId>,
@@ -400,6 +415,108 @@ mod tests {
     }
 
     #[test]
+    fn portal_mode_create_authorization_gives_the_portal_secrets() {
+        use crate::messages::PeerSecrets;
+
+        let token = flow_tracker::TEST_INGEST_TOKEN;
+        let json = CREATE_AUTHORIZATION.replace(
+            r#""flow_id""#,
+            &format!(r#""use_iceless":false,"flow_logs_ingest_token":"{token}","flow_id""#),
+        );
+        let IngressMessages::CreateAuthorization(mut authorization) =
+            serde_json::from_str::<IngressMessages>(&json).unwrap()
+        else {
+            panic!("expected CreateAuthorization");
+        };
+        assert_eq!(authorization.psk_mode, PskMode::Portal);
+
+        let Ok(PeerSecrets::Portal {
+            preshared_key,
+            local,
+            remote,
+        }) = PeerSecrets::from_message(
+            authorization.psk_mode,
+            authorization.client.preshared_key.take(),
+            authorization.gateway_ice_credentials,
+            authorization.client_ice_credentials,
+            authorization.client.psk_public_key,
+        )
+        else {
+            panic!("expected portal secrets");
+        };
+        assert_eq!(
+            preshared_key.expose_secret().to_string(),
+            "BzPiNE9qszKczZcZzGsyieLYeJ2EQfkfdibls/l3beM="
+        );
+        assert_eq!(local.username, "ejqt");
+        assert_eq!(remote.username, "hgwh");
+    }
+
+    #[test]
+    fn device_mode_create_authorization_gives_the_client_key() {
+        use crate::messages::PeerSecrets;
+
+        let token = flow_tracker::TEST_INGEST_TOKEN;
+        let json = serde_json::json!({
+            "event": "create_authorization",
+            "payload": {
+                "ref": "signed-reference",
+                "psk_mode": "device_v1",
+                "client": {
+                    "id": "3abd725a-733b-4801-ac16-72f26cd98a24",
+                    "public_key": "fiAjSBWDgQfD1CFJkTwOf4zg+1QhH0eTT+oLaVIMpH8=",
+                    "psk_public_key": "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ=",
+                    "ipv4": "100.93.74.51",
+                    "ipv6": "fd00:2021:1111::f:853b"
+                },
+                "resource": {"id": "c7793628-8579-465b-83e3-1a5d4af4db3b", "name": "MyCorp Network", "type": "cidr", "address": "172.20.0.0/16", "filters": []},
+                "expires_at": 1729813989,
+                "use_iceless": false,
+                "flow_logs_ingest_token": token
+            }
+        });
+        let IngressMessages::CreateAuthorization(mut authorization) =
+            serde_json::from_value::<IngressMessages>(json).unwrap()
+        else {
+            panic!("expected CreateAuthorization");
+        };
+
+        assert!(matches!(
+            PeerSecrets::from_message(
+                authorization.psk_mode,
+                authorization.client.preshared_key.take(),
+                authorization.gateway_ice_credentials,
+                authorization.client_ice_credentials,
+                authorization.client.psk_public_key,
+            ),
+            Ok(PeerSecrets::DeviceV1 { .. })
+        ));
+    }
+
+    #[test]
+    fn serialize_authorization_created_with_psk_public_key() {
+        let message = EgressMessages::AuthorizationCreated {
+            reference: "signed-reference".to_owned(),
+            psk_public_key: Some(
+                "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ="
+                    .parse()
+                    .unwrap(),
+            ),
+        };
+
+        assert_eq!(
+            serde_json::to_value(&message).unwrap(),
+            serde_json::json!({
+                "event": "authorization_created",
+                "payload": {
+                    "ref": "signed-reference",
+                    "psk_public_key": "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ="
+                }
+            })
+        );
+    }
+
+    #[test]
     fn create_authorization_picks_up_use_frostlink() {
         let token = flow_tracker::TEST_INGEST_TOKEN;
         let json = CREATE_AUTHORIZATION.replace(
@@ -426,6 +543,7 @@ mod tests {
     fn serialize_authorization_created() {
         let message = EgressMessages::AuthorizationCreated {
             reference: "signed-reference".to_owned(),
+            psk_public_key: None,
         };
         let expected_json =
             r#"{"event":"authorization_created","payload":{"ref":"signed-reference"}}"#;
