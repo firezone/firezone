@@ -17,3 +17,8 @@ pub fn elevation_check() -> Result<bool> {
 pub fn install() -> Result<()> {
     bail!("not implemented")
 }
+
+#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
+pub(crate) async fn install_update() -> Result<()> {
+    bail!("Installing updates is only supported on Windows")
+}

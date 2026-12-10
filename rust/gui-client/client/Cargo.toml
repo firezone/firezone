@@ -175,6 +175,9 @@ features = [
     # the crypto feature, separate from `WinTrust` itself.
     "Win32_Security_WinTrust",
     "Win32_Security_Cryptography",
+    # `WTHelperProvDataFromStateData` to read the signer of a downloaded MSI.
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
     # IPC system
     "Win32_System_Pipes",
     "Win32_System_Threading",

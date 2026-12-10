@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::{
     ffi::{OsStr, OsString, c_void},
     mem::size_of,
+    os::windows::process::CommandExt as _,
     time::Duration,
 };
 use windows::{
@@ -15,7 +16,8 @@ use windows::{
             SID_NAME_USE, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
         },
         System::Threading::{
-            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+            CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS, GetCurrentProcess, OpenProcess,
+            OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
     core::{Owned, PWSTR},
@@ -359,6 +361,196 @@ fn run_service(arguments: Vec<OsString>) {
     });
 
     rt.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
+}
+
+/// Downloads the latest release, verifies that Firezone signed it and starts `msiexec` to install it.
+///
+/// Returns once `msiexec` is running. The MSI stops this service during the upgrade.
+pub(crate) async fn install_update() -> Result<()> {
+    let mdm_settings = crate::settings::load_mdm_settings().context("Failed to read MDM policy")?;
+    anyhow::ensure!(
+        mdm_settings.check_for_updates != Some(false),
+        "Updates are disabled by your administrator"
+    );
+
+    let release = crate::updates::check()
+        .await
+        .context("Failed to check for updates")?;
+    let ours = crate::updates::current_version()?;
+    anyhow::ensure!(
+        release.version > ours,
+        "Firezone {ours} is up to date, the latest release is {}",
+        release.version
+    );
+
+    // Only `LocalSystem` and Administrators can write below the Tunnel service's config dir,
+    // so the MSI cannot be swapped between verifying and installing it.
+    let dir = known_dirs::tunnel_service_config()
+        .context("Failed to find the Tunnel service config dir")?
+        .join("update");
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(e).with_context(|| format!("Failed to delete `{}`", dir.display()));
+        }
+    }
+    tokio::fs::create_dir(&dir)
+        .await
+        .with_context(|| format!("Failed to create `{}`", dir.display()))?;
+
+    let msi = dir.join(format!("Firezone_{}.msi", release.version));
+    download(&release.download_url, &msi)
+        .await
+        .with_context(|| format!("Failed to download `{}`", release.download_url))?;
+
+    let verify_path = msi.clone();
+    tokio::task::spawn_blocking(move || verify_signature(&verify_path))
+        .await
+        .context("Failed to join signature verification task")?
+        .with_context(|| format!("Failed to verify signature of `{}`", msi.display()))?;
+
+    tracing::info!(version = %release.version, "Installing update");
+
+    std::process::Command::new("msiexec.exe")
+        .arg("/i")
+        .arg(&msi)
+        .args(["/qn", "/norestart", "/l*v"])
+        .arg(dir.join("msiexec.log"))
+        .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
+        .spawn()
+        .context("Failed to start `msiexec`")?;
+
+    Ok(())
+}
+
+async fn download(url: &url::Url, path: &std::path::Path) -> Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+
+    let mut response = reqwest::Client::builder()
+        .timeout(Duration::from_secs(600))
+        .build()?
+        .get(url.as_str())
+        .send()
+        .await?
+        .error_for_status()?;
+
+    let mut file = tokio::fs::File::create_new(path)
+        .await
+        .with_context(|| format!("Failed to create `{}`", path.display()))?;
+    while let Some(chunk) = response.chunk().await? {
+        file.write_all(&chunk).await?;
+    }
+    file.flush().await?;
+
+    Ok(())
+}
+
+/// Checks that the file has a valid Authenticode signature from Firezone's certificate.
+fn verify_signature(path: &std::path::Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows::{
+        Win32::{
+            Foundation::HWND,
+            Security::{
+                Cryptography::{
+                    CERT_NAME_STR_REVERSE_FLAG, CERT_STRING_TYPE, CERT_X500_NAME_STR,
+                    CertNameToStrW, X509_ASN_ENCODING,
+                },
+                WinTrust::{
+                    WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE,
+                    WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, WTD_REVOKE_WHOLECHAIN,
+                    WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+                    WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain,
+                    WTHelperProvDataFromStateData, WinVerifyTrust,
+                },
+            },
+        },
+        core::{GUID, PCWSTR},
+    };
+
+    /// `WINTRUST_ACTION_GENERIC_VERIFY_V2`, the Authenticode policy.
+    const GENERIC_VERIFY_V2: GUID = GUID::from_u128(0x00aac56b_cd44_11d0_8cc2_00c04fc295ee);
+
+    let path = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<u16>>();
+    let mut file_info = WINTRUST_FILE_INFO {
+        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: PCWSTR(path.as_ptr()),
+        ..Default::default()
+    };
+    let mut data = WINTRUST_DATA {
+        cbStruct: size_of::<WINTRUST_DATA>() as u32,
+        dwUIChoice: WTD_UI_NONE,
+        fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
+        dwUnionChoice: WTD_CHOICE_FILE,
+        dwStateAction: WTD_STATEACTION_VERIFY,
+        dwProvFlags: WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
+        Anonymous: WINTRUST_DATA_0 {
+            pFile: &mut file_info,
+        },
+        ..Default::default()
+    };
+    let mut action = GENERIC_VERIFY_V2;
+
+    // SAFETY: `action`, `data` and the `file_info` it points at outlive the call.
+    // `WTD_UI_NONE` keeps the call non-interactive, so no window handle is needed.
+    let status = unsafe {
+        WinVerifyTrust(
+            HWND::default(),
+            &mut action,
+            (&raw mut data).cast::<c_void>(),
+        )
+    };
+
+    let signer = (status == 0).then(|| {
+        // SAFETY: A successful `WTD_STATEACTION_VERIFY` leaves provider state with the
+        // signer's certificate chain in `hWVTStateData`, valid until we close it below.
+        // Each helper returns null if what it looks up is missing.
+        unsafe {
+            let provider = WTHelperProvDataFromStateData(data.hWVTStateData);
+            let signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+            let cert = signer
+                .as_mut()
+                .map(|signer| WTHelperGetProvCertFromChain(signer, 0))
+                .and_then(|cert| cert.as_ref())
+                .and_then(|cert| cert.pCert.as_ref())
+                .and_then(|cert| cert.pCertInfo.as_ref());
+
+            cert.map(|cert| {
+                let format = CERT_STRING_TYPE(CERT_X500_NAME_STR.0 | CERT_NAME_STR_REVERSE_FLAG);
+                let len = CertNameToStrW(X509_ASN_ENCODING, &cert.Subject, format, None);
+                let mut subject = vec![0u16; len as usize];
+                let len =
+                    CertNameToStrW(X509_ASN_ENCODING, &cert.Subject, format, Some(&mut subject));
+                String::from_utf16_lossy(&subject[..(len as usize).saturating_sub(1)])
+            })
+        }
+    });
+
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    // SAFETY: Same as above, this releases the provider state of the first call.
+    unsafe {
+        WinVerifyTrust(
+            HWND::default(),
+            &mut action,
+            (&raw mut data).cast::<c_void>(),
+        )
+    };
+
+    anyhow::ensure!(status == 0, "`WinVerifyTrust` failed: {status:#010x}");
+    let signer = signer
+        .flatten()
+        .context("Signature has no signer certificate")?;
+    anyhow::ensure!(
+        signer == windows_package_identity::PUBLISHER,
+        "Signed by `{signer}` instead of Firezone"
+    );
+
+    Ok(())
 }
 
 #[cfg(test)]

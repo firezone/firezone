@@ -118,6 +118,13 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
                     )))
                     .await?;
             }
+            ClientMsg::InstallUpdate => {
+                ipc_tx
+                    .send(&ServerMsg::InstallUpdateFailed(
+                        "The mock Tunnel service cannot install updates".to_owned(),
+                    ))
+                    .await?;
+            }
             // The real service has no reply for these either.
             ClientMsg::SetAdditionalHostCandidates(_)
             | ClientMsg::SetInternetResourceState(_)

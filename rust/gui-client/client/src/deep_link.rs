@@ -24,6 +24,19 @@ mod imp;
 
 pub use imp::register;
 
+/// Host of the deep link that installs the pending update.
+const INSTALL_UPDATE: &str = "install_update";
+
+#[cfg(target_os = "windows")]
+pub(crate) fn install_update_url() -> Url {
+    Url::parse(&format!("{FZ_SCHEME}://{INSTALL_UPDATE}"))
+        .expect("Hard-coded URL should always be parsable")
+}
+
+pub(crate) fn is_install_update(url: &Url) -> bool {
+    url.host() == Some(url::Host::Domain(INSTALL_UPDATE))
+}
+
 pub async fn open(url: url::Url) -> Result<()> {
     let response = client_ipc::request::<_, Result<ServerMsg, ServerError>>(
         client_ipc::SocketId::Gui,

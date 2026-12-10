@@ -398,10 +398,8 @@ impl Menu {
     ) -> Self {
         self = self.separator();
         if let Some(release) = release {
-            self = self.item(
-                Event::Url(release.download_url),
-                format!("Download Firezone {}...", release.version),
-            )
+            let (event, title) = update_item(release);
+            self = self.item(event, title)
         }
 
         let mut item = self.item(Event::ShowWindow(Window::About), "About Firezone");
@@ -428,6 +426,22 @@ impl Menu {
         .separator()
         .item(Event::Quit, quit_text)
     }
+}
+
+#[cfg(target_os = "windows")]
+fn update_item(release: Release) -> (Event, String) {
+    (
+        Event::InstallUpdate,
+        format!("Install update {}", release.version),
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+fn update_item(release: Release) -> (Event, String) {
+    (
+        Event::Url(release.download_url),
+        format!("Download Firezone {}...", release.version),
+    )
 }
 
 pub(crate) fn utm_url(base_url: &str) -> Url {

@@ -19,7 +19,7 @@ use client_shared::ConnectedAs;
 use connlib_model::{ResourceId, ResourceView};
 use futures::{
     Future as _, FutureExt, SinkExt as _, Stream, StreamExt,
-    future::poll_fn,
+    future::{BoxFuture, poll_fn},
     stream::BoxStream,
     task::{Context, Poll},
 };
@@ -83,6 +83,11 @@ pub enum ClientMsg {
     StartTelemetry {
         release: String,
     },
+    /// Install the latest release, if it is newer than ours and policy allows updates.
+    ///
+    /// Only a failure is reported, as [`ServerMsg::InstallUpdateFailed`]. On success, the
+    /// installer stops the Tunnel service.
+    InstallUpdate,
     #[cfg(debug_assertions)]
     Panic,
 }
@@ -131,6 +136,7 @@ pub enum ServerMsg {
     ///
     /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadX509`].
     X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
+    InstallUpdateFailed(String),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
     /// This is a hint that the Client should exit with a message like,
@@ -280,6 +286,7 @@ struct Handler<'a> {
     session: Session,
     force_relayed_connections: bool,
     telemetry_release: Option<String>,
+    update_install: Option<BoxFuture<'static, Result<()>>>,
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
@@ -454,6 +461,7 @@ enum Event {
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
     Resumed(Result<()>),
+    UpdateInstallStarted(Result<()>),
 }
 
 // Open to better names
@@ -559,6 +567,7 @@ impl<'a> Handler<'a> {
             session: Session::None,
             force_relayed_connections: false,
             telemetry_release: None,
+            update_install: None,
             tun_device,
             dns_notifier,
             network_notifier,
@@ -630,6 +639,17 @@ impl<'a> Handler<'a> {
                 }
                 Event::Resumed(Err(e)) => {
                     tracing::warn!("Error while listening for resume events: {e:#}")
+                }
+                Event::UpdateInstallStarted(Ok(())) => {}
+                Event::UpdateInstallStarted(Err(e)) => {
+                    tracing::debug!("Failed to install update: {e:#}");
+
+                    if let Err(e) = self
+                        .send_ipc(ServerMsg::InstallUpdateFailed(format!("{e:#}")))
+                        .await
+                    {
+                        tracing::debug!("{e:#}");
+                    }
                 }
                 Event::NetworkChanged(Ok(())) => self.reset_session("network changed").await,
                 Event::Resumed(Ok(())) => self.reset_session("resumed from sleep").await,
@@ -717,6 +737,13 @@ impl<'a> Handler<'a> {
                 Some(Err(error)) => Event::IpcError(error),
                 None => Event::IpcDisconnected,
             });
+        }
+
+        if let Some(update_install) = &mut self.update_install
+            && let Poll::Ready(result) = update_install.poll_unpin(cx)
+        {
+            self.update_install = None;
+            return Poll::Ready(Event::UpdateInstallStarted(result));
         }
 
         if let Some(event_stream) = self.session.as_event_stream()
@@ -897,6 +924,14 @@ impl<'a> Handler<'a> {
 
                     analytics::identify(release, None, None, None);
                 }
+            }
+            ClientMsg::InstallUpdate => {
+                if self.update_install.is_some() {
+                    tracing::debug!("Already installing an update");
+                    return Ok(());
+                }
+
+                self.update_install = Some(platform::install_update().boxed());
             }
             #[cfg(debug_assertions)]
             ClientMsg::Panic => panic!("Explicit panic"),

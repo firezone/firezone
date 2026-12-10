@@ -185,6 +185,18 @@ impl GuiIntegration for TauriIntegration {
         Ok(())
     }
 
+    #[cfg(target_os = "windows")]
+    fn show_update_notification(&self, release: updates::Release) -> Result<()> {
+        spawn_notification(
+            format!("Firezone {} is ready to install", release.version),
+            "Click here to install the update".to_owned(),
+            Some(deep_link::install_update_url()),
+        );
+
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
     fn show_update_notification(&self, release: updates::Release) -> Result<()> {
         spawn_notification(
             format!("Firezone {} available for download", release.version),

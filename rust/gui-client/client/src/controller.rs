@@ -106,7 +106,9 @@ pub trait GuiIntegration {
     fn close_tray_menu(&self) -> Result<()>;
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()>;
 
-    /// Shows a notification about a new release, opening its download URL on click where the platform supports it.
+    /// Shows a notification about a new release.
+    ///
+    /// Clicking it installs the release on Windows and opens its download URL elsewhere, where the platform supports it.
     fn show_update_notification(&self, release: updates::Release) -> Result<()>;
 
     fn save_general_settings(&self, settings: &GeneralSettings)
@@ -520,6 +522,11 @@ impl<I: GuiIntegration> Controller<I> {
     }
 
     async fn handle_deep_link(&mut self, url: &Url) -> Result<()> {
+        if deep_link::is_install_update(url) {
+            self.install_update().await?;
+            return Ok(());
+        }
+
         let auth_response =
             deep_link::parse_auth_callback(url).context("Couldn't parse scheme request")?;
 
@@ -672,6 +679,7 @@ impl<I: GuiIntegration> Controller<I> {
                     .open_url(url.expose_secret())
                     .context("Couldn't open auth page")?;
             }
+            SystemTrayMenu(system_tray::Event::InstallUpdate) => self.install_update().await?,
             SystemTrayMenu(system_tray::Event::AddFavorite(resource_id)) => {
                 self.general_settings.favorite_resources.insert(resource_id);
                 self.refresh_favorite_resources().await?;
@@ -927,6 +935,10 @@ impl<I: GuiIntegration> Controller<I> {
                 self.integration
                     .show_notification("Failed to save settings", &err)?;
             }
+            service::ServerMsg::InstallUpdateFailed(error) => {
+                self.integration
+                    .show_notification("Failed to install update", error)?;
+            }
             service::ServerMsg::X509Certificate(result) => {
                 self.x509 = result;
 
@@ -1169,6 +1181,21 @@ impl<I: GuiIntegration> Controller<I> {
         self.refresh_ui_state();
 
         self.integration.show_update_notification(release)?;
+
+        Ok(())
+    }
+
+    async fn install_update(&mut self) -> Result<()> {
+        let Some(release) = &self.release else {
+            tracing::debug!("No update to install");
+            return Ok(());
+        };
+
+        self.integration.show_notification(
+            format!("Installing Firezone {}", release.version),
+            "Firezone quits while the update installs.",
+        )?;
+        self.send_ipc(&service::ClientMsg::InstallUpdate).await?;
 
         Ok(())
     }

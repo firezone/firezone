@@ -19,6 +19,7 @@ const PUBLISHER_DN: &str = "CN=\"Firezone, Inc.\", \
 fn main() {
     let pfn = format!("{PACKAGE_NAME}_{}", publisher_id(PUBLISHER_DN));
     println!("cargo:rustc-env=FIREZONE_PACKAGE_FAMILY_NAME={pfn}");
+    println!("cargo:rustc-env=FIREZONE_PACKAGE_PUBLISHER={PUBLISHER_DN}");
 }
 
 /// SHA-256 of the input encoded as UTF-16 LE (no null terminator).
