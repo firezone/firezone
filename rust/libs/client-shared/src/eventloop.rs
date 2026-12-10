@@ -501,6 +501,7 @@ impl Eventloop {
                 resource_ids,
                 ip,
                 preferred_gateways,
+                psk_public_key,
             }) => {
                 let (ipv4, ipv6) = match ip {
                     Some(IpAddr::V4(v4)) => (Some(v4), None),
@@ -514,8 +515,22 @@ impl Eventloop {
                         ipv4,
                         ipv6,
                         preferred_gateways,
-                        psk_public_key: None,
+                        psk_public_key: Some(psk_public_key.into()),
                     }))
+                    .await
+                    .context("Failed to send message to portal")?;
+            }
+            Ok(ClientEvent::DeviceAuthorizationCreated {
+                reference,
+                psk_public_key,
+            }) => {
+                self.portal_cmd_tx
+                    .send(PortalCommand::Send(
+                        EgressMessages::ClientDeviceAuthorizationCreated {
+                            reference,
+                            psk_public_key: psk_public_key.map(Into::into),
+                        },
+                    ))
                     .await
                     .context("Failed to send message to portal")?;
             }
@@ -847,7 +862,7 @@ impl Eventloop {
                 local_ice_credentials,
                 remote_ice_credentials,
                 psk_public_key,
-                reference: _,
+                reference,
                 ice_role,
                 use_frostlink,
                 resource_id,
@@ -867,6 +882,16 @@ impl Eventloop {
                     Ok(secrets) => secrets,
                     Err(e) => {
                         tracing::warn!(%client_id, ?psk_mode, "{e}");
+
+                        // Only the initiator has a request waiting for this; the receiver
+                        // sends no acknowledgement and the initiator times out.
+                        if reference.is_none() {
+                            tunnel.state_mut().handle_client_device_access_denied(
+                                Some(client_ipv4),
+                                Some(client_ipv6),
+                                FailReason::Unknown,
+                            );
+                        }
 
                         return Ok(());
                     }
@@ -889,6 +914,7 @@ impl Eventloop {
                         v6: client_ipv6,
                     },
                     secrets,
+                    reference,
                     ice_role,
                     use_frostlink,
                     client_name,

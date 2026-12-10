@@ -203,6 +203,7 @@ pub struct ClientState {
 
     buffered_dns_queries: VecDeque<dns::RecursiveQuery>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
+    psk_peer_key_rejected: opentelemetry::metrics::Counter<u64>,
 }
 
 impl ClientState {
@@ -245,6 +246,7 @@ impl ClientState {
             dns_resource_nat: Default::default(),
             resource_list: Default::default(),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
+            psk_peer_key_rejected: otel_instruments::psk_peer_key_rejected(),
         }
     }
 
@@ -1087,12 +1089,21 @@ impl ClientState {
             } => (
                 sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
                 snownet::PskMode::Portal,
-                local,
-                remote,
+                local.into(),
+                remote.into(),
             ),
-            PeerSecrets::DeviceV1 { .. } => {
-                anyhow::bail!("Device-derived PSKs aren't supported yet")
-            }
+            PeerSecrets::DeviceV1 {
+                peer_psk_public_key,
+            } => match self.node.derive_psk(gateway_key, peer_psk_public_key) {
+                Ok((preshared_key, local, remote)) => {
+                    (preshared_key, snownet::PskMode::DeviceV1, local, remote)
+                }
+                Err(e) => {
+                    self.psk_peer_key_rejected.add(1, &[]);
+
+                    anyhow::bail!("Rejected the gateway's PSK public key: {e}")
+                }
+            },
         };
 
         let pending_authorizations = self
@@ -1109,8 +1120,8 @@ impl ClientState {
             gateway_key,
             preshared_key,
             psk_mode,
-            client_ice.into(),
-            gateway_ice.into(),
+            client_ice,
+            gateway_ice,
             snownet::IceRole::Controlling,
             snownet::IceConfig::client_default(),
             snownet::IceConfig::client_idle(),
@@ -1197,6 +1208,7 @@ impl ClientState {
         client_key: PublicKey,
         client_tun: IpConfig,
         secrets: PeerSecrets,
+        reference: Option<String>,
         ice_role: IceRole,
         use_frostlink: bool,
         client_name: String,
@@ -1216,17 +1228,38 @@ impl ClientState {
             } => (
                 sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
                 snownet::PskMode::Portal,
-                local,
-                remote,
+                local.into(),
+                remote.into(),
             ),
-            PeerSecrets::DeviceV1 { .. } => {
-                tracing::warn!(
-                    %cid,
-                    "Ignoring device access authorization: device-derived PSKs aren't supported yet"
-                );
+            PeerSecrets::DeviceV1 {
+                peer_psk_public_key,
+            } => match self.node.derive_psk(client_key, peer_psk_public_key) {
+                Ok((preshared_key, local, remote)) => {
+                    (preshared_key, snownet::PskMode::DeviceV1, local, remote)
+                }
+                Err(e) => {
+                    tracing::warn!(%cid, "Rejected the other client's PSK public key: {e}");
+                    self.psk_peer_key_rejected.add(1, &[]);
 
-                return;
-            }
+                    match reference {
+                        // We're the receiver: tell the portal, which denies the initiator.
+                        Some(reference) => self.buffered_events.push_back(
+                            ClientEvent::DeviceAuthorizationCreated {
+                                reference,
+                                psk_public_key: None,
+                            },
+                        ),
+                        // We asked: give up on the request as if the portal had denied it.
+                        None => self.handle_client_device_access_denied(
+                            Some(client_tun.v4),
+                            Some(client_tun.v6),
+                            FailReason::PskRejected,
+                        ),
+                    }
+
+                    return;
+                }
+            },
         };
 
         let Some(local_tun) = self.tun_config.current().map(|c| c.ip) else {
@@ -1250,8 +1283,8 @@ impl ClientState {
             client_key,
             preshared_key,
             psk_mode,
-            local_client_ice.into(),
-            remote_client_ice.into(),
+            local_client_ice,
+            remote_client_ice,
             ice_role.into(),
             snownet::IceConfig::client_default(),
             snownet::IceConfig::client_default(),
@@ -1287,6 +1320,17 @@ impl ClientState {
                 flow_logs_ingest_token.clone(),
                 now,
             );
+        }
+
+        // In device mode, the receiver acknowledges once the connection is set up, with its key.
+        if psk_mode == snownet::PskMode::DeviceV1
+            && let Some(reference) = reference
+        {
+            self.buffered_events
+                .push_back(ClientEvent::DeviceAuthorizationCreated {
+                    reference,
+                    psk_public_key: Some(self.node.psk_public_key()),
+                });
         }
 
         let mut buffered_packets = Vec::new();
@@ -2448,11 +2492,13 @@ impl ClientState {
                         .collect(),
                     resource_ids: resources,
                     ip: None,
+                    psk_public_key: self.node.psk_public_key(),
                 },
                 AuthorizationRequest::Device { addr, pools } => ClientEvent::RequestAccess {
                     resource_ids: pools,
                     ip: Some(addr),
                     preferred_gateways: Vec::new(),
+                    psk_public_key: self.node.psk_public_key(),
                 },
             });
         }
@@ -3205,6 +3251,194 @@ mod tests {
     }
 
     #[test]
+    fn request_access_carries_the_same_psk_public_key_each_time() {
+        let mut state = ClientState::for_test();
+        state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
+        state.upsert_resource(device_pool(1, vec![]), T0);
+        while state.poll_event().is_some() {}
+
+        let packet = || {
+            ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap()
+        };
+        let request_key = |state: &mut ClientState| {
+            state.handle_out_of_band_ip_packet(packet(), T0).unwrap();
+
+            iter::from_fn(|| state.poll_event()).find_map(|event| {
+                let ClientEvent::RequestAccess { psk_public_key, .. } = event else {
+                    return None;
+                };
+
+                Some(psk_public_key)
+            })
+        };
+
+        let first = request_key(&mut state);
+        state.handle_client_device_access_denied(
+            Some(device_tun_ipv4()),
+            None,
+            FailReason::Forbidden,
+        );
+        let second = request_key(&mut state);
+
+        assert_eq!(first, Some(state.node.psk_public_key()));
+        assert_eq!(second, first);
+    }
+
+    #[test]
+    fn device_mode_receiver_acknowledges_with_its_key_after_installing() {
+        let mut receiver = ClientState::for_test();
+        receiver.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
+        while receiver.poll_event().is_some() {}
+        let initiator = ClientState::for_test();
+
+        authorize_device(
+            &mut receiver,
+            &initiator,
+            device_secrets(&initiator),
+            Some("ref"),
+        );
+
+        assert_eq!(receiver.node.num_connections(), 1);
+        assert_eq!(
+            acknowledgements(&mut receiver),
+            vec![("ref".to_owned(), Some(receiver.node.psk_public_key()))]
+        );
+    }
+
+    #[test]
+    fn device_mode_initiator_sends_no_acknowledgement() {
+        let mut initiator = ClientState::for_test();
+        initiator.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
+        while initiator.poll_event().is_some() {}
+        let receiver = ClientState::for_test();
+
+        authorize_device(&mut initiator, &receiver, device_secrets(&receiver), None);
+
+        assert_eq!(initiator.node.num_connections(), 1);
+        assert!(acknowledgements(&mut initiator).is_empty());
+    }
+
+    #[test]
+    fn small_order_key_on_the_receiver_is_acknowledged_without_a_key() {
+        let mut receiver = ClientState::for_test();
+        receiver.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
+        while receiver.poll_event().is_some() {}
+        let initiator = ClientState::for_test();
+
+        authorize_device(
+            &mut receiver,
+            &initiator,
+            small_order_secrets(),
+            Some("ref"),
+        );
+
+        assert_eq!(receiver.node.num_connections(), 0);
+        assert_eq!(
+            acknowledgements(&mut receiver),
+            vec![("ref".to_owned(), None)]
+        );
+    }
+
+    #[test]
+    fn small_order_key_on_the_initiator_denies_the_pending_request() {
+        let mut initiator = ClientState::for_test();
+        initiator.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
+        initiator.upsert_resource(device_pool(1, vec![]), T0);
+        while initiator.poll_event().is_some() {}
+        while initiator.poll_packets().is_some() {}
+        let packet =
+            ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap();
+        initiator.handle_out_of_band_ip_packet(packet, T0).unwrap();
+        while initiator.poll_event().is_some() {}
+        let receiver = ClientState::for_test();
+
+        authorize_device(&mut initiator, &receiver, small_order_secrets(), None);
+
+        assert_eq!(initiator.node.num_connections(), 0);
+        assert!(
+            initiator.poll_packets().is_some(),
+            "expected an ICMP error for the buffered packet"
+        );
+    }
+
+    #[test]
+    fn switching_device_modes_back_and_forth_keeps_one_connection() {
+        let mut receiver = ClientState::for_test();
+        receiver.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
+        while receiver.poll_event().is_some() {}
+        let initiator = ClientState::for_test();
+
+        for _ in 0..2 {
+            authorize_device(&mut receiver, &initiator, portal_secrets(), None);
+            assert!(acknowledgements(&mut receiver).is_empty());
+
+            authorize_device(
+                &mut receiver,
+                &initiator,
+                device_secrets(&initiator),
+                Some("ref"),
+            );
+            assert_eq!(acknowledgements(&mut receiver).len(), 1);
+        }
+
+        assert_eq!(receiver.node.num_connections(), 1);
+    }
+
+    #[test]
+    fn small_order_gateway_key_installs_nothing() {
+        let mut state = ClientState::for_test();
+        state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
+        let rid = ResourceId::from_u128(1);
+        state.upsert_resource(
+            Resource::Cidr(resource::CidrResource {
+                id: rid,
+                address: "10.0.0.0/24".parse().unwrap(),
+                name: "cidr".to_owned(),
+                address_description: None,
+                sites: vec![],
+                filters: vec![],
+            }),
+            T0,
+        );
+        let packet =
+            ip_packet::make::udp_packet(own_tun_ipv4(), Ipv4Addr::new(10, 0, 0, 1), 1234, 53, &[1])
+                .unwrap();
+        state.handle_out_of_band_ip_packet(packet, T0).unwrap();
+        while state.poll_event().is_some() {}
+        let gateway = snownet::Node::<u32, u32>::new(
+            [2; 32],
+            T0,
+            clock::Anchor {
+                timestamp: T0,
+                instant: std::time::Instant::now(),
+            },
+        );
+
+        let result = state.handle_resource_access_authorized(
+            rid,
+            GatewayId::from_u128(10),
+            gateway.public_key(),
+            IpConfig {
+                v4: Ipv4Addr::new(100, 64, 0, 1),
+                v6: Ipv6Addr::LOCALHOST,
+            },
+            SiteId::from_u128(1),
+            small_order_secrets(),
+            false,
+            test_ingest_token(),
+            T0,
+        );
+
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Rejected the gateway's PSK public key")
+        );
+        assert_eq!(state.node.num_connections(), 0);
+    }
+
+    #[test]
     fn prefers_already_connected_gateways() {
         let mut state = ClientState::for_test();
         state.gateways_by_site.insert(
@@ -3360,6 +3594,73 @@ mod tests {
             name: format!("pool-{id}"),
             filters,
         })
+    }
+
+    fn authorize_device(
+        state: &mut ClientState,
+        peer: &ClientState,
+        secrets: PeerSecrets,
+        reference: Option<&str>,
+    ) {
+        state.handle_client_device_access_authorized(
+            ClientId::from_u128(2),
+            peer.node.public_key(),
+            IpConfig {
+                v4: device_tun_ipv4(),
+                v6: Ipv6Addr::new(0xfd00, 0x2021, 0x1111, 0, 0, 0, 0, 2),
+            },
+            secrets,
+            reference.map(ToOwned::to_owned),
+            IceRole::Controlled,
+            false,
+            "peer".to_owned(),
+            "peer".to_owned(),
+            None,
+            None,
+            test_ingest_token(),
+            T0,
+        );
+    }
+
+    fn device_secrets(peer: &ClientState) -> PeerSecrets {
+        PeerSecrets::DeviceV1 {
+            peer_psk_public_key: peer.node.psk_public_key(),
+        }
+    }
+
+    fn small_order_secrets() -> PeerSecrets {
+        PeerSecrets::DeviceV1 {
+            peer_psk_public_key: snownet::PskPublicKey([0; 32]),
+        }
+    }
+
+    fn portal_secrets() -> PeerSecrets {
+        let creds = |name: &str| crate::messages::IceCredentials {
+            username: name.to_owned(),
+            password: format!("{name}-password"),
+        };
+
+        PeerSecrets::Portal {
+            preshared_key: secrecy::SecretBox::init_with(|| crate::messages::Key([3; 32])),
+            local: creds("local"),
+            remote: creds("remote"),
+        }
+    }
+
+    fn acknowledgements(state: &mut ClientState) -> Vec<(String, Option<snownet::PskPublicKey>)> {
+        iter::from_fn(|| state.poll_event())
+            .filter_map(|event| {
+                let ClientEvent::DeviceAuthorizationCreated {
+                    reference,
+                    psk_public_key,
+                } = event
+                else {
+                    return None;
+                };
+
+                Some((reference, psk_public_key))
+            })
+            .collect()
     }
 
     fn assert_no_device_connection_intent(state: &mut ClientState) {

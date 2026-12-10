@@ -1279,6 +1279,7 @@ impl RealTunnelSystem {
                 resource_ids,
                 ip: None,
                 preferred_gateways,
+                ..
             } => {
                 let resource_id = portal
                     .pick_resource(&resource_ids)
@@ -1429,6 +1430,7 @@ impl RealTunnelSystem {
                             local: remote_client_ice.clone(),
                             remote: local_client_ice.clone(),
                         },
+                        None,
                         tunnel_proto::messages::IceRole::Controlled,
                         use_frostlink,
                         "initiating client".to_owned(),
@@ -1452,6 +1454,7 @@ impl RealTunnelSystem {
                             local: local_client_ice,
                             remote: remote_client_ice,
                         },
+                        None,
                         tunnel_proto::messages::IceRole::Controlling,
                         use_frostlink,
                         "target client".to_owned(),
@@ -1463,6 +1466,8 @@ impl RealTunnelSystem {
                     );
                 });
             }
+            // Only sent in device mode, which the fake portal doesn't use.
+            ClientEvent::DeviceAuthorizationCreated { .. } => {}
             ClientEvent::NoRelays { excluded_relay_ids } => {
                 let relays = portal.request_relays(
                     ClientOrGatewayId::Client(src),
