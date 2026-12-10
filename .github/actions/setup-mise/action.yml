@@ -88,10 +88,31 @@ runs:
     # 2. The tools must actually be installed via mise. We sometimes have `setup` scripts that install tools.
     #    Those are not scanned with this approach.
 
+    # setup-trivy's install script needs `unzip`, which the Windows runner images no longer ship.
+    - name: Install Trivy
+      if: ${{ runner.os == 'Windows' && inputs.install == 'true' }}
+      shell: pwsh
+      env:
+        TRIVY_VERSION: "0.70.0"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $base = "https://github.com/aquasecurity/trivy/releases/download/v$env:TRIVY_VERSION"
+        $zip = "trivy_$($env:TRIVY_VERSION)_windows-64bit.zip"
+        $dir = Join-Path $env:RUNNER_TEMP 'trivy'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Invoke-WebRequest "$base/$zip" -OutFile "$dir/$zip"
+        Invoke-WebRequest "$base/trivy_$($env:TRIVY_VERSION)_checksums.txt" -OutFile "$dir/checksums.txt"
+        $expected = (Select-String -Path "$dir/checksums.txt" -SimpleMatch " $zip").Line.Split(' ')[0]
+        $actual = (Get-FileHash "$dir/$zip" -Algorithm SHA256).Hash.ToLower()
+        if ($expected -ne $actual) { throw "Checksum mismatch for $zip" }
+        Expand-Archive "$dir/$zip" -DestinationPath $dir -Force
+        Add-Content -Path $env:GITHUB_PATH -Value $dir
+
     - name: Scan mise installs with Trivy
       if: ${{ inputs.install == 'true' }}
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       with:
+        skip-setup-trivy: ${{ runner.os == 'Windows' }}
         scan-type: rootfs
         scan-ref: ${{ env.MISE_SCAN_PATH }}
         scanners: vuln # secrets/misconfig produce noise on bundled stdlib trees
