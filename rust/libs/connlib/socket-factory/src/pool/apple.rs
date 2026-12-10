@@ -35,7 +35,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
     task::{Context, Poll, Waker, ready},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::Result;
@@ -123,6 +123,8 @@ struct Inner {
 struct CachedSocket {
     socket: Arc<OwnedSocket>,
     created_at: Instant,
+    /// Walltime counterpart of `created_at`, so the recorded lifetime includes time asleep.
+    opened_at: SystemTime,
     /// Inbound activity, used to keep useful sockets during eviction.
     last_received: Option<Instant>,
 }
@@ -251,7 +253,7 @@ impl SocketPool {
                 tracing::debug!(?src, %dst, "Connected new flow socket");
 
                 if inner.flows.len() >= MAX_FLOW_SOCKETS
-                    && let Some(((src, dst), created_at)) = evict_one(
+                    && let Some(((src, dst), opened_at)) = evict_one(
                         &mut inner.flows,
                         SocketId::Flow,
                         &mut inner.recv_streams,
@@ -262,7 +264,7 @@ impl SocketPool {
                     )
                 {
                     self.flow_lifetimes.record(
-                        created_at.elapsed().as_secs_f64(),
+                        seconds_since(opened_at),
                         &[otel_attributes::error_type("evicted")],
                     );
                     tracing::debug!(?src, %dst, "Evicted flow socket");
@@ -347,7 +349,7 @@ impl Drop for SocketPool {
     fn drop(&mut self) {
         for flow in self.inner.get_mut().flows.values() {
             self.flow_lifetimes
-                .record(flow.created_at.elapsed().as_secs_f64(), &[]);
+                .record(seconds_since(flow.opened_at), &[]);
         }
     }
 }
@@ -357,6 +359,7 @@ impl CachedSocket {
         Self {
             socket,
             created_at: Instant::now(),
+            opened_at: SystemTime::now(),
             last_received: None,
         }
     }
@@ -426,7 +429,7 @@ fn evict_one<K: Ord + Copy>(
     recv_buf_size: usize,
     drained: &mut VecDeque<DatagramBatch>,
     recv_waker: &mut Option<Waker>,
-) -> Option<(K, Instant)> {
+) -> Option<(K, SystemTime)> {
     let key = sockets
         .iter()
         .min_by_key(|(_, cached)| eviction_rank(cached.last_received, cached.created_at))
@@ -441,7 +444,11 @@ fn evict_one<K: Ord + Copy>(
         waker.wake();
     }
 
-    Some((key, evicted.created_at))
+    Some((key, evicted.opened_at))
+}
+
+fn seconds_since(start: SystemTime) -> f64 {
+    start.elapsed().unwrap_or_default().as_secs_f64()
 }
 
 /// Eviction order: sockets that never received anything first (oldest first),
