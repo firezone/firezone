@@ -100,9 +100,16 @@ where
             let mut seed = [0u8; 32];
             self.rng.fill_bytes(&mut seed);
 
-            if let Some(allocation) = self.inner.get_mut(&id) {
-                allocation.restart(now, seed);
+            let Some(allocation) = self.inner.get_mut(&id) else {
+                continue;
+            };
+
+            if allocation.has_credentials() {
+                self.duration
+                    .record(seconds_between(allocation.created_at(), now), &[]);
             }
+
+            allocation.restart(now, seed);
         }
     }
 

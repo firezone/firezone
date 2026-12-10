@@ -330,10 +330,7 @@ impl Allocation {
             return;
         };
 
-        *self = Self {
-            created_at: self.created_at,
-            ..Self::new(self.server, username, password, realm, now, seed)
-        };
+        *self = Self::new(self.server, username, password, realm, now, seed);
     }
 
     pub fn host_and_server_reflexive_candidates(&self) -> impl Iterator<Item = Candidate> + use<> {
@@ -1246,7 +1243,7 @@ impl Allocation {
         self.server
     }
 
-    /// When this allocation was first requested, kept across [`Allocation::restart`].
+    /// When this allocation was first requested.
     pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
