@@ -109,16 +109,7 @@ pub(crate) fn detect_broken_coalescing<'a>(
             f.record(&[otel_attributes::error_type(detection.reason)]);
         }
 
-        if !BROKEN.swap(true, Ordering::Relaxed) {
-            tracing::warn!(
-                stride = %meta.stride,
-                len = %meta.len,
-                interface_index = ?meta.interface_index,
-                reason = ?detection.reason,
-                salvaged_segment_size = ?detection.segment_size,
-                "Received a datagram that proves broken coalescing; disabling URO"
-            );
-        }
+        BROKEN.store(true, Ordering::Relaxed);
 
         if let Some(segment_size) = detection.segment_size {
             meta.stride = segment_size;
