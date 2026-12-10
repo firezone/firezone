@@ -159,12 +159,16 @@ pub fn relay_request_duration() -> Histogram<f64> {
         .build()
 }
 
-/// Number of relay allocations that were freed, by reason.
-pub fn relay_allocations_freed() -> Counter<u64> {
+/// How long a relay allocation lasted, from its first request until it is freed.
+pub fn relay_allocation_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.relay.allocation.freed")
-        .with_description("Number of relay allocations that were freed, by reason.")
-        .with_unit("{allocation}")
+        .f64_histogram("connlib.relay.allocation.duration")
+        .with_description("How long a relay allocation lasted, by the reason it was freed.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0, 604_800.0,
+        ])
         .build()
 }
 
