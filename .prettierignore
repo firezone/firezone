@@ -11,6 +11,8 @@ kotlin/android/build
 **/*.rs
 **/*.wxs
 **/pnpm-lock.yaml
+# Dependency graphs that `mise lock` writes and checksums in `mise.lock`
+.mise/locks
 swift/apple/**/Contents.json
 swift/apple/FirezoneKit/.build
 rust/gui-client/frontend/generated
