@@ -131,7 +131,7 @@ defmodule PortalWeb.UserpassController do
         :headless_client ->
           provider.client_session_lifetime_secs || schema.default_client_session_lifetime_secs()
 
-        :portal ->
+        t when t in [:portal, :reauth] ->
           provider.portal_session_lifetime_secs || schema.default_portal_session_lifetime_secs()
 
         :oauth ->
@@ -151,6 +151,11 @@ defmodule PortalWeb.UserpassController do
           context,
           expires_at
         )
+
+      :reauth ->
+        with :ok <- PortalWeb.Reauthentication.ensure_same_actor(conn, actor) do
+          Portal.Authentication.create_portal_session(actor, provider.id, context, expires_at)
+        end
 
       :gui_client ->
         attrs = %{
@@ -195,6 +200,12 @@ defmodule PortalWeb.UserpassController do
     |> Phoenix.Controller.redirect(
       to: Redirector.sanitize_redirect_to(account, params["redirect_to"], actor)
     )
+  end
+
+  # Context: :reauth
+  # Replace the session with the new one, and go back to the change.
+  defp signed_in(conn, :reauth, account, actor, session, params) do
+    PortalWeb.Reauthentication.signed_in(conn, account, actor, session, params)
   end
 
   # Context: :gui_client
@@ -254,6 +265,12 @@ defmodule PortalWeb.UserpassController do
     redirect_for_error(conn, error, path)
   end
 
+  defp handle_error(conn, {:error, :reauthentication_actor_mismatch}, params) do
+    error = PortalWeb.Reauthentication.actor_mismatch_message()
+    path = ~p"/#{params["account_id_or_slug"]}/sign_in?#{Map.take(params, ["as", "redirect_to"])}"
+    redirect_for_error(conn, error, path)
+  end
+
   defp handle_error(conn, true, params) do
     error =
       "This account is temporarily suspended from client authentication " <>
@@ -284,6 +301,7 @@ defmodule PortalWeb.UserpassController do
   end
 
   defp context_type(%{"as" => "oauth"}), do: :oauth
+  defp context_type(%{"as" => "reauth"}), do: :reauth
   defp context_type(%{"as" => "client"}), do: :gui_client
   defp context_type(%{"as" => "gui-client"}), do: :gui_client
   defp context_type(%{"as" => "headless-client"}), do: :headless_client

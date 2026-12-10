@@ -71,7 +71,7 @@ defmodule Portal.TrustAnchor do
   it when it would take the account past the anchor or certificate cap.
   """
   @spec insert(Ecto.Changeset.t(), Subject.t()) ::
-          {:ok, t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def insert(%Ecto.Changeset{} = changeset, %Subject{} = subject) do
     Database.with_limits_lock(subject, fn ->
       changeset
@@ -85,7 +85,7 @@ defmodule Portal.TrustAnchor do
   certificates past the account's certificate cap.
   """
   @spec update(Ecto.Changeset.t(), Subject.t()) ::
-          {:ok, t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def update(%Ecto.Changeset{} = changeset, %Subject{} = subject) do
     Database.with_limits_lock(subject, fn ->
       changeset

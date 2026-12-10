@@ -674,6 +674,55 @@ defmodule PortalWeb.GettingStartedTest do
       assert gateway_count(account) == count
     end
 
+    test "asks an old session to sign in again before adding the Resource", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      client_fixture(account: account, actor: actor) |> online()
+      conn = conn |> authorize_conn(actor) |> backdate_sign_in()
+
+      {:ok, view, _html} = live(conn, ~p"/#{account}/sites")
+      view |> element("#open-getting-started") |> render_click()
+
+      assert {:error, {:redirect, %{to: to}}} = submit_address(view, "wiki.example.internal")
+      assert to == PortalWeb.Reauthentication.sign_in_path(account, ~p"/#{account}/sites")
+      refute Portal.Repo.get_by(Portal.Resource, account_id: account.id, name: "wiki.example.internal")
+    end
+
+    test "asks an old session to sign in again before making a Gateway token", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      client_fixture(account: account, actor: actor) |> online()
+      fresh_conn = authorize_conn(conn, actor)
+
+      {:ok, view, _html} = live(fresh_conn, ~p"/#{account}/sites")
+      view |> element("#open-getting-started") |> render_click()
+      submit_address(view, "wiki.example.internal")
+      count = gateway_count(account)
+
+      provider = %{id: fresh_conn.assigns.subject.credential.auth_provider_id}
+      stale_conn = conn |> authorize_conn_with_provider(actor, provider) |> backdate_sign_in()
+
+      {:ok, reopened, _html} = live(stale_conn, ~p"/#{account}/resources")
+      reopened |> element("#open-getting-started") |> render_click()
+
+      assert has_element?(reopened, "#getting-started-remote-step-2")
+      refute has_element?(reopened, "#getting-started-gateway-debian-token")
+
+      sign_in_path = PortalWeb.Reauthentication.sign_in_path(account, ~p"/#{account}/resources")
+
+      assert has_element?(
+               reopened,
+               ~s(#getting-started-gateway-sign-in a[href="#{sign_in_path}"]),
+               "Sign in again"
+             )
+
+      assert gateway_count(account) == count
+    end
+
     test "skips the install command when the Site already has a Gateway online", %{
       conn: conn,
       account: account,

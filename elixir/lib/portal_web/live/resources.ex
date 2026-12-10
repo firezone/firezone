@@ -64,6 +64,9 @@ defmodule PortalWeb.Resources do
         ],
         loader: &load_resources/2
       )
+      |> Reauthentication.require_recent_sign_in(
+        events: ~w[open_grant_form submit_grant disable_policy enable_policy]
+      )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
@@ -1156,6 +1159,9 @@ defmodule PortalWeb.Resources do
          |> assign(resource_ui: base_resource_ui())
          |> LiveTable.reload_live_table!("resources")}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, changeset} ->
         {:noreply,
          merge_state(socket, :resource_grant, grant_form: to_form(changeset, as: :policy))}
@@ -1540,6 +1546,9 @@ defmodule PortalWeb.Resources do
   defp mark_stale_if_unreflected(socket, change) do
     LiveTable.mark_stale_unless_reflected(socket, "resources", socket.assigns.resources, change)
   end
+
+  defp apply_group_state_change(socket, {:error, :reauthentication_required}),
+    do: {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
   defp apply_group_state_change(socket, {:error, _}) do
     {:noreply, put_flash(socket, :error, "Could not update group access.")}

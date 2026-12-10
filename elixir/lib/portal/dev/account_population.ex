@@ -926,7 +926,8 @@ defmodule Portal.Dev.AccountPopulation do
       },
       credential: %Credential.PortalSession{
         id: Ecto.UUID.generate(),
-        auth_provider_id: Ecto.UUID.generate()
+        auth_provider_id: Ecto.UUID.generate(),
+        authenticated_at: DateTime.utc_now()
       },
       expires_at: DateTime.add(DateTime.utc_now(), 1, :hour),
       context: %Context{

@@ -58,7 +58,7 @@ defmodule Portal.SubjectFixtures do
             Map.get_lazy(attrs, :session, fn ->
               session_attrs =
                 attrs
-                |> Map.take([:expires_at])
+                |> Map.take([:expires_at, :inserted_at])
                 |> Enum.into(%{account: account, actor: actor})
 
               portal_session_fixture(session_attrs)
@@ -66,7 +66,8 @@ defmodule Portal.SubjectFixtures do
 
           credential = %Credential.PortalSession{
             id: session.id,
-            auth_provider_id: session.auth_provider_id
+            auth_provider_id: session.auth_provider_id,
+            authenticated_at: session.inserted_at
           }
 
           {session.expires_at, credential}

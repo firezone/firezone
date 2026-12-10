@@ -189,8 +189,8 @@ defmodule Portal.Accounts.Deletion do
             {:ok, {:unchanged, account}}
           end
 
-        {:error, :unauthorized} = error ->
-          error
+        {:error, reason} when reason in [:unauthorized, :reauthentication_required] ->
+          {:error, reason}
       end
     end
 
