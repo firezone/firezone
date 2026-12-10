@@ -357,4 +357,334 @@ defmodule Portal.SafeTest do
       end
     end
   end
+
+  describe "writes that need a recent sign-in" do
+    setup do
+      account = account_fixture()
+      fresh = admin_subject_fixture(account: account)
+
+      session =
+        Portal.PortalSessionFixtures.portal_session_fixture(
+          account: account,
+          actor: fresh.actor,
+          auth_provider:
+            Repo.get_by!(Portal.AuthProvider,
+              account_id: account.id,
+              id: fresh.credential.auth_provider_id
+            ),
+          inserted_at: DateTime.add(DateTime.utc_now(), -2, :hour)
+        )
+
+      %{
+        account: account,
+        fresh: fresh,
+        stale: admin_subject_fixture(account: account, actor: fresh.actor, session: session)
+      }
+    end
+
+    test "trust anchor creates, updates and deletes", %{account: account, fresh: fresh, stale: stale} do
+      anchor = Portal.TrustAnchorFixtures.trust_anchor_fixture(account: account)
+      changeset = Ecto.Changeset.change(anchor, name: "Renamed")
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.update()
+
+      assert {:error, :reauthentication_required} = anchor |> Safe.scoped(stale) |> Safe.delete()
+
+      assert {:error, :reauthentication_required} =
+               %Portal.TrustAnchor{account_id: account.id}
+               |> Ecto.Changeset.change(name: "New")
+               |> Safe.scoped(stale)
+               |> Safe.insert()
+
+      assert Repo.get_by!(Portal.TrustAnchor, account_id: account.id, id: anchor.id).name ==
+               anchor.name
+
+      assert {:ok, %{name: "Renamed"}} = changeset |> Safe.scoped(fresh) |> Safe.update()
+      assert {:ok, _anchor} = anchor |> Safe.scoped(fresh) |> Safe.delete()
+    end
+
+    test "auth provider updates and deletes", %{account: account, fresh: fresh, stale: stale} do
+      provider = Portal.AuthProviderFixtures.oidc_provider_fixture(account: account)
+      changeset = Ecto.Changeset.change(provider, name: "Renamed")
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.update()
+
+      assert {:error, :reauthentication_required} =
+               provider |> Safe.scoped(stale) |> Safe.delete()
+
+      assert {:ok, %{name: "Renamed"}} = changeset |> Safe.scoped(fresh) |> Safe.update()
+    end
+
+    test "directory updates and deletes", %{account: account, fresh: fresh, stale: stale} do
+      directory = Portal.GoogleDirectoryFixtures.google_directory_fixture(account: account)
+      changeset = Ecto.Changeset.change(directory, name: "Renamed")
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.update()
+
+      assert {:error, :reauthentication_required} =
+               directory |> Safe.scoped(stale) |> Safe.delete()
+
+      assert {:ok, %{name: "Renamed"}} = changeset |> Safe.scoped(fresh) |> Safe.update()
+    end
+
+    test "account slug changes", %{account: account, fresh: fresh, stale: stale} do
+      slug = "slug_#{System.unique_integer([:positive])}"
+      changeset = Ecto.Changeset.change(account, slug: slug)
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.update()
+
+      assert {:ok, %{slug: ^slug}} = changeset |> Safe.scoped(fresh) |> Safe.update()
+    end
+
+    test "account DNS config changes", %{account: account, fresh: fresh, stale: stale} do
+      changeset =
+        account
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.put_embed(:config, %{
+          search_domain: "corp.example.com"
+        })
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.update()
+
+      assert {:ok, %{config: %{search_domain: "corp.example.com"}}} =
+               changeset |> Safe.scoped(fresh) |> Safe.update()
+    end
+
+    test "other account changes do not", %{account: account, stale: stale} do
+      changeset = Ecto.Changeset.change(account, name: "Renamed Account")
+
+      assert {:ok, %{name: "Renamed Account"}} =
+               changeset |> Safe.scoped(stale) |> Safe.update()
+    end
+
+    test "adding an actor to a group", %{account: account, fresh: fresh, stale: stale} do
+      group = Portal.GroupFixtures.group_fixture(account: account)
+      actor = Portal.ActorFixtures.actor_fixture(account: account)
+
+      changeset =
+        %Portal.Membership{account_id: account.id}
+        |> Ecto.Changeset.change(group_id: group.id, actor_id: actor.id)
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.insert()
+
+      assert {:error, :reauthentication_required} =
+               Safe.scoped(stale)
+               |> Safe.insert_all(Portal.Membership, [
+                 %{account_id: account.id, group_id: group.id, actor_id: actor.id}
+               ])
+
+      assert Repo.all(Portal.Membership) == []
+      assert {:ok, membership} = changeset |> Safe.scoped(fresh) |> Safe.insert()
+
+      assert {:ok, _membership} = membership |> Safe.scoped(stale) |> Safe.delete()
+    end
+
+    test "memberships nested in another write", %{account: account, stale: stale} do
+      actor = Portal.ActorFixtures.actor_fixture(account: account)
+
+      changeset =
+        %Portal.Group{account_id: account.id}
+        |> Ecto.Changeset.change(name: "Engineering", type: :static)
+        |> Ecto.Changeset.put_assoc(:memberships, [
+          %Portal.Membership{account_id: account.id, actor_id: actor.id}
+        ])
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.insert()
+
+      assert Repo.all(Portal.Group) |> Enum.filter(&(&1.name == "Engineering")) == []
+    end
+
+    test "policy creates and updates, but not deletes", %{
+      account: account,
+      fresh: fresh,
+      stale: stale
+    } do
+      policy = Portal.PolicyFixtures.policy_fixture(account: account)
+      changeset = Ecto.Changeset.change(policy, description: "Updated")
+
+      assert {:error, :reauthentication_required} =
+               changeset |> Safe.scoped(stale) |> Safe.update()
+
+      assert {:error, :reauthentication_required} =
+               from(p in Portal.Policy, where: p.id == ^policy.id)
+               |> Safe.scoped(stale)
+               |> Safe.update_all(set: [description: "Bulk"])
+
+      assert {:error, :reauthentication_required} =
+               %Portal.Policy{account_id: account.id}
+               |> Ecto.Changeset.change(group_id: policy.group_id, resource_id: policy.resource_id)
+               |> Safe.scoped(stale)
+               |> Safe.insert()
+
+      assert {:ok, %{description: "Updated"}} = changeset |> Safe.scoped(fresh) |> Safe.update()
+      assert {:ok, _policy} = policy |> Safe.scoped(stale) |> Safe.delete()
+    end
+
+    test "API token creates, but not deletes", %{account: account, stale: stale} do
+      api_client = Portal.ActorFixtures.api_client_fixture(account: account)
+      token = Portal.TokenFixtures.api_token_fixture(account: account, actor: api_client)
+
+      assert {:error, :reauthentication_required} =
+               %Portal.APIToken{account_id: account.id, actor_id: api_client.id}
+               |> Ecto.Changeset.change(name: "New")
+               |> Safe.scoped(stale)
+               |> Safe.insert()
+
+      assert {:ok, _token} = token |> Safe.scoped(stale) |> Safe.delete()
+    end
+
+    test "device token creates", %{account: account, stale: stale} do
+      assert {:error, :reauthentication_required} =
+               %Portal.DeviceToken{account_id: account.id}
+               |> Ecto.Changeset.change()
+               |> Safe.scoped(stale)
+               |> Safe.insert()
+    end
+
+    test "API token scope changes", %{account: account, stale: stale} do
+      api_client = Portal.ActorFixtures.api_client_fixture(account: account)
+      token = Portal.TokenFixtures.api_token_fixture(account: account, actor: api_client)
+
+      assert {:error, :reauthentication_required} =
+               from(t in Portal.APIToken, where: t.id == ^token.id)
+               |> Safe.scoped(stale)
+               |> Safe.update_all(set: [scopes: ["resources:read"]])
+
+      assert {:error, :reauthentication_required} =
+               token
+               |> Ecto.Changeset.change(scopes: ["resources:read"])
+               |> Safe.scoped(stale)
+               |> Safe.update()
+    end
+
+    test "scheduling account deletion, but not cancelling it", %{
+      account: account,
+      fresh: fresh,
+      stale: stale
+    } do
+      query = from(a in Account, where: a.id == ^account.id)
+      deletion_at = DateTime.add(DateTime.utc_now(), 7, :day)
+
+      assert {:error, :reauthentication_required} =
+               query
+               |> Safe.scoped(stale)
+               |> Safe.update_all(set: [is_disabled: true, scheduled_deletion_at: deletion_at])
+
+      assert {:error, :reauthentication_required} =
+               account
+               |> Ecto.Changeset.change(scheduled_deletion_at: deletion_at)
+               |> Safe.scoped(stale)
+               |> Safe.update()
+
+      refute Repo.get!(Account, account.id).scheduled_deletion_at
+
+      assert {1, nil} =
+               query
+               |> Safe.scoped(fresh)
+               |> Safe.update_all(set: [is_disabled: true, scheduled_deletion_at: deletion_at])
+
+      assert {1, nil} =
+               query
+               |> Safe.scoped(stale)
+               |> Safe.update_all(set: [is_disabled: false, scheduled_deletion_at: nil])
+    end
+
+    test "deleting the account", %{account: account, stale: stale} do
+      assert {:error, :reauthentication_required} =
+               from(a in Account, where: a.id == ^account.id)
+               |> Safe.scoped(stale)
+               |> Safe.delete_all()
+
+      assert Repo.get(Account, account.id)
+    end
+
+    test "creating an admin", %{account: account, fresh: fresh, stale: stale} do
+      admin =
+        %Portal.Actor{account_id: account.id}
+        |> Ecto.Changeset.change(
+          name: "Ada",
+          email: "ada-#{System.unique_integer([:positive])}@example.com",
+          type: :account_admin_user
+        )
+
+      assert {:error, :reauthentication_required} = admin |> Safe.scoped(stale) |> Safe.insert()
+
+      assert {:error, :reauthentication_required} =
+               Safe.scoped(stale)
+               |> Safe.insert_all(Portal.Actor, [
+                 %{
+                   id: Ecto.UUID.generate(),
+                   name: "Ada",
+                   type: :account_admin_user,
+                   inserted_at: DateTime.utc_now(),
+                   updated_at: DateTime.utc_now()
+                 }
+               ])
+
+      assert {:ok, %{type: :account_admin_user}} = admin |> Safe.scoped(fresh) |> Safe.insert()
+
+      user =
+        %Portal.Actor{account_id: account.id}
+        |> Ecto.Changeset.change(
+          name: "Grace",
+          email: "grace-#{System.unique_integer([:positive])}@example.com",
+          type: :account_user
+        )
+
+      assert {:ok, %{type: :account_user}} = user |> Safe.scoped(stale) |> Safe.insert()
+    end
+
+    test "making an actor an admin", %{account: account, stale: stale} do
+      user = Portal.ActorFixtures.actor_fixture(account: account, type: :account_user)
+      admin = Portal.ActorFixtures.admin_actor_fixture(account: account)
+
+      assert {:error, :reauthentication_required} =
+               user
+               |> Ecto.Changeset.change(type: :account_admin_user)
+               |> Safe.scoped(stale)
+               |> Safe.update()
+
+      assert {:error, :reauthentication_required} =
+               from(a in Portal.Actor, where: a.id == ^user.id)
+               |> Safe.scoped(stale)
+               |> Safe.update_all(set: [type: :account_admin_user])
+
+      assert {:ok, %{name: "Renamed Admin"}} =
+               admin
+               |> Ecto.Changeset.change(name: "Renamed Admin")
+               |> Safe.scoped(stale)
+               |> Safe.update()
+
+      assert {:ok, %{type: :account_user}} =
+               admin
+               |> Ecto.Changeset.change(type: :account_user)
+               |> Safe.scoped(stale)
+               |> Safe.update()
+    end
+
+    test "unprotected writes go through", %{account: account, stale: stale} do
+      site = Portal.SiteFixtures.site_fixture(account: account)
+
+      assert {:ok, %{name: "Renamed"}} =
+               site |> Ecto.Changeset.change(name: "Renamed") |> Safe.scoped(stale) |> Safe.update()
+    end
+
+    test "credentials other than portal sessions are not checked", %{account: account} do
+      subject = admin_subject_fixture(account: account, type: :client)
+      anchor = Portal.TrustAnchorFixtures.trust_anchor_fixture(account: account)
+
+      assert {:ok, %{name: "Renamed"}} =
+               anchor
+               |> Ecto.Changeset.change(name: "Renamed")
+               |> Safe.scoped(subject)
+               |> Safe.update()
+    end
+  end
 end

@@ -79,7 +79,7 @@ defmodule Portal.AuthProvider do
   """
   @spec validate_context(
           map(),
-          :portal | :oauth | :gui_client | :headless_client
+          :portal | :oauth | :reauth | :gui_client | :headless_client
         ) :: :ok | {:error, :invalid_context}
   def validate_context(%{context: context}, context_type)
       when context_type in [:gui_client, :headless_client] and
@@ -87,10 +87,10 @@ defmodule Portal.AuthProvider do
     :ok
   end
 
-  # Approving an app connection is a browser sign-in, so it is limited to the
-  # providers portal sign-in is limited to.
+  # Approving an app connection and signing in again are browser sign-ins, so
+  # they are limited to the providers portal sign-in is limited to.
   def validate_context(%{context: context}, context_type)
-      when context_type in [:portal, :oauth] and
+      when context_type in [:portal, :oauth, :reauth] and
              context in [:portal_only, :clients_and_portal] do
     :ok
   end

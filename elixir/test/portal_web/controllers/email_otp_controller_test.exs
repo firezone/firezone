@@ -1389,6 +1389,91 @@ defmodule PortalWeb.EmailOTPControllerTest do
     end
   end
 
+  describe "verify/2 to confirm a sensitive change" do
+    setup %{account: account, provider: provider, conn: conn} do
+      actor =
+        actor_fixture(
+          type: :account_admin_user,
+          account: account,
+          allow_email_otp_sign_in: true
+        )
+
+      conn = authorize_conn_with_provider(conn, actor, provider)
+      [previous_session] = Portal.Repo.all(Portal.PortalSession)
+
+      %{actor: actor, conn: conn, previous_session: previous_session}
+    end
+
+    test "replaces the session and returns to the change", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      actor: actor,
+      previous_session: previous_session
+    } do
+      params = %{"as" => "reauth", "redirect_to" => ~p"/#{account}/settings/dns/edit"}
+
+      conn =
+        post(
+          conn,
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}",
+          Map.put(params, "email", %{"email" => actor.email})
+        )
+
+      assert_received {:email, email}
+
+      conn =
+        conn
+        |> recycle_with_cookie()
+        |> post(
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify",
+          Map.put(params, "secret", extract_code_from_email(email))
+        )
+
+      assert redirected_to(conn) == params["redirect_to"]
+      assert [session] = Portal.Repo.all(Portal.PortalSession)
+      assert session.id != previous_session.id
+      assert session.actor_id == actor.id
+    end
+
+    test "refuses another admin", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      previous_session: previous_session
+    } do
+      other =
+        actor_fixture(
+          type: :account_admin_user,
+          account: account,
+          allow_email_otp_sign_in: true
+        )
+
+      params = %{"as" => "reauth", "redirect_to" => ~p"/#{account}/settings/dns/edit"}
+
+      conn =
+        post(
+          conn,
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}",
+          Map.put(params, "email", %{"email" => other.email})
+        )
+
+      assert_received {:email, email}
+
+      conn =
+        conn
+        |> recycle_with_cookie()
+        |> post(
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify",
+          Map.put(params, "secret", extract_code_from_email(email))
+        )
+
+      assert redirected_to(conn) == ~p"/#{account.id}/sign_in?#{params}"
+      assert flash(conn, :error) == PortalWeb.Reauthentication.actor_mismatch_message()
+      assert Portal.Repo.all(Portal.PortalSession) == [previous_session]
+    end
+  end
+
   defp recycle_with_cookie(conn) do
     # Ensure response is sent before recycling cookies
     conn =

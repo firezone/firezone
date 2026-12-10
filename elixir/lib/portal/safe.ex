@@ -401,11 +401,12 @@ defmodule Portal.Safe do
           [map() | Keyword.t()] | Ecto.Query.t(),
           Keyword.t()
         ) ::
-          {integer(), nil | [term()]} | {:error, :unauthorized}
+          {integer(), nil | [term()]} | {:error, :unauthorized | :reauthentication_required}
   def insert_all(%Scoped{subject: subject}, schema_or_source, entries, opts) do
     schema = if is_atom(schema_or_source), do: schema_or_source, else: schema_or_source.__struct__
 
     with :ok <- permit(:insert_all, schema, subject),
+         :ok <- require_recent_sign_in(:insert_all, {schema, entries}, subject),
          {:ok, entries} <- scope_entries(entries, subject.account.id) do
       {:ok, result} =
         Repo.transact(fn ->
@@ -437,17 +438,18 @@ defmodule Portal.Safe do
 
   # Mutation operations
   @spec insert(Scoped.t() | Unscoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def insert(%Scoped{} = scoped), do: insert(scoped, [])
   def insert(%Unscoped{} = unscoped), do: insert(unscoped, [])
 
   @spec insert(Scoped.t() | Unscoped.t() | Portal.Repo, Keyword.t() | Ecto.Changeset.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def insert(%Scoped{subject: subject, queryable: %Ecto.Changeset{} = changeset}, opts) do
     changeset = %{changeset | action: :insert}
     schema = get_schema_module(changeset.data)
 
-    with :ok <- permit(:insert, schema, subject) do
+    with :ok <- permit(:insert, schema, subject),
+         :ok <- require_recent_sign_in(:insert, changeset, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
@@ -462,7 +464,8 @@ defmodule Portal.Safe do
   def insert(%Scoped{subject: subject, queryable: struct}, opts) when is_struct(struct) do
     schema = get_schema_module(struct)
 
-    with :ok <- permit(:insert, schema, subject) do
+    with :ok <- permit(:insert, schema, subject),
+         :ok <- require_recent_sign_in(:insert, struct, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
@@ -504,12 +507,13 @@ defmodule Portal.Safe do
   end
 
   @spec update(Scoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def update(%Scoped{subject: subject, queryable: %Ecto.Changeset{} = changeset}) do
     changeset = %{changeset | action: :update}
     schema = get_schema_module(changeset.data)
 
-    with :ok <- permit(:update, schema, subject) do
+    with :ok <- permit(:update, schema, subject),
+         :ok <- require_recent_sign_in(:update, changeset, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
@@ -542,7 +546,7 @@ defmodule Portal.Safe do
   end
 
   @spec update_all(Scoped.t(), Keyword.t()) ::
-          {non_neg_integer(), nil | [term()]} | {:error, :unauthorized}
+          {non_neg_integer(), nil | [term()]} | {:error, :unauthorized | :reauthentication_required}
   def update_all(
         %Scoped{
           subject: %Subject{account: %{id: account_id}} = subject,
@@ -552,8 +556,8 @@ defmodule Portal.Safe do
       ) do
     schema = get_schema_module(queryable)
 
-    case permit(:update_all, schema, subject) do
-      :ok ->
+    with :ok <- permit(:update_all, schema, subject),
+         :ok <- require_recent_sign_in(:update_all, {schema, updates}, subject) do
         {:ok, result} =
           Repo.transact(fn ->
             emit_subject_message(subject)
@@ -563,10 +567,7 @@ defmodule Portal.Safe do
             {:ok, Repo.update_all(filtered_query, updates)}
           end)
 
-        result
-
-      {:error, :unauthorized} ->
-        {:error, :unauthorized}
+      result
     end
   end
 
@@ -576,7 +577,8 @@ defmodule Portal.Safe do
   end
 
   @spec delete(Scoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :not_found}
+          {:ok, Ecto.Schema.t()}
+          | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required | :not_found}
   def delete(%Scoped{queryable: %Portal.Actor{type: :legacy_gateway}}), do: {:error, :unauthorized}
 
   def delete(%Scoped{queryable: %Ecto.Changeset{data: %Portal.Actor{type: :legacy_gateway}}}),
@@ -589,7 +591,8 @@ defmodule Portal.Safe do
     changeset = %{changeset | action: :delete}
     schema = get_schema_module(changeset.data)
 
-    with :ok <- permit(:delete, schema, subject) do
+    with :ok <- permit(:delete, schema, subject),
+         :ok <- require_recent_sign_in(:delete, changeset, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
@@ -609,7 +612,8 @@ defmodule Portal.Safe do
       when is_struct(struct) do
     schema = get_schema_module(struct)
 
-    with :ok <- permit(:delete, schema, subject) do
+    with :ok <- permit(:delete, schema, subject),
+         :ok <- require_recent_sign_in(:delete, struct, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
@@ -654,7 +658,7 @@ defmodule Portal.Safe do
   def delete_all(scoped_or_unscoped, opts \\ [])
 
   @spec delete_all(Scoped.t(), Keyword.t()) ::
-          {integer(), nil | [term()]} | {:error, :unauthorized}
+          {integer(), nil | [term()]} | {:error, :unauthorized | :reauthentication_required}
   def delete_all(
         %Scoped{
           subject: %Subject{account: %{id: account_id}} = subject,
@@ -664,8 +668,8 @@ defmodule Portal.Safe do
       ) do
     schema = get_schema_module(queryable)
 
-    case permit(:delete_all, schema, subject) do
-      :ok ->
+    with :ok <- permit(:delete_all, schema, subject),
+         :ok <- require_recent_sign_in(:delete_all, schema, subject) do
         {:ok, result} =
           Repo.transact(fn ->
             emit_subject_message(subject)
@@ -674,10 +678,7 @@ defmodule Portal.Safe do
             {:ok, Repo.delete_all(filtered_query, opts)}
           end)
 
-        result
-
-      {:error, :unauthorized} ->
-        {:error, :unauthorized}
+      result
     end
   end
 
@@ -1060,6 +1061,126 @@ defmodule Portal.Safe do
   def permit(:read, Portal.APIRequestLog, :api_client), do: :ok
 
   def permit(_action, _struct, _type), do: {:error, :unauthorized}
+
+  # Changes a person must have signed in to the portal within the last hour to
+  # make. Any change to these schemas counts.
+  @sign_in_protected_schemas [
+    Portal.TrustAnchor,
+    Portal.AuthProvider,
+    Portal.EmailOTP.AuthProvider,
+    Portal.Userpass.AuthProvider,
+    Portal.OIDC.AuthProvider,
+    Portal.Google.AuthProvider,
+    Portal.GitHub.AuthProvider,
+    Portal.Entra.AuthProvider,
+    Portal.Okta.AuthProvider,
+    Portal.Directory,
+    Portal.Google.Directory,
+    Portal.Entra.Directory,
+    Portal.Okta.Directory,
+    Portal.Accounts.Config
+  ]
+
+  # Only adding one of these counts: each grants access or a credential, while
+  # taking one away does not.
+  @sign_in_protected_inserts [
+    Portal.APIToken,
+    Portal.DeviceToken,
+    Portal.Membership,
+    Portal.Policy
+  ]
+
+  # Changing one of these can widen access, so updates count too.
+  @sign_in_protected_updates [
+    Portal.APIToken,
+    Portal.Policy
+  ]
+
+  # Changesets are checked with every nested change, so a policy or membership
+  # added through its parent's form counts like one added on its own. Bulk
+  # writes are checked with their entries or updates.
+  defp require_recent_sign_in(action, write, %Subject{} = subject) do
+    if Subject.reauthentication_required?(subject) and sign_in_protected?(action, write) do
+      {:error, :reauthentication_required}
+    else
+      :ok
+    end
+  end
+
+  defp sign_in_protected?(action, %Ecto.Changeset{data: %schema{}} = changeset) do
+    sign_in_protected_change?(action, schema, changeset) or
+      Enum.any?(changeset.changes, fn {_field, value} -> nested_sign_in_protected?(value) end)
+  end
+
+  defp sign_in_protected?(action, %schema{} = struct),
+    do: sign_in_protected_change?(action, schema, struct)
+
+  defp sign_in_protected?(action, {schema, entries_or_updates}),
+    do: sign_in_protected_change?(action, schema, entries_or_updates)
+
+  defp sign_in_protected?(action, schema) when is_atom(schema),
+    do: sign_in_protected_change?(action, schema, nil)
+
+  defp nested_sign_in_protected?(%Ecto.Changeset{action: action} = changeset),
+    do: sign_in_protected?(action, changeset)
+
+  defp nested_sign_in_protected?(values) when is_list(values),
+    do: Enum.any?(values, &nested_sign_in_protected?/1)
+
+  defp nested_sign_in_protected?(_value), do: false
+
+  defp sign_in_protected_change?(_action, schema, _write)
+       when schema in @sign_in_protected_schemas,
+       do: true
+
+  defp sign_in_protected_change?(action, schema, _write)
+       when action in [:insert, :insert_all] and schema in @sign_in_protected_inserts,
+       do: true
+
+  defp sign_in_protected_change?(action, schema, _write)
+       when action in [:update, :update_all] and schema in @sign_in_protected_updates,
+       do: true
+
+  defp sign_in_protected_change?(action, Portal.Account, _write)
+       when action in [:delete, :delete_all],
+       do: true
+
+  defp sign_in_protected_change?(:update, Portal.Account, %Ecto.Changeset{} = changeset) do
+    Map.has_key?(changeset.changes, :slug) or
+      not is_nil(Ecto.Changeset.get_change(changeset, :scheduled_deletion_at))
+  end
+
+  defp sign_in_protected_change?(:update_all, Portal.Account, updates),
+    do: not is_nil(updates |> set_values() |> Keyword.get(:scheduled_deletion_at))
+
+  defp sign_in_protected_change?(:insert, Portal.Actor, %Ecto.Changeset{} = changeset),
+    do: admin_type?(Ecto.Changeset.get_field(changeset, :type))
+
+  defp sign_in_protected_change?(:insert, Portal.Actor, %Portal.Actor{type: type}),
+    do: admin_type?(type)
+
+  defp sign_in_protected_change?(:update, Portal.Actor, %Ecto.Changeset{} = changeset),
+    do: admin_type?(Ecto.Changeset.get_change(changeset, :type))
+
+  defp sign_in_protected_change?(:insert_all, Portal.Actor, entries) when is_list(entries),
+    do: Enum.any?(entries, &admin_type?(entry_value(&1, :type)))
+
+  defp sign_in_protected_change?(:update_all, Portal.Actor, updates),
+    do: admin_type?(updates |> set_values() |> Keyword.get(:type))
+
+  defp sign_in_protected_change?(_action, _schema, _write), do: false
+
+  defp admin_type?(type), do: type in [:account_admin_user, "account_admin_user"]
+
+  defp entry_value(entry, key) when is_map(entry), do: Map.get(entry, key)
+  defp entry_value(entry, key) when is_list(entry), do: Keyword.get(entry, key)
+
+  defp set_values(updates) when is_list(updates) do
+    case Keyword.get(updates, :set, []) do
+      set when is_map(set) -> Map.to_list(set)
+      set when is_list(set) -> set
+    end
+  end
 
   # Helper function to emit subject information to the replication stream
   defp emit_subject_message(%Subject{} = subject) do

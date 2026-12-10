@@ -143,6 +143,13 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
         max_file_size: @max_upload_size,
         auto_upload: true
       )
+      |> Reauthentication.require_recent_sign_in(
+        live_actions: [:new, :edit],
+        events: ~w[
+          create_trust_anchor update_trust_anchor confirm_update_trust_anchor
+          confirm_delete_trust_anchor delete_trust_anchor
+        ]
+      )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
@@ -992,6 +999,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
         {:noreply, socket}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, changeset} ->
         changeset = surface_certificate_errors(changeset)
         {:noreply, assign(socket, form: to_form(changeset, as: "trust_anchor"))}
@@ -1080,6 +1090,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
         {:noreply, socket}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, _reason} ->
         socket =
           socket
@@ -1112,6 +1125,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
           |> push_patch(to: ~p"/#{socket.assigns.account}/settings/trust_anchors")
 
         {:noreply, socket}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         changeset = surface_certificate_errors(changeset)

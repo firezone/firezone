@@ -632,7 +632,8 @@ defmodule Portal.Authentication do
   def build_subject(%PortalSession{} = session, %Context{} = context) do
     credential = %Credential.PortalSession{
       id: session.id,
-      auth_provider_id: session.auth_provider_id
+      auth_provider_id: session.auth_provider_id,
+      authenticated_at: session.inserted_at
     }
 
     do_build_subject(session, context, credential)

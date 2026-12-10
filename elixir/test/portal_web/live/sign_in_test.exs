@@ -11,6 +11,34 @@ defmodule PortalWeb.SignInTest do
     %{account: account}
   end
 
+  describe "signing in again to confirm a sensitive change" do
+    setup %{conn: conn, account: account} do
+      provider = email_otp_provider_fixture(account: account)
+      actor = Portal.ActorFixtures.admin_actor_fixture(account: account)
+      %{conn: authorize_conn_with_provider(conn, actor, provider)}
+    end
+
+    test "a signed-in admin is sent on to the portal from a plain sign-in", %{
+      conn: conn,
+      account: account
+    } do
+      assert {:error, {:redirect, %{to: to}}} = live(conn, ~p"/#{account}/sign_in")
+      assert to =~ "/#{account.slug}/"
+    end
+
+    test "a signed-in admin can sign in again", %{conn: conn, account: account} do
+      redirect_to = ~p"/#{account}/settings/dns/edit"
+
+      {:ok, lv, html} =
+        live(conn, ~p"/#{account}/sign_in?#{%{"as" => "reauth", "redirect_to" => redirect_to}}")
+
+      assert has_element?(lv, "#reauth-heading", "Confirm it's you")
+      assert html =~ "Sign in again to pick up right where you left off."
+      assert html =~ ~s(name="as" value="reauth")
+      assert html =~ redirect_to
+    end
+  end
+
   describe "mount" do
     test "renders sign-in page with account name", %{conn: conn, account: account} do
       {:ok, _lv, html} = live(conn, ~p"/#{account}/sign_in")
