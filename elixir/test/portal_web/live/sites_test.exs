@@ -325,6 +325,7 @@ defmodule PortalWeb.SitesTest do
 
       html = render_click(lv, "deploy_tab_selected", %{"tab" => "terraform-instructions"})
       assert html =~ "Terraform guides"
+      assert html =~ "firezone_tokens"
 
       html = render_click(lv, "deploy_tab_selected", %{"tab" => "custom-instructions"})
       assert html =~ "Download the latest binary"

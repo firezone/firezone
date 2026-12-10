@@ -144,7 +144,7 @@ defmodule PortalAPI.LogController do
            Database.list_logs(
              type,
              conn.assigns.subject,
-             Keyword.put(pagination_opts, :filter, filters)
+             Keyword.merge(pagination_opts, filter: filters, order_by_nulls: :natural)
            ) do
       json(conn, JSON.encode(logs, metadata, schema: &log_schema/1))
     else

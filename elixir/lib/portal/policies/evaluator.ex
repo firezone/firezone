@@ -5,7 +5,7 @@ defmodule Portal.Policies.Evaluator do
   @days_of_week ~w[M T W R F S U]
 
   @doc """
-  Checks a policy's attestation requirement, conditions and postures together.
+  Checks a policy's device trust, conditions and postures together.
   All must hold, and the result expires when the first of them stops holding.
   """
   def ensure_policy_conforms(policy, %Device{} = client, auth_provider_id) do
@@ -18,30 +18,41 @@ defmodule Portal.Policies.Evaluator do
       {{:ok, _expires_at}, {:error, violated}} -> {:error, violated}
       {{:error, left}, {:error, right}} -> {:error, left ++ right}
     end
-    |> ensure_attested(policy.device_trust, client)
+    |> ensure_certificate(policy, client)
   end
 
   # Reported as the property the old condition used, which Clients already know.
-  defp ensure_attested(result, :organization, %Device{} = client) do
-    case {result, attested_until(client)} do
-      {{:ok, expires_at}, %DateTime{} = attested_until} -> {:ok, min_expires_at(expires_at, attested_until)}
+  defp ensure_certificate(result, %{device_trust: device_trust} = policy, %Device{} = client)
+       when device_trust in [:any, :selected] do
+    case {result, certificate_until(policy, client)} do
+      {{:ok, expires_at}, %DateTime{} = until} -> {:ok, min_expires_at(expires_at, until)}
       {{:ok, _expires_at}, nil} -> {:error, [:device_attested]}
       {{:error, violated}, %DateTime{}} -> {:error, violated}
       {{:error, violated}, nil} -> {:error, [:device_attested | violated]}
     end
   end
 
-  defp ensure_attested(result, _device_trust, %Device{}), do: result
+  defp ensure_certificate(result, _policy, %Device{}), do: result
 
-  defp attested_until(%Device{attested?: true, attested_until: %DateTime{} = attested_until}) do
-    if DateTime.compare(current_time(), attested_until) == :gt do
-      nil
+  defp certificate_until(%{device_trust: :any}, %Device{} = client), do: unexpired(client.certificate_until)
+
+  defp certificate_until(%{device_trust: :selected, trust_anchor_ids: ids}, %Device{} = client) do
+    if Enum.any?(client.trust_anchor_ids, &(&1 in ids)) do
+      unexpired(client.certificate_until)
     else
-      attested_until
+      nil
     end
   end
 
-  defp attested_until(%Device{}), do: nil
+  defp unexpired(%DateTime{} = until) do
+    if DateTime.compare(current_time(), until) == :gt do
+      nil
+    else
+      until
+    end
+  end
+
+  defp unexpired(nil), do: nil
 
   def ensure_conforms([], %Device{}, _auth_provider_id) do
     {:ok, nil}

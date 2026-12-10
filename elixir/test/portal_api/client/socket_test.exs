@@ -658,6 +658,9 @@ defmodule PortalAPI.Client.SocketTest do
       assert socket.assigns.trust_anchor_certificate_ids ==
                Enum.map(trust_anchor.certificates, & &1.id)
 
+      assert socket.assigns.client.certificate_until == socket.assigns.client.attested_until
+      assert socket.assigns.client.trust_anchor_ids == [trust_anchor.id]
+
       assert socket.assigns.client.last_attested_device_serial == "C02XK1ZGJGH5"
       assert socket.assigns.client.last_attested_cert_fingerprint
 
@@ -810,6 +813,16 @@ defmodule PortalAPI.Client.SocketTest do
       assert socket.assigns.client.id == client.id
       refute socket.assigns.client.attested?
       assert Repo.get_by!(Portal.Device, id: client.id).firezone_id == "fz-1"
+    end
+
+    test "records the Firezone certificate the connection presented", %{client: client, key: key, token: token} do
+      connect_info = key_connect_info(client, key, token)
+      assert {:ok, socket} = connect(Socket, connect_attrs([]), connect_info: connect_info)
+
+      {:ok, leaf} = Portal.Crypto.X509.decode_der_certificate(connect_info.peer_data.ssl_cert, :otp)
+      not_after = Portal.Crypto.X509.not_after(leaf)
+      assert DateTime.truncate(socket.assigns.client.certificate_until, :second) == DateTime.truncate(not_after, :second)
+      assert socket.assigns.client.trust_anchor_ids == []
     end
 
     test "any user of the account connects with the device's key", %{account: account, client: client, key: key} do

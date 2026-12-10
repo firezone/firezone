@@ -224,8 +224,15 @@ jobs:
   # The website half of the version bump (changelog entry + displayed version
   # markers) lives in firezone/website. Notify it of the publish; its
   # open-version-bump-pr workflow runs that repo's scripts/bump-versions.sh
-  # and opens the PR there.
+  # and opens the PR there. It waits for every artifact the website points
+  # users to, so a failed publish never reaches the website.
   notify-website:
+    needs:
+      - publish-docker-images
+      - publish-nix-cache
+      - regenerate-apt-index
+      - regenerate-rpm-index
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       matrix:

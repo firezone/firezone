@@ -101,7 +101,18 @@ defmodule PortalWeb.GettingStarted do
       reached?: false
     )
     |> load_progress()
+    |> record_auto_open()
   end
+
+  # Opening from the sidebar sends an `open` event, but opening by itself doesn't,
+  # so it's recorded here. Only on the connected render: the static render before
+  # it would count every page load twice.
+  defp record_auto_open(%{assigns: %{open?: true}} = socket) do
+    if connected?(socket), do: Portal.Telemetry.getting_started_auto_opened()
+    socket
+  end
+
+  defp record_auto_open(socket), do: socket
 
   # Works out how far along the picked goal is, for the sidebar's progress bar.
   defp load_progress(%{assigns: %{goal: goal}} = socket) when goal in @flows, do: start(socket, goal)

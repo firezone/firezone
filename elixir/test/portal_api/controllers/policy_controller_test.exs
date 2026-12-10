@@ -185,7 +185,8 @@ defmodule PortalAPI.PolicyControllerTest do
                  "flow_log_uploads_enabled" => true,
                  "is_disabled" => false,
                  "postures" => nil,
-                 "device_trust" => "none",
+                 "device_trust" => "off",
+                 "trust_anchor_ids" => [],
                  "require_attestation" => false,
                  "conditions" => []
                }
@@ -416,7 +417,7 @@ defmodule PortalAPI.PolicyControllerTest do
       account: account,
       actor: actor
     } do
-      trust_anchor_fixture(account: account)
+      trust_anchor = trust_anchor_fixture(account: account)
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
@@ -430,19 +431,26 @@ defmodule PortalAPI.PolicyControllerTest do
 
       data = json_response(conn, 201)["data"]
       assert data["require_attestation"] == true
-      assert data["device_trust"] == "organization"
+      assert data["device_trust"] == "selected"
+      assert data["trust_anchor_ids"] == [trust_anchor.id]
     end
 
-    test "creates a policy that requires organization device trust", %{
+    test "creates a policy that accepts selected trust anchors", %{
       conn: conn,
       account: account,
       actor: actor
     } do
-      trust_anchor_fixture(account: account)
+      trust_anchor = trust_anchor_fixture(account: account)
+      trust_anchor_fixture(account: account, certs: [Portal.TrustAnchorFixtures.sample_additional_ca_pem()])
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
-      attrs = %{"group_id" => group.id, "resource_id" => resource.id, "device_trust" => "organization"}
+      attrs = %{
+        "group_id" => group.id,
+        "resource_id" => resource.id,
+        "device_trust" => "selected",
+        "trust_anchor_ids" => [trust_anchor.id]
+      }
 
       conn =
         conn
@@ -451,8 +459,63 @@ defmodule PortalAPI.PolicyControllerTest do
         |> post("/policies", policy: attrs)
 
       data = json_response(conn, 201)["data"]
-      assert data["device_trust"] == "organization"
+      assert data["device_trust"] == "selected"
+      assert data["trust_anchor_ids"] == [trust_anchor.id]
       assert data["require_attestation"] == true
+    end
+
+    test "creates a policy that accepts any certificate without trust anchors", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      resource = resource_fixture(account: account)
+      group = group_fixture(account: account)
+
+      attrs = %{
+        "group_id" => group.id,
+        "resource_id" => resource.id,
+        "device_trust" => "any",
+        "trust_anchor_ids" => [Ecto.UUID.generate()]
+      }
+
+      conn =
+        conn
+        |> authorize_conn(actor)
+        |> put_req_header("content-type", "application/json")
+        |> post("/policies", policy: attrs)
+
+      data = json_response(conn, 201)["data"]
+      assert data["device_trust"] == "any"
+      assert data["trust_anchor_ids"] == []
+      assert data["require_attestation"] == false
+    end
+
+    test "rejects a trust anchor of another account", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      trust_anchor_fixture(account: account)
+      other = trust_anchor_fixture()
+      resource = resource_fixture(account: account)
+      group = group_fixture(account: account)
+
+      attrs = %{
+        "group_id" => group.id,
+        "resource_id" => resource.id,
+        "device_trust" => "selected",
+        "trust_anchor_ids" => [other.id]
+      }
+
+      conn =
+        conn
+        |> authorize_conn(actor)
+        |> put_req_header("content-type", "application/json")
+        |> post("/policies", policy: attrs)
+
+      assert json_response(conn, 422)["validation_errors"]["trust_anchor_ids"] ==
+               ["must be trust anchors of this account"]
     end
 
     test "prefers device_trust over the deprecated require_attestation", %{
@@ -467,7 +530,7 @@ defmodule PortalAPI.PolicyControllerTest do
       attrs = %{
         "group_id" => group.id,
         "resource_id" => resource.id,
-        "device_trust" => "none",
+        "device_trust" => "off",
         "require_attestation" => true
       }
 
@@ -477,10 +540,10 @@ defmodule PortalAPI.PolicyControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/policies", policy: attrs)
 
-      assert json_response(conn, 201)["data"]["device_trust"] == "none"
+      assert json_response(conn, 201)["data"]["device_trust"] == "off"
     end
 
-    test "rejects organization device trust when the account has no trust anchors", %{
+    test "rejects selected anchors when none are given", %{
       conn: conn,
       account: account,
       actor: actor
@@ -488,7 +551,7 @@ defmodule PortalAPI.PolicyControllerTest do
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
-      attrs = %{"group_id" => group.id, "resource_id" => resource.id, "device_trust" => "organization"}
+      attrs = %{"group_id" => group.id, "resource_id" => resource.id, "device_trust" => "selected"}
 
       conn =
         conn
@@ -1072,7 +1135,7 @@ defmodule PortalAPI.PolicyControllerTest do
 
       data = json_response(conn, 200)["data"]
       assert data["require_attestation"] == true
-      assert data["device_trust"] == "organization"
+      assert data["device_trust"] == "selected"
       assert data["conditions"] == [%{"property" => "client_verified", "operator" => "is", "values" => ["true"]}]
     end
 
@@ -1199,7 +1262,8 @@ defmodule PortalAPI.PolicyControllerTest do
                  "flow_log_uploads_enabled" => true,
                  "is_disabled" => false,
                  "postures" => nil,
-                 "device_trust" => "none",
+                 "device_trust" => "off",
+                 "trust_anchor_ids" => [],
                  "require_attestation" => false,
                  "conditions" => []
                }

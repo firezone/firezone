@@ -17,7 +17,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::{
     Event,
     node::{
-        Connection, ConnectionState, Transmit, allocations::Allocations,
+        Connection, Transmit, allocations::Allocations,
         inflight_stun_requests::InflightStunRequests,
     },
 };
@@ -129,11 +129,18 @@ where
         id: &TId,
         now: Timestamp,
     ) -> Option<Connection<RId>> {
-        let connection = self
+        let mut connection = self
             .established
             .remove(id)
             .or_else(|| self.closing.remove(id).map(|(c, _)| c))?;
+        connection.last_now = now;
+        self.forget(id, &connection, now);
 
+        Some(connection)
+    }
+
+    /// Removes the indices of a removed connection and remembers it as recently disconnected.
+    fn forget(&mut self, id: &TId, connection: &Connection<RId>, now: Timestamp) {
         self.established_by_tunnel_id
             .remove(&connection.tunnel.id());
         if let Some(ufrag) = connection.agent.local_ufrag() {
@@ -149,8 +156,6 @@ where
         if let Some(ufrag) = connection.agent.local_ufrag() {
             self.disconnected_ufrags.insert(ufrag.to_owned(), now);
         }
-
-        Some(connection)
     }
 
     /// Closes the connection to `id` and sends `goodbye` to the peer.
@@ -233,56 +238,63 @@ where
             }
         }
 
-        for (&cid, (connection, goodbye)) in self.closing.iter_mut() {
-            if now >= goodbye.deadline {
-                tracing::debug!(id = %cid, state = %connection.state, index = %connection.tunnel.id(), "Connection closed proactively (failed to send goodbye in time)");
-                connection.state = ConnectionState::Failed;
-                continue;
-            }
-
-            connection.handle_timeout(
-                cid,
-                now,
-                allocations,
-                transmits,
-                &mut VecDeque::new(),
-                inflight_stun_requests,
-                &mut ValidatedPaths::default(),
-            );
-
-            // The goodbye may have to wait for a channel binding or a handshake, e.g. when
-            // the peer's handshake response arrived but it has not confirmed the session yet.
-            let Ok(socket) = connection.ready_socket(cid) else {
-                continue;
-            };
-
-            let encrypted = connection
-                .encapsulate(cid, socket, &goodbye.packet, now, allocations)
-                .and_then(|batch| {
-                    let Some(batch) = batch else {
-                        return Ok(None);
-                    };
-
-                    let transmit = batch.encrypt_single(&goodbye.packet)?;
-
-                    Ok(Some(transmit))
-                });
-
-            let transmit = match encrypted {
-                Ok(Some(transmit)) => transmit,
-                Ok(None) => {
-                    tracing::debug!(%cid, "Cannot send goodbye yet");
-                    continue;
+        let closed = self
+            .closing
+            .extract_if(|&cid, (connection, goodbye)| {
+                if now >= goodbye.deadline {
+                    tracing::debug!(id = %cid, state = %connection.state, index = %connection.tunnel.id(), "Connection closed proactively (failed to send goodbye in time)");
+                    connection.last_now = now;
+                    return true;
                 }
-                Err(e) => {
-                    tracing::debug!(%cid, "Cannot send goodbye yet: {e:#}");
-                    continue;
-                }
-            };
 
-            transmits.push_back(transmit);
-            tracing::info!(%cid, "Connection closed proactively (sent goodbye)");
-            connection.state = ConnectionState::Failed;
+                connection.handle_timeout(
+                    cid,
+                    now,
+                    allocations,
+                    transmits,
+                    &mut VecDeque::new(),
+                    inflight_stun_requests,
+                    &mut ValidatedPaths::default(),
+                );
+
+                // The goodbye may have to wait for a channel binding or a handshake, e.g. when
+                // the peer's handshake response arrived but it has not confirmed the session yet.
+                let Ok(socket) = connection.ready_socket(cid) else {
+                    return false;
+                };
+
+                let encrypted = connection
+                    .encapsulate(cid, socket, &goodbye.packet, now, allocations)
+                    .and_then(|batch| {
+                        let Some(batch) = batch else {
+                            return Ok(None);
+                        };
+
+                        let transmit = batch.encrypt_single(&goodbye.packet)?;
+
+                        Ok(Some(transmit))
+                    });
+
+                let transmit = match encrypted {
+                    Ok(Some(transmit)) => transmit,
+                    Ok(None) => {
+                        tracing::debug!(%cid, "Cannot send goodbye yet");
+                        return false;
+                    }
+                    Err(e) => {
+                        tracing::debug!(%cid, "Cannot send goodbye yet: {e:#}");
+                        return false;
+                    }
+                };
+
+                transmits.push_back(transmit);
+                tracing::info!(%cid, "Connection closed proactively (sent goodbye)");
+                true
+            })
+            .collect::<Vec<_>>();
+
+        for (cid, (connection, _)) in closed {
+            self.forget(&cid, &connection, now);
         }
 
         self.reindex();
@@ -692,7 +704,7 @@ mod tests {
 
     use crate::{
         IceConfig, RelaySocket,
-        node::{ConnectionState, allocations::Allocations},
+        node::{ConnectionFailure, ConnectionState, allocations::Allocations},
     };
     use stun_codec::rfc5389::attributes::{Realm, Username};
 
@@ -727,7 +739,8 @@ mod tests {
 
         let (id, idx, key) = insert_dummy_connection(&mut connections);
 
-        connections.get_mut(&id, now).unwrap().state = ConnectionState::Failed;
+        connections.get_mut(&id, now).unwrap().state =
+            ConnectionState::Failed(ConnectionFailure::IceTimeout);
         handle_timeout(&mut connections, now);
         now += Duration::from_secs(1);
 
@@ -903,6 +916,9 @@ mod tests {
             default_ice_config: IceConfig::client_default(),
             idle_ice_config: IceConfig::client_idle(),
             poll_timeout_cache: Default::default(),
+            last_now: T0,
+            connection_duration: otel_instruments::connection_duration(),
+            connection_setup_duration: otel_instruments::connection_setup_duration(),
         }
     }
 }

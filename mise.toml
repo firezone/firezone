@@ -15,6 +15,7 @@ prettier = "3.6.2"    # Formatting
 bats = "1.14.0"       # Bash unit testing
 actionlint = "1.7.12" # Linting GitHub Actions
 uv = "0.13.9"         # CI Python scripts
+trivy = "0.70.0"      # Scanning mise installs and images
 
 # Verifying .github/workflows/actions.lock
 "github:github/gh-actions-lock" = { version = "0.4.1", bin = "gh-actions-lock" }

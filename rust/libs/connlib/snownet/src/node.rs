@@ -403,7 +403,13 @@ where
             Ok(connection) => connection,
             Err(e) => {
                 tracing::info!("Connection failed (invalid WireGuard peer key: {e})");
-                record_connection_failed("InvalidPeerKey", agent_kind);
+                self.connection_setup_duration.record(
+                    0.0,
+                    &[
+                        otel_attributes::error_type(ConnectionFailure::InvalidPeerKey),
+                        otel_attributes::connection_agent(agent_kind),
+                    ],
+                );
                 self.pending_events.push_back(Event::ConnectionFailed(cid));
 
                 return;
@@ -1029,6 +1035,9 @@ where
             idle_ice_config,
             poll_timeout_cache: Default::default(),
             candidate_timeout: Some(now + CANDIDATE_TIMEOUT),
+            last_now: now,
+            connection_duration: otel_instruments::connection_duration(),
+            connection_setup_duration: self.connection_setup_duration.clone(),
         };
 
         Ok(connection)
@@ -1589,6 +1598,17 @@ struct Connection<RId> {
     idle_ice_config: IceConfig,
 
     poll_timeout_cache: TimeoutCache,
+
+    /// The most recent `now` this connection has seen, used as the end time when it is dropped.
+    ///
+    /// Only updated on timeouts, failures and removal, so a connection dropped any other way
+    /// (e.g. together with the [`Node`]) records an end time up to one timeout interval early.
+    last_now: Timestamp,
+
+    #[debug(skip)]
+    connection_duration: Histogram<f64>,
+    #[debug(skip)]
+    connection_setup_duration: Histogram<f64>,
 }
 
 impl<RId> Connection<RId> {
@@ -1605,10 +1625,67 @@ impl<RId> Connection<RId> {
         self.poll_timeout_cache.update(timeout)
     }
 
+    fn seconds_since(&self, then: Timestamp) -> f64 {
+        self.last_now.duration_since(then).as_secs_f64().max(0.0)
+    }
+
     fn disconnect_timeout(&self) -> Option<Timestamp> {
         let disconnected_at = self.disconnected_at?;
 
         Some(disconnected_at + DISCONNECT_TIMEOUT)
+    }
+}
+
+impl<RId> Drop for Connection<RId> {
+    /// Records how an established connection ended, or why its setup failed.
+    fn drop(&mut self) {
+        let agent = otel_attributes::connection_agent(self.agent.kind());
+
+        match (&self.state, self.first_handshake_completed_at) {
+            (ConnectionState::Failed(reason), Some(established_at)) => {
+                self.connection_duration.record(
+                    self.seconds_since(established_at),
+                    &[agent, otel_attributes::error_type(*reason)],
+                );
+            }
+            (ConnectionState::Failed(reason), None) => {
+                self.connection_setup_duration.record(
+                    self.seconds_since(self.intent_sent_at),
+                    &[agent, otel_attributes::error_type(*reason)],
+                );
+            }
+            (
+                ConnectionState::Connecting { .. }
+                | ConnectionState::Connected { .. }
+                | ConnectionState::Idle { .. },
+                Some(established_at),
+            ) => {
+                self.connection_duration
+                    .record(self.seconds_since(established_at), &[agent]);
+            }
+            (
+                ConnectionState::Connecting { .. }
+                | ConnectionState::Connected { .. }
+                | ConnectionState::Idle { .. },
+                None,
+            ) => {}
+        }
+    }
+}
+
+/// Why a connection failed.
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+enum ConnectionFailure {
+    InvalidPeerKey,
+    NoCandidates,
+    IceTimeout,
+    HandshakeTimeout,
+    WireGuardExpired,
+}
+
+impl From<ConnectionFailure> for otel_attributes::Value {
+    fn from(value: ConnectionFailure) -> Self {
+        Self::from(<&'static str>::from(value))
     }
 }
 
@@ -1627,6 +1704,11 @@ where
         now.duration_since(self.intent_sent_at)
     }
 
+    fn fail(&mut self, reason: ConnectionFailure, now: Timestamp) {
+        self.last_now = now;
+        self.state = ConnectionState::Failed(reason);
+    }
+
     /// Returns the socket to send application packets on, if the connection can encrypt them.
     fn ready_socket<TId>(&self, cid: TId) -> Result<PeerSocket>
     where
@@ -1638,7 +1720,7 @@ where
             }
             ConnectionState::Connected { peer_socket, .. } => *peer_socket,
             ConnectionState::Idle { peer_socket } => *peer_socket,
-            ConnectionState::Failed => {
+            ConnectionState::Failed(_) => {
                 return Err(anyhow!("Connection {cid} failed"));
             }
         };
@@ -1663,6 +1745,7 @@ where
         TId: Copy + Ord + fmt::Display,
         RId: Copy + Ord + Hash + fmt::Display,
     {
+        self.last_now = now;
         let due = self.poll_timeout_cache.check(now).is_continue();
         let _guard = due.then(|| tracing::info_span!("handle_timeout", %cid).entered());
 
@@ -1673,8 +1756,7 @@ where
 
             if self.candidate_timeout.is_some_and(|timeout| now >= timeout) {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (no candidates received)");
-                record_connection_failed("NoCandidates", self.agent.kind());
-                self.state = ConnectionState::Failed;
+                self.fail(ConnectionFailure::NoCandidates, now);
                 return;
             }
 
@@ -1683,8 +1765,7 @@ where
                 .is_some_and(|timeout| now >= timeout)
             {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (ICE timeout)");
-                record_connection_failed("IceTimeout", self.agent.kind());
-                self.state = ConnectionState::Failed;
+                self.fail(ConnectionFailure::IceTimeout, now);
                 return;
             }
 
@@ -1734,14 +1815,14 @@ where
                     let remote_socket =
                         self.peer_socket_for_tuple(allocations, source, destination);
 
-                    let old = match mem::replace(&mut self.state, ConnectionState::Failed) {
+                    let old = match &mut self.state {
                         ConnectionState::Connecting { wg_buffer } => {
                             tracing::debug!(
                                 num_buffered = %wg_buffer.len(),
                                 "Flushing WireGuard packets buffered during ICE"
                             );
 
-                            transmits.extend(wg_buffer.into_iter().flat_map(|packet| {
+                            transmits.extend(wg_buffer.drain().flat_map(|packet| {
                                 make_owned_transmit(
                                     self.relay,
                                     remote_socket,
@@ -1765,36 +1846,16 @@ where
 
                             None
                         }
-                        ConnectionState::Connected {
-                            peer_socket,
-                            last_activity,
-                        } if peer_socket == remote_socket => {
-                            self.state = ConnectionState::Connected {
-                                peer_socket,
-                                last_activity,
-                            };
-
-                            continue; // If we re-nominate the same socket, don't just continue. TODO: Should this be fixed upstream?
+                        ConnectionState::Connected { peer_socket, .. }
+                            if *peer_socket == remote_socket =>
+                        {
+                            continue; // If we re-nominate the same socket, don't just continue. TODO: Should this be fixed upstream? // If we re-nominate the same socket, don't just continue. TODO: Should this be fixed upstream?
                         }
-                        ConnectionState::Connected {
-                            peer_socket,
-                            last_activity,
-                        } => {
-                            self.state = ConnectionState::Connected {
-                                peer_socket: remote_socket,
-                                last_activity,
-                            };
-
-                            Some(peer_socket)
+                        ConnectionState::Connected { peer_socket, .. }
+                        | ConnectionState::Idle { peer_socket } => {
+                            Some(mem::replace(peer_socket, remote_socket))
                         }
-                        ConnectionState::Idle { peer_socket } => {
-                            self.state = ConnectionState::Idle {
-                                peer_socket: remote_socket,
-                            };
-
-                            Some(peer_socket)
-                        }
-                        ConnectionState::Failed => continue, // Failed connections are cleaned up, don't bother handling events.
+                        ConnectionState::Failed(_) => continue, // Failed connections are cleaned up, don't bother handling events.
                     };
 
                     let relay = self.relay;
@@ -1951,11 +2012,10 @@ where
                 sanstun::Event::ConnectionExpired => {
                     tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (wireguard tunnel expired)");
                     if self.first_handshake_completed_at.is_some() {
-                        record_connection_lost("WireGuardExpired", self.agent.kind());
+                        self.fail(ConnectionFailure::WireGuardExpired, now);
                     } else {
-                        record_connection_failed("HandshakeTimeout", self.agent.kind());
+                        self.fail(ConnectionFailure::HandshakeTimeout, now);
                     }
-                    self.state = ConnectionState::Failed;
                 }
             }
         }
@@ -1972,14 +2032,14 @@ where
     ) where
         TId: Copy + fmt::Display,
     {
-        match mem::replace(&mut self.state, ConnectionState::Failed) {
+        match &mut self.state {
             ConnectionState::Connecting { wg_buffer } => {
                 tracing::debug!(
                     %cid,
                     num_wg = wg_buffer.len(),
                     "Frostlink primary selected; flushing buffered packets",
                 );
-                transmits.extend(wg_buffer.into_iter().flat_map(|packet| {
+                transmits.extend(wg_buffer.drain().flat_map(|packet| {
                     make_owned_transmit(self.relay, peer_socket, &packet, allocations, now)
                 }));
                 self.state = ConnectionState::Connected {
@@ -1995,26 +2055,15 @@ where
                 }
             }
             ConnectionState::Connected {
-                peer_socket: old,
-                last_activity,
-            } => {
-                if old != peer_socket {
+                peer_socket: old, ..
+            }
+            | ConnectionState::Idle { peer_socket: old } => {
+                if *old != peer_socket {
                     tracing::info!(%cid, ?old, new = ?peer_socket, "Updating peer socket");
                 }
-                self.state = ConnectionState::Connected {
-                    peer_socket,
-                    last_activity,
-                };
+                *old = peer_socket;
             }
-            ConnectionState::Idle { peer_socket: old } => {
-                if old != peer_socket {
-                    tracing::info!(%cid, ?old, new = ?peer_socket, "Updating peer socket");
-                }
-                self.state = ConnectionState::Idle { peer_socket };
-            }
-            ConnectionState::Failed => {
-                self.state = ConnectionState::Failed;
-            }
+            ConnectionState::Failed(_) => {}
         }
     }
 
@@ -2224,7 +2273,7 @@ where
                     now,
                 ));
             }
-            ConnectionState::Failed => {}
+            ConnectionState::Failed(_) => {}
         }
     }
 
@@ -2435,12 +2484,12 @@ where
         match self.state {
             ConnectionState::Connected { peer_socket, .. }
             | ConnectionState::Idle { peer_socket } => Some(peer_socket),
-            ConnectionState::Connecting { .. } | ConnectionState::Failed => None,
+            ConnectionState::Connecting { .. } | ConnectionState::Failed(_) => None,
         }
     }
 
     fn is_failed(&self) -> bool {
-        matches!(self.state, ConnectionState::Failed)
+        matches!(self.state, ConnectionState::Failed(_))
     }
 
     fn clear_relay<TId>(&mut self, cid: TId)
@@ -2483,26 +2532,6 @@ where
             );
         }
     }
-}
-
-fn record_connection_failed(reason: &'static str, agent: &'static str) {
-    otel_instruments::connection_failed().add(
-        1,
-        &[
-            otel_attributes::error_type(reason),
-            otel_attributes::connection_agent(agent),
-        ],
-    );
-}
-
-fn record_connection_lost(reason: &'static str, agent: &'static str) {
-    otel_instruments::connection_lost().add(
-        1,
-        &[
-            otel_attributes::error_type(reason),
-            otel_attributes::connection_agent(agent),
-        ],
-    );
 }
 
 fn new_interface(rng: &mut impl Rng, now: Timestamp) -> sanstun::Interface {
