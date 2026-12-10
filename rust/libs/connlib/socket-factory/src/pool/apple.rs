@@ -99,7 +99,7 @@ pub(crate) struct SocketPool {
     local: SocketAddr,
     recv_buf_size: usize,
     inner: Mutex<Inner>,
-    evictions: opentelemetry::metrics::Counter<u64>,
+    flow_lifetimes: opentelemetry::metrics::Histogram<f64>,
 }
 
 struct Inner {
@@ -153,7 +153,7 @@ impl SocketPool {
                 drained: VecDeque::new(),
                 recv_waker: None,
             }),
-            evictions: otel_instruments::flow_socket_evictions(),
+            flow_lifetimes: otel_instruments::flow_socket_duration(),
         }
     }
 
@@ -251,7 +251,7 @@ impl SocketPool {
                 tracing::debug!(?src, %dst, "Connected new flow socket");
 
                 if inner.flows.len() >= MAX_FLOW_SOCKETS
-                    && let Some((src, dst)) = evict_one(
+                    && let Some(((src, dst), created_at)) = evict_one(
                         &mut inner.flows,
                         SocketId::Flow,
                         &mut inner.recv_streams,
@@ -261,7 +261,10 @@ impl SocketPool {
                         &mut inner.recv_waker,
                     )
                 {
-                    self.evictions.add(1, &[]);
+                    self.flow_lifetimes.record(
+                        created_at.elapsed().as_secs_f64(),
+                        &[otel_attributes::error_type("evicted")],
+                    );
                     tracing::debug!(?src, %dst, "Evicted flow socket");
                 }
 
@@ -340,6 +343,15 @@ impl SocketPool {
     }
 }
 
+impl Drop for SocketPool {
+    fn drop(&mut self) {
+        for flow in self.inner.get_mut().flows.values() {
+            self.flow_lifetimes
+                .record(flow.created_at.elapsed().as_secs_f64(), &[]);
+        }
+    }
+}
+
 impl CachedSocket {
     fn new(socket: Arc<OwnedSocket>) -> Self {
         Self {
@@ -414,7 +426,7 @@ fn evict_one<K: Ord + Copy>(
     recv_buf_size: usize,
     drained: &mut VecDeque<DatagramBatch>,
     recv_waker: &mut Option<Waker>,
-) -> Option<K> {
+) -> Option<(K, Instant)> {
     let key = sockets
         .iter()
         .min_by_key(|(_, cached)| eviction_rank(cached.last_received, cached.created_at))
@@ -429,7 +441,7 @@ fn evict_one<K: Ord + Copy>(
         waker.wake();
     }
 
-    Some(key)
+    Some((key, evicted.created_at))
 }
 
 /// Eviction order: sockets that never received anything first (oldest first),
