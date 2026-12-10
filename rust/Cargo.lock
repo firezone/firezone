@@ -846,6 +846,7 @@ dependencies = [
  "tun-ioctl",
  "tun-linux",
  "tun-windows",
+ "tunnel-bypass-resolver",
  "uuid",
  "windows",
  "windows-core",
