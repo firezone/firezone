@@ -42,11 +42,11 @@ jobs:
             artifact_name: aarch64
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.sha }}
 
-      - uses: ./.github/actions/setup-rust-binary-cache
+      - uses: $/.github/actions/setup-rust-binary-cache
         id: binary-cache
         with:
           path: rust/target/${{ matrix.target }}/release/${{ matrix.binary }}
@@ -54,19 +54,19 @@ jobs:
 
       # A restored binary skips the build below, so the toolchain that only
       # exists to compile it is skipped too.
-      - uses: ./.github/actions/setup-rust-stable
+      - uses: $/.github/actions/setup-rust-stable
         if: steps.binary-cache.outputs.cache-hit != 'true'
         with:
           targets: ${{ matrix.target }}
 
-      - uses: ./.github/actions/setup-rust-sccache
+      - uses: $/.github/actions/setup-rust-sccache
         if: steps.binary-cache.outputs.cache-hit != 'true'
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
 
       - name: Install dependencies (Linux)
         if: matrix.os == 'linux' && steps.binary-cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/apt-install
+        uses: $/.github/actions/apt-install
         with:
           packages: musl-tools
 
@@ -105,7 +105,7 @@ jobs:
         run: shasum -a 256 ${{ matrix.binary }} > ${{ matrix.binary }}.sha256sum.txt
 
       - name: Upload artifact to GitHub
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: firezone-loadtest-${{ matrix.os }}-${{ matrix.artifact_name }}
           path: |
@@ -114,7 +114,7 @@ jobs:
 
       - name: Azure login (OIDC)
         if: github.ref == 'refs/heads/main'
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@v3.1.0
         with:
           client-id: ${{ secrets.AZURE_QA_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_QA_TENANT_ID }}

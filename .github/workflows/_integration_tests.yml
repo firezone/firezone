@@ -90,14 +90,14 @@ jobs:
       ELIXIR_IMAGE: ${{ inputs.elixir_image }}
       ELIXIR_TAG: ${{ inputs.elixir_tag }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-docker
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-docker
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: images-${{ inputs.id }}
       - name: Load pre-pulled images
         run: zstd -dc --long=30 images.tar.zst | docker load
-      - uses: ./.github/actions/setup-scripts
+      - uses: $/.github/actions/setup-scripts
       - name: Seed database
         run: docker compose run --pull never elixir /bin/sh -c 'mix ecto.migrate && mix ecto.seed'
       - name: Start the portal
@@ -105,12 +105,12 @@ jobs:
           retry docker compose up -d --wait portal --no-build --pull never
           retry docker compose exec portal curl --fail --silent --output /dev/null http://localhost:8081/openapi.json
       - run: ./scripts/tests/openapi-fuzz.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: "!cancelled()"
         with:
           name: schemathesis-report-${{ inputs.id }}
           path: schemathesis-report
-      - uses: ./.github/actions/show-compose-logs
+      - uses: $/.github/actions/show-compose-logs
         if: "!cancelled()"
         with:
           services: portal postgres
@@ -135,14 +135,14 @@ jobs:
       ELIXIR_TAG: ${{ inputs.elixir_tag }}
       GATEWAY: ${{ inputs.gateway_image }}:${{ inputs.gateway_tag }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-docker
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-docker
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: images-${{ inputs.id }}
       - name: Load pre-pulled images
         run: zstd -dc --long=30 images.tar.zst | docker load
-      - uses: ./.github/actions/setup-scripts
+      - uses: $/.github/actions/setup-scripts
       - name: Seed database
         run: docker compose run --pull never elixir /bin/sh -c 'mix ecto.migrate && mix ecto.seed'
       - name: Start the portal
@@ -173,7 +173,7 @@ jobs:
         run: |
           sudo journalctl --no-pager -u firezone-gateway-init -u firezone-gateway || true
           docker logs firezone-gateway || true
-      - uses: ./.github/actions/show-compose-logs
+      - uses: $/.github/actions/show-compose-logs
         if: "!cancelled()"
         with:
           services: portal postgres
@@ -266,14 +266,14 @@ jobs:
             iceless: true
             rust_log: debug,frostlink=trace,flow_logs=trace # Too noisy can cause flaky tests due to the amount of data
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-docker
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-docker
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: images-${{ inputs.id }}
       - name: Load pre-pulled images
         run: zstd -dc --long=30 images.tar.zst | docker load
-      - uses: ./.github/actions/setup-scripts
+      - uses: $/.github/actions/setup-scripts
       - name: Check minimum client version
         id: client_version_check
         if: ${{ matrix.test.min_client_version }}
@@ -372,7 +372,7 @@ jobs:
             grep --invert "I/O error (os error 5)" | \
             ${{ matrix.test.gateway_disable_ipv6 == 1 && 'grep --invert "Failed to add route: Received a netlink error message Permission denied (os error 13) route=fd00:2021:1111::/107" |' || '' }} \
             grep " WARN " && exit 1 || exit 0
-      - uses: ./.github/actions/show-compose-logs
+      - uses: $/.github/actions/show-compose-logs
         if: "!cancelled()"
         with:
           services: primary-client pool-member relay-1 relay-2 gateway portal postgres portal-router primary-client-router pool-member-router gateway-router relay-1-router relay-2-router
@@ -387,7 +387,7 @@ jobs:
 
           ! tcpdump -nnnr ./relay-1-packets.pcap -v | grep "bad \w* cksum"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: "!success()"
         with:
           overwrite: true
@@ -404,7 +404,7 @@ jobs:
 
           ! tcpdump -nnnr ./relay-2-packets.pcap -v | grep "bad \w* cksum"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: "!success() && !matrix.test.single_relay"
         with:
           overwrite: true
