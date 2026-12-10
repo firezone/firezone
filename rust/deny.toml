@@ -89,8 +89,6 @@ feature-depth = 1
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-    "RUSTSEC-2024-0370", # `proc-macro-error` is unmaintained
-
     "RUSTSEC-2024-0436", # paste, See #8387
 
     # `quick_xml` is coming in via `tauri-winrt-notification` and `tauri-utils` -> `plist`.
@@ -254,8 +252,6 @@ deny = [
 
 skip = [
     "base64",
-    "bit-set",
-    "bit-vec",
     "bitflags",
     "block-buffer", # sanstun pulls RustCrypto's newer crypto stack (curve25519-dalek 5, blake2 0.11, chacha20 0.10) on 0.12 `block-buffer`; the rest of the tree is on 0.10.
     "cargo-platform",
@@ -267,7 +263,6 @@ skip = [
     "dirs", # tauri 2.12 is on dirs 7; native-dialog 0.9 and the workspace are still on 6.
     "getrandom",
     "hashbrown",
-    "heck",
     "hmac", # See `block-buffer`: pulled by sanstun's crypto crates (0.13 vs 0.12 elsewhere).
     "indexmap",
     "inout", # See `block-buffer`: cipher 0.5 (chacha20 0.10) uses 0.2; cipher 0.4 (aes, cbc) uses 0.1.
@@ -289,6 +284,7 @@ skip = [
     "sha1", # `is` 0.12 uses 0.11; axum, tungstenite and stun_codec still pull 0.10.
     "sha2", # workspace is on 0.11; tauri (tauri-codegen, wry) and dbus-secret-service still pull 0.10.
     "syn",
+    "system-deps", # soup3-sys 0.9 is still on 7; the other gtk-rs `-sys` crates are on 9.
     "thiserror",
     "thiserror-impl",
     "toml",
