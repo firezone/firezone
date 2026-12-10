@@ -186,6 +186,7 @@ pub(super) fn arb_fake_portal(g: &mut TunnelGenerator, domain_tree: &[DomainName
     )
     // TODO: Remove with classic ICE.
     .with_frostlink(g.bool())
+    .with_device_psk(g.bool())
 }
 
 fn arb_cidr_resource(g: &mut TunnelGenerator, site: &Site) -> CidrResource {

@@ -427,6 +427,11 @@ impl ClientState {
         self.node.public_key()
     }
 
+    /// Our public key for deriving preshared keys with peers.
+    pub fn psk_public_key(&self) -> snownet::PskPublicKey {
+        self.node.psk_public_key()
+    }
+
     pub fn set_flow_logs_enabled(&mut self, enabled: bool) {
         self.flow_tracker.set_enabled(enabled);
     }
