@@ -29,11 +29,13 @@ runs:
       id: key
       shell: bash
       # Build products are not portable across platforms, architectures or Xcode
-      # versions, so the prefix the fallback stops at pins all three.
+      # versions, so the prefix the fallback stops at pins all three. It also pins
+      # the resolved packages: Xcode reuses the Swift modules it precompiled from a
+      # binary dependency's interface even after the dependency changed.
       run: |
         : "${XCODE_VERSION:?the calling job must pin the Xcode version}"
 
-        prefix="v2-xcode-build-${{ inputs.key }}-${{ runner.arch }}-${XCODE_VERSION}-"
+        prefix="v2-xcode-build-${{ inputs.key }}-${{ runner.arch }}-${XCODE_VERSION}-${{ hashFiles('swift/apple/**/Package.resolved') }}-"
 
         echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
         echo "value=${prefix}${{ hashFiles('swift/apple/**', '!swift/apple/screenshots/**') }}" >> "$GITHUB_OUTPUT"

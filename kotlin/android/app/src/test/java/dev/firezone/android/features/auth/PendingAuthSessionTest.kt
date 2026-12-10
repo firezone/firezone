@@ -36,7 +36,7 @@ class PendingAuthSessionTest {
             AuthCallbackOutcome.Success("nonce-fragment", SIGN_IN_SETTINGS),
             session.complete(callback),
         )
-        assertError(session.complete(callback), "No pending authentication request")
+        assertUnsolicited(session.complete(callback), "No pending authentication request")
     }
 
     @Test
@@ -58,18 +58,18 @@ class PendingAuthSessionTest {
         }
 
     @Test
-    fun `callback without pending request is rejected`() {
-        assertError(
+    fun `callback without pending request is unsolicited`() {
+        assertUnsolicited(
             session.complete(callbackUri(state = EXPECTED_STATE, fragment = "fragment")),
             "No pending authentication request",
         )
     }
 
     @Test
-    fun `mismatched state is rejected without consuming pending request`() {
+    fun `mismatched state is unsolicited and keeps the pending request`() {
         session.begin(nonce = "nonce-", state = EXPECTED_STATE, signedInWith = SIGN_IN_SETTINGS)
 
-        assertError(
+        assertUnsolicited(
             session.complete(callbackUri(state = "other-state", fragment = "fragment")),
             "Invalid state parameter",
         )
@@ -82,19 +82,26 @@ class PendingAuthSessionTest {
     @Test
     fun `malformed callbacks are rejected without consuming pending request`() {
         session.begin(nonce = "nonce-", state = EXPECTED_STATE, signedInWith = SIGN_IN_SETTINGS)
-        val malformedCallbacks =
+        val unsolicitedCallbacks =
             listOf(
                 null,
                 Uri.parse("other-scheme://handle_client_sign_in_callback?state=$EXPECTED_STATE&fragment=fragment"),
                 Uri.parse("$AUTH_CALLBACK_SCHEME://other-host?state=$EXPECTED_STATE&fragment=fragment"),
                 callbackUri(state = null, fragment = "fragment"),
                 callbackUri(state = " ", fragment = "fragment"),
+                callbackUri(state = "other-state", fragment = null),
+            )
+        val failedCallbacks =
+            listOf(
                 callbackUri(state = EXPECTED_STATE, fragment = null),
                 callbackUri(state = EXPECTED_STATE, fragment = " "),
             )
 
-        malformedCallbacks.forEach { callback ->
-            assertTrue(session.complete(callback) is AuthCallbackOutcome.Error)
+        unsolicitedCallbacks.forEach { callback ->
+            assertTrue(session.complete(callback) is AuthCallbackOutcome.Unsolicited)
+        }
+        failedCallbacks.forEach { callback ->
+            assertEquals(AuthCallbackOutcome.Error("Auth fragment was missing or empty"), session.complete(callback))
         }
         assertEquals(
             AuthCallbackOutcome.Success("nonce-fragment", SIGN_IN_SETTINGS),
@@ -107,7 +114,7 @@ class PendingAuthSessionTest {
         session.begin(nonce = "old-nonce-", state = "old-state", signedInWith = SIGN_IN_SETTINGS)
         session.begin(nonce = "new-nonce-", state = "new-state", signedInWith = SIGN_IN_SETTINGS)
 
-        assertError(
+        assertUnsolicited(
             session.complete(callbackUri(state = "old-state", fragment = "fragment")),
             "Invalid state parameter",
         )
@@ -152,7 +159,7 @@ class PendingAuthSessionTest {
                     }.map { future -> future.get(10, TimeUnit.SECONDS) }
 
             assertEquals(1, outcomes.count { it is AuthCallbackOutcome.Success })
-            assertEquals(1, outcomes.count { it is AuthCallbackOutcome.Error })
+            assertEquals(1, outcomes.count { it is AuthCallbackOutcome.Unsolicited })
             assertTrue(
                 outcomes
                     .filterIsInstance<AuthCallbackOutcome.Success>()
@@ -165,12 +172,11 @@ class PendingAuthSessionTest {
         }
     }
 
-    private fun assertError(
+    private fun assertUnsolicited(
         outcome: AuthCallbackOutcome,
         expected: String,
     ) {
-        check(outcome is AuthCallbackOutcome.Error)
-        assertEquals(listOf(expected), outcome.errors)
+        assertEquals(AuthCallbackOutcome.Unsolicited(expected), outcome)
     }
 
     private fun callbackUri(
