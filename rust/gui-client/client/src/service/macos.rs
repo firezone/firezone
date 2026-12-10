@@ -18,7 +18,14 @@ pub fn install() -> Result<()> {
     bail!("not implemented")
 }
 
+/// Does nothing, the GUI checks for updates itself.
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn install_update() -> Result<()> {
+pub(crate) async fn check_for_updates(
+    _: tokio::sync::watch::Sender<Option<crate::updates::Release>>,
+) {
+}
+
+#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
+pub(crate) async fn install_update(_: crate::updates::Release) -> Result<()> {
     bail!("Installing updates is only supported on Windows")
 }

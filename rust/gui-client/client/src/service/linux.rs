@@ -42,7 +42,14 @@ pub fn install() -> Result<()> {
     bail!("`install_ipc_service` not implemented and not needed on Linux")
 }
 
+/// Does nothing, the GUI checks for updates itself.
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn install_update() -> Result<()> {
+pub(crate) async fn check_for_updates(
+    _: tokio::sync::watch::Sender<Option<crate::updates::Release>>,
+) {
+}
+
+#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
+pub(crate) async fn install_update(_: crate::updates::Release) -> Result<()> {
     bail!("Installing updates is only supported on Windows")
 }

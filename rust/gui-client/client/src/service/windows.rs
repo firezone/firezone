@@ -1,6 +1,8 @@
+use crate::updates::{self, Release};
 use anyhow::{Context as _, Result};
 use bin_shared::DnsControlMethod;
 use futures::channel::mpsc;
+use semver::Version;
 use std::path::PathBuf;
 use std::{
     ffi::{OsStr, OsString, c_void},
@@ -363,52 +365,67 @@ fn run_service(arguments: Vec<OsString>) {
     rt.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
 }
 
-/// Downloads the latest release, verifies that Firezone signed it and starts `msiexec` to install it.
+/// Downloads newer releases once Firezone's signature on them is verified and announces them in `ready`.
 ///
-/// Returns once `msiexec` is running. The MSI stops this service during the upgrade.
-pub(crate) async fn install_update() -> Result<()> {
-    let mdm_settings = crate::settings::load_mdm_settings().context("Failed to read MDM policy")?;
-    anyhow::ensure!(
-        mdm_settings.check_for_updates != Some(false),
-        "Updates are disabled by your administrator"
-    );
-
-    let release = crate::updates::check()
-        .await
-        .context("Failed to check for updates")?;
-    let ours = crate::updates::current_version()?;
-    anyhow::ensure!(
-        release.version > ours,
-        "Firezone {ours} is up to date, the latest release is {}",
-        release.version
-    );
-
-    // Only `LocalSystem` and Administrators can write below the Tunnel service's config dir,
-    // so the MSI cannot be swapped between verifying and installing it.
-    let dir = known_dirs::tunnel_service_config()
-        .context("Failed to find the Tunnel service config dir")?
-        .join("update");
-    match tokio::fs::remove_dir_all(&dir).await {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+/// Returns without checking if the `checkForUpdates` policy is off.
+pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<Release>>) {
+    let ours = match updates::current_version() {
+        Ok(ours) => ours,
         Err(e) => {
-            return Err(e).with_context(|| format!("Failed to delete `{}`", dir.display()));
+            tracing::error!("{e:#}");
+            return;
+        }
+    };
+    let downloaded = delete_stale_downloads(&ours)
+        .await
+        .inspect_err(|e| tracing::debug!("Failed to delete stale updates: {e:#}"))
+        .ok()
+        .flatten();
+
+    match crate::settings::load_mdm_settings() {
+        Ok(mdm_settings) if mdm_settings.check_for_updates == Some(false) => {
+            tracing::debug!("Update checks are disabled by policy");
+            return;
+        }
+        Ok(_) => {}
+        Err(e) => tracing::debug!("Failed to read MDM policy: {e:#}"),
+    }
+
+    let mut notifier = updates::Notifier::new(ours, 86_400);
+    if let Some(version) = downloaded {
+        match updates::release(version) {
+            Ok(release) => notifier.offer(release),
+            Err(e) => tracing::debug!("{e:#}"),
         }
     }
-    tokio::fs::create_dir(&dir)
-        .await
-        .with_context(|| format!("Failed to create `{}`", dir.display()))?;
 
-    let msi = dir.join(format!("Firezone_{}.msi", release.version));
-    download(&release.download_url, &msi)
-        .await
-        .with_context(|| format!("Failed to download `{}`", release.download_url))?;
+    loop {
+        match notifier.next().await {
+            Some(release) => match download_update(&release).await {
+                Ok(()) => {
+                    ready.send_replace(Some(release));
+                }
+                Err(e) => {
+                    tracing::debug!(version = %release.version, "Failed to download update: {e:#}");
+                    notifier.retry();
+                }
+            },
+            None => {
+                ready.send_replace(None);
+                if let Err(e) = delete_update_dir().await {
+                    tracing::debug!("{e:#}");
+                }
+            }
+        }
+    }
+}
 
-    let verify_path = msi.clone();
-    tokio::task::spawn_blocking(move || verify_signature(&verify_path))
-        .await
-        .context("Failed to join signature verification task")?
-        .with_context(|| format!("Failed to verify signature of `{}`", msi.display()))?;
+/// Verifies the downloaded MSI of `release` once more and starts `msiexec` to install it.
+///
+/// Returns once `msiexec` is running. The MSI stops this service during the upgrade.
+pub(crate) async fn install_update(release: Release) -> Result<()> {
+    let msi = msi_path(&release.version)?;
+    verify(msi.clone()).await?;
 
     tracing::info!(version = %release.version, "Installing update");
 
@@ -416,10 +433,100 @@ pub(crate) async fn install_update() -> Result<()> {
         .arg("/i")
         .arg(&msi)
         .args(["/qn", "/norestart", "/l*v"])
-        .arg(dir.join("msiexec.log"))
+        .arg(update_dir()?.join("msiexec.log"))
         .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
         .spawn()
         .context("Failed to start `msiexec`")?;
+
+    Ok(())
+}
+
+/// Only `LocalSystem` and Administrators can write below the Tunnel service's config dir,
+/// so an MSI in here cannot be swapped between verifying and installing it.
+fn update_dir() -> Result<PathBuf> {
+    let dir = known_dirs::tunnel_service_config()
+        .context("Failed to find the Tunnel service config dir")?
+        .join("update");
+
+    Ok(dir)
+}
+
+fn msi_path(version: &Version) -> Result<PathBuf> {
+    let path = update_dir()?.join(format!("Firezone_{version}.msi"));
+
+    Ok(path)
+}
+
+/// Deletes downloaded MSIs that are not newer than `ours` and returns the version of the one that is.
+async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
+    let dir = update_dir()?;
+    let mut entries = match tokio::fs::read_dir(&dir).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("Failed to read `{}`", dir.display())),
+    };
+
+    let mut newer = None;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        let Some(version) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("Firezone_")?.strip_suffix(".msi"))
+        else {
+            continue; // E.g. the `msiexec` log.
+        };
+
+        match version.parse::<Version>() {
+            Ok(version) if version > *ours => newer = Some(version),
+            Ok(_) | Err(_) => tokio::fs::remove_file(entry.path()).await?,
+        }
+    }
+
+    Ok(newer)
+}
+
+/// Downloads the MSI of `release` unless a verified copy is already there.
+async fn download_update(release: &Release) -> Result<()> {
+    let msi = msi_path(&release.version)?;
+    if matches!(tokio::fs::try_exists(&msi).await, Ok(true)) && verify(msi.clone()).await.is_ok() {
+        tracing::debug!(version = %release.version, "Update is already downloaded");
+        return Ok(());
+    }
+
+    delete_update_dir().await?;
+    let dir = update_dir()?;
+    tokio::fs::create_dir(&dir)
+        .await
+        .with_context(|| format!("Failed to create `{}`", dir.display()))?;
+
+    download(&release.download_url, &msi)
+        .await
+        .with_context(|| format!("Failed to download `{}`", release.download_url))?;
+    verify(msi).await?;
+
+    tracing::info!(version = %release.version, "Downloaded update");
+
+    Ok(())
+}
+
+async fn delete_update_dir() -> Result<()> {
+    let dir = update_dir()?;
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("Failed to delete `{}`", dir.display())),
+    }
+
+    Ok(())
+}
+
+async fn verify(msi: PathBuf) -> Result<()> {
+    tokio::task::spawn_blocking(move || {
+        verify_signature(&msi)
+            .with_context(|| format!("Failed to verify signature of `{}`", msi.display()))
+    })
+    .await
+    .context("Failed to join signature verification task")??;
 
     Ok(())
 }

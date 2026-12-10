@@ -10,9 +10,7 @@ use tokio::sync::mpsc;
 const BASE_URL: &str = "https://www.firezone.dev";
 
 /// GUI-friendly release struct
-///
-/// Serialize is derived for debugging
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Release {
     pub download_url: url::Url,
     pub version: Version,
@@ -31,41 +29,77 @@ struct ApiReleasesResponse {
 pub async fn checker_task(ctlr_tx: mpsc::Sender<Option<Release>>, debug_mode: bool) -> Result<!> {
     delete_legacy_version_file().await;
 
-    let (current_version, interval_in_seconds) = if debug_mode {
-        (Version::new(1, 0, 0), 30)
+    let mut notifier = if debug_mode {
+        Notifier::new(Version::new(1, 0, 0), 30)
     } else {
-        (current_version()?, 86_400)
+        Notifier::new(current_version()?, 86_400)
     };
 
-    let mut fsm = Checker::new(current_version);
-    let mut interval = tokio::time::interval(Duration::from_secs(interval_in_seconds));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
     loop {
-        match fsm.poll() {
-            Event::CheckNetwork => {
-                tracing::debug!("CheckNetwork");
-                match check().await {
-                    Ok(release) => fsm.handle_check(release),
-                    Err(e) => tracing::debug!("Couldn't check website for update: {e:#}"),
+        let notification = notifier.next().await;
+        ctlr_tx.send(notification).await?;
+    }
+}
+
+/// Checks the website for newer releases on a schedule.
+pub(crate) struct Notifier {
+    fsm: Checker,
+    interval: tokio::time::Interval,
+    interval_in_seconds: u64,
+}
+
+impl Notifier {
+    pub(crate) fn new(current_version: Version, interval_in_seconds: u64) -> Self {
+        let mut interval = tokio::time::interval(Duration::from_secs(interval_in_seconds));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        Self {
+            fsm: Checker::new(current_version),
+            interval,
+            interval_in_seconds,
+        }
+    }
+
+    /// Checks the website until the release to offer changes and returns it.
+    pub(crate) async fn next(&mut self) -> Option<Release> {
+        loop {
+            match self.fsm.poll() {
+                Event::CheckNetwork => {
+                    tracing::debug!("CheckNetwork");
+                    match check().await {
+                        Ok(release) => self.fsm.handle_check(release),
+                        Err(e) => tracing::debug!("Couldn't check website for update: {e:#}"),
+                    }
+                }
+                Event::WaitInterval => {
+                    tracing::debug!("WaitInterval");
+                    self.interval.tick().await;
+                }
+                Event::WaitRandom => {
+                    tracing::debug!("WaitRandom");
+                    let rand_time = rand::rng().random_range(0..self.interval_in_seconds);
+                    tokio::time::sleep(Duration::from_secs(rand_time)).await;
+                    // Discard the first interval, which always elapses instantly
+                    self.interval.reset();
+                }
+                Event::Notify(notification) => {
+                    tracing::debug!("Notify");
+                    return notification;
                 }
             }
-            Event::WaitInterval => {
-                tracing::debug!("WaitInterval");
-                interval.tick().await;
-            }
-            Event::WaitRandom => {
-                tracing::debug!("WaitRandom");
-                let rand_time = rand::rng().random_range(0..interval_in_seconds);
-                tokio::time::sleep(Duration::from_secs(rand_time)).await;
-                // Discard the first interval, which always elapses instantly
-                interval.reset();
-            }
-            Event::Notify(notification) => {
-                tracing::debug!("Notify");
-                ctlr_tx.send(notification).await?;
-            }
         }
+    }
+
+    /// Offers `release` as if a check had just found it.
+    #[cfg_attr(not(target_os = "windows"), expect(dead_code))]
+    pub(crate) fn offer(&mut self, release: Release) {
+        self.fsm.handle_check(release);
+    }
+
+    /// Returns the last release again after the next check, even if it is unchanged.
+    #[cfg_attr(not(target_os = "windows"), expect(dead_code))]
+    pub(crate) fn retry(&mut self) {
+        self.fsm.notification = None;
     }
 }
 
@@ -188,7 +222,19 @@ pub(crate) async fn check() -> Result<Release> {
     let version = api_response.gui;
     tracing::debug!(?version, "Latest GUI version from API");
 
-    let download_url = download_url_for(os, arch, package_suffix(), &version)?;
+    let release = release(version)?;
+
+    Ok(release)
+}
+
+/// Returns the release of the given version for this platform.
+pub(crate) fn release(version: Version) -> Result<Release> {
+    let download_url = download_url_for(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        package_suffix(),
+        &version,
+    )?;
 
     Ok(Release {
         download_url,

@@ -236,9 +236,10 @@ impl<I: GuiIntegration> Controller<I> {
 
         let (mut ipc_rx, mut ipc_client) = connect_to_tunnel_service(socket).await?;
 
-        let (firezone_id, advanced_settings, mdm_settings, x509) = receive_hello(&mut ipc_rx)
-            .await
-            .map_err(FailedToReceiveHello)?;
+        let (firezone_id, advanced_settings, mdm_settings, x509, update_ready) =
+            receive_hello(&mut ipc_rx)
+                .await
+                .map_err(FailedToReceiveHello)?;
 
         // The GUI bootstraps logging with a default filter before connecting;
         // now that the authoritative settings have arrived, apply the effective
@@ -334,6 +335,9 @@ impl<I: GuiIntegration> Controller<I> {
 
         if let Some(response) = migration_response {
             let _ = controller.handle_service_ipc_msg(response).await?;
+        }
+        if update_ready.is_some() {
+            controller.handle_update_notification(update_ready)?;
         }
 
         controller.main_loop().await?;
@@ -935,6 +939,7 @@ impl<I: GuiIntegration> Controller<I> {
                 self.integration
                     .show_notification("Failed to save settings", &err)?;
             }
+            service::ServerMsg::UpdateReady(release) => self.handle_update_notification(release)?,
             service::ServerMsg::InstallUpdateFailed(error) => {
                 self.integration
                     .show_notification("Failed to install update", error)?;
@@ -1517,6 +1522,7 @@ async fn receive_hello(
     AdvancedSettings,
     MdmSettings,
     Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
+    Option<updates::Release>,
 )> {
     const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -1533,6 +1539,7 @@ async fn receive_hello(
         advanced_settings,
         mdm_settings,
         x509_certificate,
+        update_ready,
     } = server_msg
     else {
         bail!("Expected `Hello` from tunnel service but got `{server_msg}`")
@@ -1543,6 +1550,7 @@ async fn receive_hello(
         advanced_settings,
         mdm_settings,
         x509_certificate,
+        update_ready,
     ))
 }
 
@@ -2326,15 +2334,15 @@ mod tests {
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel.send_hello().await;
-        test_controller
-            .updates_tx
-            .send(Some(updates::Release {
+        mock_tunnel
+            .tx
+            .send(&service::ServerMsg::UpdateReady(Some(updates::Release {
                 download_url: Url::parse(
                     "https://www.firezone.dev/dl/firezone-client-gui-windows/1.99.0/x86_64",
                 )
                 .unwrap(),
                 version: semver::Version::new(1, 99, 0),
-            }))
+            })))
             .await
             .unwrap();
         test_controller
@@ -2773,6 +2781,7 @@ mod tests {
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: mdm_settings.clone(),
                     x509_certificate: Ok(None),
+                    update_ready: None,
                 })
                 .await
                 .unwrap();
@@ -3225,6 +3234,7 @@ mod tests {
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: MdmSettings::default(),
                     x509_certificate,
+                    update_ready: None,
                 })
                 .await
                 .unwrap();

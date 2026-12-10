@@ -76,6 +76,7 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
             advanced_settings: advanced_settings.clone(),
             mdm_settings: MdmSettings::default(),
             x509_certificate: Ok(None),
+            update_ready: None,
         })
         .await?;
 

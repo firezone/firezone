@@ -4,6 +4,7 @@ use crate::{
         AdvancedSettings, AdvancedSettingsPatch, MdmSettings, load_advanced_settings,
         load_mdm_settings, save_advanced,
     },
+    updates,
 };
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use backoff::ExponentialBackoffBuilder;
@@ -83,7 +84,7 @@ pub enum ClientMsg {
     StartTelemetry {
         release: String,
     },
-    /// Install the latest release, if it is newer than ours and policy allows updates.
+    /// Install the downloaded update announced by [`ServerMsg::UpdateReady`].
     ///
     /// Only a failure is reported, as [`ServerMsg::InstallUpdateFailed`]. On success, the
     /// installer stops the Tunnel service.
@@ -107,6 +108,7 @@ pub enum ServerMsg {
         advanced_settings: AdvancedSettings,
         mdm_settings: MdmSettings,
         x509_certificate: Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
+        update_ready: Option<updates::Release>,
     },
     /// The Tunnel service finished clearing its log dir.
     ClearedLogs(Result<(), String>),
@@ -136,6 +138,8 @@ pub enum ServerMsg {
     ///
     /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadX509`].
     X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
+    /// A newer release is downloaded and verified, or no longer offered.
+    UpdateReady(Option<updates::Release>),
     InstallUpdateFailed(String),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
@@ -207,6 +211,9 @@ async fn ipc_listen(
 
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
+    let (update_tx, update_rx) = tokio::sync::watch::channel(None);
+    tokio::spawn(platform::check_for_updates(update_tx));
+
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
     loop {
@@ -216,6 +223,7 @@ async fn ipc_listen(
             &mut dns_controller,
             log_filter_reloader,
             &metrics_exporter,
+            update_rx.clone(),
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -286,6 +294,8 @@ struct Handler<'a> {
     session: Session,
     force_relayed_connections: bool,
     telemetry_release: Option<String>,
+    update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
+    update_ready_changes: BoxStream<'static, Option<updates::Release>>,
     update_install: Option<BoxFuture<'static, Result<()>>>,
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
@@ -461,6 +471,7 @@ enum Event {
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
     Resumed(Result<()>),
+    UpdateReady(Option<updates::Release>),
     UpdateInstallStarted(Result<()>),
 }
 
@@ -479,6 +490,7 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
+        mut update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -544,12 +556,14 @@ impl<'a> Handler<'a> {
             })
             .and_then(std::convert::identity);
 
+        let update = update_ready.borrow_and_update().clone();
         ipc_tx
             .send(&ServerMsg::Hello {
                 firezone_id: device_id.id.clone(),
                 advanced_settings: advanced_settings.clone(),
                 mdm_settings: mdm_settings.clone(),
                 x509_certificate: x509_of(&keystore),
+                update_ready: update,
             })
             .await
             .context("Failed to greet to new GUI process")?; // Greet the GUI process. If the GUI process doesn't receive this after connecting, it knows that the tunnel service isn't responding.
@@ -567,6 +581,18 @@ impl<'a> Handler<'a> {
             session: Session::None,
             force_relayed_connections: false,
             telemetry_release: None,
+            update_ready_changes: futures::stream::unfold(
+                update_ready.clone(),
+                |mut update_ready| async move {
+                    update_ready.changed().await.ok()?;
+                    let release = update_ready.borrow_and_update().clone();
+
+                    Some((release, update_ready))
+                },
+            )
+            .fuse()
+            .boxed(),
+            update_ready,
             update_install: None,
             tun_device,
             dns_notifier,
@@ -639,6 +665,11 @@ impl<'a> Handler<'a> {
                 }
                 Event::Resumed(Err(e)) => {
                     tracing::warn!("Error while listening for resume events: {e:#}")
+                }
+                Event::UpdateReady(release) => {
+                    if let Err(e) = self.send_ipc(ServerMsg::UpdateReady(release)).await {
+                        tracing::debug!("{e:#}");
+                    }
                 }
                 Event::UpdateInstallStarted(Ok(())) => {}
                 Event::UpdateInstallStarted(Err(e)) => {
@@ -737,6 +768,10 @@ impl<'a> Handler<'a> {
                 Some(Err(error)) => Event::IpcError(error),
                 None => Event::IpcDisconnected,
             });
+        }
+
+        if let Poll::Ready(Some(release)) = self.update_ready_changes.poll_next_unpin(cx) {
+            return Poll::Ready(Event::UpdateReady(release));
         }
 
         if let Some(update_install) = &mut self.update_install
@@ -931,7 +966,16 @@ impl<'a> Handler<'a> {
                     return Ok(());
                 }
 
-                self.update_install = Some(platform::install_update().boxed());
+                let release = self.update_ready.borrow().clone();
+                let Some(release) = release else {
+                    self.send_ipc(ServerMsg::InstallUpdateFailed(
+                        "No update has been downloaded".to_owned(),
+                    ))
+                    .await?;
+                    return Ok(());
+                };
+
+                self.update_install = Some(platform::install_update(release).boxed());
             }
             #[cfg(debug_assertions)]
             ClientMsg::Panic => panic!("Explicit panic"),
@@ -1192,6 +1236,7 @@ pub fn run_smoke_test() -> Result<()> {
             &mut dns_controller,
             &log_filter_reloader,
             &metrics_exporter,
+            tokio::sync::watch::channel(None).1,
         )
         .await?
         .run(&mut signals)

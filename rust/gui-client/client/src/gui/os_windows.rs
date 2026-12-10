@@ -55,3 +55,10 @@ pub(crate) fn notification_app_id() -> String {
         crate::BUNDLE_ID.to_owned()
     }
 }
+
+/// Does nothing, the Tunnel service checks for updates and announces them over IPC.
+pub(crate) fn spawn_update_checker(
+    _: tokio::sync::mpsc::Sender<Option<crate::updates::Release>>,
+    _debug_mode: bool,
+) {
+}
