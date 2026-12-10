@@ -352,6 +352,15 @@ ip_network = { git = "https://github.com/JakubOnderka/ip_network", branch = "mas
 ip_network_table = { git = "https://github.com/edmonds/ip_network_table", branch = "some-useful-traits" } # For `Debug` and `Clone`
 quinn-udp = { git = "https://github.com/firezone/quinn", version = "0.6.0", branch = "main" } # Waiting for https://github.com/quinn-rs/quinn/pull/2748.
 sanstun = { git = "https://github.com/firezone/sanstun", branch = "main" }
+# `tauri-specta` needs `tauri::ipc::CommandMetadata`, which is not in a v3 alpha release yet.
+tauri = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+tauri-build = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+tauri-plugin = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+tauri-runtime = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+tauri-runtime-wry = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+tauri-utils = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
 
 # Enforce `tracing-macros` to have released `tracing` version.
 [patch.'https://github.com/tokio-rs/tracing']
