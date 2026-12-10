@@ -232,6 +232,21 @@ pub fn socket_rebinds() -> Counter<u64> {
         .build()
 }
 
+/// How long a URO-enabled UDP socket took from opting into URO until its first coalesced receive, by whether that receive proved coalescing broken.
+pub fn uro_first_coalesced_duration() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.socket.uro.first_coalesced.duration")
+        .with_description(
+            "Time from opting a UDP socket into URO until its first coalesced receive.",
+        )
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0,
+            43_200.0, 86_400.0,
+        ])
+        .build()
+}
+
 /// How long a connection took to establish or fail, from its creation until it can send packets or fails.
 pub fn connection_setup_duration() -> Histogram<f64> {
     connlib_meter()

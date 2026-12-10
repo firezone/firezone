@@ -20,7 +20,10 @@
 //! recovered, the receive is salvaged by reporting the recovered segment size;
 //! otherwise it is dropped and the tunneled protocols retransmit.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
 
 use ip_packet::{DATA_CHANNEL_OVERHEAD, MAX_FZ_PAYLOAD, WG_OVERHEAD};
 
@@ -31,26 +34,80 @@ pub(crate) fn is_broken() -> bool {
     BROKEN.load(Ordering::Relaxed)
 }
 
+/// Records the time from opting a socket into URO until its first coalesced receive, once.
+pub(crate) struct FirstCoalesced {
+    uro_enabled_at: Instant,
+    pending: AtomicBool,
+}
+
+impl FirstCoalesced {
+    /// Measures from now.
+    pub(crate) fn new() -> Self {
+        Self {
+            uro_enabled_at: Instant::now(),
+            pending: AtomicBool::new(true),
+        }
+    }
+
+    /// Records nothing, for a socket that does not use URO.
+    #[cfg(windows)]
+    pub(crate) fn disabled() -> Self {
+        Self {
+            uro_enabled_at: Instant::now(),
+            pending: AtomicBool::new(false),
+        }
+    }
+
+    fn pending(&self) -> Option<&Self> {
+        self.pending.load(Ordering::Relaxed).then_some(self)
+    }
+
+    fn record(&self, attributes: &[otel_attributes::KeyValue]) {
+        if !self.pending.swap(false, Ordering::Relaxed) {
+            return;
+        }
+
+        otel_instruments::uro_first_coalesced_duration()
+            .record(self.uro_enabled_at.elapsed().as_secs_f64(), attributes);
+    }
+}
+
 /// Detects receives that prove coalescing on this machine is broken.
 ///
 /// Returns `true` if any of the receives proves broken coalescing, meaning the socket
 /// should opt out of URO. Receives whose datagram boundaries can be recovered from
 /// the payload are salvaged by rewriting their segment size to the recovered one.
 /// The first detection is logged; later ones are silent.
+///
+/// The first receive that is either coalesced or proves broken coalescing is recorded
+/// to `first_coalesced`.
 pub(crate) fn detect_broken_coalescing<'a>(
     receives: impl Iterator<Item = (&'a [u8], &'a mut quinn_udp::RecvMeta)>,
+    first_coalesced: &FirstCoalesced,
 ) -> bool {
     let mut any_broken = false;
+    let mut first_coalesced = first_coalesced.pending();
 
     for (buf, meta) in receives {
         let Some(datagram) = buf.get(..meta.len) else {
             continue;
         };
         let Some(detection) = classify(datagram, meta.stride) else {
+            if let Some(f) = first_coalesced
+                && meta.stride < datagram.len()
+            {
+                f.record(&[]);
+                first_coalesced = None;
+            }
+
             continue;
         };
 
         any_broken = true;
+
+        if let Some(f) = first_coalesced.take() {
+            f.record(&[otel_attributes::error_type(detection.reason)]);
+        }
 
         if !BROKEN.swap(true, Ordering::Relaxed) {
             tracing::warn!(
@@ -79,7 +136,7 @@ struct Detection {
     segment_size: Option<usize>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, strum::IntoStaticStr)]
 enum Reason {
     OversizedSegment,
     ZeroSizedSegment,
@@ -87,6 +144,12 @@ enum Reason {
     MergedWgDataPackets,
     MergedStunMessages,
     MergedChannelData,
+}
+
+impl From<Reason> for otel_attributes::Value {
+    fn from(value: Reason) -> Self {
+        Self::from(<&'static str>::from(value))
+    }
 }
 
 fn classify(datagram: &[u8], stride: usize) -> Option<Detection> {
@@ -485,7 +548,8 @@ mod tests {
         let mut single_meta = meta(single.len(), single.len());
 
         assert!(!detect_broken_coalescing(
-            [(single.as_slice(), &mut single_meta)].into_iter()
+            [(single.as_slice(), &mut single_meta)].into_iter(),
+            &FirstCoalesced::new(),
         ));
         assert!(!is_broken());
         assert_eq!(single_meta.stride, 1312);
@@ -494,7 +558,8 @@ mod tests {
         let mut blob_meta = meta(blob.len(), blob.len());
 
         assert!(detect_broken_coalescing(
-            [(blob.as_slice(), &mut blob_meta)].into_iter()
+            [(blob.as_slice(), &mut blob_meta)].into_iter(),
+            &FirstCoalesced::new(),
         ));
         assert!(is_broken());
         assert_eq!(blob_meta.stride, 1312);
