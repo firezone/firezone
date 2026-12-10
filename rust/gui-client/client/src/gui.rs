@@ -419,6 +419,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
     }
 
     tauri::Builder::default()
+        .runtime(tauri_runtime_wry::Wry::default())
         .manage(Managed {
             req_tx,
             inject_faults: config.inject_faults,
@@ -437,7 +438,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
         })
         .invoke_handler(tauri_specta_builder.invoke_handler())
         .setup(move |app| {
-            tauri_specta_builder.mount_events(app);
+            tauri_specta_builder.mount_events(app)?;
 
             Ok(())
         })

@@ -243,7 +243,6 @@ impl From<x509_keystore::ValidationError> for X509ValidationError {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn clear_logs(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
     let (tx, rx) = tokio::sync::oneshot::channel();
 
@@ -259,7 +258,6 @@ pub async fn clear_logs(managed: tauri::State<'_, Managed>) -> Result<(), Error>
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn export_logs(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
     show_export_dialog(managed.inner().clone());
 
@@ -267,7 +265,6 @@ pub async fn export_logs(managed: tauri::State<'_, Managed>) -> Result<(), Error
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn apply_client_settings(
     managed: tauri::State<'_, Managed>,
     settings: ClientSettingsForm,
@@ -284,7 +281,6 @@ pub async fn apply_client_settings(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn apply_log_filter(
     managed: tauri::State<'_, Managed>,
     log_filter: String,
@@ -310,7 +306,6 @@ fn check_log_filter(log_filter: &str) -> Result<(), Error> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn reset_client_settings(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
     managed
         .send_request(ControllerRequest::ResetClientSettings)
@@ -348,7 +343,6 @@ fn show_export_dialog(managed: Managed) {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn sign_in(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
     managed.send_request(ControllerRequest::SignIn).await?;
 
@@ -356,7 +350,6 @@ pub async fn sign_in(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn sign_out(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
     managed.send_request(ControllerRequest::SignOut).await?;
 
@@ -364,7 +357,6 @@ pub async fn sign_out(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn update_state(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
     managed.send_request(ControllerRequest::UpdateState).await?;
 
@@ -372,7 +364,6 @@ pub async fn update_state(managed: tauri::State<'_, Managed>) -> Result<(), Erro
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn reset_connlib(managed: tauri::State<'_, Managed>) -> Result<(), Error> {
     managed
         .send_request(ControllerRequest::ResetConnlib)
@@ -382,7 +373,6 @@ pub async fn reset_connlib(managed: tauri::State<'_, Managed>) -> Result<(), Err
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_developer_settings_unlocked(
     managed: tauri::State<'_, Managed>,
     unlocked: bool,
@@ -395,7 +385,6 @@ pub async fn set_developer_settings_unlocked(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_force_relayed_connections(
     managed: tauri::State<'_, Managed>,
     enabled: bool,
@@ -420,8 +409,8 @@ impl From<anyhow::Error> for Error {
 ///
 /// One constructor serves the app and the bindings test, so the TypeScript the app exports on
 /// startup and the committed file the test pins cannot diverge.
-pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new()
+pub fn specta_builder() -> tauri_specta::Builder<tauri::DynRuntime> {
+    tauri_specta::Builder::<tauri::DynRuntime>::new()
         .events(tauri_specta::collect_events![
             SessionChanged,
             GeneralSettingsChanged,
@@ -444,6 +433,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_force_relayed_connections,
         ])
         .typ::<Error>()
+        .dangerously_cast_bigints_to_number()
 }
 
 /// How the TypeScript bindings are rendered.
@@ -452,7 +442,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 /// it, including one that has no Node toolchain.
 pub fn typescript_exporter() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default()
-        .bigint(specta_typescript::BigIntExportBehavior::Number)
         .header("/* eslint-disable */\n// @ts-nocheck\n/* tslint:disable */\n")
 }
 
@@ -488,7 +477,7 @@ fn export_bindings_to(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-// Not on Windows: referencing the `tauri::Wry`-typed builder from a test makes the test
+// Not on Windows: referencing the `tauri::DynRuntime`-typed builder from a test makes the test
 // executable import WebView2Loader.dll, which is not beside it, so the process fails to
 // load before any test runs.
 #[cfg(all(test, not(target_os = "windows")))]

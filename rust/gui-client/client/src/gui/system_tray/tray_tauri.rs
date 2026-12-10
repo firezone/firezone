@@ -13,9 +13,9 @@ use super::{
     compositor, icon_from_state,
 };
 
-type IsMenuItem = dyn tauri::menu::IsMenuItem<tauri::Wry>;
-type TauriMenu = tauri::menu::Menu<tauri::Wry>;
-type TauriSubmenu = tauri::menu::Submenu<tauri::Wry>;
+type IsMenuItem = dyn tauri::menu::IsMenuItem<tauri::DynRuntime>;
+type TauriMenu = tauri::menu::Menu<tauri::DynRuntime>;
+type TauriSubmenu = tauri::menu::Submenu<tauri::DynRuntime>;
 
 // Status dots shown next to Site status items, mirroring the native status
 // images the macOS client uses (`NSImage.statusAvailableName` and friends).
