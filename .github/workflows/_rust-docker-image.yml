@@ -191,12 +191,8 @@ jobs:
         with:
           install: false
       - name: Scan image with Trivy
-        env:
-          IMAGE_REF: ${{ steps.manifest.outputs.ref }}
-        run: |
-          mise install trivy
-          env ${MISE_ENABLE_TOOLS:+MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"} mise exec trivy -- trivy image --ignore-unfixed --format sarif --output trivy-results.sarif "$IMAGE_REF"
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: ./.github/actions/trivy-scan
         with:
-          sarif_file: trivy-results.sarif
+          scan-type: image
+          scan-ref: ${{ steps.manifest.outputs.ref }}
           category: trivy-${{ inputs.image_prefix && format('{0}-', inputs.image_prefix) || '' }}${{ inputs.image_name }}

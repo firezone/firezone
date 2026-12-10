@@ -101,16 +101,10 @@ jobs:
           install: false
       - name: Run Trivy vulnerability scanner
         if: ${{ matrix.image_name == 'portal' }}
-        env:
-          IMAGE_REF: ${{ steps.login.outputs.registry }}/firezone/${{ matrix.image_name }}:${{ inputs.sha }}
-        run: |
-          mise install trivy
-          env ${MISE_ENABLE_TOOLS:+MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"} mise exec trivy -- trivy image --ignore-unfixed --format sarif --output trivy-results.sarif "$IMAGE_REF"
-      - name: Upload Trivy scan results to GitHub Security tab
-        if: ${{ matrix.image_name == 'portal' }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: ./.github/actions/trivy-scan
         with:
-          sarif_file: trivy-results.sarif
+          scan-type: image
+          scan-ref: ${{ steps.login.outputs.registry }}/firezone/${{ matrix.image_name }}:${{ inputs.sha }}
           category: trivy-portal
 
   # The image we deploy: the portal plus the private ops dashboard from the latest

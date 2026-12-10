@@ -1,0 +1,37 @@
+name: "Trivy scan"
+description: "Scans with the trivy CLI from mise and uploads the results to the GitHub Security tab"
+inputs:
+  scan-type:
+    description: "`rootfs` or `image`"
+    required: true
+  scan-ref:
+    description: "The path or image to scan"
+    required: true
+  scanners:
+    description: "Comma-separated trivy scanners, trivy's default if empty"
+    required: false
+    default: ""
+  category:
+    description: "The code scanning category of the results"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - shell: bash
+      env:
+        SCAN_TYPE: ${{ inputs.scan-type }}
+        SCAN_REF: ${{ inputs.scan-ref }}
+        SCANNERS: ${{ inputs.scanners }}
+        OUTPUT: ${{ runner.temp }}/trivy.sarif
+      run: |
+        mise install trivy
+        env ${MISE_ENABLE_TOOLS:+MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"} mise exec trivy -- \
+          trivy "$SCAN_TYPE" ${SCANNERS:+--scanners "$SCANNERS"} --ignore-unfixed --format sarif --output "$OUTPUT" "$SCAN_REF"
+
+    # Code scanning on a private repository needs Code Security, which portal-ops does not have.
+    - if: ${{ !github.event.repository.private }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ runner.temp }}/trivy.sarif
+        category: ${{ inputs.category }}
