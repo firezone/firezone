@@ -1,5 +1,5 @@
 # NixOS module for the Firezone GUI client. The privileged tunnel daemon
-# is adapted from rust/gui-client/src-tauri/linux_package/
+# is adapted from rust/gui-client/client/linux_package/
 # firezone-client-tunnel.service; the GUI itself runs in the user's
 # desktop session.
 self:
@@ -119,7 +119,10 @@ in
           "CAP_NET_ADMIN"
           "CAP_SYS_PTRACE"
         ];
-        DeviceAllow = [ "/dev/net/tun" ];
+        DeviceAllow = [
+          "/dev/net/tun"
+          "/dev/tpmrm0 rw"
+        ];
         LogsDirectory = "dev.firezone.client";
         # Allow anyone to read log files.
         LogsDirectoryMode = "0755";

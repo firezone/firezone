@@ -15,6 +15,7 @@ use futures::{
 };
 use futures_bounded::{FuturesMap, FuturesTupleSet, PushError};
 use http_client::{HttpClient, TlsConfig};
+use jiff::Timestamp;
 use nameserver_set::NameserverSet;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::{
@@ -24,7 +25,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     task::{Context, Poll},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::sync::mpsc;
 
@@ -51,11 +52,11 @@ pub struct ResolverQuery {
     pub remote: SocketAddr,
     pub message: dns_types::Query,
     pub transport: dns::Transport,
-    pub started_at: Instant,
+    pub started_at: Timestamp,
 }
 
 impl ResolverQuery {
-    pub(crate) fn new_gateway(query: tunnel_proto::SiteDnsQuery, started_at: Instant) -> Self {
+    pub(crate) fn new_gateway(query: tunnel_proto::SiteDnsQuery, started_at: Timestamp) -> Self {
         let (local, remote, message, transport) = query.into_parts();
 
         Self {
@@ -68,7 +69,7 @@ impl ResolverQuery {
         }
     }
 
-    pub(crate) fn new(query: dns::RecursiveQuery, started_at: Instant) -> Self {
+    pub(crate) fn new(query: dns::RecursiveQuery, started_at: Timestamp) -> Self {
         Self {
             server: Some(query.server),
             local: query.local,
@@ -96,7 +97,12 @@ pub(crate) struct EventLoopEnds {
     queries_tx: mpsc::Sender<ResolverQuery>,
     responses_rx: mpsc::Receiver<dns::RecursiveResponse>,
     control_tx: mpsc::Sender<ResolverControl>,
+    thread: Option<async_runtime::ThreadOutput<()>>,
 }
+
+#[derive(thiserror::Error, Debug)]
+#[error("DNS resolver thread stopped")]
+pub struct DnsResolverThreadStopped;
 
 /// The ends of the resolver task's channels that the task holds.
 pub struct ResolverTaskEnds {
@@ -114,6 +120,7 @@ pub(crate) fn channels() -> (EventLoopEnds, ResolverTaskEnds) {
         queries_tx,
         responses_rx,
         control_tx,
+        thread: None,
     };
     let task = ResolverTaskEnds {
         queries_rx,
@@ -124,17 +131,17 @@ pub(crate) fn channels() -> (EventLoopEnds, ResolverTaskEnds) {
     (event_loop, task)
 }
 
-/// Spawns the resolver task and returns the event loop's ends of its channels.
-///
-/// Must be called within a Tokio runtime context.
+/// Spawns the resolver on its own thread and returns the event loop's ends of its channels.
 pub(crate) fn spawn(
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
     nameservers: BTreeSet<IpAddr>,
 ) -> EventLoopEnds {
-    let (event_loop, task) = channels();
+    let (mut event_loop, task) = channels();
 
-    tokio::spawn(Resolver::new(task, tcp_socket_factory, udp_socket_factory, nameservers).run());
+    event_loop.thread = Some(async_runtime::spawn_thread("fz-dns", move || {
+        Resolver::new(task, tcp_socket_factory, udp_socket_factory, nameservers).run()
+    }));
 
     event_loop
 }
@@ -156,10 +163,23 @@ impl EventLoopEnds {
         &mut self,
         cx: &mut Context<'_>,
         responses: &mut Vec<dns::RecursiveResponse>,
-    ) {
+    ) -> anyhow::Result<()> {
         let _ = self
             .responses_rx
             .poll_recv_many(cx, responses, RESPONSE_QUEUE_SIZE);
+
+        let Some(thread) = self.thread.as_mut() else {
+            return Ok(());
+        };
+        let Poll::Ready(output) = thread.poll_unpin(cx) else {
+            return Ok(());
+        };
+        self.thread = None;
+
+        match output {
+            Ok(()) => Err(anyhow::Error::new(DnsResolverThreadStopped)),
+            Err(e) => Err(e.context(DnsResolverThreadStopped)),
+        }
     }
 }
 
@@ -209,7 +229,7 @@ struct QueryMetaData {
     local: SocketAddr,
     remote: SocketAddr,
     transport: dns::Transport,
-    started_at: Instant,
+    started_at: Timestamp,
     retried: bool,
 }
 

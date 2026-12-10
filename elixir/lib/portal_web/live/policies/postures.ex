@@ -15,11 +15,14 @@ defmodule PortalWeb.Policies.Postures do
   alias Portal.Policies.Postures
   alias Portal.Policies.Postures.Fields
 
+  @device_trust_values %{"off" => :off, "any" => :any, "selected" => :selected}
+
   @type t :: %{
           availability: :enabled | :locked,
           connected: [atom()],
-          trust_anchors?: boolean(),
-          require_attestation?: boolean(),
+          trust_anchors: [%{id: Ecto.UUID.t(), name: String.t()}],
+          device_trust: :off | :any | :selected,
+          trust_anchor_ids: [Ecto.UUID.t()],
           tab: :simple | :json,
           wire: map() | nil,
           saved: map() | nil,
@@ -32,13 +35,22 @@ defmodule PortalWeb.Policies.Postures do
     if Portal.Account.device_posture_enabled?(account), do: :enabled, else: :locked
   end
 
-  @spec for_account(Portal.Account.t(), Postures.t() | nil, boolean()) :: t()
-  def for_account(account, postures \\ nil, require_attestation? \\ false) do
-    new(availability(account), postures,
+  @spec for_account(Portal.Account.t(), Portal.Policy.t() | nil) :: t()
+  def for_account(account, policy \\ nil) do
+    opts = [
       connected: Database.list_connected_provider_types(account.id),
-      trust_anchors?: Database.trust_anchors?(account.id),
-      require_attestation?: require_attestation?
-    )
+      trust_anchors: Database.list_trust_anchors(account.id)
+    ]
+
+    case policy do
+      %Portal.Policy{} ->
+        new(availability(account), policy.postures,
+          [device_trust: policy.device_trust, trust_anchor_ids: policy.trust_anchor_ids] ++ opts
+        )
+
+      nil ->
+        new(availability(account), nil, opts)
+    end
   end
 
   @spec new(:enabled | :locked, Postures.t() | nil, keyword()) :: t()
@@ -48,8 +60,9 @@ defmodule PortalWeb.Policies.Postures do
     state = %{
       availability: availability,
       connected: Keyword.get(opts, :connected, []),
-      trust_anchors?: Keyword.get(opts, :trust_anchors?, true),
-      require_attestation?: Keyword.get(opts, :require_attestation?, false),
+      trust_anchors: Keyword.get(opts, :trust_anchors, []),
+      device_trust: Keyword.get(opts, :device_trust, :off),
+      trust_anchor_ids: Keyword.get(opts, :trust_anchor_ids, []),
       tab: :simple,
       wire: wire,
       saved: wire,
@@ -59,6 +72,15 @@ defmodule PortalWeb.Policies.Postures do
 
     # Rules the checks cannot show can only be worked on as JSON.
     if checks(state) == :custom, do: %{state | tab: :json}, else: state
+  end
+
+  @doc "Sets the policy's device trust from the editor, which owns it."
+  @spec put_device_trust(map(), t()) :: map()
+  def put_device_trust(attrs, state) do
+    Map.merge(attrs, %{
+      "device_trust" => Atom.to_string(state.device_trust),
+      "trust_anchor_ids" => state.trust_anchor_ids
+    })
   end
 
   @doc "Drops the postures attribute when the account cannot use them."
@@ -119,12 +141,18 @@ defmodule PortalWeb.Policies.Postures do
     end
   end
 
-  # Without a trust anchor it can only be turned off.
-  def handle_event("postures_require_attestation", _params, state) do
-    if state.require_attestation? or state.trust_anchors? do
-      %{state | require_attestation?: not state.require_attestation?}
-    else
-      state
+  def handle_event("postures_device_trust", %{"policy" => %{"device_trust" => value}}, state) do
+    case Map.fetch(@device_trust_values, value) do
+      {:ok, device_trust} -> %{state | device_trust: device_trust}
+      :error -> state
+    end
+  end
+
+  def handle_event("postures_toggle_trust_anchor", %{"id" => id}, state) do
+    cond do
+      id in state.trust_anchor_ids -> %{state | trust_anchor_ids: List.delete(state.trust_anchor_ids, id)}
+      Enum.any?(state.trust_anchors, &(&1.id == id)) -> %{state | trust_anchor_ids: state.trust_anchor_ids ++ [id]}
+      true -> state
     end
   end
 
@@ -336,10 +364,14 @@ defmodule PortalWeb.Policies.Postures do
       |> Enum.map(fn name -> @providers |> Map.fetch!(name) |> elem(1) end)
     end
 
-    def trust_anchors?(account_id) do
-      from(t in Portal.TrustAnchorCertificate, where: t.account_id == ^account_id)
+    def list_trust_anchors(account_id) do
+      from(t in Portal.TrustAnchor,
+        where: t.account_id == ^account_id and not t.system,
+        order_by: [t.name, t.id],
+        select: %{id: t.id, name: t.name}
+      )
       |> Safe.unscoped()
-      |> Safe.exists?()
+      |> Safe.all()
     end
   end
 end

@@ -5,11 +5,9 @@ defmodule PortalWeb.Settings.AuthenticationTest do
   import Portal.AccountFixtures
   import Portal.ActorFixtures
   import Portal.AuthProviderFixtures
-  import Portal.FeaturesFixtures
   import Portal.TokenFixtures
   import Portal.PortalSessionFixtures
   import Portal.PolicyFixtures
-  import Portal.TrustAnchorFixtures
 
   alias Portal.EmailOTP
   alias PortalWeb.Mocks
@@ -188,71 +186,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       {:ok, _lv, html} = live(conn, ~p"/#{account}/settings/authentication")
       assert html =~ provider.id
       refute html =~ ~s(id="providers-skeleton")
-    end
-
-    test "renders X.509 with a trust-anchor warning when the feature is enabled", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      enable_feature(:x509_auth)
-      provider = x509_provider_fixture(account: account)
-
-      {:ok, lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication")
-
-      assert html =~ "X.509"
-      assert html =~ "No devices will be able to use this authentication provider"
-
-      row_text = provider_row_text(html, provider.id)
-      assert row_text =~ "0 client"
-      refute row_text =~ "0 portal"
-
-      assert has_element?(
-               lv,
-               "a[href='/#{account.slug}/settings/trust_anchors']",
-               "Trust Anchors"
-             )
-
-      actions = open_provider_actions(lv, provider.id)
-      refute actions =~ "Make default"
-      refute has_provider_action_button?(actions, "delete", provider.id)
-      refute actions =~ "/authentication/x509/#{provider.id}/edit"
-    end
-
-    test "does not warn for X.509 when the account has a trust anchor", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      enable_feature(:x509_auth)
-      _provider = x509_provider_fixture(account: account)
-      _anchor = trust_anchor_fixture(account: account)
-
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication")
-
-      assert html =~ "X.509"
-      refute html =~ "No devices will be able to use this authentication provider"
-    end
-
-    test "hides X.509 when X.509 authentication is globally disabled", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      _provider = x509_provider_fixture(account: account)
-
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication")
-
-      refute html =~ "X.509"
     end
 
     test "renders email_otp provider", %{account: account, actor: actor, conn: conn} do
@@ -681,18 +614,16 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     } do
       Mocks.GitHub.stub()
 
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/github/new")
+      conn = authorize_conn(conn, actor)
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/authentication/github/new")
 
       lv |> element("#verify-button") |> render_click()
 
       assert_push_event(lv, "open_url", %{url: url})
       %{"state" => state} = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
 
-      callback_conn = get(build_conn(), ~p"/auth/oidc/callback", %{"state" => state, "code" => "c"})
-      get(build_conn(), redirected_to(callback_conn))
+      callback_conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "c"})
+      get(recycle(callback_conn), redirected_to(callback_conn))
 
       refute_received {:github_token_request, _params}
 
@@ -708,10 +639,8 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     } do
       Mocks.GitHub.stub()
 
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/github/new")
+      conn = authorize_conn(conn, actor)
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/authentication/github/new")
 
       lv |> element("#verify-button") |> render_click()
 
@@ -720,13 +649,13 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       %{"state" => state, "prompt" => "select_account"} = URI.decode_query(query)
 
       callback_conn =
-        get(build_conn(), ~p"/auth/oidc/callback", %{
+        get(conn, ~p"/auth/oidc/callback", %{
           "state" => state,
           "code" => "c",
           "iss" => "https://github.com/login/oauth"
         })
 
-      get(build_conn(), redirected_to(callback_conn))
+      get(recycle(callback_conn), redirected_to(callback_conn))
 
       html = render(lv)
       assert html =~ "Verified"
@@ -1973,29 +1902,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert Enum.empty?(delete_buttons)
     end
 
-    test "X.509 providers cannot be deleted even with a forged event", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      enable_feature(:x509_auth)
-      provider = x509_provider_fixture(account: account)
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication")
-
-      render_hook(lv, "delete_provider", %{"id" => provider.id})
-
-      assert render(lv) =~ "Failed to delete authentication provider"
-
-      assert Repo.get_by!(Portal.X509.AuthProvider,
-               account_id: account.id,
-               id: provider.id
-             )
-    end
-
     test "userpass providers cannot be deleted via UI", %{
       account: account,
       actor: actor,
@@ -2568,6 +2474,13 @@ defmodule PortalWeb.Settings.AuthenticationTest do
         auth_provider: provider.auth_provider
       )
 
+      {oauth_token, _access, _refresh} =
+        Portal.OAuthFixtures.oauth_token_fixture(
+          account: account,
+          actor: actor,
+          auth_provider: provider.auth_provider
+        )
+
       {:ok, lv, html} =
         conn
         |> authorize_conn(actor)
@@ -2588,6 +2501,34 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert row_text =~ "0"
       assert row_text =~ "client"
       assert row_text =~ "portal"
+
+      refute Repo.get_by(Portal.OAuthToken, id: oauth_token.id)
+    end
+
+    test "offers to revoke a provider that only has OAuth tokens", %{
+      account: account,
+      actor: actor,
+      conn: conn
+    } do
+      provider = google_provider_fixture(account: account)
+
+      {oauth_token, _access, _refresh} =
+        Portal.OAuthFixtures.oauth_token_fixture(
+          account: account,
+          actor: actor,
+          auth_provider: provider.auth_provider
+        )
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/authentication")
+
+      lv |> request_confirm("revoke", provider.id)
+      lv |> confirm_action("revoke_sessions", provider.id)
+
+      assert render(lv) =~ "have been revoked"
+      refute Repo.get_by(Portal.OAuthToken, id: oauth_token.id)
     end
   end
 
@@ -4518,30 +4459,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
   end
 
   # =============================================================================
-  # DB Helper Edge Cases
-  # =============================================================================
-
-  describe "Database helper edge cases" do
-    test "revoke_sessions_for_provider handles nil provider", %{actor: actor} do
-      alias PortalWeb.Settings.Authentication.Database
-
-      # Build a proper subject from the actor
-      {:ok, subject} =
-        Portal.Authentication.build_subject(
-          %Portal.PortalSession{actor_id: actor.id, account_id: actor.account_id},
-          %Portal.Authentication.Context{
-            type: :portal,
-            user_agent: "test",
-            remote_ip: {127, 0, 0, 1}
-          }
-        )
-
-      # Should return {:ok, 0} for nil provider
-      assert {:ok, 0} = Database.revoke_sessions_for_provider(nil, subject)
-    end
-  end
-
-  # =============================================================================
   # Successful PubSub Verification Tests
   # =============================================================================
 
@@ -5069,6 +4986,38 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
       assert html =~
                "Unable to fetch discovery document: DNS lookup failed. Please verify the provider domain."
+    end
+  end
+
+  describe "events queued after the panel closes" do
+    test "ignores submit_provider", %{conn: conn, account: account, actor: actor} do
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/authentication/google/new")
+
+      render_click(lv, "close_panel")
+      assert_patch(lv, ~p"/#{account}/settings/authentication")
+
+      render_click(lv, "submit_provider", %{})
+
+      assert render(lv) =~ "Authentication"
+    end
+
+    for event <- ["delete_provider", "toggle_provider", "revoke_sessions"] do
+      test "ignores #{event} for a deleted provider", %{conn: conn, account: account, actor: actor} do
+        provider = google_provider_fixture(account: account)
+
+        {:ok, lv, _html} =
+          conn
+          |> authorize_conn(actor)
+          |> live(~p"/#{account}/settings/authentication")
+
+        render_click(lv, "delete_provider", %{"id" => provider.id})
+        render_click(lv, unquote(event), %{"id" => provider.id})
+
+        refute render(lv) =~ provider.name
+      end
     end
   end
 end

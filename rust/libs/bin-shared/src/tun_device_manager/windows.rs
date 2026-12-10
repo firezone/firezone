@@ -4,9 +4,9 @@ use crate::tun_device_manager::TunIpStack;
 use crate::windows::TUNNEL_UUID;
 use crate::windows::error::{NOT_FOUND, NOT_SUPPORTED, OBJECT_EXISTS};
 use anyhow::{Context as _, Result};
+use aws_lc_rs::digest;
 use ip_network::IpNetwork;
 use logging::err_with_src;
-use ring::digest;
 use std::net::IpAddr;
 use std::{
     collections::HashSet,
@@ -215,7 +215,6 @@ impl Tun {
             TUNNEL_NAME,
             &adapter,
             telemetry::feature_flags::wintun_tcp_coalescing,
-            &tokio::runtime::Handle::current(),
         )?;
 
         Ok(Self {

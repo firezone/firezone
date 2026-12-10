@@ -3,7 +3,7 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use crate::eventloop::{Eventloop, PHOENIX_TOPIC};
+use crate::eventloop::Eventloop;
 use anyhow::{Context, ErrorExt, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
@@ -12,16 +12,13 @@ use bin_shared::{
 };
 use clap::Parser;
 
-use hickory_resolver::config::ResolveHosts;
 use opentelemetry_otlp::WithExportConfig;
-use opentelemetry_sdk::metrics::SdkMeterProvider;
-use phoenix_channel::LoginUrl;
-use phoenix_channel::get_user_agent;
-use telemetry::SentryMeterProvider;
+use portal_socket::LoginUrl;
+use portal_socket::get_user_agent;
 use tunnel::GatewayTunnel;
 
 use clock::Clock;
-use phoenix_channel::PhoenixChannel;
+use portal_socket::PortalSocket;
 use secrecy::{ExposeSecret, SecretString};
 use std::{collections::BTreeSet, fmt, net::IpAddr};
 use std::{path::PathBuf, process::ExitCode};
@@ -72,16 +69,20 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Calling `install_default` only once per process should always succeed");
 
     telemetry::configure(Arc::new(tcp_socket_factory));
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("Failed to create tokio runtime");
+    let runtime = match async_runtime::current_thread() {
+        Ok(runtime) => runtime,
+        #[expect(clippy::print_stderr, reason = "No logger has been set up yet")]
+        Err(e) => {
+            eprintln!("Error: {e:#}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     match runtime.block_on(try_main(cli)) {
         Ok(()) => {
@@ -96,6 +97,12 @@ fn main() -> ExitCode {
             let exit_code = if needs_new_token(&e) {
                 tracing::info!(
                     "Replace the token in `/etc/firezone/gateway-token` and start the service again"
+                );
+
+                ExitCode::from(EX_CONFIG)
+            } else if was_replaced(&e) {
+                tracing::info!(
+                    "Give each Gateway its own `FIREZONE_ID` and start the service again"
                 );
 
                 ExitCode::from(EX_CONFIG)
@@ -130,6 +137,27 @@ fn has_necessary_permissions() -> bool {
     is_root || has_net_admin
 }
 
+/// Raises the soft limit of open file descriptors to the hard limit.
+///
+/// Container runtimes often start processes with a soft limit of 1024, which is too low for a Gateway with many Clients.
+#[cfg(target_os = "linux")]
+fn raise_file_descriptor_limit() {
+    use nix::sys::resource::{Resource, getrlimit, setrlimit};
+
+    let result = getrlimit(Resource::RLIMIT_NOFILE).and_then(|(soft, hard)| {
+        setrlimit(Resource::RLIMIT_NOFILE, hard, hard)?;
+
+        Ok((soft, hard))
+    });
+
+    match result {
+        Ok((soft, hard)) => {
+            tracing::info!(from = %soft, to = %hard, "Raised file descriptor limit")
+        }
+        Err(e) => tracing::info!("Failed to raise file descriptor limit: {e}"),
+    }
+}
+
 async fn try_main(cli: Cli) -> Result<()> {
     let flow_logs_dir = PathBuf::from(FLOW_LOGS_DIR);
 
@@ -151,6 +179,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         arch = std::env::consts::ARCH,
         os = std::env::consts::OS,
         version = env!("CARGO_PKG_VERSION"),
+        git_sha = git_sha::git_sha(),
         system_uptime = bin_shared::uptime::get().map(tracing::field::debug),
         "`gateway` started logging"
     );
@@ -163,19 +192,12 @@ async fn try_main(cli: Cli) -> Result<()> {
         );
     }
 
-    if cfg!(target_os = "linux") && cli.is_inc_buf_allowed() {
-        let recv_buf_size = socket_factory::RECV_BUFFER_SIZE;
-        let send_buf_size = socket_factory::SEND_BUFFER_SIZE;
-
-        match tokio::fs::write("/proc/sys/net/core/rmem_max", recv_buf_size.to_string()).await {
-            Ok(()) => tracing::info!("Set `core.rmem_max` to {recv_buf_size}",),
-            Err(e) => tracing::info!("Failed to increase `core.rmem_max`: {e}"),
-        };
-        match tokio::fs::write("/proc/sys/net/core/wmem_max", send_buf_size.to_string()).await {
-            Ok(()) => tracing::info!("Set `core.wmem_max` to {send_buf_size}",),
-            Err(e) => tracing::info!("Failed to increase `core.wmem_max`: {e}"),
-        };
+    if cli.no_inc_buf {
+        tracing::info!("`FIREZONE_NO_INC_BUF` is unused");
     }
+
+    #[cfg(target_os = "linux")]
+    raise_file_descriptor_limit();
 
     let firezone_id = get_firezone_id(cli.firezone_id.clone())
         .context("Couldn't read FIREZONE_ID or write it to disk: Please provide it through the env variable or provide rw access to /var/lib/firezone/")?;
@@ -183,7 +205,6 @@ async fn try_main(cli: Cli) -> Result<()> {
     let token = match cli.token.clone() {
         Some(token) => token,
         None => read_systemd_credential("FIREZONE_TOKEN")
-            .await
             .context("Failed to read `FIREZONE_TOKEN` systemd credential")?,
     };
 
@@ -198,38 +219,27 @@ async fn try_main(cli: Cli) -> Result<()> {
         }
     }
 
-    if let Some(backend) = cli.metrics {
-        let resource = telemetry::otel::default_resource_with([
-            otel_attributes::service_name!(),
-            otel_attributes::service_version!(),
-            telemetry::otel::service_instance_id(firezone_id.clone()),
-        ]);
+    let resource = telemetry::otel::default_resource_with([
+        otel_attributes::service_name!(),
+        otel_attributes::service_version!(),
+        telemetry::otel::service_instance_id(firezone_id.clone()),
+    ]);
 
-        match (backend, cli.otlp_grpc_endpoint) {
-            (MetricsExporter::Sentry, _) => {
-                // Sentry has name and version already configured via the global SDK parameters.
+    let otlp_exporter = cli
+        .otlp_grpc_endpoint
+        .filter(|endpoint| !endpoint.is_empty())
+        .map(tonic_otlp_exporter)
+        .transpose()?;
+    otel_metrics_export::install_meter_provider(|builder| {
+        let builder = builder.with_resource(resource);
 
-                opentelemetry::global::set_meter_provider(SentryMeterProvider::default());
-            }
-            (MetricsExporter::Stdout, _) => opentelemetry::global::set_meter_provider(
-                SdkMeterProvider::builder()
-                    .with_periodic_exporter(opentelemetry_stdout::MetricExporter::default())
-                    .with_resource(resource)
-                    .build(),
-            ),
-            (MetricsExporter::OtelCollector, Some(endpoint)) => {
-                opentelemetry::global::set_meter_provider(
-                    SdkMeterProvider::builder()
-                        .with_periodic_exporter(tonic_otlp_exporter(endpoint)?)
-                        .with_resource(resource)
-                        .build(),
-                )
-            }
-            (MetricsExporter::OtelCollector, None) => opentelemetry::global::set_meter_provider(
-                SdkMeterProvider::builder().with_resource(resource).build(),
-            ),
+        match otlp_exporter {
+            Some(exporter) => builder.with_periodic_exporter(exporter),
+            None => builder,
         }
-    }
+    });
+
+    let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     let login = LoginUrl::gateway(
         cli.api_url,
@@ -249,28 +259,17 @@ async fn try_main(cli: Cli) -> Result<()> {
         .map(|ip| ip.into())
         .collect::<BTreeSet<_>>();
 
-    let mut clock = Clock::new();
-    let mut tunnel = GatewayTunnel::new(
-        Arc::new(tcp_socket_factory),
-        Arc::new(UdpSocketFactory::default()),
-        nameservers,
-        clock.now(),
-    );
-    tunnel.set_additional_host_candidates(cli.additional_host_candidates, clock.now());
-
     flow_log_upload::spawn(flow_logs_dir.clone(), Arc::new(tcp_socket_factory));
 
     let max_partition_time = cli
+        .partition
         .max_partition_time
-        .map(|d| d.into())
         .unwrap_or(DEFAULT_MAX_PARTITION_TIME);
 
-    let portal = PhoenixChannel::disconnected(
+    let portal = PortalSocket::disconnected(
         login,
         token,
         get_user_agent("gateway", env!("CARGO_PKG_VERSION")),
-        PHOENIX_TOPIC,
-        (),
         move || {
             ExponentialBackoffBuilder::default()
                 .with_max_interval(Duration::from_secs(60))
@@ -280,40 +279,51 @@ async fn try_main(cli: Cli) -> Result<()> {
         Arc::new(tcp_socket_factory),
     );
 
-    let mut tun_device_manager = TunDeviceManager::new(ip_packet::MAX_IP_SIZE)
-        .context("Failed to create TUN device manager")?;
-    let tun = tun_device_manager
-        .make_tun()
-        .context("Failed to create TUN device")?;
+    let additional_host_candidates = cli.additional_host_candidates;
+    let local_flow_logs = cli.flow_logs;
+    let listen_port = cli.listen_port;
 
-    tunnel.set_tun(tun);
+    let eventloop = async_runtime::spawn_thread("fz-eventloop", move || async move {
+        let clock = Clock::new();
+        let mut tunnel = GatewayTunnel::new(
+            Arc::new(tcp_socket_factory),
+            Arc::new(UdpSocketFactory::default()),
+            nameservers,
+            listen_port,
+            clock.now(),
+            clock.anchor(),
+        );
+        tunnel.set_additional_host_candidates(additional_host_candidates, clock.now());
+
+        let mut tun_device_manager = TunDeviceManager::new(ip_packet::MAX_IP_SIZE)
+            .context("Failed to create TUN device manager")?;
+        let tun = tun_device_manager
+            .make_tun()
+            .context("Failed to create TUN device")?;
+
+        tunnel.set_tun(tun);
+
+        Eventloop::new(
+            clock,
+            tunnel,
+            portal,
+            tun_device_manager,
+            flow_logs_dir,
+            local_flow_logs,
+            account_slug,
+            metrics_exporter,
+        )?
+        .run()
+        .await
+        .context(EventloopFailed)
+    });
 
     tokio::spawn(http_health_check::serve(
         cli.health_check.health_check_addr,
         || true,
     ));
 
-    let mut resolver_builder = hickory_resolver::TokioResolver::builder_tokio()?;
-    resolver_builder.options_mut().cache_size = 512;
-    resolver_builder.options_mut().use_hosts_file = ResolveHosts::Always;
-
-    let resolver = resolver_builder
-        .build()
-        .context("Failed to build DNS resolver")?;
-
-    Eventloop::new(
-        clock,
-        tunnel,
-        portal,
-        tun_device_manager,
-        resolver,
-        flow_logs_dir,
-        cli.flow_logs,
-        account_slug,
-    )?
-    .run()
-    .await
-    .context(EventloopFailed)?;
+    eventloop.await??;
 
     Ok(())
 }
@@ -324,8 +334,14 @@ struct EventloopFailed;
 
 /// Returns whether the portal refused our token and will keep refusing it.
 fn needs_new_token(e: &anyhow::Error) -> bool {
-    e.any_downcast_ref::<phoenix_channel::Error>()
-        .is_some_and(phoenix_channel::Error::requires_sign_in)
+    e.any_downcast_ref::<portal_socket::Error>()
+        .is_some_and(portal_socket::Error::requires_sign_in)
+}
+
+/// Returns whether a newer connection with our `FIREZONE_ID` took over our session.
+fn was_replaced(e: &anyhow::Error) -> bool {
+    e.any_downcast_ref::<portal_socket::Error>()
+        .is_some_and(|e| matches!(e, portal_socket::Error::Replaced))
 }
 
 fn tonic_otlp_exporter(
@@ -352,12 +368,12 @@ fn get_firezone_id(env_id: Option<String>) -> Result<String> {
     Ok(device_id.id)
 }
 
-async fn read_systemd_credential(name: &str) -> Result<SecretString> {
+fn read_systemd_credential(name: &str) -> Result<SecretString> {
     let Ok(creds_dir) = std::env::var("CREDENTIALS_DIRECTORY") else {
         bail!("`CREDENTIALS_DIRECTORY` not provided")
     };
     let path = PathBuf::from(creds_dir).join(name);
-    let content = tokio::fs::read_to_string(&path).await?;
+    let content = std::fs::read_to_string(&path)?;
 
     // Immediately wrap in `SecretString` to ensure it will be zeroized.
     let untrimmed_token = SecretString::from(content);
@@ -414,16 +430,7 @@ struct Cli {
     #[arg(long, env = "FIREZONE_FLOW_LOGS", default_value_t = false)]
     flow_logs: bool,
 
-    /// Where to export metrics to.
-    ///
-    /// This configuration option is private API and has no stability guarantees.
-    /// It may be removed / changed anytime.
-    #[arg(long, hide = true, env = "FIREZONE_METRICS", default_value = "sentry")]
-    metrics: Option<MetricsExporter>,
-
-    /// Send metrics to a custom OTLP collector.
-    ///
-    /// By default, Firezone's hosted OTLP collector is used.
+    /// Also send metrics to an OTLP collector over gRPC.
     ///
     /// This configuration option is private API and has no stability guarantees.
     /// It may be removed / changed anytime.
@@ -444,14 +451,18 @@ struct Cli {
     )]
     additional_host_candidates: Vec<IpAddr>,
 
-    /// Do not try to increase the `core.rmem_max` and `core.wmem_max` kernel parameters.
-    #[arg(long, env = "FIREZONE_NO_INC_BUF", default_value_t = false)]
+    /// UDP port to listen on.
+    ///
+    /// If the port is taken, a free one is picked instead.
+    #[arg(long, env = "FIREZONE_LISTEN_PORT", default_value_t = tunnel::DEFAULT_LISTEN_PORT)]
+    listen_port: u16,
+
+    /// Deprecated: unused.
+    #[arg(long, env = "FIREZONE_NO_INC_BUF", hide = true)]
     no_inc_buf: bool,
 
-    /// Maximum length of time to retry connecting to the portal if we're having internet issues or
-    /// it's down. Accepts human times. e.g. "5m" or "1h" or "30d".
-    #[arg(short, long, env = "FIREZONE_MAX_PARTITION_TIME")]
-    max_partition_time: Option<humantime::Duration>,
+    #[command(flatten)]
+    partition: bin_shared::max_partition_time::MaxPartitionTimeArgs,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -469,20 +480,9 @@ impl fmt::Display for LogFormat {
     }
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
-enum MetricsExporter {
-    Stdout,
-    OtelCollector,
-    Sentry,
-}
-
 impl Cli {
     fn is_telemetry_allowed(&self) -> bool {
         !self.no_telemetry
-    }
-
-    fn is_inc_buf_allowed(&self) -> bool {
-        !self.no_inc_buf
     }
 }
 
@@ -529,8 +529,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn get_firezone_token_from_systemd_credential_with_credentials_directory() {
+    #[test]
+    fn get_firezone_token_from_systemd_credential_with_credentials_directory() {
         // Create a temporary directory to simulate CREDENTIALS_DIRECTORY
         let temp_dir = TempDir::new().unwrap();
         let cred_path = temp_dir.path().join("FIREZONE_TOKEN");
@@ -543,7 +543,7 @@ mod tests {
             std::env::set_var("CREDENTIALS_DIRECTORY", temp_dir.path());
         }
 
-        let result = read_systemd_credential("FIREZONE_TOKEN").await.unwrap();
+        let result = read_systemd_credential("FIREZONE_TOKEN").unwrap();
         assert_eq!(result.expose_secret(), "systemd-token");
 
         // Clean up
@@ -555,11 +555,22 @@ mod tests {
     #[test]
     fn only_an_invalid_token_needs_a_new_one() {
         let invalid_token =
-            anyhow::Error::new(phoenix_channel::Error::InvalidToken).context(EventloopFailed);
+            anyhow::Error::new(portal_socket::Error::InvalidToken).context(EventloopFailed);
         let unrelated = anyhow::Error::msg("TUN device disappeared").context(EventloopFailed);
 
         assert!(needs_new_token(&invalid_token));
         assert!(!needs_new_token(&unrelated));
+    }
+
+    #[test]
+    fn only_a_replaced_session_was_replaced() {
+        let replaced = anyhow::Error::new(portal_socket::Error::Replaced).context(EventloopFailed);
+        let invalid_token =
+            anyhow::Error::new(portal_socket::Error::InvalidToken).context(EventloopFailed);
+
+        assert!(was_replaced(&replaced));
+        assert!(!was_replaced(&invalid_token));
+        assert!(!needs_new_token(&replaced));
     }
 
     #[test]

@@ -1,13 +1,15 @@
 use anyhow::{Context as _, ErrorExt, Result};
 use bin_shared::{TunDeviceManager, signals};
 use dns_types::DomainName;
+use futures::FutureExt as _;
 use telemetry::analytics;
 
 use clock::Clock;
 use hickory_resolver::TokioResolver;
+use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
 use hickory_resolver::proto::rr::RecordType;
-use phoenix_channel::{PhoenixChannel, PublicKeyParam};
+use portal_socket::{PortalSocket, PublicKeyParam};
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
 use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -29,8 +31,6 @@ use tunnel::{
 
 use crate::{RELEASE, account_slug};
 
-pub const PHOENIX_TOPIC: &str = "gateway";
-
 /// How long we allow a DNS resolution via hickory.
 const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -49,22 +49,26 @@ pub struct Eventloop {
 
     account_slug: account_slug::Cache,
 
+    metrics_exporter: otel_metrics_export::Exporter,
+    uptime: otel_instruments::Uptime,
+
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
         ResolveDnsRequest,
     >,
-    portal_event_rx: mpsc::Receiver<Result<PortalEvent, phoenix_channel::Error>>,
+    portal_event_rx: mpsc::Receiver<Result<PortalEvent, portal_socket::Error>>,
+    portal_thread: async_runtime::ThreadOutput<()>,
     portal_cmd_tx: mpsc::Sender<PortalCommand>,
 
     sigint: signals::Terminate,
 
     logged_permission_denied: bool,
 
-    tunnel_errors: opentelemetry::metrics::Counter<u64>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
 }
 
 enum PortalCommand {
+    Connect(PublicKeyParam),
     Send(EgressMessages),
     Close,
 }
@@ -82,40 +86,47 @@ impl Eventloop {
     pub(crate) fn new(
         clock: Clock,
         tunnel: GatewayTunnel,
-        portal: PhoenixChannel<(), EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
-        resolver: TokioResolver,
         flow_logs_dir: std::path::PathBuf,
         local_flow_logs: bool,
         account_slug: account_slug::Cache,
+        metrics_exporter: otel_metrics_export::Exporter,
     ) -> Result<Self> {
         let (portal_event_tx, portal_event_rx) = mpsc::channel(128);
         let (portal_cmd_tx, portal_cmd_rx) = mpsc::channel(128);
 
-        tokio::spawn(phoenix_channel_event_loop(
-            portal,
-            PublicKeyParam(tunnel.public_key().to_bytes()),
-            portal_event_tx,
-            portal_cmd_rx,
-            resolver.clone(),
-        ));
+        let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
+        let portal_resolver = dns_resolver()?;
+        let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
+            portal_socket_event_loop(
+                portal,
+                public_key,
+                portal_event_tx,
+                portal_cmd_rx,
+                portal_resolver,
+            )
+        });
 
+        let uptime = otel_instruments::Uptime::new(clock.now());
         Ok(Self {
             clock,
             tunnel: Some(tunnel),
             tun_device_manager,
-            resolver,
+            resolver: dns_resolver()?,
             flow_logs_dir,
             local_flow_logs,
             account_slug,
+            uptime,
+            metrics_exporter,
             resolve_tasks: futures_bounded::FuturesTupleSet::new(
                 || futures_bounded::Delay::tokio(DNS_RESOLUTION_TIMEOUT),
                 1000,
             ),
             logged_permission_denied: false,
-            tunnel_errors: otel_instruments::tunnel_errors(),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
             portal_event_rx,
+            portal_thread,
             portal_cmd_tx,
             sigint: signals::Terminate::new()?,
         })
@@ -125,9 +136,10 @@ impl Eventloop {
 enum CombinedEvent {
     SigIntTerm,
     Tunnel(Result<GatewayEvent, TunnelError>),
-    Portal(Option<Result<PortalEvent, phoenix_channel::Error>>),
+    Portal(Option<Result<PortalEvent, portal_socket::Error>>),
+    PortalThreadStopped(Result<()>),
     DomainResolved((Result<Vec<IpAddr>, Arc<anyhow::Error>>, ResolveDnsRequest)),
-    Clock(clock::Event),
+    Clock(clock::Alarm),
 }
 
 impl Eventloop {
@@ -137,16 +149,35 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(())) => continue,
                 Ok(ControlFlow::Break(())) => {
                     self.shut_down_tunnel().await?;
+                    self.flush_metrics().await;
 
                     return Ok(());
                 }
                 Err(e) => {
                     // Ignore shutdown error here to not obscure the original error.
                     let _ = self.shut_down_tunnel().await;
+                    self.flush_metrics().await;
 
                     return Err(e);
                 }
             }
+        }
+    }
+
+    /// Performs a final flush of all metrics recorded up until now.
+    ///
+    /// This function consumes `self` and only retains the handle to the portal thread and the thread exporter.
+    /// Everything else is dropped at the end of this function which triggers a series of shutdown behaviour, including the final metrics flush.
+    /// The returned future waits until that flush has completed.
+    fn flush_metrics(mut self) -> impl Future<Output = ()> {
+        self.uptime.record(self.clock.now(), Duration::ZERO);
+
+        let portal_thread = self.portal_thread;
+        let metrics_exporter = self.metrics_exporter;
+
+        async move {
+            let _ = portal_thread.await;
+            metrics_exporter.await;
         }
     }
 
@@ -177,9 +208,13 @@ impl Eventloop {
                 Ok(ControlFlow::Continue(()))
             }
             CombinedEvent::Portal(None) => Err(anyhow::Error::msg(
-                "phoenix channel task stopped unexpectedly",
+                "portal socket task stopped unexpectedly",
             )),
             CombinedEvent::Portal(Some(Err(e))) => Err(e).context("Failed to login to portal"),
+            CombinedEvent::PortalThreadStopped(Ok(())) => {
+                Err(anyhow::Error::msg("Portal thread stopped"))
+            }
+            CombinedEvent::PortalThreadStopped(Err(e)) => Err(e),
             CombinedEvent::DomainResolved((result, req)) => {
                 let now = self.clock.now();
                 let Some(tunnel) = self.tunnel.as_mut() else {
@@ -193,15 +228,16 @@ impl Eventloop {
 
                 Ok(ControlFlow::Continue(()))
             }
-            CombinedEvent::Clock(clock::Event::Alarm(now)) => {
+            CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
+                self.uptime.record(now, late_by);
+
+                if late_by >= Duration::from_secs(30) {
+                    tracing::info!(?late_by, "Event loop ran late");
+                }
+
                 if let Some(tunnel) = self.tunnel.as_mut() {
                     tunnel.handle_timeout(now);
                 }
-
-                Ok(ControlFlow::Continue(()))
-            }
-            CombinedEvent::Clock(clock::Event::Late(by)) => {
-                tracing::info!(late_by = ?by, "Event loop ran late");
 
                 Ok(ControlFlow::Continue(()))
             }
@@ -216,12 +252,20 @@ impl Eventloop {
     }
 
     fn next_event(&mut self, cx: &mut Context<'_>) -> Poll<CombinedEvent> {
-        if let Poll::Ready(event) = self.clock.poll_event(cx) {
+        if let Poll::Ready(event) = self.clock.poll_alarm(cx) {
             return Poll::Ready(CombinedEvent::Clock(event));
         }
 
         if let Poll::Ready(event) = self.portal_event_rx.poll_recv(cx) {
             return Poll::Ready(CombinedEvent::Portal(event));
+        }
+
+        if let Poll::Ready(e) = self.metrics_exporter.poll_thread_stopped(cx) {
+            tracing::info!("Metrics export stopped: {e:#}");
+        }
+
+        if let Poll::Ready(result) = self.portal_thread.poll_unpin(cx) {
+            return Poll::Ready(CombinedEvent::PortalThreadStopped(result));
         }
 
         if let Poll::Ready((result, trigger)) = self.resolve_tasks.poll_unpin(cx) {
@@ -315,6 +359,25 @@ impl Eventloop {
                     .await
                     .context("Failed to send message to portal")?;
             }
+            Ok(GatewayEvent::SocketTaken) => {
+                let now = self.clock.now();
+                let Some(tunnel) = self.tunnel.as_mut() else {
+                    return Ok(());
+                };
+
+                let old_key = tunnel.public_key();
+                tunnel.reset_on_new_port(now);
+                let public_key = tunnel.public_key();
+
+                if public_key != old_key {
+                    self.portal_cmd_tx
+                        .send(PortalCommand::Connect(PublicKeyParam(
+                            public_key.to_bytes(),
+                        )))
+                        .await
+                        .context("Failed to connect portal-socket")?;
+                }
+            }
             Err(error) => self.handle_tunnel_error(error)?,
         }
 
@@ -323,9 +386,6 @@ impl Eventloop {
 
     fn handle_tunnel_error(&mut self, mut e: TunnelError) -> Result<()> {
         for e in e.drain() {
-            self.tunnel_errors
-                .add(1, &otel_attributes::error_layers(&e));
-
             if e.any_downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
             {
@@ -339,14 +399,15 @@ impl Eventloop {
             }
 
             if e.any_is::<tunnel::UdpSocketThreadStopped>()
+                || e.any_is::<tunnel::DnsResolverThreadStopped>()
                 || e.any_is::<tunnel::TunChannelClosed>()
                 || e.any_is::<socket_factory::RoutingLoopPreventionFailed>()
             {
                 return Err(e);
             }
 
-            if let Some(e) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
-                tracing::debug!(src = %e.source(), dst = %e.destination(), proto = %e.proto(), "{e:#}");
+            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+                tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }
 
@@ -390,7 +451,7 @@ impl Eventloop {
                     msg.gateway_ice_credentials,
                     msg.expires_at,
                     msg.resource,
-                    msg.use_iceless,
+                    msg.use_frostlink,
                     now,
                     msg.flow_logs_ingest_token,
                 );
@@ -447,21 +508,18 @@ impl Eventloop {
             ),
             IngressMessages::Init(InitGateway {
                 interface,
-                config: _,
                 account_slug,
                 relays,
                 authorizations,
                 flow_logs,
             }) => {
-                if let Some(account_slug) = account_slug {
-                    telemetry::set_account_slug(account_slug.clone());
+                telemetry::set_account_slug(account_slug.clone());
 
-                    if let Err(e) = self.account_slug.set(&account_slug) {
-                        tracing::debug!("Failed to cache account slug: {e:#}");
-                    }
-
-                    analytics::identify(RELEASE.to_owned(), account_slug, None, None)
+                if let Err(e) = self.account_slug.set(&account_slug) {
+                    tracing::debug!("Failed to cache account slug: {e:#}");
                 }
+
+                analytics::identify(RELEASE.to_owned(), account_slug, None, None);
 
                 tunnel
                     .state_mut()
@@ -563,8 +621,12 @@ impl Eventloop {
             IngressMessages::ResourceUpdated(resource_description) => {
                 tunnel.state_mut().update_resource(resource_description);
             }
-            // OBSOLETE - safe to remove this when https://github.com/firezone/firezone/pull/13714 is deployed to production.
-            IngressMessages::AccessAuthorizationExpiryUpdated(_) => {}
+            IngressMessages::MetricsConfig(metrics) => self.metrics_exporter.configure(
+                metrics.endpoint.as_deref(),
+                metrics.export_interval_secs,
+                metrics.token,
+                metrics.patterns,
+            ),
         }
 
         Ok(())
@@ -616,10 +678,25 @@ async fn resolve_record(
     }
 }
 
-async fn phoenix_channel_event_loop(
-    mut portal: PhoenixChannel<(), EgressMessages, IngressMessages, PublicKeyParam>,
-    public_key: PublicKeyParam,
-    event_tx: mpsc::Sender<Result<PortalEvent, phoenix_channel::Error>>,
+/// Builds a DNS resolver backed by the system's configuration.
+///
+/// Its connections are driven by the runtime it is used on, so every thread needs its own.
+fn dns_resolver() -> Result<TokioResolver> {
+    let mut resolver_builder = TokioResolver::builder_tokio()?;
+    resolver_builder.options_mut().cache_size = 512;
+    resolver_builder.options_mut().use_hosts_file = ResolveHosts::Always;
+
+    let resolver = resolver_builder
+        .build()
+        .context("Failed to build DNS resolver")?;
+
+    Ok(resolver)
+}
+
+async fn portal_socket_event_loop(
+    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    mut public_key: PublicKeyParam,
+    event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     resolver: TokioResolver,
 ) {
@@ -629,22 +706,20 @@ async fn phoenix_channel_event_loop(
     let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
     portal.connect(ips, Duration::ZERO, public_key.clone());
 
-    let hiccups = otel_instruments::portal_connection_hiccups();
-
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
-            Either::Left((Ok(phoenix_channel::Event::Message { msg, .. }), _)) => {
+            Either::Left((Ok(portal_socket::Event::Message { msg, .. }), _)) => {
                 if event_tx.send(Ok(PortalEvent::Message(msg))).await.is_err() {
-                    tracing::debug!("Event channel closed: exiting phoenix-channel event-loop");
+                    tracing::debug!("Event channel closed: exiting portal-socket event-loop");
                     break;
                 }
             }
-            Either::Left((Ok(phoenix_channel::Event::Closed), _)) => {
-                tracing::debug!("Portal connection closed: exiting phoenix-channel event-loop");
+            Either::Left((Ok(portal_socket::Event::Closed), _)) => {
+                tracing::debug!("Portal connection closed: exiting portal-socket event-loop");
                 break;
             }
             Either::Left((
-                Ok(phoenix_channel::Event::Hiccup {
+                Ok(portal_socket::Event::Hiccup {
                     backoff,
                     max_elapsed_time,
                     error,
@@ -654,19 +729,17 @@ async fn phoenix_channel_event_loop(
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
-                    body = phoenix_channel::http_error_body(&error).map(tracing::field::display),
+                    body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "Hiccup in portal connection: {error:#}"
                 );
-                hiccups.add(1, &otel_attributes::error_layers(&error));
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
                 let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
                 portal.connect(ips, backoff, public_key.clone());
             }
-            Either::Left((Ok(phoenix_channel::Event::Connected), _)) => {
-                if let Err(phoenix_channel::NotConnected(msg)) = portal.send(
-                    PHOENIX_TOPIC,
+            Either::Left((Ok(portal_socket::Event::Connected), _)) => {
+                if let Err(portal_socket::NotConnected(msg)) = portal.send(
                     EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL),
                 ) {
                     tracing::debug!(?msg, "Failed to send snownet capabilities: Not connected");
@@ -679,19 +752,23 @@ async fn phoenix_channel_event_loop(
 
                 break;
             }
-            Either::Right((Some(PortalCommand::Send(msg)), _)) => {
-                match portal.send(PHOENIX_TOPIC, msg) {
-                    Ok(()) => {}
-                    Err(phoenix_channel::NotConnected(msg)) => {
-                        tracing::debug!(?msg, "Failed to send message to portal: Not connected")
-                    }
-                }
+            Either::Right((Some(PortalCommand::Connect(key)), _)) => {
+                public_key = key;
+
+                let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
+                portal.connect(ips, Duration::ZERO, public_key.clone());
             }
+            Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
+                Ok(()) => {}
+                Err(portal_socket::NotConnected(msg)) => {
+                    tracing::debug!(?msg, "Failed to send message to portal: Not connected")
+                }
+            },
             Either::Right((Some(PortalCommand::Close), _)) => {
                 let _ = portal.close();
             }
             Either::Right((None, _)) => {
-                tracing::debug!("Command channel closed: exiting phoenix-channel event-loop");
+                tracing::debug!("Command channel closed: exiting portal-socket event-loop");
                 break;
             }
         }

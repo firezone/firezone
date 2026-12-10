@@ -9,10 +9,14 @@ pub enum Error {
     NotTurn,
     NotIp,
     Ipv4PacketWithOptions,
+    InconsistentLength,
+    Ipv4Fragment,
     NotAChannelDataMessage,
     BadChannelDataLength,
+    NotRelayable,
     NoEntry(SupportedChannel),
     XdpAdjustHeadFailed,
+    ThroughputLimitExceeded,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -36,8 +40,11 @@ impl Error {
             Error::NotTurn => "Not TURN traffic",
             Error::NotIp => "Not an IP packet",
             Error::Ipv4PacketWithOptions => "IPv4 packet has options",
+            Error::InconsistentLength => "UDP, IP and frame lengths do not agree",
+            Error::Ipv4Fragment => "IPv4 packet is a fragment",
             Error::NotAChannelDataMessage => "Not a channel data message",
             Error::BadChannelDataLength => "Channel data length does not match packet length",
+            Error::NotRelayable => "Payload is neither WireGuard nor STUN",
             Error::NoEntry(ch) => match ch {
                 SupportedChannel::Udp4ToChan => "No entry in UDPv4 to channel IPv4 or IPv6 map",
                 SupportedChannel::Chan4ToUdp => "No entry in channel IPv4 to UDPv4 or UDPv6 map",
@@ -45,6 +52,7 @@ impl Error {
                 SupportedChannel::Chan6ToUdp => "No entry in channel IPv6 to UDPv4 or UDPv6 map",
             },
             Error::XdpAdjustHeadFailed => "Failed to adjust tail",
+            Error::ThroughputLimitExceeded => "Channel exceeds its throughput limit",
         }
     }
 }

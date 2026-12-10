@@ -1,8 +1,8 @@
 use core::fmt;
+use jiff::Timestamp;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::Instant;
 
 use deadline_map::{DeadlineMap, PollTimeout};
 use fast_random_state::FastRandomState;
@@ -117,7 +117,7 @@ where
     }
 
     /// Hands out the peers that are due at `now` or were handed out mutably since the last [`PeerStore::reindex`].
-    pub(crate) fn due_mut(&mut self, now: Instant) -> impl Iterator<Item = (TId, &mut P)> {
+    pub(crate) fn due_mut(&mut self, now: Timestamp) -> impl Iterator<Item = (TId, &mut P)> {
         self.peer_by_id.due_mut(now)
     }
 
@@ -143,7 +143,7 @@ impl Peer for ClientOnGateway {
 }
 
 impl PollTimeout for ClientOnGateway {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         ClientOnGateway::poll_timeout(self)
     }
 }
@@ -159,7 +159,7 @@ impl Peer for GatewayOnClient {
 }
 
 impl PollTimeout for GatewayOnClient {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         None
     }
 }
@@ -175,7 +175,7 @@ impl Peer for ClientOnClient {
 }
 
 impl PollTimeout for ClientOnClient {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         ClientOnClient::poll_timeout(self)
     }
 }
@@ -206,7 +206,7 @@ mod tests {
     }
 
     impl PollTimeout for DummyPeer {
-        fn poll_timeout(&mut self) -> Option<Instant> {
+        fn poll_timeout(&mut self) -> Option<Timestamp> {
             None
         }
     }

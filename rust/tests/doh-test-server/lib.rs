@@ -1,4 +1,4 @@
-use std::{convert::Infallible, net::Ipv4Addr, sync::Arc};
+use std::{net::Ipv4Addr, sync::Arc};
 
 use anyhow::Result;
 use base64::{Engine as _, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -34,11 +34,12 @@ impl DohTestServer {
         let mut roots = RootCertStore::empty();
         roots.add(certificate.clone())?;
 
-        let mut tls_config =
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()?
-                .with_no_client_auth()
-                .with_single_cert(vec![certificate.clone()], key.into())?;
+        let mut tls_config = ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], key.into())?;
         tls_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -73,7 +74,7 @@ async fn serve(listener: TcpListener, acceptor: TlsAcceptor, answer: Ipv4Addr) {
                 return;
             };
             let service = hyper::service::service_fn(move |request| async move {
-                Ok::<_, Infallible>(handle(request, answer))
+                Ok::<_, !>(handle(request, answer))
             });
 
             let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())

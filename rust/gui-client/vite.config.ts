@@ -26,7 +26,7 @@ export default defineConfig({
 
   define: {
     // mark:next-gui-version
-    __APP_VERSION__: JSON.stringify("1.5.21"),
+    __APP_VERSION__: JSON.stringify("1.6.0"),
     __GIT_VERSION__: JSON.stringify(gitVersion),
   },
 
@@ -47,8 +47,8 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      // 3. tell vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell vite to ignore watching `client`
+      ignored: ["**/client/**"],
     },
   },
 });

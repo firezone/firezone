@@ -5,10 +5,10 @@ defmodule Portal.Policies.Evaluator do
   @days_of_week ~w[M T W R F S U]
 
   @doc """
-  Checks a policy's attestation requirement, conditions and postures together.
+  Checks a policy's device trust, conditions and postures together.
   All must hold, and the result expires when the first of them stops holding.
   """
-  def ensure_policy_conforms(policy, %Device{type: :client} = client, auth_provider_id) do
+  def ensure_policy_conforms(policy, %Device{} = client, auth_provider_id) do
     conditions = ensure_conforms(policy.conditions, client, auth_provider_id)
     postures = Postures.Evaluator.evaluate(policy.postures, client, current_time())
 
@@ -18,21 +18,49 @@ defmodule Portal.Policies.Evaluator do
       {{:ok, _expires_at}, {:error, violated}} -> {:error, violated}
       {{:error, left}, {:error, right}} -> {:error, left ++ right}
     end
-    |> ensure_attested(policy.require_attestation, client)
+    |> ensure_certificate(policy, client)
   end
 
   # Reported as the property the old condition used, which Clients already know.
-  defp ensure_attested({:ok, _expires_at}, true, %Device{attested?: false}), do: {:error, [:device_attested]}
-  defp ensure_attested({:error, violated}, true, %Device{attested?: false}), do: {:error, [:device_attested | violated]}
-  defp ensure_attested(result, _require_attestation, %Device{}), do: result
+  defp ensure_certificate(result, %{device_trust: device_trust} = policy, %Device{} = client)
+       when device_trust in [:any, :selected] do
+    case {result, certificate_until(policy, client)} do
+      {{:ok, expires_at}, %DateTime{} = until} -> {:ok, min_expires_at(expires_at, until)}
+      {{:ok, _expires_at}, nil} -> {:error, [:device_attested]}
+      {{:error, violated}, %DateTime{}} -> {:error, violated}
+      {{:error, violated}, nil} -> {:error, [:device_attested | violated]}
+    end
+  end
 
-  def ensure_conforms([], %Device{type: :client}, _auth_provider_id) do
+  defp ensure_certificate(result, _policy, %Device{}), do: result
+
+  defp certificate_until(%{device_trust: :any}, %Device{} = client), do: unexpired(client.certificate_until)
+
+  defp certificate_until(%{device_trust: :selected, trust_anchor_ids: ids}, %Device{} = client) do
+    if Enum.any?(client.trust_anchor_ids, &(&1 in ids)) do
+      unexpired(client.certificate_until)
+    else
+      nil
+    end
+  end
+
+  defp unexpired(%DateTime{} = until) do
+    if DateTime.compare(current_time(), until) == :gt do
+      nil
+    else
+      until
+    end
+  end
+
+  defp unexpired(nil), do: nil
+
+  def ensure_conforms([], %Device{}, _auth_provider_id) do
     {:ok, nil}
   end
 
   def ensure_conforms(
         conditions,
-        %Device{type: :client} = client,
+        %Device{} = client,
         auth_provider_id
       )
       when is_list(conditions) do
@@ -72,7 +100,7 @@ defmodule Portal.Policies.Evaluator do
   # When region is unknown (nil), geo-based policies should fail conservatively
   def fetch_conformation_expiration(
         %{property: :remote_ip_location_region},
-        %Device{type: :client, last_seen_remote_ip_location_region: nil},
+        %Device{last_seen_remote_ip_location_region: nil},
         _auth_provider_id
       ) do
     :error
@@ -80,7 +108,7 @@ defmodule Portal.Policies.Evaluator do
 
   def fetch_conformation_expiration(
         %{property: :remote_ip_location_region, operator: :is_in, values: values},
-        %Device{type: :client} = client,
+        %Device{} = client,
         _auth_provider_id
       ) do
     if client.last_seen_remote_ip_location_region in values do
@@ -92,7 +120,7 @@ defmodule Portal.Policies.Evaluator do
 
   def fetch_conformation_expiration(
         %{property: :remote_ip_location_region, operator: :is_not_in, values: values},
-        %Device{type: :client} = client,
+        %Device{} = client,
         _auth_provider_id
       ) do
     if client.last_seen_remote_ip_location_region in values do
@@ -104,7 +132,7 @@ defmodule Portal.Policies.Evaluator do
 
   def fetch_conformation_expiration(
         %{property: :remote_ip, operator: :is_in_cidr, values: values},
-        %Device{type: :client} = client,
+        %Device{} = client,
         _auth_provider_id
       ) do
     remote_ip = normalize_remote_ip(client.last_seen_remote_ip)
@@ -123,7 +151,7 @@ defmodule Portal.Policies.Evaluator do
 
   def fetch_conformation_expiration(
         %{property: :remote_ip, operator: :is_not_in_cidr, values: values},
-        %Device{type: :client} = client,
+        %Device{} = client,
         _auth_provider_id
       ) do
     remote_ip = normalize_remote_ip(client.last_seen_remote_ip)
@@ -142,7 +170,7 @@ defmodule Portal.Policies.Evaluator do
 
   def fetch_conformation_expiration(
         %{property: :auth_provider_id, operator: :is_in, values: values},
-        %Device{type: :client},
+        %Device{},
         auth_provider_id
       ) do
     if auth_provider_id in values do
@@ -154,7 +182,7 @@ defmodule Portal.Policies.Evaluator do
 
   def fetch_conformation_expiration(
         %{property: :auth_provider_id, operator: :is_not_in, values: values},
-        %Device{type: :client},
+        %Device{},
         auth_provider_id
       ) do
     if auth_provider_id in values do
@@ -165,12 +193,8 @@ defmodule Portal.Policies.Evaluator do
   end
 
   def fetch_conformation_expiration(
-        %{
-          property: :client_verified,
-          operator: :is,
-          values: ["true"]
-        },
-        %Device{type: :client, verified_at: verified_at},
+        %{property: :client_verified},
+        %Device{verified_at: verified_at},
         _auth_provider_id
       ) do
     if is_nil(verified_at) do
@@ -182,23 +206,11 @@ defmodule Portal.Policies.Evaluator do
 
   def fetch_conformation_expiration(
         %{
-          property: :client_verified,
-          operator: :is,
-          values: _other
-        },
-        %Device{type: :client},
-        _auth_provider_id
-      ) do
-    {:ok, nil}
-  end
-
-  def fetch_conformation_expiration(
-        %{
           property: :current_utc_datetime,
           operator: :is_in_day_of_week_time_ranges,
           values: values
         },
-        %Device{type: :client},
+        %Device{},
         _auth_provider_id
       ) do
     case find_day_of_the_week_time_range(values, current_time()) do

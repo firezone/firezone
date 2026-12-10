@@ -1,7 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
-mod azure_metrics;
-mod collector_metrics;
+mod otlp_metrics;
 
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -10,26 +9,29 @@ use anyhow::{Context, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{http_health_check, signals};
 use clap::Parser;
+use clock::Clock;
 use eventloop_budget::Budget;
 use firezone_relay::sockets::Sockets;
 use firezone_relay::{
     AddressFamily, AllocationPort, ChannelData, ClientSocket, Command, IpStack, PeerSocket, Server,
-    Sleep, VERSION, auth::AccountId, control_endpoint, ebpf, sockets,
+    ThroughputLimit, auth::AccountId, ebpf, sockets,
 };
-use futures::{FutureExt, future};
+use futures::future;
 use logging::{FilterReloadHandle, err_with_src, sentry_layer};
-use phoenix_channel::{Event, LoginUrl, NoParams, PhoenixChannel, get_user_agent};
+use portal_socket::{Event, LoginUrl, NoParams, PortalSocket, get_user_agent};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use std::borrow::Cow;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::pin::Pin;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Poll, ready};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 use stun_codec::rfc5766::attributes::ChannelNumber;
 use telemetry::RELAY_DSN;
 use tokio::sync::mpsc;
@@ -84,15 +86,13 @@ struct Args {
     #[arg(long, env, default_value = "human", hide = true)]
     log_format: LogFormat,
 
-    /// Which OTLP collector we should connect to.
-    ///
-    /// If set, we will report traces and metrics to this collector via gRPC.
+    /// Full OTLP/HTTP metrics ingestion URL, used verbatim.
     #[arg(long, env, hide = true)]
-    otlp_grpc_endpoint: Option<String>,
+    otlp_metrics_endpoint: Option<Url>,
 
-    /// Full Azure Monitor OTLP/HTTP metrics ingestion URL.
+    /// How to authenticate requests to `otlp_metrics_endpoint`.
     #[arg(long, env, hide = true)]
-    azure_otlp_metrics_endpoint: Option<Url>,
+    otlp_auth: Option<otlp_metrics::OtlpAuth>,
 
     /// Enable offloading of TURN traffic to an eBPF program.
     ///
@@ -119,13 +119,21 @@ struct Args {
     #[command(flatten)]
     health_check: http_health_check::HealthCheckArgs,
 
-    /// The address of the local interface where we should serve our control endpoint.
-    #[arg(long, env, hide = true, default_value = "127.0.0.1:9999")]
-    control_endpoint: SocketAddr,
+    /// File with log filter directives, applied on SIGHUP.
+    ///
+    /// If the file is missing or empty, SIGHUP restores the `RUST_LOG` directives.
+    #[arg(long, env, hide = true)]
+    log_filter_file: Option<PathBuf>,
 
     /// How many worker threads to use.
     #[arg(long, env, hide = true, default_value = "2")]
     num_worker_threads: usize,
+
+    /// Allow clients to relay to peers in private IPv4 networks (RFC 1918).
+    ///
+    /// Only for test networks. All other non-public peers stay forbidden.
+    #[arg(long, env, hide = true, default_value_t = false)]
+    allow_private_peers: bool,
 
     /// Enable sentry.io crash-reporting agent.
     #[arg(long, env = "TELEMETRY", default_value_t = false)]
@@ -139,7 +147,7 @@ enum LogFormat {
 }
 
 fn main() -> ExitCode {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Calling `install_default` only once per process should always succeed");
 
@@ -152,7 +160,7 @@ fn main() -> ExitCode {
         .expect("Failed to build tokio runtime");
 
     if args.telemetry {
-        let release = VERSION
+        let release = git_sha::git_sha()
             .expect("relay binary was not patched with a release SHA before enabling telemetry");
         telemetry::configure(std::sync::Arc::new(socket_factory::tcp));
         telemetry::start(args.api_url.as_str(), release, RELAY_DSN);
@@ -223,12 +231,18 @@ async fn try_main(args: Args) -> Result<()> {
         }
     };
 
-    let server = Server::new(
+    let mut server = Server::new(
         public_addr,
         make_rng(args.rng_seed),
         args.listen_port,
         args.lowest_port..=args.highest_port,
     );
+
+    if args.allow_private_peers {
+        tracing::info!("Relaying to peers in private networks is allowed");
+
+        server.allow_private_peers();
+    }
 
     let is_connected = Arc::new(AtomicBool::new(false));
 
@@ -236,15 +250,16 @@ async fn try_main(args: Args) -> Result<()> {
         let is_connected = is_connected.clone();
         http_health_check::serve_with_version(
             args.health_check.health_check_addr,
-            *firezone_relay::VERSION,
+            git_sha::git_sha(),
             move || is_connected.load(Ordering::Relaxed),
         )
     });
 
-    tokio::spawn(control_endpoint::serve(
-        args.control_endpoint,
+    tokio::spawn(reload_log_filter_on_sighup(
+        args.log_filter_file.clone(),
+        directives.clone(),
         filter_reload_handle,
-    ));
+    )?);
 
     let login = LoginUrl::relay(
         args.api_url.clone(),
@@ -254,22 +269,18 @@ async fn try_main(args: Args) -> Result<()> {
         args.public_ip6_addr,
     )?;
 
-    let channel = PhoenixChannel::disconnected(
+    let channel = PortalSocket::disconnected(
         login,
         args.token.clone(),
         get_user_agent("relay", env!("CARGO_PKG_VERSION")),
-        "relay",
-        JoinMessage {
-            stamp_secret: server.auth_secret().expose_secret().to_string(),
-            turn_account_validation: true,
-        },
         || {
             ExponentialBackoffBuilder::default()
                 .with_max_elapsed_time(Some(MAX_PARTITION_TIME))
                 .build()
         },
         Arc::new(socket_factory::tcp),
-    );
+    )
+    .with_header("X-Stamp-Secret", server.auth_secret().clone());
 
     let mut eventloop = Eventloop::new(
         server,
@@ -318,83 +329,68 @@ fn ebpf_log_level(directives: &str) -> Result<LevelFilter> {
     Ok(level)
 }
 
+/// Applies the directives in `file` on every SIGHUP, or `default_directives` if the file is missing or empty.
+fn reload_log_filter_on_sighup(
+    file: Option<PathBuf>,
+    default_directives: String,
+    handle: FilterReloadHandle,
+) -> Result<impl Future<Output = ()>> {
+    let mut hangup = signals::Hangup::new()?;
+
+    Ok(async move {
+        loop {
+            hangup.recv().await;
+
+            let Some(file) = file.as_deref() else {
+                tracing::info!("Ignoring SIGHUP: LOG_FILTER_FILE is not set");
+                continue;
+            };
+
+            let directives = match std::fs::read_to_string(file) {
+                Ok(contents) if !contents.trim().is_empty() => contents.trim().to_owned(),
+                Ok(_) => default_directives.clone(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => default_directives.clone(),
+                Err(e) => {
+                    tracing::warn!(file = %file.display(), "Failed to read log filter file: {e}");
+                    continue;
+                }
+            };
+
+            match handle.reload(&directives) {
+                Ok(()) => tracing::info!(%directives, "Applied new log filter"),
+                Err(e) => tracing::warn!(%directives, "Failed to apply log filter: {e:#}"),
+            }
+        }
+    })
+}
+
 /// Sets up our tracing infrastructure.
 ///
 /// See [`log_layer`] for details on the base log layer.
-///
-/// ## Integration with OTLP
-///
-/// If the user has specified [`TraceCollector::Otlp`], we will set up an OTLP-exporter that connects to an OTLP collector specified at `Args.otlp_grpc_endpoint`.
 fn setup_tracing(args: &Args, directives: &str) -> Result<FilterReloadHandle> {
-    use opentelemetry::{global, trace::TracerProvider as _};
-    use opentelemetry_otlp::WithExportConfig;
-
     // Use `tracing_core` directly for the temp logger because that one does not initialize a `log` logger.
     // A `log` Logger cannot be unset once set, so we can't use that for our temp logger during the setup.
     let temp_logger_guard = tracing_core::dispatcher::set_default(
         &tracing_subscriber::registry().with(log_layer(args)).into(),
     );
 
-    let metadata = make_otel_metadata();
     let mut meter_provider =
-        opentelemetry_sdk::metrics::SdkMeterProvider::builder().with_resource(metadata.clone());
+        opentelemetry_sdk::metrics::SdkMeterProvider::builder().with_resource(make_otel_metadata());
 
-    let (dispatch, reload_handle) = match args.otlp_grpc_endpoint.clone() {
-        None => {
-            let (filter, reload_handle) = logging::try_filter(directives)?;
+    let (filter, reload_handle) = logging::try_filter(directives)?;
 
-            let dispatch: Dispatch = tracing_subscriber::registry()
-                .with(log_layer(args).with_filter(filter))
-                .with(sentry_layer())
-                .into();
+    let dispatch: Dispatch = tracing_subscriber::registry()
+        .with(log_layer(args).with_filter(filter))
+        .with(sentry_layer())
+        .into();
 
-            (dispatch, reload_handle)
-        }
-        Some(endpoint) => {
-            let grpc_endpoint = format!("http://{endpoint}");
-
-            tracing::trace!(target: "relay", %grpc_endpoint, "Setting up OTLP exporter for collector");
-
-            let exporter = opentelemetry_otlp::SpanExporter::builder()
-                .with_tonic()
-                .with_endpoint(grpc_endpoint.clone())
-                .build()
-                .context("Failed to build OTLP span exporter")?;
-
-            let tracer_provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
-                .with_resource(metadata)
-                .with_batch_exporter(exporter)
-                .build();
-
-            global::set_tracer_provider(tracer_provider.clone());
-
-            tracing::trace!(target: "relay", "Successfully initialized trace provider on tokio runtime");
-
-            meter_provider = collector_metrics::with_exporter(meter_provider, &grpc_endpoint)?;
-
-            let (log_filter, log_reload_handle) = logging::try_filter(directives)?;
-            let (otel_filter, otel_reload_handle) = logging::try_filter(directives)?;
-
-            let dispatch: Dispatch = tracing_subscriber::registry()
-                .with(log_layer(args).with_filter(log_filter))
-                .with(
-                    tracing_opentelemetry::layer()
-                        .with_tracer(tracer_provider.tracer("relay"))
-                        .with_filter(otel_filter),
-                )
-                .with(sentry_layer())
-                .into();
-
-            (dispatch, log_reload_handle.merge(otel_reload_handle))
-        }
-    };
-
-    if let Some(endpoint) = &args.azure_otlp_metrics_endpoint {
+    if let Some(endpoint) = &args.otlp_metrics_endpoint {
         // Reqwest's blocking client initializes its own runtime.
-        meter_provider =
-            tokio::task::block_in_place(|| azure_metrics::with_exporter(meter_provider, endpoint))?;
+        meter_provider = tokio::task::block_in_place(|| {
+            otlp_metrics::with_exporter(meter_provider, endpoint, args.otlp_auth)
+        })?;
     }
-    global::set_meter_provider(meter_provider.build());
+    opentelemetry::global::set_meter_provider(meter_provider.build());
 
     drop(temp_logger_guard); // Drop as late as possible
 
@@ -434,19 +430,42 @@ enum IngressMessages {
 
 #[derive(serde::Deserialize, Debug)]
 struct Init {
-    #[serde(default)]
     account_ids: Vec<AccountId>,
+    /// Throughput limits in bits per second; absent accounts are unlimited.
+    throughput_limits_bps: HashMap<AccountId, u64>,
+    allocation_limits: HashMap<AccountId, NonZeroUsize>,
 }
 
+impl Init {
+    fn accounts(&self) -> impl Iterator<Item = (AccountId, Option<ThroughputLimit>)> + '_ {
+        self.account_ids.iter().map(|id| {
+            let limit = self
+                .throughput_limits_bps
+                .get(id)
+                .copied()
+                .and_then(ThroughputLimit::from_bits_per_second);
+
+            (*id, limit)
+        })
+    }
+}
+
+/// An account that is new or whose throughput limit changed.
 #[derive(serde::Deserialize, Debug)]
 struct Account {
     account_id: AccountId,
+    /// Throughput limit in bits per second; absent or zero means unlimited.
+    #[serde(default)]
+    throughput_limit_bps: Option<u64>,
+    #[serde(default)]
+    allocation_limit: Option<NonZeroUsize>,
 }
 
-#[derive(serde::Serialize, PartialEq, Debug, Clone)]
-struct JoinMessage {
-    stamp_secret: String,
-    turn_account_validation: bool,
+impl Account {
+    fn throughput_limit(&self) -> Option<ThroughputLimit> {
+        self.throughput_limit_bps
+            .and_then(ThroughputLimit::from_bits_per_second)
+    }
 }
 
 fn make_rng(seed: Option<u64>) -> StdRng {
@@ -467,8 +486,8 @@ struct Eventloop<R> {
     sockets: Sockets,
 
     server: Server<R>,
-    event_rx: mpsc::Receiver<Result<IngressMessages, phoenix_channel::Error>>,
-    sleep: Sleep,
+    event_rx: mpsc::Receiver<Result<IngressMessages, portal_socket::Error>>,
+    clock: Clock,
 
     ebpf: Option<ebpf::Program>,
 
@@ -476,6 +495,8 @@ struct Eventloop<R> {
 
     stats_log_interval: tokio::time::Interval,
     last_num_bytes_relayed: u64,
+    last_rate_limited_packets: ebpf::RateLimitedPackets,
+    rate_limited_packets_counter: opentelemetry::metrics::Counter<u64>,
 
     buffer: [u8; MAX_UDP_SIZE],
 
@@ -492,7 +513,7 @@ where
     fn new(
         server: Server<R>,
         ebpf: Option<ebpf::Program>,
-        portal: PhoenixChannel<JoinMessage, (), IngressMessages, NoParams>,
+        portal: PortalSocket<(), IngressMessages, NoParams>,
         public_address: IpStack,
         bind_ip4: Ipv4Addr,
         bind_ip6: Ipv6Addr,
@@ -522,14 +543,16 @@ where
         }
 
         let (event_tx, event_rx) = mpsc::channel(128);
-        tokio::spawn(phoenix_channel_event_loop(portal, event_tx, is_connected));
+        tokio::spawn(portal_socket_event_loop(portal, event_tx, is_connected));
 
         Ok(Self {
             server,
             event_rx,
-            sleep: Sleep::default(),
+            clock: Clock::new(),
             stats_log_interval: tokio::time::interval(STATS_LOG_INTERVAL),
             last_num_bytes_relayed: 0,
+            last_rate_limited_packets: ebpf::RateLimitedPackets::default(),
+            rate_limited_packets_counter: otel_instruments::relay_rate_limited_packets(),
             sockets,
             ebpf,
             buffer: [0u8; MAX_UDP_SIZE],
@@ -595,12 +618,14 @@ where
                         channel_number,
                         peer,
                         allocation_port,
+                        throughput_limit,
                     } => {
                         if let Err(e) = self.create_channel_binding_in_ebpf_map(
                             client,
                             channel_number,
                             peer,
                             allocation_port,
+                            throughput_limit,
                         ) {
                             tracing::debug!(target: "relay", %client, "Failed to create channel binding in eBPF map: {e:#}");
                         }
@@ -656,8 +681,7 @@ where
                     if let Some((port, peer)) = self.server.handle_client_input(
                         packet,
                         ClientSocket::new(from),
-                        Instant::now(),
-                        SystemTime::now(),
+                        self.clock.now(),
                     ) {
                         // Re-parse as `ChannelData` if we should relay it.
                         let payload = ChannelData::parse(packet)
@@ -684,6 +708,7 @@ where
                         packet,
                         PeerSocket::new(from),
                         AllocationPort::new(port),
+                        self.clock.now(),
                     ) {
                         let total_length = ChannelData::encode_header_to_slice(
                             channel,
@@ -711,18 +736,15 @@ where
                 Poll::Pending => {}
             }
 
-            // Priority 3: Check when we need to next be woken. This needs to happen after all state modifications.
-            if let Some(timeout) = self.server.poll_timeout() {
-                Pin::new(&mut self.sleep).reset(timeout);
-                // Purposely no `tick.want_continue()` because we just change the state of `sleep` and we poll it below.
-            }
-
-            // Priority 4: Handle time-sensitive tasks:
-            if let Poll::Ready(deadline) = self.sleep.poll_unpin(cx) {
-                self.server.handle_timeout(deadline);
+            // Priority 3: Handle time-sensitive tasks:
+            if let Poll::Ready(alarm) = self.clock.poll_alarm(cx) {
+                self.server.handle_timeout(alarm.now);
 
                 tick.want_continue();
             }
+
+            // Priority 4: Check when we need to next be woken. This needs to happen after all state modifications.
+            self.clock.set_alarm(cx, self.server.poll_timeout());
 
             // Priority 5: Handle portal messages
             match self.event_rx.poll_recv(cx) {
@@ -731,12 +753,18 @@ where
                         num_accounts = init.account_ids.len(),
                         "Received TURN account list"
                     );
-                    self.server.set_accounts(init.account_ids);
+                    self.server.set_accounts(init.accounts());
+                    self.server.set_allocation_limits(init.allocation_limits);
                     tick.want_continue();
                 }
                 Poll::Ready(Some(Ok(IngressMessages::AccountAdded(account)))) => {
-                    tracing::info!(account_id = %account.account_id, "Added account to TURN allow list");
-                    self.server.add_account(account.account_id);
+                    let throughput_limit = account.throughput_limit();
+
+                    tracing::info!(account_id = %account.account_id, ?throughput_limit, "Added account to TURN allow list");
+                    self.server
+                        .add_account(account.account_id, throughput_limit);
+                    self.server
+                        .set_allocation_limit(account.account_id, account.allocation_limit);
                     tick.want_continue();
                 }
                 Poll::Ready(Some(Ok(IngressMessages::AccountRemoved(account)))) => {
@@ -774,6 +802,8 @@ where
 
                 tracing::info!(target: "relay", "Allocations = {num_allocations} Channels = {num_channels} Throughput = {}", fmt_human_throughput(avg_throughput as f64));
 
+                self.record_xdp_rate_limited_packets();
+
                 tick.want_continue();
             }
         }
@@ -787,14 +817,63 @@ where
         channel_number: ChannelNumber,
         peer: PeerSocket,
         allocation_port: AllocationPort,
+        throughput_limit: Option<ThroughputLimit>,
     ) -> Result<()> {
         let Some(ebpf) = self.ebpf.as_mut() else {
             return Ok(()); // ebPF program not loaded ...
         };
 
-        ebpf.add_channel_binding(client, channel_number, peer, allocation_port)?;
+        ebpf.add_channel_binding(
+            client,
+            channel_number,
+            peer,
+            allocation_port,
+            throughput_limit,
+        )?;
 
         Ok(())
+    }
+
+    /// Reports the packets the eBPF program marked or dropped since the last call.
+    fn record_xdp_rate_limited_packets(&mut self) {
+        let Some(ebpf) = self.ebpf.as_ref() else {
+            return;
+        };
+
+        let current = match ebpf.rate_limited_packets() {
+            Ok(current) => current,
+            Err(e) => {
+                tracing::debug!("Failed to read rate-limit counters from eBPF map: {e:#}");
+                return;
+            }
+        };
+
+        let marked = current
+            .marked
+            .saturating_sub(self.last_rate_limited_packets.marked);
+        let dropped = current
+            .dropped
+            .saturating_sub(self.last_rate_limited_packets.dropped);
+        self.last_rate_limited_packets = current;
+
+        self.rate_limited_packets_counter.add(
+            marked,
+            &[
+                otel_attributes::relay_datapath_xdp(),
+                otel_attributes::relay_rate_limit_action_mark(),
+            ],
+        );
+        self.rate_limited_packets_counter.add(
+            dropped,
+            &[
+                otel_attributes::relay_datapath_xdp(),
+                otel_attributes::relay_rate_limit_action_drop(),
+            ],
+        );
+
+        if marked > 0 || dropped > 0 {
+            tracing::debug!(target: "relay", %marked, %dropped, "Rate-limited packets in eBPF");
+        }
     }
 
     fn delete_channel_binding_in_ebpf_map(
@@ -814,9 +893,9 @@ where
     }
 }
 
-async fn phoenix_channel_event_loop(
-    mut portal: PhoenixChannel<JoinMessage, (), IngressMessages, NoParams>,
-    event_tx: mpsc::Sender<Result<IngressMessages, phoenix_channel::Error>>,
+async fn portal_socket_event_loop(
+    mut portal: PortalSocket<(), IngressMessages, NoParams>,
+    event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
     let ips = resolve_portal_host_ips(portal.host()).await;
@@ -826,7 +905,7 @@ async fn phoenix_channel_event_loop(
         match std::future::poll_fn(|cx| portal.poll(cx)).await {
             Ok(Event::Message { msg, .. }) => {
                 if event_tx.send(Ok(msg)).await.is_err() {
-                    tracing::debug!("Event channel closed: exiting phoenix-channel event-loop");
+                    tracing::debug!("Event channel closed: exiting portal-socket event-loop");
                     break;
                 }
             }
@@ -838,12 +917,13 @@ async fn phoenix_channel_event_loop(
                 backoff,
                 max_elapsed_time,
                 error,
+                ..
             }) => {
                 is_connected.store(false, Ordering::Relaxed);
                 tracing::info!(
                     ?backoff,
                     ?max_elapsed_time,
-                    body = phoenix_channel::http_error_body(&error).map(tracing::field::display),
+                    body = portal_socket::http_error_body(&error).map(tracing::field::display),
                     "{error:#}"
                 );
 
@@ -927,34 +1007,63 @@ mod tests {
         assert_eq!(fmt_human_throughput(100_000_000_000.0), "100.00 GB/s");
     }
 
-    // Regression tests to ensure we can parse sockets as well as domains for the otlp-grpc endpoint.
     #[test]
-    fn args_can_parse_otlp_endpoint_from_socket() {
-        let args = Args::try_parse_from([
+    fn args_parse_otlp_auth() {
+        let unset =
+            Args::try_parse_from(["relay", "--api-url", "localhost:1234", "TOKEN"]).unwrap();
+        let azure = Args::try_parse_from([
             "relay",
-            "--otlp-grpc-endpoint",
-            "127.0.0.1:4317",
+            "--otlp-auth",
+            "azure-managed-identity",
             "--api-url",
             "localhost:1234",
             "TOKEN",
         ])
         .unwrap();
+        let invalid = Args::try_parse_from([
+            "relay",
+            "--otlp-auth",
+            "bearer",
+            "--api-url",
+            "localhost:1234",
+            "TOKEN",
+        ]);
 
-        assert_eq!(args.otlp_grpc_endpoint.unwrap(), "127.0.0.1:4317");
+        assert_eq!(unset.otlp_auth, None);
+        assert_eq!(
+            azure.otlp_auth,
+            Some(otlp_metrics::OtlpAuth::AzureManagedIdentity)
+        );
+        assert!(invalid.is_err());
     }
 
     #[test]
-    fn args_can_parse_otlp_endpoint_from_domain() {
-        let args = Args::try_parse_from([
-            "relay",
-            "--otlp-grpc-endpoint",
-            "localhost:4317",
-            "--api-url",
-            "localhost:1234",
-            "TOKEN",
-        ])
-        .unwrap();
+    fn parses_throughput_limits_from_portal() {
+        let limited = "00000000-0000-0000-0000-000000000001";
+        let unlimited = "00000000-0000-0000-0000-000000000002";
 
-        assert_eq!(args.otlp_grpc_endpoint.unwrap(), "localhost:4317");
+        let init = parse(&format!(
+            r#"{{"event":"init","payload":{{"account_ids":["{limited}","{unlimited}"],"throughput_limits_bps":{{"{limited}":5000000}},"allocation_limits":{{}}}}}}"#
+        ));
+        let added = parse(&format!(
+            r#"{{"event":"account_added","payload":{{"account_id":"{unlimited}","throughput_limit_bps":null}}}}"#
+        ));
+
+        let IngressMessages::Init(init) = init else {
+            panic!("expected init");
+        };
+        let IngressMessages::AccountAdded(added) = added else {
+            panic!("expected account_added");
+        };
+        let limits = init.accounts().map(|(_, limit)| limit).collect::<Vec<_>>();
+        assert_eq!(
+            limits,
+            vec![ThroughputLimit::from_bits_per_second(5_000_000), None]
+        );
+        assert_eq!(added.throughput_limit(), None);
+    }
+
+    fn parse(json: &str) -> IngressMessages {
+        serde_json::from_str(json).unwrap()
     }
 }

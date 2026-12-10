@@ -2,15 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::time::Duration;
 
-use chrono::{DateTime, Utc, serde::ts_seconds};
 use connlib_model::{ClientId, RelayId, ResourceId};
 use dns_types::{DoHUrl, DomainName};
 use ip_network::IpNetwork;
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use serde_with::{DurationSeconds, serde_as};
-use std::fmt;
+use serde_with::serde_as;
 use std::ops::RangeInclusive;
 
 pub mod client;
@@ -26,8 +24,8 @@ pub use key::{Key, SecretKey};
 pub struct Authorization {
     pub client_id: ClientId,
     pub resource_id: ResourceId,
-    #[serde_as(as = "DurationSeconds<u64>")]
-    pub expires_at: Duration,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    pub expires_at: jiff::Timestamp,
 }
 
 /// Group the authorizations of an `init` message by client, for resyncing
@@ -77,12 +75,6 @@ impl PartialEq for Peer {
             && self.ipv4.eq(&other.ipv4)
             && self.ipv6.eq(&other.ipv6)
     }
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
-pub struct ResolveRequest {
-    pub name: DomainName,
-    pub proxy_ips: Vec<IpAddr>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Hash, PartialEq, Eq)]
@@ -135,56 +127,13 @@ impl From<IceRole> for snownet::IceRole {
 #[serde(default)]
 pub struct SnownetCapabilities {
     /// The implementation can negotiate connections without ICE.
-    pub iceless: bool,
+    #[serde(rename = "iceless")]
+    pub frostlink: bool,
 }
 
 impl SnownetCapabilities {
     /// Capabilities of the local snownet implementation, hard-coded at compile time.
-    pub const LOCAL: Self = Self { iceless: true };
-}
-
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(tag = "protocol", rename_all = "snake_case")]
-pub enum DnsServer {
-    IpPort(IpDnsServer),
-}
-
-impl fmt::Debug for DnsServer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::IpPort(IpDnsServer { address }) => address.fmt(f),
-        }
-    }
-}
-
-impl DnsServer {
-    pub fn ip(&self) -> IpAddr {
-        match self {
-            DnsServer::IpPort(s) => s.address.ip(),
-        }
-    }
-
-    pub fn address(&self) -> SocketAddr {
-        match self {
-            DnsServer::IpPort(s) => s.address,
-        }
-    }
-}
-
-impl<T> From<T> for DnsServer
-where
-    T: Into<SocketAddr>,
-{
-    fn from(addr: T) -> Self {
-        Self::IpPort(IpDnsServer {
-            address: addr.into(),
-        })
-    }
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct IpDnsServer {
-    pub address: SocketAddr,
+    pub const LOCAL: Self = Self { frostlink: true };
 }
 
 /// Represents a wireguard interface configuration.
@@ -197,10 +146,6 @@ pub struct Interface {
     pub ipv4: Ipv4Addr,
     /// Interface's Ipv6.
     pub ipv6: Ipv6Addr,
-    /// DNS that will be used to query for DNS that aren't within our resource list.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[serde(default)]
-    pub upstream_dns: Vec<DnsServer>, // TODO: Remove once portal with `upstream_do53` support has been deployed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[serde(default)]
     pub upstream_do53: Vec<UpstreamDo53>,
@@ -213,17 +158,7 @@ pub struct Interface {
 
 impl Interface {
     pub fn upstream_do53(&self) -> Vec<IpAddr> {
-        if !self.upstream_do53.is_empty() {
-            return self.upstream_do53.iter().map(|u| u.ip).collect();
-        }
-
-        // Fallback whilst the portal does not send `upstream_do53`.
-        self.upstream_dns
-            .iter()
-            .map(|u| match u {
-                DnsServer::IpPort(ip_dns_server) => ip_dns_server.address.ip(),
-            })
-            .collect()
+        self.upstream_do53.iter().map(|u| u.ip).collect()
     }
 
     pub fn upstream_doh(&self) -> Vec<DoHUrl> {
@@ -257,6 +192,19 @@ impl FlowLogsConfig {
     }
 }
 
+/// Where and how often to export OTLP metrics, sent by the portal in `init` and as `metrics_config`.
+#[derive(Debug, Deserialize, Clone)]
+pub struct MetricsConfig {
+    /// URL the metrics are POSTed to; `None` means exporting is off.
+    pub endpoint: Option<String>,
+    pub export_interval_secs: u64,
+    /// Authorizes the export; `None` means exporting is off.
+    pub token: Option<SecretString>,
+    /// Name patterns of the metrics the token allows, where `*` matches any run of characters.
+    #[serde(default)]
+    pub patterns: Vec<String>,
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct UpstreamDoH {
     pub url: DoHUrl,
@@ -277,8 +225,8 @@ pub enum Relay {
 pub struct Turn {
     pub id: RelayId,
     //// Expire time of the username/password in unix millisecond timestamp UTC
-    #[serde(with = "ts_seconds")]
-    pub expires_at: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    pub expires_at: jiff::Timestamp,
     /// Address of the relay
     pub addr: SocketAddr,
     /// Username for the relay
@@ -469,6 +417,20 @@ mod tests {
     }
 
     #[test]
+    fn turn_expires_at_deserializes_from_unix_seconds() {
+        let json = r#"{ "type": "turn", "id": "0a133356-7a9e-4b9a-b413-0d95a5720fd8", "username": "user", "password": "pass", "addr": "172.28.0.101:3478", "expires_at": 1719367575 }"#;
+
+        let Relay::Turn(turn) = serde_json::from_str::<Relay>(json).unwrap() else {
+            panic!("expected TURN relay");
+        };
+
+        assert_eq!(
+            turn.expires_at,
+            "2024-06-26T02:06:15Z".parse::<jiff::Timestamp>().unwrap()
+        );
+    }
+
+    #[test]
     fn flow_logs_config_ignores_unknown_fields() {
         let json = r#"{ "api_url": "https://api.firezone.dev", "upload_interval_secs": 60, "upload_batch_size": 1000, "future_field": true }"#;
         let config: FlowLogsConfig = serde_json::from_str(json).unwrap();
@@ -480,13 +442,13 @@ mod tests {
     fn snownet_capabilities_default_is_all_false() {
         assert_eq!(
             SnownetCapabilities::default(),
-            SnownetCapabilities { iceless: false }
+            SnownetCapabilities { frostlink: false }
         );
     }
 
     // Compile-time guard so future edits to `LOCAL` don't accidentally turn
-    // off iceless support without us noticing.
-    const _: () = assert!(SnownetCapabilities::LOCAL.iceless);
+    // off frostlink support without us noticing.
+    const _: () = assert!(SnownetCapabilities::LOCAL.frostlink);
 
     #[test]
     fn snownet_capabilities_deserialize_empty_object_is_default() {
@@ -498,6 +460,6 @@ mod tests {
     fn snownet_capabilities_ignores_unknown_fields() {
         let json = r#"{ "iceless": true, "future_feature": true }"#;
         let caps: SnownetCapabilities = serde_json::from_str(json).unwrap();
-        assert!(caps.iceless);
+        assert!(caps.frostlink);
     }
 }

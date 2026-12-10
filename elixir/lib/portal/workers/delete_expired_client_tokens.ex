@@ -23,14 +23,13 @@ defmodule Portal.Workers.DeleteExpiredClientTokens do
 
   defmodule Database do
     import Ecto.Query
-    alias Portal.ClientToken
-    alias Portal.Safe
+    alias Portal.DeviceToken
+    alias Portal.Repo.Batch
 
+    # Gateway tokens never expire, so only client tokens match.
     def delete_expired_client_tokens do
-      from(c in ClientToken, as: :client_tokens)
-      |> where([client_tokens: c], c.expires_at <= ^DateTime.utc_now())
-      |> Safe.unscoped()
-      |> Safe.delete_all()
+      from(t in DeviceToken, where: t.expires_at <= ^DateTime.utc_now())
+      |> Batch.delete_all()
     end
   end
 end

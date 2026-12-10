@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -35,37 +34,27 @@ pub(crate) fn init_sdk_client(
 ) -> ClientInitGuard {
     let guard = init((
         dsn,
-        ClientOptions {
-            environment: Some(Cow::Borrowed(environment)),
+        ClientOptions::new()
+            .environment(environment)
             // We can't get the release number ourselves because we don't know if we're embedded in a GUI Client or a Headless Client.
-            release: Some(release.to_owned().into()),
-            max_breadcrumbs: 500,
-            before_send: Some({
+            .release(release.to_owned())
+            .max_breadcrumbs(500)
+            .before_send({
                 let rate_limit = crate::event_rate_limiter(Duration::from_secs(60 * 5));
-                Arc::new(move |event| {
+                move |event| {
                     let event = rate_limit(event)?;
                     let event = crate::insert_feature_flags_into_event(event);
 
                     Some(event)
-                })
-            }),
-            enable_logs: true,
-            enable_metrics: true,
-            before_send_log: Some(Arc::new(|log| {
+                }
+            })
+            .before_send_log(|log| {
                 let log = crate::insert_user_attributes_into_log(log);
                 let log = crate::append_tracing_fields_to_message(log);
 
                 Some(log)
-            })),
-            before_send_metric: Some(Arc::new(|metric| {
-                let metric = crate::insert_user_attributes_into_metric(metric);
-                let metric = crate::insert_feature_flags_into_metric(metric);
-
-                Some(metric)
-            })),
-            transport: Some(Arc::new(Factory)),
-            ..Default::default()
-        },
+            })
+            .transport(Factory),
     ));
 
     // `init` binds the client to the calling thread's hub, which coincides with

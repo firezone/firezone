@@ -5,14 +5,6 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      stage:
-        required: true
-        type: string
-      profile:
-        required: true
-        type: string
 
 # Cancel old workflow runs if new code is pushed
 concurrency:
@@ -38,7 +30,7 @@ jobs:
         run: |
           set -e
 
-          jobs="elixir,rust,tauri,kotlin,swift,codeql,control-plane,data-plane,loadtest,nix";
+          jobs="elixir,rust,gui-client,kotlin,swift,codeql,control-plane,data-plane,loadtest,nix";
 
           # For workflow_dispatch or workflow_call, run all jobs
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "workflow_call" ]; then
@@ -90,7 +82,7 @@ jobs:
           fi
 
           # Run all jobs if tool versions change
-          if grep -q '^\.tool-versions' changed_files.txt; then
+          if grep -q '^mise\.toml' changed_files.txt; then
             echo "jobs_to_run=$jobs" >> "$GITHUB_OUTPUT"
             exit 0;
           fi
@@ -113,13 +105,13 @@ jobs:
             jobs="${jobs},nix"
           fi
 
-          # The data plane (client/gateway/relay/http-test-server images) and the
+          # The data plane (client/gateway/relay images) and the
           # integration/compatibility tests that exercise them are built from the
           # headless client, gateway and relay. The platform client shims
           # (rust/gui-client for Tauri, rust/client-ffi for the Swift/Kotlin FFI)
           # are leaf crates that nothing in the data plane depends on, so a change
           # confined to them only needs the workspace `rust` job above plus the
-          # tauri / kotlin / swift jobs. Run the data-plane chain only for rust
+          # gui-client / kotlin / swift jobs. Run the data-plane chain only for rust
           # changes outside those shims.
           if grep '^rust/' changed_files.txt | grep -qEv '^rust/(gui-client|client-ffi)/'; then
             jobs="${jobs},control-plane,data-plane,loadtest"
@@ -145,15 +137,13 @@ jobs:
             jobs="${jobs},kotlin,swift"
           fi
           if grep -q '^rust/gui-client/' changed_files.txt; then
-            jobs="${jobs},tauri"
+            jobs="${jobs},gui-client"
           fi
           if grep -q '^rust/tests/gui-smoke-test/' changed_files.txt; then
-            jobs="${jobs},tauri"
+            jobs="${jobs},gui-client"
           fi
-          # The install canary (scripts/tests/gui-client-install-*) runs inside
-          # the tauri build, so re-run that build when the canary changes.
-          if grep -q '^scripts/tests/gui-client-install' changed_files.txt; then
-            jobs="${jobs},tauri"
+          if grep -q '^scripts/tests/gui-client-' changed_files.txt; then
+            jobs="${jobs},gui-client"
           fi
           if grep -q '^elixir/' changed_files.txt; then
             jobs="${jobs},elixir,codeql,control-plane,data-plane"
@@ -164,7 +154,7 @@ jobs:
           if grep -q '^swift/' changed_files.txt; then
             jobs="${jobs},swift"
           fi
-          if grep -q '^scripts/tests/' changed_files.txt; then
+          if grep -q -E '^(scripts/tests/|scripts/router/|scripts/compose/|docker-compose\.yml)' changed_files.txt; then
             jobs="${jobs},control-plane,data-plane"
           fi
 
@@ -179,10 +169,13 @@ jobs:
         swift,
         elixir,
         rust,
-        tauri,
+        gui-client,
         codeql,
         control-plane,
-        data-plane,
+        headless-client,
+        gateway,
+        relay,
+        otel-ingest-proxy,
         integration-tests,
         compatibility-tests,
         nix,
@@ -209,7 +202,7 @@ jobs:
   # is never an error.
   commit-screenshots:
     name: commit-screenshots
-    needs: [kotlin, swift, tauri]
+    needs: [kotlin, swift, gui-client]
     # Release PRs publish a QA'd snapshot; keep its screenshots unchanged.
     if: "!cancelled() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'chore/publish-') && github.event.pull_request.head.repo.full_name == github.repository"
     runs-on: ubuntu-24.04
@@ -280,60 +273,45 @@ jobs:
           mise exec -- uv run scripts/settle-screenshots.py \
             --baseline "$GITHUB_SHA" --merge-target "$GITHUB_SHA^1" \
             rust/gui-client/screenshots kotlin/android/screenshots swift/apple/screenshots
-      - name: Set up GnuPG for the screenshot commit
-        uses: ./.github/actions/setup-gpg
-        id: setup-gpg
-        with:
-          key: ${{ secrets.RELEASE_PR_BOT_GPG_KEY }}
-          email: github-bot@firezone.dev
+      # The images only: an artifact holds everything that sits in the directory
+      # it was uploaded from, as the merge commit has it, and the Play Store
+      # listing beside the Android screens is kept by hand on the branch.
+      # Committed with GITHUB_TOKEN deliberately: GitHub starts no workflows for its
+      # own commits, so a re-render does not chain into the next one.
       - name: Push the re-rendered screenshots
         id: push
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          set -euo pipefail
-
-          git config --local user.email "github-bot@firezone.dev"
-          git config --local user.name "Firezone Bot"
-          git config --local user.signingkey "${{ steps.setup-gpg.outputs.key_id }}"
-          git config --local commit.gpgsign true
-
-          # The images only: an artifact holds everything that sits in the directory
-          # it was uploaded from, as the merge commit has it, and the Play Store
-          # listing beside the Android screens is kept by hand on the branch.
-          git add -A -- 'rust/gui-client/screenshots/*.png' \
-            'kotlin/android/screenshots/*.png' 'swift/apple/screenshots/*.png'
-          if git diff --cached --quiet; then
-            echo "The screenshots are unchanged; nothing to push."
-            exit 0
-          fi
-          git commit -m "chore(ci): re-render the screenshots"
-
-          # Pushed with GITHUB_TOKEN deliberately: GitHub starts no workflows for its
-          # own pushes, so a re-render does not chain into the next one. The branch may
-          # have moved while the clients were building.
-          for _ in 1 2 3; do
-            git fetch origin "$HEAD_REF"
-            git rebase "origin/$HEAD_REF"
-            if git push origin "HEAD:$HEAD_REF"; then
-              echo "pushed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-
-          echo "Could not push the screenshots after three attempts." >&2
-          exit 1
+        uses: firezone/actions/commit@958a4363f2131ea1333f06a69c3f0641f40fa1a4 # main
+        with:
+          token: ${{ github.token }}
+          branch: ${{ github.head_ref }}
+          message: "chore(ci): re-render the screenshots"
+          paths: |
+            rust/gui-client/screenshots/*.png
+            kotlin/android/screenshots/*.png
+            swift/apple/screenshots/*.png
+      # Dependabot's runs cannot read Actions secrets, so they comment as GitHub Actions.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        if: steps.push.outputs.sha != '' && github.actor != 'dependabot[bot]'
+        with:
+          client-id: ${{ vars.BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          repositories: ${{ github.repository }}
+          permission-pull-requests: write
       - name: Report what the re-render adds to the repository
-        if: steps.push.outputs.pushed == 'true'
+        if: steps.push.outputs.sha != ''
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          SHA: ${{ steps.push.outputs.sha }}
         run: |
           set -euo pipefail
 
-          count=$(git diff --name-only HEAD~1 HEAD | wc -l)
-          on_disk=$(git diff --name-only HEAD~1 HEAD | xargs git ls-tree -r -l HEAD -- | awk '{ sum += $4 } END { print sum }')
-          # What the push carried: the new objects, delta-compressed against the parent.
-          stored=$( (echo HEAD; echo ^HEAD~1) | git pack-objects --thin --revs --stdout | wc -c )
+          git fetch -q origin "$SHA"
+          count=$(git diff --name-only HEAD "$SHA" | wc -l)
+          on_disk=$(git diff --name-only HEAD "$SHA" | xargs git ls-tree -r -l "$SHA" -- | awk '{ sum += $4 } END { print sum }')
+          # What the commit carried: the new objects, delta-compressed against the branch.
+          stored=$( (echo "$SHA"; echo ^HEAD) | git pack-objects --thin --revs --stdout | wc -c )
 
           gh pr comment "$PR_NUMBER" --body "Re-rendered $count screenshots: $(numfmt --to=iec-i --suffix=B "$on_disk") of PNGs, stored in git as $(numfmt --to=iec-i --suffix=B "$stored")."
 
@@ -342,7 +320,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: bats-core/bats-action@77d6fb60505b4d0d1d73e48bd035b55074bbfb43 # v4.0.0
+      - uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # v4.1.0
         id: setup-bats
         with:
           # The action downloads each library from GitHub and only authenticates
@@ -383,8 +361,10 @@ jobs:
       check_openapi_breaking_changes: ${{ needs.planner.outputs.elixir_changed == 'true' }}
     secrets: inherit
     permissions:
+      contents: read
       checks: write # dorny/test-reporter
       pull-requests: write # breaking OpenAPI changes comment
+      security-events: write # trivy SARIF upload from setup-mise
 
   rust:
     needs: planner
@@ -396,10 +376,10 @@ jobs:
       id-token: write # OIDC auth
       security-events: write # trivy SARIF upload from setup-mise
 
-  tauri:
+  gui-client:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'tauri')
-    uses: ./.github/workflows/_tauri.yml
+    if: contains(needs.planner.outputs.jobs_to_run, 'gui-client')
+    uses: ./.github/workflows/_gui-client.yml
     secrets: inherit
     permissions:
       contents: write # release draft and build artifact uploads
@@ -438,10 +418,10 @@ jobs:
       packages: write # push Docker images to GHCR
       security-events: write # upload Trivy SARIF results
 
-  data-plane:
+  headless-client:
     needs: planner
     if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
-    uses: ./.github/workflows/_data-plane.yml
+    uses: ./.github/workflows/_headless-client.yml
     secrets: inherit
     permissions:
       contents: write # create/update GitHub releases
@@ -449,10 +429,45 @@ jobs:
       packages: write # push Docker images to GHCR
       security-events: write # upload Trivy SARIF results
     with:
-      # Build debug/ on PRs and merge group, no prefix for production release images
-      image_prefix: ${{ ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'debug') || '' }}
-      profile: ${{ inputs.profile || 'debug' }}
-      stage: ${{ inputs.stage || 'debug' }}
+      flavour: debug
+
+  gateway:
+    needs: planner
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    uses: ./.github/workflows/_gateway.yml
+    secrets: inherit
+    permissions:
+      contents: write # create/update GitHub releases
+      id-token: write # OIDC auth
+      packages: write # push Docker images to GHCR
+      security-events: write # upload Trivy SARIF results
+    with:
+      flavour: debug
+
+  relay:
+    needs: planner
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    uses: ./.github/workflows/_relay.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write # OIDC auth
+      packages: write # push Docker images to GHCR
+      security-events: write # upload Trivy SARIF results
+    with:
+      flavour: debug
+
+  otel-ingest-proxy:
+    needs: planner
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    uses: ./.github/workflows/_otel-ingest-proxy.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write # OIDC auth
+      security-events: write # trivy SARIF upload from setup-mise
+    with:
+      flavour: debug
 
   loadtest:
     needs: planner
@@ -465,7 +480,7 @@ jobs:
 
   integration-tests:
     uses: ./.github/workflows/_integration_tests.yml
-    needs: [control-plane, data-plane]
+    needs: [control-plane, headless-client, gateway, relay]
     secrets: inherit
     permissions:
       contents: read
@@ -474,24 +489,24 @@ jobs:
     with:
       id: integration
       api_fuzz: true
-      gateway_image: ${{ needs.data-plane.outputs.gateway_image }}
-      client_image: ${{ needs.data-plane.outputs.client_image }}
-      relay_image: ${{ needs.data-plane.outputs.relay_image }}
-      http_test_server_image: ${{ needs.data-plane.outputs.http_test_server_image }}
+      gateway_scripts: true
+      gateway_image: ${{ needs.gateway.outputs.gateway_image }}
+      client_image: ${{ needs.headless-client.outputs.client_image }}
+      relay_image: ${{ needs.relay.outputs.relay_image }}
 
   compatibility-tests:
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         client:
-          - image: ${{ needs.data-plane.outputs.client_image }}
+          - image: ${{ needs.headless-client.outputs.client_image }}
             tag: ${{ github.sha }}
             ci-name: sha
           - image: "ghcr.io/firezone/client"
             tag: "latest"
             ci-name: latest
         gateway:
-          - image: ${{ needs.data-plane.outputs.gateway_image }}
+          - image: ${{ needs.gateway.outputs.gateway_image }}
             tag: ${{ github.sha }}
             ci-name: sha
           - image: "ghcr.io/firezone/gateway"
@@ -503,7 +518,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     name: compatibility-tests-client(${{ matrix.client.ci-name }})-gateway(${{ matrix.gateway.ci-name }})
     uses: ./.github/workflows/_integration_tests.yml
-    needs: [control-plane, data-plane]
+    needs: [control-plane, headless-client, gateway, relay]
     secrets: inherit
     permissions:
       contents: read
@@ -530,5 +545,5 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           parallel-finished: true
-          carryforward: portal,rust-test-Linux,rust-test-macOS,rust-test-Windows,rust-fuzz-ip-packet,rust-fuzz-relay-proto,rust-fuzz-tunnel-proto,rust-fuzz-x509-claims,swift-test,kotlin-test,kotlin-emulator
+          carryforward: portal,rust-test-Linux,rust-test-macOS,rust-test-Windows,rust-fuzz-ip-packet,rust-fuzz-relay,rust-fuzz-tunnel,rust-fuzz-managed-certificate-claims,swift-test,kotlin-test,kotlin-emulator
           fail-on-error: false # Make CI less flaky

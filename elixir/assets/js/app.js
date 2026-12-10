@@ -14,7 +14,9 @@ import { DismissableBanner } from "./hooks/dismissable_banner";
 import { ThemeToggle } from "./hooks/theme";
 import { SidebarCollapse } from "./hooks/sidebar_collapse";
 import { DatetimeRangeFilter } from "./hooks/datetime_range_filter";
+import { FiltersMenu } from "./hooks/filters_menu";
 import { PostureJsonEditor } from "./hooks/posture_json_editor";
+import { Turnstile } from "./hooks/turnstile";
 import {
   PageSizePreference,
   getPageSizePreference,
@@ -25,7 +27,9 @@ Hooks.DismissableBanner = DismissableBanner;
 Hooks.ThemeToggle = ThemeToggle;
 Hooks.SidebarCollapse = SidebarCollapse;
 Hooks.DatetimeRangeFilter = DatetimeRangeFilter;
+Hooks.FiltersMenu = FiltersMenu;
 Hooks.PostureJsonEditor = PostureJsonEditor;
+Hooks.Turnstile = Turnstile;
 Hooks.PageSizePreference = PageSizePreference;
 Hooks.SupportForm = {
   mounted() {

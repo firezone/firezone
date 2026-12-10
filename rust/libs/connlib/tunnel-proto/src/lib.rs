@@ -20,6 +20,7 @@ use std::{
 };
 
 mod authorization_rejections;
+mod batch;
 mod cache;
 mod client;
 mod conn_track;
@@ -32,14 +33,12 @@ mod malicious_behaviour;
 pub mod messages;
 pub mod otel;
 mod p2p_control;
-pub mod packet_kind;
 mod peer_store;
 mod portal_connection;
 #[cfg(test)]
 mod proptest;
 mod routing_table;
 mod unique_packet_buffer;
-mod unix_ts;
 pub mod unroutable_packet;
 
 pub const IPV4_TUNNEL: Ipv4Network = match Ipv4Network::new(Ipv4Addr::new(100, 64, 0, 0), 11) {
@@ -55,9 +54,10 @@ pub const IPV6_TUNNEL: Ipv6Network =
 pub use client::dns_config::DnsMapping;
 pub use client::{ClientState, DNS_SENTINELS_V4, DNS_SENTINELS_V6, IPV4_RESOURCES, IPV6_RESOURCES};
 pub use dns::DnsResourceRecord;
-pub use gateway::{DnsResourceNatEntry, GatewayState, ResolveDnsRequest, SiteDnsQuery};
+pub use gateway::{GatewayState, ResolveDnsRequest, SiteDnsQuery};
 #[cfg(feature = "malicious-behaviour")]
 pub use malicious_behaviour::{Guard as MaliciousBehaviourGuard, MaliciousBehaviour};
+pub use otel_instruments::DropReason;
 pub use unroutable_packet::UnroutablePacket;
 
 // TODO: Evaluate moving the data types shared by `tunnel-proto`, `tunnel`, and
@@ -101,6 +101,8 @@ pub enum ClientEvent {
     NoRelays {
         excluded_relay_ids: Vec<RelayId>,
     },
+    /// Another device behind our NAT uses our public socket: we need to move to a new port.
+    SocketTaken,
 }
 
 #[derive(Clone, derive_more::Debug, PartialEq, Eq, Hash)]
@@ -149,6 +151,8 @@ pub enum GatewayEvent {
     NoRelays {
         excluded_relay_ids: Vec<RelayId>,
     },
+    /// Another device behind our NAT uses our public socket: we need to move to a new port.
+    SocketTaken,
 }
 
 #[derive(Debug, thiserror::Error)]

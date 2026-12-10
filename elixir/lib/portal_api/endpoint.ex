@@ -1,6 +1,11 @@
 defmodule PortalAPI.Endpoint do
   use Phoenix.Endpoint, otp_app: :portal
 
+  @serializer [
+    {PortalAPI.Sockets.Serializer, "~> 1.0.0"},
+    {Phoenix.Socket.V2.JSONSerializer, "~> 2.0.0"}
+  ]
+
   # Health checks - early in pipeline for fast responses
   plug Portal.Health
 
@@ -22,75 +27,143 @@ defmodule PortalAPI.Endpoint do
     plug Phoenix.CodeReloader
   end
 
-  plug Portal.Plugs.CountryCodeBlocklist
-
   plug Plug.RequestId
   plug PortalAPI.Plugs.PutDynamicRepo
   # TODO: Rework LoggerJSON to use Telemetry and integrate it
   # https://hexdocs.pm/phoenix/Phoenix.Logger.html
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
+
+  # Shorter than the 30s read deadline of connlib, so a connection that died without a close is
+  # gone before its device reconnects.
+  @plain_socket_timeout :timer.seconds(27)
 
   socket "/gateway", PortalAPI.Gateway.Socket,
     websocket: [
       check_origin: :conn,
+      serializer: @serializer,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
       timeout: :timer.seconds(37)
     ],
     longpoll: false,
-    drainer: []
+    drainer: false
 
   socket "/gateway/v2", PortalAPI.Gateway.V2.Socket,
     websocket: [
       check_origin: :conn,
+      serializer: @serializer,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
       timeout: :timer.seconds(37)
     ],
     longpoll: false,
-    drainer: []
+    drainer: false
+
+  socket "/gateway/v3", PortalAPI.Gateway.V3.Socket,
+    websocket: [
+      check_origin: :conn,
+      serializer: @serializer,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: :timer.seconds(37)
+    ],
+    longpoll: false,
+    drainer: false
+
+  socket "/gateway/v4", PortalAPI.Gateway.V4.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
 
   # Client sockets take `:uri` so device trust can tell a connect on the
   # mutual-TLS origin from one on the plain API origin.
   socket "/client", PortalAPI.Client.Socket,
     websocket: [
       check_origin: :conn,
+      serializer: @serializer,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
       timeout: :timer.seconds(37)
     ],
     longpoll: false,
-    drainer: []
+    drainer: false
 
   socket "/client/v2", PortalAPI.Client.V2.Socket,
     websocket: [
       check_origin: :conn,
+      serializer: @serializer,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
       timeout: :timer.seconds(37)
     ],
     longpoll: false,
-    drainer: []
+    drainer: false
 
   socket "/client/v3", PortalAPI.Client.V3.Socket,
     websocket: [
       check_origin: :conn,
+      serializer: @serializer,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
       timeout: :timer.seconds(37)
     ],
     longpoll: false,
-    drainer: []
+    drainer: false
+
+  socket "/client/v4", PortalAPI.Client.V4.Socket,
+    websocket: [
+      check_origin: :conn,
+      serializer: @serializer,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: :timer.seconds(37)
+    ],
+    longpoll: false,
+    drainer: false
+
+  socket "/client/v5", PortalAPI.Client.V5.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
+
+  socket "/device/v1", PortalAPI.Device.Socket,
+    websocket: [
+      check_origin: :conn,
+      serializer: @serializer,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: :timer.seconds(37)
+    ],
+    longpoll: false,
+    drainer: false
 
   socket "/relay", PortalAPI.Relay.Socket,
     websocket: [
       check_origin: :conn,
+      serializer: @serializer,
       connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
       error_handler: {PortalAPI.Sockets, :handle_error, []},
       timeout: :timer.seconds(41)
     ],
     longpoll: false,
-    drainer: []
+    drainer: false
+
+  socket "/relay/v2", PortalAPI.Relay.V2.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
 
   plug :fetch_user_agent
 
@@ -104,6 +177,11 @@ defmodule PortalAPI.Endpoint do
       _ -> conn
     end
   end
+
+  # Flow-log uploads are high-volume; telemetry already counts them.
+  @doc false
+  def log_level(%Plug.Conn{path_info: ["ingestion" | _]}), do: :debug
+  def log_level(%Plug.Conn{}), do: :info
 
   def put_hsts_header(conn, _opts) do
     scheme =

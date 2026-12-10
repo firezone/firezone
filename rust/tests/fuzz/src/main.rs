@@ -20,14 +20,15 @@ fn main() -> Result<()> {
 
     let target: fn(&[u8]) = match cli.target {
         Target::IpPacket => |data| with_input(data, targets::ip_packet::test),
-        Target::RelayProto => |data| with_input(data, targets::relay_proto::test),
-        Target::TunnelProto => targets::tunnel_proto::test,
-        Target::X509Claims => |data| with_input(data, targets::x509_claims::test),
+        Target::Relay => |data| simulation::run_relay(data, *START_TIME),
+        Target::Tunnel => |data| simulation::run_tunnel(data, *START_TIME),
+        Target::ManagedCertificateClaims => {
+            |data| with_input(data, targets::managed_certificate_claims::test)
+        }
     };
     if cli.replay.is_empty() {
         cfg_select! {
             fuzzing => {
-                fuzz::feedback::prepare_runtime();
                 afl::fuzz(true, target);
 
                 return Ok(());
@@ -55,6 +56,7 @@ fn main() -> Result<()> {
         "Replayed {iterations} inputs in {elapsed:.6}s ({:.2} iterations/sec)",
         iterations as f64 / elapsed
     );
+    println!("Randomness fingerprint: {:016x}", seeded_rng::fingerprint());
 
     Ok(())
 }
@@ -90,9 +92,9 @@ struct Cli {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum Target {
     IpPacket,
-    RelayProto,
-    TunnelProto,
-    X509Claims,
+    Relay,
+    Tunnel,
+    ManagedCertificateClaims,
 }
 
 fn load_inputs(paths: Vec<PathBuf>) -> Result<Vec<(PathBuf, Vec<u8>)>> {
@@ -136,9 +138,9 @@ mod tests {
 
     #[test]
     fn target_without_replay_selects_fuzzing() {
-        let cli = Cli::try_parse_from(["fuzz", "tunnel-proto"]).unwrap();
+        let cli = Cli::try_parse_from(["fuzz", "tunnel"]).unwrap();
 
-        assert_eq!(cli.target, Target::TunnelProto);
+        assert_eq!(cli.target, Target::Tunnel);
         assert!(cli.replay.is_empty());
         assert_eq!(cli.repeat, 1);
     }

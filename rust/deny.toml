@@ -259,12 +259,8 @@ skip = [
     "cargo-platform",
     "cargo_metadata",
     "cipher", # See `block-buffer`: chacha20 0.10 uses 0.5; aes and cbc (via dbus-secret-service) are on 0.4.
-    "core-foundation", # hickory 0.26 ships system-configuration 0.7 (core-foundation 0.9); tauri/reqwest/etc. are on 0.10.
     "cpufeatures", # See `block-buffer`: chacha20 0.10, sha2 0.11 and curve25519-dalek 5 use 0.3; aes and sha1 are on 0.2.
     "crypto-common", # See `block-buffer`: pulled by sanstun's crypto crates (0.2 vs 0.1 elsewhere).
-    "darling", # serde_with 3.23+ uses darling 0.24 (syn 3); ingot-macros 0.2 is on 0.23. Build-time only, as both are proc-macros.
-    "darling_core",
-    "darling_macro",
     "digest", # See `block-buffer`: pulled by sanstun's crypto crates (0.11 vs 0.10 elsewhere).
     "dirs", # tauri 2.12 is on dirs 7; native-dialog 0.9 and the workspace are still on 6.
     "getrandom",
@@ -277,15 +273,18 @@ skip = [
     "jni", # hickory 0.26 uses jni 0.22 for Android DNS; tauri/tao/wry/rustls-platform-verifier/ndk still on 0.21. not a problem as they land in different binaries (Android client vs gateway)
     "jni-sys",
     "libloading",
+    "lock_api", # See `parking_lot`; dashmap 6 also depends on 0.4 directly (and `parking_lot_core` 0.9).
     "mach2", # smbios-lib 0.9.4 uses mach2 0.6; its own io-kit-sys 0.5 dependency is still on 0.5.
-    "nix",
     "nom",
     "object",
+    "parking_lot", # arboard, hickory, moka, string_cache, tao and tracing-subscriber are still on 0.12.
+    "parking_lot_core",
     "png",
     "proc-macro-crate",
     "rand",
     "rand_core",
     "serde_spanned",
+    "sha1", # `is` 0.12 uses 0.11; axum, tungstenite and stun_codec still pull 0.10.
     "sha2", # workspace is on 0.11; tauri (tauri-codegen, wry) and dbus-secret-service still pull 0.10.
     "syn",
     "thiserror",

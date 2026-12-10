@@ -17,20 +17,20 @@ fi
 # (invoked from scripts/open-version-bump-pr.sh during a release) and consumed by
 # the bump (`version`).
 # Keep blank lines between components so concurrent release bumps merge cleanly.
-current_apple_client_version="1.5.23"
-next_apple_client_version="1.5.24"
+current_apple_client_version="1.5.25"
+next_apple_client_version="1.6.0"
 
-current_android_client_version="1.5.17"
-next_android_client_version="1.5.18"
+current_android_client_version="1.5.19"
+next_android_client_version="1.6.0"
 
-current_gui_client_version="1.5.20"
-next_gui_client_version="1.5.21"
+current_gui_client_version="1.5.22"
+next_gui_client_version="1.6.0"
 
-current_headless_client_version="1.5.15"
-next_headless_client_version="1.5.16"
+current_headless_client_version="1.5.17"
+next_headless_client_version="1.6.0"
 
-current_gateway_version="1.6.4"
-next_gateway_version="1.6.5"
+current_gateway_version="1.6.6"
+next_gateway_version="1.6.7"
 
 function cargo_update_workspace() {
     pushd rust >/dev/null
@@ -49,20 +49,17 @@ function update_version_marker() {
     done
 }
 
-function update_gateway_checksum_marker() {
-    local marker="$1"
-    local checksum="$2"
-    local file="$3"
-
-    sed "${SEDARG[@]}" -e "/${marker}/{n;s/[0-9a-f]\{64\}/${checksum}/g;}" "$file"
-}
-
 function update_gateway_checksums() {
     local version="$1"
     local x86_64_checksum="$2"
     local aarch64_checksum="$3"
     local armv7_checksum="$4"
     local installer="scripts/gateway-systemd-install.sh"
+
+    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Invalid gateway version: $version" >&2
+        exit 1
+    fi
 
     for checksum in "$x86_64_checksum" "$aarch64_checksum" "$armv7_checksum"; do
         if [[ ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
@@ -71,9 +68,9 @@ function update_gateway_checksums() {
         fi
     done
 
-    update_gateway_checksum_marker "mark:gateway-x86_64-sha256" "$x86_64_checksum" "$installer"
-    update_gateway_checksum_marker "mark:gateway-aarch64-sha256" "$aarch64_checksum" "$installer"
-    update_gateway_checksum_marker "mark:gateway-armv7-sha256" "$armv7_checksum" "$installer"
+    # Replace any existing row for this version, then add it at the top of the table.
+    sed "${SEDARG[@]}" -e "/^${version//./\\.} /d" "$installer"
+    sed "${SEDARG[@]}" -e "/^GATEWAY_CHECKSUMS=\"\$/a\\"$'\n'"$version $x86_64_checksum $aarch64_checksum $armv7_checksum" "$installer"
 }
 
 function update_version_variables() {
@@ -171,7 +168,7 @@ function android() {
 # We support Windows and Linux with a single build workflow.
 #
 # Instructions:
-# 1. Run the `Tauri` workflow from `main`. This will push new release assets to
+# 1. Run the `Build GUI client` workflow from `main`. This will push new release assets to
 #    the drafted release on GitHub.
 # 2. Perform any final QA testing on the new release assets, then publish the
 #    release.

@@ -8,11 +8,11 @@ mod client_identity;
 mod fd;
 mod platform;
 
-// Links the `x509claims` UniFFI scaffolding into `libconnlib`, so that one Rust
+// Links the `managedcertificateclaims` UniFFI scaffolding into `libconnlib`, so that one Rust
 // library serves both namespaces. A binary can only carry a single Rust staticlib
 // without duplicating the runtime, so the bindings ship inside `libconnlib` instead
 // of a second library.
-use x509claims as _;
+use managedcertificateclaims as _;
 
 use crate::fd::RawFd;
 
@@ -29,8 +29,9 @@ use backoff::ExponentialBackoffBuilder;
 use ip_network::IpNetwork;
 use itertools::Itertools as _;
 use logging::sentry_layer;
-use phoenix_channel::{LoginUrl, PhoenixChannel, get_user_agent};
+use opentelemetry::KeyValue;
 use platform::RELEASE;
+use portal_socket::{LoginUrl, PortalSocket, get_user_agent};
 use secrecy::SecretString;
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use telemetry::analytics;
@@ -42,7 +43,6 @@ uniffi::setup_scaffolding!();
 #[derive(uniffi::Object)]
 pub struct Session {
     inner: client_shared::Session,
-    runtime: Option<tokio::runtime::Runtime>,
     uploader: Option<flow_log_upload::Uploader>,
 }
 
@@ -362,10 +362,8 @@ pub fn connect_apple(
         udp_socket_factory,
     )?;
 
-    let runtime = connection.session.runtime.as_ref().context("No runtime")?;
     // SAFETY: NetworkExtension owns the descriptor and keeps it open for the session.
-    let tun = unsafe { platform::Tun::from_fd(tun_fd, runtime.handle()) }
-        .context("Failed to create new Tun")?;
+    let tun = unsafe { platform::Tun::from_fd(tun_fd) }.context("Failed to create new Tun")?;
     connection.session.inner.set_tun(Box::new(tun));
 
     Ok(connection)
@@ -486,6 +484,12 @@ impl Session {
 
         self.inner.reset(reason)
     }
+
+    pub fn set_force_relayed_connections(&self, enabled: bool) {
+        tracing::debug!(enabled, "Received set_force_relayed_connections command");
+
+        self.inner.set_force_relayed_connections(enabled);
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -496,10 +500,9 @@ impl Session {
 
         tracing::debug!("Received set_tun command");
 
-        let runtime = self.runtime.as_ref().context("No runtime")?;
         // SAFETY: Android transfers ownership of an open descriptor via `detachFd`.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        let tun = platform::Tun::new(fd, runtime.handle()).context("Failed to create new Tun")?;
+        let tun = platform::Tun::new(fd).context("Failed to create new Tun")?;
 
         self.inner.set_tun(Box::new(tun));
 
@@ -583,18 +586,18 @@ impl EventStream {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let Some(runtime) = self.runtime.take() else {
-            return;
-        };
-
         self.inner.stop(); // Instruct the event-loop to shut down.
 
-        // Keep the runtime alive so the event-loop can gracefully close its connections.
-        runtime.block_on(async {
-            let _ = tokio::time::timeout(Duration::from_secs(1), self.inner.closed()).await;
-        });
-
-        runtime.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
+        // Give the event-loop a moment to gracefully close its connections.
+        match tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+        {
+            Ok(runtime) => runtime.block_on(async {
+                let _ = tokio::time::timeout(Duration::from_secs(1), self.inner.closed()).await;
+            }),
+            Err(e) => tracing::debug!("Failed to create runtime to await shutdown: {e}"),
+        }
 
         // The event loop spooled its open flows on the way out; flush them.
         if let Some(uploader) = self.uploader.take() {
@@ -623,8 +626,8 @@ fn connect(
     tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
 ) -> Result<Connection, ConnlibError> {
-    // Convert FFI DeviceInfo to internal phoenix_channel::DeviceInfo
-    let device_info = phoenix_channel::DeviceInfo {
+    // Convert FFI DeviceInfo to internal portal_socket::DeviceInfo
+    let device_info = portal_socket::DeviceInfo {
         device_uuid: device_info.device_uuid,
         device_serial: device_info.device_serial,
         identifier_for_vendor: device_info.identifier_for_vendor,
@@ -634,14 +637,14 @@ fn connect(
         .map(SecretString::from)
         .ok_or_else(|| anyhow!("Cannot authenticate without a token"))?;
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .thread_name("connlib")
-        .enable_all()
-        .build()
-        .context("Failed to create tokio runtime")?;
-
     install_rustls_crypto_provider();
+
+    otel_metrics_export::install_meter_provider(|builder| {
+        builder.with_resource(telemetry::otel::default_resource_with([
+            KeyValue::new("service.name", platform::COMPONENT),
+            KeyValue::new("service.version", platform::VERSION),
+        ]))
+    });
 
     // Fail loudly rather than run a session with no logs and no flow-log spool.
     let flow_logs_dir = LOGGER
@@ -674,14 +677,10 @@ fn connect(
     )
     .context("Failed to create login URL")?;
 
-    let _guard = runtime.enter(); // Constructing `PhoenixChannel` requires a runtime context.
-
-    let portal = PhoenixChannel::disconnected(
+    let portal = PortalSocket::disconnected(
         url,
-        Some(token),
+        token,
         get_user_agent(platform::COMPONENT, platform::VERSION),
-        "client",
-        (),
         || {
             ExponentialBackoffBuilder::default()
                 .with_max_elapsed_time(Some(platform::MAX_PARTITION_TIME))
@@ -699,16 +698,18 @@ fn connect(
         uploader
     });
 
+    let metrics_exporter = metrics_exporter(tcp_socket_factory.clone());
+
+    let config = client_shared::SessionConfig::default()
+        .with_internet_resource_active(is_internet_resource_active)
+        .with_additional_host_candidates(additional_host_candidates)
+        .with_flow_logs_dir(flow_logs_dir);
     let (session, events) = client_shared::Session::connect(
         tcp_socket_factory,
         udp_socket_factory,
         portal,
-        is_internet_resource_active,
-        Vec::default(),
-        additional_host_candidates,
-        flow_logs_dir,
-        false,
-        runtime.handle().clone(),
+        config,
+        metrics_exporter,
     );
 
     analytics::new_session(device_id, api_url);
@@ -716,11 +717,45 @@ fn connect(
     Ok(Connection {
         session: Arc::new(Session {
             inner: session,
-            runtime: Some(runtime),
             uploader,
         }),
         events: Arc::new(EventStream(Mutex::new(events))),
     })
+}
+
+/// Returns a handle to the process-wide metrics exporter, which dials with the latest session's socket factory.
+fn metrics_exporter(
+    tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
+) -> otel_metrics_export::ExporterHandle {
+    static EXPORTER: parking_lot::Mutex<Option<otel_metrics_export::Exporter>> =
+        parking_lot::Mutex::new(None);
+    static SOCKET_FACTORY: parking_lot::RwLock<Option<Arc<dyn SocketFactory<TcpSocket>>>> =
+        parking_lot::RwLock::new(None);
+
+    struct LatestSocketFactory;
+
+    impl SocketFactory<TcpSocket> for LatestSocketFactory {
+        fn bind(&self, local: std::net::SocketAddr) -> std::io::Result<TcpSocket> {
+            SOCKET_FACTORY
+                .read()
+                .as_ref()
+                .ok_or(std::io::ErrorKind::NotConnected)?
+                .bind(local)
+        }
+
+        fn reset(&self) {
+            if let Some(factory) = SOCKET_FACTORY.read().as_ref() {
+                factory.reset();
+            }
+        }
+    }
+
+    *SOCKET_FACTORY.write() = Some(tcp_socket_factory);
+
+    EXPORTER
+        .lock()
+        .get_or_insert_with(|| otel_metrics_export::Exporter::spawn(Arc::new(LatestSocketFactory)))
+        .handle()
 }
 
 fn start_telemetry_inner(tcp: Arc<dyn SocketFactory<TcpSocket>>) {
@@ -728,8 +763,6 @@ fn start_telemetry_inner(tcp: Arc<dyn SocketFactory<TcpSocket>>) {
 
     telemetry::configure(tcp);
     telemetry::start("entrypoint", RELEASE, platform::DSN);
-
-    opentelemetry::global::set_meter_provider(telemetry::SentryMeterProvider::default());
 }
 
 #[uniffi::export]
@@ -874,7 +907,7 @@ fn protected_udp_socket_factory(callback: Arc<dyn ProtectSocket>) -> impl Socket
 
 /// Installs the `ring` crypto provider for rustls.
 fn install_rustls_crypto_provider() {
-    let existing = rustls::crypto::ring::default_provider().install_default();
+    let existing = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     if existing.is_err() {
         tracing::debug!("Skipping install of crypto provider because we already have one.");

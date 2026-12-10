@@ -568,9 +568,7 @@ defmodule PortalWeb.GettingStarted do
   attr :gateway_env, :list, required: true
   attr :target, :any, required: true
 
-  # Each method in as few steps as it allows. The Debian package asks for the token
-  # interactively, so connecting it is its own line: pasted together with the
-  # install commands, the lines after it would be read as the token.
+  # Each method in as few steps as it allows.
   defp gateway_install(assigns) do
     assigns = assign(assigns, tabs: @deploy_tabs)
 
@@ -583,12 +581,12 @@ defmodule PortalWeb.GettingStarted do
         <Core.code_block
           id="getting-started-gateway-debian-install"
           class="text-xs rounded"
-        >{SiteComponents.gateway_debian_install_commands(@gateway_env) |> String.trim()}</Core.code_block>
+        >{SiteComponents.gateway_debian_install_commands(@gateway_env)}</Core.code_block>
         <p class="pt-1 text-xs text-body">2. Connect it, and paste this token when asked:</p>
         <Core.code_block
           id="getting-started-gateway-debian-connect"
           class="text-xs rounded"
-        >sudo firezone-gateway authenticate && sudo firezone-gateway enable-service</Core.code_block>
+        >{SiteComponents.gateway_debian_connect_command()}</Core.code_block>
         <Core.code_block
           id="getting-started-gateway-debian-token"
           class="text-xs rounded"
@@ -1316,6 +1314,7 @@ defmodule PortalWeb.GettingStarted do
     alias Portal.Resource
     alias Portal.Safe
     alias Portal.Site
+    alias Portal.SiteDevice
 
     @default_site_name "Default Site"
 
@@ -1335,7 +1334,17 @@ defmodule PortalWeb.GettingStarted do
       devices =
         from(d in Device, as: :devices)
         |> where([devices: d], d.type == :client)
-        |> where([devices: d], d.actor_id == ^subject.actor.id)
+        |> where(
+          [devices: d],
+          exists(
+            from(da in Portal.DeviceActor,
+              where:
+                da.account_id == parent_as(:devices).account_id and
+                  da.device_id == parent_as(:devices).id and
+                  da.actor_id == ^subject.actor.id
+            )
+          )
+        )
         |> where([devices: d], d.id in ^ids)
         |> Safe.scoped(subject)
         |> Safe.all()
@@ -1514,7 +1523,11 @@ defmodule PortalWeb.GettingStarted do
     defp pending_gateway(gateway_id, site_id, subject) do
       from(d in Device, as: :devices)
       |> where([devices: d], d.id == ^gateway_id and d.type == :gateway)
-      |> where([devices: d], d.site_id == ^site_id and is_nil(d.firezone_id))
+      |> join(:inner, [devices: d], sd in SiteDevice,
+        on: sd.account_id == d.account_id and sd.device_id == d.id,
+        as: :site_device
+      )
+      |> where([devices: d, site_device: sd], sd.site_id == ^site_id and is_nil(d.firezone_id))
       |> Safe.scoped(subject)
       |> Safe.one()
       |> case do

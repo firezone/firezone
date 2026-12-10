@@ -13,10 +13,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   inherit (fzLib) src;
   sourceRoot = "rust/gui-client";
 
-  pnpmLock = callPackage ./pnpm-lock.nix { } (fzLib.src + "/gui-client/pnpm-lock.yaml");
+  pnpmRegistry = callPackage ./pnpm-registry.nix { } (fzLib.src + "/gui-client/pnpm-lock.yaml");
 
   # nixpkgs packages pnpm by major version only, not the exact patch in
-  # rust/.tool-versions. Bump pnpm_10 here if that file's pnpm major changes.
+  # rust/gui-client/mise.toml. Bump pnpm_10 here if that file's pnpm major changes.
   nativeBuildInputs = [
     nodejs
     pnpm_10
@@ -35,9 +35,18 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   configurePhase = ''
     runHook preConfigure
 
-    cp --no-preserve=mode $pnpmLock pnpm-lock.yaml
     export HOME=$TMPDIR
-    pnpm install --offline --ignore-scripts --frozen-lockfile --store-dir "$TMPDIR/pnpm-store"
+
+    node ${./pnpm-registry.mjs} $pnpmRegistry "$TMPDIR/registry-port" &
+    registryPid=$!
+    while [ ! -s "$TMPDIR/registry-port" ]; do
+      kill -0 $registryPid
+      sleep 0.1
+    done
+
+    npm_config_registry="http://127.0.0.1:$(cat "$TMPDIR/registry-port")/" \
+      pnpm install --ignore-scripts --frozen-lockfile --store-dir "$TMPDIR/pnpm-store"
+    kill $registryPid
     patchShebangs node_modules/{*,.*}
 
     runHook postConfigure

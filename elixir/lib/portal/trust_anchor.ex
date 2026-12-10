@@ -3,8 +3,10 @@ defmodule Portal.TrustAnchor do
   import Ecto.Changeset
   import Portal.Changeset, only: [trim_change: 2]
 
+  alias Portal.Authentication.Subject
   alias Portal.Crypto.X509
   alias Portal.TrustAnchorCertificate
+  alias __MODULE__.Database
 
   @primary_key false
   @foreign_key_type :binary_id
@@ -16,10 +18,18 @@ defmodule Portal.TrustAnchor do
   @cert_min_bytes 64
   @cert_max_bytes 16_384
 
+  # Caps on what an account can hold, so the anchors and certificates checked
+  # on every connect and sent with each account stay bounded. One anchor may
+  # carry a whole bundle, so certificates are capped account-wide as well as
+  # anchors. The system anchor is Firezone's and never counts.
+  @max_trust_anchors 10
+  @max_certificates 20
+
   @type t :: %__MODULE__{
           id: Ecto.UUID.t(),
           account_id: Ecto.UUID.t(),
           name: String.t(),
+          system: boolean(),
           certs: [binary()],
           certificates: [TrustAnchorCertificate.t()],
           inserted_at: DateTime.t(),
@@ -31,6 +41,8 @@ defmodule Portal.TrustAnchor do
     field :id, :binary_id, primary_key: true, autogenerate: true
 
     field :name, :string
+    # The account's Firezone device CA. Firezone creates and keeps it; nobody edits it.
+    field :system, :boolean, default: false
 
     # Write-only input: raw PEM/base64/DER blobs as pasted or uploaded by the
     # admin. Normalized at write time into individual `certificates` rows
@@ -44,6 +56,7 @@ defmodule Portal.TrustAnchor do
 
   def changeset(%Ecto.Changeset{} = changeset) do
     changeset
+    |> validate_not_system()
     |> trim_change(:name)
     |> validate_required([:name])
     |> validate_length(:name, max: 255)
@@ -52,6 +65,88 @@ defmodule Portal.TrustAnchor do
     |> unique_constraint(:name, name: :trust_anchors_account_id_name_index)
     |> assoc_constraint(:account)
   end
+
+  @doc """
+  Inserts the trust anchor in `changeset` into the subject's account, refusing
+  it when it would take the account past the anchor or certificate cap.
+  """
+  @spec insert(Ecto.Changeset.t(), Subject.t()) ::
+          {:ok, t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+  def insert(%Ecto.Changeset{} = changeset, %Subject{} = subject) do
+    Database.with_limits_lock(subject, fn ->
+      changeset
+      |> validate_limits(subject)
+      |> Database.insert(subject)
+    end)
+  end
+
+  @doc """
+  Updates the trust anchor in `changeset`, refusing an edit that adds
+  certificates past the account's certificate cap.
+  """
+  @spec update(Ecto.Changeset.t(), Subject.t()) ::
+          {:ok, t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+  def update(%Ecto.Changeset{} = changeset, %Subject{} = subject) do
+    Database.with_limits_lock(subject, fn ->
+      changeset
+      |> validate_limits(subject)
+      |> Database.update(subject)
+    end)
+  end
+
+  @doc """
+  Adds an error to `changeset` when saving it would take the subject's account
+  past the anchor or certificate cap. Only `insert/2` and `update/2` check this
+  under the account's lock; call it directly only to show the errors early.
+
+  An account that is already over a cap keeps working: only a new anchor, or an
+  edit that adds certificates, is refused.
+  """
+  @spec validate_limits(Ecto.Changeset.t(), Subject.t()) :: Ecto.Changeset.t()
+  def validate_limits(%Ecto.Changeset{} = changeset, %Subject{} = subject) do
+    if get_field(changeset, :system) do
+      changeset
+    else
+      changeset
+      |> validate_trust_anchor_limit(subject)
+      |> validate_certificate_limit(subject)
+    end
+  end
+
+  defp validate_trust_anchor_limit(%Ecto.Changeset{data: %__MODULE__{} = data} = changeset, subject)
+       when data.__meta__.state == :built do
+    if Database.count_trust_anchors(subject) >= @max_trust_anchors do
+      add_error(changeset, :name, "an account may have at most #{@max_trust_anchors} trust anchors")
+    else
+      changeset
+    end
+  end
+
+  defp validate_trust_anchor_limit(changeset, _subject), do: changeset
+
+  defp validate_certificate_limit(%Ecto.Changeset{data: %__MODULE__{} = data} = changeset, subject) do
+    case get_change(changeset, :certs) do
+      certs when is_list(certs) ->
+        trust_anchor_id = if data.__meta__.state == :loaded, do: data.id
+        {others, own} = Database.count_certificates(subject, trust_anchor_id)
+
+        if length(certs) > own and others + length(certs) > @max_certificates do
+          add_error(changeset, :certs, "an account may have at most #{@max_certificates} CA certificates")
+        else
+          changeset
+        end
+
+      _other ->
+        changeset
+    end
+  end
+
+  defp validate_not_system(%Ecto.Changeset{data: %__MODULE__{system: true} = data} = changeset)
+       when data.__meta__.state == :loaded do
+    add_error(changeset, :base, "is managed by Firezone")
+  end
+
+  defp validate_not_system(changeset), do: changeset
 
   defp validate_cert_presence(changeset, field) do
     if field_has_errors?(changeset, field) do
@@ -220,20 +315,41 @@ defmodule Portal.TrustAnchor do
     add_error(changeset, field, "invalid certificate")
   end
 
+  # Certificates that are already on the anchor keep their rows, so an edit that
+  # does not remove a certificate does not delete one either.
   defp build_certificate_changesets(changeset, normalized_certs) do
     account_id = resolve_account_id(changeset)
+    existing = existing_certificates_by_fingerprint(changeset.data)
 
     Enum.map(normalized_certs, fn der ->
       fingerprint = Base.encode16(:crypto.hash(:sha256, der), case: :lower)
 
-      %TrustAnchorCertificate{}
-      |> cast(
-        %{pem: X509.pem_encode(der), fingerprint: fingerprint, account_id: account_id},
-        [:pem, :fingerprint, :account_id]
-      )
-      |> TrustAnchorCertificate.changeset()
+      case Map.fetch(existing, fingerprint) do
+        {:ok, certificate} ->
+          certificate
+
+        :error ->
+          %TrustAnchorCertificate{}
+          |> cast(
+            %{
+              pem: X509.pem_encode(der),
+              fingerprint: fingerprint,
+              account_id: account_id,
+              system: get_field(changeset, :system)
+            },
+            [:pem, :fingerprint, :account_id, :system]
+          )
+          |> TrustAnchorCertificate.changeset()
+      end
     end)
   end
+
+  defp existing_certificates_by_fingerprint(%__MODULE__{certificates: certificates})
+       when is_list(certificates) do
+    Map.new(certificates, &{&1.fingerprint, &1})
+  end
+
+  defp existing_certificates_by_fingerprint(_trust_anchor), do: %{}
 
   defp resolve_account_id(changeset) do
     case get_field(changeset, :account_id) do
@@ -254,5 +370,63 @@ defmodule Portal.TrustAnchor do
 
   defp field_has_errors?(changeset, field) do
     Keyword.has_key?(changeset.errors, field)
+  end
+
+  defmodule Database do
+    import Ecto.Query
+    alias Portal.{Safe, TrustAnchor, TrustAnchorCertificate}
+
+    # The counts are only good while nobody else can add an anchor or a
+    # certificate to the account, so every capped save in the account takes this
+    # lock first and holds it until it commits.
+    def with_limits_lock(subject, fun) do
+      Safe.transact(fn ->
+        {:ok, _} =
+          Safe.unscoped()
+          |> Safe.query("SELECT pg_advisory_xact_lock($1)", [limits_lock_key(subject.account.id)])
+
+        fun.()
+      end)
+    end
+
+    defp limits_lock_key(account_id) do
+      <<key::signed-64, _::binary>> = :crypto.hash(:sha256, "trust_anchor_limits:" <> account_id)
+      key
+    end
+
+    def insert(changeset, subject), do: changeset |> Safe.scoped(subject) |> Safe.insert()
+
+    def update(changeset, subject), do: changeset |> Safe.scoped(subject) |> Safe.update()
+
+    def count_trust_anchors(subject) do
+      from(t in TrustAnchor, where: not t.system)
+      |> Safe.scoped(subject)
+      |> Safe.aggregate(:count)
+    end
+
+    # The account's certificates on other anchors, and those on the anchor
+    # being saved, which its new certificates replace rather than add to.
+    def count_certificates(subject, nil), do: {count_other_certificates(subject, nil), 0}
+
+    def count_certificates(subject, trust_anchor_id) do
+      own =
+        from(c in TrustAnchorCertificate, where: c.trust_anchor_id == ^trust_anchor_id)
+        |> Safe.scoped(subject)
+        |> Safe.aggregate(:count)
+
+      {count_other_certificates(subject, trust_anchor_id), own}
+    end
+
+    defp count_other_certificates(subject, trust_anchor_id) do
+      from(c in TrustAnchorCertificate, where: not c.system)
+      |> exclude_trust_anchor(trust_anchor_id)
+      |> Safe.scoped(subject)
+      |> Safe.aggregate(:count)
+    end
+
+    defp exclude_trust_anchor(queryable, nil), do: queryable
+
+    defp exclude_trust_anchor(queryable, trust_anchor_id),
+      do: where(queryable, [c], c.trust_anchor_id != ^trust_anchor_id)
   end
 end

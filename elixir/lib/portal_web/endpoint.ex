@@ -31,8 +31,6 @@ defmodule PortalWeb.Endpoint do
   plug PortalWeb.Plugs.PutSTSHeader
   plug PortalWeb.Plugs.PutSecurityHeaders
 
-  plug Portal.Plugs.CountryCodeBlocklist
-
   plug Plug.RequestId
   plug PortalWeb.Plugs.PutDynamicRepo
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
@@ -44,7 +42,8 @@ defmodule PortalWeb.Endpoint do
     gzip: true,
     only: PortalWeb.static_paths(),
     # allows serving digested files at the root
-    only_matching: ["site", "favicon"]
+    only_matching: ["site", "favicon"],
+    content_types: %{"apple-app-site-association" => "application/json"}
 
   # Code reloading can be explicitly enabled under the
   # :code_reloader configuration of your endpoint.
@@ -81,7 +80,7 @@ defmodule PortalWeb.Endpoint do
       ]
     ],
     longpoll: false,
-    drainer: []
+    drainer: false
 
   def cookie_signing_salt do
     Portal.Config.fetch_env!(:portal, :cookie_signing_salt)

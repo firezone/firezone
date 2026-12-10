@@ -9,17 +9,22 @@ defmodule PortalAPI.Schemas.Client do
              for: Portal.Device,
              internal: [
                :account_id,
+               :key_hash,
+               :enrolled_token_id,
+               :actor,
                :attested?,
+               :attested_until,
+               :certificate_until,
+               :trust_anchor_ids,
                :posture,
-               :client_token_id,
+               :token_id,
                :firezone_id_merged?,
-               :gateway_token_id,
                :gateway_token_rotated_at,
                :inserted_at,
                :last_attested_cert_issuer,
                :online?,
+               :proto_range,
                :provisioned_token,
-               :site_id,
                :type
              ]}
     OpenApiSpex.schema(%{
@@ -46,7 +51,9 @@ defmodule PortalAPI.Schemas.Client do
           example: "6ecc106b-75c1-48a5-846c-14782180c1ff",
           type: :string,
           format: :uuid,
-          description: "Actor ID"
+          description:
+            "ID of the Actor who connected from this Client most recently. " <>
+              "`00000000-0000-0000-0000-000000000000` when none of its Actors remain."
         },
         name: %Schema{
           example: "John's Macbook Air",

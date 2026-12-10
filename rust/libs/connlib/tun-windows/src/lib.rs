@@ -19,7 +19,6 @@ impl Io {
         name: impl Into<String>,
         adapter: &Arc<wintun::Adapter>,
         should_coalesce_tcp: fn() -> bool,
-        runtime: &tokio::runtime::Handle,
     ) -> Result<Self> {
         let capacity = ring_capacity_override()
             .inspect_err(|e| {
@@ -34,12 +33,7 @@ impl Io {
             .start_session(capacity)
             .with_context(|| format!("Failed to start session with capacity {capacity}"))?;
 
-        Self::with_device(
-            name,
-            Session(Arc::new(session)),
-            should_coalesce_tcp,
-            runtime,
-        )
+        Self::with_device(name, Session(Arc::new(session)), should_coalesce_tcp)
     }
 
     /// Starts the worker threads on a device other than a Wintun session, such as an in-memory
@@ -48,7 +42,6 @@ impl Io {
         name: impl Into<String>,
         device: D,
         should_coalesce_tcp: fn() -> bool,
-        runtime: &tokio::runtime::Handle,
     ) -> Result<Self>
     where
         D: Device + Clone,
@@ -57,7 +50,6 @@ impl Io {
         let recv_device = device.clone();
 
         let workers = tun::Workers::spawn(
-            runtime,
             move |outbound_rx| {
                 send_worker(outbound_rx, send_device, should_coalesce_tcp);
 
@@ -169,11 +161,18 @@ fn copy_packet(pkt: &wintun::Packet, buf: &mut [u8]) -> Option<usize> {
 }
 
 fn io_error(e: wintun::Error) -> io::Error {
-    if let wintun::Error::Io(e) = e {
-        return e;
+    // See <https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499->.
+    const ERROR_BUFFER_OVERFLOW: i32 = 0x6F;
+
+    let wintun::Error::Io(e) = e else {
+        return io::Error::other(e);
+    };
+
+    if e.raw_os_error() == Some(ERROR_BUFFER_OVERFLOW) {
+        return io::Error::new(io::ErrorKind::StorageFull, e);
     }
 
-    io::Error::other(e)
+    e
 }
 
 impl tun::Tun for Io {
@@ -282,9 +281,10 @@ fn send_worker<D>(mut packet_rx: tun::OutboundRx, device: D, should_coalesce_tcp
 where
     D: Device,
 {
-    let batch_size_histogram = otel_instruments::network_packets_batch_count();
+    let batch_size_histogram = otel_instruments::network_packet_batch_count();
     let write_retry_histogram = otel_instruments::network_retries();
-    let dropped_packets_counter = otel_instruments::network_packet_dropped();
+    let dropped_packets_counter = otel_instruments::DroppedPackets::new();
+    let packet_counter = otel_instruments::network_packet_count();
 
     let mut tcp_coalescer = PacketCoalescer::new([Protocol::Tcp], ChecksumMode::Complete);
     let mut passthrough = PacketCoalescer::passthrough();
@@ -304,6 +304,8 @@ where
             coalescer.enqueue(packet);
         }
 
+        let mut transmitted = otel_instruments::TunPacketCounts::transmit(&packet_counter);
+
         'next_packet: for packet in coalescer.take().iter() {
             let num_segments = packet.num_segments();
 
@@ -312,6 +314,8 @@ where
             loop {
                 match device.send(packet) {
                     Ok(()) => {
+                        transmitted.record_raw(packet.packet(), num_segments);
+
                         if num_segments > 1 {
                             batch_size_histogram.record(num_segments as u64, &metric_attributes());
                         }
@@ -330,7 +334,12 @@ where
                     }
                     Err(e) => {
                         record_write_retries(&write_retry_histogram, attempt);
-                        dropped_packets_counter.add(num_segments as u64, &drop_attributes(&e));
+                        dropped_packets_counter.record_error(
+                            otel_instruments::Interface::Tun,
+                            otel_instruments::Direction::Transmit,
+                            &e,
+                            num_segments,
+                        );
 
                         if is_ring_full(&e) {
                             // The ring buffer is still full after all retries; dropping is by design, like for any congested network device.
@@ -353,10 +362,7 @@ where
 ///
 /// Dropping in this case is expected back-pressure; any other error is a genuine failure.
 fn is_ring_full(e: &io::Error) -> bool {
-    // See <https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499->.
-    const ERROR_BUFFER_OVERFLOW: i32 = 0x6F;
-
-    e.raw_os_error() == Some(ERROR_BUFFER_OVERFLOW)
+    e.kind() == io::ErrorKind::StorageFull
 }
 
 /// Briefly back off after a full ring buffer before trying again.
@@ -388,16 +394,6 @@ fn metric_attributes() -> [KeyValue; 2] {
     [
         KeyValue::new("system.device", "tun"),
         KeyValue::new("network.io.direction", "transmit"),
-    ]
-}
-
-/// Attributes for a dropped packet, including the OS error code so ring-full
-/// drops can be told apart from other write failures.
-fn drop_attributes(e: &io::Error) -> [KeyValue; 3] {
-    [
-        KeyValue::new("system.device", "tun"),
-        KeyValue::new("network.io.direction", "transmit"),
-        KeyValue::new("error.code", e.raw_os_error().unwrap_or_default() as i64),
     ]
 }
 
@@ -516,13 +512,10 @@ mod tests {
         // SAFETY: the bundled library is Wintun.
         let wintun = unsafe { wintun::load_from_path(WINTUN_DLL) }.unwrap();
         let adapter = wintun::Adapter::create(&wintun, "Firezone Test", "Firezone", None).unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
 
         // Twice, so a session that did not end would fail the second start.
         for _ in 0..2 {
-            let mut io = Io::new("test", &adapter, || true, runtime.handle()).unwrap();
+            let mut io = Io::new("test", &adapter, || true).unwrap();
             let packet = ip_packet::make::udp_packet(
                 std::net::Ipv4Addr::new(100, 64, 0, 1),
                 std::net::Ipv4Addr::new(100, 64, 0, 2),

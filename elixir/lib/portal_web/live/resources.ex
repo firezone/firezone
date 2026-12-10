@@ -16,6 +16,12 @@ defmodule PortalWeb.Resources do
 
   @device_search_refill_threshold 5
 
+  @form_events ~w[change_resource_form submit_resource_form]
+
+  @selected_resource_events ~w[
+    open_grant_form submit_grant disable_policy enable_policy remove_group_access delete_resource
+  ]
+
   def mount(_params, _session, socket) do
     subject = socket.assigns.subject
 
@@ -58,6 +64,7 @@ defmodule PortalWeb.Resources do
         ],
         loader: &load_resources/2
       )
+      |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
   end
@@ -154,6 +161,10 @@ defmodule PortalWeb.Resources do
      |> assign(filter_site: filter_site, selected_resource: nil, selected_groups: [])
      |> assign(resource_state_assigns(socket))}
   end
+
+  defp stale_event?(event, %{resource_form: %{form: nil}}) when event in @form_events, do: true
+  defp stale_event?(event, %{selected_resource: nil}) when event in @selected_resource_events, do: true
+  defp stale_event?(_event, _assigns), do: false
 
   defp resource_state_assigns(socket, overrides \\ []) do
     [
@@ -390,7 +401,7 @@ defmodule PortalWeb.Resources do
           Network endpoints accessible through Firezone.
         </:description>
         <:action>
-          <Navigation.docs_action path="/deploy/resources" />
+          <Navigation.docs_action show_label size="md" path="/deploy/resources" />
           <Form.button style="primary" icon="ri-add-line" phx-click="open_new_form">
             New Resource
           </Form.button>
@@ -1117,6 +1128,7 @@ defmodule PortalWeb.Resources do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.resource_grant.postures)
+      |> Postures.put_device_trust(socket.assigns.resource_grant.postures)
 
     result =
       Enum.reduce_while(selected_group_ids, :ok, fn group_id, :ok ->
@@ -1584,7 +1596,7 @@ defmodule PortalWeb.Resources do
     alias Portal.Resource
     alias Portal.Policy
     alias Portal.PolicyAuthorization
-    alias Portal.ClientToken
+    alias Portal.DeviceToken
     alias Portal.Actor
     alias Portal.Device
     alias Portal.Site
@@ -1721,9 +1733,8 @@ defmodule PortalWeb.Resources do
         end
 
       from(c in Device, as: :devices)
-      |> where([devices: d], d.type == :client)
+      |> where(^Resource.DeviceMembershipCriteria.targets())
       |> where([devices: d], d.id in ^device_ids)
-      |> preload(:actor)
       |> Safe.scoped(subject)
       |> Safe.all()
       |> case do
@@ -1731,14 +1742,16 @@ defmodule PortalWeb.Resources do
           []
 
         devices ->
-          Portal.Presence.Devices.preload_presence(devices)
+          devices
+          |> Portal.Devices.put_latest_actor(subject)
+          |> Portal.Presence.Devices.preload_presence()
       end
     end
 
     def get_resource(id, subject) do
       from(r in Resource, as: :resources)
       |> where([resources: r], r.id == ^id)
-      |> preload(:site)
+      |> preload_site()
       |> Safe.scoped(subject)
       |> Safe.one()
     end
@@ -1753,9 +1766,20 @@ defmodule PortalWeb.Resources do
     def get_internet_resource(subject) do
       from(r in Resource, as: :resources)
       |> where([resources: r], r.type == :internet)
-      |> preload(:site)
+      |> preload_site()
       |> Safe.scoped(subject)
       |> Safe.one()
+    end
+
+    # Sites are keyed by (account_id, id); joining on the account looks the site up by
+    # its primary key rather than by id alone.
+    defp preload_site(query) do
+      query
+      |> join(:left, [resources: r], s in assoc(r, :site),
+        on: s.account_id == r.account_id,
+        as: :site
+      )
+      |> preload([site: s], site: s)
     end
 
     def count_resources(subject) do
@@ -1814,7 +1838,7 @@ defmodule PortalWeb.Resources do
 
     defp count_criteria_devices(criteria, subject) do
       from(d in Portal.Device, as: :devices)
-      |> where([devices: d], d.type == :client)
+      |> where(^Resource.DeviceMembershipCriteria.targets())
       |> Resource.DeviceMembershipCriteria.where_members(
         criteria,
         Resource.DeviceMembershipCriteria.scope(criteria, subject)
@@ -1892,7 +1916,7 @@ defmodule PortalWeb.Resources do
         on: g.id == p.group_id and g.account_id == p.account_id,
         as: :groups
       )
-      |> join(:inner, [policy_authorizations: pa], t in ClientToken,
+      |> join(:inner, [policy_authorizations: pa], t in DeviceToken,
         on: t.id == pa.token_id and t.account_id == pa.account_id,
         as: :tokens
       )
@@ -1952,7 +1976,7 @@ defmodule PortalWeb.Resources do
     def insert_policy(attrs, subject) do
       changeset =
         %Portal.Policy{}
-        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled require_attestation postures]a)
+        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
         |> validate_required(~w[group_id resource_id]a)
         |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
         |> Portal.Policy.changeset()

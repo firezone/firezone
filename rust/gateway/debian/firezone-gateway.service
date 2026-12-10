@@ -2,6 +2,10 @@
 Description=Firezone Gateway
 After=network.target
 Documentation=https://www.firezone.dev/kb
+# Setup runs in its own unit: systemd 247 fails ExecStartPre= in a unit that has LoadCredential=
+# and a mount namespace (systemd/systemd#18116).
+Wants=firezone-gateway-init.service
+After=firezone-gateway-init.service
 
 [Service]
 
@@ -12,7 +16,6 @@ Documentation=https://www.firezone.dev/kb
 Type=simple
 User=firezone
 Group=firezone
-PermissionsStartOnly=true
 SyslogIdentifier=firezone-gateway
 
 # Creates /var/lib/firezone before the service starts, owned by the service
@@ -25,7 +28,6 @@ LoadCredential=FIREZONE_TOKEN:/etc/firezone/gateway-token
 EnvironmentFile=/etc/firezone/gateway-preset-env
 EnvironmentFile=/etc/firezone/gateway-env
 
-ExecStartPre=/usr/bin/firezone-gateway-init
 ExecStart=/usr/bin/firezone-gateway
 
 # Restart on failure
@@ -74,7 +76,7 @@ CapabilityBoundingSet=CAP_NET_ADMIN
 InaccessiblePaths=/root /home
 
 # Set resource limits
-LimitNOFILE=4096
+LimitNOFILE=65536
 LimitNPROC=512
 LimitCORE=0
 

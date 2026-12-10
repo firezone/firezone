@@ -8,36 +8,15 @@ defmodule PortalAPI.Sockets do
   alias PortalAPI.ProblemDetails
   alias __MODULE__.Database
 
-  @x509_rejection_details %{
-    invalid_certificate:
-      "The client certificate is malformed or exceeds the supported size limit.",
-    invalid_x509_identity:
-      "The client certificate contains invalid or incomplete X.509 user identity claims.",
-    malformed_cert_issuer: "The client certificate contains a malformed issuer.",
-    malformed_cert_serial: "The client certificate contains a malformed serial number.",
-    missing_client_auth_eku:
-      "The client certificate is not valid for TLS client authentication.",
-    missing_digital_signature_key_usage:
-      "The client certificate does not permit digital signatures.",
-    no_device_identifiers:
-      "The client certificate does not contain a supported device identifier.",
-    no_trust_anchors:
-      "The Firezone account identified by the client certificate has no trust anchors configured.",
-    outside_validity_window: "The client certificate is expired or not yet valid.",
-    untrusted_chain:
-      "The client certificate was not issued by a certificate authority trusted by this Firezone account.",
-    x509_account_disabled: "The Firezone account identified by the client certificate is disabled.",
-    x509_account_not_found:
-      "The client certificate identifies a Firezone account that does not exist.",
-    x509_authentication_disabled:
-      "X.509 user authentication is disabled for the Firezone account identified by the client certificate.",
-    x509_authentication_not_found:
-      "X.509 user authentication is not configured for the Firezone account identified by the client certificate.",
-    x509_user_disabled: "The user identified by the client certificate is disabled.",
-    x509_user_not_found:
-      "The client certificate identifies a user that does not exist in the identified Firezone account.",
-    x509_user_type_not_allowed:
-      "The user identified by the client certificate cannot authenticate using X.509."
+  # Versions that retry a 429 (#11594). Older ones stop for good on a 429, so
+  # they get a 503 instead. Relays always run a current build.
+  @retries_on_429_since %{
+    "apple-client" => "1.5.20",
+    "android-client" => "1.5.9",
+    "gui-client" => "1.5.10",
+    "headless-client" => "1.5.6",
+    "gateway" => "1.5.0",
+    "relay" => "0.0.0"
   }
 
   @doc """
@@ -106,20 +85,6 @@ defmodule PortalAPI.Sockets do
           "authority. Please contact your administrator."
       )
 
-  def handle_error(conn, :x509_user_not_authorized),
-    do:
-      ProblemDetails.send_with_code(
-        conn,
-        403,
-        :x509_user_not_authorized,
-        "This device's certificate does not identify an active user authorized to access " <>
-          "this Firezone account. Please contact your administrator."
-      )
-
-  def handle_error(conn, reason) when is_map_key(@x509_rejection_details, reason) do
-    ProblemDetails.send_with_code(conn, 403, reason, Map.fetch!(@x509_rejection_details, reason))
-  end
-
   def handle_error(conn, :device_identity_conflict),
     do:
       ProblemDetails.send_with_code(
@@ -128,6 +93,82 @@ defmodule PortalAPI.Sockets do
         :device_identity_conflict,
         "This device's certificate reports different hardware than the device already " <>
           "registered under the same MDM device ID. Please contact your administrator."
+      )
+
+  def handle_error(conn, :device_certificate_invalid),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        403,
+        :device_certificate_invalid,
+        "The device certificate is not from the current device CA of this account, or it " <>
+          "expired. Get a new certificate and connect again."
+      )
+
+  def handle_error(conn, :device_certificate_required),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        403,
+        :device_certificate_required,
+        "This device has a device key. Connect with its certificate."
+      )
+
+  def handle_error(conn, :device_key_conflict),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_key_conflict,
+        "This device key or token belongs to a different device. Please contact your " <>
+          "administrator."
+      )
+
+  def handle_error(conn, :device_key_in_use),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_key_in_use,
+        "Another connection uses this device key. If this machine is a copy of another " <>
+          "machine, clear its state directory."
+      )
+
+  def handle_error(conn, :enrollment_limit_reached),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :enrollment_limit_reached,
+        "This token has enrolled as many devices as its limit allows. Delete a device or " <>
+          "use another token."
+      )
+
+  def handle_error(conn, :device_in_use),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_in_use,
+        "Another device with this FIREZONE_ID is connected. Give each device its own FIREZONE_ID."
+      )
+
+  def handle_error(conn, :invalid_proto_range),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        400,
+        :invalid_proto_range,
+        "proto_min and proto_max must be whole numbers with proto_min no larger than proto_max"
+      )
+
+  def handle_error(conn, :invalid_stamp_secret),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        400,
+        :invalid_stamp_secret,
+        "X-Stamp-Secret must be between 1 and 256 bytes"
       )
 
   def handle_error(conn, :conflict),
@@ -150,15 +191,19 @@ defmodule PortalAPI.Sockets do
     )
   end
 
-  # We use 503 instead of 429 because connlib treats 429 as fatal until
-  # https://github.com/firezone/firezone/pull/11594 is widely distributed.
   def handle_error(conn, :rate_limit) do
+    handle_error(conn, {:rate_limit, PortalAPI.Sockets.RateLimit.retry_after_seconds() * 1000})
+  end
+
+  def handle_error(conn, {:rate_limit, retry_after_ms}) do
+    {status, title} = rate_limit_status(conn)
+
     conn
     |> Plug.Conn.put_resp_header(
       "retry-after",
-      Integer.to_string(PortalAPI.Sockets.RateLimit.retry_after_seconds())
+      Integer.to_string(max(ceil(retry_after_ms / 1000), 1))
     )
-    |> ProblemDetails.send_with_code(503, :rate_limit, "Service Unavailable")
+    |> ProblemDetails.send_with_code(status, :rate_limit, title)
   end
 
   # Must stay last so it cannot shadow the clauses above.
@@ -218,6 +263,33 @@ defmodule PortalAPI.Sockets do
     {context, version}
   end
 
+  @max_ice_candidates 64
+  @max_ice_candidate_bytes 512
+
+  @doc """
+  Keeps at most #{@max_ice_candidates} ICE candidates that are strings of at most
+  #{@max_ice_candidate_bytes} bytes. Returns an empty list for any other input.
+
+  Records the number of candidates and the dropped candidates as telemetry for the
+  `:client` or `:gateway` `device` that sent them.
+  """
+  def limit_ice_candidates(candidates, %Portal.Device{type: sender})
+      when is_list(candidates) do
+    Portal.Telemetry.ice_candidates_received(sender, length(candidates))
+
+    {strings, invalid} = Enum.split_with(candidates, &is_binary/1)
+    {valid, oversized} = Enum.split_with(strings, &(byte_size(&1) <= @max_ice_candidate_bytes))
+    {kept, over_limit} = Enum.split(valid, @max_ice_candidates)
+
+    Portal.Telemetry.ice_candidates_dropped(sender, :invalid, length(invalid))
+    Portal.Telemetry.ice_candidates_dropped(sender, :oversized, length(oversized))
+    Portal.Telemetry.ice_candidates_dropped(sender, :over_limit, length(over_limit))
+
+    kept
+  end
+
+  def limit_ice_candidates(_candidates, %Portal.Device{}), do: []
+
   @doc """
   Tells every device holding an active policy authorization with `device` that it
   reconnected with a public key other than `previous_public_key`, so they drop a
@@ -246,6 +318,30 @@ defmodule PortalAPI.Sockets do
     |> Enum.map_join("; ", fn {field, messages} ->
       "#{field} #{Enum.join(messages, ", ")}"
     end)
+  end
+
+  defp rate_limit_status(conn) do
+    retries_on_429? =
+      conn
+      |> Plug.Conn.get_req_header("user-agent")
+      |> Enum.flat_map(&String.split(&1, " "))
+      |> Enum.any?(&retries_on_429?/1)
+
+    if retries_on_429? do
+      {429, "Too Many Requests"}
+    else
+      {503, "Service Unavailable"}
+    end
+  end
+
+  defp retries_on_429?(product) do
+    with [component, version] <- String.split(product, "/", parts: 2),
+         {:ok, min_version} <- Map.fetch(@retries_on_429_since, component),
+         {:ok, version} <- Version.parse(version) do
+      Version.compare(version, min_version) != :lt
+    else
+      _ -> false
+    end
   end
 
   defp extract_token_from_header(%{x_headers: x_headers}) when is_list(x_headers) do

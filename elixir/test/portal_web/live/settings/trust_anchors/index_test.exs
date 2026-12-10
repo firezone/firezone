@@ -133,6 +133,69 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
     end
   end
 
+  describe "device CA" do
+    test "lists the account's device CA as read only", %{conn: conn, account: account, actor: actor} do
+      {:ok, ca} = Portal.DeviceCA.ensure(account.id)
+      conn = authorize_conn(conn, actor)
+
+      {:ok, lv, html} = live(conn, ~p"/#{account}/settings/trust_anchors")
+      assert html =~ "Firezone device CA"
+      assert html =~ "System"
+      assert html =~ "Powers Firezone-managed device trust on Clients 1.6.0+ and Gateways 1.6.6+"
+      refute html =~ "No trust anchors yet"
+
+      trust_anchor = Repo.get_by!(TrustAnchor, account_id: account.id, system: true)
+      lv |> element("tr[phx-value-id='#{trust_anchor.id}']") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}")
+
+      panel = lv |> element("#trust-anchor-show-panel") |> render()
+      assert panel =~ "Your built-in device trust CA"
+      refute panel =~ "/edit"
+      refute panel =~ "Delete trust anchor"
+      refute panel =~ "Revocation ("
+
+      certificates = open_certificates_tab(lv)
+      assert certificates =~ Base.encode64(X509.pem_encode(ca.certificate))
+      refute certificates =~ "PRIVATE KEY"
+    end
+
+    test "cannot be edited or deleted", %{conn: conn, account: account, actor: actor} do
+      {:ok, _ca} = Portal.DeviceCA.ensure(account.id)
+      trust_anchor = Repo.get_by!(TrustAnchor, account_id: account.id, system: true)
+      conn = authorize_conn(conn, actor)
+
+      show = ~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}"
+      assert {:error, {:live_redirect, %{to: ^show}}} = live(conn, show <> "/edit")
+
+      {:ok, lv, _html} = live(conn, show)
+      assert render_click(lv, "delete_trust_anchor", %{}) =~ "can&#39;t be deleted"
+      assert Repo.get_by!(TrustAnchor, id: trust_anchor.id, account_id: account.id)
+    end
+
+    test "cannot be added a second time", %{conn: conn, account: account, actor: actor} do
+      {:ok, ca} = Portal.DeviceCA.ensure(account.id)
+
+      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/trust_anchors/new")
+
+      html =
+        lv
+        |> form("#trust-anchor-new-form", trust_anchor: %{name: "Copy", certs: [X509.pem_encode(ca.certificate)]})
+        |> render_submit()
+
+      assert html =~ "already used by another trust anchor"
+      assert Repo.aggregate(TrustAnchor, :count) == 1
+    end
+
+    test "does not show another account's device CA", %{conn: conn, account: account, actor: actor} do
+      {:ok, _ca} = Portal.DeviceCA.ensure(account_fixture().id)
+
+      {:ok, _lv, html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/trust_anchors")
+
+      assert html =~ "No trust anchors yet"
+      refute html =~ "Firezone device CA"
+    end
+  end
+
   describe "show panel" do
     test "opens the show panel when a row is clicked and closes it", %{
       conn: conn,
@@ -340,7 +403,7 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
     } do
       timestamps = %{
         inserted_at: ~U[2026-01-02 03:04:05.100001Z],
-        errored_at: ~U[2026-01-03 03:04:05.100002Z],
+        crl_errored_at: ~U[2026-01-03 03:04:05.100002Z],
         crl_fetched_at: ~U[2026-01-04 03:04:05.100003Z],
         crl_this_update: ~U[2026-01-05 03:04:05Z],
         crl_next_update: ~U[2026-01-06 03:04:05Z],
@@ -458,7 +521,7 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
         crl_urls: ["http://crl.test.invalid/ec-ca.crl"],
         crl_error: "connection refused"
       )
-      |> Ecto.Changeset.change(errored_at: DateTime.utc_now())
+      |> Ecto.Changeset.change(crl_errored_at: DateTime.utc_now())
       |> Repo.update!()
 
       {:ok, _lv, html} =
@@ -484,9 +547,8 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
         crl_error: "connection refused"
       )
       |> Ecto.Changeset.change(
-        errored_at: DateTime.utc_now(),
-        is_disabled: true,
-        disabled_reason: Portal.Revocation.Failure.disabled_reason()
+        crl_errored_at: DateTime.utc_now(),
+        crl_is_disabled: true
       )
       |> Repo.update!()
 
@@ -520,6 +582,74 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
       refute html =~ "ri-error-warning-fill"
     end
 
+    test "an address whose list stopped still says its responder is checked", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      trust_anchor: trust_anchor,
+      issuer: issuer
+    } do
+      revocation_endpoint_fixture(
+        account: account,
+        issuer: issuer,
+        distribution_point: "http://crl.test.invalid/ec-ca.crl",
+        crl_urls: ["http://crl.test.invalid/ec-ca.crl"],
+        ocsp_urls: ["http://ocsp.test.invalid"],
+        crl_error: "connection refused",
+        crl_errored_at: DateTime.utc_now(),
+        crl_is_disabled: true
+      )
+
+      {:ok, lv, html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}")
+
+      assert html =~ "having trouble reaching"
+      refute html =~ "not being checked"
+
+      open_revocation_tab(lv)
+      details = expand_first_endpoint(lv)
+      assert details =~ "stopped using the revocation list"
+      refute details =~ "revoked are still let on"
+    end
+
+    test "a partition whose list stopped is still checked by the issuer's responder", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      trust_anchor: trust_anchor,
+      issuer: issuer
+    } do
+      revocation_endpoint_fixture(
+        account: account,
+        issuer: issuer,
+        distribution_point: "http://crl.test.invalid/a.crl",
+        crl_urls: ["http://crl.test.invalid/a.crl"],
+        ocsp_urls: ["http://ocsp.test.invalid"]
+      )
+
+      revocation_endpoint_fixture(
+        account: account,
+        issuer: issuer,
+        distribution_point: "http://crl.test.invalid/b.crl",
+        crl_urls: ["http://crl.test.invalid/b.crl"],
+        crl_error: "connection refused",
+        crl_errored_at: DateTime.utc_now(),
+        crl_is_disabled: true
+      )
+
+      {:ok, lv, html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}")
+
+      assert html =~ "having trouble reaching"
+      refute html =~ "not being checked"
+
+      refute open_revocation_tab(lv) =~ "Not checked"
+    end
+
     test "saving the trust anchor starts the checking again", %{
       conn: conn,
       account: account,
@@ -535,9 +665,8 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
         crl_error: "connection refused"
       )
       |> Ecto.Changeset.change(
-        errored_at: DateTime.utc_now(),
-        is_disabled: true,
-        disabled_reason: Portal.Revocation.Failure.disabled_reason()
+        crl_errored_at: DateTime.utc_now(),
+        crl_is_disabled: true
       )
       |> Repo.update!()
 
@@ -553,9 +682,10 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
       |> render_submit()
 
       endpoint = Repo.one!(Portal.RevocationEndpoint)
-      refute endpoint.is_disabled
-      assert is_nil(endpoint.disabled_reason)
-      assert is_nil(endpoint.errored_at)
+      refute endpoint.crl_is_disabled
+      refute endpoint.ocsp_is_disabled
+      assert is_nil(endpoint.crl_errored_at)
+      assert is_nil(endpoint.ocsp_errored_at)
       assert is_nil(endpoint.crl_error)
     end
   end
@@ -918,6 +1048,114 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
       assert updated = Repo.get_by(TrustAnchor, account_id: account.id, id: trust_anchor.id)
       assert updated.name == "New Name"
     end
+
+    test "renaming keeps the certificate rows and shows no warning", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      trust_anchor = trust_anchor_fixture(account: account, name: "Old Name")
+      [certificate] = trust_anchor.certificates
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit")
+
+      html =
+        lv
+        |> form("#trust-anchor-edit-form",
+          trust_anchor: %{name: "New Name", certs: [sample_cert_pem()]}
+        )
+        |> render_submit()
+
+      refute html =~ "Remove certificates?"
+      assert_patch(lv, ~p"/#{account}/settings/trust_anchors")
+      assert Repo.get_by(Portal.TrustAnchorCertificate, id: certificate.id)
+    end
+
+    test "warns before removing a certificate and saves on confirm", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      trust_anchor = trust_anchor_fixture(account: account, name: "Old Name")
+      [certificate] = trust_anchor.certificates
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit")
+
+      html =
+        lv
+        |> form("#trust-anchor-edit-form",
+          trust_anchor: %{name: "Old Name", certs: [sample_additional_ca_pem()]}
+        )
+        |> render_submit()
+
+      assert html =~ "Remove certificates?"
+      assert Repo.get_by(Portal.TrustAnchorCertificate, id: certificate.id)
+
+      render_click(lv, "confirm_update_trust_anchor")
+
+      assert_patch(lv, ~p"/#{account}/settings/trust_anchors")
+      refute Repo.get_by(Portal.TrustAnchorCertificate, id: certificate.id)
+    end
+
+    test "keeps the certificates when the removal warning is cancelled", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      trust_anchor = trust_anchor_fixture(account: account, name: "Old Name")
+      [certificate] = trust_anchor.certificates
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit")
+
+      lv
+      |> form("#trust-anchor-edit-form",
+        trust_anchor: %{name: "Old Name", certs: [sample_additional_ca_pem()]}
+      )
+      |> render_submit()
+
+      html = render_click(lv, "cancel_update_trust_anchor")
+
+      refute html =~ "Remove certificates?"
+      assert Repo.get_by(Portal.TrustAnchorCertificate, id: certificate.id)
+    end
+
+    test "adding a certificate shows no warning", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      trust_anchor = trust_anchor_fixture(account: account, name: "Old Name")
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit")
+
+      html =
+        lv
+        |> form("#trust-anchor-edit-form",
+          trust_anchor: %{
+            name: "Old Name",
+            certs: [sample_cert_pem() <> sample_additional_ca_pem()]
+          }
+        )
+        |> render_submit()
+
+      refute html =~ "Remove certificates?"
+      assert_patch(lv, ~p"/#{account}/settings/trust_anchors")
+
+      updated = Repo.get_by!(TrustAnchor, account_id: account.id, id: trust_anchor.id)
+      assert length(Repo.preload(updated, :certificates).certificates) == 2
+    end
   end
 
   describe "delete" do
@@ -962,6 +1200,30 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
 
       assert Process.alive?(lv.pid)
       refute html =~ "Raced CA"
+    end
+  end
+
+  describe "events queued after the panel closes" do
+    for {event, params} <- [
+          {"validate_edit", %{"trust_anchor" => %{"name" => "Late"}}},
+          {"update_trust_anchor", %{"trust_anchor" => %{"name" => "Late"}}},
+          {"delete_trust_anchor", %{}}
+        ] do
+      test "ignores #{event}", %{conn: conn, account: account, actor: actor} do
+        trust_anchor = trust_anchor_fixture(account: account, name: "Corporate Issuing CA")
+
+        {:ok, lv, _html} =
+          conn
+          |> authorize_conn(actor)
+          |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit")
+
+        render_click(lv, "close_panel")
+        assert_patch(lv, ~p"/#{account}/settings/trust_anchors")
+
+        render_click(lv, unquote(event), unquote(Macro.escape(params)))
+
+        assert render(lv) =~ "Corporate Issuing CA"
+      end
     end
   end
 end

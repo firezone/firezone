@@ -9,8 +9,8 @@ use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
 
-/// From XNU's `bsd/net/if_utun.h`.
-const UTUN_OPT_MAX_PENDING_PACKETS: libc::c_int = 16;
+use crate::UTUN_OPT_IFNAME;
+use crate::kern_control::{AF_SYS_CONTROL, CTLIOCGINFO, SYSPROTO_CONTROL, ctl_info, sockaddr_ctl};
 
 const LOCAL: Ipv4Addr = Ipv4Addr::new(169, 254, 33, 1);
 const PEER: Ipv4Addr = Ipv4Addr::new(169, 254, 33, 2);
@@ -23,7 +23,6 @@ fn recv_reads_packets_routed_through_the_interface() {
 
     let (fd, name) = create_utun();
     set_nonblocking(fd);
-    raise_max_pending_packets(fd, 64);
     configure(&name);
 
     let (tx, mut rx) = tun::inbound_channel();
@@ -36,7 +35,7 @@ fn recv_reads_packets_routed_through_the_interface() {
         .expect("spawn recv thread");
 
     // The kernel routes datagrams addressed to the point-to-point peer out the utun,
-    // where they queue (we raised the pending limit) for `recv` to read as a batch.
+    // where they queue for `recv` to read.
     const COUNT: usize = 8;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("bind UDP socket");
     for i in 0..COUNT {
@@ -77,10 +76,10 @@ fn create_utun() -> (RawFd, String) {
     // Safety: a standard `SYSPROTO_CONTROL` utun creation; all pointers are valid and
     // sized, and we assert on every syscall's result.
     unsafe {
-        let fd = libc::socket(libc::PF_SYSTEM, libc::SOCK_DGRAM, libc::SYSPROTO_CONTROL);
+        let fd = libc::socket(libc::PF_SYSTEM, libc::SOCK_DGRAM, SYSPROTO_CONTROL);
         assert!(fd >= 0, "socket(PF_SYSTEM): {}", io::Error::last_os_error());
 
-        let mut info = libc::ctl_info {
+        let mut info = ctl_info {
             ctl_id: 0,
             ctl_name: [0; 96],
         };
@@ -88,16 +87,16 @@ fn create_utun() -> (RawFd, String) {
             *dst = src as libc::c_char;
         }
         assert_eq!(
-            libc::ioctl(fd, libc::CTLIOCGINFO, &mut info),
+            libc::ioctl(fd, CTLIOCGINFO, &mut info),
             0,
             "CTLIOCGINFO: {}",
             io::Error::last_os_error()
         );
 
-        let addr = libc::sockaddr_ctl {
-            sc_len: size_of::<libc::sockaddr_ctl>() as u8,
+        let addr = sockaddr_ctl {
+            sc_len: size_of::<sockaddr_ctl>() as u8,
             sc_family: libc::AF_SYSTEM as u8,
-            ss_sysaddr: libc::AF_SYS_CONTROL as u16,
+            ss_sysaddr: AF_SYS_CONTROL as u16,
             sc_id: info.ctl_id,
             sc_unit: 0, // 0 => the kernel picks the next free utun unit
             sc_reserved: [0; 5],
@@ -105,8 +104,8 @@ fn create_utun() -> (RawFd, String) {
         assert_eq!(
             libc::connect(
                 fd,
-                &addr as *const libc::sockaddr_ctl as *const libc::sockaddr,
-                size_of::<libc::sockaddr_ctl>() as libc::socklen_t,
+                &addr as *const sockaddr_ctl as *const libc::sockaddr,
+                size_of::<sockaddr_ctl>() as libc::socklen_t,
             ),
             0,
             "connect(utun_control): {}",
@@ -118,8 +117,8 @@ fn create_utun() -> (RawFd, String) {
         assert_eq!(
             libc::getsockopt(
                 fd,
-                libc::SYSPROTO_CONTROL,
-                libc::UTUN_OPT_IFNAME,
+                SYSPROTO_CONTROL,
+                UTUN_OPT_IFNAME,
                 name.as_mut_ptr() as *mut c_void,
                 &mut len,
             ),
@@ -144,25 +143,6 @@ fn set_nonblocking(fd: RawFd) {
             io::Error::last_os_error()
         );
     }
-}
-
-fn raise_max_pending_packets(fd: RawFd, packets: u32) {
-    // Safety: `fd` is valid; the option's value is a `u32`.
-    let ret = unsafe {
-        libc::setsockopt(
-            fd,
-            libc::SYSPROTO_CONTROL,
-            UTUN_OPT_MAX_PENDING_PACKETS,
-            &packets as *const u32 as *const c_void,
-            size_of::<u32>() as libc::socklen_t,
-        )
-    };
-    assert_eq!(
-        ret,
-        0,
-        "setsockopt(UTUN_OPT_MAX_PENDING_PACKETS): {}",
-        io::Error::last_os_error()
-    );
 }
 
 /// Brings the interface up with a point-to-point address so traffic to [`PEER`] routes out it.

@@ -850,7 +850,7 @@ defmodule PortalWeb.Settings.DevicePostureTest do
       lv |> form("#device-posture-form", provider: attrs) |> render_change()
       lv |> element("#provider-verification-button") |> render_click()
 
-      assert_received {:santa_request, "moved.workshop.cloud"}
+      assert_receive {:santa_request, "moved.workshop.cloud"}
       assert has_element?(lv, "#provider-verification-status", "Verified")
       refute render(lv) =~ "Required for the new API URL"
 
@@ -1916,6 +1916,29 @@ defmodule PortalWeb.Settings.DevicePostureTest do
 
       assert provider = Portal.Repo.get_by(Portal.Intune.PostureProvider, account_id: account.id)
       assert provider.tenant_id == verified
+    end
+  end
+
+  describe "events queued after the panel closes" do
+    for {event, params} <- [
+          {"validate", %{"provider" => %{"name" => "Late"}}},
+          {"start_verification", %{}},
+          {"reset_verification", %{}},
+          {"submit", %{"provider" => %{"name" => "Late"}}}
+        ] do
+      test "ignores #{event}", %{conn: conn, account: account, actor: actor} do
+        {:ok, lv, _html} =
+          conn
+          |> authorize_conn(actor)
+          |> live(~p"/#{account}/settings/device_posture/intune/new")
+
+        render_click(lv, "close_panel")
+        assert_patch(lv, ~p"/#{account}/settings/device_posture")
+
+        render_click(lv, unquote(event), unquote(Macro.escape(params)))
+
+        assert render(lv) =~ "Device Posture"
+      end
     end
   end
 end

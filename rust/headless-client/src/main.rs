@@ -17,10 +17,9 @@ use clap::Parser;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
-use opentelemetry_sdk::metrics::SdkMeterProvider;
-use phoenix_channel::PhoenixChannel;
-use phoenix_channel::get_user_agent;
-use phoenix_channel::{DeviceInfo, LoginUrl};
+use portal_socket::PortalSocket;
+use portal_socket::get_user_agent;
+use portal_socket::{DeviceInfo, LoginUrl};
 use secrecy::SecretString;
 use std::{
     net::IpAddr,
@@ -28,7 +27,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use telemetry::{SentryMeterProvider, analytics, otel};
+use telemetry::{analytics, otel};
 use tokio::time::Instant;
 use x509_keystore::ValidationError;
 
@@ -69,10 +68,8 @@ struct Cli {
     #[arg(short, long, env = "LOG_DIR")]
     log_dir: Option<PathBuf>,
 
-    /// Maximum length of time to retry connecting to the portal if we're having internet issues or
-    /// it's down. Accepts human times. e.g. "5m" or "1h" or "30d".
-    #[arg(short, long, env = "MAX_PARTITION_TIME")]
-    max_partition_time: Option<humantime::Duration>,
+    #[command(flatten)]
+    partition: bin_shared::max_partition_time::MaxPartitionTimeArgs,
 
     #[arg(
         short = 'u',
@@ -120,16 +117,7 @@ struct Cli {
     #[arg(long, env = "FIREZONE_NO_TELEMETRY", default_value_t = false)]
     no_telemetry: bool,
 
-    /// Dump internal metrics to stdout every 60s.
-    ///
-    /// This configuration option is private API and has no stability guarantees.
-    /// It may be removed / changed anytime.
-    #[arg(long, hide = true, env = "FIREZONE_METRICS", default_value = "sentry")]
-    metrics: Option<MetricsExporter>,
-
-    /// Send metrics to a custom OTLP collector.
-    ///
-    /// By default, Firezone's hosted OTLP collector is used.
+    /// Also send metrics to an OTLP collector over gRPC.
     ///
     /// This configuration option is private API and has no stability guarantees.
     /// It may be removed / changed anytime.
@@ -158,10 +146,6 @@ struct Cli {
     #[arg(default_value = known_dirs::default_token_path().display().to_string(), env = "FIREZONE_TOKEN_PATH", long)]
     token_path: PathBuf,
 
-    /// Increase the `core.rmem_max` and `core.wmem_max` kernel parameters.
-    #[arg(long, env = "FIREZONE_INC_BUF", hide = true, default_value_t = false)]
-    inc_buf: bool,
-
     /// Track flow logs even when the portal has them disabled, and emit them
     /// to the log output by adding the `flow_logs=trace` log directive.
     ///
@@ -171,20 +155,9 @@ struct Cli {
     flow_logs: bool,
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
-enum MetricsExporter {
-    Stdout,
-    OtelCollector,
-    Sentry,
-}
-
 impl Cli {
     fn is_telemetry_allowed(&self) -> bool {
         !self.no_telemetry
-    }
-
-    fn is_inc_buf_allowed(&self) -> bool {
-        self.inc_buf
     }
 }
 
@@ -239,7 +212,7 @@ fn main() {
 }
 
 fn try_main() -> Result<()> {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow!("Failed to install default crypto provider"))?;
 
@@ -308,6 +281,7 @@ fn try_main() -> Result<()> {
         arch = std::env::consts::ARCH,
         os = std::env::consts::OS,
         version = env!("CARGO_PKG_VERSION"),
+        git_sha = git_sha::git_sha(),
         system_uptime = bin_shared::uptime::get().map(tracing::field::debug),
         "`headless-client` started logging"
     );
@@ -334,28 +308,9 @@ fn try_main() -> Result<()> {
     let mut dns_controller = DnsController { dns_control_method };
     // Deactivate Firezone DNS control in case the system or Tunnel service crashed
     // and we need to recover. <https://github.com/firezone/firezone/issues/4899>
-    dns_controller.deactivate()?;
+    dns_controller.deactivate();
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .thread_name("connlib")
-        .enable_all()
-        .build()
-        .context("Failed to create tokio runtime")?;
-
-    if cfg!(target_os = "linux") && cli.is_inc_buf_allowed() {
-        let recv_buf_size = socket_factory::RECV_BUFFER_SIZE;
-        let send_buf_size = socket_factory::SEND_BUFFER_SIZE;
-
-        match std::fs::write("/proc/sys/net/core/rmem_max", recv_buf_size.to_string()) {
-            Ok(()) => tracing::info!("Set `core.rmem_max` to {recv_buf_size}",),
-            Err(e) => tracing::info!("Failed to increase `core.rmem_max`: {e}"),
-        };
-        match std::fs::write("/proc/sys/net/core/wmem_max", send_buf_size.to_string()) {
-            Ok(()) => tracing::info!("Set `core.wmem_max` to {send_buf_size}",),
-            Err(e) => tracing::info!("Failed to increase `core.wmem_max`: {e}"),
-        };
-    }
+    let rt = async_runtime::current_thread()?;
 
     // AKA "Device ID", not the Firezone slug
     let firezone_id = match cli.firezone_id.clone() {
@@ -382,7 +337,7 @@ fn try_main() -> Result<()> {
     let token = get_token(token_env_var, &cli.token_path)?
         .context("Cannot authenticate without a token")?;
     // TODO: Should this default to 30 days?
-    let max_partition_time = cli.max_partition_time.map(|d| d.into());
+    let max_partition_time = cli.partition.max_partition_time;
 
     // The certificate is optional device attestation. A keystore or private-key failure must
     // not prevent a token-authenticated session from reaching the portal.
@@ -422,50 +377,30 @@ fn try_main() -> Result<()> {
     let mut last_connlib_start_instant = Some(Instant::now());
 
     rt.block_on(async {
-        if let Some(backend) = cli.metrics {
-            let resource = otel::default_resource_with([
-                otel_attributes::service_name!(),
-                otel_attributes::service_version!(),
-                otel::service_instance_id(firezone_id.clone()),
-            ]);
+        let resource = otel::default_resource_with([
+            otel_attributes::service_name!(),
+            otel_attributes::service_version!(),
+        ]);
 
-            match (backend, cli.otlp_grpc_endpoint) {
-                (MetricsExporter::Sentry, _) => {
-                    opentelemetry::global::set_meter_provider(SentryMeterProvider::default());
-                }
-                (MetricsExporter::Stdout, _) => opentelemetry::global::set_meter_provider(
-                    SdkMeterProvider::builder()
-                        .with_periodic_exporter(opentelemetry_stdout::MetricExporter::default())
-                        .with_resource(resource)
-                        .build(),
-                ),
-                (MetricsExporter::OtelCollector, Some(endpoint)) => {
-                    opentelemetry::global::set_meter_provider(
-                        SdkMeterProvider::builder()
-                            .with_periodic_exporter(tonic_otlp_exporter(endpoint)?)
-                            .with_resource(resource)
-                            .build(),
-                    )
-                }
-                (MetricsExporter::OtelCollector, None) => {
-                    opentelemetry::global::set_meter_provider(
-                        SdkMeterProvider::builder().with_resource(resource).build(),
-                    )
-                }
+        let otlp_exporter = cli.otlp_grpc_endpoint.map(tonic_otlp_exporter).transpose()?;
+        otel_metrics_export::install_meter_provider(|builder| {
+            let builder = builder.with_resource(resource);
+
+            match otlp_exporter {
+                Some(exporter) => builder.with_periodic_exporter(exporter),
+                None => builder,
             }
-        }
+        });
 
-        // The Headless Client will bail out here if there's no Internet, because `PhoenixChannel` will try to
+        // The Headless Client will bail out here if there's no Internet, because `PortalSocket` will try to
         // resolve the portal host and fail. This is intentional behavior. The Headless Client should always be running under a manager like `systemd` or Windows' Service Controller,
         // so when it fails it will be restarted with backoff. `systemd` can additionally make us wait
         // for an Internet connection if it launches us at startup.
         // When running interactively, it is useful for the user to see that we can't reach the portal.
-        let portal = PhoenixChannel::disconnected(
+        let portal = PortalSocket::disconnected(
             url,
-            Some(token),
+            token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
-            "client",
-            (),
             move || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(max_partition_time)
@@ -477,16 +412,21 @@ fn try_main() -> Result<()> {
             flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));
         }
 
+        let metrics_exporter =
+            otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
+
+        let config = client_shared::SessionConfig::default()
+            .with_internet_resource_active(cli.activate_internet_resource)
+            .with_dns_servers(dns_controller.system_resolvers())
+            .with_additional_host_candidates(cli.additional_host_candidates.clone())
+            .with_flow_logs_dir(flow_logs_dir.clone())
+            .with_local_flow_logs(cli.flow_logs);
         let (session, mut event_stream) = client_shared::Session::connect(
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             portal,
-            cli.activate_internet_resource,
-            dns_controller.system_resolvers(),
-            cli.additional_host_candidates.clone(),
-            flow_logs_dir.clone(),
-            cli.flow_logs,
-            rt.handle().clone(),
+            config,
+            metrics_exporter.handle(),
         );
 
         analytics::new_session(firezone_id.clone(), cli.api_url.to_string());
@@ -581,8 +521,12 @@ fn try_main() -> Result<()> {
 
         drop(session);
 
-        // Drain the event-stream to allow the event-loop to gracefully shutdown.
-        let _ = tokio::time::timeout(Duration::from_secs(1), event_stream.drain()).await;
+        // Drain the event-stream to allow the event-loop to gracefully shutdown, then flush the metrics.
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            event_stream.drain().await;
+            metrics_exporter.await;
+        })
+        .await;
 
         telemetry::stop();
 

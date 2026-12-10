@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::unwrap_used))]
+
 use anyhow::{Context as _, Result};
 use bufferpool::Bytes;
 use ip_packet::{Ecn, Ipv4HeaderSlice, Ipv6HeaderSlice, UdpSlice};
@@ -280,13 +282,10 @@ pub struct PerfUdpSocket {
     /// The socket(s) we send and receive on; see [`SocketPool`].
     pool: SocketPool,
 
-    /// How many bytes each buffer of a batched receive holds.
-    recv_buf_size: usize,
-
     batch_histogram: opentelemetry::metrics::Histogram<u64>,
     send_retry_histogram: opentelemetry::metrics::Histogram<u64>,
     #[cfg(apple)]
-    dropped_packets: opentelemetry::metrics::Counter<u64>,
+    dropped_packets: otel_instruments::DroppedPackets,
     send_blocked_histogram: opentelemetry::metrics::Histogram<f64>,
     source_ip_resolver:
         Option<Box<dyn Fn(IpAddr) -> std::io::Result<IpAddr> + Send + Sync + 'static>>,
@@ -307,7 +306,7 @@ impl UdpSocket {
     }
 
     /// Upgrade this [`UdpSocket`] to a [`PerfUdpSocket`] for optimized IO.
-    pub fn into_perf(self) -> io::Result<PerfUdpSocket> {
+    pub fn into_perf(self) -> PerfUdpSocket {
         let quinn_state = self.state;
 
         #[cfg(apple)]
@@ -325,17 +324,16 @@ impl UdpSocket {
 
         let wildcard = OwnedSocket::new(self.inner, quinn_state, false);
 
-        Ok(PerfUdpSocket {
-            pool: SocketPool::new(wildcard),
-            recv_buf_size,
-            batch_histogram: otel_instruments::network_packets_batch_count(),
+        PerfUdpSocket {
+            pool: SocketPool::new(wildcard, recv_buf_size),
+            batch_histogram: otel_instruments::network_packet_batch_count(),
             send_retry_histogram: otel_instruments::network_retries(),
             #[cfg(apple)]
-            dropped_packets: otel_instruments::network_packet_dropped(),
+            dropped_packets: otel_instruments::DroppedPackets::new(),
             send_blocked_histogram: otel_instruments::network_send_blocked_duration(),
             source_ip_resolver: self.source_ip_resolver,
             port: self.port,
-        })
+        }
     }
 
     /// Configures a new source IP resolver for this UDP socket.
@@ -420,57 +418,14 @@ impl DatagramOut {
 }
 
 impl PerfUdpSocket {
-    /// Receives a batch of datagrams from whichever of our sockets becomes ready first.
-    pub async fn recv_from(&self) -> Result<DatagramBatch> {
-        std::future::poll_fn(|cx| {
-            self.pool
-                .poll_recv(cx, |socket| self.try_recv_batch(socket))
-        })
-        .await
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
-    /// Attempts to receive a batch of datagrams from the given socket without blocking.
-    ///
-    /// Returns `WouldBlock` if the socket is not readable, clearing tokio's cached
-    /// readiness in the process so that waiting for readiness actually suspends.
-    fn try_recv_batch(&self, socket: Socket<'_>) -> io::Result<DatagramBatch> {
-        let mut batch = RecvBatch::pull(self.recv_buf_size);
+    /// Receives a batch of datagrams from whichever of our sockets becomes ready first.
+    pub async fn recv_from(&self) -> Result<DatagramBatch> {
+        let batch = std::future::poll_fn(|cx| self.pool.poll_recv(cx)).await?;
 
-        let len = socket.inner.try_io(Interest::READABLE, || {
-            // The loop only re-iterates on Apple, where connected sockets surface (one-shot)
-            // ICMP errors on receive that we skip past; hence the `never_loop` allow elsewhere.
-            #[cfg_attr(not(apple), allow(clippy::never_loop))]
-            loop {
-                let (mut io_bufs, metas) = batch.recv_slices();
-
-                match socket.recv(&mut io_bufs, metas) {
-                    // Connected sockets surface (one-shot) ICMP errors on receive; they are not fatal.
-                    #[cfg(apple)]
-                    Err(e) if socket.connected && is_icmp_unreachable(&e) => {
-                        tracing::trace!("Ignoring ICMP error on connected UDP socket: {e}");
-                        continue;
-                    }
-                    result => break result,
-                }
-            }
-        })?;
-
-        #[cfg(windows)]
-        if uro::detect_broken_coalescing(
-            batch
-                .buffers
-                .iter()
-                .map(|b| &b[..])
-                .zip(batch.metas.iter_mut())
-                .take(len),
-        ) {
-            socket.disable_gro();
-        }
-
-        let batch = DatagramBatch::new(batch.buffers, batch.metas, self.port, len);
-
-        // `len` only counts the buffers the syscall filled; with GRO a single buffer holds
-        // several datagrams, so the segments across all buffers are what we want here.
         self.batch_histogram.record(
             batch.len() as u64,
             &[
@@ -492,9 +447,9 @@ impl PerfUdpSocket {
         )?;
 
         let datagrams = transmit.contents.len().div_ceil(datagram.segment_size);
-        let pooled =
-            self.pool
-                .get_send_socket(transmit.src_ip, datagram.dst, datagrams, self.recv_buf_size);
+        let pooled = self
+            .pool
+            .get_send_socket(transmit.src_ip, datagram.dst, datagrams);
 
         self.send_transmit(pooled.as_socket(), &transmit).await
     }
@@ -628,16 +583,12 @@ impl PerfUdpSocket {
                 #[cfg(apple)]
                 Err(e) if socket.connected && is_icmp_unreachable(&e) => {
                     self.record_send_retries(attempt);
-                    self.dropped_packets.add(
+                    self.dropped_packets.record(
+                        otel_instruments::Interface::Udp(dst),
+                        otel_instruments::Direction::Transmit,
+                        otel_instruments::DropReason::DestinationUnreachable,
                         chunk.datagram_count() as u64,
-                        &[
-                            KeyValue::new("network.transport", "udp"),
-                            KeyValue::new("network.io.direction", "transmit"),
-                            KeyValue::new(
-                                "error.code",
-                                e.raw_os_error().unwrap_or_default() as i64,
-                            ),
-                        ],
+                        otel_attributes::io_error_code(&e),
                     );
                     self.record_send_blocked_duration(
                         blocked_since.take(),
@@ -790,60 +741,41 @@ impl PerfUdpSocket {
 }
 
 impl UdpSocket {
-    /// Performs a single request-response handshake with the specified destination socket address.
+    /// Connects this socket to `dst`, so it only receives datagrams from `dst`.
     ///
-    /// This consumes `self` because we want to enforce that we only receive a single message on this socket.
-    /// UDP is stateless and therefore, anybody can just send a packet to the destination.
-    ///
-    /// To simulate a handshake, we therefore only wait for a single message arriving on this socket,
-    /// after that, we discard it, freeing up the used source port.
-    ///
-    /// This is similar to the `connect` functionality but that one doesn't seem to work reliably in a cross-platform way.
-    pub async fn handshake<const BUF_SIZE: usize>(
-        self,
-        dst: SocketAddr,
-        payload: &[u8],
-    ) -> io::Result<Vec<u8>> {
-        let src_ip = self
-            .source_ip_resolver
-            .as_ref()
-            .map(|resolve| resolve(dst.ip()))
-            .transpose()?;
+    /// With a source IP resolver, the socket is re-created on the resolved source IP before it connects:
+    /// `connect` would otherwise bind the source that the routing table selects, which may be our own tunnel.
+    pub async fn connect(self, dst: SocketAddr) -> io::Result<ConnectedUdpSocket> {
+        let inner = match self.source_ip_resolver.as_ref() {
+            Some(resolve) => {
+                let src = SocketAddr::new(resolve(dst.ip())?, self.port);
+                drop(self.inner);
 
-        // A plain `send_to` cannot carry a source IP; sending via [`quinn_udp`] pins the
-        // resolved source through a control message, like all other sends on our sockets.
-        let state = &self.state;
-        let transmit = Transmit {
-            destination: dst,
-            ecn: None,
-            contents: payload,
-            segment_size: None,
-            src_ip,
+                udp(src)?.inner
+            }
+            None => self.inner,
         };
 
-        // A `Transmit` without a `segment_size` is a single datagram, so a successful send is complete.
-        let _ = self
-            .inner
-            .async_io(Interest::WRITABLE, || {
-                state.try_send(UdpSockRef::from(&self.inner), &transmit)
-            })
-            .await?;
+        inner.connect(dst).await?;
 
-        let mut buffer = vec![0u8; BUF_SIZE];
+        Ok(ConnectedUdpSocket { inner })
+    }
+}
 
-        let (num_received, sender) = self.inner.recv_from(&mut buffer).await?;
+/// A [`UdpSocket`] connected to a single remote address.
+pub struct ConnectedUdpSocket {
+    inner: tokio::net::UdpSocket,
+}
 
-        // Even though scopes are technically important for link-local IPv6 addresses, they can be ignored for our purposes.
-        // We only want to ensure that the reply is from the expected source after we have already received the packet.
-        if !is_equal_modulo_scope_for_ipv6_link_local(dst, sender) {
-            return Err(io::Error::other(format!(
-                "Unexpected reply source: {sender}; expected: {dst}"
-            )));
-        }
+impl ConnectedUdpSocket {
+    pub async fn send(&self, payload: &[u8]) -> io::Result<()> {
+        self.inner.send(payload).await?;
 
-        buffer.truncate(num_received);
+        Ok(())
+    }
 
-        Ok(buffer)
+    pub async fn recv(&self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.recv(buf).await
     }
 }
 
@@ -869,22 +801,6 @@ pub(crate) fn apply_buffer_size(
     }
 }
 
-/// Compares the two [`SocketAddr`]s for equality, ignored IPv6 scopes for link-local addresses.
-fn is_equal_modulo_scope_for_ipv6_link_local(expected: SocketAddr, actual: SocketAddr) -> bool {
-    match (expected, actual) {
-        (SocketAddr::V6(expected), SocketAddr::V6(mut actual))
-            if expected.scope_id() == 0 && actual.ip().is_unicast_link_local() =>
-        {
-            actual.set_scope_id(0);
-
-            expected == actual
-        }
-        (SocketAddr::V4(expected), SocketAddr::V4(actual)) => expected == actual,
-        (SocketAddr::V6(expected), SocketAddr::V6(actual)) => expected == actual,
-        (SocketAddr::V6(_), SocketAddr::V4(_)) | (SocketAddr::V4(_), SocketAddr::V6(_)) => false,
-    }
-}
-
 /// Whether the error originates from an ICMP message for a connected socket's path.
 #[cfg(apple)]
 fn is_icmp_unreachable(e: &io::Error) -> bool {
@@ -901,6 +817,13 @@ fn is_icmp_unreachable(e: &io::Error) -> bool {
 }
 
 /// Whether a failed send should be retried for the given attempt.
+#[cfg_attr(
+    target_os = "windows",
+    expect(
+        clippy::needless_bool,
+        reason = "Same shape as the checks for other platforms"
+    )
+)]
 fn should_retry(e: &io::Error, attempt: u32) -> bool {
     let Some(raw_os_error) = e.raw_os_error() else {
         return false;
@@ -1435,24 +1358,6 @@ mod tests {
         let mut batch = DatagramBatch::new(buffers, metas, 0, 2);
 
         assert_eq!(packets(&mut batch), [b"foobar1"]);
-    }
-
-    #[test]
-    fn scopes_are_ignored_for_link_local_addresses() {
-        let left = SocketAddr::V6(SocketAddrV6::new(
-            Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0),
-            1000,
-            0,
-            0,
-        ));
-        let right = SocketAddr::V6(SocketAddrV6::new(
-            Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0),
-            1000,
-            0,
-            42,
-        ));
-
-        assert!(is_equal_modulo_scope_for_ipv6_link_local(left, right))
     }
 
     #[test]

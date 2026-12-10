@@ -21,10 +21,6 @@ defmodule PortalAPI.Client.DeviceTrust do
   that the holder has some certificate from the anchor CA, not which device
   it is, so it cannot attest anything.
 
-  X.509 client authentication also reads typed SAN URIs. It requires an
-  `account-id` and authenticates by `actor-id` when that claim is present,
-  otherwise falling back to the actor's normalized email.
-
   Reaching the portal through that host is the client stating it has a
   certificate to present, so failing to prove one there is fatal to the
   connect rather than a silent downgrade. Connects that arrive anywhere else
@@ -32,14 +28,11 @@ defmodule PortalAPI.Client.DeviceTrust do
   resource is a policy decision, not a socket one.
   """
 
-  alias Portal.Authentication.{Credential, Subject}
   alias Portal.Crypto.X509
+  alias PortalAPI.Sockets.DeviceIdentity
   alias __MODULE__.Database
   require Logger
 
-  # Mirrors the trust anchor upload bound and caps synthetic peer data before
-  # certificate decoding.
-  @max_cert_bytes 16_384
   @max_chain_depth 4
   # Matches the varchar(255) device columns: the bulk session flush bypasses
   # changeset validation, so an oversized value would abort the whole batch.
@@ -61,11 +54,9 @@ defmodule PortalAPI.Client.DeviceTrust do
     "iru-id" => :last_attested_mdm_device_id
   }
 
+  @identifier_fields Enum.uniq(Map.values(@idtype_columns))
+
   @typed_uri_regex ~r{^firezone://([^/]+)/(.+)$}i
-  # Authentication must distinguish an absent identity URI from a recognized
-  # identity claim whose value is empty or invalid. The latter commits the
-  # connection to X.509 authentication and must fail closed.
-  @authentication_uri_regex ~r{^firezone://([^/]+)(?:/(.*))?$}i
 
   # Intune emits every SAN row as one comma-joined URI value. Splitting only
   # where a URI scheme follows keeps the comma inside
@@ -125,29 +116,15 @@ defmodule PortalAPI.Client.DeviceTrust do
           last_attested_cert_serial: String.t(),
           last_attested_cert_fingerprint: String.t(),
           last_attested_cert_issuer: binary(),
+          not_after: DateTime.t(),
           device: Portal.Device.t() | nil,
-          matched_on: :mdm_device_id | :cert_identity | nil
-        }
-
-  @type prepared_authentication :: %{
-          der: binary(),
-          leaf: tuple(),
-          account_id: Ecto.UUID.t(),
-          identity: {:actor_id, Ecto.UUID.t()} | {:email, String.t()}
+          matched_on: :mdm_device_id | :cert_identity | nil,
+          trust_anchor_certificate_ids: [Ecto.UUID.t()],
+          trust_anchor_ids: [Ecto.UUID.t()]
         }
 
   @type reason ::
-          :not_x509_identity
-          | :invalid_x509_identity
-          | :x509_authentication_not_found
-          | :x509_authentication_disabled
-          | :x509_account_not_found
-          | :x509_account_disabled
-          | :x509_user_not_found
-          | :x509_user_disabled
-          | :x509_user_type_not_allowed
-          | :x509_user_not_authorized
-          | :not_attestation_host
+          :not_attestation_host
           | :no_trust_anchors
           | :no_certificate_presented
           | :invalid_certificate
@@ -159,98 +136,6 @@ defmodule PortalAPI.Client.DeviceTrust do
           | :malformed_cert_issuer
           | :no_device_identifiers
           | :certificate_revoked
-
-  @doc """
-  Decodes the bounded leaf certificate and extracts the X.509 authentication
-  identity without touching the database or validating its chain.
-
-  This intentionally cheap stage lets the socket rate-limit identity-bearing
-  certificate attempts before any account, trust-anchor, or attestation work.
-  """
-  @spec prepare_authentication(map()) ::
-          {:ok, prepared_authentication()} | {:error, reason()}
-  def prepare_authentication(connect_info) do
-    with :ok <- validate_attestation_host(connect_info),
-         {:ok, der} <- presented_certificate(connect_info),
-         {:ok, leaf} <- decode_leaf(der),
-         {:ok, account_id, identity} <- extract_authentication_identity(leaf) do
-      {:ok, %{der: der, leaf: leaf, account_id: account_id, identity: identity}}
-    else
-      {:error, reason}
-      when reason in [:not_attestation_host, :no_certificate_presented, :not_x509_identity] ->
-        {:error, :not_x509_identity}
-
-      error ->
-        error
-    end
-  end
-
-  @doc """
-  Authenticates a prepared X.509 identity after the socket has rate-limited it.
-
-  The certificate chain is validated before the actor lookup, so an untrusted
-  caller cannot use differing user lookup errors to enumerate active users.
-  Once X.509 identity claims are found, identity and certificate validation
-  failures must not downgrade to bearer authentication.
-  """
-  @spec authenticate(prepared_authentication(), Portal.Authentication.Context.t()) ::
-          {:ok, Subject.t(), verified()} | {:error, reason()}
-  def authenticate(
-        %{der: der, leaf: leaf, account_id: account_id, identity: identity},
-        context
-      ) do
-    with :ok <- ensure_x509_auth_feature_enabled(),
-         {:ok, account, auth_provider} <- Database.fetch_x509_account(account_id),
-         {:ok, anchors} <- fetch_anchors(account.id),
-         :ok <- validate_leaf(leaf, der, anchors),
-         :ok <- ensure_account_enabled(account),
-         {:ok, auth_provider} <- ensure_x509_authentication_enabled(auth_provider),
-         {:ok, actor} <- Database.fetch_x509_actor(account, identity),
-         %DateTime{} = certificate_expires_at <- X509.not_after(leaf),
-         expires_at = %{
-           certificate_expires_at
-           | microsecond: {elem(certificate_expires_at.microsecond, 0), 6}
-         },
-         subject = %Subject{
-           account: account,
-           actor: actor,
-           credential: %Credential.X509{
-             id: Ecto.UUID.generate(),
-             auth_provider_id: auth_provider.id
-           },
-           expires_at: expires_at,
-           context: context
-         },
-         {:ok, proof} <- attest_validated(der, leaf, subject) do
-      {:ok, subject, proof}
-    else
-      {:error, reason}
-      when reason in [
-             :x509_authentication_not_found,
-             :x509_authentication_disabled,
-             :x509_account_not_found,
-             :x509_account_disabled,
-             :x509_user_not_found,
-             :x509_user_disabled,
-             :x509_user_type_not_allowed
-           ] ->
-        Logger.info(
-          "X.509 client authentication failed",
-          [reason: reason, account_id: account_id] ++ authentication_identity_log(identity)
-        )
-
-        {:error, reason}
-
-      nil ->
-        {:error, :invalid_certificate}
-
-      error ->
-        error
-    end
-  end
-
-  defp authentication_identity_log({:actor_id, actor_id}), do: [actor_id: actor_id]
-  defp authentication_identity_log({:email, email}), do: [email: email]
 
   @doc false
   def revocation_endpoint_queue_opts do
@@ -280,19 +165,39 @@ defmodule PortalAPI.Client.DeviceTrust do
   @spec attest(map(), Portal.Authentication.Subject.t()) ::
           {:ok, verified()} | {:error, reason()}
   def attest(connect_info, subject) do
-    with :ok <- validate_attestation_host(connect_info),
-         {:ok, der} <- presented_certificate(connect_info),
+    with {:ok, der} <- DeviceIdentity.presented_certificate(connect_info),
          {:ok, anchors} <- fetch_anchors(subject),
          {:ok, leaf} <- decode_leaf(der),
-         :ok <- validate_leaf(leaf, der, anchors) do
-      attest_validated(der, leaf, subject)
+         {:ok, matched} <- validate_leaf(leaf, der, anchors) do
+      attest_validated(der, leaf, matched, subject)
     end
   end
 
-  defp attest_validated(der, leaf, subject) do
+  @doc """
+  Returns the device fields that record an attestation. An identifier the certificate does not
+  assert is nil.
+  """
+  @spec attested_fields(verified()) :: map()
+  def attested_fields(verified) do
+    Map.merge(Map.new(@identifier_fields, &{&1, Map.get(verified.identifiers, &1)}), %{
+      last_attested_cert_serial: verified.last_attested_cert_serial,
+      last_attested_cert_fingerprint: verified.last_attested_cert_fingerprint,
+      last_attested_cert_issuer: verified.last_attested_cert_issuer,
+      last_attested_at: DateTime.utc_now()
+    })
+  end
+
+  defp attest_validated(der, leaf, matched, subject) do
     with {:ok, serial} <- cert_serial(leaf),
          {:ok, issuer} <- cert_issuer(der),
-         state = Database.attestation_state(issuer, serial, mdm_device_id(leaf), subject),
+         state =
+           Database.attestation_state(
+             issuer,
+             serial,
+             mdm_device_id(leaf),
+             crl_points(leaf),
+             subject
+           ),
          :ok <- ensure_not_revoked(state, issuer, serial),
          {:ok, identifiers} <- device_identifiers(leaf) do
       learn_revocation_endpoint(state, issuer, leaf, subject)
@@ -304,8 +209,11 @@ defmodule PortalAPI.Client.DeviceTrust do
          last_attested_cert_serial: serial,
          last_attested_cert_fingerprint: sha256_hex(der),
          last_attested_cert_issuer: issuer,
+         not_after: not_after(leaf),
          device: state.device,
-         matched_on: state.matched_on
+         matched_on: state.matched_on,
+         trust_anchor_certificate_ids: matched |> Enum.map(& &1.id) |> Enum.uniq(),
+         trust_anchor_ids: matched |> Enum.map(& &1.trust_anchor_id) |> Enum.uniq()
        }}
     end
   end
@@ -325,73 +233,12 @@ defmodule PortalAPI.Client.DeviceTrust do
   ##### Certificate verification #####
   ####################################
 
-  # Checked before anything touches the database: a connect on the plain API
-  # origin never pays for the anchor lookup.
-  defp validate_attestation_host(connect_info) do
-    case attestation_origin() do
-      nil -> {:error, :not_attestation_host}
-      origin -> validate_origin(connect_info, origin)
-    end
-  end
-
   defp fetch_anchors(subject) do
     case Database.fetch_anchors(subject) do
       [] -> {:error, :no_trust_anchors}
       anchors -> {:ok, anchors}
     end
   end
-
-  defp ensure_x509_auth_feature_enabled do
-    if Portal.Features.enabled?(:x509_auth) do
-      :ok
-    else
-      {:error, :x509_authentication_not_found}
-    end
-  end
-
-  defp ensure_account_enabled(%Portal.Account{is_disabled: false}), do: :ok
-  defp ensure_account_enabled(%Portal.Account{is_disabled: true}), do: {:error, :x509_account_disabled}
-
-  defp ensure_x509_authentication_enabled(nil),
-    do: {:error, :x509_authentication_not_found}
-
-  defp ensure_x509_authentication_enabled(%Portal.X509.AuthProvider{is_disabled: true}),
-    do: {:error, :x509_authentication_disabled}
-
-  defp ensure_x509_authentication_enabled(%Portal.X509.AuthProvider{is_disabled: false} = provider),
-    do: {:ok, provider}
-
-  defp presented_certificate(%{peer_data: %{ssl_cert: der}})
-       when is_binary(der) and byte_size(der) > 0 and byte_size(der) <= @max_cert_bytes,
-       do: {:ok, der}
-
-  defp presented_certificate(%{peer_data: %{ssl_cert: der}}) when is_binary(der),
-    do: {:error, :invalid_certificate}
-
-  defp presented_certificate(_connect_info), do: {:error, :no_certificate_presented}
-
-  defp attestation_origin do
-    with url when is_binary(url) <- Portal.Config.get_env(:portal, :mtls_external_url),
-         %URI{host: host, port: port} when is_binary(host) and is_integer(port) <- URI.parse(url) do
-      {String.downcase(host), port}
-    else
-      _unconfigured -> nil
-    end
-  end
-
-  defp validate_origin(
-         %{uri: %URI{host: host, port: port}},
-         {attestation_host, attestation_port}
-       )
-       when is_binary(host) and is_integer(port) do
-    if {String.downcase(host), port} == {attestation_host, attestation_port} do
-      :ok
-    else
-      {:error, :not_attestation_host}
-    end
-  end
-
-  defp validate_origin(_connect_info, _attestation_origin), do: {:error, :not_attestation_host}
 
   defp decode_leaf(der) do
     case X509.decode_der_certificate(der, :otp) do
@@ -416,17 +263,14 @@ defmodule PortalAPI.Client.DeviceTrust do
     end
   end
 
-  # Which anchor the chain happens to validate against says nothing about who
-  # issued the leaf: an account holding both a root and its intermediate has two
-  # anchors that can each validate the same certificate. The issuer is read off
-  # the leaf itself instead, so only the outcome matters here.
+  # An account holding both a root and its intermediate has two anchors that
+  # can each validate the same certificate, so every matching anchor is kept.
   defp validate_chain(leaf_der, anchors) do
     anchor_ders = Enum.map(anchors, & &1.der)
 
-    if Enum.any?(anchors, &chains_to?(leaf_der, &1.der, anchor_ders)) do
-      :ok
-    else
-      {:error, :untrusted_chain}
+    case Enum.filter(anchors, &chains_to?(leaf_der, &1.der, anchor_ders)) do
+      [] -> {:error, :untrusted_chain}
+      matched -> {:ok, matched}
     end
   end
 
@@ -452,12 +296,8 @@ defmodule PortalAPI.Client.DeviceTrust do
   # reliably say who issued it, and a serial means nothing without that.
   defp ensure_not_revoked(%{revoked?: true}, issuer, serial), do: refuse(issuer, serial)
 
-  # Nothing for a responder to add where the issuer publishes a list: absence
-  # from that list already means not revoked.
-  defp ensure_not_revoked(%{crl_published?: true}, _issuer, _serial), do: :ok
-
-  # Only consulted where the CA publishes no list, since a list covers every
-  # device in one fetch and a responder is one request per certificate.
+  # Checked even when the leaf's own list is current. That list can predate a
+  # revocation the responder already reported.
   defp ensure_not_revoked(%{ocsp_status: "revoked"}, issuer, serial), do: refuse(issuer, serial)
 
   # An answer we do not hold is not a refusal. The device proved possession of a
@@ -489,7 +329,7 @@ defmodule PortalAPI.Client.DeviceTrust do
   # Asked about after the connect is already decided, so the answer lands for the
   # next one rather than holding this device at the door waiting on a responder.
   #
-  # Skipped where the CA publishes a list, which covers the whole fleet in one
+  # Skipped where the CA publishes a current list, which covers the whole fleet in one
   # fetch and already answers for this certificate, and skipped again where the
   # cached answer is still current. What is left is the gap the scheduled run
   # cannot close on its own: a certificate nobody has asked about yet, because
@@ -561,11 +401,26 @@ defmodule PortalAPI.Client.DeviceTrust do
     end)
   end
 
+  # The key of each row the certificate's lists are stored under, for the lists
+  # the fetcher can follow. A list reachable only over ldap is never fetched, so
+  # it can never be current and is left to the responder.
+  defp crl_points(leaf) do
+    leaf
+    |> X509.crl_distribution_points()
+    |> Enum.map(&order_by_scheme/1)
+    |> Enum.flat_map(fn
+      [url | _rest] -> if http_url?(url), do: [url], else: []
+      [] -> []
+    end)
+  end
+
+  defp http_url?(url), do: String.starts_with?(url, ["http://", "https://"])
+
   # HTTP first, since that is all the fetcher speaks. Anything else is kept
   # rather than dropped, so a CA publishing only over ldap is reported as a
   # scheme we cannot follow instead of looking like one that publishes nothing.
   defp order_by_scheme(urls) do
-    Enum.sort_by(urls, &(not String.starts_with?(&1, ["http://", "https://"])))
+    Enum.sort_by(urls, &(not http_url?(&1)))
   end
 
   defp cert_issuer(der) do
@@ -590,6 +445,13 @@ defmodule PortalAPI.Client.DeviceTrust do
       )
 
       {:error, :malformed_cert_serial}
+    end
+  end
+
+  defp not_after(leaf) do
+    case X509.not_after(leaf) do
+      %DateTime{} = not_after -> %{not_after | microsecond: {elem(not_after.microsecond, 0), 6}}
+      nil -> nil
     end
   end
 
@@ -752,97 +614,6 @@ defmodule PortalAPI.Client.DeviceTrust do
 
   defp split_joined_uris(uri), do: uri |> String.split(@joined_uri_regex) |> clean_parts()
 
-  defp extract_authentication_identity(leaf) do
-    claims =
-      leaf
-      |> X509.san_uris()
-      |> Enum.flat_map(&split_joined_uris/1)
-      |> Enum.reduce(
-        %{
-          account_ids: MapSet.new(),
-          account_id_claim?: false,
-          actor_ids: MapSet.new(),
-          actor_id_claim?: false,
-          emails: MapSet.new(),
-          email_claim?: false
-        },
-        fn uri, claims ->
-          case Regex.run(@authentication_uri_regex, uri) do
-            [_all, idtype, value] -> put_authentication_claim(claims, idtype, value)
-            [_all, idtype] -> put_authentication_claim(claims, idtype, "")
-            nil -> claims
-          end
-        end
-      )
-
-    case {
-      MapSet.to_list(claims.account_ids),
-      MapSet.to_list(claims.actor_ids),
-      MapSet.to_list(claims.emails),
-      claims.account_id_claim?,
-      claims.actor_id_claim?,
-      claims.email_claim?
-    } do
-      {[], [], [], false, false, false} ->
-        {:error, :not_x509_identity}
-
-      {[account_id], [actor_id], _emails, true, true, _email_claim?} ->
-        {:ok, account_id, {:actor_id, actor_id}}
-
-      {[account_id], [], [email], true, false, true} ->
-        {:ok, account_id, {:email, email}}
-
-      {_account_ids, _actor_ids, _emails, _account_id_claim?, _actor_id_claim?, _email_claim?} ->
-        {:error, :invalid_x509_identity}
-    end
-  end
-
-  defp put_authentication_claim(claims, idtype, value) do
-    case String.downcase(idtype) do
-      "account-id" ->
-        claims
-        |> Map.put(:account_id_claim?, true)
-        |> put_uuid_authentication_claim(:account_ids, value)
-
-      "actor-id" ->
-        claims
-        |> Map.put(:actor_id_claim?, true)
-        |> put_uuid_authentication_claim(:actor_ids, value)
-
-      "email" ->
-        claims
-        |> Map.put(:email_claim?, true)
-        |> put_email_authentication_claim(value)
-
-      _idtype ->
-        claims
-    end
-  end
-
-  defp put_uuid_authentication_claim(claims, key, value) do
-    with {:ok, value} <- decode_uri_component(value),
-         {:ok, id} <- Ecto.UUID.cast(String.trim(value)) do
-      Map.update!(claims, key, &MapSet.put(&1, id))
-    else
-      _error -> claims
-    end
-  end
-
-  defp put_email_authentication_claim(claims, value) do
-    with {:ok, email} <- decode_uri_component(value),
-         {:ok, email} when email != "" <- Portal.Email.normalize_for_match(email) do
-      update_in(claims.emails, &MapSet.put(&1, email))
-    else
-      _error -> claims
-    end
-  end
-
-  defp decode_uri_component(value) do
-    {:ok, URI.decode(value)}
-  rescue
-    ArgumentError -> {:error, :invalid}
-  end
-
   # A comma is never valid in a hostname, so joined DNS SANs split plainly.
   defp split_joined_dns_names(dns_name), do: dns_name |> String.split(",") |> clean_parts()
 
@@ -931,64 +702,9 @@ defmodule PortalAPI.Client.DeviceTrust do
     @moduledoc false
     import Ecto.Query
     alias Portal.Crypto.X509
+    alias Portal.RevocationEndpoint
     alias Portal.Safe
-
-    def fetch_x509_account(account_id) do
-      query =
-        from(account in Portal.Account,
-          left_join: auth_provider in Portal.X509.AuthProvider,
-          on: auth_provider.account_id == account.id,
-          where: account.id == ^account_id,
-          select: %{
-            account: account,
-            auth_provider: auth_provider
-          }
-        )
-
-      case query |> Safe.unscoped() |> Safe.one() do
-        nil ->
-          {:error, :x509_account_not_found}
-
-        %{account: %Portal.Account{} = account, auth_provider: auth_provider} ->
-          {:ok, account, auth_provider}
-      end
-    end
-
-    def fetch_x509_actor(account, {:actor_id, actor_id}) do
-      query =
-        from(actor in Portal.Actor,
-          where: actor.account_id == ^account.id and actor.id == ^actor_id
-        )
-
-      authorize_x509_actor(query, [:account_user, :account_admin_user, :service_account])
-    end
-
-    def fetch_x509_actor(account, {:email, email}) do
-      query =
-        from(actor in Portal.Actor,
-          where: actor.account_id == ^account.id and actor.email == ^email
-        )
-
-      authorize_x509_actor(query, [:account_user, :account_admin_user])
-    end
-
-    defp authorize_x509_actor(query, allowed_types) do
-      case query |> Safe.unscoped() |> Safe.one() do
-        nil ->
-          {:error, :x509_user_not_found}
-
-        %Portal.Actor{is_disabled: true} ->
-          {:error, :x509_user_disabled}
-
-        %Portal.Actor{is_disabled: false, type: type} = actor ->
-          if type in allowed_types,
-            do: {:ok, actor},
-            else: {:error, :x509_user_type_not_allowed}
-
-        _user_type_not_allowed ->
-          {:error, :x509_user_type_not_allowed}
-      end
-    end
+    require RevocationEndpoint
 
     # A refused read leaves the connect with no facts rather than with false
     # ones, which the caller treats the same way it treats a certificate no
@@ -1004,8 +720,8 @@ defmodule PortalAPI.Client.DeviceTrust do
     }
 
     # Everything the connect needs to decide about this certificate, in one
-    # round trip: whether a list revoked it, whether its issuer publishes a
-    # list we can actually fetch, what its responder last said, and which
+    # round trip: whether a list revoked it, whether every list the certificate
+    # names is enabled and current, what its responder last said, and which
     # device row it belongs to. Read apart they also raced each other, so an
     # endpoint appearing between the coverage check and the responder read
     # could make the connect ignore an answer it had just decided to trust.
@@ -1013,8 +729,8 @@ defmodule PortalAPI.Client.DeviceTrust do
     # The account is the base because it is the one row guaranteed to exist,
     # which keeps the outer joins from dropping the result when a certificate
     # is unknown to every one of these tables.
-    def attestation_state(issuer, serial, mdm_device_id, subject) do
-      actor_id = subject.actor.id
+    def attestation_state(issuer, serial, mdm_device_id, crl_points, subject) do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
 
       from(a in Portal.Account,
         left_join: r in Portal.CrlRevocation,
@@ -1023,7 +739,7 @@ defmodule PortalAPI.Client.DeviceTrust do
         on: s.account_id == a.id and s.issuer == ^issuer and s.serial == ^serial,
         left_join: d in Portal.Device,
         on:
-          d.account_id == a.id and d.actor_id == ^actor_id and d.type == :client and
+          d.account_id == a.id and d.type == :client and
             (fragment("? = ?", d.last_attested_mdm_device_id, ^mdm_device_id) or
                (d.last_attested_cert_issuer == ^issuer and
                   d.last_attested_cert_serial == ^serial)),
@@ -1033,26 +749,15 @@ defmodule PortalAPI.Client.DeviceTrust do
               "CASE WHEN ? = ? THEN 0 ELSE 1 END",
               d.last_attested_mdm_device_id,
               ^mdm_device_id
-            )
+            ),
+          desc_nulls_last: d.last_seen_at,
+          asc: d.id
         ],
         limit: 1,
         select: %{
           revoked?: not is_nil(r.serial),
           crl_published?:
-            fragment(
-              """
-              EXISTS (
-                SELECT 1 FROM revocation_endpoints e
-                WHERE e.account_id = ? AND e.issuer = ?
-                AND EXISTS (
-                  SELECT 1 FROM unnest(e.crl_urls) AS u
-                  WHERE u LIKE 'http://%' OR u LIKE 'https://%'
-                )
-              )
-              """,
-              a.id,
-              ^issuer
-            ),
+            RevocationEndpoint.crl_covers_points?(a.id, ^issuer, ^crl_points, ^now),
           known_points:
             fragment(
               """
@@ -1118,21 +823,13 @@ defmodule PortalAPI.Client.DeviceTrust do
       end
     end
 
+    # The organization's own anchors only: a Firezone device certificate never proves a managed device.
     def fetch_anchors(%Portal.Authentication.Subject{} = subject) do
       from(c in Portal.TrustAnchorCertificate,
-        select: %{id: c.id, pem: c.pem}
+        where: not c.system,
+        select: %{id: c.id, trust_anchor_id: c.trust_anchor_id, pem: c.pem}
       )
       |> Safe.scoped(subject)
-      |> Safe.all()
-      |> decode_anchors()
-    end
-
-    def fetch_anchors(account_id) when is_binary(account_id) do
-      from(c in Portal.TrustAnchorCertificate,
-        where: c.account_id == ^account_id,
-        select: %{id: c.id, pem: c.pem}
-      )
-      |> Safe.unscoped()
       |> Safe.all()
       |> decode_anchors()
     end
@@ -1145,12 +842,12 @@ defmodule PortalAPI.Client.DeviceTrust do
 
     # One uploaded anchor may hold several certificates, so each DER carries the
     # row it came from.
-    defp decode_anchor_pem(%{id: id, pem: pem}) do
+    defp decode_anchor_pem(%{id: id, trust_anchor_id: trust_anchor_id, pem: pem}) do
       case X509.pem_decode(pem) do
         {:ok, entries} ->
           entries
           |> Enum.filter(&X509.certificate_entry?/1)
-          |> Enum.map(fn {_type, der, _info} -> %{id: id, der: der} end)
+          |> Enum.map(fn {_type, der, _info} -> %{id: id, trust_anchor_id: trust_anchor_id, der: der} end)
 
         {:error, _reason} ->
           []

@@ -8,34 +8,34 @@ mod timeout_cache;
 pub use connection_state::ConnectionPath;
 pub use connections::UnknownConnection;
 
-use crate::agent::Agent;
-use crate::allocation::{self, Allocation, RelaySocket, Socket};
-use crate::crypto::{DecryptedIpPacket, PendingDecapsulate, PendingEncapsulate};
+use crate::agent::{Agent, CandidateOrigin};
+use crate::crypto::{CommittedBatch, DecapsulateBatch, DecryptedBatch, EncapsulateBatch};
 use crate::node::allocations::Allocations;
 use crate::node::buffered_candidates::BufferedCandidates;
 use crate::node::connection_state::{ConnectionState, PeerSocket};
-use crate::node::connections::Connections;
+use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
-use crate::utils::channel_data_packet_buffer;
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
-use fast_random_state::FastRandomState;
 use ip_packet::{Ecn, IpPacket};
 use is::stun::{StunMessage, StunPacket};
 use is::{Candidate, CandidateKind, IceConnectionState};
 use is::{IceAgent, IceAgentEvent};
 use itertools::Itertools;
-use opentelemetry::metrics::Gauge;
+use jiff::{SignedDuration, Timestamp};
+use opentelemetry::metrics::Histogram;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
+use relay_client_proto::channel_data::channel_data_packet_buffer;
+use relay_client_proto::{Allocation, RelaySocket, Socket};
 use ringbuffer::{AllocRingBuffer, RingBuffer};
 use smallvec::SmallVec;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::ControlFlow;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{collections::VecDeque, net::SocketAddr};
 use std::{iter, mem};
 use stun_codec::rfc5389::attributes::{Realm, Username};
@@ -53,10 +53,10 @@ const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// For how long we will at most try to re-key a WireGuard tunnel.
 const WG_REKEY_ATTEMPT_TIME: Duration = Duration::from_secs(20);
 
-/// For how long an ICE-less connection tries to re-key: WireGuard's default.
-const ICELESS_REKEY_ATTEMPT_TIME: Duration = Duration::from_secs(90);
+/// For how long a Frostlink connection tries to re-key: WireGuard's default.
+const FROSTLINK_REKEY_ATTEMPT_TIME: Duration = Duration::from_secs(90);
 
-/// For how long an ICE-less connection tries to re-key once its remote may have restarted.
+/// For how long a Frostlink connection tries to re-key once its remote may have restarted.
 const SUSPECTED_REKEY_ATTEMPT_TIME: Duration = Duration::from_secs(10);
 
 /// How often we record the number of connections per network path; metrics are exported every minute.
@@ -92,6 +92,7 @@ const CONNECTION_COUNT_INTERVAL: Duration = Duration::from_secs(10);
 /// We favor these generic parameters over having our own IDs to avoid mapping back and forth in upper layers.
 pub struct Node<TId, RId> {
     interface: sanstun::Interface,
+    anchor: clock::Anchor,
 
     buffered_transmits: VecDeque<Transmit>,
 
@@ -106,17 +107,13 @@ pub struct Node<TId, RId> {
     /// The most recent `now` passed to a mutating API; [`Node::poll_timeout`]
     /// returns it while transmits or events are queued so the driver drains
     /// them without delay.
-    last_now: Instant,
+    last_now: Timestamp,
 
-    connection_count: Gauge<u64>,
-    next_connection_count: Instant,
+    connection_count: Histogram<u64>,
+    next_connection_count: Timestamp,
+    connection_setup_duration: Histogram<f64>,
 
     rng: StdRng,
-
-    /// The number of seconds since the UNIX epoch.
-    unix_ts: Duration,
-    /// The [`Instant`] at the time we read the UNIX epoch above.
-    unix_now: Instant,
 }
 
 /// The connection exists but is not yet ready to send application packets because ICE is
@@ -187,14 +184,15 @@ where
     TId: Eq + Hash + Copy + Ord + fmt::Display,
     RId: Copy + Eq + Hash + PartialEq + Ord + fmt::Debug + fmt::Display,
 {
-    pub fn new(seed: [u8; 32], now: Instant, unix_ts: Duration) -> Self {
+    pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         let mut rng = StdRng::from_seed(seed);
         let allocations = Allocations::new(&mut rng);
-        let interface = new_interface(&mut rng, now, unix_ts);
+        let interface = new_interface(&mut rng, now);
 
         Self {
             rng,
             interface,
+            anchor,
             buffered_transmits: VecDeque::default(),
             pending_events: VecDeque::default(),
             last_now: now,
@@ -205,8 +203,7 @@ where
             buffered_candidates: Default::default(),
             connection_count: otel_instruments::connection_count(),
             next_connection_count: now,
-            unix_now: now,
-            unix_ts,
+            connection_setup_duration: otel_instruments::connection_setup_duration(),
         }
     }
 
@@ -221,7 +218,7 @@ where
     /// re-handshaking from the same 3-tuple would collide with the relay's still-live
     /// allocation. `snownet` cannot control which IP / port we are binding to, thus upper
     /// layers MUST ensure that a new IP / port is allocated after calling [`Node::reset`].
-    pub fn reset(&mut self, now: Instant) {
+    pub fn reset(&mut self, now: Timestamp) {
         self.last_now = now;
 
         self.allocations.restart(now);
@@ -231,16 +228,22 @@ where
         self.buffered_candidates.clear();
         self.connections.remove_closing(|_| true, now);
 
-        if self.connections.all_iceless() {
-            let num_iceless = self.connections.reset_for_roam(now);
+        if self.connections.all_frostlink() {
+            let num_frostlink = self.connections.reset_for_roam(now);
             tracing::debug!(
-                %num_iceless,
-                "Soft-reset iceless connections (path-agent reset, key kept)"
+                %num_frostlink,
+                "Soft-reset frostlink connections (agent reset, key kept)"
             );
 
             for (cid, c) in self.connections.iter_mut() {
                 for candidate in &self.additional_host_candidates {
-                    c.add_local_candidate(cid, candidate, &mut self.pending_events, now);
+                    c.add_local_candidate(
+                        cid,
+                        candidate,
+                        CandidateOrigin::ManuallyConfigured,
+                        &mut self.pending_events,
+                        now,
+                    );
                 }
             }
 
@@ -258,11 +261,7 @@ where
 
         self.connections.clear();
 
-        self.interface = new_interface(
-            &mut self.rng,
-            now,
-            self.unix_ts + now.duration_since(self.unix_now),
-        );
+        self.interface = new_interface(&mut self.rng, now);
 
         tracing::debug!(%num_connections, "Closed all connections as part of reconnecting");
     }
@@ -307,8 +306,8 @@ where
         ice_role: IceRole,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
-        use_iceless: bool,
-        now: Instant,
+        use_frostlink: bool,
+        now: Timestamp,
     ) {
         self.last_now = now;
 
@@ -323,7 +322,7 @@ where
                 &local_creds,
                 &remote_creds,
                 ice_role,
-                use_iceless,
+                use_frostlink,
             )
             && c.tunnel.remote_static_public() == remote
             && c.preshared_key.as_bytes() == preshared_key.as_bytes()
@@ -336,7 +335,7 @@ where
                 c.candidate_timeout = Some(now + CANDIDATE_TIMEOUT);
             }
 
-            let iceless = c.agent.is_iceless();
+            let frostlink = c.agent.is_frostlink();
 
             // Take all current candidates.
             let current_candidates = c.agent.local_candidates().collect::<SmallVec<[_; 16]>>();
@@ -355,7 +354,7 @@ where
                 std::iter::empty()
                     .chain(current_candidates)
                     .chain(new_candidates)
-                    .map(|candidate| new_ice_candidate_event(cid, candidate, iceless)),
+                    .map(|candidate| new_ice_candidate_event(cid, candidate, frostlink)),
             );
 
             // Initiate a new WG session.
@@ -379,18 +378,19 @@ where
             tracing::info!(local = ?local_creds, remote = ?remote_creds, "Creating new connection");
         }
 
-        let mut agent = if use_iceless {
-            tracing::debug!(%cid, "Using iceless path-agent for connection");
-            Agent::path()
+        let mut agent = if use_frostlink {
+            tracing::debug!(%cid, "Using Frostlink for connection");
+            Agent::frostlink()
         } else {
             tracing::debug!(%cid, "Using ICE agent for connection");
-            Agent::ice(new_agent(ice_role))
+            Agent::ice(new_agent(ice_role), self.anchor)
         };
 
         agent.apply_ice_config(default_ice_config);
         agent.set_local_credentials(local_creds);
         agent.set_remote_credentials(remote_creds);
 
+        let agent_kind = agent.kind();
         let mut connection = match self.init_connection(
             agent,
             remote,
@@ -403,6 +403,13 @@ where
             Ok(connection) => connection,
             Err(e) => {
                 tracing::info!("Connection failed (invalid WireGuard peer key: {e})");
+                self.connection_setup_duration.record(
+                    0.0,
+                    &[
+                        otel_attributes::error_type(ConnectionFailure::InvalidPeerKey),
+                        otel_attributes::connection_agent(agent_kind),
+                    ],
+                );
                 self.pending_events.push_back(Event::ConnectionFailed(cid));
 
                 return;
@@ -412,7 +419,13 @@ where
 
         connection.assign_relay(cid, &mut self.allocations, &mut self.pending_events, now);
         for candidate in &self.additional_host_candidates {
-            connection.add_local_candidate(cid, candidate, &mut self.pending_events, now);
+            connection.add_local_candidate(
+                cid,
+                candidate,
+                CandidateOrigin::ManuallyConfigured,
+                &mut self.pending_events,
+                now,
+            );
         }
 
         if self.allocations.is_empty() {
@@ -426,7 +439,7 @@ where
         // Only Controlling fans out the init, so we don't burn
         // bandwidth and TURN channel bindings on a duplicate from
         // each side.
-        if let Agent::Path(agent) = &mut connection.agent
+        if let Agent::Frostlink(agent) = &mut connection.agent
             && matches!(ice_role, IceRole::Controlling)
             && let Some(init) = connection.tunnel.initiate_handshake(now)
         {
@@ -442,7 +455,7 @@ where
 
     /// Removes a connection by just clearing its local memory.
     #[tracing::instrument(level = "info", skip_all, fields(%cid))]
-    pub fn remove_connection(&mut self, cid: TId, reason: impl fmt::Display, now: Instant) {
+    pub fn remove_connection(&mut self, cid: TId, reason: impl fmt::Display, now: Timestamp) {
         self.last_now = now;
 
         let existing = self.connections.remove_established(&cid, now);
@@ -454,7 +467,7 @@ where
         tracing::info!("Connection removed ({reason})");
     }
 
-    /// Handles a hint that the remote of the ICE-less connection to `cid` restarted with the `remote` key.
+    /// Handles a hint that the remote of the Frostlink connection to `cid` restarted with the `remote` key.
     ///
     /// A remote that restarted has lost the WireGuard session of the existing connection. This
     /// starts a handshake and shortens how long the tunnel retries it, so the connection fails
@@ -465,14 +478,14 @@ where
         &mut self,
         cid: TId,
         remote: sanstun::PublicKey,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.last_now = now;
 
         let Ok(c) = self.connections.get_mut(&cid, now) else {
             return;
         };
-        let Agent::Path(agent) = &mut c.agent else {
+        let Agent::Frostlink(agent) = &mut c.agent else {
             return;
         };
         if c.remote_pub_key == remote
@@ -497,7 +510,7 @@ where
     /// and path alive until the provided "goodbye" packet can be encrypted and sent, giving up after
     /// a few seconds.
     #[tracing::instrument(level = "info", skip_all, fields(%cid))]
-    pub fn close_connection(&mut self, cid: TId, goodbye: IpPacket, now: Instant) {
+    pub fn close_connection(&mut self, cid: TId, goodbye: IpPacket, now: Timestamp) {
         self.last_now = now;
 
         if let Err(e) = self.connections.close(cid, goodbye, now) {
@@ -509,7 +522,7 @@ where
         self.pending_events.push_back(Event::ConnectionClosed(cid));
     }
 
-    pub fn close_all(&mut self, goodbye: IpPacket, now: Instant) {
+    pub fn close_all(&mut self, goodbye: IpPacket, now: Timestamp) {
         self.last_now = now;
 
         for id in self.connections.iter_ids().collect::<Vec<_>>() {
@@ -524,7 +537,7 @@ where
         self.interface.static_public()
     }
 
-    pub fn connection_id(&self, key: sanstun::PublicKey, now: Instant) -> Option<TId> {
+    pub fn connection_id(&self, key: sanstun::PublicKey, now: Timestamp) -> Option<TId> {
         self.connections.iter_established().find_map(|(id, c)| {
             (c.remote_pub_key == key && c.tunnel.time_since_last_handshake(now).is_some())
                 .then_some(id)
@@ -532,7 +545,7 @@ where
     }
 
     #[tracing::instrument(level = "info", skip_all, fields(%cid))]
-    pub fn add_remote_candidate(&mut self, cid: TId, candidate: String, now: Instant) {
+    pub fn add_remote_candidate(&mut self, cid: TId, candidate: String, now: Timestamp) {
         self.last_now = now;
 
         let Ok(c) = self.connections.get_mut(&cid, now) else {
@@ -541,7 +554,7 @@ where
             return;
         };
 
-        let Some(candidate) = crate::candidate::decode(c.agent.is_iceless(), &candidate) else {
+        let Some(candidate) = crate::candidate::decode(c.agent.is_frostlink(), &candidate) else {
             return;
         };
 
@@ -574,7 +587,7 @@ where
     }
 
     #[tracing::instrument(level = "info", skip_all, fields(%cid))]
-    pub fn remove_remote_candidate(&mut self, cid: TId, candidate: String, now: Instant) {
+    pub fn remove_remote_candidate(&mut self, cid: TId, candidate: String, now: Timestamp) {
         self.last_now = now;
 
         let Ok(c) = self.connections.get_mut(&cid, now) else {
@@ -586,7 +599,7 @@ where
             return;
         };
 
-        let Some(candidate) = crate::candidate::decode(c.agent.is_iceless(), &candidate) else {
+        let Some(candidate) = crate::candidate::decode(c.agent.is_frostlink(), &candidate) else {
             return;
         };
 
@@ -602,65 +615,66 @@ where
     /// - `Ok(None)` if the packet was handled internally, for example, a response from a TURN server.
     ///   Call [`Node::handle_timeout`] before suspending to send any replies.
     /// - `Ok(Some)` if the packet was an encrypted WireGuard data message from a peer.
-    ///   Decrypt it from `datagram` and pass the result to [`Node::commit_decrypted`].
+    ///   Add further segments received on the same path with [`DecapsulateBatch::push`], finish
+    ///   the batch, decrypt it and pass the result to [`Node::commit_decrypted`].
     pub fn begin_decapsulate(
         &mut self,
         local: SocketAddr,
         from: SocketAddr,
         datagram: &[u8],
-        now: Instant,
-    ) -> Result<Option<PendingDecapsulate>> {
+        now: Timestamp,
+    ) -> Result<Option<DecapsulateBatch<'_>>> {
         self.last_now = now;
 
-        let (from, offset, relayed) = match self.allocations_try_handle(from, local, datagram, now)
+        let (from, message, relayed) = match self.allocations_try_handle(from, local, datagram, now)
         {
             ControlFlow::Continue(c) => c,
             ControlFlow::Break(()) => return Ok(None),
         };
 
         // For our agents, it is important what the initial "destination" of the packet was.
-        let destination = relayed.map(|s| s.address()).unwrap_or(local);
+        let destination = relayed.map(|r| r.socket.address()).unwrap_or(local);
 
-        match self.agents_try_handle(from, destination, &datagram[offset..], now) {
+        match self.agents_try_handle(from, destination, message, now) {
             ControlFlow::Continue(()) => {}
             ControlFlow::Break(Ok(())) => return Ok(None),
             ControlFlow::Break(Err(e)) => return Err(e),
         };
 
-        let pending = match self.connections_try_handle(from, destination, datagram, offset, now) {
-            ControlFlow::Continue(pending) => pending,
+        let channel = relayed.map(|r| r.channel);
+
+        let batch = match self.connections_try_handle(from, destination, message, channel, now) {
+            ControlFlow::Continue(batch) => batch,
             ControlFlow::Break(Ok(())) => return Ok(None),
             ControlFlow::Break(Err(e)) => return Err(e),
         };
 
-        Ok(Some(pending))
+        Ok(Some(batch))
     }
 
-    /// Commits a packet decrypted from a [`PendingDecapsulate`].
+    /// Commits the packets decrypted from a [`DecapsulateBatch`].
     ///
-    /// # Returns
-    ///
-    /// - `Ok(None)` if the packet was handled internally, for example, a keepalive.
-    /// - `Ok(Some)` with the decrypted IP packet and the connection it was received on.
+    /// Returns the result of each packet.
     pub fn commit_decrypted(
         &mut self,
-        packet: DecryptedIpPacket,
-        now: Instant,
-    ) -> Result<Option<(TId, IpPacket)>> {
+        batch: DecryptedBatch,
+        now: Timestamp,
+    ) -> Result<CommittedBatch<TId>> {
         self.last_now = now;
 
-        let DecryptedIpPacket {
+        let DecryptedBatch {
             tunnel,
             src,
             dst,
-            decrypted,
-        } = packet;
+            data,
+            probes,
+        } = batch;
 
         let (cid, conn) = self
             .connections
             .get_established_mut_by_tunnel_id(tunnel, now)?;
 
-        let control_flow = conn.commit_decrypted(cid, (dst, src), decrypted, now);
+        let packets = conn.commit_decrypted(cid, (dst, src), data, probes, now);
         conn.handle_tunnel_events(
             cid,
             &mut self.allocations,
@@ -668,19 +682,17 @@ where
             &mut self.pending_events,
             now,
         );
-        let is_closing = self.connections.is_closing(&cid);
+        let packets = packets?;
 
-        let packet = match control_flow {
-            ControlFlow::Continue(_) if is_closing => return Ok(None),
-            ControlFlow::Continue(packet) => packet,
-            ControlFlow::Break(Ok(())) => return Ok(None),
-            ControlFlow::Break(Err(e)) => return Err(e.context(format!("cid={cid}"))),
-        };
+        if self.connections.is_closing(&cid) {
+            // A closing connection drops what it receives.
+            return Ok(CommittedBatch::new(cid, sanstun::CommittedBatch::default()));
+        }
 
-        Ok(Some((cid, packet)))
+        Ok(CommittedBatch::new(cid, packets))
     }
 
-    /// Encapsulate an outgoing IP packet.
+    /// Starts a batch of outgoing IP packets to `cid`, beginning with `packet`.
     ///
     /// Wireguard is an IP tunnel, so we "enforce" that only IP packets are sent through it.
     /// We say "enforce" an [`IpPacket`] can be created from an (almost) arbitrary byte buffer at virtually no cost.
@@ -689,18 +701,22 @@ where
         &mut self,
         cid: TId,
         packet: &IpPacket,
-        now: Instant,
-    ) -> Result<Option<PendingEncapsulate>> {
+        now: Timestamp,
+    ) -> Result<Option<EncapsulateBatch<'_>>> {
         self.last_now = now;
+
+        if self.is_routing_loop(packet) {
+            return Err(RoutingLoop.into());
+        }
 
         let conn = self.connections.get_mut(&cid, now)?;
         let socket = conn.ready_socket(cid)?;
 
-        let pending = conn
+        let batch = conn
             .encapsulate(cid, socket, packet, now, &mut self.allocations)
             .with_context(|| format!("cid={cid}"))?;
 
-        Ok(pending)
+        Ok(batch)
     }
 
     /// Returns a pending [`Event`] from the pool.
@@ -712,6 +728,21 @@ where
             self.inflight_stun_requests.remove_by_conn_id(*id);
         }
 
+        if let Event::ConnectionEstablished(id) = &event
+            && let Some(connection) = self.connections.get_established(id)
+            && let Some(peer_socket) = connection.state.peer_socket()
+        {
+            self.connection_setup_duration.record(
+                connection
+                    .duration_since_intent(self.last_now)
+                    .as_secs_f64(),
+                &[
+                    otel_attributes::connection_socket(peer_socket.kind()),
+                    otel_attributes::connection_agent(connection.agent.kind()),
+                ],
+            );
+        }
+
         Some(event)
     }
 
@@ -720,7 +751,7 @@ where
     /// This function only takes `&mut self` because it caches certain computations internally.
     /// The returned timestamp will **not** change unless other state is modified.
     #[must_use]
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         let queued_io = (!self.buffered_transmits.is_empty() || !self.pending_events.is_empty())
             .then_some(self.last_now);
 
@@ -748,7 +779,7 @@ where
     /// Instead, it might translate into something completely different, like a [`Transmit`].
     ///
     /// As such, it ends up being cleaner to "drain" all lower-level components of their events, transmits etc within this function.
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.last_now = now;
 
         self.allocations.handle_timeout(now);
@@ -786,9 +817,7 @@ where
                 }
             }
 
-            // Report the current number of connections per network path. Every bucket is
-            // emitted (including `0`) so that a path draining to zero is not stuck at its
-            // last non-zero value.
+            // Every path is recorded, including `0`, so the distribution covers devices without connections on it.
             for (kind, count) in ConnectionPath::KINDS.into_iter().zip(connections_by_path) {
                 self.connection_count
                     .record(count, &[otel_attributes::connection_socket(kind)]);
@@ -819,7 +848,7 @@ where
         &mut self,
         to_remove: BTreeSet<RId>,
         to_add: &BTreeSet<(RId, RelaySocket, String, String, String)>,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.last_now = now;
 
@@ -841,7 +870,7 @@ where
             tracing::info!(%rid, address = ?allocation.server(), "Removed TURN server");
         }
 
-        // Second, insert new relays.
+        // Second, insert new relays and update the ones we know.
         for (rid, server, username, password, realm) in to_add {
             let Ok(username) = Username::new(username.to_owned()) else {
                 tracing::debug!(%username, "Invalid TURN username");
@@ -859,9 +888,10 @@ where
                 allocations::UpsertResult::Added => {
                     tracing::info!(%rid, address = ?server, "Added new TURN server")
                 }
-                allocations::UpsertResult::Skipped => {
-                    tracing::info!(%rid, address = ?server, "Skipping known TURN server")
+                allocations::UpsertResult::UpdatedCredentials => {
+                    tracing::info!(%rid, address = ?server, "Updated credentials for existing TURN server")
                 }
+                allocations::UpsertResult::Unchanged => {}
                 allocations::UpsertResult::Blocked => {
                     tracing::debug!(%rid, address = ?server, "Ignoring blocked TURN server")
                 }
@@ -878,28 +908,14 @@ where
             }
         }
 
-        let newly_added_relays = to_add
-            .iter()
-            .map(|(id, _, _, _, _)| *id)
-            .collect::<HashSet<_, FastRandomState>>();
-
-        // Third, check if other relays are still present.
-        for (_, previous_allocation) in self
-            .allocations
-            .iter_mut()
-            .filter(|(id, _)| !newly_added_relays.contains(id))
-        {
-            previous_allocation.refresh(now);
-        }
-
-        // Fourth, detach existing connections from removed relays.
+        // Third, detach existing connections from removed relays.
         self.connections.clear_relays(to_remove.into_iter());
     }
 
     /// Sets the local addresses to advertise as host candidates in addition to the ones learned from relays.
     ///
     /// Existing connections get the new candidates and have the ones no longer present invalidated.
-    pub fn set_additional_host_candidates(&mut self, addrs: BTreeSet<SocketAddr>, now: Instant) {
+    pub fn set_additional_host_candidates(&mut self, addrs: BTreeSet<SocketAddr>, now: Timestamp) {
         self.last_now = now;
 
         let candidates = addrs
@@ -927,9 +943,40 @@ where
                 c.invalidate_local_candidate(cid, candidate, &mut self.pending_events, now);
             }
             for candidate in &self.additional_host_candidates {
-                c.add_local_candidate(cid, candidate, &mut self.pending_events, now);
+                c.add_local_candidate(
+                    cid,
+                    candidate,
+                    CandidateOrigin::ManuallyConfigured,
+                    &mut self.pending_events,
+                    now,
+                );
             }
         }
+    }
+
+    fn is_routing_loop(&self, packet: &IpPacket) -> bool {
+        let Some(udp) = packet.as_udp() else {
+            return false;
+        };
+        let src_port = udp.source_port();
+
+        // Our UDP sockets bypass the tunnel, so seeing one of their datagrams here means the bypass failed.
+        if !self
+            .allocations
+            .host_candidates()
+            .chain(&self.additional_host_candidates)
+            .any(|c| c.addr().port() == src_port)
+        {
+            return false;
+        }
+
+        let dst = SocketAddr::new(packet.destination(), udp.destination_port());
+
+        self.allocations.has_server(dst)
+            || self
+                .connections
+                .iter_established()
+                .any(|(_, c)| c.agent.has_remote_candidate(dst))
     }
 
     fn init_connection(
@@ -939,8 +986,8 @@ where
         preshared_key: sanstun::StaticSecret,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
-        intent_sent_at: Instant,
-        now: Instant,
+        intent_sent_at: Timestamp,
+        now: Timestamp,
     ) -> Result<Connection<RId>, sanstun::Error> {
         agent.handle_timeout(now);
 
@@ -952,7 +999,7 @@ where
         // the pair is fine while WireGuard is desynced and stuck, so we shorten
         // it to roughly our ICE timeout to fail fast and re-establish.
         //
-        // Iceless has no such gap — probes ride the session, so a stuck
+        // Frostlink has no such gap: probes ride the session, so a stuck
         // handshake means the path is genuinely down, and probe loss must not
         // retire a connection (WireGuard is the sole liveness authority). We
         // keep WireGuard's 90s rekey-attempt default so a transient outage (a
@@ -963,10 +1010,10 @@ where
         // reverse path warm during one-way traffic), and a 2s rekey-timeout, so
         // an unanswered handshake init is retried every 2s and distress surfaces
         // within a couple of round trips.
-        if !agent.is_iceless() {
+        if !agent.is_frostlink() {
             tunnel.set_rekey_attempt_time(WG_REKEY_ATTEMPT_TIME);
         } else {
-            tunnel.set_rekey_attempt_time(ICELESS_REKEY_ATTEMPT_TIME);
+            tunnel.set_rekey_attempt_time(FROSTLINK_REKEY_ATTEMPT_TIME);
             tunnel.set_keepalive_timeout(Duration::from_secs(5));
             tunnel.set_rekey_timeout(Duration::from_secs(2));
         }
@@ -988,6 +1035,9 @@ where
             idle_ice_config,
             poll_timeout_cache: Default::default(),
             candidate_timeout: Some(now + CANDIDATE_TIMEOUT),
+            last_now: now,
+            connection_duration: otel_instruments::connection_duration(),
+            connection_setup_duration: self.connection_setup_duration.clone(),
         };
 
         Ok(connection)
@@ -1004,13 +1054,13 @@ where
     /// This heuristic might fail because we are also handling wireguard packets.
     /// Those are fully encrypted and thus any byte pattern may appear at the front of the packet.
     /// We can detect this by further checking the origin of the packet.
-    fn allocations_try_handle(
+    fn allocations_try_handle<'p>(
         &mut self,
         from: SocketAddr,
         local: SocketAddr,
-        packet: &[u8],
-        now: Instant,
-    ) -> ControlFlow<(), (SocketAddr, usize, Option<Socket>)> {
+        packet: &'p [u8],
+        now: Timestamp,
+    ) -> ControlFlow<(), (SocketAddr, &'p [u8], Option<Relayed>)> {
         if from.port() != 3478 {
             // Relays always send & receive from port 3478.
             //
@@ -1027,15 +1077,15 @@ where
             // previously had an allocation on a certain relay:
             // 1. If we previously had an allocation, we need to stop processing the packet.
             // 2. If we don't recognize the IP, continue processing the packet (as it may be p2p traffic).
-            return ControlFlow::Continue((from, 0, None));
+            return ControlFlow::Continue((from, packet, None));
         }
 
         match packet.first().copied() {
             // STUN method range
             Some(0..=3) => {
-                let Ok(Ok(message)) = allocation::decode(packet) else {
+                let Ok(Ok(message)) = relay_client_proto::decode(packet) else {
                     // False-positive, continue processing packet elsewhere
-                    return ControlFlow::Continue((from, 0, None));
+                    return ControlFlow::Continue((from, packet, None));
                 };
 
                 let allocation = match self.allocations.get_mut_by_server(from) {
@@ -1050,7 +1100,7 @@ where
                         return ControlFlow::Break(()); // Stop processing the packet.
                     }
                     allocations::MutAllocationRef::Unknown => {
-                        return ControlFlow::Continue((from, 0, None));
+                        return ControlFlow::Continue((from, packet, None));
                     }
                 };
 
@@ -1065,9 +1115,9 @@ where
             }
             // Channel data number range
             Some(64..=79) => {
-                let Ok(cd) = crate::channel_data::decode(packet) else {
+                let Ok(cd) = relay_client_proto::channel_data::decode(packet) else {
                     // False-positive, continue processing packet elsewhere
-                    return ControlFlow::Continue((from, 0, None));
+                    return ControlFlow::Continue((from, packet, None));
                 };
 
                 let allocation = match self.allocations.get_mut_by_server(from) {
@@ -1081,9 +1131,12 @@ where
                         return ControlFlow::Break(()); // Stop processing the packet.
                     }
                     allocations::MutAllocationRef::Unknown => {
-                        return ControlFlow::Continue((from, 0, None));
+                        return ControlFlow::Continue((from, packet, None));
                     }
                 };
+
+                let channel = cd.channel();
+                let message = cd.payload();
 
                 let Some((from, socket)) = allocation.decapsulate(from, cd, now) else {
                     tracing::debug!("Packet was a channel data message but not accepted"); // i.e. unbound channel etc
@@ -1093,10 +1146,10 @@ where
 
                 // Successfully handled the packet and decapsulated the channel data message.
                 // Continue processing with the _unwrapped_ packet.
-                ControlFlow::Continue((from, crate::channel_data::HEADER_LEN, Some(socket)))
+                ControlFlow::Continue((from, message, Some(Relayed { socket, channel })))
             }
             // Byte is in a different range? Move on with processing the packet.
-            Some(_) | None => ControlFlow::Continue((from, 0, None)),
+            Some(_) | None => ControlFlow::Continue((from, packet, None)),
         }
     }
 
@@ -1105,8 +1158,14 @@ where
         from: SocketAddr,
         destination: SocketAddr,
         packet: &[u8],
-        now: Instant,
+        now: Timestamp,
     ) -> ControlFlow<Result<()>> {
+        // Every STUN message carries the magic cookie (RFC 8489, section 5). `StunMessage::parse`
+        // rejects packets without it too, but allocates its error.
+        if packet.get(4..8) != Some([0x21, 0x12, 0xA4, 0x42].as_slice()) {
+            return ControlFlow::Continue(());
+        }
+
         let Ok(message) = StunMessage::parse(packet) else {
             return ControlFlow::Continue(());
         };
@@ -1143,12 +1202,10 @@ where
         &mut self,
         from: SocketAddr,
         destination: SocketAddr,
-        datagram: &[u8],
-        offset: usize,
-        now: Instant,
-    ) -> ControlFlow<Result<()>, PendingDecapsulate> {
-        let packet = &datagram[offset..];
-
+        packet: &[u8],
+        channel: Option<u16>,
+        now: Timestamp,
+    ) -> ControlFlow<Result<()>, DecapsulateBatch<'_>> {
         let parsed_packet = match self.interface.receive(from, packet, now) {
             Ok(sanstun::Received::Message(parsed_packet)) => parsed_packet,
             Ok(sanstun::Received::SendCookieReply(reply)) => {
@@ -1190,28 +1247,29 @@ where
             Ok(c) => c,
             Err(e) => return ControlFlow::Break(Err(e)),
         };
+        let tunnel = conn.tunnel.id();
 
         let control_flow = conn.decapsulate(
             cid,
             from,
             destination,
             parsed_packet,
-            datagram,
-            offset,
+            packet,
             &mut self.allocations,
             &mut self.buffered_transmits,
-            now,
-        );
-        conn.handle_tunnel_events(
-            cid,
-            &mut self.allocations,
-            &mut self.buffered_transmits,
-            &mut self.pending_events,
             now,
         );
 
         match control_flow {
-            ControlFlow::Continue(pending) => ControlFlow::Continue(pending),
+            ControlFlow::Continue(batch) => ControlFlow::Continue(DecapsulateBatch::new(
+                &mut self.interface,
+                now,
+                tunnel,
+                from,
+                destination,
+                channel,
+                batch,
+            )),
             ControlFlow::Break(Ok(())) => ControlFlow::Break(Ok(())),
             ControlFlow::Break(Err(e)) => {
                 ControlFlow::Break(Err(e.context(format!("cid={cid} length={}", packet.len()))))
@@ -1225,7 +1283,7 @@ where
         local: SocketAddr,
         remote: SocketAddr,
         message: &[u8],
-        now: Instant,
+        now: Timestamp,
     ) {
         let Some((_, allocation)) = self.allocations.get_mut_by_allocation(local) else {
             self.buffered_transmits.push_back(Transmit {
@@ -1251,20 +1309,29 @@ where
         });
     }
 
-    fn allocations_drain_events(&mut self, now: Instant) {
+    fn allocations_drain_events(&mut self, now: Timestamp) {
         while let Some((rid, event)) = self.allocations.poll_event() {
             tracing::trace!(%rid, ?event);
 
             match event {
-                allocation::Event::New(candidate) => {
+                relay_client_proto::Event::New(candidate) => {
                     for (cid, c) in self.connections.iter_mut_by_relay(rid) {
-                        c.add_local_candidate(cid, &candidate, &mut self.pending_events, now);
+                        c.add_local_candidate(
+                            cid,
+                            &candidate,
+                            CandidateOrigin::Gathered,
+                            &mut self.pending_events,
+                            now,
+                        );
                     }
                 }
-                allocation::Event::Invalid(candidate) => {
+                relay_client_proto::Event::Invalid(candidate) => {
                     for (cid, c) in self.connections.iter_mut() {
                         c.remove_local_candidate(cid, &candidate, &mut self.pending_events, now);
                     }
+                }
+                relay_client_proto::Event::SocketTaken => {
+                    self.pending_events.push_back(Event::SocketTaken);
                 }
             }
         }
@@ -1277,7 +1344,7 @@ fn seed_agent_with_local_candidates<'a, RId>(
     agent: &'a mut Agent,
     allocations: &Allocations<RId>,
     additional_host_candidates: &'a [Candidate],
-    now: Instant,
+    now: Timestamp,
 ) -> impl Iterator<Item = Candidate> + use<'a, RId>
 where
     RId: Ord + Hash + fmt::Display + Copy,
@@ -1286,8 +1353,13 @@ where
         .map(|rid| allocations.candidates_for_relay(&rid))
         .into_iter()
         .flatten()
-        .chain(additional_host_candidates.iter().cloned())
-        .filter_map(move |c| agent.add_local_candidate(c, now))
+        .map(|c| (c, CandidateOrigin::Gathered))
+        .chain(
+            additional_host_candidates
+                .iter()
+                .map(|c| (c.clone(), CandidateOrigin::ManuallyConfigured)),
+        )
+        .filter_map(move |(c, origin)| agent.add_local_candidate(c, origin, now))
 }
 
 /// Generate optimistic candidates based on the ones we have already received.
@@ -1318,7 +1390,7 @@ where
 /// If only one peer is behind symmetric NAT, this creates a predictable path through the NAT.
 ///
 /// In both cases, a direct connection will be established and we don't need to fall back to a relay.
-fn generate_optimistic_candidates(agent: &mut Agent, now: Instant) {
+fn generate_optimistic_candidates(agent: &mut Agent, now: Timestamp) {
     let public_ips = agent
         .remote_candidates()
         .filter_map(|c| (c.kind() == CandidateKind::ServerReflexive).then_some(c.addr().ip()))
@@ -1356,9 +1428,9 @@ fn generate_optimistic_candidates(agent: &mut Agent, now: Instant) {
 fn new_ice_candidate_event<TId, RId>(
     id: TId,
     candidate: Candidate,
-    iceless: bool,
+    frostlink: bool,
 ) -> Event<TId, RId> {
-    let candidate = crate::candidate::encode(iceless, &candidate);
+    let candidate = crate::candidate::encode(frostlink, &candidate);
 
     tracing::debug!(%candidate, "Signalling candidate to remote");
 
@@ -1372,13 +1444,13 @@ fn invalidate_allocation_candidates<TId, RId>(
     connections: &mut Connections<TId, RId>,
     allocation: &Allocation,
     pending_events: &mut VecDeque<Event<TId, RId>>,
-    now: Instant,
+    now: Timestamp,
 ) where
     TId: Eq + Hash + Copy + Ord + fmt::Display,
     RId: Copy + Eq + Hash + PartialEq + Ord + fmt::Debug + fmt::Display,
 {
     for (cid, c) in connections.iter_mut() {
-        if c.agent.is_iceless() {
+        if c.agent.is_frostlink() {
             c.reset_path_for_relay_replacement(cid, allocation, now);
         } else {
             for candidate in allocation.current_relay_candidates() {
@@ -1415,11 +1487,15 @@ impl From<is::IceCreds> for Credentials {
     }
 }
 
+#[derive(thiserror::Error, Debug)]
+#[error("Packet is our own UDP datagram to a relay or peer")]
+pub struct RoutingLoop;
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum Event<TId, RId> {
     /// We created a new candidate for this connection and ask to signal it to the remote party.
     ///
-    /// Already SDP-encoded (str0m for ICE, path-agent for ICE-less).
+    /// Already SDP-encoded (str0m for ICE, frostlink for Frostlink).
     NewIceCandidate {
         connection: TId,
         candidate: String,
@@ -1450,6 +1526,12 @@ pub enum Event<TId, RId> {
     NoRelays {
         blocked: Vec<RId>,
     },
+
+    /// A relay has an allocation of another device on our socket.
+    ///
+    /// The NAT in front of us maps both of us to the same public socket.
+    /// Upper layers should bind to a different local port and call [`Node::reset`].
+    SocketTaken,
 }
 
 #[derive(Clone, PartialEq, PartialOrd, Eq, Ord)]
@@ -1479,6 +1561,14 @@ impl fmt::Debug for Transmit {
     }
 }
 
+/// The relay a packet arrived through.
+#[derive(Clone, Copy)]
+struct Relayed {
+    /// Our socket on the relay.
+    socket: Socket,
+    channel: u16,
+}
+
 #[derive(derive_more::Debug)]
 struct Connection<RId> {
     agent: Agent,
@@ -1489,7 +1579,7 @@ struct Connection<RId> {
     preshared_key: sanstun::StaticSecret,
     remote_pub_key: sanstun::PublicKey,
 
-    last_proactive_handshake_sent_at: Option<Instant>,
+    last_proactive_handshake_sent_at: Option<Timestamp>,
 
     /// The relay we have selected for this connection.
     ///
@@ -1497,22 +1587,33 @@ struct Connection<RId> {
     relay: Option<RId>,
 
     state: ConnectionState,
-    disconnected_at: Option<Instant>,
+    disconnected_at: Option<Timestamp>,
 
-    intent_sent_at: Instant,
-    candidate_timeout: Option<Instant>,
+    intent_sent_at: Timestamp,
+    candidate_timeout: Option<Timestamp>,
 
-    first_handshake_completed_at: Option<Instant>,
+    first_handshake_completed_at: Option<Timestamp>,
 
     default_ice_config: IceConfig,
     idle_ice_config: IceConfig,
 
     poll_timeout_cache: TimeoutCache,
+
+    /// The most recent `now` this connection has seen, used as the end time when it is dropped.
+    ///
+    /// Only updated on timeouts, failures and removal, so a connection dropped any other way
+    /// (e.g. together with the [`Node`]) records an end time up to one timeout interval early.
+    last_now: Timestamp,
+
+    #[debug(skip)]
+    connection_duration: Histogram<f64>,
+    #[debug(skip)]
+    connection_setup_duration: Histogram<f64>,
 }
 
 impl<RId> Connection<RId> {
     #[must_use]
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         let timeout = iter::empty()
             .chain(self.agent.poll_timeout())
             .chain(self.tunnel.poll_timeout())
@@ -1524,10 +1625,67 @@ impl<RId> Connection<RId> {
         self.poll_timeout_cache.update(timeout)
     }
 
-    fn disconnect_timeout(&self) -> Option<Instant> {
+    fn seconds_since(&self, then: Timestamp) -> f64 {
+        self.last_now.duration_since(then).as_secs_f64().max(0.0)
+    }
+
+    fn disconnect_timeout(&self) -> Option<Timestamp> {
         let disconnected_at = self.disconnected_at?;
 
         Some(disconnected_at + DISCONNECT_TIMEOUT)
+    }
+}
+
+impl<RId> Drop for Connection<RId> {
+    /// Records how an established connection ended, or why its setup failed.
+    fn drop(&mut self) {
+        let agent = otel_attributes::connection_agent(self.agent.kind());
+
+        match (&self.state, self.first_handshake_completed_at) {
+            (ConnectionState::Failed(reason), Some(established_at)) => {
+                self.connection_duration.record(
+                    self.seconds_since(established_at),
+                    &[agent, otel_attributes::error_type(*reason)],
+                );
+            }
+            (ConnectionState::Failed(reason), None) => {
+                self.connection_setup_duration.record(
+                    self.seconds_since(self.intent_sent_at),
+                    &[agent, otel_attributes::error_type(*reason)],
+                );
+            }
+            (
+                ConnectionState::Connecting { .. }
+                | ConnectionState::Connected { .. }
+                | ConnectionState::Idle { .. },
+                Some(established_at),
+            ) => {
+                self.connection_duration
+                    .record(self.seconds_since(established_at), &[agent]);
+            }
+            (
+                ConnectionState::Connecting { .. }
+                | ConnectionState::Connected { .. }
+                | ConnectionState::Idle { .. },
+                None,
+            ) => {}
+        }
+    }
+}
+
+/// Why a connection failed.
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+enum ConnectionFailure {
+    InvalidPeerKey,
+    NoCandidates,
+    IceTimeout,
+    HandshakeTimeout,
+    WireGuardExpired,
+}
+
+impl From<ConnectionFailure> for otel_attributes::Value {
+    fn from(value: ConnectionFailure) -> Self {
+        Self::from(<&'static str>::from(value))
     }
 }
 
@@ -1542,8 +1700,13 @@ where
         )
     }
 
-    fn duration_since_intent(&self, now: Instant) -> Duration {
+    fn duration_since_intent(&self, now: Timestamp) -> SignedDuration {
         now.duration_since(self.intent_sent_at)
+    }
+
+    fn fail(&mut self, reason: ConnectionFailure, now: Timestamp) {
+        self.last_now = now;
+        self.state = ConnectionState::Failed(reason);
     }
 
     /// Returns the socket to send application packets on, if the connection can encrypt them.
@@ -1557,7 +1720,7 @@ where
             }
             ConnectionState::Connected { peer_socket, .. } => *peer_socket,
             ConnectionState::Idle { peer_socket } => *peer_socket,
-            ConnectionState::Failed => {
+            ConnectionState::Failed(_) => {
                 return Err(anyhow!("Connection {cid} failed"));
             }
         };
@@ -1572,15 +1735,17 @@ where
     fn handle_timeout<TId>(
         &mut self,
         cid: TId,
-        now: Instant,
+        now: Timestamp,
         allocations: &mut Allocations<RId>,
         transmits: &mut VecDeque<Transmit>,
         pending_events: &mut VecDeque<Event<TId, RId>>,
         inflight_stun_requests: &mut InflightStunRequests<TId>,
+        validated_paths: &mut ValidatedPaths<TId>,
     ) where
         TId: Copy + Ord + fmt::Display,
         RId: Copy + Ord + Hash + fmt::Display,
     {
+        self.last_now = now;
         let due = self.poll_timeout_cache.check(now).is_continue();
         let _guard = due.then(|| tracing::info_span!("handle_timeout", %cid).entered());
 
@@ -1591,7 +1756,7 @@ where
 
             if self.candidate_timeout.is_some_and(|timeout| now >= timeout) {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (no candidates received)");
-                self.state = ConnectionState::Failed;
+                self.fail(ConnectionFailure::NoCandidates, now);
                 return;
             }
 
@@ -1600,7 +1765,7 @@ where
                 .is_some_and(|timeout| now >= timeout)
             {
                 tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (ICE timeout)");
-                self.state = ConnectionState::Failed;
+                self.fail(ConnectionFailure::IceTimeout, now);
                 return;
             }
 
@@ -1650,14 +1815,14 @@ where
                     let remote_socket =
                         self.peer_socket_for_tuple(allocations, source, destination);
 
-                    let old = match mem::replace(&mut self.state, ConnectionState::Failed) {
+                    let old = match &mut self.state {
                         ConnectionState::Connecting { wg_buffer } => {
                             tracing::debug!(
                                 num_buffered = %wg_buffer.len(),
                                 "Flushing WireGuard packets buffered during ICE"
                             );
 
-                            transmits.extend(wg_buffer.into_iter().flat_map(|packet| {
+                            transmits.extend(wg_buffer.drain().flat_map(|packet| {
                                 make_owned_transmit(
                                     self.relay,
                                     remote_socket,
@@ -1681,36 +1846,16 @@ where
 
                             None
                         }
-                        ConnectionState::Connected {
-                            peer_socket,
-                            last_activity,
-                        } if peer_socket == remote_socket => {
-                            self.state = ConnectionState::Connected {
-                                peer_socket,
-                                last_activity,
-                            };
-
-                            continue; // If we re-nominate the same socket, don't just continue. TODO: Should this be fixed upstream?
+                        ConnectionState::Connected { peer_socket, .. }
+                            if *peer_socket == remote_socket =>
+                        {
+                            continue; // If we re-nominate the same socket, don't just continue. TODO: Should this be fixed upstream? // If we re-nominate the same socket, don't just continue. TODO: Should this be fixed upstream?
                         }
-                        ConnectionState::Connected {
-                            peer_socket,
-                            last_activity,
-                        } => {
-                            self.state = ConnectionState::Connected {
-                                peer_socket: remote_socket,
-                                last_activity,
-                            };
-
-                            Some(peer_socket)
+                        ConnectionState::Connected { peer_socket, .. }
+                        | ConnectionState::Idle { peer_socket } => {
+                            Some(mem::replace(peer_socket, remote_socket))
                         }
-                        ConnectionState::Idle { peer_socket } => {
-                            self.state = ConnectionState::Idle {
-                                peer_socket: remote_socket,
-                            };
-
-                            Some(peer_socket)
-                        }
-                        ConnectionState::Failed => continue, // Failed connections are cleaned up, don't bother handling events.
+                        ConnectionState::Failed(_) => continue, // Failed connections are cleaned up, don't bother handling events.
                     };
 
                     let relay = self.relay;
@@ -1730,11 +1875,11 @@ where
             }
         }
 
-        while let Some(event) = self.agent.poll_path_event() {
+        while let Some(event) = self.agent.poll_frostlink_event() {
             match event {
-                path_agent::Event::PrimaryChanged { local, remote } => {
+                frostlink::Event::PrimaryChanged { local, remote } => {
                     let peer_socket = self.peer_socket_for_tuple(allocations, local, remote);
-                    self.adopt_iceless_peer_socket(
+                    self.adopt_frostlink_peer_socket(
                         peer_socket,
                         allocations,
                         transmits,
@@ -1743,25 +1888,39 @@ where
                         now,
                     );
                 }
+                frostlink::Event::PathValidated { local, remote } => {
+                    tracing::debug!(%local, %remote, "Validated path");
+
+                    validated_paths.insert(cid, remote);
+                }
             }
         }
 
-        // Plaintext payloads (probes) need encapsulation; ciphertext
-        // goes straight to the wire.
-        while let Some(pt) = self.agent.poll_path_transmit() {
-            let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
+        // Probes need encapsulation; WireGuard messages go straight to the wire.
+        while let Some(pt) = self.agent.poll_frostlink_transmit() {
+            use frostlink::Payload::*;
+
             match pt.payload {
-                path_agent::Payload::Ciphertext(ref bytes) => {
+                ProbeRequest(_) | HandshakeInitiation(_) | Keepalive(_)
+                    if validated_paths.is_contested(pt.remote) =>
+                {
+                    tracing::trace!(local = %pt.local, remote = %pt.remote, "Refusing to initiate traffic to contested remote");
+                }
+                HandshakeInitiation(ref bytes)
+                | HandshakeResponse(ref bytes)
+                | Keepalive(ref bytes) => {
+                    let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
                     if let Some(transmit) =
                         make_owned_transmit(self.relay, peer_socket, bytes, allocations, now)
                     {
                         transmits.push_back(transmit);
                     }
                 }
-                path_agent::Payload::Plaintext(ref ip) => {
-                    if let Ok(Some(encapsulation)) =
+                ProbeRequest(ref ip) | ProbeReply(ref ip) => {
+                    let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
+                    if let Ok(Some(batch)) =
                         self.encapsulate(cid, peer_socket, ip, now, allocations)
-                        && let Ok(transmit) = encapsulation.encrypt(ip)
+                        && let Ok(transmit) = batch.encrypt_single(ip)
                     {
                         transmits.push_back(transmit);
                     }
@@ -1821,7 +1980,7 @@ where
         allocations: &mut Allocations<RId>,
         transmits: &mut VecDeque<Transmit>,
         pending_events: &mut VecDeque<Event<TId, RId>>,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: Copy + fmt::Display,
         RId: Copy + Ord + Hash + fmt::Display,
@@ -1829,8 +1988,8 @@ where
         while let Some(event) = self.tunnel.poll_event() {
             match event {
                 sanstun::Event::SendHandshakeInitiation(init) => match &mut self.agent {
-                    Agent::Path(agent) => agent.send_handshake_initiation(init, now),
-                    Agent::Ice(_) => self.buffer_or_send(&cid, init, allocations, transmits, now),
+                    Agent::Frostlink(agent) => agent.send_handshake_initiation(init, now),
+                    Agent::Ice(..) => self.buffer_or_send(&cid, init, allocations, transmits, now),
                 },
                 sanstun::Event::SendKeepalive(keepalive) => {
                     self.buffer_or_send(&cid, keepalive, allocations, transmits, now)
@@ -1852,31 +2011,35 @@ where
                 }
                 sanstun::Event::ConnectionExpired => {
                     tracing::info!(state = %self.state, index = %self.tunnel.id(), "Connection failed (wireguard tunnel expired)");
-                    self.state = ConnectionState::Failed;
+                    if self.first_handshake_completed_at.is_some() {
+                        self.fail(ConnectionFailure::WireGuardExpired, now);
+                    } else {
+                        self.fail(ConnectionFailure::HandshakeTimeout, now);
+                    }
                 }
             }
         }
     }
 
-    fn adopt_iceless_peer_socket<TId>(
+    fn adopt_frostlink_peer_socket<TId>(
         &mut self,
         peer_socket: PeerSocket,
         allocations: &mut Allocations<RId>,
         transmits: &mut VecDeque<Transmit>,
         pending_events: &mut VecDeque<Event<TId, RId>>,
         cid: TId,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: Copy + fmt::Display,
     {
-        match mem::replace(&mut self.state, ConnectionState::Failed) {
+        match &mut self.state {
             ConnectionState::Connecting { wg_buffer } => {
                 tracing::debug!(
                     %cid,
                     num_wg = wg_buffer.len(),
-                    "Iceless primary selected; flushing buffered packets",
+                    "Frostlink primary selected; flushing buffered packets",
                 );
-                transmits.extend(wg_buffer.into_iter().flat_map(|packet| {
+                transmits.extend(wg_buffer.drain().flat_map(|packet| {
                     make_owned_transmit(self.relay, peer_socket, &packet, allocations, now)
                 }));
                 self.state = ConnectionState::Connected {
@@ -1892,38 +2055,27 @@ where
                 }
             }
             ConnectionState::Connected {
-                peer_socket: old,
-                last_activity,
-            } => {
-                if old != peer_socket {
+                peer_socket: old, ..
+            }
+            | ConnectionState::Idle { peer_socket: old } => {
+                if *old != peer_socket {
                     tracing::info!(%cid, ?old, new = ?peer_socket, "Updating peer socket");
                 }
-                self.state = ConnectionState::Connected {
-                    peer_socket,
-                    last_activity,
-                };
+                *old = peer_socket;
             }
-            ConnectionState::Idle { peer_socket: old } => {
-                if old != peer_socket {
-                    tracing::info!(%cid, ?old, new = ?peer_socket, "Updating peer socket");
-                }
-                self.state = ConnectionState::Idle { peer_socket };
-            }
-            ConnectionState::Failed => {
-                self.state = ConnectionState::Failed;
-            }
+            ConnectionState::Failed(_) => {}
         }
     }
 
-    /// Reserves the WireGuard counter for `packet` and decides where to send it.
+    /// Starts a batch of packets to send, beginning with `packet`, and decides where to send it.
     fn encapsulate<TId>(
         &mut self,
         cid: TId,
         socket: PeerSocket,
         packet: &IpPacket,
-        now: Instant,
+        now: Timestamp,
         allocations: &mut Allocations<RId>,
-    ) -> Result<Option<PendingEncapsulate>>
+    ) -> Result<Option<EncapsulateBatch<'_>>>
     where
         TId: fmt::Display,
     {
@@ -1947,7 +2099,7 @@ where
             }
         };
 
-        let pending = self.tunnel.begin_encapsulate(now)?;
+        let batch = self.tunnel.begin_encapsulate(now)?;
 
         let channel = match relay {
             Some((peer, allocation)) => {
@@ -1962,7 +2114,7 @@ where
             None => None,
         };
 
-        Ok(Some(PendingEncapsulate::new(src, dst, channel, pending)))
+        Ok(Some(EncapsulateBatch::new(src, dst, channel, batch)))
     }
 
     #[expect(
@@ -1975,12 +2127,11 @@ where
         from: SocketAddr,
         destination: SocketAddr,
         packet: sanstun::ReceivedMessage,
-        datagram: &[u8],
-        offset: usize,
+        message: &[u8],
         allocations: &mut Allocations<RId>,
         transmits: &mut VecDeque<Transmit>,
-        now: Instant,
-    ) -> ControlFlow<Result<()>, PendingDecapsulate>
+        now: Timestamp,
+    ) -> ControlFlow<Result<()>, sanstun::DecapsulateBatch<'_>>
     where
         TId: fmt::Display,
         RId: Ord + Hash + fmt::Display + Copy,
@@ -1990,10 +2141,10 @@ where
         match packet {
             sanstun::ReceivedMessage::HandshakeInitiation(init) => {
                 let result = match &mut self.agent {
-                    Agent::Path(agent) => {
+                    Agent::Frostlink(agent) => {
                         agent.handle_handshake_initiation(&mut self.tunnel, init, path, now)
                     }
-                    Agent::Ice(_) => self
+                    Agent::Ice(..) => self
                         .tunnel
                         .handle_handshake_initiation(init, now)
                         .map(|reply| self.buffer_or_send(&cid, reply, allocations, transmits, now)),
@@ -2003,14 +2154,14 @@ where
             }
             sanstun::ReceivedMessage::HandshakeResponse(response) => {
                 let result = match &mut self.agent {
-                    Agent::Path(agent) => agent.handle_handshake_response(
+                    Agent::Frostlink(agent) => agent.handle_handshake_response(
                         &mut self.tunnel,
                         response,
-                        &datagram[offset..],
+                        message,
                         path,
                         now,
                     ),
-                    Agent::Ice(_) => self
+                    Agent::Ice(..) => self
                         .tunnel
                         .handle_handshake_response(response, now)
                         .map(|reply| self.buffer_or_send(&cid, reply, allocations, transmits, now)),
@@ -2028,49 +2179,62 @@ where
             ),
             sanstun::ReceivedMessage::TransportData(data) => {
                 match self.tunnel.begin_decapsulate(data, now) {
-                    Ok(pending) => ControlFlow::Continue(PendingDecapsulate::new(
-                        self.tunnel.id(),
-                        from,
-                        destination,
-                        offset,
-                        pending,
-                    )),
+                    Ok(batch) => ControlFlow::Continue(batch),
                     Err(e) => ControlFlow::Break(Err(anyhow::Error::new(e).context("data packet"))),
                 }
             }
         }
     }
 
+    /// Hands the probes to the agent and returns the data packets.
     fn commit_decrypted<TId>(
         &mut self,
         cid: TId,
         path: (SocketAddr, SocketAddr),
-        decrypted: sanstun::Decrypted<Result<IpPacket>>,
-        now: Instant,
-    ) -> ControlFlow<Result<()>, IpPacket>
+        data: sanstun::DecryptedBatch<Result<IpPacket>>,
+        probes: sanstun::DecryptedBatch<frostlink::Probe>,
+        now: Timestamp,
+    ) -> Result<sanstun::CommittedBatch<Result<IpPacket>>>
     where
-        TId: fmt::Display,
+        TId: fmt::Display + Copy,
         RId: Ord + fmt::Display + Copy,
     {
-        let packet = match self.tunnel.commit_decapsulate(decrypted, now) {
-            Ok(sanstun::Committed::Data {
-                buffer: Ok(packet), ..
-            }) => packet,
-            Ok(sanstun::Committed::Data { buffer: Err(e), .. }) => {
-                return ControlFlow::Break(Err(e.context("Failed to parse IP packet")));
-            }
-            Ok(sanstun::Committed::Keepalive) => return ControlFlow::Break(Ok(())),
-            Err(e) => {
-                return ControlFlow::Break(Err(anyhow::Error::new(e).context("data packet")));
-            }
-        };
+        if !probes.is_empty() {
+            let probes = self
+                .tunnel
+                .commit_decapsulate(probes, now)
+                .context("Failed to commit path probes")
+                .with_context(|| format!("cid={cid}"))?;
 
-        self.state
-            .on_incoming(cid, &mut self.agent, self.default_ice_config, &packet, now);
+            for probe in probes {
+                let probe = match probe {
+                    Ok(sanstun::Committed::Data { buffer: probe, .. }) => probe,
+                    Ok(sanstun::Committed::Keepalive) => continue,
+                    Err(e) => {
+                        tracing::debug!(%cid, "Failed to commit probe: {e}");
+                        continue;
+                    }
+                };
 
-        self.agent
-            .handle_inbound_tun(packet, path, now)
-            .map_break(Ok)
+                self.state
+                    .on_incoming(cid, &mut self.agent, self.default_ice_config, &probe, now);
+                self.agent.handle_probe(probe, path, now);
+            }
+        }
+
+        let committed = self
+            .tunnel
+            .commit_decapsulate(data, now)
+            .context("Failed to commit data packets")
+            .with_context(|| format!("cid={cid}"))?;
+
+        if let Some(packet) = committed.data().find_map(|packet| packet.as_ref().ok()) {
+            self.state
+                .on_incoming(cid, &mut self.agent, self.default_ice_config, packet, now);
+            self.agent.handle_inbound_data(now);
+        }
+
+        Ok(committed)
     }
 
     fn restore_rekey_attempt_time(&mut self) {
@@ -2079,7 +2243,7 @@ where
         }
 
         self.tunnel
-            .set_rekey_attempt_time(ICELESS_REKEY_ATTEMPT_TIME);
+            .set_rekey_attempt_time(FROSTLINK_REKEY_ATTEMPT_TIME);
     }
 
     fn buffer_or_send<TId>(
@@ -2088,7 +2252,7 @@ where
         message: sanstun::Datagram,
         allocations: &mut Allocations<RId>,
         transmits: &mut VecDeque<Transmit>,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
         RId: Ord + fmt::Display + Copy,
@@ -2109,7 +2273,7 @@ where
                     now,
                 ));
             }
-            ConnectionState::Failed => {}
+            ConnectionState::Failed(_) => {}
         }
     }
 
@@ -2139,44 +2303,44 @@ where
         }
     }
 
-    fn reset_for_roam(&mut self, now: Instant)
+    fn reset_for_roam(&mut self, now: Timestamp)
     where
         RId: Ord + Hash + fmt::Display + Copy,
     {
-        self.agent.rebuild_path(|_| true, now);
+        self.agent.rebuild_frostlink(|_| true, now);
     }
 
-    /// Iceless-only. Receiver rediscovers the connection by the
+    /// Frostlink-only. Receiver rediscovers the connection by the
     /// init's sender pubkey.
     fn reset_path_for_relay_replacement<TId>(
         &mut self,
         cid: TId,
         allocation: &Allocation,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
         RId: Ord + Hash + fmt::Display + Copy,
     {
         debug_assert!(
-            self.agent.is_iceless(),
-            "reset_path_for_relay_replacement is iceless-only"
+            self.agent.is_frostlink(),
+            "reset_path_for_relay_replacement is frostlink-only"
         );
 
         // Host + reflexive per allocation.
         let dropped = allocation
             .current_relay_candidates()
-            .map(|c| crate::candidate::to_path_agent(&c))
+            .map(|c| crate::candidate::to_frostlink(&c))
             .collect::<SmallVec<[_; 2]>>();
-        self.agent.rebuild_path(|c| dropped.contains(c), now);
+        self.agent.rebuild_frostlink(|c| dropped.contains(c), now);
 
-        tracing::info!(%cid, "Reset iceless path-agent after relay invalidation");
+        tracing::info!(%cid, "Reset frostlink agent after relay invalidation");
     }
 
     fn initiate_wg_session(
         &mut self,
         allocations: &mut Allocations<RId>,
         transmits: &mut VecDeque<Transmit>,
-        now: Instant,
+        now: Timestamp,
     ) where
         RId: Copy,
     {
@@ -2191,7 +2355,7 @@ where
         if let Some(last_handshake) = self
             .last_proactive_handshake_sent_at
             .map(|last_sent_at| now.duration_since(last_sent_at))
-            && last_handshake < Duration::from_secs(20)
+            && last_handshake < SignedDuration::from_secs(20)
         {
             tracing::debug!(?last_handshake, "Suppressing repeated handshake");
 
@@ -2215,14 +2379,18 @@ where
         &mut self,
         cid: TId,
         candidate: &Candidate,
+        origin: CandidateOrigin,
         pending_events: &mut VecDeque<Event<TId, RId>>,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display + Copy,
     {
-        if let Some(candidate) = self.agent.add_local_candidate(candidate.clone(), now) {
-            let iceless = self.agent.is_iceless();
-            pending_events.push_back(new_ice_candidate_event(cid, candidate, iceless));
+        if let Some(candidate) = self
+            .agent
+            .add_local_candidate(candidate.clone(), origin, now)
+        {
+            let frostlink = self.agent.is_frostlink();
+            pending_events.push_back(new_ice_candidate_event(cid, candidate, frostlink));
         }
 
         self.state
@@ -2234,7 +2402,7 @@ where
         id: TId,
         candidate: &Candidate,
         pending_events: &mut VecDeque<Event<TId, RId>>,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -2255,19 +2423,19 @@ where
         id: TId,
         candidate: &Candidate,
         pending_events: &mut VecDeque<Event<TId, RId>>,
-        now: Instant,
+        now: Timestamp,
     ) {
         let was_present = self.agent.invalidate_candidate(candidate, now);
 
         if was_present {
             pending_events.push_back(Event::InvalidateIceCandidate {
                 connection: id,
-                candidate: crate::candidate::encode(self.agent.is_iceless(), candidate),
+                candidate: crate::candidate::encode(self.agent.is_frostlink(), candidate),
             })
         }
     }
 
-    fn add_remote_candidate<TId>(&mut self, cid: TId, candidate: Candidate, now: Instant)
+    fn add_remote_candidate<TId>(&mut self, cid: TId, candidate: Candidate, now: Timestamp)
     where
         TId: fmt::Display,
     {
@@ -2281,7 +2449,7 @@ where
             .on_candidate(cid, &mut self.agent, self.default_ice_config, now);
     }
 
-    fn remove_remote_candidate<TId>(&mut self, cid: TId, candidate: Candidate, now: Instant)
+    fn remove_remote_candidate<TId>(&mut self, cid: TId, candidate: Candidate, now: Timestamp)
     where
         TId: fmt::Display,
     {
@@ -2292,16 +2460,36 @@ where
             .on_candidate(cid, &mut self.agent, self.default_ice_config, now)
     }
 
+    /// Drops the remote candidates of a Frostlink connection at a contested `remote` so it moves its primary away.
+    fn remove_contested_candidates<TId>(&mut self, cid: TId, remote: SocketAddr, now: Timestamp)
+    where
+        TId: fmt::Display + Copy,
+    {
+        if !self.agent.is_frostlink() {
+            return;
+        }
+
+        let candidates = self
+            .agent
+            .remote_candidates()
+            .filter(|candidate| candidate.addr() == remote)
+            .collect::<SmallVec<[_; 2]>>();
+
+        for candidate in candidates {
+            self.remove_remote_candidate(cid, candidate, now);
+        }
+    }
+
     fn socket(&self) -> Option<PeerSocket> {
         match self.state {
             ConnectionState::Connected { peer_socket, .. }
             | ConnectionState::Idle { peer_socket } => Some(peer_socket),
-            ConnectionState::Connecting { .. } | ConnectionState::Failed => None,
+            ConnectionState::Connecting { .. } | ConnectionState::Failed(_) => None,
         }
     }
 
     fn is_failed(&self) -> bool {
-        matches!(self.state, ConnectionState::Failed)
+        matches!(self.state, ConnectionState::Failed(_))
     }
 
     fn clear_relay<TId>(&mut self, cid: TId)
@@ -2319,7 +2507,7 @@ where
         cid: TId,
         allocations: &mut Allocations<RId>,
         pending_events: &mut VecDeque<Event<TId, RId>>,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display + Copy,
     {
@@ -2335,16 +2523,22 @@ where
         // no local candidates, so host and reflexive candidates need seeding too.
         // The agent dedups, so candidates it already knows are not re-signalled.
         for candidate in allocations.candidates_for_relay(&rid) {
-            self.add_local_candidate(cid, &candidate, pending_events, now);
+            self.add_local_candidate(
+                cid,
+                &candidate,
+                CandidateOrigin::Gathered,
+                pending_events,
+                now,
+            );
         }
     }
 }
 
-fn new_interface(rng: &mut impl Rng, now: Instant, unix_ts: Duration) -> sanstun::Interface {
+fn new_interface(rng: &mut impl Rng, now: Timestamp) -> sanstun::Interface {
     let mut seed = Zeroizing::new([0u8; 32]);
     rng.fill_bytes(&mut seed[..]);
 
-    sanstun::Interface::new(seed, now, unix_ts).with_handshake_limit(HANDSHAKE_RATE_LIMIT)
+    sanstun::Interface::new(seed, now).with_handshake_limit(HANDSHAKE_RATE_LIMIT)
 }
 
 #[must_use]
@@ -2353,7 +2547,7 @@ fn make_owned_transmit<RId>(
     socket: PeerSocket,
     message: &[u8],
     allocations: &mut Allocations<RId>,
-    now: Instant,
+    now: Timestamp,
 ) -> Option<Transmit>
 where
     RId: Ord + Hash + fmt::Display + Copy,
@@ -2402,7 +2596,11 @@ fn new_agent(role: IceRole) -> IceAgent {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 
+    use anyhow::ErrorExt as _;
+
     use super::*;
+
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     #[test]
     fn client_default_ice_timeout() {
@@ -2460,12 +2658,11 @@ mod tests {
         let srvflx =
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
-        let now = Instant::now();
-        let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()));
-        agent.add_remote_candidate(host, now);
-        agent.add_remote_candidate(srvflx, now);
+        let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
+        agent.add_remote_candidate(host, T0);
+        agent.add_remote_candidate(srvflx, T0);
 
-        generate_optimistic_candidates(&mut agent, now);
+        generate_optimistic_candidates(&mut agent, T0);
 
         let expected_candidate =
             Candidate::server_reflexive(SocketAddr::new(addr, 52625), base, "udp").unwrap();
@@ -2487,12 +2684,11 @@ mod tests {
         let srvflx =
             Candidate::server_reflexive(SocketAddr::new(addr, 40000), base, "udp").unwrap();
 
-        let now = Instant::now();
-        let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()));
-        agent.add_remote_candidate(host, now);
-        agent.add_remote_candidate(srvflx, now);
+        let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
+        agent.add_remote_candidate(host, T0);
+        agent.add_remote_candidate(srvflx, T0);
 
-        generate_optimistic_candidates(&mut agent, now);
+        generate_optimistic_candidates(&mut agent, T0);
 
         let unexpected_candidate =
             Candidate::server_reflexive(SocketAddr::new(addr, 52625), base, "udp").unwrap();
@@ -2515,14 +2711,13 @@ mod tests {
         let srflx3 =
             Candidate::server_reflexive(SocketAddr::new(addr3, 40000), base, "udp").unwrap();
 
-        let now = Instant::now();
-        let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()));
-        agent.add_remote_candidate(host, now);
-        agent.add_remote_candidate(srflx1, now);
-        agent.add_remote_candidate(srflx2, now);
-        agent.add_remote_candidate(srflx3, now);
+        let mut agent = Agent::ice(IceAgent::new(is::IceCreds::new()), crate::test_anchor());
+        agent.add_remote_candidate(host, T0);
+        agent.add_remote_candidate(srflx1, T0);
+        agent.add_remote_candidate(srflx2, T0);
+        agent.add_remote_candidate(srflx3, T0);
 
-        generate_optimistic_candidates(&mut agent, now);
+        generate_optimistic_candidates(&mut agent, T0);
 
         let expected_candidate1 =
             Candidate::server_reflexive(SocketAddr::new(addr1, 52625), base, "udp").unwrap();
@@ -2534,5 +2729,74 @@ mod tests {
         assert!(agent.remote_candidates().contains(&expected_candidate1));
         assert!(agent.remote_candidates().contains(&expected_candidate2));
         assert!(!agent.remote_candidates().contains(&unexpected_candidate3));
+    }
+
+    #[test]
+    fn encapsulate_rejects_own_datagrams_to_relays_and_peers() {
+        let host = SocketAddr::from(([10, 0, 0, 1], 41000));
+        let relay = SocketAddr::from(([203, 0, 113, 1], 3478));
+        let peer = SocketAddr::from(([198, 51, 100, 1], 52625));
+        let unknown = SocketAddr::from(([192, 0, 2, 1], 52625));
+
+        for use_frostlink in [false, true] {
+            let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
+            node.set_additional_host_candidates(BTreeSet::from([host]), T0);
+            node.update_relays(
+                BTreeSet::new(),
+                &BTreeSet::from([(
+                    1,
+                    RelaySocket::from(relay),
+                    "user".to_owned(),
+                    "pass".to_owned(),
+                    "firezone".to_owned(),
+                )]),
+                T0,
+            );
+            node.upsert_connection(
+                1,
+                sanstun::PublicKey::from([1; 32]),
+                sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
+                credentials(),
+                credentials(),
+                IceRole::Controlling,
+                IceConfig::client_default(),
+                IceConfig::client_idle(),
+                use_frostlink,
+                T0,
+            );
+            let candidate = Candidate::host(peer, "udp").unwrap();
+            node.add_remote_candidate(1, crate::candidate::encode(use_frostlink, &candidate), T0);
+
+            assert!(is_routing_loop(&mut node, host.port(), relay, T0));
+            assert!(is_routing_loop(&mut node, host.port(), peer, T0));
+            assert!(!is_routing_loop(&mut node, host.port(), unknown, T0));
+            assert!(!is_routing_loop(&mut node, host.port() + 1, relay, T0));
+        }
+    }
+
+    fn is_routing_loop(
+        node: &mut Node<u32, u32>,
+        src_port: u16,
+        dst: SocketAddr,
+        now: Timestamp,
+    ) -> bool {
+        let packet = ip_packet::make::udp_packet(
+            Ipv4Addr::new(100, 64, 0, 1),
+            dst.ip(),
+            src_port,
+            dst.port(),
+            &[],
+        )
+        .unwrap();
+        node.encapsulate(1, &packet, now)
+            .err()
+            .is_some_and(|e| e.any_is::<RoutingLoop>())
+    }
+
+    fn credentials() -> Credentials {
+        Credentials {
+            username: "ufrag".to_owned(),
+            password: "password".to_owned(),
+        }
     }
 }

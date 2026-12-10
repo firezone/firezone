@@ -5,6 +5,7 @@ Description=Firezone Client
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
 DeviceAllow=/dev/net/tun
+DeviceAllow=/dev/tpmrm0 rw
 LockPersonality=true
 MemoryDenyWriteExecute=true
 NoNewPrivileges=true

@@ -1,7 +1,7 @@
 defmodule Portal.Ops do
   alias __MODULE__.Database
   alias Portal.{Banner, Billing, EmailSuppression, Mailer, SlugRegistry}
-  alias Portal.Workers.DeleteAccount
+  alias Portal.Workers.{DeleteAccount, DeleteDisabledAccount, SyncStripeCustomer}
   alias Portal.Ops.AuthProviderNotices
 
   @max_bcc_per_message 50
@@ -141,10 +141,12 @@ defmodule Portal.Ops do
   end
 
   @doc """
-  Deletes a disabled account at once and queues the cancellation of its Stripe subscriptions.
+  Queues the delete of a disabled account. The job also queues the cancellation of its Stripe
+  subscriptions and the delete of its profile photos and device CA.
   """
   def delete_disabled_account(id) do
-    {:ok, _account} = Database.delete_disabled_account(id)
+    %Portal.Account{} = Database.get_disabled_account!(id)
+    {:ok, _job} = DeleteDisabledAccount.insert(id)
     :ok
   end
 
@@ -175,6 +177,46 @@ defmodule Portal.Ops do
           :aborted
       end
     end
+  end
+
+  @stripe_syncs_per_second 10
+
+  @doc """
+  Queues a Stripe sync for every account with a Stripe customer, so each
+  customer gets the account ID, name and slug of its account. The jobs are
+  spread out to stay under the Stripe rate limit. Run it once per region.
+  Running it again only sends the same values again.
+  """
+  def sync_stripe_customers do
+    if Billing.enabled?() do
+      account_ids = Database.stripe_customer_account_ids()
+
+      IO.puts(
+        "About to queue a Stripe sync for #{length(account_ids)} account(s) in region #{SlugRegistry.region()}. Continue? [y/N]"
+      )
+
+      case IO.gets("") do
+        answer when answer in ["y\n", "Y\n"] ->
+          count = queue_stripe_syncs(account_ids)
+
+          IO.puts("Queued #{count} Stripe sync job(s).")
+          {:ok, count}
+
+        _ ->
+          IO.puts("Aborted.")
+          :aborted
+      end
+    else
+      IO.puts("Billing is disabled, so there are no Stripe customers to sync.")
+      {:error, :billing_disabled}
+    end
+  end
+
+  @doc """
+  Changes the slug of an account. The old slug keeps pointing to the account.
+  """
+  def set_account_slug(account_id, slug) do
+    Database.set_account_slug(account_id, slug |> String.trim() |> String.downcase())
   end
 
   @doc """
@@ -573,6 +615,16 @@ defmodule Portal.Ops do
     [scheduled_at: scheduled_at]
   end
 
+  defp queue_stripe_syncs(account_ids) do
+    account_ids
+    |> Enum.with_index()
+    |> Enum.map(fn {account_id, index} ->
+      SyncStripeCustomer.new(%{account_id: account_id}, schedule_in: div(index, @stripe_syncs_per_second))
+    end)
+    |> Oban.insert_all()
+    |> length()
+  end
+
   defp claim_slugs(slugs) do
     slugs
     |> Enum.reduce_while({:ok, 0}, fn %{slug: slug, account_id: account_id}, {:ok, count} ->
@@ -608,23 +660,21 @@ defmodule Portal.Ops do
   defmodule Database do
     import Ecto.Query
     alias Portal.{Account, Actor, ExternalIdentity, Safe}
-    alias Portal.Workers.DeleteSubscription
 
-    def delete_disabled_account(id) do
-      Safe.transact(fn ->
-        account =
-          from(a in Account,
-            where: a.id == ^id,
-            where: a.is_disabled == true
-          )
-          |> Safe.unscoped()
-          |> Safe.one!()
+    def get_disabled_account!(id) do
+      from(a in Account, where: a.id == ^id and a.is_disabled)
+      |> Safe.unscoped()
+      |> Safe.one!()
+    end
 
-        with {:ok, account} <- account |> Safe.unscoped() |> Safe.delete(),
-             {:ok, _job} <- maybe_insert_delete_subscription_job(account) do
-          {:ok, account}
-        end
-      end)
+    def set_account_slug(account_id, slug) do
+      from(a in Account, where: a.id == ^account_id)
+      |> Safe.unscoped()
+      |> Safe.one!()
+      |> Ecto.Changeset.cast(%{slug: slug}, [:slug])
+      |> Ecto.Changeset.validate_required(:slug)
+      |> Safe.unscoped()
+      |> Safe.update()
     end
 
     def insert(banner) do
@@ -774,6 +824,15 @@ defmodule Portal.Ops do
       |> Safe.all()
     end
 
+    def stripe_customer_account_ids do
+      from(a in Account,
+        where: not is_nil(fragment("?->'stripe'->>'customer_id'", a.metadata)),
+        select: a.id
+      )
+      |> Safe.unscoped()
+      |> Safe.all()
+    end
+
     def accounts_missing_deletion_jobs do
       delete_jobs_query =
         [worker: Portal.Workers.DeleteAccount, state: Oban.Job.unique_states(:incomplete)]
@@ -824,19 +883,6 @@ defmodule Portal.Ops do
 
     defp maybe_filter_account_ids(query, account_ids) when is_list(account_ids) do
       where(query, [a], a.account_id in ^account_ids)
-    end
-
-    defp maybe_insert_delete_subscription_job(%Account{} = account) do
-      customer_id =
-        get_in(account, [Access.key(:metadata), Access.key(:stripe), Access.key(:customer_id)])
-
-      if customer_id do
-        %{"customer_id" => customer_id}
-        |> DeleteSubscription.new()
-        |> Oban.insert()
-      else
-        {:ok, nil}
-      end
     end
   end
 end

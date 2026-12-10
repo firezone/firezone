@@ -20,15 +20,27 @@ defmodule PortalWeb.SupportForm do
   @impl true
   def render(assigns) do
     ~H"""
-    <div>
+    <div id={@id}>
       <button
+        :if={@enabled?}
         id="support-link"
         type="button"
-        disabled={not @enabled?}
         phx-hook="SupportForm"
         phx-target={@myself}
-        class="text-sm text-body hover:text-heading"
-      >Feedback</button>
+        phx-mounted={JS.ignore_attributes(["style"])}
+        data-sidebar-nav-item
+        title="Feedback"
+        class="flex items-center gap-2.5 w-full px-2 py-1.5 rounded overflow-hidden text-sm text-body hover:text-heading hover:bg-raised transition-colors"
+      >
+        <Core.icon name="ri-feedback-line" class="w-4 h-4 shrink-0" />
+        <span
+          data-sidebar-label
+          phx-mounted={JS.ignore_attributes(["class"])}
+          class="whitespace-nowrap text-left transition-[max-width,opacity] duration-200 max-w-xs opacity-100 flex-1"
+        >
+          Feedback
+        </span>
+      </button>
       <Form.modal :if={@open?} id="support-modal" on_close="close" target={@myself}>
         <:title>{if @sent?, do: "Thank you for your feedback", else: "Submit feedback"}</:title>
         <:body>

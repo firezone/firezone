@@ -16,12 +16,15 @@ defmodule Portal.Changes.Hooks.ExternalIdentities do
       }) do
     Database.delete_client_tokens(account_id, actor_id, issuer)
     Database.delete_portal_sessions(account_id, actor_id, issuer)
+    Database.delete_oauth_credentials(account_id, actor_id, issuer)
 
     :ok
   end
 
   defmodule Database do
-    alias Portal.ClientToken
+    alias Portal.DeviceToken
+    alias Portal.OAuthAuthorizationCode
+    alias Portal.OAuthToken
     alias Portal.PortalSession
     alias Portal.Safe
     import Ecto.Query
@@ -29,11 +32,11 @@ defmodule Portal.Changes.Hooks.ExternalIdentities do
     def delete_client_tokens(account_id, actor_id, issuer) do
       auth_provider_ids = auth_provider_ids_for_issuer(issuer)
 
-      from(c in ClientToken,
+      from(t in DeviceToken,
         where:
-          c.account_id == ^account_id and
-            c.actor_id == ^actor_id and
-            c.auth_provider_id in subquery(auth_provider_ids)
+          t.account_id == ^account_id and
+            t.actor_id == ^actor_id and
+            t.auth_provider_id in subquery(auth_provider_ids)
       )
       |> Safe.unscoped()
       |> Safe.delete_all()
@@ -50,6 +53,21 @@ defmodule Portal.Changes.Hooks.ExternalIdentities do
       )
       |> Safe.unscoped()
       |> Safe.delete_all()
+    end
+
+    def delete_oauth_credentials(account_id, actor_id, issuer) do
+      auth_provider_ids = auth_provider_ids_for_issuer(issuer)
+
+      for schema <- [OAuthAuthorizationCode, OAuthToken] do
+        from(t in schema,
+          where:
+            t.account_id == ^account_id and
+              t.actor_id == ^actor_id and
+              t.auth_provider_id in subquery(auth_provider_ids)
+        )
+        |> Safe.unscoped()
+        |> Safe.delete_all()
+      end
     end
 
     defp auth_provider_ids_for_issuer(issuer) do

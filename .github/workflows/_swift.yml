@@ -24,7 +24,7 @@ jobs:
       contents: write # release-drafter needs to create/update releases
     env:
       # mark:next-apple-version
-      RELEASE_NAME: apple-client-1.5.24
+      RELEASE_NAME: apple-client-1.6.0
     steps:
       - name: Set release metadata
         id: release-metadata
@@ -37,7 +37,7 @@ jobs:
         uses: ./.github/actions/check-release-review-lock
         with:
           release-name: ${{ env.RELEASE_NAME }}
-      - uses: release-drafter/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7.10.0
+      - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
         id: update-release-draft
         with:
@@ -59,16 +59,25 @@ jobs:
       matrix:
         protocol: [tcp, quic]
     steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          owner: firezone
+          repositories: infra
+          # repository_dispatch requires Contents: write.
+          permission-contents: write
       - name: Dispatch Mac-to-Mac benchmarks
         env:
-          GH_TOKEN: ${{ secrets.INFRA_REPOSITORY_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FIREZONE_SHA: ${{ github.sha }}
           BENCHMARK_PROTOCOL: ${{ matrix.protocol }}
         run: |
           gh api --method POST /repos/firezone/infra/dispatches \
             --raw-field event_type=benchmark-release \
             --raw-field "client_payload[git_sha]=$FIREZONE_SHA" \
-            --raw-field 'client_payload[device_pair]=iMac <> Macbook' \
+            --raw-field 'client_payload[device_pair]=iMac (macOS) <> Macbook (macOS)' \
             --raw-field "client_payload[protocol]=$BENCHMARK_PROTOCOL" \
             --field 'client_payload[publish]=true'
 
@@ -331,9 +340,9 @@ jobs:
     # Skip builds on CD (push to main) - only needed for PR validation and releases
     if: github.event_name != 'push'
     needs: update-release-draft
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
-      XCODE_VERSION: "26.2"
+      XCODE_VERSION: "27.2"
     permissions:
       contents: write # for attaching the build artifacts to the release
       id-token: write # OIDC auth
@@ -347,10 +356,10 @@ jobs:
             build-script: scripts/build/ios-appstore.sh
             upload-script: scripts/upload/app-store-connect.sh
             # mark:next-apple-version
-            artifact-file: "firezone-ios-client-1.5.24.ipa"
+            artifact-file: "firezone-ios-client-1.6.0.ipa"
             platform: iOS
             # mark:next-apple-version
-            release-name: apple-client-1.5.24
+            release-name: apple-client-1.6.0
 
           - job_name: build-macos-appstore
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
@@ -364,11 +373,11 @@ jobs:
             build-script: scripts/build/macos-standalone.sh
             upload-script: scripts/upload/github-release.sh
             # mark:next-apple-version
-            artifact-file: "firezone-macos-client-1.5.24.dmg"
+            artifact-file: "firezone-macos-client-1.6.0.dmg"
             # mark:next-apple-version
-            pkg-artifact-file: "firezone-macos-client-1.5.24.pkg"
+            pkg-artifact-file: "firezone-macos-client-1.6.0.pkg"
             # mark:next-apple-version
-            release-name: apple-client-1.5.24
+            release-name: apple-client-1.6.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

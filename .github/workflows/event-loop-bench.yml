@@ -33,7 +33,6 @@ jobs:
     runs-on: ${{ matrix.runs-on }}
     permissions:
       contents: read
-      checks: write
     env:
       BENCHER_PROJECT: firezone-1l75jv1z
       BENCHER_SPEC: intel-v1
@@ -48,7 +47,7 @@ jobs:
       # Runs each benchmark once, so a broken one fails here instead of on Bencher.
       - name: Test bench
         run: cargo bench -p tunnel-bench --bench throughput -- --test
-      - uses: bencherdev/bencher@7de3c69a85380826613050826b4bce062be2f07d # v0.6.16
+      - uses: bencherdev/bencher@ee597380226aee1d6a6e09646842ccbe3921878a # v0.6.18
         if: env.BENCHER == 'true'
       - name: Push image to the Bencher registry
         if: env.BENCHER == 'true'
@@ -103,8 +102,8 @@ jobs:
             )
           else
             branch=(--branch main --thresholds-reset)
-            # Lower throughput and higher CPU per packet are regressions.
-            for measure in throughput event-loop udp crypto tun; do
+            # Lower throughput and higher event-loop CPU per packet are regressions. The other threads are too noisy to alert on.
+            for measure in throughput event-loop; do
               if [ "$measure" = throughput ]; then lower=0.99; upper=_; else lower=_; upper=0.99; fi
               branch+=(
                 --threshold-measure "$measure"
@@ -117,17 +116,20 @@ jobs:
             done
           fi
 
-          # Bare Metal jobs can queue for hours, so only submit the job and start its GitHub Check.
-          # Once the job has run, Bencher dispatches `bencher_run` to `bencher-results.yml`, which posts the results.
+          # Bare Metal jobs can queue for hours, so only submit the job.
+          # Bencher starts its GitHub Check, then posts the results once the job has run.
           bencher run \
             --project "$BENCHER_PROJECT" \
             --testbed "bare-metal-$BENCHER_SPEC" \
             --spec "$BENCHER_SPEC" \
             --image "$IMAGE" \
             --job-timeout 300 \
+            --iter 3 \
+            --fold median \
             "${branch[@]}" \
             --adapter json \
             --file /tmp/tunnel-bench.json \
             --github-actions "$GH_TOKEN" \
             --ci-id event-loop \
+            --ci-only-thresholds \
             --detach

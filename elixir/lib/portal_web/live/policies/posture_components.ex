@@ -13,6 +13,12 @@ defmodule PortalWeb.Policies.PostureComponents do
     "sophos" => "Sophos"
   }
 
+  @device_trust_options [
+    {:off, "Off", "No certificate needed"},
+    {:any, "Any", "Chains to any valid trust anchor"},
+    {:selected, "Selected anchors", "Chains to one of the selected trust anchors"}
+  ]
+
   @editor_class "font-mono text-xs leading-5 px-2 py-1.5 whitespace-pre"
   @mark_class "underline decoration-wavy decoration-error underline-offset-2 bg-error/10"
 
@@ -26,7 +32,7 @@ defmodule PortalWeb.Policies.PostureComponents do
 
     ~H"""
     <div class="space-y-4">
-      <.require_attestation_toggle id={"#{@id}-require-attestation"} account={@account} state={@state} />
+      <.device_trust_select id={"#{@id}-device-trust"} account={@account} state={@state} />
       <%= if not @conditions_enabled? and @state.availability == :locked do %>
         <Form.upgrade_locked_section
           account={@account}
@@ -52,30 +58,57 @@ defmodule PortalWeb.Policies.PostureComponents do
   attr :account, :any, required: true
   attr :state, :map, required: true
 
-  def require_attestation_toggle(assigns) do
+  def device_trust_select(assigns) do
+    assigns = assign(assigns, :options, @device_trust_options)
+
     ~H"""
-    <div class="border-t border-border pt-4">
-      <div class="flex items-center justify-between py-1">
-        <div>
-          <p class="text-xs font-semibold text-body">Require device attestation</p>
-          <p class="text-xs text-subtle">
-            Only devices with a certificate from a trust anchor can connect
-          </p>
-          <p :if={not @state.trust_anchors?} class="text-xs text-subtle">
-            Add a
-            <Navigation.link navigate={~p"/#{@account}/settings/trust_anchors"} class="font-medium underline hover:no-underline">
-              trust anchor
-            </Navigation.link>
-            to turn this on.
-          </p>
-        </div>
-        <input type="hidden" name="policy[require_attestation]" value={to_string(@state.require_attestation?)} />
-        <Core.toggle
-          id={@id}
-          checked={@state.require_attestation?}
-          disabled={not @state.trust_anchors? and not @state.require_attestation?}
-          phx-click="postures_require_attestation"
-        />
+    <div>
+      <div class="mb-2">
+        <p class="text-xs font-semibold text-body">Device trust</p>
+        <p class="text-xs text-subtle">
+          Optionally require devices to present a trusted certificate when connecting to the control plane
+        </p>
+      </div>
+      <ul id={@id} class="grid w-full gap-3 grid-cols-3">
+        <li :for={{value, label, help} <- @options}>
+          <Form.input
+            id={"#{@id}--#{value}"}
+            type="radio_button_group"
+            name="policy[device_trust]"
+            value={value}
+            checked={@state.device_trust == value}
+            phx-change="postures_device_trust"
+          />
+          <label
+            for={"#{@id}--#{value}"}
+            class="inline-flex items-center justify-between w-full h-full p-3 text-body bg-surface border border-border rounded cursor-pointer peer-checked:border-brand peer-checked:text-brand hover:text-heading hover:bg-raised transition-colors"
+          >
+            <div class="block">
+              <div class="w-full font-semibold mb-1 text-xs">{label}</div>
+              <div class="w-full text-[10px]">{help}</div>
+            </div>
+          </label>
+        </li>
+      </ul>
+      <div :if={@state.device_trust == :selected} id={"#{@id}-anchors"} class="mt-2">
+        <p :if={@state.trust_anchors == []} class="text-xs text-subtle">
+          Add a
+          <Navigation.link navigate={~p"/#{@account}/settings/trust_anchors"} class="font-medium underline hover:no-underline">
+            trust anchor
+          </Navigation.link>
+          to select it here.
+        </p>
+        <ul :if={@state.trust_anchors != []} class="rounded-lg border border-border divide-y divide-border">
+          <li :for={anchor <- @state.trust_anchors} class="flex items-center justify-between gap-4 px-3 py-2 text-xs text-body">
+            <span class="truncate">{anchor.name}</span>
+            <Core.toggle
+              id={"#{@id}-anchor-#{anchor.id}"}
+              checked={anchor.id in @state.trust_anchor_ids}
+              phx-click="postures_toggle_trust_anchor"
+              phx-value-id={anchor.id}
+            />
+          </li>
+        </ul>
       </div>
     </div>
     """
@@ -150,12 +183,12 @@ defmodule PortalWeb.Policies.PostureComponents do
         </div>
       </div>
       <div
-        :if={@state.availability == :enabled and not is_nil(@state.wire) and not @state.require_attestation?}
+        :if={@state.availability == :enabled and not is_nil(@state.wire) and @state.device_trust != :selected}
         class="mb-3 flex items-start gap-1.5 rounded border border-warning-light bg-warning-light px-3 py-2 text-xs text-warning"
       >
         <Core.icon name="ri-error-warning-line" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
         <span>
-          Device attestation is off. Unattested devices are matched on the serial number their Client reports, which a user can change.
+          Set device trust to selected anchors to match devices on their MDM certificate. Otherwise they are matched on the serial number their Client reports, which a user can change.
           <Navigation.website_link path="/kb/device-trust" fragment="device-attributes" class="font-medium underline hover:no-underline">
             Learn more
           </Navigation.website_link>
@@ -328,6 +361,9 @@ defmodule PortalWeb.Policies.PostureComponents do
             </span>
             <span>{title}</span>
           </div>
+          <p class="text-xs text-subtle">
+            Skipped only when an MDM or EDR record puts the device on another platform.
+          </p>
         </dd>
       </div>
     </dl>
@@ -443,4 +479,5 @@ defmodule PortalWeb.Policies.PostureComponents do
   defp platform_icons(platforms) do
     for {platform, icon} <- @platform_icons, platform in platforms, do: icon
   end
+
 end

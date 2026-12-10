@@ -1,7 +1,7 @@
 defmodule PortalWeb.Authentication do
   use PortalWeb, :verified_routes
 
-  @sign_in_params ["as", "state", "nonce", "redirect_to"]
+  @sign_in_params ["as", "state", "nonce", "nonce_hash", "redirect_to", "callback"]
 
   @analytics_params ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]
 
@@ -32,6 +32,11 @@ defmodule PortalWeb.Authentication do
     do: take_non_empty(params, @sign_in_params ++ @analytics_params)
 
   @doc """
+  Returns the non-empty campaign parameters, so they survive a redirect.
+  """
+  def take_analytics_params(params), do: take_non_empty(params, @analytics_params)
+
+  @doc """
   Returns true when the params represent a client sign-in flow.
   """
   def client_sign_in?(%{"as" => as}) when as in ["client", "gui-client", "headless-client"],
@@ -42,6 +47,6 @@ defmodule PortalWeb.Authentication do
   defp take_non_empty(params, keys) do
     params
     |> Map.take(keys)
-    |> Map.reject(fn {_key, value} -> value in ["", nil] end)
+    |> Map.filter(fn {_key, value} -> is_binary(value) and value != "" end)
   end
 end

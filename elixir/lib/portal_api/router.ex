@@ -1,5 +1,6 @@
 defmodule PortalAPI.Router do
   use PortalAPI, :router
+  require Logger
 
   # Router pipelines run only after a route matches; sockets are handled by the endpoint.
   pipeline :canonical_host do
@@ -107,6 +108,22 @@ defmodule PortalAPI.Router do
       length: 10_000_000
   end
 
+  pipeline :device do
+    plug :accepts, ["json"]
+
+    plug Plug.Parsers,
+      parsers: [Portal.Parsers.JSON],
+      pass: ["*/*"],
+      json_decoder: Phoenix.json_library(),
+      length: 16_384
+  end
+
+  scope "/device", PortalAPI do
+    pipe_through :device
+
+    post "/certificate", DeviceCertificateController, :create
+  end
+
   scope "/ingestion", PortalAPI do
     pipe_through :ingestion
 
@@ -163,7 +180,6 @@ defmodule PortalAPI.Router do
     end
 
     resources "/email_otp_auth_providers", EmailOTPAuthProviderController, only: [:index, :show]
-    get "/x509_auth_provider", X509AuthProviderController, :show
     resources "/oidc_auth_providers", OIDCAuthProviderController, only: [:index, :show]
     resources "/google_auth_providers", GoogleAuthProviderController, only: [:index, :show]
     resources "/github_auth_providers", GitHubAuthProviderController, only: [:index, :show]
@@ -185,7 +201,8 @@ defmodule PortalAPI.Router do
     resources "/defender_posture_providers", DefenderPostureProviderController,
       only: [:index, :show, :update, :delete]
 
-    resources "/defender_devices", DefenderDeviceController, only: [:index, :show]
+    resources "/defender_devices", DefenderDeviceController, only: [:index]
+    get "/defender_devices/:defender_device", DefenderDeviceController, :show
 
     resources "/santa_posture_providers", SantaPostureProviderController,
       only: [:index, :show, :update, :delete]
@@ -204,7 +221,13 @@ defmodule PortalAPI.Router do
     resources "/sophos_devices", SophosDeviceController, only: [:index, :show]
   end
 
+  pipeline :integrations do
+    plug :put_remote_ip_metadata
+  end
+
   scope "/integrations", PortalAPI.Integrations do
+    pipe_through :integrations
+
     scope "/azure_communication_services", AzureCommunicationServices do
       post "/webhooks", WebhookController, :handle_webhook
     end
@@ -225,6 +248,22 @@ defmodule PortalAPI.Router do
     scope "/stripe", Stripe do
       post "/webhooks", WebhookController, :handle_webhook
     end
+
+    scope "/yc", YC do
+      post "/webhooks", WebhookController, :handle_webhook
+    end
+  end
+
+  # Webhook auth failures log a warning from code that has no conn, so the
+  # client IP rides along as logger metadata. Bandit serves every request of a
+  # keep-alive connection from one process, so the metadata is cleared again.
+  def put_remote_ip_metadata(%Plug.Conn{} = conn, _opts) do
+    Logger.metadata(remote_ip: conn.remote_ip |> :inet.ntoa() |> to_string())
+
+    register_before_send(conn, fn conn ->
+      Logger.metadata(remote_ip: nil)
+      conn
+    end)
   end
 
   # Ingestion has its own configured hostname and is not part of the REST API.
@@ -232,7 +271,11 @@ defmodule PortalAPI.Router do
 
   def redirect_to_rest_api_url(%Plug.Conn{} = conn, _opts) do
     rest_api_url = Portal.Config.get_env(:portal, :rest_api_url)
-    flow_api_host = URI.parse(Portal.Config.get_env(:portal, :flow_logs_api_url)).host
+    flow_api_host =
+      case Portal.Config.get_env(:portal, :flow_logs_api_url) do
+        nil -> nil
+        url -> URI.parse(url).host
+      end
 
     if rest_api_url && conn.host != flow_api_host do
       redirect_to_canonical_host(conn, URI.parse(rest_api_url))

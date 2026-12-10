@@ -4,6 +4,13 @@
 //! This makes it easier to directly take the values from the network buffer and use them in these structs (and vice-versa).
 
 #![cfg_attr(not(feature = "std"), no_std)]
+#![cfg_attr(test, allow(clippy::unwrap_used))]
+
+mod payload;
+mod rate_limit;
+
+pub use payload::{RELAYABLE_HEADER_LEN, is_relayable};
+pub use rate_limit::{RateLimitCounter, RateLimiter, Route, Verdict};
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -244,6 +251,23 @@ impl PortAndPeerV6 {
 /// Every event wakes up userspace and all CPUs wake it up through the same lock.
 /// Reporting every packet therefore caps the throughput of the entire relay.
 pub const STATS_SAMPLING_INTERVAL: u32 = 256;
+
+/// Exact totals for relayed packets, independent of perf-event sampling.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PacketCounts {
+    pub packets: u64,
+    pub bytes: u64,
+}
+
+impl<'a> core::iter::Sum<&'a PacketCounts> for PacketCounts {
+    fn sum<I: Iterator<Item = &'a PacketCounts>>(iter: I) -> Self {
+        iter.fold(Self::default(), |total, counts| Self {
+            packets: total.packets + counts.packets,
+            bytes: total.bytes + counts.bytes,
+        })
+    }
+}
 
 /// Indices into the per-CPU array that counts relayed packets by incoming IP version and ECN codepoint.
 ///
@@ -550,6 +574,8 @@ mod stats_event_tests {
 mod userspace {
     use super::*;
 
+    unsafe impl aya::Pod for PacketCounts {}
+
     unsafe impl aya::Pod for ClientAndChannelV4 {}
 
     unsafe impl aya::Pod for PortAndPeerV4 {}
@@ -557,4 +583,6 @@ mod userspace {
     unsafe impl aya::Pod for ClientAndChannelV6 {}
 
     unsafe impl aya::Pod for PortAndPeerV6 {}
+
+    unsafe impl<T> aya::Pod for Route<T> where T: aya::Pod {}
 }

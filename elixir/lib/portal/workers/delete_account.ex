@@ -49,19 +49,26 @@ defmodule Portal.Workers.DeleteAccount do
 
     @spec transact_delete(binary()) ::
             {:ok, {:deleted, Account.t()} | :noop} | {:error, term()}
+    # The delete cascades through every row the account owns, which can take far longer
+    # than the default query timeout.
     def transact_delete(account_id) do
-      Safe.transact(fn ->
-        admin_emails = get_account_admin_emails(account_id)
+      Safe.transact(
+        fn ->
+          admin_emails = get_account_admin_emails(account_id)
 
-        case delete_account(account_id) do
-          {1, [account]} -> schedule_post_deletion_jobs(account, admin_emails)
-          {0, []} -> {:ok, :noop}
-        end
-      end)
+          case delete_account(account_id) do
+            {1, [account]} -> schedule_post_deletion_jobs(account, admin_emails)
+            {0, []} -> {:ok, :noop}
+          end
+        end,
+        timeout: :infinity
+      )
     end
 
     defp schedule_post_deletion_jobs(account, admin_emails) do
       with {:ok, _} <- maybe_insert_delete_subscription_job(account),
+           {:ok, _} <- Portal.Avatars.DeleteAccount.insert(account.id),
+           {:ok, _} <- Portal.Workers.DeleteDeviceCA.insert(account.id),
            {:ok, _} <- insert_completion_job(account, admin_emails) do
         {:ok, {:deleted, account}}
       end
@@ -116,7 +123,7 @@ defmodule Portal.Workers.DeleteAccount do
         select: a
       )
       |> Safe.unscoped()
-      |> Safe.delete_all()
+      |> Safe.delete_all(timeout: :infinity)
     end
   end
 end

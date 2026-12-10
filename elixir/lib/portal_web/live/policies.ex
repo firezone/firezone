@@ -9,6 +9,11 @@ defmodule PortalWeb.Policies do
   alias PortalWeb.Policies.Postures
 
   @tod_pending_empty %{"on" => "", "off" => "", "days" => []}
+
+  @form_events ~w[change_policy_form submit_policy_form]
+
+  @selected_policy_events ~w[disable_policy enable_policy delete_policy]
+
   import Ecto.Changeset
 
   def mount(_params, _session, socket) do
@@ -24,7 +29,6 @@ defmodule PortalWeb.Policies do
       |> assign(page_title: "Policies")
       |> assign_async(:policies_count, fn -> {:ok, %{policies_count: Database.count_policies(subject)}} end)
       |> assign(selected_policy: nil, policy_providers: [], policy_disabled_providers: [])
-      |> assign(x509_auth_assigns(socket, subject))
       |> assign(
         policy_authorizations: [],
         policy_authorizations_page: 1,
@@ -45,6 +49,7 @@ defmodule PortalWeb.Policies do
         ],
         loader: &load_policies/2
       )
+      |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
   end
@@ -208,7 +213,7 @@ defmodule PortalWeb.Policies do
           Rules that grant a group access to a resource.
         </:description>
         <:action>
-          <Navigation.docs_action path="/deploy/policies" />
+          <Navigation.docs_action show_label size="md" path="/deploy/policies" />
           <Form.button style="primary" icon="ri-add-line" phx-click="open_new_policy_form">
             New Policy
           </Form.button>
@@ -348,8 +353,6 @@ defmodule PortalWeb.Policies do
         policy={@selected_policy}
         providers={@policy_providers}
         disabled_providers={@policy_disabled_providers}
-        x509_auth_provider_id={@x509_auth_provider_id}
-        has_trust_anchors?={@has_trust_anchors?}
         subject={@subject}
         panel={policy_panel_state(assigns)}
         conditions_state={policy_conditions_state(assigns)}
@@ -406,6 +409,11 @@ defmodule PortalWeb.Policies do
       confirm_breaking_change: not is_nil(assigns.policy_confirm.breaking_params)
     }
   end
+
+  defp stale_event?(event, %{policy_panel: %{form: nil}}) when event in @form_events, do: true
+  defp stale_event?(event, %{selected_policy: nil}) when event in @selected_policy_events, do: true
+  defp stale_event?("save_policy_breaking_change", %{policy_confirm: %{breaking_params: nil}}), do: true
+  defp stale_event?(_event, _assigns), do: false
 
   defp base_policy_assigns(socket) do
     [
@@ -465,7 +473,7 @@ defmodule PortalWeb.Policies do
       tab: :overview
     }) ++
       init_condition_assigns(policy, socket) ++
-      [policy_postures: Postures.for_account(socket.assigns.account, policy.postures, policy.require_attestation)]
+      [policy_postures: Postures.for_account(socket.assigns.account, policy)]
   end
 
   defp edit_changeset(socket, params) do
@@ -479,7 +487,7 @@ defmodule PortalWeb.Policies do
   # authorization the policy granted.
   defp breaking_change?(changeset) do
     Enum.any?(
-      ~w[group_id resource_id conditions postures flow_log_uploads_enabled require_attestation]a,
+      ~w[group_id resource_id conditions postures flow_log_uploads_enabled device_trust trust_anchor_ids]a,
       &Map.has_key?(changeset.changes, &1)
     )
   end
@@ -656,6 +664,7 @@ defmodule PortalWeb.Policies do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.policy_postures)
+      |> Postures.put_device_trust(socket.assigns.policy_postures)
 
     changeset =
       if socket.assigns.live_action == :new do
@@ -674,6 +683,7 @@ defmodule PortalWeb.Policies do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.policy_postures)
+      |> Postures.put_device_trust(socket.assigns.policy_postures)
 
     if socket.assigns.live_action == :new do
       case create_policy(params, socket.assigns.subject) do
@@ -901,6 +911,10 @@ defmodule PortalWeb.Policies do
     {:noreply, mark_stale_if_unreflected(socket, change)}
   end
 
+  def handle_info({:panel_change_resource, _resource}, %{assigns: %{policy_panel: %{form: nil}}} = socket) do
+    {:noreply, socket}
+  end
+
   def handle_info({:panel_change_resource, resource}, socket) do
     available = PolicyComponents.available_conditions(resource)
     filtered = Enum.filter(socket.assigns.policy_conditions.active_conditions, &(&1 in available))
@@ -942,7 +956,7 @@ defmodule PortalWeb.Policies do
 
   defp new_policy(attrs, %Authentication.Subject{} = subject) do
     %Policy{}
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled require_attestation postures]a)
+    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()
@@ -959,7 +973,7 @@ defmodule PortalWeb.Policies do
 
   defp change_policy(%Policy{} = policy, attrs \\ %{}) do
     policy
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled require_attestation postures]a)
+    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()
@@ -1132,19 +1146,6 @@ defmodule PortalWeb.Policies do
   defp cond_values(nil), do: []
   defp cond_values(cond), do: cond.values
 
-  # These only drive a warning in the policy form, so the static render goes
-  # without them rather than querying for them twice.
-  defp x509_auth_assigns(socket, subject) do
-    if connected?(socket) do
-      [
-        x509_auth_provider_id: Database.x509_auth_provider_id(subject),
-        has_trust_anchors?: Database.has_trust_anchors?(subject)
-      ]
-    else
-      [x509_auth_provider_id: nil, has_trust_anchors?: false]
-    end
-  end
-
   defp mark_stale_if_unreflected(socket, change) do
     LiveTable.mark_stale_unless_reflected(socket, "policies", socket.assigns.policies, change)
   end
@@ -1154,7 +1155,7 @@ defmodule PortalWeb.Policies do
     import Portal.Repo.Query
     alias Portal.{Safe, Policy, Site, Resource, Group}
     alias Portal.PolicyAuthorization
-    alias Portal.ClientToken
+    alias Portal.DeviceToken
     alias Portal.Actor
     alias Portal.Device
     alias Portal.Authentication
@@ -1176,7 +1177,19 @@ defmodule PortalWeb.Policies do
     def get_policy(id, subject) do
       from(p in Policy, as: :policies)
       |> where([policies: p], p.id == ^id)
-      |> preload(group: [:directory], resource: [])
+      |> join(:left, [policies: p], g in assoc(p, :group),
+        on: g.account_id == p.account_id,
+        as: :group
+      )
+      |> join(:left, [group: g], d in assoc(g, :directory),
+        on: d.account_id == g.account_id,
+        as: :directory
+      )
+      |> join(:inner, [policies: p], r in assoc(p, :resource),
+        on: r.account_id == p.account_id,
+        as: :resource
+      )
+      |> preload([group: g, directory: d, resource: r], group: {g, directory: d}, resource: r)
       |> Safe.scoped(subject)
       |> Safe.one()
     end
@@ -1326,7 +1339,7 @@ defmodule PortalWeb.Policies do
     end
 
     def list_providers(subject) do
-      schemas = [
+      [
         Portal.Userpass.AuthProvider,
         Portal.EmailOTP.AuthProvider,
         Portal.OIDC.AuthProvider,
@@ -1335,37 +1348,11 @@ defmodule PortalWeb.Policies do
         Portal.Entra.AuthProvider,
         Portal.Okta.AuthProvider
       ]
-
-      schemas =
-        if Portal.Features.enabled?(:x509_auth) do
-          [Portal.X509.AuthProvider | schemas]
-        else
-          schemas
-        end
-
-      Enum.flat_map(schemas, fn schema ->
+      |> Enum.flat_map(fn schema ->
         schema
         |> Safe.scoped(subject)
         |> Safe.all()
       end)
-    end
-
-    def x509_auth_provider_id(subject) do
-      if Portal.Features.enabled?(:x509_auth) do
-        Portal.X509.AuthProvider
-        |> Safe.scoped(subject)
-        |> Safe.one()
-        |> case do
-          %Portal.X509.AuthProvider{id: id} -> id
-          _ -> nil
-        end
-      end
-    end
-
-    def has_trust_anchors?(subject) do
-      Portal.TrustAnchorCertificate
-      |> Safe.scoped(subject)
-      |> Safe.exists?()
     end
 
     def count_policies(subject) do
@@ -1515,7 +1502,7 @@ defmodule PortalWeb.Policies do
 
       from(pa in PolicyAuthorization, as: :policy_authorizations)
       |> where([policy_authorizations: pa], pa.policy_id == ^policy.id)
-      |> join(:inner, [policy_authorizations: pa], t in ClientToken,
+      |> join(:inner, [policy_authorizations: pa], t in DeviceToken,
         on: t.id == pa.token_id and t.account_id == pa.account_id,
         as: :tokens
       )

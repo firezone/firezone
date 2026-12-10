@@ -9,6 +9,7 @@
 
 mod device;
 
+use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::poll_fn;
 use std::net::SocketAddr;
@@ -16,14 +17,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::Poll;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::ErrorExt as _;
 use criterion::measurement::Measurement;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use socket_factory::{PerfUdpSocket, SocketFactory, TcpSocket, UdpSocket};
 use tokio::runtime::Runtime;
-use tunnel::{ClientTunnel, GatewayTunnel, Role, TunChannelClosed, Tunnel};
+use tunnel::{ClientTunnel, DEFAULT_LISTEN_PORT, GatewayTunnel, Role, TunChannelClosed, Tunnel};
 
 use crate::fixture::{AnyHost, RESOURCES, SIZE, Side, connect};
 use crate::measure::Stage;
@@ -46,7 +47,7 @@ const BURST: usize = 10_000;
 /// shallow enough that no UDP receive buffer overflows: macOS caps a socket buffer at 8 MiB
 /// (`kern.ipc.maxsockbuf`), which holds about 4096 datagrams of [`SIZE`] bytes. The crypto workers
 /// make the pipeline deeper than that on many-core machines, so Linux, whose benchmark container
-/// raises `rmem_max` to 16 MiB, keeps twice as many in flight.
+/// has `CAP_NET_ADMIN` to force a 16 MiB receive buffer, keeps twice as many in flight.
 const IN_FLIGHT: usize = cfg_select! {
     target_os = "macos" => { 4_096 }
     _ => { 8_192 }
@@ -135,7 +136,7 @@ fn outbound<M: Measurement + Copy>(
     id: String,
     local: Side,
     peer: Side,
-    now: Instant,
+    now: Timestamp,
 ) -> Option<(String, Measures)> {
     let device = Device::new(&local.reads);
     let event_loop = EventLoop::spawn(local.host, local.socket, now, &device);
@@ -189,7 +190,7 @@ fn inbound<M: Measurement + Copy>(
     id: String,
     local: Side,
     mut peer: Side,
-    now: Instant,
+    now: Timestamp,
 ) -> Option<(String, Measures)> {
     let device = Device::new(&local.reads);
     let event_loop = EventLoop::spawn(local.host, local.socket, now, &device);
@@ -236,7 +237,7 @@ struct EventLoop {
 
 impl EventLoop {
     /// Spawns the event loop of a tunnel bound to `socket`, with its TUN workers on `device`.
-    fn spawn(host: AnyHost, socket: SocketAddr, now: Instant, device: &Device) -> Self {
+    fn spawn(host: AnyHost, socket: SocketAddr, now: Timestamp, device: &Device) -> Self {
         let tcp: Arc<dyn SocketFactory<TcpSocket>> = Arc::new(socket_factory::tcp);
         let udp: Arc<dyn SocketFactory<UdpSocket>> = Arc::new(move |addr| match addr {
             SocketAddr::V4(_) => socket_factory::udp(socket),
@@ -257,17 +258,23 @@ impl EventLoop {
             .unwrap();
         let handle = runtime.handle().clone();
         let _guard = handle.enter();
-        let tun = device.io(&handle);
+        let tun = device.io();
+        // The tunnel's own state is replaced by the host's below.
+        let anchor = clock::Anchor {
+            timestamp: now,
+            instant: std::time::Instant::now(),
+        };
         let thread = match host {
             AnyHost::Client(client) => {
-                let mut tunnel = ClientTunnel::new(tcp, udp, BTreeSet::new(), false, now);
+                let mut tunnel = ClientTunnel::new(tcp, udp, BTreeSet::new(), false, now, anchor);
                 *tunnel.state_mut() = client.into_state();
                 tunnel.set_tun(tun);
 
                 run(tunnel, runtime, now)
             }
             AnyHost::Gateway(gateway) => {
-                let mut tunnel = GatewayTunnel::new(tcp, udp, BTreeSet::new(), now);
+                let mut tunnel =
+                    GatewayTunnel::new(tcp, udp, BTreeSet::new(), DEFAULT_LISTEN_PORT, now, anchor);
                 *tunnel.state_mut() = gateway.into_state();
                 tunnel.set_tun(tun);
 
@@ -295,12 +302,12 @@ impl EventLoop {
 }
 
 /// Polls `tunnel` on a thread of its own until its TUN device closes.
-fn run<R>(mut tunnel: Tunnel<R>, runtime: Runtime, now: Instant) -> JoinHandle<()>
+fn run<R>(mut tunnel: Tunnel<R>, runtime: Runtime, now: Timestamp) -> JoinHandle<()>
 where
     R: Role + Send + 'static,
 {
     std::thread::Builder::new()
-        .name("event-loop".to_owned())
+        .name("fz-eventloop".to_owned())
         .spawn(move || {
             // Errors other than the TUN device closing, like the IPv6 socket failing to bind,
             // are irrelevant here: a lost packet fails the benchmark.
@@ -380,7 +387,7 @@ fn measure<M: Measurement + Copy, T>(
                 remaining -= packets;
                 let inputs = inputs(packets);
 
-                let start = Instant::now();
+                let start = std::time::Instant::now();
                 let measuring = measurement.start();
                 let arrived = arrivals.count();
                 let mut sent = 0_usize;
@@ -527,7 +534,7 @@ fn bind_peer(socket: SocketAddr) -> (tokio::runtime::Runtime, PerfUdpSocket) {
         .build()
         .unwrap();
     let _guard = runtime.enter();
-    let mut socket = socket_factory::udp(socket).unwrap().into_perf().unwrap();
+    let mut socket = socket_factory::udp(socket).unwrap().into_perf();
     socket.set_buffer_sizes(
         socket_factory::SEND_BUFFER_SIZE,
         socket_factory::RECV_BUFFER_SIZE,

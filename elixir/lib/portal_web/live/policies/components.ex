@@ -90,8 +90,6 @@ defmodule PortalWeb.Policies.Components do
   attr :policy, :any, default: nil
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :subject, :any, required: true
   attr :panel, :map, required: true
   attr :conditions_state, :map, required: true
@@ -144,8 +142,6 @@ defmodule PortalWeb.Policies.Components do
         subject={@subject}
         providers={@providers}
         disabled_providers={@disabled_providers}
-        x509_auth_provider_id={@x509_auth_provider_id}
-        has_trust_anchors?={@has_trust_anchors?}
         panel_form={@panel.panel_form}
         panel_selected_resource={@panel.panel_selected_resource}
         panel_active_conditions={@conditions_state.panel_active_conditions}
@@ -161,8 +157,6 @@ defmodule PortalWeb.Policies.Components do
         subject={@subject}
         providers={@providers}
         disabled_providers={@disabled_providers}
-        x509_auth_provider_id={@x509_auth_provider_id}
-        has_trust_anchors?={@has_trust_anchors?}
         panel_form={@panel.panel_form}
         panel_selected_resource={@panel.panel_selected_resource}
         panel_active_conditions={@conditions_state.panel_active_conditions}
@@ -196,8 +190,6 @@ defmodule PortalWeb.Policies.Components do
         connected_posture_providers={@postures.connected}
         providers={@providers}
         disabled_providers={@disabled_providers}
-        x509_auth_provider_id={@x509_auth_provider_id}
-        has_trust_anchors?={@has_trust_anchors?}
         tab={@panel.panel_tab}
         confirm_disable_policy={@confirm_state.confirm_disable_policy}
         confirm_delete_policy={@confirm_state.confirm_delete_policy}
@@ -214,8 +206,6 @@ defmodule PortalWeb.Policies.Components do
   attr :subject, :any, required: true
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :panel_form, :any, default: nil
   attr :panel_selected_resource, :any, default: nil
   attr :panel_active_conditions, :list, default: []
@@ -242,8 +232,6 @@ defmodule PortalWeb.Policies.Components do
           subject={@subject}
           providers={@providers}
           disabled_providers={@disabled_providers}
-          x509_auth_provider_id={@x509_auth_provider_id}
-          has_trust_anchors?={@has_trust_anchors?}
           panel_form={@panel_form}
           panel_selected_resource={@panel_selected_resource}
           panel_active_conditions={@panel_active_conditions}
@@ -277,8 +265,6 @@ defmodule PortalWeb.Policies.Components do
   attr :subject, :any, required: true
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :panel_form, :any, default: nil
   attr :panel_selected_resource, :any, default: nil
   attr :panel_active_conditions, :list, default: []
@@ -306,8 +292,6 @@ defmodule PortalWeb.Policies.Components do
           panel_conditions_dropdown_open={@panel_conditions_dropdown_open}
           providers={@providers}
           disabled_providers={@disabled_providers}
-          x509_auth_provider_id={@x509_auth_provider_id}
-          has_trust_anchors?={@has_trust_anchors?}
           conditions_state={@conditions_state}
         />
       </PostureComponents.policy_restrictions>
@@ -550,8 +534,6 @@ defmodule PortalWeb.Policies.Components do
   attr :panel_conditions_dropdown_open, :boolean, default: false
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :conditions_state, :map, required: true
 
   def policy_conditions_section(assigns) do
@@ -591,8 +573,6 @@ defmodule PortalWeb.Policies.Components do
             providers={@providers}
             disabled_providers={@disabled_providers}
             account={@account}
-            x509_auth_provider_id={@x509_auth_provider_id}
-            has_trust_anchors?={@has_trust_anchors?}
             conditions_state={@conditions_state}
           />
       <% end %>
@@ -640,8 +620,6 @@ defmodule PortalWeb.Policies.Components do
   attr :account, :any, required: true
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :conditions_state, :map, required: true
 
   def policy_conditions_cards(assigns) do
@@ -659,8 +637,6 @@ defmodule PortalWeb.Policies.Components do
         account={@account}
         providers={@providers}
         disabled_providers={@disabled_providers}
-        x509_auth_provider_id={@x509_auth_provider_id}
-        has_trust_anchors?={@has_trust_anchors?}
         conditions_state={@conditions_state}
       />
     </div>
@@ -719,8 +695,6 @@ defmodule PortalWeb.Policies.Components do
   attr :policy, :any, required: true
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :tab, :atom, default: :overview
   attr :confirm_disable_policy, :boolean, default: false
   attr :confirm_delete_policy, :boolean, default: false
@@ -740,8 +714,6 @@ defmodule PortalWeb.Policies.Components do
         policy={@policy}
         providers={@providers}
         disabled_providers={@disabled_providers}
-        x509_auth_provider_id={@x509_auth_provider_id}
-        has_trust_anchors?={@has_trust_anchors?}
         tab={@tab}
         confirm_disable_policy={@confirm_disable_policy}
         confirm_delete_policy={@confirm_delete_policy}
@@ -758,8 +730,6 @@ defmodule PortalWeb.Policies.Components do
   attr :policy, :any, required: true
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :tab, :atom, default: :overview
   attr :confirm_disable_policy, :boolean, default: false
   attr :confirm_delete_policy, :boolean, default: false
@@ -816,8 +786,6 @@ defmodule PortalWeb.Policies.Components do
             policy={@policy}
             providers={@providers}
             disabled_providers={@disabled_providers}
-            x509_auth_provider_id={@x509_auth_provider_id}
-            has_trust_anchors?={@has_trust_anchors?}
           />
         </div>
         <.policy_authorizations_tab
@@ -964,8 +932,6 @@ defmodule PortalWeb.Policies.Components do
   attr :policy, :any, required: true
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :connected_posture_providers, :list, default: nil
 
   def policy_conditions_list(assigns) do
@@ -994,8 +960,6 @@ defmodule PortalWeb.Policies.Components do
             condition={condition}
             providers={@providers}
             disabled_providers={@disabled_providers}
-            x509_auth_provider_id={@x509_auth_provider_id}
-            has_trust_anchors?={@has_trust_anchors?}
           />
         </ul>
       <% end %>
@@ -1008,8 +972,6 @@ defmodule PortalWeb.Policies.Components do
   attr :condition, :map, required: true
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
 
   def policy_condition_row(assigns) do
     ~H"""
@@ -1030,14 +992,6 @@ defmodule PortalWeb.Policies.Components do
           <span :if={@condition.property != :auth_provider_id}>
             {condition_values_display(@condition, @providers, @account)}
           </span>
-          <.x509_trust_anchor_warning
-            show?={
-              @condition.property == :auth_provider_id and not @has_trust_anchors? and
-                not is_nil(@x509_auth_provider_id) and
-                @x509_auth_provider_id in @condition.values
-            }
-            account={@account}
-          />
         </div>
       <% end %>
     </li>
@@ -1328,9 +1282,9 @@ defmodule PortalWeb.Policies.Components do
           </dd>
         </div>
         <div>
-          <dt class="text-[10px] text-subtle mb-0.5">Device attestation</dt>
+          <dt class="text-[10px] text-subtle mb-0.5">Device trust</dt>
           <dd class="text-xs text-body font-medium">
-            {if @policy.require_attestation, do: "Required", else: "Not required"}
+            {device_trust_label(@policy)}
           </dd>
         </div>
         <div :if={@policy.description}>
@@ -1356,7 +1310,7 @@ defmodule PortalWeb.Policies.Components do
           :if={!@policy.is_disabled and not @confirm_disable_policy}
           phx-click="confirm_disable_policy"
           style="warning"
-          icon="ri-pause-line"
+          icon="ri-pause-circle-line"
         >
           Disable policy
         </Form.action_button>
@@ -1383,7 +1337,7 @@ defmodule PortalWeb.Policies.Components do
           :if={@policy.is_disabled}
           phx-click="enable_policy"
           style="success"
-          icon="ri-play-line"
+          icon="ri-play-circle-line"
         >
           Enable policy
         </Form.action_button>
@@ -1585,8 +1539,6 @@ defmodule PortalWeb.Policies.Components do
   attr :account, :any, default: nil
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :conditions_state, :map, required: true
 
   def grant_condition_card(assigns) do
@@ -1612,8 +1564,6 @@ defmodule PortalWeb.Policies.Components do
       account={@account}
       providers={@providers}
       disabled_providers={@disabled_providers}
-      x509_auth_provider_id={@x509_auth_provider_id}
-      has_trust_anchors?={@has_trust_anchors?}
       auth_provider_operator={@conditions_state.auth_provider_operator}
       auth_provider_values={@conditions_state.auth_provider_values}
     />
@@ -1891,8 +1841,6 @@ defmodule PortalWeb.Policies.Components do
   attr :account, :any, default: nil
   attr :providers, :list, default: []
   attr :disabled_providers, :list, default: []
-  attr :x509_auth_provider_id, :string, default: nil
-  attr :has_trust_anchors?, :boolean, default: false
   attr :auth_provider_operator, :string, default: "is_in"
   attr :auth_provider_values, :list, default: []
 
@@ -1947,13 +1895,6 @@ defmodule PortalWeb.Policies.Components do
           name="policy[conditions][auth_provider_id][values][]"
           value={id}
         />
-        <.x509_trust_anchor_warning
-          show?={
-            not @has_trust_anchors? and not is_nil(@x509_auth_provider_id) and
-              @x509_auth_provider_id in @auth_provider_values
-          }
-          account={@account}
-        />
         <div :if={@auth_provider_values != []} class="flex flex-wrap gap-1 mb-2">
           <span
             :for={
@@ -2003,27 +1944,6 @@ defmodule PortalWeb.Policies.Components do
         </div>
       </div>
     </div>
-    """
-  end
-
-  attr :show?, :boolean, default: false
-  attr :account, :any, required: true
-
-  defp x509_trust_anchor_warning(assigns) do
-    ~H"""
-    <p
-      :if={@show?}
-      class="flex items-start gap-1.5 rounded border border-warning/30 bg-warning-light px-2.5 py-2 text-xs text-warning"
-    >
-      <Core.icon name="ri-error-warning-line" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
-      <span>
-        No devices will be able to use this authentication provider until you add one or more
-        <Navigation.link
-          navigate={~p"/#{@account}/settings/trust_anchors"}
-          class="font-medium underline hover:no-underline"
-        >Trust Anchors</Navigation.link>.
-      </span>
-    </p>
     """
   end
 
@@ -2363,4 +2283,9 @@ defmodule PortalWeb.Policies.Components do
     </Core.status_badge>
     """
   end
+
+  defp device_trust_label(%Portal.Policy{device_trust: :off}), do: "Off"
+  defp device_trust_label(%Portal.Policy{device_trust: :any}), do: "Any"
+  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: [_id]}), do: "1 selected anchor"
+  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: ids}), do: "#{length(ids)} selected anchors"
 end

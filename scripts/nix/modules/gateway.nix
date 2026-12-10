@@ -41,7 +41,7 @@ in
       default = null;
       description = ''
         Unique identifier for this Gateway. When null, a deterministic ID
-        is derived from /etc/machine-id.
+        derived from /etc/machine-id is saved in the state directory.
       '';
     };
 
@@ -142,13 +142,14 @@ in
       # The Gateway reads $CREDENTIALS_DIRECTORY/FIREZONE_TOKEN natively
       # when FIREZONE_TOKEN is unset, so the token never enters the
       # environment.
-      # Derive the same deterministic ID the deb/rpm packages use and pass
-      # it explicitly, so the Gateway keeps its identity across a wiped
-      # state directory instead of self-deriving into one.
+      # Write the same deterministic ID the deb package uses, so the Gateway
+      # keeps its identity across a wiped state directory.
       script = ''
         ${lib.optionalString (cfg.id == null) ''
-          FIREZONE_ID="$(${pkgs.systemd}/bin/systemd-id128 --app-specific=753b38f9f96947ef8083802d5909a372 machine-id)"
-          export FIREZONE_ID
+          if [ ! -s "$STATE_DIRECTORY/gateway_id" ]; then
+            umask 077
+            printf '{"id":"%s"}' "$(${pkgs.systemd}/bin/systemd-id128 --app-specific=753b38f9f96947ef8083802d5909a372 machine-id)" >"$STATE_DIRECTORY/gateway_id"
+          fi
         ''}
         exec ${lib.getExe cfg.package}
       '';
@@ -175,9 +176,13 @@ in
 
         AmbientCapabilities = [ "CAP_NET_ADMIN" ];
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
-        DeviceAllow = [ "/dev/net/tun" ];
+        DeviceAllow = [
+          "/dev/net/tun"
+          "/dev/tpmrm0 rw"
+        ];
+        SupplementaryGroups = lib.optional config.security.tpm2.enable config.security.tpm2.tssGroup;
 
-        LimitNOFILE = 4096;
+        LimitNOFILE = 65536;
         LimitNPROC = 512;
         LimitCORE = 0;
 

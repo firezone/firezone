@@ -1,5 +1,5 @@
+use jiff::Timestamp;
 use std::collections::VecDeque;
-use std::time::Instant;
 
 use crate::callgrind;
 use crate::fixture::{AnyHost, Host, Resource, connect, tun_batches};
@@ -11,7 +11,7 @@ pub const PACKETS: usize = 1024;
 
 /// How many packets the event loop handles before a benchmark, so that it starts with its pools
 /// and tables grown.
-const WARM_UP: usize = 256;
+const WARM_UP: usize = 8192;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Direction {
@@ -26,7 +26,7 @@ pub enum Direction {
 pub struct Packets {
     host: AnyHost,
     inputs: VecDeque<Input>,
-    now: Instant,
+    now: Timestamp,
 }
 
 enum Input {
@@ -97,7 +97,7 @@ fn send<R: tunnel::Role>(
     host: &mut Host<R>,
     inputs: &mut VecDeque<Input>,
     count: usize,
-    now: Instant,
+    now: Timestamp,
 ) {
     let mut delivered = 0;
 

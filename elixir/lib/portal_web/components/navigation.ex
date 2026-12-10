@@ -39,123 +39,21 @@ defmodule PortalWeb.Components.Navigation do
   end
 
   @doc """
-  Renders the top navigation bar.
-  """
-  attr :subject, :any, required: true
-
-  def topbar(assigns) do
-    ~H"""
-    <header class="flex items-center justify-between h-14 px-6 border-b border-border bg-surface shrink-0 z-30">
-      <div class="flex items-center gap-2 text-sm text-body"></div>
-      <div class="flex items-center gap-3">
-        <.live_component module={PortalWeb.SupportForm} id="support" subject={@subject} />
-        <span aria-hidden="true" class="text-subtle hidden md:block">|</span>
-        <a
-          target="_blank"
-          href="https://www.firezone.dev/kb?utm_source=product"
-          rel="noopener noreferrer"
-          class="text-sm text-body hover:text-heading hidden md:block"
-        >
-          Docs
-        </a>
-        <span aria-hidden="true" class="text-subtle hidden md:block">|</span>
-        <a
-          target="_blank"
-          href="https://firezone.statuspage.io"
-          rel="noopener noreferrer"
-          class="text-sm text-body hover:text-heading hidden md:block"
-        >
-          Status
-        </a>
-        <div id="theme-toggle" phx-hook="ThemeToggle" class="relative">
-          <button
-            type="button"
-            id="theme-toggle-button"
-            phx-hook="Popover"
-            data-popover-target-id="theme-dropdown"
-            data-popover-trigger="click"
-            data-popover-placement="bottom"
-            class="flex items-center justify-center p-2 rounded text-body hover:text-heading hover:bg-raised transition-colors"
-            aria-label="Change theme"
-          >
-            <Core.icon name="ri-sun-line" class="theme-icon-light w-4 h-4" />
-            <Core.icon name="ri-moon-line" class="theme-icon-dark w-4 h-4" />
-            <Core.icon name="ri-computer-line" class="theme-icon-system w-4 h-4" />
-          </button>
-          <div
-            id="theme-dropdown"
-            class="invisible opacity-0 fixed z-50 w-36 text-sm bg-elevated rounded shadow-sm border border-border"
-          >
-            <ul class="py-1" role="listbox" aria-label="Theme">
-              <li>
-                <button
-                  type="button"
-                  role="option"
-                  data-theme-option="system"
-                  class="flex items-center gap-2 w-full px-3 py-2 text-heading hover:bg-raised transition-colors"
-                >
-                  <Core.icon name="ri-computer-line" class="w-4 h-4 shrink-0" />
-                  <span>System</span>
-                  <Core.icon name="ri-check-line" class="theme-check-system w-3 h-3 ml-auto shrink-0" />
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  role="option"
-                  data-theme-option="light"
-                  class="flex items-center gap-2 w-full px-3 py-2 text-heading hover:bg-raised transition-colors"
-                >
-                  <Core.icon name="ri-sun-line" class="w-4 h-4 shrink-0" />
-                  <span>Light</span>
-                  <Core.icon name="ri-check-line" class="theme-check-light w-3 h-3 ml-auto shrink-0" />
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  role="option"
-                  data-theme-option="dark"
-                  class="flex items-center gap-2 w-full px-3 py-2 text-heading hover:bg-raised transition-colors"
-                >
-                  <Core.icon name="ri-moon-line" class="w-4 h-4 shrink-0" />
-                  <span>Dark</span>
-                  <Core.icon name="ri-check-line" class="theme-check-dark w-3 h-3 ml-auto shrink-0" />
-                </button>
-              </li>
-            </ul>
-          </div>
-        </div>
-        <.dropdown id="user-menu">
-          <:button>
-            <span class="sr-only">Open user menu</span>
-            <Core.avatar actor={@subject.actor} size={25} class="rounded-full" />
-          </:button>
-          <:dropdown>
-            <.subject_dropdown subject={@subject} />
-          </:dropdown>
-        </.dropdown>
-      </div>
-    </header>
-    """
-  end
-
-  @doc """
-  Renders the user dropdown contents.
+  Renders the account menu: who is signed in, their settings, help links, the theme, and sign out.
   """
   attr :subject, :any, required: true
 
   def subject_dropdown(assigns) do
     ~H"""
     <div class="py-3 px-4">
-      <span class="block text-sm font-medium text-heading">
+      <span class="block text-sm font-medium text-heading truncate">
         {@subject.actor.name}
       </span>
       <span class="block text-sm text-body truncate">
         {@subject.actor.email}
       </span>
     </div>
-    <ul class="py-1 text-body" aria-labelledby="user-menu-dropdown">
+    <ul class="py-1 text-body" aria-labelledby="user-menu-button">
       <li>
         <.link
           navigate={~p"/#{@subject.account}/settings/profile"}
@@ -177,8 +75,57 @@ defmodule PortalWeb.Components.Navigation do
           Getting started
         </button>
       </li>
+      <li>
+        <a
+          target="_blank"
+          href="https://www.firezone.dev/kb?utm_source=product"
+          rel="noopener noreferrer"
+          class="flex items-center gap-2 py-2 px-4 text-sm hover:bg-raised hover:text-heading"
+        >
+          <Core.icon name="ri-book-open-line" class="w-4 h-4 shrink-0" /> Docs
+          <Core.icon name="ri-external-link-line" class="w-3 h-3 ml-auto shrink-0 text-subtle" />
+        </a>
+      </li>
+      <li>
+        <a
+          target="_blank"
+          href="https://firezone.statuspage.io"
+          rel="noopener noreferrer"
+          class="flex items-center gap-2 py-2 px-4 text-sm hover:bg-raised hover:text-heading"
+        >
+          <Core.icon name="ri-pulse-line" class="w-4 h-4 shrink-0" /> Status
+          <Core.icon name="ri-external-link-line" class="w-3 h-3 ml-auto shrink-0 text-subtle" />
+        </a>
+      </li>
     </ul>
-    <ul class="py-1 text-body" aria-labelledby="user-menu-dropdown">
+    <div id="theme-toggle" phx-hook="ThemeToggle" class="py-3 px-4">
+      <p id="theme-toggle-label" class="mb-2 text-xs font-medium text-subtle">Theme</p>
+      <div
+        class="grid grid-cols-3 gap-1 p-0.5 rounded border border-border"
+        role="radiogroup"
+        aria-labelledby="theme-toggle-label"
+      >
+        <button
+          :for={
+            {theme, icon, label} <- [
+              {"system", "ri-computer-line", "System"},
+              {"light", "ri-sun-line", "Light"},
+              {"dark", "ri-moon-line", "Dark"}
+            ]
+          }
+          type="button"
+          role="radio"
+          aria-checked="false"
+          phx-mounted={JS.ignore_attributes(["aria-checked"])}
+          data-theme-option={theme}
+          class="flex flex-col items-center gap-1 py-1.5 rounded text-xs text-body hover:text-heading hover:bg-raised transition-colors"
+        >
+          <Core.icon name={icon} class="w-4 h-4" />
+          {label}
+        </button>
+      </div>
+    </div>
+    <ul class="py-1 text-body" aria-labelledby="user-menu-button">
       <li>
         <form id="sign-out-form" action={~p"/#{@subject.account}/sign_out"} method="post">
           <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
@@ -203,202 +150,218 @@ defmodule PortalWeb.Components.Navigation do
 
   def sidebar(assigns) do
     ~H"""
-    <aside
-      id="sidebar"
-      class="flex flex-col shrink-0 border-r border-border bg-surface overflow-hidden transition-[width] duration-200 ease-in-out w-56 z-20"
-    >
-      <%!-- Wordmark --%>
-      <div
-        data-sidebar-wordmark
-        class="flex items-center h-14 px-3 border-b border-border shrink-0"
+    <div class="relative flex shrink-0 z-20">
+      <aside
+        id="sidebar"
+        class="flex flex-col shrink-0 border-r border-border bg-surface overflow-hidden transition-[width] duration-200 ease-in-out w-56"
       >
-        <a
-          href={PortalWeb.Session.Redirector.default_portal_path(@account, @subject.actor)}
-          class="flex items-center gap-2.5 min-w-0"
+        <%!-- Wordmark --%>
+        <div
+          data-sidebar-wordmark
+          class="flex items-center h-14 px-3 shrink-0"
         >
-          <img src={~p"/images/logo.svg"} class="h-6 w-auto shrink-0" alt="Firezone Logo" />
+          <a
+            href={PortalWeb.Session.Redirector.default_portal_path(@account, @subject.actor)}
+            class="flex items-center gap-2.5 min-w-0"
+          >
+            <img src={~p"/images/logo.svg"} class="h-6 w-auto shrink-0" alt="Firezone Logo" />
+            <span
+              data-sidebar-label
+              class="font-semibold text-heading whitespace-nowrap transition-[max-width,opacity] duration-200 max-w-xs opacity-100"
+            >
+              Firezone
+            </span>
+          </a>
           <span
+            :if={@subject.actor.type == :account_admin_user}
             data-sidebar-label
-            class="font-semibold text-heading whitespace-nowrap transition-[max-width,opacity] duration-200 max-w-xs opacity-100"
+            class="ml-auto shrink-0 text-[9px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded bg-badge-admin text-primary-800 transition-[max-width,opacity] duration-200 max-w-xs opacity-100"
           >
-            Firezone
+            ADMIN
           </span>
-        </a>
-        <span
-          :if={@subject.actor.type == :account_admin_user}
-          data-sidebar-label
-          class="ml-auto shrink-0 text-[9px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded bg-badge-admin text-primary-800 transition-[max-width,opacity] duration-200 max-w-xs opacity-100"
-        >
-          ADMIN
-        </span>
-      </div>
-
-      <%!-- Navigation groups --%>
-      <nav class="flex-1 overflow-y-auto py-3 px-2 space-y-4">
-        <%!-- Access Control --%>
-        <div>
-          <p
-            data-sidebar-group-label
-            class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
-          >
-            Access Control
-          </p>
-          <ul class="space-y-0.5">
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/resources"}
-              icon="ri-server-line"
-            >
-              Resources
-            </.sidebar_item>
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/groups"}
-              icon="ri-team-line"
-            >
-              Groups
-            </.sidebar_item>
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/policies"}
-              icon="ri-shield-line"
-            >
-              Policies
-            </.sidebar_item>
-          </ul>
         </div>
 
-        <%!-- Infrastructure --%>
-        <div>
-          <p
-            data-sidebar-group-label
-            class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
+        <%!-- Navigation groups --%>
+        <nav class="flex-1 overflow-y-auto py-3 px-2 space-y-4">
+          <%!-- Access Control --%>
+          <div>
+            <p
+              data-sidebar-group-label
+              class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
+            >
+              Access Control
+            </p>
+            <ul class="space-y-0.5">
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/resources"}
+                icon="ri-server-line"
+              >
+                Resources
+              </.sidebar_item>
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/groups"}
+                icon="ri-team-line"
+              >
+                Groups
+              </.sidebar_item>
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/policies"}
+                icon="ri-shield-line"
+              >
+                Policies
+              </.sidebar_item>
+            </ul>
+          </div>
+
+          <%!-- Infrastructure --%>
+          <div>
+            <p
+              data-sidebar-group-label
+              class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
+            >
+              Infrastructure
+            </p>
+            <ul class="space-y-0.5">
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/sites"}
+                icon="ri-map-pin-line"
+              >
+                Sites
+              </.sidebar_item>
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/devices"}
+                icon="ri-computer-line"
+              >
+                Devices
+              </.sidebar_item>
+            </ul>
+          </div>
+
+          <%!-- Actors --%>
+          <div>
+            <p
+              data-sidebar-group-label
+              class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
+            >
+              Actors
+            </p>
+            <ul class="space-y-0.5">
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/actors"}
+                icon="ri-user-line"
+              >
+                People
+              </.sidebar_item>
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/service_accounts"}
+                icon="ri-robot-3-line"
+              >
+                Service Accounts
+              </.sidebar_item>
+            </ul>
+          </div>
+
+          <%!-- Audit --%>
+          <div>
+            <p
+              data-sidebar-group-label
+              class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
+            >
+              Audit
+            </p>
+            <ul class="space-y-0.5">
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/logs/change_logs"}
+                match="/#{@account.slug}/logs"
+                icon="ri-file-list-3-line"
+              >
+                Logs
+              </.sidebar_item>
+            </ul>
+          </div>
+        </nav>
+
+        <%!-- Getting started guide: its sidebar entry, and the modal it opens --%>
+        <.live_component module={PortalWeb.GettingStarted} id="getting-started" subject={@subject} />
+
+        <%!-- Settings --%>
+        <div class="border-t border-border py-2 px-2 shrink-0">
+          <% settings_active? =
+            String.contains?(@current_path, "/settings") and
+              not String.contains?(@current_path, "/settings/profile") %>
+          <.link
+            navigate={~p"/#{@account}/settings/account"}
+            data-sidebar-nav-item
+            class={[
+              "relative flex items-center gap-2.5 px-2 py-1.5 rounded overflow-hidden text-sm transition-colors",
+              settings_active? && "bg-brand-wash text-heading font-medium",
+              not settings_active? &&
+                "text-body hover:text-heading hover:bg-raised"
+            ]}
           >
-            Infrastructure
-          </p>
-          <ul class="space-y-0.5">
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/sites"}
-              icon="ri-map-pin-line"
+            <span
+              :if={settings_active?}
+              class="absolute inset-y-0 left-0 w-[3px] bg-brand"
+              aria-hidden="true"
             >
-              Sites
-            </.sidebar_item>
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/devices"}
-              icon="ri-computer-line"
+            </span>
+            <Core.icon name="ri-settings-3-line" class="w-4 h-4 shrink-0" />
+            <span
+              data-sidebar-label
+              class="whitespace-nowrap transition-[max-width,opacity] duration-200 max-w-xs opacity-100 flex-1"
             >
-              Devices
-            </.sidebar_item>
-          </ul>
+              Settings
+            </span>
+          </.link>
         </div>
 
-        <%!-- Actors --%>
-        <div>
-          <p
-            data-sidebar-group-label
-            class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
-          >
-            Actors
-          </p>
-          <ul class="space-y-0.5">
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/actors"}
-              icon="ri-user-line"
-            >
-              People
-            </.sidebar_item>
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/service_accounts"}
-              icon="ri-robot-3-line"
-            >
-              Service Accounts
-            </.sidebar_item>
-          </ul>
+        <%!-- Feedback and account menu --%>
+        <div class="border-t border-border p-2 space-y-0.5 shrink-0">
+          <.live_component module={PortalWeb.SupportForm} id="support" subject={@subject} />
+          <.sidebar_menu id="user-menu" placement="top">
+            <:button>
+              <span class="sr-only">Open user menu</span>
+              <Core.avatar account={@subject.account} actor={@subject.actor} class="w-6 h-6 shrink-0" />
+              <span
+                data-sidebar-label
+                class="min-w-0 flex-1 text-left truncate transition-[max-width,opacity] duration-200 max-w-xs opacity-100"
+              >
+                {@subject.actor.name}
+              </span>
+            </:button>
+            <:dropdown>
+              <.subject_dropdown subject={@subject} />
+            </:dropdown>
+          </.sidebar_menu>
         </div>
+      </aside>
 
-        <%!-- Audit --%>
-        <div>
-          <p
-            data-sidebar-group-label
-            class="px-2 mb-1 text-[10px] font-semibold tracking-widest uppercase text-subtle"
-          >
-            Audit
-          </p>
-          <ul class="space-y-0.5">
-            <.sidebar_item
-              current_path={@current_path}
-              navigate={~p"/#{@account}/logs/change_logs"}
-              match="/#{@account.slug}/logs"
-              icon="ri-file-list-3-line"
-            >
-              Logs
-            </.sidebar_item>
-          </ul>
-        </div>
-      </nav>
-
-      <%!-- Getting started guide: its sidebar entry, and the modal it opens --%>
-      <.live_component module={PortalWeb.GettingStarted} id="getting-started" subject={@subject} />
-
-      <%!-- Settings --%>
-      <div class="border-t border-border py-2 px-2 shrink-0">
-        <% settings_active? =
-          String.contains?(@current_path, "/settings") and
-            not String.contains?(@current_path, "/settings/profile") %>
-        <.link
-          navigate={~p"/#{@account}/settings/account"}
-          data-sidebar-nav-item
-          class={[
-            "relative flex items-center gap-2.5 px-2 py-1.5 rounded overflow-hidden text-sm transition-colors",
-            settings_active? && "bg-brand-wash text-heading font-medium",
-            not settings_active? &&
-              "text-body hover:text-heading hover:bg-raised"
-          ]}
-        >
-          <span
-            :if={settings_active?}
-            class="absolute inset-y-0 left-0 w-[3px] bg-brand"
-            aria-hidden="true"
-          >
-          </span>
-          <Core.icon name="ri-settings-3-line" class="w-4 h-4 shrink-0" />
-          <span
-            data-sidebar-label
-            class="whitespace-nowrap transition-[max-width,opacity] duration-200 max-w-xs opacity-100 flex-1"
-          >
-            Settings
-          </span>
-        </.link>
-      </div>
-
-      <%!-- Footer: collapse toggle --%>
-      <div class="border-t border-border p-2 space-y-0.5 shrink-0">
-        <button
-          id="sidebar-toggle"
-          phx-hook="SidebarCollapse"
-          data-sidebar-nav-item
-          type="button"
-          class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-sm text-body hover:text-heading hover:bg-raised transition-colors"
-          title="Toggle sidebar"
-        >
-          <Core.icon
-            name="ri-arrow-left-s-fill"
-            data-sidebar-chevron
-            class="w-4 h-4 shrink-0 transition-transform duration-200"
-          />
-          <span
-            data-sidebar-label
-            class="text-sm whitespace-nowrap transition-[max-width,opacity] duration-200 max-w-xs opacity-100"
-          >
-            Collapse
-          </span>
-        </button>
-      </div>
-    </aside>
+      <%!-- Collapse toggle: a sibling of the sidebar so its overflow doesn't clip it --%>
+      <button
+        id="sidebar-toggle"
+        phx-hook="SidebarCollapse"
+        type="button"
+        class="absolute top-1/2 -right-3 -translate-y-1/2 flex items-center justify-center w-6 h-6 rounded-full border border-border-strong bg-surface text-body shadow-sm hover:text-heading hover:bg-raised transition-colors"
+        title="Collapse or expand the sidebar"
+        aria-label="Collapse or expand the sidebar"
+        aria-controls="sidebar"
+        aria-expanded="true"
+      >
+        <Core.icon
+          name="ri-arrow-left-s-line"
+          data-sidebar-chevron
+          class="w-4 h-4 shrink-0 transition-transform duration-200"
+        />
+      </button>
+    </div>
     """
   end
 
@@ -460,7 +423,6 @@ defmodule PortalWeb.Components.Navigation do
     <div class="flex flex-col bg-surface">
       <%!-- Page header --%>
       <div class="relative overflow-hidden px-6 pt-6 pb-5 border-b border-border">
-        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand opacity-50"></div>
         <div class="flex items-center gap-5">
           <Core.icon name="ri-settings-3-line" class="shrink-0 w-16 h-16 text-brand" />
           <div class="flex-1 min-w-0">
@@ -619,7 +581,6 @@ defmodule PortalWeb.Components.Navigation do
     ~H"""
     <div class="flex flex-col bg-surface shrink-0">
       <div class="relative overflow-hidden px-4 pt-4 pb-3 md:px-6 md:pt-6 md:pb-4 border-b border-border">
-        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand opacity-50"></div>
         <div class="flex items-start gap-5">
           <div class="hidden md:block shrink-0 mt-0.5">
             <Core.icon name="ri-file-list-3-line" class="w-16 h-16 text-brand" />
@@ -633,7 +594,7 @@ defmodule PortalWeb.Components.Navigation do
                 </p>
               </div>
               <div class="shrink-0 flex items-center gap-2">
-                <.docs_action path="/audit-logs" />
+                <.docs_action show_label size="md" path="/audit-logs" />
               </div>
             </div>
           </div>
@@ -718,32 +679,40 @@ defmodule PortalWeb.Components.Navigation do
   end
 
   attr :id, :string, required: true, doc: "ID of the nav group container"
+
+  attr :placement, :string,
+    default: "bottom",
+    values: ~w[top bottom left right],
+    doc: "Side of the button the menu opens on"
+
   slot :button, required: true
   slot :dropdown, required: true
 
-  def dropdown(assigns) do
+  defp sidebar_menu(assigns) do
     ~H"""
     <button
       type="button"
       class={[
-        "group flex items-center gap-1 mx-3 md:mr-0 p-0.5 pr-1 rounded-full text-sm",
+        "group flex items-center gap-2.5 w-full px-2 py-1.5 rounded overflow-hidden text-sm",
         "text-body hover:text-heading hover:bg-raised transition-colors",
         "aria-expanded:bg-raised aria-expanded:text-heading"
       ]}
       id={"#{@id}-button"}
+      data-sidebar-nav-item
       phx-hook="Popover"
       data-popover-target-id={"#{@id}-dropdown"}
       data-popover-trigger="click"
-      data-popover-placement="bottom"
+      data-popover-placement={@placement}
     >
       {render_slot(@button)}
       <Core.icon
-        name="ri-arrow-down-s-line"
-        class="w-4 h-4 shrink-0 transition-transform group-aria-expanded:rotate-180"
+        name="ri-arrow-up-s-line"
+        data-sidebar-label
+        class="w-4 h-4 shrink-0 transition-[max-width,opacity,rotate] duration-200 max-w-xs opacity-100 group-aria-expanded:rotate-180"
       />
     </button>
     <div
-      class="invisible opacity-0 fixed z-50 my-4 w-56 text-base list-none bg-elevated rounded-sm divide-y divide-border shadow-sm"
+      class="invisible opacity-0 fixed z-50 w-56 text-base list-none bg-elevated border border-border rounded-sm divide-y divide-border shadow-sm"
       id={"#{@id}-dropdown"}
     >
       {render_slot(@dropdown)}
@@ -807,22 +776,35 @@ defmodule PortalWeb.Components.Navigation do
 
   ## Examples
 
-    <Navigation.docs_action path="/kb/deploy/gateways">Deploy Gateway(s)</Navigation.docs_action>
+    <Navigation.docs_action path="/deploy/gateways" show_label />
   """
   attr :path, :string, required: true
   attr :fragment, :string, required: false, default: ""
+  attr :show_label, :boolean, default: false
+  attr :size, :string, default: "sm", values: ~w[sm md]
   attr :rest, :global
 
   def docs_action(assigns) do
     ~H"""
     <.link
       title="View documentation for this page"
+      aria-label="View documentation for this page"
+      class={[
+        "inline-flex items-center mr-2 text-body hover:text-heading",
+        @size == "sm" && "gap-1 text-xs",
+        @size == "md" && "gap-1.5 text-sm"
+      ]}
       href={"https://www.firezone.dev/kb#{@path}?utm_source=product##{@fragment}"}
       target="_blank"
       rel="noopener noreferrer"
       {@rest}
     >
-      <Core.icon name="ri-question-line" class="mr-2 w-5 h-5 text-body hover:text-heading" />
+      <Core.icon
+        name="ri-book-open-line"
+        class={["shrink-0", @size == "sm" && "w-3 h-3", @size == "md" && "w-4 h-4"]}
+        aria-hidden="true"
+      />
+      <span :if={@show_label}>Docs</span>
     </.link>
     """
   end
