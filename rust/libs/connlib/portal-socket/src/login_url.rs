@@ -2,7 +2,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::Digest as _;
 use std::{
-    iter,
     marker::PhantomData,
     net::{Ipv4Addr, Ipv6Addr},
     str::FromStr as _,
@@ -48,15 +47,28 @@ pub struct LoginUrl<TFinish> {
     phantom: PhantomData<TFinish>,
 }
 
+/// The versions of the device-derived preshared key derivation this binary implements, as a
+/// comma-separated list. Version 1 is `snownet::PskMode::DeviceV1`.
+///
+/// Advertising a version only makes the portal allow device mode; the portal decides per
+/// authorization whether to use it.
+const DEVICE_PSK_VERSIONS: &str = "1";
+
+/// The connect parameters of clients and gateways: their WireGuard public key and the
+/// device-derived PSK versions they implement.
 #[derive(Debug, Clone)]
 pub struct PublicKeyParam(pub [u8; 32]);
 
 impl IntoIterator for PublicKeyParam {
     type Item = (&'static str, String);
-    type IntoIter = std::iter::Once<Self::Item>;
+    type IntoIter = std::array::IntoIter<Self::Item, 2>;
 
     fn into_iter(self) -> Self::IntoIter {
-        iter::once(("public_key", STANDARD.encode(self.0)))
+        [
+            ("public_key", STANDARD.encode(self.0)),
+            ("device_psk", DEVICE_PSK_VERSIONS.to_owned()),
+        ]
+        .into_iter()
     }
 }
 
@@ -418,6 +430,27 @@ mod tests {
     }
 
     #[test]
+    fn client_advertises_device_psk_version_1() {
+        let login_url = LoginUrl::client(
+            "wss://api.firez.one",
+            "some-id".to_owned(),
+            Some("some-name".to_owned()),
+            DeviceInfo::default(),
+            None,
+        )
+        .unwrap();
+        let url = login_url.to_url(PublicKeyParam([0; 32]));
+
+        assert_eq!(
+            url.query_pairs()
+                .filter(|(key, _)| key == "device_psk")
+                .map(|(_, value)| value.into_owned())
+                .collect::<Vec<_>>(),
+            ["1"]
+        );
+    }
+
+    #[test]
     fn client_with_certificate_rejects_plaintext_url() {
         for url in ["http://api.firez.one", "ws://api.firez.one"] {
             let result = LoginUrl::client(
@@ -560,6 +593,7 @@ mod tests {
                     Cow::Borrowed("public_key"),
                     Cow::Borrowed("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
                 ),
+                (Cow::Borrowed("device_psk"), Cow::Borrowed("1")),
             ])
         );
     }
