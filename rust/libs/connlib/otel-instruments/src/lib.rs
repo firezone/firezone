@@ -357,20 +357,6 @@ impl<const N: usize> Clone for QueueDepth<N> {
     }
 }
 
-/// The number of buffers allocated in a buffer pool.
-pub fn buffer_count() -> UpDownCounter<i64> {
-    buffer_count_with(&connlib_meter())
-}
-
-/// [`buffer_count`] recorded through the given `meter` rather than the global meter.
-pub fn buffer_count_with(meter: &Meter) -> UpDownCounter<i64> {
-    meter
-        .i64_up_down_counter("connlib.buffer.count")
-        .with_description("The number of buffers allocated in the pool.")
-        .with_unit("{buffers}")
-        .build()
-}
-
 /// Duration of a single event-loop poll.
 pub fn eventloop_poll_duration() -> Histogram<f64> {
     connlib_meter()
