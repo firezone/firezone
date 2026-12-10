@@ -275,9 +275,12 @@ skip = [
     "jni", # hickory 0.26 uses jni 0.22 for Android DNS; tauri/tao/wry/rustls-platform-verifier/ndk still on 0.21. not a problem as they land in different binaries (Android client vs gateway)
     "jni-sys",
     "libloading",
+    "lock_api", # See `parking_lot`; dashmap 6 also depends on 0.4 directly (and `parking_lot_core` 0.9).
     "mach2", # smbios-lib 0.9.4 uses mach2 0.6; its own io-kit-sys 0.5 dependency is still on 0.5.
     "nom",
     "object",
+    "parking_lot", # arboard, hickory, moka, string_cache, tao and tracing-subscriber are still on 0.12.
+    "parking_lot_core",
     "png",
     "proc-macro-crate",
     "rand",

@@ -94,7 +94,7 @@ edition = "2024"
 
 [workspace.dependencies]
 admx-macro = { path = "gui-client/admx-macro" }
-afl = "0.18.2"
+afl = "0.19.0"
 anyhow = { package = "anyhow-ext", path = "libs/anyhow-ext" }
 arbitrary = "1.4.2"
 arboard = { version = "3.6.1", default-features = false }
@@ -213,7 +213,7 @@ otel-metric-patterns = { path = "libs/otel-metric-patterns" }
 otel-metrics-export = { path = "libs/otel-metrics-export" }
 output_vt100 = "0.1.3"
 packet-kind = { path = "libs/connlib/packet-kind" }
-parking_lot = "0.12.5"
+parking_lot = "0.13.0"
 png = "0.18.1"
 portal-socket = { path = "libs/connlib/portal-socket" }
 prefetch = { path = "libs/prefetch" }
@@ -230,6 +230,7 @@ relay-client-proto = { path = "relay/client-proto" }
 relay-server-proto = { path = "relay/server-proto" }
 reqwest = { version = "0.13.4", default-features = false }
 resolv-conf = "0.7.6"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 ringbuffer = "0.16.0"
 roxmltree = "0.21.1"
 rpassword = "7.5.3"
@@ -269,7 +270,6 @@ supports-color = "3.0.2"
 syn = "3.0.0"
 tauri = "2.12.0"
 tauri-build = { version = "2.7.0", default-features = false }
-tauri-plugin-dialog = "2.8.0"
 tauri-plugin-opener = "2.7.0"
 tauri-runtime = "2.12.0"
 tauri-specta = "=2.0.0-rc.21"

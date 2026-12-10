@@ -19,7 +19,7 @@ extended-description = ""
 revision = ""
 priority = "optional"
 depends = "libwebkit2gtk-4.1-0, libgtk-3-0"
-recommends = "p11-kit-modules, firezone-archive-keyring"
+recommends = "p11-kit-modules, firezone-archive-keyring, xdg-desktop-portal"
 maintainer-scripts = "linux_package/"
 assets = [
     ["target/release/firezone-gui-client", "usr/bin/firezone-client-gui", "755"],
@@ -67,6 +67,7 @@ assets = [
 
 [package.metadata.generate-rpm.recommends]
 p11-kit = "*"
+xdg-desktop-portal = "*"
 
 [dependencies]
 anyhow = { workspace = true }
@@ -101,6 +102,7 @@ png = { workspace = true } # `png` is mostly free since we already need it for T
 portal-socket = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
+rfd = { workspace = true }
 rustls = { workspace = true }
 sadness-generator = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
@@ -115,7 +117,6 @@ specta-typescript = { workspace = true }
 strum = { workspace = true, features = ["derive"] }
 subtle = { workspace = true }
 tauri = { workspace = true, features = ["image-png"] }
-tauri-plugin-dialog = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tauri-runtime = { workspace = true }
 tauri-specta = { workspace = true, features = ["derive", "typescript"] }
