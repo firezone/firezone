@@ -254,6 +254,8 @@ deny = [
 
 skip = [
     "base64",
+    "bit-set",
+    "bit-vec",
     "bitflags",
     "block-buffer", # sanstun pulls RustCrypto's newer crypto stack (curve25519-dalek 5, blake2 0.11, chacha20 0.10) on 0.12 `block-buffer`; the rest of the tree is on 0.10.
     "cargo-platform",
