@@ -60,7 +60,7 @@ impl FirstCoalesced {
 
     /// Records on the first call only.
     fn record(&self, attributes: &[otel_attributes::KeyValue]) {
-        if !self.pending.load(Ordering::Relaxed) || !self.pending.swap(false, Ordering::Relaxed) {
+        if !self.pending.swap(false, Ordering::Relaxed) {
             return;
         }
 
