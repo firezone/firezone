@@ -11,7 +11,6 @@ defmodule Portal.Parsers.URLENCODED do
   @impl true
   def init(opts) do
     opts = Keyword.put_new(opts, :length, 1_000_000)
-    _ = Plug.Conn.Query.decode_init(Keyword.take(opts, [:max_params]))
     Keyword.pop(opts, :body_reader, {Plug.Conn, :read_body, []})
   end
 
