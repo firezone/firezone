@@ -189,7 +189,7 @@ fn enable_gro(
 
     tracing::debug!("Enabled URO");
 
-    crate::uro::FirstCoalesced::new()
+    crate::uro::FirstCoalesced::enabled()
 }
 
 /// Polls a single socket for readiness and, when ready, tries to receive a batch.

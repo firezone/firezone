@@ -42,7 +42,7 @@ pub(crate) struct FirstCoalesced {
 
 impl FirstCoalesced {
     /// Measures from now.
-    pub(crate) fn new() -> Self {
+    pub(crate) fn enabled() -> Self {
         Self {
             uro_enabled_at: Instant::now(),
             pending: AtomicBool::new(true),
@@ -530,7 +530,7 @@ mod tests {
 
         assert!(!detect_broken_coalescing(
             [(single.as_slice(), &mut single_meta)].into_iter(),
-            &FirstCoalesced::new(),
+            &FirstCoalesced::enabled(),
         ));
         assert!(!is_broken());
         assert_eq!(single_meta.stride, 1312);
@@ -540,7 +540,7 @@ mod tests {
 
         assert!(detect_broken_coalescing(
             [(blob.as_slice(), &mut blob_meta)].into_iter(),
-            &FirstCoalesced::new(),
+            &FirstCoalesced::enabled(),
         ));
         assert!(is_broken());
         assert_eq!(blob_meta.stride, 1312);
