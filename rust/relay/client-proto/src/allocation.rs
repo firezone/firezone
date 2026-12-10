@@ -100,6 +100,8 @@ pub struct Allocation {
 
     explicit_failure: Option<FreeReason>,
 
+    created_at: Timestamp,
+
     /// Smoothed round-trip time to the relay, computed via an exponential moving
     /// average over response times. `None` until we receive the first response.
     rtt: Option<Duration>,
@@ -245,7 +247,7 @@ impl Socket {
     }
 }
 
-#[derive(Debug, thiserror::Error, PartialEq)]
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, strum::IntoStaticStr)]
 pub enum FreeReason {
     #[error("authentication error")]
     AuthenticationError,
@@ -259,15 +261,9 @@ pub enum FreeReason {
     AllocationQuotaReached,
 }
 
-impl From<&FreeReason> for otel_attributes::Value {
-    fn from(reason: &FreeReason) -> Self {
-        match reason {
-            FreeReason::AuthenticationError => Self::from("AuthenticationError"),
-            FreeReason::NoResponseReceived => Self::from("NoResponseReceived"),
-            FreeReason::ProtocolFailure => Self::from("ProtocolFailure"),
-            FreeReason::UnhandledResponse => Self::from("UnhandledResponse"),
-            FreeReason::AllocationQuotaReached => Self::from("AllocationQuotaReached"),
-        }
+impl From<FreeReason> for otel_attributes::Value {
+    fn from(reason: FreeReason) -> Self {
+        Self::from(<&'static str>::from(reason))
     }
 }
 
@@ -304,6 +300,7 @@ impl Allocation {
             software: Software::new("snownet".to_owned())
                 .expect("description has less then 128 chars"),
             explicit_failure: Default::default(),
+            created_at: now,
             rtt: None,
             request_duration: otel_instruments::relay_request_duration(),
             rng: StdRng::from_seed(seed),
@@ -333,7 +330,10 @@ impl Allocation {
             return;
         };
 
-        *self = Self::new(self.server, username, password, realm, now, seed);
+        *self = Self {
+            created_at: self.created_at,
+            ..Self::new(self.server, username, password, realm, now, seed)
+        };
     }
 
     pub fn host_and_server_reflexive_candidates(&self) -> impl Iterator<Item = Candidate> + use<> {
@@ -1244,6 +1244,11 @@ impl Allocation {
 
     pub fn server(&self) -> RelaySocket {
         self.server
+    }
+
+    /// When this allocation was first requested, kept across [`Allocation::restart`].
+    pub fn created_at(&self) -> Timestamp {
+        self.created_at
     }
 
     pub fn ip4_socket(&self) -> Option<Socket> {

@@ -21,6 +21,7 @@ rand = { workspace = true }
 ringbuffer = { workspace = true }
 smallvec = { workspace = true }
 stun_codec = { workspace = true }
+strum = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

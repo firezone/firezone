@@ -11,7 +11,7 @@ use ip_packet::Ecn;
 use is::Candidate;
 use itertools::Itertools as _;
 use jiff::Timestamp;
-use otel_instruments::Counter;
+use otel_instruments::Histogram;
 use rand::{Rng, SeedableRng as _, rngs::StdRng, seq::IteratorRandom as _};
 use relay_client_proto::{Allocation, CredentialUpdate, FreeReason};
 use ringbuffer::{AllocRingBuffer, RingBuffer};
@@ -28,7 +28,10 @@ pub(crate) struct Allocations<RId> {
     previous_relays_by_ip: AllocRingBuffer<IpAddr>,
     /// Relays we freed an allocation of because of a failure, and until when we ignore them.
     blocked: HashMap<RId, Timestamp, FastRandomState>,
-    freed: Counter<u64>,
+
+    /// The most recent `now` we have seen, used as the end time of allocations dropped together with us.
+    last_now: Timestamp,
+    duration: Histogram<f64>,
 
     rng: StdRng,
 }
@@ -37,7 +40,7 @@ impl<RId> Allocations<RId>
 where
     RId: Eq + Hash + fmt::Display + Copy,
 {
-    pub(crate) fn new(rng: &mut impl Rng) -> Self {
+    pub(crate) fn new(rng: &mut impl Rng, now: Timestamp) -> Self {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
 
@@ -45,14 +48,15 @@ where
             inner: HashMap::default(),
             previous_relays_by_ip: AllocRingBuffer::with_capacity_power_of_2(6), // 64 entries
             blocked: HashMap::default(),
-            freed: otel_instruments::relay_allocations_freed(),
+            last_now: now,
+            duration: otel_instruments::relay_allocation_duration(),
             rng: StdRng::from_seed(seed),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
-        Self::new(&mut StdRng::seed_from_u64(0))
+        Self::new(&mut StdRng::seed_from_u64(0), Timestamp::UNIX_EPOCH)
     }
 
     /// Answers the pending BINDING request of the given relay, `rtt` after `sent_at`.
@@ -87,6 +91,7 @@ where
     /// immediately instead of waiting for the portal to re-deliver the relay list. We also stop
     /// ignoring relays that failed us, as their failures may have been specific to the old network.
     pub(crate) fn restart(&mut self, now: Timestamp) {
+        self.last_now = now;
         self.blocked.clear();
 
         let ids = self.inner.keys().copied().collect::<SmallVec<[RId; 2]>>();
@@ -160,8 +165,13 @@ where
             .rev()
     }
 
-    pub(crate) fn remove_by_id(&mut self, id: &RId) -> Option<Allocation> {
+    pub(crate) fn remove_by_id(&mut self, id: &RId, now: Timestamp) -> Option<Allocation> {
+        self.last_now = now;
+
         let allocation = self.inner.remove(id)?;
+
+        self.duration
+            .record(seconds_between(allocation.created_at(), now), &[]);
 
         self.previous_relays_by_ip
             .extend(server_addresses(&allocation));
@@ -178,6 +188,8 @@ where
         realm: Realm,
         now: Timestamp,
     ) -> UpsertResult {
+        self.last_now = now;
+
         if self.blocked.get(&rid).is_some_and(|until| now < *until) {
             return UpsertResult::Blocked;
         }
@@ -211,6 +223,8 @@ where
                     server, username, password, realm, now, seed,
                 ));
 
+                self.duration
+                    .record(seconds_between(previous.created_at(), now), &[]);
                 self.previous_relays_by_ip
                     .extend(server_addresses(&previous));
 
@@ -268,6 +282,8 @@ where
     }
 
     pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
+        self.last_now = now;
+
         for allocation in self.inner.values_mut() {
             allocation.handle_timeout(now);
         }
@@ -290,12 +306,17 @@ where
 
     /// Performs garbage-collection across all our allocations.
     pub(crate) fn gc(&mut self, now: Timestamp) -> Gc<RId> {
+        self.last_now = now;
+
         let removed = self
             .inner
             .extract_if(|rid, allocation| match allocation.can_be_freed() {
                 Some(e) => {
                     tracing::info!(%rid, "Disconnecting from relay; {e}");
-                    self.freed.add(1, &[otel_attributes::error_type(&e)]);
+                    self.duration.record(
+                        seconds_between(allocation.created_at(), now),
+                        &[otel_attributes::error_type(e)],
+                    );
 
                     self.previous_relays_by_ip
                         .extend(server_addresses(allocation));
@@ -328,6 +349,15 @@ where
             .values()
             .flat_map(|allocation| allocation.host_and_server_reflexive_candidates())
             .unique()
+    }
+}
+
+impl<RId> Drop for Allocations<RId> {
+    fn drop(&mut self) {
+        for allocation in self.inner.values() {
+            self.duration
+                .record(seconds_between(allocation.created_at(), self.last_now), &[]);
+        }
     }
 }
 
@@ -383,6 +413,10 @@ fn median(sorted: &[Duration]) -> Duration {
     } else {
         sorted[n / 2]
     }
+}
+
+fn seconds_between(start: Timestamp, end: Timestamp) -> f64 {
+    end.duration_since(start).as_secs_f64().max(0.0)
 }
 
 fn server_addresses(allocation: &Allocation) -> impl Iterator<Item = IpAddr> {
@@ -450,7 +484,7 @@ mod tests {
             T0,
         );
 
-        allocations.remove_by_id(&1);
+        allocations.remove_by_id(&1, T0);
 
         assert!(matches!(
             allocations.get_mut_by_server(SERVER_V4),
