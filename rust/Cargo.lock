@@ -1067,9 +1067,6 @@ name = "bufferpool"
 version = "0.1.0"
 dependencies = [
  "divan",
- "opentelemetry",
- "opentelemetry_sdk",
- "otel-instruments",
  "tokio",
 ]
 
