@@ -95,16 +95,11 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ inputs.sha }}
 
-      - uses: ./.github/actions/setup-mise
-        if: ${{ matrix.image_name == 'portal' }}
-        with:
-          install: false
       - name: Run Trivy vulnerability scanner
         if: ${{ matrix.image_name == 'portal' }}
-        uses: ./.github/actions/trivy-scan
+        uses: ./.github/actions/scan-image
         with:
-          scan-type: image
-          scan-ref: ${{ steps.login.outputs.registry }}/firezone/${{ matrix.image_name }}:${{ inputs.sha }}
+          image: ${{ steps.login.outputs.registry }}/firezone/${{ matrix.image_name }}:${{ inputs.sha }}
           category: trivy-portal
 
   # The image we deploy: the portal plus the private ops dashboard from the latest
