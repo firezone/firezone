@@ -108,7 +108,7 @@ pub trait GuiIntegration {
 
     /// Shows a notification about a new release.
     ///
-    /// Clicking it installs the release on Windows and opens its download URL elsewhere, where the platform supports it.
+    /// Clicking it installs the release on Windows and opens its download URL on Linux.
     fn show_update_notification(&self, release: updates::Release) -> Result<()>;
 
     fn save_general_settings(&self, settings: &GeneralSettings)
@@ -1193,7 +1193,7 @@ impl<I: GuiIntegration> Controller<I> {
 
         self.integration.show_notification(
             format!("Installing Firezone {}", release.version),
-            "Firezone quits while the update installs.",
+            "Firezone will quit to install the update. Start it again once it is done.",
         )?;
         self.send_ipc(&service::ClientMsg::InstallUpdate).await?;
 
@@ -2318,6 +2318,54 @@ mod tests {
             .wait_integration(|i| i.update_notifications.first().cloned())
             .await;
         assert_eq!(shown, release);
+    }
+
+    #[tokio::test]
+    async fn installs_the_pending_update_and_shows_a_failure() {
+        let _guard = logging::test("debug");
+        let mut test_controller = Controller::start_for_test();
+        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
+        mock_tunnel.send_hello().await;
+        test_controller
+            .updates_tx
+            .send(Some(updates::Release {
+                download_url: Url::parse(
+                    "https://www.firezone.dev/dl/firezone-client-gui-windows/1.99.0/x86_64",
+                )
+                .unwrap(),
+                version: semver::Version::new(1, 99, 0),
+            }))
+            .await
+            .unwrap();
+        test_controller
+            .wait_integration(|i| i.update_notifications.first().cloned())
+            .await;
+
+        test_controller
+            .ctrl_tx
+            .send(ControllerRequest::SystemTrayMenu(
+                system_tray::Event::InstallUpdate,
+            ))
+            .await
+            .unwrap();
+        let msg = mock_tunnel.next_msg().await;
+        assert!(
+            matches!(msg, service::ClientMsg::InstallUpdate),
+            "expected `InstallUpdate` but got {msg:?}"
+        );
+
+        mock_tunnel
+            .tx
+            .send(&service::ServerMsg::InstallUpdateFailed("Boom".to_owned()))
+            .await
+            .unwrap();
+        test_controller
+            .wait_integration(|i| {
+                i.notifications
+                    .contains(&("Failed to install update".to_owned(), "Boom".to_owned()))
+                    .then_some(())
+            })
+            .await;
     }
 
     #[tokio::test]
