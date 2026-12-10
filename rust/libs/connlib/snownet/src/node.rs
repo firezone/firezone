@@ -16,6 +16,7 @@ use crate::node::connection_state::{ConnectionState, PeerSocket};
 use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
+use crate::psk::{self, PskError, PskMode, PskPublicKey};
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
@@ -92,6 +93,8 @@ const CONNECTION_COUNT_INTERVAL: Duration = Duration::from_secs(10);
 /// We favor these generic parameters over having our own IDs to avoid mapping back and forth in upper layers.
 pub struct Node<TId, RId> {
     interface: sanstun::Interface,
+    /// The secret half of [`Node::psk_public_key`]. Replaced together with the WireGuard key.
+    psk_dh_secret: x25519_dalek::StaticSecret,
     anchor: clock::Anchor,
 
     buffered_transmits: VecDeque<Transmit>,
@@ -187,11 +190,12 @@ where
     pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         let mut rng = StdRng::from_seed(seed);
         let allocations = Allocations::new(&mut rng);
-        let interface = new_interface(&mut rng, now);
+        let (interface, psk_dh_secret) = new_interface(&mut rng, now);
 
         Self {
             rng,
             interface,
+            psk_dh_secret,
             anchor,
             buffered_transmits: VecDeque::default(),
             pending_events: VecDeque::default(),
@@ -261,7 +265,7 @@ where
 
         self.connections.clear();
 
-        self.interface = new_interface(&mut self.rng, now);
+        (self.interface, self.psk_dh_secret) = new_interface(&mut self.rng, now);
 
         tracing::debug!(%num_connections, "Closed all connections as part of reconnecting");
     }
@@ -301,6 +305,7 @@ where
         cid: TId,
         remote: sanstun::PublicKey,
         preshared_key: sanstun::StaticSecret,
+        psk_mode: PskMode,
         local_creds: Credentials,
         remote_creds: Credentials,
         ice_role: IceRole,
@@ -321,6 +326,7 @@ where
             && c.can_reuse(
                 remote,
                 &preshared_key,
+                psk_mode,
                 &local_creds,
                 &remote_creds,
                 ice_role,
@@ -395,6 +401,7 @@ where
             agent,
             remote,
             preshared_key,
+            psk_mode,
             default_ice_config,
             idle_ice_config,
             now,
@@ -408,6 +415,7 @@ where
                     &[
                         otel_attributes::error_type(ConnectionFailure::InvalidPeerKey),
                         otel_attributes::connection_agent(agent_kind),
+                        otel_attributes::connection_psk_mode(psk_mode),
                     ],
                 );
                 self.pending_events.push_back(Event::ConnectionFailed(cid));
@@ -535,6 +543,25 @@ where
 
     pub fn public_key(&self) -> sanstun::PublicKey {
         self.interface.static_public()
+    }
+
+    /// The public key this node sends to every peer for deriving preshared keys.
+    pub fn psk_public_key(&self) -> PskPublicKey {
+        PskPublicKey(x25519_dalek::PublicKey::from(&self.psk_dh_secret).to_bytes())
+    }
+
+    /// Derives the preshared key and the (local, remote) ICE credentials for a connection to a peer.
+    pub fn derive_psk(
+        &self,
+        peer: sanstun::PublicKey,
+        peer_psk_public_key: PskPublicKey,
+    ) -> Result<(sanstun::StaticSecret, Credentials, Credentials), PskError> {
+        psk::derive(
+            &self.psk_dh_secret,
+            self.public_key(),
+            peer,
+            peer_psk_public_key,
+        )
     }
 
     pub fn connection_id(&self, key: sanstun::PublicKey, now: Timestamp) -> Option<TId> {
@@ -739,6 +766,7 @@ where
                 &[
                     otel_attributes::connection_socket(peer_socket.kind()),
                     otel_attributes::connection_agent(connection.agent.kind()),
+                    otel_attributes::connection_psk_mode(connection.psk_mode),
                 ],
             );
         }
@@ -984,6 +1012,7 @@ where
         mut agent: Agent,
         remote: sanstun::PublicKey,
         preshared_key: sanstun::StaticSecret,
+        psk_mode: PskMode,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
         intent_sent_at: Timestamp,
@@ -1022,6 +1051,7 @@ where
             agent,
             tunnel,
             preshared_key,
+            psk_mode,
             intent_sent_at,
             remote_pub_key: remote,
             relay: None,
@@ -1578,6 +1608,8 @@ struct Connection<RId> {
     tunnel: sanstun::Tunnel,
     #[debug(skip)]
     preshared_key: sanstun::StaticSecret,
+    /// How `preshared_key` and the ICE credentials were made.
+    psk_mode: PskMode,
     remote_pub_key: sanstun::PublicKey,
 
     last_proactive_handshake_sent_at: Option<Timestamp>,
@@ -1646,6 +1678,7 @@ impl<RId> Connection<RId> {
         &mut self,
         remote: sanstun::PublicKey,
         preshared_key: &sanstun::StaticSecret,
+        psk_mode: PskMode,
         local_creds: &is::IceCreds,
         remote_creds: &is::IceCreds,
         ice_role: IceRole,
@@ -1653,6 +1686,8 @@ impl<RId> Connection<RId> {
     ) -> bool {
         self.replaced = if self.tunnel.remote_static_public() != remote {
             Some(ReplaceReason::PublicKey)
+        } else if self.psk_mode != psk_mode {
+            Some(ReplaceReason::PskMode)
         } else if self.preshared_key.as_bytes() != preshared_key.as_bytes() {
             Some(ReplaceReason::PresharedKey)
         } else {
@@ -1668,18 +1703,19 @@ impl<RId> Drop for Connection<RId> {
     /// Records how an established connection ended, or why its setup failed.
     fn drop(&mut self) {
         let agent = otel_attributes::connection_agent(self.agent.kind());
+        let psk_mode = otel_attributes::connection_psk_mode(self.psk_mode);
 
         match (&self.state, self.first_handshake_completed_at) {
             (ConnectionState::Failed(reason), Some(established_at)) => {
                 self.connection_duration.record(
                     self.seconds_since(established_at),
-                    &[agent, otel_attributes::error_type(*reason)],
+                    &[agent, psk_mode, otel_attributes::error_type(*reason)],
                 );
             }
             (ConnectionState::Failed(reason), None) => {
                 self.connection_setup_duration.record(
                     self.seconds_since(self.intent_sent_at),
-                    &[agent, otel_attributes::error_type(*reason)],
+                    &[agent, psk_mode, otel_attributes::error_type(*reason)],
                 );
             }
             (
@@ -1691,10 +1727,13 @@ impl<RId> Drop for Connection<RId> {
                 let duration = self.seconds_since(established_at);
 
                 match self.replaced {
-                    Some(reason) => self
+                    Some(reason) => self.connection_duration.record(
+                        duration,
+                        &[agent, psk_mode, otel_attributes::error_type(reason)],
+                    ),
+                    None => self
                         .connection_duration
-                        .record(duration, &[agent, otel_attributes::error_type(reason)]),
-                    None => self.connection_duration.record(duration, &[agent]),
+                        .record(duration, &[agent, psk_mode]),
                 }
             }
             (
@@ -1706,7 +1745,7 @@ impl<RId> Drop for Connection<RId> {
                 if let Some(reason) = self.replaced {
                     self.connection_setup_duration.record(
                         self.seconds_since(self.intent_sent_at),
-                        &[agent, otel_attributes::error_type(reason)],
+                        &[agent, psk_mode, otel_attributes::error_type(reason)],
                     );
                 }
             }
@@ -1734,6 +1773,7 @@ impl From<ConnectionFailure> for otel_attributes::Value {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReplaceReason {
     PublicKey,
+    PskMode,
     PresharedKey,
     IceCredentials,
     IceRole,
@@ -1744,6 +1784,7 @@ impl From<ReplaceReason> for otel_attributes::Value {
     fn from(value: ReplaceReason) -> Self {
         Self::from(match value {
             ReplaceReason::PublicKey => "ReplacedPublicKey",
+            ReplaceReason::PskMode => "ReplacedPskMode",
             ReplaceReason::PresharedKey => "ReplacedPresharedKey",
             ReplaceReason::IceCredentials => "ReplacedIceCredentials",
             ReplaceReason::IceRole => "ReplacedIceRole",
@@ -2597,11 +2638,19 @@ where
     }
 }
 
-fn new_interface(rng: &mut impl Rng, now: Timestamp) -> sanstun::Interface {
+/// Creates the WireGuard interface and the key pair for deriving preshared keys, which always change together.
+fn new_interface(
+    rng: &mut impl Rng,
+    now: Timestamp,
+) -> (sanstun::Interface, x25519_dalek::StaticSecret) {
     let mut seed = Zeroizing::new([0u8; 32]);
     rng.fill_bytes(&mut seed[..]);
+    let interface = sanstun::Interface::new(seed, now).with_handshake_limit(HANDSHAKE_RATE_LIMIT);
 
-    sanstun::Interface::new(seed, now).with_handshake_limit(HANDSHAKE_RATE_LIMIT)
+    let mut psk_seed = Zeroizing::new([0u8; 32]);
+    rng.fill_bytes(&mut psk_seed[..]);
+
+    (interface, x25519_dalek::StaticSecret::from(*psk_seed))
 }
 
 #[must_use]
@@ -2819,6 +2868,7 @@ mod tests {
                 1,
                 sanstun::PublicKey::from([1; 32]),
                 sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
+                PskMode::Portal,
                 credentials(),
                 credentials(),
                 IceRole::Controlling,
@@ -2839,6 +2889,8 @@ mod tests {
 
     #[test]
     fn upsert_remembers_why_a_connection_is_replaced() {
+        use PskMode::{DeviceV1, Portal};
+
         let key = sanstun::PublicKey::from([1; 32]);
         let psk = || sanstun::StaticSecret::from(Zeroizing::new([0; 32]));
         let creds = is::IceCreds::from(credentials());
@@ -2848,48 +2900,53 @@ mod tests {
         });
 
         let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
-        node.upsert_connection(
-            1,
-            key,
-            psk(),
-            credentials(),
-            credentials(),
-            IceRole::Controlling,
-            IceConfig::client_default(),
-            IceConfig::client_idle(),
-            false,
-            T0,
-        );
+        upsert(&mut node, key, psk(), Portal);
         let connection = node.connections.get_mut(&1, T0).unwrap();
 
+        let other_key = sanstun::PublicKey::from([2; 32]);
+        let other_psk = || sanstun::StaticSecret::from(Zeroizing::new([1; 32]));
+        let controlling = IceRole::Controlling;
         let cases = [
             (
-                sanstun::PublicKey::from([2; 32]),
+                other_key,
                 psk(),
+                Portal,
                 &creds,
-                IceRole::Controlling,
+                controlling,
                 false,
                 Some(ReplaceReason::PublicKey),
             ),
             (
                 key,
-                sanstun::StaticSecret::from(Zeroizing::new([1; 32])),
+                psk(),
+                DeviceV1,
                 &creds,
-                IceRole::Controlling,
+                controlling,
+                false,
+                Some(ReplaceReason::PskMode),
+            ),
+            (
+                key,
+                other_psk(),
+                Portal,
+                &creds,
+                controlling,
                 false,
                 Some(ReplaceReason::PresharedKey),
             ),
             (
                 key,
                 psk(),
+                Portal,
                 &other_creds,
-                IceRole::Controlling,
+                controlling,
                 false,
                 Some(ReplaceReason::IceCredentials),
             ),
             (
                 key,
                 psk(),
+                Portal,
                 &creds,
                 IceRole::Controlled,
                 false,
@@ -2898,21 +2955,134 @@ mod tests {
             (
                 key,
                 psk(),
+                Portal,
                 &creds,
-                IceRole::Controlling,
+                controlling,
                 true,
                 Some(ReplaceReason::Mode),
             ),
-            (key, psk(), &creds, IceRole::Controlling, false, None),
+            (key, psk(), Portal, &creds, controlling, false, None),
         ];
 
-        for (remote, psk, local_creds, ice_role, use_frostlink, expected) in cases {
-            let can_reuse =
-                connection.can_reuse(remote, &psk, local_creds, &creds, ice_role, use_frostlink);
+        for (remote, psk, psk_mode, local_creds, ice_role, use_frostlink, expected) in cases {
+            let can_reuse = connection.can_reuse(
+                remote,
+                &psk,
+                psk_mode,
+                local_creds,
+                &creds,
+                ice_role,
+                use_frostlink,
+            );
 
             assert_eq!(connection.replaced, expected);
             assert_eq!(can_reuse, expected.is_none());
         }
+    }
+
+    #[test]
+    fn psk_mode_changes_replace_the_connection_in_both_directions() {
+        let key = sanstun::PublicKey::from([1; 32]);
+        let psk = || sanstun::StaticSecret::from(Zeroizing::new([0; 32]));
+        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
+
+        upsert(&mut node, key, psk(), PskMode::Portal);
+        let portal = tunnel_id(&mut node);
+
+        upsert(&mut node, key, psk(), PskMode::DeviceV1);
+        let device = tunnel_id(&mut node);
+        assert_ne!(device, portal);
+
+        upsert(&mut node, key, psk(), PskMode::DeviceV1);
+        assert_eq!(tunnel_id(&mut node), device);
+
+        upsert(&mut node, key, psk(), PskMode::Portal);
+        let portal_again = tunnel_id(&mut node);
+        assert_ne!(portal_again, device);
+
+        upsert(&mut node, key, psk(), PskMode::DeviceV1);
+        assert_ne!(tunnel_id(&mut node), portal_again);
+    }
+
+    #[test]
+    fn two_nodes_derive_the_same_psk_and_swapped_credentials() {
+        let a = Node::<u32, u32>::new([1; 32], T0, crate::test_anchor());
+        let b = Node::<u32, u32>::new([2; 32], T0, crate::test_anchor());
+
+        let (a_psk, a_local, a_remote) = a.derive_psk(b.public_key(), b.psk_public_key()).unwrap();
+        let (b_psk, b_local, b_remote) = b.derive_psk(a.public_key(), a.psk_public_key()).unwrap();
+
+        assert_eq!(a_psk.as_bytes(), b_psk.as_bytes());
+        assert_eq!(a_local.username, b_remote.username);
+        assert_eq!(a_local.password, b_remote.password);
+        assert_eq!(a_remote.username, b_local.username);
+        assert_eq!(a_remote.password, b_local.password);
+    }
+
+    #[test]
+    fn psk_key_pair_changes_with_the_wireguard_key() {
+        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
+        let before = (node.public_key(), node.psk_public_key());
+
+        node.reset(T0);
+
+        assert_ne!(node.public_key(), before.0);
+        assert_ne!(node.psk_public_key(), before.1);
+        assert_ne!(node.psk_public_key().0, *node.public_key().as_bytes());
+    }
+
+    #[test]
+    fn psk_key_pair_survives_a_frostlink_soft_reset() {
+        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
+        node.upsert_connection(
+            1,
+            sanstun::PublicKey::from([1; 32]),
+            sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
+            PskMode::Portal,
+            credentials(),
+            credentials(),
+            IceRole::Controlling,
+            IceConfig::client_default(),
+            IceConfig::client_idle(),
+            true,
+            T0,
+        );
+        let before = (node.public_key(), node.psk_public_key());
+
+        node.reset(T0);
+
+        assert_eq!(node.public_key(), before.0);
+        assert_eq!(node.psk_public_key(), before.1);
+    }
+
+    fn upsert(
+        node: &mut Node<u32, u32>,
+        remote: sanstun::PublicKey,
+        psk: sanstun::StaticSecret,
+        psk_mode: PskMode,
+    ) {
+        node.upsert_connection(
+            1,
+            remote,
+            psk,
+            psk_mode,
+            credentials(),
+            credentials(),
+            IceRole::Controlling,
+            IceConfig::client_default(),
+            IceConfig::client_idle(),
+            false,
+            T0,
+        );
+    }
+
+    fn tunnel_id(node: &mut Node<u32, u32>) -> String {
+        node.connections
+            .get_mut(&1, T0)
+            .unwrap()
+            .tunnel
+            .id()
+            .to_string()
     }
 
     fn is_routing_loop(

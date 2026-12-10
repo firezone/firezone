@@ -6,9 +6,11 @@ license = { workspace = true }
 
 [dependencies]
 anyhow = { workspace = true }
+aws-lc-rs = { workspace = true }
 bnum = { workspace = true }
 bufferpool = { workspace = true }
 clock = { workspace = true }
+data-encoding = { workspace = true }
 deadline-map = { workspace = true }
 derive_more = { workspace = true, features = ["debug"] }
 fast-random-state = { workspace = true }
@@ -32,6 +34,7 @@ strum = { workspace = true, features = ["derive"] }
 stun_codec = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+x25519-dalek = { workspace = true }
 zeroize = { workspace = true }
 
 [lints]

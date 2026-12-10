@@ -413,6 +413,7 @@ impl GatewayState {
             client.id,
             client.public_key.into(),
             sanstun::StaticSecret::from(Zeroizing::new(client.preshared_key.expose_secret().0)),
+            snownet::PskMode::Portal,
             gateway_ice.into(),
             client_ice.into(),
             IceRole::Controlled,

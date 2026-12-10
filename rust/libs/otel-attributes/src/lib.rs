@@ -64,6 +64,11 @@ pub fn connection_socket(socket: &'static str) -> KeyValue {
     KeyValue::new("connection.socket", socket)
 }
 
+/// How a connection's preshared key and ICE credentials were made, i.e. `portal` or `device_v1`.
+pub fn connection_psk_mode(mode: impl Into<Value>) -> KeyValue {
+    KeyValue::new("connection.psk_mode", mode)
+}
+
 /// The agent a connection uses to select its network path, i.e. `ice` or `frostlink`.
 pub fn connection_agent(agent: &'static str) -> KeyValue {
     KeyValue::new("connection.agent", agent)

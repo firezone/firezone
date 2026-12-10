@@ -7885,9 +7885,11 @@ name = "snownet"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
+ "aws-lc-rs",
  "bnum",
  "bufferpool",
  "clock",
+ "data-encoding",
  "deadline-map",
  "derive_more",
  "fast-random-state",
@@ -7911,6 +7913,7 @@ dependencies = [
  "stun_codec",
  "thiserror 2.0.21",
  "tracing",
+ "x25519-dalek",
  "zeroize",
 ]
 
