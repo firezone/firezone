@@ -58,12 +58,9 @@ impl FirstCoalesced {
         }
     }
 
-    fn pending(&self) -> Option<&Self> {
-        self.pending.load(Ordering::Relaxed).then_some(self)
-    }
-
+    /// Records on the first call only.
     fn record(&self, attributes: &[otel_attributes::KeyValue]) {
-        if !self.pending.swap(false, Ordering::Relaxed) {
+        if !self.pending.load(Ordering::Relaxed) || !self.pending.swap(false, Ordering::Relaxed) {
             return;
         }
 
@@ -77,7 +74,6 @@ impl FirstCoalesced {
 /// Returns `true` if any of the receives proves broken coalescing, meaning the socket
 /// should opt out of URO. Receives whose datagram boundaries can be recovered from
 /// the payload are salvaged by rewriting their segment size to the recovered one.
-/// The first detection is logged; later ones are silent.
 ///
 /// The first receive that is either coalesced or proves broken coalescing is recorded
 /// to `first_coalesced`.
@@ -86,18 +82,14 @@ pub(crate) fn detect_broken_coalescing<'a>(
     first_coalesced: &FirstCoalesced,
 ) -> bool {
     let mut any_broken = false;
-    let mut first_coalesced = first_coalesced.pending();
 
     for (buf, meta) in receives {
         let Some(datagram) = buf.get(..meta.len) else {
             continue;
         };
         let Some(detection) = classify(datagram, meta.stride) else {
-            if let Some(f) = first_coalesced
-                && meta.stride < datagram.len()
-            {
-                f.record(&[]);
-                first_coalesced = None;
+            if meta.stride < datagram.len() {
+                first_coalesced.record(&[]);
             }
 
             continue;
@@ -105,9 +97,7 @@ pub(crate) fn detect_broken_coalescing<'a>(
 
         any_broken = true;
 
-        if let Some(f) = first_coalesced.take() {
-            f.record(&[otel_attributes::error_type(detection.reason)]);
-        }
+        first_coalesced.record(&[otel_attributes::error_type(detection.reason)]);
 
         BROKEN.store(true, Ordering::Relaxed);
 
