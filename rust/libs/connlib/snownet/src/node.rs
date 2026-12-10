@@ -186,7 +186,7 @@ where
 {
     pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         let mut rng = StdRng::from_seed(seed);
-        let allocations = Allocations::new(&mut rng, now);
+        let allocations = Allocations::new(&mut rng);
         let interface = new_interface(&mut rng, now);
 
         Self {
@@ -854,7 +854,7 @@ where
 
         // First, invalidate all candidates from relays that we should stop using.
         for rid in &to_remove {
-            let Some(allocation) = self.allocations.remove_by_id(rid, now) else {
+            let Some(allocation) = self.allocations.remove_by_id(rid) else {
                 tracing::debug!(%rid, "Cannot delete unknown allocation");
 
                 continue;
