@@ -24,13 +24,12 @@ defmodule Portal.Workers.DeleteExpiredPortalSessions do
   defmodule Database do
     import Ecto.Query
     alias Portal.PortalSession
-    alias Portal.Safe
+    alias Portal.Repo.Batch
 
     def delete_expired_sessions do
       from(s in PortalSession, as: :sessions)
       |> where([sessions: s], s.expires_at <= ^DateTime.utc_now())
-      |> Safe.unscoped()
-      |> Safe.delete_all()
+      |> Batch.delete_all()
     end
   end
 end

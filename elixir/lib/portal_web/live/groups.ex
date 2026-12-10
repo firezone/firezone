@@ -376,6 +376,7 @@ defmodule PortalWeb.Groups do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.grant_conditions.postures)
+      |> Postures.put_device_trust(socket.assigns.grant_conditions.postures)
       |> Map.put("group_id", group.id)
 
     result =
@@ -1692,7 +1693,7 @@ defmodule PortalWeb.Groups do
 
       changeset =
         %Portal.Policy{}
-        |> cast(attrs, ~w[group_id resource_id flow_log_uploads_enabled device_trust postures]a)
+        |> cast(attrs, ~w[group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
         |> validate_required(~w[group_id resource_id]a)
         |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
         |> Portal.Policy.changeset()

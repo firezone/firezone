@@ -1284,7 +1284,7 @@ defmodule PortalWeb.Policies.Components do
         <div>
           <dt class="text-[10px] text-subtle mb-0.5">Device trust</dt>
           <dd class="text-xs text-body font-medium">
-            {if @policy.device_trust == :organization, do: "Organization PKI", else: "Not required"}
+            {device_trust_label(@policy)}
           </dd>
         </div>
         <div :if={@policy.description}>
@@ -2283,4 +2283,9 @@ defmodule PortalWeb.Policies.Components do
     </Core.status_badge>
     """
   end
+
+  defp device_trust_label(%Portal.Policy{device_trust: :off}), do: "Off"
+  defp device_trust_label(%Portal.Policy{device_trust: :any}), do: "Any"
+  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: [_id]}), do: "1 selected anchor"
+  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: ids}), do: "#{length(ids)} selected anchors"
 end

@@ -164,6 +164,59 @@ defmodule PortalWeb.GettingStartedTest do
     end
   end
 
+  describe "automatic open metric" do
+    setup do
+      test_pid = self()
+      handler_id = "test-getting-started-auto-open-#{System.unique_integer([:positive])}"
+
+      # The handler is global, so only count events from this test: its own process,
+      # where the static render runs, and the LiveViews it starts.
+      :telemetry.attach(
+        handler_id,
+        [:portal, :getting_started, :auto_opened],
+        fn _event, _measurements, _metadata, _config ->
+          if self() == test_pid or test_pid in Process.get(:"$callers", []),
+            do: send(test_pid, :auto_opened)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+    end
+
+    test "is recorded once when the guide opens by itself", %{conn: conn, account: account} do
+      actor = admin_actor_fixture(account: account) |> put_getting_started(:pending)
+
+      view = open_sites(conn, account, actor)
+
+      assert has_element?(view, "#getting-started-modal")
+      assert_receive :auto_opened
+      refute_receive :auto_opened, 50
+    end
+
+    for state <- [nil, :closed, :device_mesh, :dismissed] do
+      test "is not recorded when the guide is #{inspect(state)}", %{conn: conn, account: account} do
+        actor = admin_actor_fixture(account: account)
+        actor = if unquote(state), do: put_getting_started(actor, unquote(state)), else: actor
+
+        view = open_sites(conn, account, actor)
+
+        refute has_element?(view, "#getting-started-modal")
+        refute_receive :auto_opened, 50
+      end
+    end
+
+    test "is not recorded when opened from the sidebar", %{conn: conn, account: account} do
+      actor = admin_actor_fixture(account: account) |> put_getting_started(:closed)
+      view = open_sites(conn, account, actor)
+
+      view |> element("#getting-started-sidebar") |> render_click()
+
+      assert has_element?(view, "#getting-started-modal")
+      refute_receive :auto_opened, 50
+    end
+  end
+
   describe "sidebar and user menu" do
     for state <- [:pending, :closed, :device_mesh, :remote_access] do
       test "offer the guide while it is #{state}", %{conn: conn, account: account} do
