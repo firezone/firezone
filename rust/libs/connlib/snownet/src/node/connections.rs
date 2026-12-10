@@ -917,6 +917,7 @@ mod tests {
             idle_ice_config: IceConfig::client_idle(),
             poll_timeout_cache: Default::default(),
             last_now: T0,
+            replaced: None,
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: otel_instruments::connection_setup_duration(),
         }

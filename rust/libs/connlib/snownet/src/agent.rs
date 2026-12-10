@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use is::stun::StunPacket;
 use is::{Candidate, IceAgent, IceAgentEvent, IceConnectionState, IceCreds};
 
+use crate::node::ReplaceReason;
 use crate::{IceConfig, IceRole};
 
 /// Where a local candidate came from.
@@ -81,25 +82,34 @@ impl Agent {
         }
     }
 
+    /// Why the agent can't be reused for these parameters, or `None` if it can.
+    ///
     /// A mismatched `want_frostlink` forces replacement so a flag flip
     /// between upserts actually takes effect.
-    pub(crate) fn matches_existing_connection(
+    pub(crate) fn mismatch(
         &self,
         local_creds: &IceCreds,
         remote_creds: &IceCreds,
         ice_role: IceRole,
         want_frostlink: bool,
-    ) -> bool {
+    ) -> Option<ReplaceReason> {
         if self.is_frostlink() != want_frostlink {
-            return false;
+            return Some(ReplaceReason::Mode);
         }
         match self {
             Self::Ice(a, _) => {
-                a.local_credentials() == local_creds
-                    && a.remote_credentials().is_some_and(|c| c == remote_creds)
-                    && a.controlling() == matches!(ice_role, IceRole::Controlling)
+                if a.local_credentials() != local_creds
+                    || a.remote_credentials().is_none_or(|c| c != remote_creds)
+                {
+                    return Some(ReplaceReason::IceCredentials);
+                }
+                if a.controlling() != matches!(ice_role, IceRole::Controlling) {
+                    return Some(ReplaceReason::IceRole);
+                }
+
+                None
             }
-            Self::Frostlink(_) => true,
+            Self::Frostlink(_) => None,
         }
     }
 

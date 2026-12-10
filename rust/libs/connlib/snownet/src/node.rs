@@ -318,14 +318,14 @@ where
         // session matches, including the agent mode — a flag flip
         // forces a replace.
         if let Ok(c) = self.connections.get_mut(&cid, now)
-            && c.agent.matches_existing_connection(
+            && c.can_reuse(
+                remote,
+                &preshared_key,
                 &local_creds,
                 &remote_creds,
                 ice_role,
                 use_frostlink,
             )
-            && c.tunnel.remote_static_public() == remote
-            && c.preshared_key.as_bytes() == preshared_key.as_bytes()
         {
             tracing::info!(local = ?local_creds, "Reusing existing connection");
 
@@ -1036,6 +1036,7 @@ where
             poll_timeout_cache: Default::default(),
             candidate_timeout: Some(now + CANDIDATE_TIMEOUT),
             last_now: now,
+            replaced: None,
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: self.connection_setup_duration.clone(),
         };
@@ -1605,6 +1606,9 @@ struct Connection<RId> {
     /// (e.g. together with the [`Node`]) records an end time up to one timeout interval early.
     last_now: Timestamp,
 
+    /// Why [`Node::upsert_connection`] couldn't reuse this connection, if it was replaced.
+    replaced: Option<ReplaceReason>,
+
     #[debug(skip)]
     connection_duration: Histogram<f64>,
     #[debug(skip)]
@@ -1634,6 +1638,30 @@ impl<RId> Connection<RId> {
 
         Some(disconnected_at + DISCONNECT_TIMEOUT)
     }
+
+    /// Whether every parameter that feeds the WireGuard session and the agent matches.
+    ///
+    /// If not, remembers the first mismatch, so the connection records it when it's dropped.
+    fn can_reuse(
+        &mut self,
+        remote: sanstun::PublicKey,
+        preshared_key: &sanstun::StaticSecret,
+        local_creds: &is::IceCreds,
+        remote_creds: &is::IceCreds,
+        ice_role: IceRole,
+        use_frostlink: bool,
+    ) -> bool {
+        self.replaced = if self.tunnel.remote_static_public() != remote {
+            Some(ReplaceReason::PublicKey)
+        } else if self.preshared_key.as_bytes() != preshared_key.as_bytes() {
+            Some(ReplaceReason::PresharedKey)
+        } else {
+            self.agent
+                .mismatch(local_creds, remote_creds, ice_role, use_frostlink)
+        };
+
+        self.replaced.is_none()
+    }
 }
 
 impl<RId> Drop for Connection<RId> {
@@ -1660,15 +1688,28 @@ impl<RId> Drop for Connection<RId> {
                 | ConnectionState::Idle { .. },
                 Some(established_at),
             ) => {
-                self.connection_duration
-                    .record(self.seconds_since(established_at), &[agent]);
+                let duration = self.seconds_since(established_at);
+
+                match self.replaced {
+                    Some(reason) => self
+                        .connection_duration
+                        .record(duration, &[agent, otel_attributes::error_type(reason)]),
+                    None => self.connection_duration.record(duration, &[agent]),
+                }
             }
             (
                 ConnectionState::Connecting { .. }
                 | ConnectionState::Connected { .. }
                 | ConnectionState::Idle { .. },
                 None,
-            ) => {}
+            ) => {
+                if let Some(reason) = self.replaced {
+                    self.connection_setup_duration.record(
+                        self.seconds_since(self.intent_sent_at),
+                        &[agent, otel_attributes::error_type(reason)],
+                    );
+                }
+            }
         }
     }
 }
@@ -1686,6 +1727,28 @@ enum ConnectionFailure {
 impl From<ConnectionFailure> for otel_attributes::Value {
     fn from(value: ConnectionFailure) -> Self {
         Self::from(<&'static str>::from(value))
+    }
+}
+
+/// Which parameter differed when [`Node::upsert_connection`] replaced a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReplaceReason {
+    PublicKey,
+    PresharedKey,
+    IceCredentials,
+    IceRole,
+    Mode,
+}
+
+impl From<ReplaceReason> for otel_attributes::Value {
+    fn from(value: ReplaceReason) -> Self {
+        Self::from(match value {
+            ReplaceReason::PublicKey => "ReplacedPublicKey",
+            ReplaceReason::PresharedKey => "ReplacedPresharedKey",
+            ReplaceReason::IceCredentials => "ReplacedIceCredentials",
+            ReplaceReason::IceRole => "ReplacedIceRole",
+            ReplaceReason::Mode => "ReplacedMode",
+        })
     }
 }
 
@@ -2771,6 +2834,84 @@ mod tests {
             assert!(is_routing_loop(&mut node, host.port(), peer, T0));
             assert!(!is_routing_loop(&mut node, host.port(), unknown, T0));
             assert!(!is_routing_loop(&mut node, host.port() + 1, relay, T0));
+        }
+    }
+
+    #[test]
+    fn upsert_remembers_why_a_connection_is_replaced() {
+        let key = sanstun::PublicKey::from([1; 32]);
+        let psk = || sanstun::StaticSecret::from(Zeroizing::new([0; 32]));
+        let creds = is::IceCreds::from(credentials());
+        let other_creds = is::IceCreds::from(Credentials {
+            username: "other".to_owned(),
+            password: "other-password".to_owned(),
+        });
+
+        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
+        node.upsert_connection(
+            1,
+            key,
+            psk(),
+            credentials(),
+            credentials(),
+            IceRole::Controlling,
+            IceConfig::client_default(),
+            IceConfig::client_idle(),
+            false,
+            T0,
+        );
+        let connection = node.connections.get_mut(&1, T0).unwrap();
+
+        let cases = [
+            (
+                sanstun::PublicKey::from([2; 32]),
+                psk(),
+                &creds,
+                IceRole::Controlling,
+                false,
+                Some(ReplaceReason::PublicKey),
+            ),
+            (
+                key,
+                sanstun::StaticSecret::from(Zeroizing::new([1; 32])),
+                &creds,
+                IceRole::Controlling,
+                false,
+                Some(ReplaceReason::PresharedKey),
+            ),
+            (
+                key,
+                psk(),
+                &other_creds,
+                IceRole::Controlling,
+                false,
+                Some(ReplaceReason::IceCredentials),
+            ),
+            (
+                key,
+                psk(),
+                &creds,
+                IceRole::Controlled,
+                false,
+                Some(ReplaceReason::IceRole),
+            ),
+            (
+                key,
+                psk(),
+                &creds,
+                IceRole::Controlling,
+                true,
+                Some(ReplaceReason::Mode),
+            ),
+            (key, psk(), &creds, IceRole::Controlling, false, None),
+        ];
+
+        for (remote, psk, local_creds, ice_role, use_frostlink, expected) in cases {
+            let can_reuse =
+                connection.can_reuse(remote, &psk, local_creds, &creds, ice_role, use_frostlink);
+
+            assert_eq!(connection.replaced, expected);
+            assert_eq!(can_reuse, expected.is_none());
         }
     }
 
