@@ -259,8 +259,8 @@ snownet = { path = "libs/connlib/snownet" }
 socket-factory = { path = "libs/connlib/socket-factory" }
 socket2 = { version = "0.6.4" }
 special-use-ip = { path = "libs/special-use-ip" }
-specta = "=2.0.0-rc.22"
-specta-typescript = "0.0.9"
+specta = "=2.0.0-rc.29"
+specta-typescript = "0.0.16"
 str0m-proto = { version = "0.8", default-features = false }
 strum = "0.28.0"
 stun_codec = "0.4.0"
@@ -268,12 +268,13 @@ subprocess = "1.1.0"
 subtle = "2.5.0"
 supports-color = "3.0.2"
 syn = "3.0.0"
-tauri = "2.12.0"
-tauri-build = { version = "2.7.0", default-features = false }
-tauri-plugin-opener = "2.7.0"
-tauri-runtime = "2.12.0"
-tauri-specta = "=2.0.0-rc.21"
-tauri-utils = { version = "2.10.0", default-features = false }
+tauri = "3.0.0-alpha.6"
+tauri-build = { version = "3.0.0-alpha.4", default-features = false }
+tauri-plugin-opener = "3.0.0-alpha.3"
+tauri-runtime = "3.0.0-alpha.5"
+tauri-runtime-wry = "3.0.0-alpha.6"
+tauri-specta = { version = "=2.0.0-rc.30", default-features = false }
+tauri-utils = { version = "3.0.0-alpha.4", default-features = false }
 telemetry = { path = "libs/telemetry" }
 tempfile = "3.26.0"
 test-case = "3.3.1"

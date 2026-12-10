@@ -112,13 +112,14 @@ serde_json = { workspace = true }
 serde_variant = { workspace = true }
 sha2 = { workspace = true }
 socket-factory = { workspace = true }
-specta = { workspace = true, features = ["url"] }
+specta = { workspace = true, features = ["url2"] }
 specta-typescript = { workspace = true }
 strum = { workspace = true, features = ["derive"] }
 subtle = { workspace = true }
 tauri = { workspace = true, features = ["image-png"] }
 tauri-plugin-opener = { workspace = true }
 tauri-runtime = { workspace = true }
+tauri-runtime-wry = { workspace = true }
 tauri-specta = { workspace = true, features = ["derive", "typescript"] }
 tauri-utils = { workspace = true }
 telemetry = { workspace = true }
