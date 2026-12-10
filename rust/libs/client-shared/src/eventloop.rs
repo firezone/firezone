@@ -98,6 +98,7 @@ pub enum Command {
 pub enum UserNotification {
     AllGatewaysOffline { resource_id: ResourceId },
     GatewayVersionMismatch { resource_id: ResourceId },
+    PortalUnreachable,
 }
 
 enum PortalCommand {
@@ -335,6 +336,11 @@ impl Eventloop {
                 if let Some(tunnel) = self.tunnel.as_mut() {
                     tunnel.state_mut().set_portal_connected(false);
                 }
+
+                // A full channel means the app has not caught up on the previous one yet.
+                let _ = self
+                    .user_notification_sender
+                    .try_send(UserNotification::PortalUnreachable);
 
                 Ok(ControlFlow::Continue(()))
             }

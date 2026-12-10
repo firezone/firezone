@@ -608,6 +608,9 @@ actor Adapter {
             resourceId: resourceId, reason: UnreachableReason.versionMismatch),
           receivedAt: notificationClock.now
         ))
+
+    case .portalUnreachable:
+      break
     }
   }
 
