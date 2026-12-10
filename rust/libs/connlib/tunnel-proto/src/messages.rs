@@ -170,9 +170,7 @@ impl PeerSecrets {
                 remote: remote.ok_or(SecretsError::Missing)?,
             }),
             PskMode::DeviceV1 => Ok(Self::DeviceV1 {
-                peer_psk_public_key: snownet::PskPublicKey(
-                    psk_public_key.ok_or(SecretsError::Missing)?.0,
-                ),
+                peer_psk_public_key: psk_public_key.ok_or(SecretsError::Missing)?.into(),
             }),
             PskMode::Unknown => Err(SecretsError::UnsupportedMode),
         }

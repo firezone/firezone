@@ -460,7 +460,7 @@ impl Eventloop {
                     }
                 }
 
-                tunnel.state_mut().create_authorization(
+                let psk_public_key = tunnel.state_mut().create_authorization(
                     msg.client,
                     secrets,
                     msg.expires_at,
@@ -473,7 +473,7 @@ impl Eventloop {
                 self.portal_cmd_tx
                     .send(PortalCommand::Send(EgressMessages::AuthorizationCreated {
                         reference: msg.reference,
-                        psk_public_key: None,
+                        psk_public_key: psk_public_key.map(Into::into),
                     }))
                     .await?;
             }

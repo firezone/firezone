@@ -58,6 +58,18 @@ impl From<Key> for sanstun::PublicKey {
     }
 }
 
+impl From<snownet::PskPublicKey> for Key {
+    fn from(value: snownet::PskPublicKey) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<Key> for snownet::PskPublicKey {
+    fn from(value: Key) -> Self {
+        Self(value.0)
+    }
+}
+
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", Base64Display::new(&self.0, &STANDARD))
