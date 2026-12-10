@@ -49,6 +49,7 @@ defmodule Portal.Repo.Paginator do
           [{binding, order, field}] ++ acc
       end)
       |> Enum.reverse()
+      |> apply_order_by_nulls(Keyword.get(opts, :order_by_nulls, :last))
 
     if encoded_cursor = Keyword.get(opts, :cursor) do
       with {:ok, {direction, values}} <- decode_cursor(encoded_cursor),
@@ -71,6 +72,19 @@ defmodule Portal.Repo.Paginator do
        }}
     end
   end
+
+  # `:natural` keeps Postgres' default null placement (DESC NULLS FIRST), so a
+  # btree on a NOT NULL sort field serves the order with a backward scan.
+  # `:desc_natural` marks those fields internally; their cursor values are
+  # never nil.
+  defp apply_order_by_nulls(cursor_fields, :natural) do
+    Enum.map(cursor_fields, fn
+      {binding, :desc, field} -> {binding, :desc_natural, field}
+      cursor_field -> cursor_field
+    end)
+  end
+
+  defp apply_order_by_nulls(cursor_fields, :last), do: cursor_fields
 
   def query(queryable, paginator_opts) do
     queryable
@@ -98,6 +112,9 @@ defmodule Portal.Repo.Paginator do
         # which enables keyset pagination through nullable joined fields.
         order_by(queryable, [{^binding, b}], [{:desc_nulls_last, field(b, ^field)}])
 
+      {binding, :desc_natural, field}, queryable ->
+        order_by(queryable, [{^binding, b}], [{:desc, field(b, ^field)}])
+
       {binding, order, field}, queryable ->
         order_by(queryable, [{^binding, b}], [{^order, field(b, ^field)}])
     end)
@@ -116,12 +133,38 @@ defmodule Portal.Repo.Paginator do
         append_by_cursor_dynamic(dynamic, direction, field, value)
       end)
 
-    where(queryable, ^dynamic)
+    [leading_field | _] = cursor_fields
+    [leading_value | _] = values
+
+    queryable
+    |> where(^dynamic)
+    |> where_leading_bound(direction, leading_field, leading_value)
   end
 
   defp maybe_query_page(queryable, _opts) do
     queryable
   end
+
+  # The keyset condition is an OR across the cursor fields, which Postgres
+  # cannot use as an index bound. Repeating the leading field as a plain range
+  # lets the index scan, and partition pruning, start at the cursor.
+  defp where_leading_bound(queryable, :after, {binding, :asc, field}, value) do
+    where(queryable, [{^binding, b}], field(b, ^field) >= ^value)
+  end
+
+  defp where_leading_bound(queryable, :before, {binding, :asc, field}, value) do
+    where(queryable, [{^binding, b}], field(b, ^field) <= ^value)
+  end
+
+  defp where_leading_bound(queryable, :after, {binding, :desc_natural, field}, value) do
+    where(queryable, [{^binding, b}], field(b, ^field) <= ^value)
+  end
+
+  defp where_leading_bound(queryable, :before, {binding, :desc_natural, field}, value) do
+    where(queryable, [{^binding, b}], field(b, ^field) >= ^value)
+  end
+
+  defp where_leading_bound(queryable, _direction, _field, _value), do: queryable
 
   # ASC
   defp append_by_cursor_dynamic(nil, :before, {binding, :asc, field}, value) do
@@ -143,6 +186,29 @@ defmodule Portal.Repo.Paginator do
     dynamic(
       [{^binding, b}],
       field(b, ^field) > ^value or (field(b, ^field) == ^value and ^dynamic)
+    )
+  end
+
+  # DESC natural (NOT NULL fields)
+  defp append_by_cursor_dynamic(nil, :before, {binding, :desc_natural, field}, value) do
+    dynamic([{^binding, b}], field(b, ^field) > ^value)
+  end
+
+  defp append_by_cursor_dynamic(dynamic, :before, {binding, :desc_natural, field}, value) do
+    dynamic(
+      [{^binding, b}],
+      field(b, ^field) > ^value or (field(b, ^field) == ^value and ^dynamic)
+    )
+  end
+
+  defp append_by_cursor_dynamic(nil, :after, {binding, :desc_natural, field}, value) do
+    dynamic([{^binding, b}], field(b, ^field) < ^value)
+  end
+
+  defp append_by_cursor_dynamic(dynamic, :after, {binding, :desc_natural, field}, value) do
+    dynamic(
+      [{^binding, b}],
+      field(b, ^field) < ^value or (field(b, ^field) == ^value and ^dynamic)
     )
   end
 
@@ -361,6 +427,7 @@ defmodule Portal.Repo.Paginator do
       Enum.zip(cursor_fields, values)
       |> Enum.all?(fn
         {{_, :asc, _}, nil} -> false
+        {{_, :desc_natural, _}, nil} -> false
         _ -> true
       end)
 
