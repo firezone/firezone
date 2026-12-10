@@ -82,18 +82,20 @@ pub fn network_packet_batch_count() -> Histogram<u64> {
         .build()
 }
 
-/// How many connected flow sockets were evicted from the socket pool's cache.
+/// How long a connected flow socket lived, from its creation until it left the socket pool.
 ///
-/// Only recorded on Apple, the only platform with per-destination flow sockets. Rebinding
-/// on a network change discards the whole pool and does not count; this measures cache
-/// churn - sockets displaced to make room for another pair.
-pub fn flow_socket_evictions() -> Counter<u64> {
+/// Only recorded on Apple, the only platform with per-destination flow sockets. Sockets
+/// displaced to make room for another pair carry `error.type=evicted`; those discarded with
+/// the whole pool (e.g. rebinding on a network change) carry none.
+pub fn flow_socket_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.flow_sockets.evicted")
-        .with_description(
-            "Number of connected flow sockets evicted from the socket pool's cache to make room for another pair.",
-        )
-        .with_unit("{socket}")
+        .f64_histogram("connlib.flow_socket.duration")
+        .with_description("How long a connected flow socket lived, by the reason it was removed.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0,
+            21_600.0, 43_200.0, 86_400.0,
+        ])
         .build()
 }
 
