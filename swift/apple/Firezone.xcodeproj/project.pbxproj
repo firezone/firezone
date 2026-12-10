@@ -19,6 +19,8 @@
 		794C38152970A2660029F38F /* FirezoneKit in Frameworks */ = {isa = PBXBuildFile; productRef = 794C38142970A2660029F38F /* FirezoneKit */; };
 		79756C6629704A7A0018E2D5 /* FirezoneKit in Frameworks */ = {isa = PBXBuildFile; productRef = 79756C6529704A7A0018E2D5 /* FirezoneKit */; };
 		858AA13A09A55E3B1DD5DEDA /* Adapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 177FB893F19457A113042247 /* Adapter.swift */; };
+		CA97A1E00000000000000001 /* CaptivePortalProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA97A1E00000000000000003 /* CaptivePortalProbe.swift */; };
+		CA97A1E00000000000000002 /* CaptivePortalProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA97A1E00000000000000003 /* CaptivePortalProbe.swift */; };
 		8D0000012D4100000003 /* NetworkPathUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D0000012D41000000A2 /* NetworkPathUpdates.swift */; };
 		8D0000012D4100000004 /* NetworkPathUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D0000012D41000000A2 /* NetworkPathUpdates.swift */; };
 		8D0000012D4100000005 /* ProviderCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D0000012D41000000B1 /* ProviderCommand.swift */; };
@@ -137,6 +139,7 @@
 		6FB20C422E7049A300E41294 /* ConnlibFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ConnlibFFI.xcframework; path = Frameworks/ConnlibFFI.xcframework; sourceTree = "<group>"; };
 		6FE455112A5D13A2006549B1 /* FirezoneNetworkExtension-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "FirezoneNetworkExtension-Bridging-Header.h"; sourceTree = "<group>"; };
 		6FFECD5B2AD6998400E00273 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
+		CA97A1E00000000000000003 /* CaptivePortalProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptivePortalProbe.swift; sourceTree = "<group>"; };
 		8D0000012D41000000A2 /* NetworkPathUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkPathUpdates.swift; sourceTree = "<group>"; };
 		8D0000012D41000000B1 /* ProviderCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderCommand.swift; sourceTree = "<group>"; };
 		8D0000012D41000000C1 /* ConnlibError+Description.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnlibError+Description.swift"; sourceTree = "<group>"; };
@@ -243,6 +246,7 @@
 				8DE1077A2D2313EB00DB5A45 /* Info.iOS.plist */,
 				8DE1077B2D2313EB00DB5A45 /* Info.macOS.plist */,
 				6C09DC14A4A04715A37BC04C /* Channel.swift */,
+				CA97A1E00000000000000003 /* CaptivePortalProbe.swift */,
 				8D0000012D41000000A2 /* NetworkPathUpdates.swift */,
 				8D0000012D41000000B1 /* ProviderCommand.swift */,
 				8D0000012D41000000C1 /* ConnlibError+Description.swift */,
@@ -741,6 +745,7 @@
 				6F0EDF222E79B00000D6D632 /* FirezoneId.swift in Sources */,
 				05CF1D17290B1FE700CF4755 /* PacketTunnelProvider.swift in Sources */,
 				146C8E809FF744D18C053A79 /* Channel.swift in Sources */,
+				CA97A1E00000000000000001 /* CaptivePortalProbe.swift in Sources */,
 				8D0000012D4100000003 /* NetworkPathUpdates.swift in Sources */,
 				8D0000012D4100000005 /* ProviderCommand.swift in Sources */,
 				8D0000012D4100000007 /* ConnlibError+Description.swift in Sources */,
@@ -758,6 +763,7 @@
 				6F0EDF242E79B00000D6D632 /* FirezoneId.swift in Sources */,
 				8D5047FE2CE6AA54009802E9 /* PacketTunnelProvider.swift in Sources */,
 				C1892134991C462C8E137DE3 /* Channel.swift in Sources */,
+				CA97A1E00000000000000002 /* CaptivePortalProbe.swift in Sources */,
 				8D0000012D4100000004 /* NetworkPathUpdates.swift in Sources */,
 				8D0000012D4100000006 /* ProviderCommand.swift in Sources */,
 				8D0000012D4100000008 /* ConnlibError+Description.swift in Sources */,

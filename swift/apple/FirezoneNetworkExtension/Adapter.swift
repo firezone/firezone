@@ -103,12 +103,15 @@ actor Adapter {
   private var eventConsumerTask: CancellableTask?
   private var pathMonitorTask: CancellableTask?
   private var featureFlagPollTask: CancellableTask?
+  private var captivePortalTask: CancellableTask?
+  private var captivePortalCheckRunning = false
 
   /// How often the NE polls Rust for the log-streaming feature flag.
   /// Shorter than `RE_EVAL_DURATION` (5 min) on the Rust side so the NE
   /// picks up a flag change soon after PostHog re-evaluation.
   private static let featureFlagPollInterval: Duration = .seconds(5)
   private static let resourceNotificationTTL: Duration = .seconds(15)
+  private static let captivePortalRecheckInterval: Duration = .seconds(5)
 
   /// Current network settings for tunnel configuration.
   private var networkSettings = NetworkSettings()
@@ -166,6 +169,7 @@ actor Adapter {
         // If our primary interface changes, we can be certain the old socket shouldn't be
         // used anymore.
         sendCommand(.reset("primary network path changed"))
+        checkForCaptivePortal()
       }
 
       await setSystemDefaultResolvers(path)
@@ -368,6 +372,8 @@ actor Adapter {
     // -> onTermination -> monitor.cancel()
     pathMonitorTask = nil
 
+    captivePortalTask = nil
+
     // Stop feature flag polling and disable log streaming
     featureFlagPollTask = nil
     Log.setStreamingActive(false)
@@ -478,6 +484,51 @@ actor Adapter {
 
     Log.warning("applyNetworkSettings: response channel closed unexpectedly")
     return false
+  }
+
+  // MARK: - Captive portal
+
+  /// Probes the physical network and keeps probing while a captive portal pauses the tunnel.
+  private func checkForCaptivePortal() {
+    guard !captivePortalCheckRunning else { return }
+    captivePortalCheckRunning = true
+
+    captivePortalTask = CancellableTask { @Sendable [weak self] in
+      while !Task.isCancelled {
+        guard let self else { return }
+
+        let interface = await self.physicalInterface()
+        let captive = await CaptivePortalProbe.isCaptive(interface: interface)
+        guard !Task.isCancelled, await self.setCaptivePortal(captive) else { break }
+
+        try? await Task.sleep(for: Adapter.captivePortalRecheckInterval)
+      }
+
+      await self?.captivePortalCheckFinished()
+    }
+  }
+
+  private func captivePortalCheckFinished() {
+    captivePortalCheckRunning = false
+  }
+
+  /// Our own utun interface has the type `.other`.
+  private func physicalInterface() -> Network.NWInterface? {
+    lastPath?.availableInterfaces.first { $0.type != .other }
+  }
+
+  /// Returns whether the tunnel is paused for a captive portal.
+  private func setCaptivePortal(_ captive: Bool) async -> Bool {
+    guard let payload = networkSettings.updateCaptivePortal(captive) else { return captive }
+
+    Log.info(captive ? "Pausing the tunnel for a captive portal" : "Resuming the tunnel")
+    _ = await applyNetworkSettings(payload)
+
+    if !captive {
+      await reset(reason: "captive-portal")
+    }
+
+    return captive
   }
 
   // MARK: - Event handling
@@ -610,7 +661,7 @@ actor Adapter {
         ))
 
     case .portalUnreachable:
-      break
+      checkForCaptivePortal()
     }
   }
 
