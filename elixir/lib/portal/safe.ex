@@ -1139,9 +1139,9 @@ defmodule Portal.Safe do
 
   defp notify_sensitive_changes(result, _changes, _subject), do: result
 
-  defp enqueue_sensitive_changes(changes, rows, %Subject{account: %{id: account_id}}) do
+  defp enqueue_sensitive_changes(changes, rows, %Subject{} = subject) do
     for {notification, verb, count} <- changes do
-      SensitiveChangeNotification.enqueue(account_id, notification, verb, change_count(count, rows))
+      SensitiveChangeNotification.enqueue(subject, notification, verb, change_count(count, rows))
     end
   end
 

@@ -192,6 +192,7 @@ defmodule Portal.Mailer.Notifications do
         notification,
         action,
         count,
+        changed_by,
         %DateTime{} = occurred_at,
         %Actor{type: :account_admin_user} = admin
       ) do
@@ -199,11 +200,13 @@ defmodule Portal.Mailer.Notifications do
 
     default_email()
     |> subject(summary)
+    |> reply_to("support@firezone.dev")
     |> to(admin.email)
     |> with_account_id(account.id)
     |> render_body(__MODULE__, :sensitive_change,
       account: account,
       summary: summary,
+      changed_by: changed_by,
       occurred_at: Calendar.strftime(occurred_at, "%B %-d, %Y at %H:%M UTC"),
       review_url: sensitive_change_url(account, notification),
       unsubscribe_url: unsubscribe_url(admin, notification)

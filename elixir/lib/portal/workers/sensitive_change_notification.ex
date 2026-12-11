@@ -4,8 +4,10 @@ defmodule Portal.Workers.SensitiveChangeNotification do
   made in the admin portal, such as a new auth provider or API token. Each admin
   chooses which of these they get in their notification preferences.
 
-  The notification says what kind of thing changed and how, never who made the
-  change or what the thing is called, so it carries no personal data.
+  The notification says what kind of thing changed and how, never what the thing
+  is called. Who made the change is shown only in part: a masked email, the first
+  half of the IP address, a rough location and the user agent. They are masked
+  before the job is stored, so the job holds no full email or IP address.
   """
 
   use Oban.Worker, queue: :default, max_attempts: 3
@@ -14,6 +16,7 @@ defmodule Portal.Workers.SensitiveChangeNotification do
 
   alias __MODULE__.Database
   alias Portal.Actor.Preferences
+  alias Portal.Authentication.Subject
   alias Portal.Mailer
 
   @notifications Preferences.sensitive_change_notifications()
@@ -25,22 +28,45 @@ defmodule Portal.Workers.SensitiveChangeNotification do
   Queues the notification for a change. Changes that have no notification of
   their own, such as group memberships, are skipped.
   """
-  @spec enqueue(Ecto.UUID.t(), atom(), action(), pos_integer()) :: :ok
-  def enqueue(account_id, notification, action, count)
+  @spec enqueue(Subject.t(), atom(), action(), non_neg_integer()) :: :ok
+  def enqueue(%Subject{} = subject, notification, action, count)
       when notification in @notifications and action in @actions and count > 0 do
-    %{account_id: account_id, notification: notification, action: action, count: count}
+    %{
+      account_id: subject.account.id,
+      notification: notification,
+      action: action,
+      count: count,
+      changed_by: %{
+        email: mask_email(subject.actor.email),
+        remote_ip: redact_ip(subject.context.remote_ip),
+        location: format_location(subject.context),
+        user_agent: subject.context.user_agent || "Unknown"
+      }
+    }
     |> new()
     |> Oban.insert!()
 
     :ok
   end
 
-  def enqueue(_account_id, _notification, _action, _count), do: :ok
+  def enqueue(%Subject{}, _notification, _action, _count), do: :ok
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args, inserted_at: inserted_at}) do
-    %{"account_id" => account_id, "notification" => notification, "action" => action, "count" => count} =
-      args
+    %{
+      "account_id" => account_id,
+      "notification" => notification,
+      "action" => action,
+      "count" => count,
+      "changed_by" => changed_by
+    } = args
+
+    changed_by = %{
+      email: changed_by["email"],
+      remote_ip: changed_by["remote_ip"],
+      location: changed_by["location"],
+      user_agent: changed_by["user_agent"]
+    }
 
     notification = Enum.find(@notifications, &(Atom.to_string(&1) == notification))
     action = Enum.find(@actions, &(Atom.to_string(&1) == action))
@@ -48,15 +74,22 @@ defmodule Portal.Workers.SensitiveChangeNotification do
     with %Portal.Account{} = account <- Database.fetch_account(account_id) do
       account
       |> Database.all_admins_for_account(notification)
-      |> Enum.each(&send_email(account, notification, action, count, inserted_at, &1))
+      |> Enum.each(&send_email(account, notification, action, count, changed_by, inserted_at, &1))
     end
 
     :ok
   end
 
-  defp send_email(account, notification, action, count, occurred_at, admin) do
+  defp send_email(account, notification, action, count, changed_by, occurred_at, admin) do
     account
-    |> Mailer.Notifications.sensitive_change_email(notification, action, count, occurred_at, admin)
+    |> Mailer.Notifications.sensitive_change_email(
+      notification,
+      action,
+      count,
+      changed_by,
+      occurred_at,
+      admin
+    )
     |> Mailer.enqueue()
     |> case do
       {:ok, _result} ->
@@ -68,6 +101,32 @@ defmodule Portal.Workers.SensitiveChangeNotification do
           actor_id: admin.id,
           reason: inspect(reason)
         )
+    end
+  end
+
+  # Keeps up to three characters of the part before the @, but never all of it.
+  defp mask_email(email) when is_binary(email) do
+    case String.split(email, "@", parts: 2) do
+      [local, domain] -> "#{String.slice(local, 0, min(3, String.length(local) - 1))}***@#{domain}"
+      _other -> "***"
+    end
+  end
+
+  defp mask_email(_email), do: "Unknown"
+
+  defp redact_ip({a, b, _c, _d}), do: "#{a}.#{b}.*.*"
+
+  defp redact_ip({a, b, c, d, _e, _f, _g, _h}),
+    do: Enum.map_join([a, b, c, d], ":", &Integer.to_string(&1, 16)) <> ":*:*:*:*"
+
+  defp redact_ip(_remote_ip), do: "Unknown"
+
+  defp format_location(context) do
+    case [context.remote_ip_location_city, context.remote_ip_location_region]
+         |> Enum.reject(&is_nil/1)
+         |> Enum.join(", ") do
+      "" -> "Unknown"
+      location -> location
     end
   end
 
