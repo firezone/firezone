@@ -36,4 +36,33 @@ defmodule Portal.Authentication.SubjectTest do
     assert Subject.to_map(enriched) == Map.put(Subject.to_map(subject), :attested_device_serial, "serial")
     assert enriched |> Subject.with_device(%Portal.Device{}) |> Subject.to_map() == Subject.to_map(subject)
   end
+
+  describe "reauthentication_required?/1" do
+    test "is false for a portal session that signed in less than an hour ago" do
+      subject = subject_fixture(inserted_at: DateTime.add(DateTime.utc_now(), -59, :minute))
+      refute Subject.reauthentication_required?(subject)
+    end
+
+    test "is true for a portal session that signed in an hour ago or more" do
+      subject = subject_fixture(inserted_at: DateTime.add(DateTime.utc_now(), -60, :minute))
+      assert Subject.reauthentication_required?(subject)
+    end
+
+    test "is false for credentials that never sign in to the portal" do
+      subject =
+        subject_fixture(
+          actor: %{type: :api_client},
+          expires_at: DateTime.add(DateTime.utc_now(), 30, :day)
+        )
+
+      refute Subject.reauthentication_required?(subject)
+    end
+
+    test "carries the time the portal session signed in" do
+      inserted_at = DateTime.add(DateTime.utc_now(), -3, :hour)
+      subject = subject_fixture(inserted_at: inserted_at)
+
+      assert subject.credential.authenticated_at == inserted_at
+    end
+  end
 end
