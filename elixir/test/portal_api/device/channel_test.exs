@@ -628,7 +628,7 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :offline}
     end
 
-    test "ignores a PSK public key, which this protocol doesn't define yet", %{
+    test "the initiator gets access_denied for a malformed PSK public key", %{
       account: account,
       actor: actor,
       subject: subject,
@@ -649,7 +649,7 @@ defmodule PortalAPI.Device.ChannelTest do
       })
 
       resource_id = resource.id
-      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :offline}
+      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :invalid_psk_public_key}
     end
 
     test "the initiator gets access_denied for an invalid resource id", %{account: account, subject: subject} do
@@ -678,6 +678,165 @@ defmodule PortalAPI.Device.ChannelTest do
 
       resource_id = resource.id
       assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: _}
+    end
+  end
+
+  describe "device-derived preshared keys" do
+    @initiator_key Base.encode64(:binary.copy(<<1>>, 32))
+    @serving_key Base.encode64(:binary.copy(<<2>>, 32))
+
+    setup %{account: account, actor: actor, subject: subject, device: device, site: site, resource: resource} do
+      account = update_account(account, %{features: %{internet_resource: true, device_psk: true}})
+      subject = %{subject | account: account}
+
+      put_in_site(device, site)
+      serving_socket = join_channel(device, subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _
+
+      :ok = Presence.Relays.connect(relay_fixture(%{lat: 37.0, lon: -120.0}))
+
+      group = group_fixture(account: account)
+      initiator_actor = actor_fixture(account: account)
+      membership_fixture(account: account, actor: initiator_actor, group: group)
+      policy_fixture(account: account, group: group, resource: resource)
+
+      initiator_subject =
+        subject_fixture(
+          account: account,
+          actor: initiator_actor,
+          type: :client,
+          user_agent: "iOS/18.0 apple-client/1.5.16"
+        )
+
+      initiator = client_fixture(account: account, actor: initiator_actor) |> fetch_device!()
+
+      %{
+        account: account,
+        actor: actor,
+        serving_socket: serving_socket,
+        initiator: initiator,
+        initiator_subject: initiator_subject
+      }
+    end
+
+    test "each device gets the other's key instead of the portal's secrets", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _
+
+      request_access(initiator_socket, ctx.resource, @initiator_key)
+
+      assert_push "authorize_peer", authorize_peer
+      assert authorize_peer.psk_mode == "device_v1"
+      assert authorize_peer.peer.psk_public_key == @initiator_key
+      refute Map.has_key?(authorize_peer.peer, :preshared_key)
+      refute Map.has_key?(authorize_peer, :local_ice_credentials)
+      refute Map.has_key?(authorize_peer, :remote_ice_credentials)
+
+      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => authorize_peer.ref, "psk_public_key" => @serving_key})
+      assert_reply reply_ref, :ok
+
+      assert_push "access_granted", granted
+      assert granted.psk_mode == "device_v1"
+      assert granted.peer.id == ctx.device.id
+      assert granted.peer.psk_public_key == @serving_key
+      assert granted.target == %{type: :resource, resource_id: ctx.resource.id, site_id: ctx.site.id}
+      refute Map.has_key?(granted.peer, :preshared_key)
+      refute Map.has_key?(granted, :local_ice_credentials)
+      refute Map.has_key?(granted, :remote_ice_credentials)
+    end
+
+    test "the ref carries none of the portal's secrets", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _
+
+      request_access(initiator_socket, ctx.resource, @initiator_key)
+      assert_push "authorize_peer", %{ref: signed_ref}
+
+      key_base = PortalAPI.Endpoint.config(:secret_key_base)
+      {:ok, data} = Plug.Crypto.verify(key_base, "device_authorization_ref", signed_ref, max_age: 60)
+      {:ok, binary} = Base.url_decode64(data)
+      device_id = ctx.device.id
+
+      assert {^device_id, {:device, _initiator_pid, _ref, _resource_id, _site_id, false}} =
+               Plug.Crypto.non_executable_binary_to_term(binary, [:safe])
+    end
+
+    test "a /client initiator gets the serving device's key", ctx do
+      initiator_socket = join_client(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
+
+      push(initiator_socket, "request_access", %{
+        "resource_ids" => [ctx.resource.id],
+        "connected_gateway_ids" => [],
+        "psk_public_key" => @initiator_key
+      })
+
+      assert_push "authorize_peer", %{psk_mode: "device_v1", ref: signed_ref}
+      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => signed_ref, "psk_public_key" => @serving_key})
+      assert_reply reply_ref, :ok
+
+      device_id = ctx.device.id
+      assert_push "authorization_created", %{gateway_id: ^device_id} = created
+      assert created.psk_mode == "device_v1"
+      assert created.gateway_psk_public_key == @serving_key
+      refute Map.has_key?(created, :preshared_key)
+    end
+
+    test "the initiator gets access_denied when the serving device rejected its key", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _
+
+      request_access(initiator_socket, ctx.resource, @initiator_key)
+      assert_push "authorize_peer", %{ref: signed_ref}
+
+      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => signed_ref})
+      assert_reply reply_ref, :ok
+
+      resource_id = ctx.resource.id
+      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :psk_rejected}
+      refute_push "access_granted", _
+    end
+
+    test "the initiator gets access_denied when the serving device's key is malformed", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _
+
+      request_access(initiator_socket, ctx.resource, @initiator_key)
+      assert_push "authorize_peer", %{ref: signed_ref}
+
+      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => signed_ref, "psk_public_key" => "short"})
+      assert_reply reply_ref, :error, %{reason: :invalid_psk_public_key}
+
+      resource_id = ctx.resource.id
+      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :psk_rejected}
+    end
+
+    test "falls back to the portal's secrets when the initiator lacks version 1", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject)
+      assert_push "init", _
+
+      request_access(initiator_socket, ctx.resource, @initiator_key)
+
+      assert_push "authorize_peer", authorize_peer
+      refute Map.has_key?(authorize_peer, :psk_mode)
+      refute Map.has_key?(authorize_peer.peer, :psk_public_key)
+      assert is_binary(authorize_peer.peer.preshared_key)
+
+      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => authorize_peer.ref, "psk_public_key" => @serving_key})
+      assert_reply reply_ref, :ok
+
+      assert_push "access_granted", granted
+      refute Map.has_key?(granted, :psk_mode)
+      refute Map.has_key?(granted.peer, :psk_public_key)
+      assert granted.peer.preshared_key == authorize_peer.peer.preshared_key
+      assert granted.local_ice_credentials == authorize_peer.remote_ice_credentials
+    end
+
+    defp request_access(socket, resource, psk_public_key) do
+      push(socket, "request_access", %{
+        "resource_ids" => [resource.id],
+        "connected_device_ids" => [],
+        "psk_public_key" => psk_public_key
+      })
     end
   end
 
@@ -726,7 +885,7 @@ defmodule PortalAPI.Device.ChannelTest do
     }
   end
 
-  defp join_client(client, subject) do
+  defp join_client(client, subject, opts \\ []) do
     client = %{
       client
       | token_id: subject.credential.id,
@@ -743,7 +902,8 @@ defmodule PortalAPI.Device.ChannelTest do
         session_ref: make_ref(),
         subject: subject,
         client_version: "1.5.16",
-        trust_anchor_certificate_ids: []
+        trust_anchor_certificate_ids: [],
+        device_psk_versions: Keyword.get(opts, :device_psk_versions, MapSet.new())
       })
       |> subscribe_and_join(PortalAPI.Client.V3.Channel, "client")
 
@@ -751,7 +911,7 @@ defmodule PortalAPI.Device.ChannelTest do
     socket
   end
 
-  defp join_channel(device, subject) do
+  defp join_channel(device, subject, opts \\ []) do
     device = %{
       device
       | token_id: subject.credential.id,
@@ -769,7 +929,8 @@ defmodule PortalAPI.Device.ChannelTest do
         subject: subject,
         client_version: "1.5.16",
         proto_range: %{min: 3, max: 5},
-        trust_anchor_certificate_ids: []
+        trust_anchor_certificate_ids: [],
+        device_psk_versions: Keyword.get(opts, :device_psk_versions, MapSet.new())
       })
       |> subscribe_and_join(PortalAPI.Device.V1.Channel, "device")
 
