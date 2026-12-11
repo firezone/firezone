@@ -1,0 +1,8 @@
+{
+  "event": "request_access",
+  "payload": {
+    "resource_ids": ["c7793628-8579-465b-83e3-1a5d4af4db3b"],
+    "connected_device_ids": [],
+    "psk_public_key": "Gftfz9XVdgNnIhB6xddiIYVBkWIx6/4RKJk+fKPrjBY="
+  }
+}

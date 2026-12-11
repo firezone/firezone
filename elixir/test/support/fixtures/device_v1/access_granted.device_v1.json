@@ -1,0 +1,25 @@
+{
+  "event": "access_granted",
+  "payload": {
+    "psk_mode": "device_v1",
+    "peer": {
+      "id": "6c1f8a3e-2b7d-4e0a-9c55-1d2e3f4a5b6c",
+      "name": "Serving device",
+      "slug": "serving-device",
+      "public_key": "/dRQtwg4cKpn/Ll+vD+x24WpI8lf9EGVmuRSCGiQFmk=",
+      "ipv4": "100.64.0.4",
+      "ipv6": "fd00:2021:1111::5",
+      "psk_public_key": "etkBRWeqzk/JI0xIOXlY39zE7mDsHJH90g9nujL6dJ0="
+    },
+    "target": {
+      "type": "resource",
+      "resource_id": "c7793628-8579-465b-83e3-1a5d4af4db3b",
+      "site_id": "9b2e4c1d-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    },
+    "connection": {
+      "type": "ice",
+      "role": "controlling"
+    },
+    "flow_logs_ingest_token": "flow-logs-ingest-token"
+  }
+}

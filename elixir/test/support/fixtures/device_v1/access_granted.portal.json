@@ -1,0 +1,32 @@
+{
+  "event": "access_granted",
+  "payload": {
+    "peer": {
+      "id": "6c1f8a3e-2b7d-4e0a-9c55-1d2e3f4a5b6c",
+      "name": "Serving device",
+      "slug": "serving-device",
+      "public_key": "/dRQtwg4cKpn/Ll+vD+x24WpI8lf9EGVmuRSCGiQFmk=",
+      "ipv4": "100.64.0.4",
+      "ipv6": "fd00:2021:1111::5",
+      "preshared_key": "BzPiNE9qszKczZcZzGsyieLYeJ2EQfkfdibls/l3beM="
+    },
+    "target": {
+      "type": "resource",
+      "resource_id": "c7793628-8579-465b-83e3-1a5d4af4db3b",
+      "site_id": "9b2e4c1d-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    },
+    "connection": {
+      "type": "ice",
+      "role": "controlling"
+    },
+    "local_ice_credentials": {
+      "username": "hgwh",
+      "password": "j2fqufatn7xlrrvv6fsvea"
+    },
+    "remote_ice_credentials": {
+      "username": "ejqt",
+      "password": "zfjrrjdkbci42t2axyd45a"
+    },
+    "flow_logs_ingest_token": "flow-logs-ingest-token"
+  }
+}

@@ -13,7 +13,8 @@ defmodule PortalAPI.Device.V1.Channel do
   In device mode (`psk_mode: "device_v1"`), each side gets the other's `psk_public_key` in `peer`
   instead of the portal's `preshared_key` and ICE credentials, and derives those itself. The
   receiving side sends its own key with `peer_authorized`, or no key when it rejected the
-  initiator's.
+  initiator's. Example messages for both modes are in `test/support/fixtures/device_v1/`; this
+  channel's tests check its messages against them.
 
   A device that connected with a Gateway token only serves: its channel builds no client
   state, its `init` holds no resources, and every message that would start a connection is

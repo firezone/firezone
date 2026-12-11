@@ -13,6 +13,8 @@ defmodule PortalAPI.Device.ChannelTest do
   import Portal.SiteFixtures
   import Portal.SubjectFixtures
 
+  @wire_fixtures Path.expand("../../support/fixtures/device_v1", __DIR__)
+
   setup do
     for queue <- [:client_session_queue, :policy_authorization_queue] do
       Portal.Config.put_env_override(queue,
@@ -685,39 +687,7 @@ defmodule PortalAPI.Device.ChannelTest do
     @initiator_key Base.encode64(:binary.copy(<<1>>, 32))
     @serving_key Base.encode64(:binary.copy(<<2>>, 32))
 
-    setup %{account: account, actor: actor, subject: subject, device: device, site: site, resource: resource} do
-      account = update_account(account, %{features: %{internet_resource: true, device_psk: true}})
-      subject = %{subject | account: account}
-
-      put_in_site(device, site)
-      serving_socket = join_channel(device, subject, device_psk_versions: MapSet.new([1]))
-      assert_push "init", _
-
-      :ok = Presence.Relays.connect(relay_fixture(%{lat: 37.0, lon: -120.0}))
-
-      group = group_fixture(account: account)
-      initiator_actor = actor_fixture(account: account)
-      membership_fixture(account: account, actor: initiator_actor, group: group)
-      policy_fixture(account: account, group: group, resource: resource)
-
-      initiator_subject =
-        subject_fixture(
-          account: account,
-          actor: initiator_actor,
-          type: :client,
-          user_agent: "iOS/18.0 apple-client/1.5.16"
-        )
-
-      initiator = client_fixture(account: account, actor: initiator_actor) |> fetch_device!()
-
-      %{
-        account: account,
-        actor: actor,
-        serving_socket: serving_socket,
-        initiator: initiator,
-        initiator_subject: initiator_subject
-      }
-    end
+    setup :device_psk_pair
 
     test "each device gets the other's key instead of the portal's secrets", ctx do
       initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
@@ -840,6 +810,112 @@ defmodule PortalAPI.Device.ChannelTest do
     end
   end
 
+  describe "wire fixtures in test/support/fixtures/device_v1" do
+    setup %{account: account, site: site} do
+      filters = [%{protocol: :tcp, ports: ["443"]}, %{protocol: :icmp}]
+      %{resource: cidr_resource_fixture(account: account, site: site, filters: filters)}
+    end
+
+    setup :device_psk_pair
+
+    test "device mode matches the device_v1 fixtures", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _
+
+      request = fixture_payload("request_access") |> Map.put("resource_ids", [ctx.resource.id])
+      push(initiator_socket, "request_access", request)
+
+      assert_push "authorize_peer", authorize_peer
+      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.device_v1")
+      assert authorize_peer.peer.psk_public_key == request["psk_public_key"]
+
+      peer_authorized = fixture_payload("peer_authorized.device_v1") |> Map.put("ref", authorize_peer.ref)
+      reply_ref = push(ctx.serving_socket, "peer_authorized", peer_authorized)
+      assert_reply reply_ref, :ok
+
+      assert_push "access_granted", access_granted
+      assert_matches_fixture("access_granted", access_granted, "access_granted.device_v1")
+      assert access_granted.peer.psk_public_key == peer_authorized["psk_public_key"]
+    end
+
+    test "a rejected key matches the psk_rejected fixture", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _
+
+      push(initiator_socket, "request_access", fixture_payload("request_access") |> Map.put("resource_ids", [ctx.resource.id]))
+      assert_push "authorize_peer", %{ref: signed_ref}
+
+      rejected = fixture_payload("peer_authorized.device_v1_rejected") |> Map.put("ref", signed_ref)
+      reply_ref = push(ctx.serving_socket, "peer_authorized", rejected)
+      assert_reply reply_ref, :ok
+
+      assert_push "access_denied", access_denied
+      assert_matches_fixture("access_denied", access_denied, "access_denied.psk_rejected")
+      assert access_denied.resource_id == ctx.resource.id
+    end
+
+    test "portal mode matches the portal fixtures", ctx do
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject)
+      assert_push "init", _
+
+      push(initiator_socket, "request_access", fixture_payload("request_access") |> Map.put("resource_ids", [ctx.resource.id]))
+
+      assert_push "authorize_peer", authorize_peer
+      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.portal")
+
+      peer_authorized = fixture_payload("peer_authorized.portal") |> Map.put("ref", authorize_peer.ref)
+      reply_ref = push(ctx.serving_socket, "peer_authorized", peer_authorized)
+      assert_reply reply_ref, :ok
+
+      assert_push "access_granted", access_granted
+      assert_matches_fixture("access_granted", access_granted, "access_granted.portal")
+      assert access_granted.peer.preshared_key == authorize_peer.peer.preshared_key
+    end
+
+    test "every fixture is a known event with a payload" do
+      for path <- Path.wildcard(Path.join(@wire_fixtures, "*.json")) do
+        name = Path.basename(path, ".json")
+        assert %{"event" => event, "payload" => payload} = read_fixture(name)
+        assert event == name |> String.split(".") |> hd()
+        assert is_map(payload)
+      end
+    end
+  end
+
+  defp device_psk_pair(%{account: account, actor: actor, subject: subject, device: device, site: site} = ctx) do
+    account = update_account(account, %{features: %{internet_resource: true, device_psk: true}})
+    subject = %{subject | account: account}
+
+    put_in_site(device, site)
+    serving_socket = join_channel(device, subject, device_psk_versions: MapSet.new([1]))
+    assert_push "init", _
+
+    :ok = Presence.Relays.connect(relay_fixture(%{lat: 37.0, lon: -120.0}))
+
+    group = group_fixture(account: account)
+    initiator_actor = actor_fixture(account: account)
+    membership_fixture(account: account, actor: initiator_actor, group: group)
+    policy_fixture(account: account, group: group, resource: ctx.resource)
+
+    initiator_subject =
+      subject_fixture(
+        account: account,
+        actor: initiator_actor,
+        type: :client,
+        user_agent: "iOS/18.0 apple-client/1.5.16"
+      )
+
+    initiator = client_fixture(account: account, actor: initiator_actor) |> fetch_device!()
+
+    %{
+      account: account,
+      actor: actor,
+      serving_socket: serving_socket,
+      initiator: initiator,
+      initiator_subject: initiator_subject
+    }
+  end
+
   defp change(op, old_struct, struct) do
     %Portal.Changes.Change{
       lsn: System.unique_integer([:positive, :monotonic]),
@@ -936,4 +1012,45 @@ defmodule PortalAPI.Device.ChannelTest do
 
     socket
   end
+
+  # The parts of a message whose values are part of the protocol, not only their type.
+  @literal_paths [["psk_mode"], ["connection"], ["target", "type"], ["type"], ["reason"]]
+
+  defp assert_matches_fixture(event, payload, name) do
+    fixture = read_fixture(name)
+    actual = payload |> JSON.encode!() |> JSON.decode!()
+
+    assert fixture["event"] == event
+
+    assert same_shape?(actual, fixture["payload"]),
+           "#{event} no longer has the fields of #{name}.json:\n#{JSON.encode!(actual)}"
+
+    for path <- @literal_paths do
+      assert get_in(actual, path) == get_in(fixture["payload"], path), "#{name}.json differs at #{inspect(path)}"
+    end
+  end
+
+  defp fixture_payload(name), do: read_fixture(name)["payload"]
+
+  defp read_fixture(name), do: Path.join(@wire_fixtures, name <> ".json") |> File.read!() |> JSON.decode!()
+
+  # Objects need the same keys; each element of a list needs the shape of some element in the
+  # fixture's list; anything else needs the same JSON type.
+  defp same_shape?(actual, expected) when is_map(expected) do
+    is_map(actual) and Enum.sort(Map.keys(actual)) == Enum.sort(Map.keys(expected)) and
+      Enum.all?(expected, fn {key, value} -> same_shape?(actual[key], value) end)
+  end
+
+  defp same_shape?(actual, expected) when is_list(expected) do
+    is_list(actual) and Enum.all?(actual, fn element -> Enum.any?(expected, &same_shape?(element, &1)) end)
+  end
+
+  defp same_shape?(actual, expected), do: json_type(actual) == json_type(expected)
+
+  defp json_type(value) when is_binary(value), do: :string
+  defp json_type(value) when is_number(value), do: :number
+  defp json_type(value) when is_boolean(value), do: :boolean
+  defp json_type(nil), do: :null
+  defp json_type(value) when is_map(value), do: :object
+  defp json_type(value) when is_list(value), do: :array
 end
