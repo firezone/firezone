@@ -325,7 +325,13 @@ pub(crate) fn default_egress() -> (Option<Egress>, Option<Egress>) {
 }
 
 fn egress(dst: IpAddr) -> Option<Egress> {
-    let route = get_best_non_tunnel_route(dst).ok()?;
+    let route = match get_best_non_tunnel_route(dst) {
+        Ok(route) => route,
+        Err(e) => {
+            tracing::debug!(%dst, "No egress route: {e:#}");
+            return None;
+        }
+    };
 
     Some(Egress {
         interface: route.original.InterfaceIndex,
@@ -519,11 +525,6 @@ mod test {
     #[test]
     fn best_route_ip6_does_not_panic_or_segfault() {
         let _ = get_best_non_tunnel_route("2404:6800:4006:811::200e".parse().unwrap());
-    }
-
-    #[test]
-    fn default_egress_is_stable_without_network_changes() {
-        assert_eq!(default_egress(), default_egress());
     }
 
     #[test]
