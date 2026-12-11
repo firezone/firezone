@@ -11,6 +11,7 @@ use std::{
     io,
     mem::MaybeUninit,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
+    os::windows::io::AsRawSocket as _,
     ptr::null,
     sync::Arc,
 };
@@ -25,7 +26,10 @@ use windows::Win32::{
         GetIpForwardTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_ROW2,
     },
     NetworkManagement::Ndis::IfOperStatusUp,
-    Networking::WinSock::{ADDRESS_FAMILY, AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_INET},
+    Networking::WinSock::{
+        ADDRESS_FAMILY, AF_INET, AF_INET6, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6,
+        IPV6_UNICAST_IF, SOCKADDR_INET, SOCKET, SOCKET_ERROR, WSAGetLastError, setsockopt,
+    },
 };
 
 /// Hides Powershell's console on Windows
@@ -82,21 +86,75 @@ pub mod error {
 }
 
 pub fn tcp_socket_factory(addr: SocketAddr) -> io::Result<TcpSocket> {
+    let route = get_best_non_tunnel_route(addr.ip())?;
+
+    bypass_tunnel(addr, &route)
+}
+
+/// Creates a TCP socket like [`tcp_socket_factory`] and adds a host route for the portal.
+///
+/// The route is a second safeguard for the one connection that the client cannot work without.
+/// Only the portal connection adds it: removing a host route on close would break every other
+/// connection to the same IP.
+pub fn portal_tcp_socket_factory(addr: SocketAddr) -> io::Result<TcpSocket> {
     delete_all_routing_entries_matching(addr.ip())?;
 
     let route = get_best_non_tunnel_route(addr.ip())?;
+    let mut socket = bypass_tunnel(addr, &route)?;
 
-    let mut socket = socket_factory::tcp(addr)?;
-
-    // To avoid routing loops, all TCP sockets are bound to the "best" source IP.
-    // Additionally, we add a dedicated route for the given address to route via the default interface.
-    socket.bind((route.addr, 0).into())?;
     let entry = RoutingTableEntry::create(addr.ip(), route.original)
         .map_err(RoutingLoopPreventionFailed::new)?;
-
     socket.pack(entry);
 
     Ok(socket)
+}
+
+/// Binds the socket to the source IP and interface of the given route outside of our TUN interface.
+fn bypass_tunnel(addr: SocketAddr, route: &Route) -> io::Result<TcpSocket> {
+    let socket = socket_factory::tcp(addr)?;
+
+    socket.bind((route.addr, 0).into())?;
+    set_unicast_interface(&socket, addr, route.original.InterfaceIndex)
+        .map_err(RoutingLoopPreventionFailed::new)?;
+
+    Ok(socket)
+}
+
+/// Sends all unicast traffic of the socket through the given interface, regardless of the routing table.
+///
+/// See <https://learn.microsoft.com/en-us/windows/win32/winsock/ipproto-ip-socket-options>.
+fn set_unicast_interface(socket: &TcpSocket, addr: SocketAddr, interface: u32) -> io::Result<()> {
+    let socket = SOCKET(socket.as_raw_socket() as usize);
+
+    // SAFETY: `socket` is a valid socket that outlives this call and `optval` matches the size the option expects.
+    let result = match addr {
+        // `IP_UNICAST_IF` takes the interface index in network byte order.
+        SocketAddr::V4(_) => unsafe {
+            setsockopt(
+                socket,
+                IPPROTO_IP.0,
+                IP_UNICAST_IF,
+                Some(&interface.to_be_bytes()),
+            )
+        },
+        SocketAddr::V6(_) => unsafe {
+            setsockopt(
+                socket,
+                IPPROTO_IPV6.0,
+                IPV6_UNICAST_IF,
+                Some(&interface.to_ne_bytes()),
+            )
+        },
+    };
+
+    if result == SOCKET_ERROR {
+        // SAFETY: Reads the error of the last Winsock call on this thread.
+        let error = unsafe { WSAGetLastError() };
+
+        return Err(io::Error::from_raw_os_error(error.0));
+    }
+
+    Ok(())
 }
 
 /// A UDP socket factory with a src IP cache.

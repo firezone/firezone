@@ -2,6 +2,7 @@ use socket_factory::{SocketFactory, UdpSocket};
 use std::io;
 use std::net::SocketAddr;
 
+pub use socket_factory::tcp as portal_tcp_socket_factory;
 pub use socket_factory::tcp as tcp_socket_factory;
 
 #[derive(Default)]
