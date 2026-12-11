@@ -228,17 +228,6 @@ pub fn contested_addresses() -> Counter<u64> {
         .build()
 }
 
-/// How often we moved our UDP sockets to a new port because another device held our public socket.
-pub fn socket_rebinds() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.socket.rebinds")
-        .with_description(
-            "Number of times we rebound our UDP sockets to a new port because a relay reported our public socket as taken.",
-        )
-        .with_unit("{rebind}")
-        .build()
-}
-
 /// How often we reset our network state, by `connlib.network.reset.reason`.
 pub fn network_resets() -> Counter<u64> {
     connlib_meter()
