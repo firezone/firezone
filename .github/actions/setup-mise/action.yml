@@ -5,7 +5,7 @@ inputs:
   version:
     description: "mise version to install"
     required: false
-    default: "2026.11.10"
+    default: "2026.11.16"
   install_args:
     description: "Arguments to pass to `mise install`"
     required: false
@@ -94,8 +94,9 @@ runs:
       shell: bash
       # secrets/misconfig scanners produce noise on bundled stdlib trees
       run: |
+        if [[ -n "${MISE_ENABLE_TOOLS:-}" ]]; then export MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"; fi
         mise install trivy
-        env ${MISE_ENABLE_TOOLS:+MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"} mise exec trivy -- trivy rootfs --scanners vuln --ignore-unfixed --format sarif --output trivy-mise.sarif "$MISE_SCAN_PATH"
+        mise exec trivy -- trivy rootfs --scanners vuln --ignore-unfixed --format sarif --output trivy-mise.sarif "$MISE_SCAN_PATH"
 
     # Code scanning on a private repository needs Code Security, which portal-ops does not have.
     - name: Upload results to GitHub Security tab
