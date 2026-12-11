@@ -21,6 +21,8 @@ enum SecureEnclaveProbe {
     let consoleUser = SCDynamicStoreCopyConsoleUser(nil, nil, nil) as String? ?? "none"
     report(
       "start: uid=\(getuid()) consoleUser=\(consoleUser) "
+        + "uptime=\(Int(ProcessInfo.processInfo.systemUptime))s "
+        + "build=\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?") "
         + "os=\(ProcessInfo.processInfo.operatingSystemVersionString) "
         + "SecureEnclave.isAvailable=\(SecureEnclave.isAvailable)")
 
@@ -58,8 +60,8 @@ enum SecureEnclaveProbe {
       report("\(tag) create OK: fingerprint=\(fingerprint(key.publicKey.x963Representation))")
 
       step = "sign"
-      try signAndVerify(key)
-      report("\(tag) sign and verify OK")
+      let ms = try signAndVerify(key)
+      report("\(tag) sign and verify OK in \(ms) ms")
     } catch {
       report("\(tag) \(step) FAILED: \(describe(error))")
     }
@@ -72,9 +74,9 @@ enum SecureEnclaveProbe {
         let key = try SecureEnclave.P256.Signing.PrivateKey(
           dataRepresentation: Data(contentsOf: file))
         step = "reload sign"
-        try signAndVerify(key)
+        let ms = try signAndVerify(key)
         report(
-          "\(tag) reloaded key works: "
+          "\(tag) reloaded key works in \(ms) ms: "
             + "fingerprint=\(fingerprint(key.publicKey.x963Representation)) file=\(file.path)")
       } catch {
         report("\(tag) \(step) FAILED: file=\(file.path) \(describe(error))")
@@ -89,12 +91,17 @@ enum SecureEnclaveProbe {
     }
   }
 
-  private static func signAndVerify(_ key: SecureEnclave.P256.Signing.PrivateKey) throws {
+  /// Returns the signing time in milliseconds.
+  private static func signAndVerify(_ key: SecureEnclave.P256.Signing.PrivateKey) throws -> String {
+    let start = DispatchTime.now()
     let signature = try key.signature(for: message)
+    let nanos = DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds
 
     guard key.publicKey.isValidSignature(signature, for: message) else {
       throw failure("signature did not verify")
     }
+
+    return String(format: "%.2f", Double(nanos) / 1_000_000)
   }
 
   /// A permanent key is looked up first, so that later runs test the one an earlier run stored.
