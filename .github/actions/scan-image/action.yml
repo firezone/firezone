@@ -1,0 +1,31 @@
+name: "Scan image"
+description: "Scans a container image with the trivy CLI from mise and uploads the results to the GitHub Security tab"
+inputs:
+  image:
+    description: "The image to scan"
+    required: true
+  category:
+    description: "The code scanning category of the results"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - uses: ./.github/actions/setup-mise
+      with:
+        install: false
+
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        OUTPUT: ${{ runner.temp }}/trivy.sarif
+      run: |
+        if [[ -n "${MISE_ENABLE_TOOLS:-}" ]]; then export MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"; fi
+        mise install trivy
+        mise exec trivy -- \
+          trivy image --ignore-unfixed --format sarif --output "$OUTPUT" "$IMAGE"
+
+    - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ runner.temp }}/trivy.sarif
+        category: ${{ inputs.category }}

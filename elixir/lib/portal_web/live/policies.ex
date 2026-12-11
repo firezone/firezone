@@ -49,6 +49,13 @@ defmodule PortalWeb.Policies do
         ],
         loader: &load_policies/2
       )
+      |> Reauthentication.require_recent_sign_in(
+        live_actions: [:new, :edit],
+        events: ~w[
+          submit_policy_form save_policy_breaking_change
+          confirm_disable_policy disable_policy enable_policy
+        ]
+      )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
@@ -501,6 +508,9 @@ defmodule PortalWeb.Policies do
          |> LiveTable.reload_live_table!("policies")
          |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{updated.id}"))}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, changeset} ->
         {:noreply, merge_state(socket, :policy_panel, form: to_form(changeset))}
     end
@@ -693,6 +703,9 @@ defmodule PortalWeb.Policies do
            |> put_flash(:success, "Policy created successfully.")
            |> LiveTable.reload_live_table!("policies")
            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy.id}"))}
+
+        {:error, :reauthentication_required} ->
+          {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
         {:error, changeset} ->
           {:noreply, merge_state(socket, :policy_panel, form: to_form(changeset))}

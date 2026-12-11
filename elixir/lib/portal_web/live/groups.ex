@@ -43,9 +43,22 @@ defmodule PortalWeb.Groups do
         ],
         loader: &load_groups/2
       )
+      |> Reauthentication.require_recent_sign_in(events: &grants_access?/3)
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
+  end
+
+  # Adding members, or granting or changing access to a Resource, needs a
+  # recent sign-in.
+  defp grants_access?(event, _params, socket) when event in ["create", "save"],
+    do: socket.assigns.group_form.members_to_add != []
+
+  defp grants_access?(event, _params, _socket) do
+    event in ~w[
+      add_member open_grant_resource_form submit_grant_resource
+      enable_resource_access disable_resource_access
+    ]
   end
 
   # Add Group Panel
@@ -390,6 +403,9 @@ defmodule PortalWeb.Groups do
       end)
 
     case result do
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       :ok ->
         resources = Database.list_resources_for_group(group, socket.assigns.subject)
 
@@ -690,6 +706,9 @@ defmodule PortalWeb.Groups do
 
         {:noreply, socket}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, changeset} ->
         {:noreply, merge_state(socket, :group_form, form: to_form(changeset))}
     end
@@ -725,6 +744,9 @@ defmodule PortalWeb.Groups do
             |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{group.id}"))
 
           {:noreply, socket}
+
+        {:error, :reauthentication_required} ->
+          {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
         {:error, changeset} ->
           {:noreply, merge_state(socket, :group_form, form: to_form(changeset))}
@@ -1282,6 +1304,9 @@ defmodule PortalWeb.Groups do
       end
     )
   end
+
+  defp apply_resource_access_change(socket, {:error, :reauthentication_required}),
+    do: {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
   defp apply_resource_access_change(socket, {:error, _}) do
     {:noreply, put_flash(socket, :error, "Could not update resource access.")}

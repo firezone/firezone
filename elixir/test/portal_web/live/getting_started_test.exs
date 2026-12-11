@@ -164,6 +164,59 @@ defmodule PortalWeb.GettingStartedTest do
     end
   end
 
+  describe "automatic open metric" do
+    setup do
+      test_pid = self()
+      handler_id = "test-getting-started-auto-open-#{System.unique_integer([:positive])}"
+
+      # The handler is global, so only count events from this test: its own process,
+      # where the static render runs, and the LiveViews it starts.
+      :telemetry.attach(
+        handler_id,
+        [:portal, :getting_started, :auto_opened],
+        fn _event, _measurements, _metadata, _config ->
+          if self() == test_pid or test_pid in Process.get(:"$callers", []),
+            do: send(test_pid, :auto_opened)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+    end
+
+    test "is recorded once when the guide opens by itself", %{conn: conn, account: account} do
+      actor = admin_actor_fixture(account: account) |> put_getting_started(:pending)
+
+      view = open_sites(conn, account, actor)
+
+      assert has_element?(view, "#getting-started-modal")
+      assert_receive :auto_opened
+      refute_receive :auto_opened, 50
+    end
+
+    for state <- [nil, :closed, :device_mesh, :dismissed] do
+      test "is not recorded when the guide is #{inspect(state)}", %{conn: conn, account: account} do
+        actor = admin_actor_fixture(account: account)
+        actor = if unquote(state), do: put_getting_started(actor, unquote(state)), else: actor
+
+        view = open_sites(conn, account, actor)
+
+        refute has_element?(view, "#getting-started-modal")
+        refute_receive :auto_opened, 50
+      end
+    end
+
+    test "is not recorded when opened from the sidebar", %{conn: conn, account: account} do
+      actor = admin_actor_fixture(account: account) |> put_getting_started(:closed)
+      view = open_sites(conn, account, actor)
+
+      view |> element("#getting-started-sidebar") |> render_click()
+
+      assert has_element?(view, "#getting-started-modal")
+      refute_receive :auto_opened, 50
+    end
+  end
+
   describe "sidebar and user menu" do
     for state <- [:pending, :closed, :device_mesh, :remote_access] do
       test "offer the guide while it is #{state}", %{conn: conn, account: account} do
@@ -618,6 +671,55 @@ defmodule PortalWeb.GettingStartedTest do
       assert has_element?(reopened, "#getting-started-remote-step-2")
       assert has_element?(reopened, "#getting-started-gateway-debian-token")
       assert preferences(actor).getting_started_gateway_id == gateway_id
+      assert gateway_count(account) == count
+    end
+
+    test "asks an old session to sign in again before adding the Resource", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      client_fixture(account: account, actor: actor) |> online()
+      conn = conn |> authorize_conn(actor) |> backdate_sign_in()
+
+      {:ok, view, _html} = live(conn, ~p"/#{account}/sites")
+      view |> element("#open-getting-started") |> render_click()
+
+      assert {:error, {:redirect, %{to: to}}} = submit_address(view, "wiki.example.internal")
+      assert to == PortalWeb.Reauthentication.sign_in_path(account, ~p"/#{account}/sites")
+      refute Portal.Repo.get_by(Portal.Resource, account_id: account.id, name: "wiki.example.internal")
+    end
+
+    test "asks an old session to sign in again before making a Gateway token", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      client_fixture(account: account, actor: actor) |> online()
+      fresh_conn = authorize_conn(conn, actor)
+
+      {:ok, view, _html} = live(fresh_conn, ~p"/#{account}/sites")
+      view |> element("#open-getting-started") |> render_click()
+      submit_address(view, "wiki.example.internal")
+      count = gateway_count(account)
+
+      provider = %{id: fresh_conn.assigns.subject.credential.auth_provider_id}
+      stale_conn = conn |> authorize_conn_with_provider(actor, provider) |> backdate_sign_in()
+
+      {:ok, reopened, _html} = live(stale_conn, ~p"/#{account}/resources")
+      reopened |> element("#open-getting-started") |> render_click()
+
+      assert has_element?(reopened, "#getting-started-remote-step-2")
+      refute has_element?(reopened, "#getting-started-gateway-debian-token")
+
+      sign_in_path = PortalWeb.Reauthentication.sign_in_path(account, ~p"/#{account}/resources")
+
+      assert has_element?(
+               reopened,
+               ~s(#getting-started-gateway-sign-in a[href="#{sign_in_path}"]),
+               "Sign in again"
+             )
+
       assert gateway_count(account) == count
     end
 

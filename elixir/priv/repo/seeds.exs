@@ -2837,7 +2837,8 @@ defmodule Portal.Repo.Seeds do
       actor: %Actor{type: :system, id: Ecto.UUID.generate(), name: "System"},
       credential: %Authentication.Credential.PortalSession{
         id: Ecto.UUID.generate(),
-        auth_provider_id: Ecto.UUID.generate()
+        auth_provider_id: Ecto.UUID.generate(),
+        authenticated_at: DateTime.utc_now()
       },
       expires_at: DateTime.utc_now() |> DateTime.add(1, :hour),
       context: %Authentication.Context{
@@ -3113,7 +3114,8 @@ defmodule Portal.Repo.Seeds do
       actor: admin_actor,
       credential: %Authentication.Credential.PortalSession{
         id: Ecto.UUID.generate(),
-        auth_provider_id: userpass_provider.id
+        auth_provider_id: userpass_provider.id,
+        authenticated_at: DateTime.utc_now()
       },
       expires_at: DateTime.utc_now() |> DateTime.add(1, :hour),
       context: %Authentication.Context{

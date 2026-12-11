@@ -23,6 +23,7 @@ jobs:
     outputs:
       jobs_to_run: ${{ steps.plan.outputs.jobs_to_run }}
       elixir_changed: ${{ steps.plan.outputs.elixir_changed }}
+      data_plane_sha: ${{ steps.plan.outputs.data_plane_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Plan jobs to run
@@ -156,6 +157,30 @@ jobs:
           fi
           if grep -q -E '^(scripts/tests/|scripts/router/|scripts/compose/|docker-compose\.yml)' changed_files.txt; then
             jobs="${jobs},control-plane,data-plane"
+          fi
+
+          # The data-plane images are built from rust/ alone, and pushes to main
+          # and the merge queue build them for every commit. When a PR changes
+          # nothing they are built from, such as a portal-only change, its
+          # integration and compatibility tests use the images of its base
+          # commit instead of building the same ones again.
+          if [ "${{ github.event_name }}" = "pull_request" ] \
+            && [[ "$jobs" == *data-plane* ]] \
+            && ! grep -qE '^(rust/|mise-tasks/)' changed_files.txt; then
+            base_sha=$(git rev-parse "$base")
+            reuse=true
+
+            for image in client gateway relay; do
+              if ! docker manifest inspect "ghcr.io/firezone/debug/$image:$base_sha" > /dev/null; then
+                echo "No $image image for $base_sha, building the data plane"
+                reuse=false
+              fi
+            done
+
+            if [ "$reuse" = "true" ]; then
+              echo "Reusing the data-plane images of $base_sha"
+              echo "data_plane_sha=$base_sha" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
           echo "jobs_to_run=$jobs" >> "$GITHUB_OUTPUT"
@@ -420,7 +445,7 @@ jobs:
 
   headless-client:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_headless-client.yml
     secrets: inherit
     permissions:
@@ -433,7 +458,7 @@ jobs:
 
   gateway:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_gateway.yml
     secrets: inherit
     permissions:
@@ -446,7 +471,7 @@ jobs:
 
   relay:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_relay.yml
     secrets: inherit
     permissions:
@@ -459,7 +484,7 @@ jobs:
 
   otel-ingest-proxy:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_otel-ingest-proxy.yml
     secrets: inherit
     permissions:
@@ -480,7 +505,16 @@ jobs:
 
   integration-tests:
     uses: ./.github/workflows/_integration_tests.yml
-    needs: [control-plane, headless-client, gateway, relay]
+    needs: [planner, control-plane, headless-client, gateway, relay]
+    # The data-plane builds are skipped when the planner reuses the images of
+    # the base commit.
+    if: >-
+      !cancelled()
+      && needs.control-plane.result == 'success'
+      && (needs.planner.outputs.data_plane_sha != ''
+        || (needs.headless-client.result == 'success'
+          && needs.gateway.result == 'success'
+          && needs.relay.result == 'success'))
     secrets: inherit
     permissions:
       contents: read
@@ -490,24 +524,27 @@ jobs:
       id: integration
       api_fuzz: true
       gateway_scripts: true
-      gateway_image: ${{ needs.gateway.outputs.gateway_image }}
-      client_image: ${{ needs.headless-client.outputs.client_image }}
-      relay_image: ${{ needs.relay.outputs.relay_image }}
+      gateway_image: ${{ needs.gateway.outputs.gateway_image || 'ghcr.io/firezone/debug/gateway' }}
+      gateway_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
+      client_image: ${{ needs.headless-client.outputs.client_image || 'ghcr.io/firezone/debug/client' }}
+      client_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
+      relay_image: ${{ needs.relay.outputs.relay_image || 'ghcr.io/firezone/debug/relay' }}
+      relay_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
 
   compatibility-tests:
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         client:
-          - image: ${{ needs.headless-client.outputs.client_image }}
-            tag: ${{ github.sha }}
+          - image: ${{ needs.headless-client.outputs.client_image || 'ghcr.io/firezone/debug/client' }}
+            tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
             ci-name: sha
           - image: "ghcr.io/firezone/client"
             tag: "latest"
             ci-name: latest
         gateway:
-          - image: ${{ needs.gateway.outputs.gateway_image }}
-            tag: ${{ github.sha }}
+          - image: ${{ needs.gateway.outputs.gateway_image || 'ghcr.io/firezone/debug/gateway' }}
+            tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
             ci-name: sha
           - image: "ghcr.io/firezone/gateway"
             tag: "latest"
@@ -515,10 +552,17 @@ jobs:
     # Don't run compatibility tests when called from hotfix.yml or publish.yml on `main` because
     # it'll be red if there was a breaking change we're trying to publish,
     # and the deploy_production workflow checks for main to be green.
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: >-
+      !cancelled()
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+      && needs.control-plane.result == 'success'
+      && (needs.planner.outputs.data_plane_sha != ''
+        || (needs.headless-client.result == 'success'
+          && needs.gateway.result == 'success'
+          && needs.relay.result == 'success'))
     name: compatibility-tests-client(${{ matrix.client.ci-name }})-gateway(${{ matrix.gateway.ci-name }})
     uses: ./.github/workflows/_integration_tests.yml
-    needs: [control-plane, headless-client, gateway, relay]
+    needs: [planner, control-plane, headless-client, gateway, relay]
     secrets: inherit
     permissions:
       contents: read
@@ -530,6 +574,8 @@ jobs:
       gateway_tag: ${{ matrix.gateway.tag }}
       client_image: ${{ matrix.client.image }}
       client_tag: ${{ matrix.client.tag }}
+      relay_image: ${{ needs.relay.outputs.relay_image || 'ghcr.io/firezone/debug/relay' }}
+      relay_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
 
   coverage-finish:
     name: coverage-finish

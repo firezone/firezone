@@ -1294,9 +1294,6 @@ name = "bufferpool"
 version = "0.1.0"
 dependencies = [
  "divan",
- "opentelemetry",
- "opentelemetry_sdk",
- "otel-instruments",
  "tokio",
 ]
 
@@ -7413,6 +7410,7 @@ dependencies = [
  "rand 0.10.4",
  "ringbuffer",
  "smallvec",
+ "strum",
  "stun_codec",
  "test-case",
  "thiserror 2.0.21",

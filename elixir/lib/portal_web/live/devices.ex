@@ -70,6 +70,9 @@ defmodule PortalWeb.Devices do
         hide_filters: if(unified_devices?, do: [], else: [:site_id, :has_users]),
         loader: &load_devices/2
       )
+      |> Reauthentication.require_recent_sign_in(
+        events: ~w[rotate_gateway_token confirm_rotate_gateway_token]
+      )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}

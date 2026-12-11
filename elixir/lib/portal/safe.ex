@@ -7,7 +7,8 @@ defmodule Portal.Safe do
   import Ecto.Changeset
   require Logger
 
-  alias Portal.{Authentication.Subject, Repo}
+  alias Portal.{Authentication.Credential, Authentication.Subject, Repo}
+  alias Portal.Workers.SensitiveChangeNotification
 
   defmodule Scoped do
     @moduledoc """
@@ -401,17 +402,21 @@ defmodule Portal.Safe do
           [map() | Keyword.t()] | Ecto.Query.t(),
           Keyword.t()
         ) ::
-          {integer(), nil | [term()]} | {:error, :unauthorized}
+          {integer(), nil | [term()]} | {:error, :unauthorized | :reauthentication_required}
   def insert_all(%Scoped{subject: subject}, schema_or_source, entries, opts) do
     schema = if is_atom(schema_or_source), do: schema_or_source, else: schema_or_source.__struct__
 
     with :ok <- permit(:insert_all, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:insert_all, {schema, entries}, subject),
          {:ok, entries} <- scope_entries(entries, subject.account.id) do
       {:ok, result} =
         Repo.transact(fn ->
           emit_subject_message(subject)
 
-          {:ok, Repo.insert_all(schema_or_source, entries, opts)}
+          {:ok,
+           schema_or_source
+           |> Repo.insert_all(entries, opts)
+           |> notify_sensitive_changes(changes, subject)}
         end)
 
       result
@@ -437,17 +442,18 @@ defmodule Portal.Safe do
 
   # Mutation operations
   @spec insert(Scoped.t() | Unscoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def insert(%Scoped{} = scoped), do: insert(scoped, [])
   def insert(%Unscoped{} = unscoped), do: insert(unscoped, [])
 
   @spec insert(Scoped.t() | Unscoped.t() | Portal.Repo, Keyword.t() | Ecto.Changeset.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def insert(%Scoped{subject: subject, queryable: %Ecto.Changeset{} = changeset}, opts) do
     changeset = %{changeset | action: :insert}
     schema = get_schema_module(changeset.data)
 
-    with :ok <- permit(:insert, schema, subject) do
+    with :ok <- permit(:insert, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:insert, changeset, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
@@ -455,6 +461,7 @@ defmodule Portal.Safe do
         |> put_change(:account_id, subject.account.id)
         |> apply_schema_changeset(schema)
         |> Repo.insert(opts)
+        |> notify_sensitive_changes(changes, subject)
       end)
     end
   end
@@ -462,12 +469,14 @@ defmodule Portal.Safe do
   def insert(%Scoped{subject: subject, queryable: struct}, opts) when is_struct(struct) do
     schema = get_schema_module(struct)
 
-    with :ok <- permit(:insert, schema, subject) do
+    with :ok <- permit(:insert, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:insert, struct, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
         %{struct | account_id: subject.account.id}
         |> Repo.insert(opts)
+        |> notify_sensitive_changes(changes, subject)
       end)
     end
   end
@@ -504,18 +513,20 @@ defmodule Portal.Safe do
   end
 
   @spec update(Scoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def update(%Scoped{subject: subject, queryable: %Ecto.Changeset{} = changeset}) do
     changeset = %{changeset | action: :update}
     schema = get_schema_module(changeset.data)
 
-    with :ok <- permit(:update, schema, subject) do
+    with :ok <- permit(:update, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:update, changeset, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
         changeset
         |> apply_schema_changeset(schema)
         |> Repo.update()
+        |> notify_sensitive_changes(changes, subject)
       end)
     end
   end
@@ -542,7 +553,7 @@ defmodule Portal.Safe do
   end
 
   @spec update_all(Scoped.t(), Keyword.t()) ::
-          {non_neg_integer(), nil | [term()]} | {:error, :unauthorized}
+          {non_neg_integer(), nil | [term()]} | {:error, :unauthorized | :reauthentication_required}
   def update_all(
         %Scoped{
           subject: %Subject{account: %{id: account_id}} = subject,
@@ -552,21 +563,21 @@ defmodule Portal.Safe do
       ) do
     schema = get_schema_module(queryable)
 
-    case permit(:update_all, schema, subject) do
-      :ok ->
+    with :ok <- permit(:update_all, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:update_all, {schema, updates}, subject) do
         {:ok, result} =
           Repo.transact(fn ->
             emit_subject_message(subject)
 
             filtered_query = apply_account_filter(queryable, schema, account_id)
 
-            {:ok, Repo.update_all(filtered_query, updates)}
+            {:ok,
+             filtered_query
+             |> Repo.update_all(updates)
+             |> notify_sensitive_changes(changes, subject)}
           end)
 
-        result
-
-      {:error, :unauthorized} ->
-        {:error, :unauthorized}
+      result
     end
   end
 
@@ -576,7 +587,8 @@ defmodule Portal.Safe do
   end
 
   @spec delete(Scoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :not_found}
+          {:ok, Ecto.Schema.t()}
+          | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required | :not_found}
   def delete(%Scoped{queryable: %Portal.Actor{type: :legacy_gateway}}), do: {:error, :unauthorized}
 
   def delete(%Scoped{queryable: %Ecto.Changeset{data: %Portal.Actor{type: :legacy_gateway}}}),
@@ -589,13 +601,15 @@ defmodule Portal.Safe do
     changeset = %{changeset | action: :delete}
     schema = get_schema_module(changeset.data)
 
-    with :ok <- permit(:delete, schema, subject) do
+    with :ok <- permit(:delete, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:delete, changeset, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
         changeset
         |> apply_schema_changeset(schema)
         |> Repo.delete()
+        |> notify_sensitive_changes(changes, subject)
       end)
     end
   rescue
@@ -609,11 +623,14 @@ defmodule Portal.Safe do
       when is_struct(struct) do
     schema = get_schema_module(struct)
 
-    with :ok <- permit(:delete, schema, subject) do
+    with :ok <- permit(:delete, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:delete, struct, subject) do
       Repo.transact(fn ->
         emit_subject_message(subject)
 
-        Repo.delete(struct)
+        struct
+        |> Repo.delete()
+        |> notify_sensitive_changes(changes, subject)
       end)
     end
   rescue
@@ -654,7 +671,7 @@ defmodule Portal.Safe do
   def delete_all(scoped_or_unscoped, opts \\ [])
 
   @spec delete_all(Scoped.t(), Keyword.t()) ::
-          {integer(), nil | [term()]} | {:error, :unauthorized}
+          {integer(), nil | [term()]} | {:error, :unauthorized | :reauthentication_required}
   def delete_all(
         %Scoped{
           subject: %Subject{account: %{id: account_id}} = subject,
@@ -664,20 +681,20 @@ defmodule Portal.Safe do
       ) do
     schema = get_schema_module(queryable)
 
-    case permit(:delete_all, schema, subject) do
-      :ok ->
+    with :ok <- permit(:delete_all, schema, subject),
+         {:ok, changes} <- check_sensitive_changes(:delete_all, schema, subject) do
         {:ok, result} =
           Repo.transact(fn ->
             emit_subject_message(subject)
 
             filtered_query = apply_account_filter(queryable, schema, account_id)
-            {:ok, Repo.delete_all(filtered_query, opts)}
+            {:ok,
+             filtered_query
+             |> Repo.delete_all(opts)
+             |> notify_sensitive_changes(changes, subject)}
           end)
 
-        result
-
-      {:error, :unauthorized} ->
-        {:error, :unauthorized}
+      result
     end
   end
 
@@ -1060,6 +1077,191 @@ defmodule Portal.Safe do
   def permit(:read, Portal.APIRequestLog, :api_client), do: :ok
 
   def permit(_action, _struct, _type), do: {:error, :unauthorized}
+
+  # Changes a person must have signed in to the portal within the last hour to
+  # make, by the notification each one sends. Any change to these schemas counts.
+  @sensitive_schemas %{
+    Portal.TrustAnchor => :trust_anchors,
+    Portal.AuthProvider => :auth_providers,
+    Portal.EmailOTP.AuthProvider => :auth_providers,
+    Portal.Userpass.AuthProvider => :auth_providers,
+    Portal.OIDC.AuthProvider => :auth_providers,
+    Portal.Google.AuthProvider => :auth_providers,
+    Portal.GitHub.AuthProvider => :auth_providers,
+    Portal.Entra.AuthProvider => :auth_providers,
+    Portal.Okta.AuthProvider => :auth_providers,
+    Portal.Directory => :directories,
+    Portal.Google.Directory => :directories,
+    Portal.Entra.Directory => :directories,
+    Portal.Okta.Directory => :directories,
+    Portal.Accounts.Config => :dns_settings
+  }
+
+  # Only adding one of these counts: each grants access or a credential, while
+  # taking one away does not.
+  @sensitive_inserts %{
+    Portal.APIToken => :api_tokens,
+    Portal.Membership => :group_memberships,
+    Portal.Policy => :policies
+  }
+
+  # Changing one of these can widen access, so updates count too.
+  @sensitive_updates %{
+    Portal.APIToken => :api_tokens,
+    Portal.Policy => :policies
+  }
+
+  # A portal session may make a sensitive change only if it signed in within the
+  # last hour. The changes it makes are returned so the admins can be told about
+  # them once the write succeeds. Other credentials never sign in to the portal,
+  # so their changes are neither held back nor notified.
+  defp check_sensitive_changes(action, write, %Subject{credential: %Credential.PortalSession{}} = subject) do
+    changes = sensitive_changes(action, write)
+
+    if changes != [] and Subject.reauthentication_required?(subject) do
+      {:error, :reauthentication_required}
+    else
+      {:ok, changes}
+    end
+  end
+
+  defp check_sensitive_changes(_action, _write, %Subject{}), do: {:ok, []}
+
+  defp notify_sensitive_changes({:ok, _result} = result, changes, subject) do
+    enqueue_sensitive_changes(changes, nil, subject)
+    result
+  end
+
+  defp notify_sensitive_changes({rows, _returned} = result, changes, subject) when is_integer(rows) do
+    enqueue_sensitive_changes(changes, rows, subject)
+    result
+  end
+
+  defp notify_sensitive_changes(result, _changes, _subject), do: result
+
+  defp enqueue_sensitive_changes(changes, rows, %Subject{} = subject) do
+    for {notification, verb, count} <- changes do
+      SensitiveChangeNotification.enqueue(subject, notification, verb, change_count(count, rows))
+    end
+  end
+
+  defp change_count(:all, rows), do: rows
+  defp change_count(count, nil), do: count
+  defp change_count(count, rows), do: min(count, rows)
+
+  # Changesets are checked with every nested change, so a policy or membership
+  # added through its parent's form counts like one added on its own. Bulk
+  # inserts are counted by entry, and other bulk writes by the rows they touch.
+  defp sensitive_changes(action, %Ecto.Changeset{} = changeset) do
+    changeset
+    |> changeset_changes(action)
+    |> group_changes()
+  end
+
+  defp sensitive_changes(action, %schema{} = struct),
+    do: for(notification <- sensitive_notifications(action, schema, struct), do: {notification, verb(action), 1})
+
+  defp sensitive_changes(:insert_all, {schema, entries}) when is_list(entries) do
+    entries
+    |> Enum.flat_map(fn entry ->
+      for notification <- sensitive_notifications(:insert_all, schema, entry), do: {notification, :created, 1}
+    end)
+    |> group_changes()
+  end
+
+  defp sensitive_changes(action, {schema, entries_or_updates}),
+    do: all_rows_changes(action, schema, entries_or_updates)
+
+  defp sensitive_changes(action, schema) when is_atom(schema),
+    do: all_rows_changes(action, schema, nil)
+
+  defp all_rows_changes(action, schema, write),
+    do: for(notification <- sensitive_notifications(action, schema, write), do: {notification, verb(action), :all})
+
+  defp changeset_changes(%Ecto.Changeset{data: %schema{}} = changeset, action) do
+    own = for notification <- sensitive_notifications(action, schema, changeset), do: {notification, verb(action), 1}
+    own ++ Enum.flat_map(changeset.changes, fn {_field, value} -> nested_changes(value) end)
+  end
+
+  defp nested_changes(%Ecto.Changeset{action: action} = changeset), do: changeset_changes(changeset, action)
+  defp nested_changes(values) when is_list(values), do: Enum.flat_map(values, &nested_changes/1)
+  defp nested_changes(_value), do: []
+
+  defp group_changes(changes) do
+    changes
+    |> Enum.group_by(fn {notification, verb, _count} -> {notification, verb} end, &elem(&1, 2))
+    |> Enum.map(fn {{notification, verb}, counts} -> {notification, verb, Enum.sum(counts)} end)
+  end
+
+  defp verb(action) when action in [:insert, :insert_all], do: :created
+  defp verb(action) when action in [:delete, :delete_all, :replace], do: :deleted
+  defp verb(_action), do: :updated
+
+  defp sensitive_notifications(_action, schema, _write) when is_map_key(@sensitive_schemas, schema),
+    do: [Map.fetch!(@sensitive_schemas, schema)]
+
+  defp sensitive_notifications(action, schema, _write)
+       when action in [:insert, :insert_all] and is_map_key(@sensitive_inserts, schema),
+       do: [Map.fetch!(@sensitive_inserts, schema)]
+
+  defp sensitive_notifications(action, schema, _write)
+       when action in [:update, :update_all] and is_map_key(@sensitive_updates, schema),
+       do: [Map.fetch!(@sensitive_updates, schema)]
+
+  defp sensitive_notifications(action, Portal.DeviceToken, write) when action in [:insert, :insert_all] do
+    if is_nil(write_value(write, :site_id)) and is_nil(write_value(write, :device_id)),
+      do: [:service_account_tokens],
+      else: [:gateway_tokens]
+  end
+
+  defp sensitive_notifications(action, Portal.Account, _write)
+       when action in [:delete, :delete_all],
+       do: [:account_deletion]
+
+  defp sensitive_notifications(:update, Portal.Account, %Ecto.Changeset{} = changeset) do
+    slug = if Map.has_key?(changeset.changes, :slug), do: [:account_slug], else: []
+
+    deletion =
+      if is_nil(Ecto.Changeset.get_change(changeset, :scheduled_deletion_at)),
+        do: [],
+        else: [:account_deletion]
+
+    slug ++ deletion
+  end
+
+  defp sensitive_notifications(:update_all, Portal.Account, updates) do
+    if is_nil(updates |> set_values() |> Keyword.get(:scheduled_deletion_at)),
+      do: [],
+      else: [:account_deletion]
+  end
+
+  defp sensitive_notifications(action, Portal.Actor, write) when action in [:insert, :insert_all] do
+    if admin_type?(write_value(write, :type)), do: [:admins], else: []
+  end
+
+  defp sensitive_notifications(:update, Portal.Actor, %Ecto.Changeset{} = changeset) do
+    if admin_type?(Ecto.Changeset.get_change(changeset, :type)), do: [:admins], else: []
+  end
+
+  defp sensitive_notifications(:update_all, Portal.Actor, updates) do
+    if admin_type?(updates |> set_values() |> Keyword.get(:type)), do: [:admins], else: []
+  end
+
+  defp sensitive_notifications(_action, _schema, _write), do: []
+
+  defp admin_type?(type), do: type in [:account_admin_user, "account_admin_user"]
+
+  defp write_value(%Ecto.Changeset{} = changeset, key), do: Ecto.Changeset.get_field(changeset, key)
+  defp write_value(entry, key) when is_map(entry), do: Map.get(entry, key)
+  defp write_value(entry, key) when is_list(entry), do: Keyword.get(entry, key)
+  defp write_value(_entry, _key), do: nil
+
+  defp set_values(updates) when is_list(updates) do
+    case Keyword.get(updates, :set, []) do
+      set when is_map(set) -> Map.to_list(set)
+      set when is_list(set) -> set
+    end
+  end
 
   # Helper function to emit subject information to the replication stream
   defp emit_subject_message(%Subject{} = subject) do

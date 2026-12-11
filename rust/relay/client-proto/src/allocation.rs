@@ -100,6 +100,11 @@ pub struct Allocation {
 
     explicit_failure: Option<FreeReason>,
 
+    created_at: Timestamp,
+    /// The most recent `now` we have seen, used as the end of our lifetime when we are dropped.
+    last_now: Timestamp,
+    duration: Histogram<f64>,
+
     /// Smoothed round-trip time to the relay, computed via an exponential moving
     /// average over response times. `None` until we receive the first response.
     rtt: Option<Duration>,
@@ -245,7 +250,7 @@ impl Socket {
     }
 }
 
-#[derive(Debug, thiserror::Error, PartialEq)]
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, strum::IntoStaticStr)]
 pub enum FreeReason {
     #[error("authentication error")]
     AuthenticationError,
@@ -259,15 +264,9 @@ pub enum FreeReason {
     AllocationQuotaReached,
 }
 
-impl From<&FreeReason> for otel_attributes::Value {
-    fn from(reason: &FreeReason) -> Self {
-        match reason {
-            FreeReason::AuthenticationError => Self::from("AuthenticationError"),
-            FreeReason::NoResponseReceived => Self::from("NoResponseReceived"),
-            FreeReason::ProtocolFailure => Self::from("ProtocolFailure"),
-            FreeReason::UnhandledResponse => Self::from("UnhandledResponse"),
-            FreeReason::AllocationQuotaReached => Self::from("AllocationQuotaReached"),
-        }
+impl From<FreeReason> for otel_attributes::Value {
+    fn from(reason: FreeReason) -> Self {
+        Self::from(<&'static str>::from(reason))
     }
 }
 
@@ -304,6 +303,9 @@ impl Allocation {
             software: Software::new("snownet".to_owned())
                 .expect("description has less then 128 chars"),
             explicit_failure: Default::default(),
+            created_at: now,
+            last_now: now,
+            duration: otel_instruments::relay_allocation_duration(),
             rtt: None,
             request_duration: otel_instruments::relay_request_duration(),
             rng: StdRng::from_seed(seed),
@@ -333,6 +335,7 @@ impl Allocation {
             return;
         };
 
+        self.last_now = now;
         *self = Self::new(self.server, username, password, realm, now, seed);
     }
 
@@ -397,6 +400,8 @@ impl Allocation {
         message: Message<Attribute>,
         now: Timestamp,
     ) -> bool {
+        self.last_now = now;
+
         debug_assert_eq!(
             from.is_ipv4(),
             local.is_ipv4(),
@@ -860,6 +865,7 @@ impl Allocation {
 
     #[tracing::instrument(level = "debug", skip_all, fields(active_socket = ?self.active_socket))]
     pub fn handle_timeout(&mut self, now: Timestamp) {
+        self.last_now = now;
         self.reallocate_if_expired(now);
 
         if self.has_allocation()
@@ -1093,8 +1099,8 @@ impl Allocation {
     /// Whether this [`Allocation`] can be freed.
     ///
     /// This is tied to having our credentials cleared (i.e due to an authentication error) and having emitted all events or not having received a single response.
-    pub fn can_be_freed(&mut self) -> Option<FreeReason> {
-        if let Some(reason) = self.explicit_failure.take() {
+    pub fn can_be_freed(&self) -> Option<FreeReason> {
+        if let Some(reason) = self.explicit_failure {
             return Some(reason);
         }
 
@@ -1438,6 +1444,22 @@ impl Allocation {
             &credentials.password,
         )
         .is_ok()
+    }
+}
+
+impl Drop for Allocation {
+    fn drop(&mut self) {
+        let seconds = self
+            .last_now
+            .duration_since(self.created_at)
+            .as_secs_f64()
+            .max(0.0);
+        match self.can_be_freed() {
+            Some(reason) => self
+                .duration
+                .record(seconds, &[otel_attributes::error_type(reason)]),
+            None => self.duration.record(seconds, &[]),
+        }
     }
 }
 
