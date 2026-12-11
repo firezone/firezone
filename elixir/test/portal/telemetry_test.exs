@@ -741,7 +741,39 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "authorization_failed/2" do
+    test "emits the receiver and the reason" do
+      test_pid = self()
+      handler_id = "test-authorization-failed-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler_id,
+        [:portal, :authorization, :failed],
+        fn _event, measurements, metadata, _config ->
+          send(test_pid, {:authorization_failed, self(), measurements, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      assert :ok = Portal.Telemetry.authorization_failed(:gateway, :psk_rejected)
+
+      assert_receive {:authorization_failed, ^test_pid, %{count: 1}, %{receiver: :gateway, reason: :psk_rejected}}
+    end
+  end
+
   describe "handle_authorization_metric/4" do
+    test "returns :ok for a failed authorization" do
+      assert :ok =
+               Portal.Telemetry.handle_authorization_metric(
+                 [:portal, :authorization, :failed],
+                 %{count: 1},
+                 %{receiver: :client, reason: :psk_rejected},
+                 @config
+               )
+    end
+
     test "returns :ok for an ICE-less authorization" do
       assert :ok =
                Portal.Telemetry.handle_authorization_metric(

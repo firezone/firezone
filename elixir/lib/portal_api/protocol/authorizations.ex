@@ -103,6 +103,18 @@ defmodule PortalAPI.Protocol.Authorizations do
   end
 
   @doc """
+  Tells the initiator's connection that the receiver failed the authorization, so the initiator
+  hears it at once instead of when its request times out. `attrs` holds the `resource_id` and
+  the `reason` the initiator gets.
+  """
+  @spec fail(pid(), reference(), Device.t(), %{resource_id: Ecto.UUID.t(), reason: atom()}) :: :ok
+  def fail(initiator_pid, ref, %Device{} = receiver, %{resource_id: _resource_id, reason: reason} = attrs) do
+    Telemetry.authorization_failed(receiver.type, reason)
+    send(initiator_pid, {:authorization_failed, ref, Map.put(attrs, :receiver_id, receiver.id)})
+    :ok
+  end
+
+  @doc """
   Drops a policy authorization from the connection's cache: on a CDC delete, a failed insert, or a
   durability timeout. The device is told to end the flow only if the authorization has not
   expired yet, because the device already ends expired ones.

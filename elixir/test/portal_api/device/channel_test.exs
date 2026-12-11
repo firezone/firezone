@@ -628,6 +628,30 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :offline}
     end
 
+    test "ignores a PSK public key, which this protocol doesn't define yet", %{
+      account: account,
+      actor: actor,
+      subject: subject,
+      resource: resource
+    } do
+      group = group_fixture(account: account)
+      membership_fixture(account: account, actor: actor, group: group)
+      policy_fixture(account: account, group: group, resource: resource)
+
+      initiator = client_fixture(account: account, actor: actor) |> fetch_device!()
+      socket = join_channel(initiator, subject)
+      assert_push "init", _
+
+      push(socket, "request_access", %{
+        "resource_ids" => [resource.id],
+        "connected_device_ids" => [],
+        "psk_public_key" => "short"
+      })
+
+      resource_id = resource.id
+      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :offline}
+    end
+
     test "the initiator gets access_denied for an invalid resource id", %{account: account, subject: subject} do
       initiator = client_fixture(account: account) |> fetch_device!()
       socket = join_channel(initiator, subject)

@@ -7566,6 +7566,21 @@ defmodule PortalAPI.Client.ChannelTest do
     end
   end
 
+  describe "handle_in/3 request_access for a device with a malformed PSK public key" do
+    test "denies it without looking for the device", %{client: client, subject: subject} do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+
+      push(socket, "request_access", %{
+        "resource_ids" => [Ecto.UUID.generate()],
+        "ipv4" => "100.64.0.42",
+        "psk_public_key" => "short"
+      })
+
+      assert_push "client_device_access_denied", %{reason: :invalid_psk_public_key, ipv4: "100.64.0.42"}
+    end
+  end
+
   describe "handle_in/3 request_access for a device" do
     setup %{account: account, actor: actor, group: group, subject: subject} do
       subject = put_user_agent(subject, "Mac OS/14 apple-client/1.5.16")
@@ -9251,6 +9266,156 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_push "authorization_created", %{resource_id: ^resource_id, gateway_id: ^gateway_id} = created
       refute Map.has_key?(created, :ipv4)
+    end
+
+    test "passes the client's PSK public key to the gateway unchanged", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      key = Base.encode64(:binary.copy(<<3>>, 32))
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+
+      push(socket, "request_access", %{"resource_ids" => [cidr_resource.id], "psk_public_key" => key})
+
+      assert_receive {:authorize, {_channel_pid, _ref}, payload}
+      assert payload.psk_public_key == key
+    end
+
+    test "fails a request with a malformed PSK public key without asking a gateway", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+      resource_id = cidr_resource.id
+
+      for key <- ["short", Base.encode64(:binary.copy(<<3>>, 31)), 42] do
+        push(socket, "request_access", %{"resource_ids" => [resource_id], "psk_public_key" => key})
+
+        assert_push "authorization_creation_failed", %{reason: :invalid_psk_public_key, resource_id: ^resource_id}
+      end
+
+      refute_received {:authorize, _, _}
+    end
+
+    test "sends the gateway's PSK public key instead of the portal's secrets in device mode", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      gateway_key = Base.encode64(:binary.copy(<<4>>, 32))
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+
+      push(socket, "request_access", %{"resource_ids" => [cidr_resource.id]})
+      assert_receive {:authorize, {channel_pid, ref}, payload}
+
+      reply =
+        gateway
+        |> authorized_by(payload)
+        |> Map.drop([:preshared_key, :ice_credentials])
+        |> Map.merge(%{psk_mode: :device, psk_public_key: gateway_key})
+
+      send(channel_pid, {:authorized, ref, reply})
+
+      assert_push "authorization_created", created
+      assert created.psk_mode == "device_v1"
+      assert created.gateway_psk_public_key == gateway_key
+      assert created.gateway_id == gateway.id
+
+      refute Map.has_key?(created, :preshared_key)
+      refute Map.has_key?(created, :client_ice_credentials)
+      refute Map.has_key?(created, :gateway_ice_credentials)
+    end
+
+    test "sends the portal's secrets without psk_mode in portal mode", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+
+      push(socket, "request_access", %{"resource_ids" => [cidr_resource.id]})
+      assert_receive {:authorize, {channel_pid, ref}, payload}
+
+      send(channel_pid, {:authorized, ref, Map.put(authorized_by(gateway, payload), :psk_mode, :portal)})
+
+      assert_push "authorization_created", created
+      assert created.preshared_key == payload.preshared_key
+      assert created.client_ice_credentials == payload.ice_credentials.initiator
+      assert created.gateway_ice_credentials == payload.ice_credentials.receiver
+      refute Map.has_key?(created, :psk_mode)
+      refute Map.has_key?(created, :gateway_psk_public_key)
+    end
+
+    test "tells the client at once when the gateway rejected its key", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+      resource_id = cidr_resource.id
+
+      push(socket, "request_access", %{"resource_ids" => [resource_id]})
+      assert_receive {:authorize, {channel_pid, ref}, payload}
+
+      failure = %{receiver_id: gateway.id, resource_id: resource_id, reason: :psk_rejected}
+      send(channel_pid, {:authorization_failed, ref, failure})
+
+      assert_push "authorization_creation_failed", %{reason: :psk_rejected, resource_id: ^resource_id}
+      assert :sys.get_state(channel_pid).assigns.pending_authorizations == %{}
+
+      # A late failure, or a late reply, for the same request does nothing.
+      send(channel_pid, {:authorization_failed, ref, failure})
+      send(channel_pid, {:authorized, ref, authorized_by(gateway, payload)})
+      :sys.get_state(channel_pid)
+      refute_push "authorization_creation_failed", _
+      refute_push "authorization_created", _
+    end
+
+    test "ignores a failure from a gateway the request wasn't sent to", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+      resource_id = cidr_resource.id
+
+      push(socket, "request_access", %{"resource_ids" => [resource_id]})
+      assert_receive {:authorize, {channel_pid, ref}, _payload}
+
+      send(
+        channel_pid,
+        {:authorization_failed, ref, %{receiver_id: Ecto.UUID.generate(), resource_id: resource_id, reason: :psk_rejected}}
+      )
+
+      :sys.get_state(channel_pid)
+      refute_push "authorization_creation_failed", _
+      assert Map.has_key?(:sys.get_state(channel_pid).assigns.pending_authorizations, resource_id)
     end
 
     test "authorizes only the first named resource", %{

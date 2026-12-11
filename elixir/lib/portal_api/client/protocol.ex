@@ -9,6 +9,7 @@ defmodule PortalAPI.Client.Protocol do
   alias PortalAPI.MetricsConfig
   alias PortalAPI.Protocol.Authorizations
   alias PortalAPI.Protocol.DevicePsk
+  alias PortalAPI.Protocol.PskPublicKey
   alias PortalAPI.Protocol.Durability
   alias PortalAPI.Protocol
   alias PortalAPI.Protocol.Relays
@@ -262,6 +263,22 @@ defmodule PortalAPI.Client.Protocol do
       release_device_access(socket, ref, reply.use_iceless, reply.name, reply.slug)
     else
       release_gateway_authorization(socket, reply.resource_id, ref, reply)
+    end
+  end
+
+  # The receiver failed the authorization, so the initiator hears it before its request times
+  # out. A failure for a request that was already answered or timed out does nothing.
+  def handle_info({:authorization_failed, ref, %{receiver_id: receiver_id, resource_id: resource_id, reason: reason}}, socket) do
+    case Map.get(socket.assigns.pending_authorizations, resource_id) do
+      {^ref, timer_ref, _initiator_token, address, ^receiver_id} ->
+        Process.cancel_timer(timer_ref)
+        push_authorization_creation_failed(socket, resource_id, reason, address)
+
+        {:noreply,
+         assign(socket, :pending_authorizations, Map.delete(socket.assigns.pending_authorizations, resource_id))}
+
+      _other ->
+        {:noreply, socket}
     end
   end
 
@@ -1269,7 +1286,7 @@ defmodule PortalAPI.Client.Protocol do
          expires_at,
          connected_gateway_ids,
          socket,
-         address
+         %{address: address, psk_public_key: psk_public_key}
        ) do
     case Routing.select_receiver(resource, initiator(socket), connected_gateway_ids) do
       {:ok, gateway} ->
@@ -1290,9 +1307,12 @@ defmodule PortalAPI.Client.Protocol do
             expires_at
           )
 
-        message =
-          {:authorize, {self(), request_ref},
-           authorize_request(socket, resource, policy_authorization_id, expires_at, secrets)}
+        request =
+          socket
+          |> authorize_request(resource, policy_authorization_id, expires_at, secrets)
+          |> Map.put(:psk_public_key, psk_public_key)
+
+        message = {:authorize, {self(), request_ref}, request}
 
         attrs =
           policy_authorization_attrs(
@@ -1354,15 +1374,12 @@ defmodule PortalAPI.Client.Protocol do
   defp handle_request_access(%{"resource_ids" => resource_ids} = payload, socket)
        when is_list(resource_ids) and resource_ids != [] do
     with {:ok, resource_ids} <- parse_resource_ids(resource_ids) do
+      psk_public_key = PskPublicKey.parse(payload["psk_public_key"])
+
       case parse_target_address(payload) do
-        {:ok, target} ->
-          handle_request_device_access(resource_ids, target, payload, socket)
-
-        {:error, :missing_address} ->
-          handle_request_resource_access(hd(resource_ids), payload, socket)
-
-        {:error, reason} ->
-          push_device_access_denied(socket, payload, reason)
+        {:ok, target} -> request_device_access(resource_ids, target, psk_public_key, payload, socket)
+        {:error, :missing_address} -> request_resource_access(hd(resource_ids), psk_public_key, payload, socket)
+        {:error, reason} -> push_device_access_denied(socket, payload, reason)
       end
     else
       :error -> push_device_access_denied(socket, payload, :invalid_resource_ids)
@@ -1371,6 +1388,21 @@ defmodule PortalAPI.Client.Protocol do
 
   defp handle_request_access(payload, socket) do
     push_device_access_denied(socket, payload, :missing_resource_ids)
+  end
+
+  # A malformed key fails the request: falling back would hide a client bug.
+  defp request_device_access(resource_ids, target, {:ok, _psk_public_key}, payload, socket),
+    do: handle_request_device_access(resource_ids, target, payload, socket)
+
+  defp request_device_access(_resource_ids, _target, {:error, reason}, payload, socket),
+    do: push_device_access_denied(socket, payload, reason)
+
+  defp request_resource_access(resource_id, {:ok, psk_public_key}, payload, socket),
+    do: handle_request_resource_access(resource_id, payload, psk_public_key, socket)
+
+  defp request_resource_access(resource_id, {:error, reason}, _payload, socket) do
+    push_authorization_creation_failed(socket, resource_id, reason, nil)
+    {:noreply, socket}
   end
 
   defp parse_resource_ids(resource_ids) do
@@ -1386,7 +1418,7 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  defp handle_request_resource_access(resource_id, payload, socket) do
+  defp handle_request_resource_access(resource_id, payload, psk_public_key, socket) do
     case Cache.Client.authorize_resource(
            socket.assigns.cache,
            socket.assigns.client,
@@ -1406,12 +1438,13 @@ defmodule PortalAPI.Client.Protocol do
           result,
           resource_id,
           Map.get(payload, "connected_gateway_ids", []),
-          socket
+          socket,
+          psk_public_key
         )
     end
   end
 
-  defp handle_authorized_gateway_resource(result, resource_id, connected_gateway_ids, socket) do
+  defp handle_authorized_gateway_resource(result, resource_id, connected_gateway_ids, socket, psk_public_key \\ nil) do
     case result do
       {:ok, resource, membership_id, policy_id, expires_at} ->
         handle_request_gateway_authorization(
@@ -1422,7 +1455,7 @@ defmodule PortalAPI.Client.Protocol do
           expires_at,
           connected_gateway_ids,
           socket,
-          nil
+          %{address: nil, psk_public_key: psk_public_key}
         )
 
       {:error, :not_found} ->
@@ -3010,16 +3043,14 @@ Relays.render(relays, relay_owner(socket)),
         reply_payload =
           %{
             resource_id: resource_id,
-            preshared_key: gateway.preshared_key,
-            client_ice_credentials: gateway.ice_credentials.initiator,
             gateway_id: gateway_id,
             gateway_public_key: gateway.public_key,
             gateway_ipv4: gateway.ipv4,
             gateway_ipv6: gateway.ipv6,
-            gateway_ice_credentials: gateway.ice_credentials.receiver,
             use_iceless: gateway.use_iceless,
             flow_logs_ingest_token: initiator_token
           }
+          |> Map.merge(gateway_secrets(gateway))
           |> put_site_id(gateway.site_id, socket.assigns.client)
           |> Map.merge(address_fields(address))
 
@@ -3035,6 +3066,19 @@ Relays.render(relays, relay_owner(socket)),
       _other ->
         {:noreply, socket}
     end
+  end
+
+  # A reply from a receiver that predates device mode has no `psk_mode`.
+  defp gateway_secrets(%{psk_mode: :device, psk_public_key: psk_public_key}) do
+    %{psk_mode: "device_v1", gateway_psk_public_key: psk_public_key}
+  end
+
+  defp gateway_secrets(gateway) do
+    %{
+      preshared_key: gateway.preshared_key,
+      client_ice_credentials: gateway.ice_credentials.initiator,
+      gateway_ice_credentials: gateway.ice_credentials.receiver
+    }
   end
 
   defp release_device_access(socket, ref, use_iceless, client_name, client_slug) do

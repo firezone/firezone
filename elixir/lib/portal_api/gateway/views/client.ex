@@ -1,13 +1,17 @@
 defmodule PortalAPI.Gateway.Views.Client do
   alias Portal.Device
 
-  def render(%Device{} = client, public_key, preshared_key, user_agent) do
+  @doc """
+  Renders the client a gateway authorizes. `secret` is the portal's preshared key, or
+  `{:psk_public_key, key}` in device mode, where the gateway derives the preshared key itself.
+  """
+  @spec render(Device.t(), String.t(), String.t() | {:psk_public_key, String.t()}, String.t()) :: map()
+  def render(%Device{} = client, public_key, secret, user_agent) do
     {os_name, os_version, client_version} = parse_user_agent(user_agent)
 
     %{
       id: client.id,
       public_key: public_key,
-      preshared_key: preshared_key,
       ipv4: client.ipv4,
       ipv6: client.ipv6,
       version: client_version,
@@ -18,7 +22,11 @@ defmodule PortalAPI.Gateway.Views.Client do
       firebase_installation_id: client.firebase_installation_id,
       identifier_for_vendor: client.identifier_for_vendor
     }
+    |> Map.merge(secret_fields(secret))
   end
+
+  defp secret_fields({:psk_public_key, psk_public_key}), do: %{psk_public_key: psk_public_key}
+  defp secret_fields(preshared_key), do: %{preshared_key: preshared_key}
 
   # The OS name can have spaces, hence split the user-agent step by step.
   # Expected format: "OS/version connlib/version ..."

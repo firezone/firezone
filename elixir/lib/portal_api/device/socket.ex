@@ -7,6 +7,9 @@ defmodule PortalAPI.Device.Socket do
   only serves its sites. A device also states the range of protocol minors it speaks, as
   `proto_min` and `proto_max`, and with `frostlink` whether it connects to its peers without
   ICE where the account allows it.
+
+  Device-derived preshared keys aren't defined for this protocol yet, so a device here always
+  uses the portal's, whatever it lists in `device_psk`.
   """
   use Phoenix.Socket
 
@@ -19,7 +22,8 @@ defmodule PortalAPI.Device.Socket do
       {:ok,
        assign(socket,
          proto_range: proto_range,
-         iceless_capable: Map.get(attrs, "frostlink") == "true"
+         iceless_capable: Map.get(attrs, "frostlink") == "true",
+         device_psk_versions: MapSet.new()
        )}
     end
   end
