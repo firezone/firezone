@@ -44,7 +44,7 @@ defmodule Portal.Workers.SensitiveChangeNotification do
       }
     }
     |> new()
-    |> Oban.insert!()
+    |> Database.insert_job()
 
     :ok
   end
@@ -133,6 +133,18 @@ defmodule Portal.Workers.SensitiveChangeNotification do
   defmodule Database do
     import Ecto.Query
     alias Portal.Safe
+
+    # Oban.insert/1 writes through Oban's own repo and pool, outside the
+    # transaction of the change. Writing the job through Portal.Repo puts it in
+    # that transaction, so it is sent only if the change commits.
+    def insert_job(changeset) do
+      {:ok, job} =
+        changeset
+        |> Safe.unscoped()
+        |> Safe.insert()
+
+      job
+    end
 
     def fetch_account(account_id) do
       from(a in Portal.Account, where: a.id == ^account_id)

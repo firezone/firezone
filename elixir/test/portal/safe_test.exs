@@ -791,6 +791,26 @@ defmodule Portal.SafeTest do
              ]
     end
 
+    test "a change rolled back with its transaction is not notified", %{
+      account: account,
+      subject: subject
+    } do
+      anchor = Portal.TrustAnchorFixtures.trust_anchor_fixture(account: account)
+
+      assert {:error, :rolled_back} =
+               Safe.transact(fn ->
+                 {:ok, _anchor} =
+                   anchor
+                   |> Ecto.Changeset.change(name: "Renamed")
+                   |> Safe.scoped(subject)
+                   |> Safe.update()
+
+                 {:error, :rolled_back}
+               end)
+
+      assert notifications(account) == []
+    end
+
     test "group memberships are not notified", %{account: account, subject: subject} do
       group = Portal.GroupFixtures.group_fixture(account: account)
       actor = Portal.ActorFixtures.actor_fixture(account: account)
