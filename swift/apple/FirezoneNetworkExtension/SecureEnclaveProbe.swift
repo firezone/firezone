@@ -29,6 +29,10 @@ enum SecureEnclaveProbe {
 
     cryptoKit("afterFirstUnlock", kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, in: folder)
     cryptoKit("default", nil, in: folder)
+    // Raw values of the deprecated `kSecAttrAccessibleAlways` and
+    // `kSecAttrAccessibleAlwaysThisDeviceOnly`: naming the constants fails the build.
+    cryptoKit("always", "dk" as CFString, in: folder)
+    cryptoKit("alwaysThisDeviceOnly", "dku" as CFString, in: folder)
 
     secKey("ephemeral", permanent: false, dataProtection: false)
     secKey("permanent", permanent: true, dataProtection: false)
