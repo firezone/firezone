@@ -16,7 +16,6 @@ use std::{
     task::{Context, Poll},
 };
 
-use std::any::Any;
 use std::pin::Pin;
 use tokio::io::Interest;
 
@@ -97,10 +96,7 @@ pub fn tcp(addr: SocketAddr) -> io::Result<TcpSocket> {
 
     socket.set_nodelay(true)?;
 
-    Ok(TcpSocket {
-        inner: socket,
-        backpack: None,
-    })
+    Ok(TcpSocket { inner: socket })
 }
 
 pub fn udp(std_addr: SocketAddr) -> io::Result<UdpSocket> {
@@ -192,36 +188,22 @@ fn prefer_stable_ipv6_source(_socket: &socket2::Socket) {}
 
 pub struct TcpSocket {
     inner: tokio::net::TcpSocket,
-    /// A location to store additional data with the [`TcpSocket`].
-    backpack: Option<Box<dyn Any + Send + Sync + Unpin + 'static>>,
 }
 
 impl TcpSocket {
     pub async fn connect(self, addr: SocketAddr) -> io::Result<TcpStream> {
         let tcp_stream = self.inner.connect(addr).await?;
 
-        Ok(TcpStream {
-            inner: tcp_stream,
-            _backpack: self.backpack,
-        })
+        Ok(TcpStream { inner: tcp_stream })
     }
 
     pub fn bind(&self, addr: SocketAddr) -> io::Result<()> {
         self.inner.bind(addr)
     }
-
-    /// Pack some custom data into the backpack of this [`TcpSocket`].
-    ///
-    /// The data will be carried around until the [`TcpSocket`] is dropped.
-    pub fn pack(&mut self, luggage: impl Any + Send + Sync + Unpin + 'static) {
-        self.backpack = Some(Box::new(luggage));
-    }
 }
 
 pub struct TcpStream {
     inner: tokio::net::TcpStream,
-    /// A location to store additional data with the [`TcpStream`].
-    _backpack: Option<Box<dyn Any + Send + Sync + Unpin + 'static>>,
 }
 
 impl tokio::io::AsyncWrite for TcpStream {

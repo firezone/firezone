@@ -7,11 +7,6 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 // Starts up a WinTun device, claims all routes, and checks if we can still make
 // TCP connections outside of our tunnel.
-//
-// The destination must be genuinely remote: on Windows, `tcp_socket_factory`
-// sends via the physical interface, which breaks any attempt to connect to the
-// machine's own IP (Windows refuses to loop self-traffic back when it's been
-// routed out the wire).
 #[tokio::test]
 #[ignore = "Needs admin / sudo and Internet"]
 async fn no_packet_loops_tcp() {

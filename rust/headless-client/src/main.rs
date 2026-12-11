@@ -10,7 +10,7 @@ use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
     DnsControlMethod, DnsController, TOKEN_ENV_KEY, TunDeviceManager, device_id, device_info,
     new_dns_notifier, new_network_notifier, new_resume_notifier,
-    platform::{UdpSocketFactory, portal_tcp_socket_factory, tcp_socket_factory},
+    platform::{UdpSocketFactory, tcp_socket_factory},
     signals,
 };
 use clap::Parser;
@@ -406,7 +406,7 @@ fn try_main() -> Result<()> {
                     .with_max_elapsed_time(max_partition_time)
                     .build()
             },
-            Arc::new(portal_tcp_socket_factory),
+            Arc::new(tcp_socket_factory),
         );
         if let Some(dir) = flow_logs_dir.clone() {
             flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));

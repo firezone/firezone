@@ -1,7 +1,6 @@
 use crate::TUNNEL_NAME;
 use anyhow::Result;
 use dashmap::DashMap;
-use logging::err_with_src;
 use socket_factory::RoutingLoopPreventionFailed;
 use socket_factory::SocketFactory;
 use socket_factory::{TcpSocket, UdpSocket};
@@ -10,25 +9,21 @@ use std::{
     cmp::Ordering,
     io,
     mem::MaybeUninit,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     os::windows::io::AsRawSocket as _,
     ptr::null,
     sync::Arc,
 };
 use uuid::Uuid;
-use windows::Win32::NetworkManagement::{
-    IpHelper::{GetAdaptersAddresses, MIB_IPFORWARD_TABLE2},
-    Ndis::NET_LUID_LH,
-};
+use windows::Win32::NetworkManagement::{IpHelper::GetAdaptersAddresses, Ndis::NET_LUID_LH};
 use windows::Win32::{
     NetworkManagement::IpHelper::{
-        CreateIpForwardEntry2, DeleteIpForwardEntry2, GET_ADAPTERS_ADDRESSES_FLAGS, GetBestRoute2,
-        GetIpForwardTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_ROW2,
+        GET_ADAPTERS_ADDRESSES_FLAGS, GetBestRoute2, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_ROW2,
     },
     NetworkManagement::Ndis::IfOperStatusUp,
     Networking::WinSock::{
-        ADDRESS_FAMILY, AF_INET, AF_INET6, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6,
-        IPV6_UNICAST_IF, SOCKADDR_INET, SOCKET, SOCKET_ERROR, WSAGetLastError, setsockopt,
+        ADDRESS_FAMILY, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF,
+        SOCKADDR_INET, SOCKET, SOCKET_ERROR, WSAGetLastError, setsockopt,
     },
 };
 
@@ -87,30 +82,6 @@ pub mod error {
 
 pub fn tcp_socket_factory(addr: SocketAddr) -> io::Result<TcpSocket> {
     let route = get_best_non_tunnel_route(addr.ip())?;
-
-    bypass_tunnel(addr, &route)
-}
-
-/// Creates a TCP socket like [`tcp_socket_factory`] and adds a host route for the portal.
-///
-/// The route is a second safeguard for the one connection that the client cannot work without.
-/// Only the portal connection adds it: removing a host route on close would break every other
-/// connection to the same IP.
-pub fn portal_tcp_socket_factory(addr: SocketAddr) -> io::Result<TcpSocket> {
-    delete_all_routing_entries_matching(addr.ip())?;
-
-    let route = get_best_non_tunnel_route(addr.ip())?;
-    let mut socket = bypass_tunnel(addr, &route)?;
-
-    let entry = RoutingTableEntry::create(addr.ip(), route.original)
-        .map_err(RoutingLoopPreventionFailed::new)?;
-    socket.pack(entry);
-
-    Ok(socket)
-}
-
-/// Binds the socket to the source IP and interface of the given route outside of our TUN interface.
-fn bypass_tunnel(addr: SocketAddr, route: &Route) -> io::Result<TcpSocket> {
     let socket = socket_factory::tcp(addr)?;
 
     socket.bind((route.addr, 0).into())?;
@@ -211,131 +182,6 @@ impl Default for UdpSocketFactory {
             // The capacity is only a guideline for the initial memory-consumption, it can also be outgrown.
             src_ip_cache: Arc::new(DashMap::with_capacity(16)),
         }
-    }
-}
-
-fn delete_all_routing_entries_matching(addr: IpAddr) -> io::Result<()> {
-    let mut table = std::ptr::null_mut::<MIB_IPFORWARD_TABLE2>();
-    let ip_family = match addr {
-        IpAddr::V4(_) => AF_INET,
-        IpAddr::V6(_) => AF_INET6,
-    };
-
-    // Safety: `ip_family` is initialised and `table` is not-null (we pass a reference that gets coerced to a pointer).
-    unsafe { GetIpForwardTable2(ip_family, &mut table) }
-        .ok()
-        .map_err(io::Error::other)?;
-
-    // Safety: The pointer is aligned.
-    let maybe_table = unsafe { table.as_ref() };
-    let table = maybe_table.ok_or(io::Error::other("IP routing table is null"))?;
-    let mut entry = table.Table.as_ptr();
-
-    for _ in 0..table.NumEntries {
-        // Safety: We never offset beyond the number of entries.
-        entry = unsafe { entry.offset(1) };
-        // Safety: The pointer is aligned.
-        let maybe_entry_ref = unsafe { entry.as_ref() };
-        let Some(entry_ref) = maybe_entry_ref else {
-            continue; // Better safe than sorry.
-        };
-
-        let dp = entry_ref.DestinationPrefix;
-
-        let route = match addr {
-            IpAddr::V4(_) if dp.PrefixLength == 32 => {
-                // Safety: Any 32 bit number is a valid IPv4 address
-                IpAddr::V4(unsafe { dp.Prefix.Ipv4 }.sin_addr.into())
-            }
-            IpAddr::V6(_) if dp.PrefixLength == 128 => {
-                // Safety: Any 128 bit number is a valid IPv6 address
-                IpAddr::V6(unsafe { dp.Prefix.Ipv6 }.sin6_addr.into())
-            }
-            IpAddr::V4(_) | IpAddr::V6(_) => continue,
-        };
-
-        if route != addr {
-            continue;
-        }
-
-        let iface_idx = entry_ref.InterfaceIndex;
-
-        // Safety: The `entry` is initialised.
-        if let Err(e) = unsafe { DeleteIpForwardEntry2(entry) }.ok() {
-            if e.code() == error::NOT_FOUND {
-                continue;
-            }
-
-            tracing::warn!("Failed to remove routing entry: {}", err_with_src(&e));
-            continue;
-        };
-
-        tracing::debug!(%route, %iface_idx, "Removed stale route entry");
-    }
-
-    Ok(())
-}
-
-/// Represents an entry in Windows' routing table.
-///
-/// Routes will be created upon [`create`](RoutingTableEntry::create) and removed on [`Drop`].
-struct RoutingTableEntry {
-    entry: MIB_IPFORWARD_ROW2,
-    route: IpAddr,
-}
-
-impl RoutingTableEntry {
-    /// Creates a new routing table entry by using the given prototype and overriding the route.
-    fn create(route: IpAddr, mut prototype: MIB_IPFORWARD_ROW2) -> io::Result<Self> {
-        let prefix = &mut prototype.DestinationPrefix;
-        match route {
-            IpAddr::V4(x) => {
-                prefix.PrefixLength = 32;
-                prefix.Prefix.Ipv4 = SocketAddrV4::new(x, 0).into();
-            }
-            IpAddr::V6(x) => {
-                prefix.PrefixLength = 128;
-                prefix.Prefix.Ipv6 = SocketAddrV6::new(x, 0, 0, 0).into();
-            }
-        }
-
-        // Safety: The prototype is initialised correctly.
-        unsafe { CreateIpForwardEntry2(&prototype) }
-            .ok()
-            .or_else(|e| {
-                if e.code() == error::OBJECT_EXISTS {
-                    Ok(())
-                } else {
-                    Err(io::Error::other(e))
-                }
-            })?;
-
-        let iface_idx = prototype.InterfaceIndex;
-
-        tracing::debug!(%route, %iface_idx, "Created new route");
-
-        Ok(Self {
-            entry: prototype,
-            route,
-        })
-    }
-}
-
-impl Drop for RoutingTableEntry {
-    fn drop(&mut self) {
-        let iface_idx = self.entry.InterfaceIndex;
-
-        // Safety: The entry we stored is valid.
-        let Err(e) = unsafe { DeleteIpForwardEntry2(&self.entry) }.ok() else {
-            tracing::debug!(route = %self.route, %iface_idx, "Removed route");
-            return;
-        };
-
-        if e.code() == error::NOT_FOUND {
-            return;
-        }
-
-        tracing::warn!("Failed to delete routing entry: {}", err_with_src(&e));
     }
 }
 

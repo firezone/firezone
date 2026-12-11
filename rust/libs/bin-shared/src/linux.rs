@@ -10,10 +10,6 @@ pub fn tcp_socket_factory(socket_addr: SocketAddr) -> io::Result<TcpSocket> {
     Ok(socket)
 }
 
-pub fn portal_tcp_socket_factory(socket_addr: SocketAddr) -> io::Result<TcpSocket> {
-    tcp_socket_factory(socket_addr)
-}
-
 #[derive(Default)]
 pub struct UdpSocketFactory {}
 

@@ -11,7 +11,7 @@ use bin_shared::{
     DnsControlMethod, DnsController, ResumeNotifier, TunDeviceManager,
     device_id::{self, DeviceId},
     device_info,
-    platform::{UdpSocketFactory, portal_tcp_socket_factory, tcp_socket_factory},
+    platform::{UdpSocketFactory, tcp_socket_factory},
     signals,
 };
 use client_ipc::{self as ipc, SocketId};
@@ -998,7 +998,7 @@ impl<'a> Handler<'a> {
                     .with_max_elapsed_time(Some(Duration::from_secs(60 * 60 * 24 * 30)))
                     .build()
             },
-            Arc::new(portal_tcp_socket_factory),
+            Arc::new(tcp_socket_factory),
         );
 
         // Read the resolvers before starting connlib, in case connlib's startup interferes.
