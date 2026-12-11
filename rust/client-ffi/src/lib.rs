@@ -81,6 +81,24 @@ pub enum TlsSignatureScheme {
     EcdsaNistp521Sha512,
 }
 
+/// Why the platform asks connlib to reset its network state.
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum ResetReason {
+    NetworkChanged,
+    ResumedFromSleep,
+    RequestedByUser,
+}
+
+impl From<ResetReason> for client_shared::ResetReason {
+    fn from(reason: ResetReason) -> Self {
+        match reason {
+            ResetReason::NetworkChanged => Self::NetworkChanged,
+            ResetReason::ResumedFromSleep => Self::ResumedFromSleep,
+            ResetReason::RequestedByUser => Self::RequestedByUser,
+        }
+    }
+}
+
 /// A certificate chain and a non-exportable platform key, presented to the portal for mutual TLS.
 ///
 /// The key material stays in the platform keystore, so we ask it for a signature whenever the TLS handshake needs one.
@@ -479,10 +497,10 @@ impl Session {
         self.inner.set_additional_host_candidates(ips);
     }
 
-    pub fn reset(&self, reason: String) {
-        tracing::debug!(%reason, "Received reset command");
+    pub fn reset(&self, reason: ResetReason) {
+        tracing::debug!(?reason, "Received reset command");
 
-        self.inner.reset(reason)
+        self.inner.reset(reason.into())
     }
 
     pub fn set_force_relayed_connections(&self, enabled: bool) {

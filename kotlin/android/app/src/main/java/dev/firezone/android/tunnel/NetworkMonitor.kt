@@ -7,6 +7,7 @@ import android.net.Network
 import android.util.Log
 import dev.firezone.android.tunnel.TunnelNotification
 import dev.firezone.android.tunnel.TunnelService
+import uniffi.connlib.ResetReason
 import java.net.InetAddress
 
 private const val TAG = "NetworkMonitor"
@@ -36,7 +37,7 @@ class NetworkMonitor(
         if (lastNetwork != network) {
             lastNetwork = network
             Log.d(TAG, "Default network changed to $network")
-            tunnelService.reset("roam")
+            tunnelService.reset(ResetReason.NETWORK_CHANGED)
         }
 
         super.onLinkPropertiesChanged(network, linkProperties)

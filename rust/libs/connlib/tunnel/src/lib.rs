@@ -204,7 +204,7 @@ pub trait Role: Sized {
     ) -> Poll<Result<Self::Event, TunnelError>>;
     fn poll_timeout(&mut self) -> Option<Timestamp>;
     fn handle_timeout(&mut self, now: Timestamp);
-    fn reset(&mut self, now: Timestamp, reason: &str);
+    fn reset(&mut self, now: Timestamp, reason: ResetReason);
     fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Timestamp);
 }
 
@@ -227,7 +227,7 @@ impl Role for ClientState {
         ClientState::handle_timeout(self, now);
     }
 
-    fn reset(&mut self, now: Timestamp, reason: &str) {
+    fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         ClientState::reset(self, now, reason);
     }
 
@@ -255,7 +255,7 @@ impl Role for GatewayState {
         GatewayState::handle_timeout(self, now);
     }
 
-    fn reset(&mut self, now: Timestamp, reason: &str) {
+    fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         GatewayState::reset(self, now, reason);
     }
 
@@ -309,8 +309,18 @@ impl<R: Role> Tunnel<R> {
         let ips = mem::take(&mut self.additional_host_candidates);
         self.set_additional_host_candidates(ips, now);
         self.handle_overdue_timeout(now);
-        self.role_state
-            .reset(now, "socket is taken by another device");
+        self.reset_role_state(ResetReason::SocketTaken, now);
+    }
+
+    fn reset_role_state(&mut self, reason: ResetReason, now: Timestamp) {
+        otel_instruments::network_resets().add(
+            1,
+            &[opentelemetry::KeyValue::new(
+                "connlib.network.reset.reason",
+                reason,
+            )],
+        );
+        self.role_state.reset(now, reason);
     }
 
     fn handle_overdue_timeout(&mut self, now: Timestamp) {
@@ -364,9 +374,9 @@ impl ClientTunnel {
         self.role_state.public_key()
     }
 
-    pub fn reset(&mut self, reason: &str, now: Timestamp) {
+    pub fn reset(&mut self, reason: ResetReason, now: Timestamp) {
         self.handle_overdue_timeout(now);
-        self.role_state.reset(now, reason);
+        self.reset_role_state(reason, now);
         self.io.reset();
     }
 

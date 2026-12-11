@@ -6,7 +6,6 @@ use peer_batch::{Decision, PeerBatch};
 
 pub(crate) use crate::gateway::client_on_gateway::ClientOnGateway;
 
-use crate::DropReason;
 use crate::authorization_rejections::AuthorizationRejections;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::gateway::client_on_gateway::{
@@ -19,6 +18,7 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
 use crate::unroutable_packet::UnroutablePacket;
+use crate::{DropReason, ResetReason};
 use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{ClientId, IceCandidate, PublicKey, RelayId, ResourceId};
@@ -675,7 +675,7 @@ impl GatewayState {
         }
     }
 
-    pub fn reset(&mut self, now: Timestamp, reason: &str) {
+    pub fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         tracing::info!("Resetting network state ({reason})");
 
         self.node.reset(now);

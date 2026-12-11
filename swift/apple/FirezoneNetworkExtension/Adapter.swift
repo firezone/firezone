@@ -165,7 +165,7 @@ actor Adapter {
         // out of a different interface even when 0.0.0.0 is used as the source.
         // If our primary interface changes, we can be certain the old socket shouldn't be
         // used anymore.
-        sendCommand(.reset("primary network path changed"))
+        sendCommand(.reset(.networkChanged))
       }
 
       await setSystemDefaultResolvers(path)
@@ -424,7 +424,7 @@ actor Adapter {
     }
   }
 
-  func reset(reason: String, path: Network.NWPath? = nil) async {
+  func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
     sendCommand(.reset(reason))
 
     if let path = (path ?? lastPath) {
