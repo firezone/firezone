@@ -33,6 +33,19 @@ defmodule PortalWeb.UnsubscribeTest do
     assert preferences.start_page == :sites
   end
 
+  test "turns off each security change notification", %{conn: conn, account: account, actor: actor} do
+    for notification <- Portal.Actor.Preferences.sensitive_change_notifications() do
+      token = UnsubscribeToken.sign(actor, notification)
+
+      {:ok, _lv, html} = live(conn, ~p"/#{account.id}/unsubscribe/#{token}")
+
+      assert html =~ "Notifications turned off"
+      assert Map.fetch!(preferences(actor).notifications, notification) == []
+    end
+
+    assert preferences(actor).notifications.outdated_gateways == nil
+  end
+
   test "turns off product feedback requests", %{conn: conn, account: account, actor: actor} do
     token = UnsubscribeToken.sign(actor, :product_feedback_requests)
 
