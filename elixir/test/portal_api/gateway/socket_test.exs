@@ -139,6 +139,25 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert token_id == token.id
     end
 
+    test "keeps the device PSK versions the gateway lists" do
+      Portal.Config.put_env_override(:portal, PortalAPI.Sockets.RateLimit,
+        refill_rate: 100_000,
+        capacity: 100_000
+      )
+
+      token = gateway_token_fixture()
+      encrypted_secret = encode_gateway_token(token)
+      connect_info = build_connect_info(token: encrypted_secret)
+
+      attrs = connect_attrs(token: encrypted_secret, device_psk: "1")
+      assert {:ok, socket} = connect(Socket, attrs, connect_info: connect_info)
+      assert socket.assigns.device_psk_versions == MapSet.new([1])
+
+      attrs = connect_attrs(token: encrypted_secret)
+      assert {:ok, socket} = connect(Socket, attrs, connect_info: connect_info)
+      assert socket.assigns.device_psk_versions == MapSet.new()
+    end
+
     test "creates a new gateway" do
       token = gateway_token_fixture()
       encrypted_secret = encode_gateway_token(token)

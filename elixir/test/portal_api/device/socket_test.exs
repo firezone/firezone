@@ -50,6 +50,14 @@ defmodule PortalAPI.Device.SocketTest do
       refute socket.assigns.iceless_capable
     end
 
+    test "keeps the device PSK versions the device lists", %{encoded_token: encoded_token} do
+      assert {:ok, socket} = connect_device(encoded_token, Map.put(@range, "device_psk", "1"))
+      assert socket.assigns.device_psk_versions == MapSet.new([1])
+
+      assert {:ok, socket} = connect_device(encoded_token, @range)
+      assert socket.assigns.device_psk_versions == MapSet.new()
+    end
+
     test "checks the token before the range" do
       assert connect_device("invalid", %{}) == {:error, :invalid_token}
     end
@@ -60,6 +68,14 @@ defmodule PortalAPI.Device.SocketTest do
       account = account_fixture()
       site = site_fixture(account: account)
       %{account: account, site: site}
+    end
+
+    test "keeps the device PSK versions the gateway lists", %{account: account, site: site} do
+      encoded_token = gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
+
+      assert {:ok, socket} = connect_device(encoded_token, Map.put(@range, "device_psk", "1"))
+      assert socket.assigns.client.type == :gateway
+      assert socket.assigns.device_psk_versions == MapSet.new([1])
     end
 
     test "connects a site token as a gateway in the token's site", %{account: account, site: site} do

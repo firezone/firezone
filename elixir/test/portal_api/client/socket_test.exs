@@ -176,6 +176,25 @@ defmodule PortalAPI.Client.SocketTest do
       assert client.last_seen_remote_ip_location_city == "Kyiv"
     end
 
+    test "keeps the device PSK versions the client lists" do
+      Portal.Config.put_env_override(:portal, PortalAPI.Sockets.RateLimit,
+        refill_rate: 100_000,
+        capacity: 100_000
+      )
+
+      token = client_token_fixture()
+      encoded_token = encode_token(token)
+      connect_info = build_connect_info(token: encoded_token)
+
+      attrs = connect_attrs(token: encoded_token, device_psk: "1,2")
+      assert {:ok, socket} = connect(Socket, attrs, connect_info: connect_info)
+      assert socket.assigns.device_psk_versions == MapSet.new([1, 2])
+
+      attrs = connect_attrs(token: encoded_token)
+      assert {:ok, socket} = connect(Socket, attrs, connect_info: connect_info)
+      assert socket.assigns.device_psk_versions == MapSet.new()
+    end
+
     test "creates a new client for user identity" do
       token = client_token_fixture()
       encoded_token = encode_token(token)

@@ -47,6 +47,8 @@ secret_keys = [
   "public_key",
   "private_key",
   "preshared_key",
+  "psk_public_key",
+  "gateway_psk_public_key",
   "session",
   "sessions",
   "connection_opts"

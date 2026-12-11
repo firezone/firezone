@@ -621,6 +621,15 @@ config :portal,
 
 config :portal, country_code_blocklist: []
 
+# Device-derived WireGuard preshared keys. `device_psk_disabled` turns device mode off for
+# everyone; every device-mode connection is rebuilt once with the portal's PSK, so it's for
+# incidents only. `device_psk_blocked_versions` maps a component ("gateway", "apple",
+# "android", "gui", "headless") to the exact versions that must not use device mode.
+config :portal,
+  device_psk_disabled: false,
+  device_psk_all_accounts: false,
+  device_psk_blocked_versions: %{}
+
 config :portal, PortalWeb.Plugs.PutSecurityHeaders,
   csp_policy: [
     "default-src 'self' https://firezone.statuspage.io",

@@ -286,6 +286,20 @@ defmodule Portal.AccountTest do
     end
   end
 
+  describe "device_psk_enabled?/1" do
+    test "is false unless the account feature is set" do
+      refute Account.device_psk_enabled?(%Account{features: nil})
+      refute Account.device_psk_enabled?(%Account{features: %Portal.Accounts.Features{}})
+      refute Account.device_psk_enabled?(%Account{features: %Portal.Accounts.Features{device_psk: false}})
+      assert Account.device_psk_enabled?(%Account{features: %Portal.Accounts.Features{device_psk: true}})
+    end
+
+    test "is set through the features changeset" do
+      changeset = Portal.Accounts.Features.changeset(%{"device_psk" => true})
+      assert Ecto.Changeset.get_change(changeset, :device_psk) == true
+    end
+  end
+
   describe "account-local features" do
     test "log sinks does not require a global rollout flag" do
       account = %Account{features: %Portal.Accounts.Features{log_sinks: true}}
