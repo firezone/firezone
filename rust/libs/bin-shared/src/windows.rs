@@ -8,6 +8,7 @@ use socket_factory::{TcpSocket, UdpSocket};
 use std::{
     cmp,
     cmp::Ordering,
+    collections::BTreeSet,
     io,
     mem::MaybeUninit,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
@@ -308,32 +309,60 @@ fn get_best_non_tunnel_route(dst: IpAddr) -> io::Result<Route> {
     Ok(route)
 }
 
-/// The interface, next hop and source address of a route outside of our TUN interface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The local addresses and default routes outside of our TUN interface.
+///
+/// Connlib picks the source IPs for its traffic from these, so it needs to reset when they change.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Egress {
+    addresses: BTreeSet<IpAddr>,
+    ipv4: Option<DefaultRoute>,
+    ipv6: Option<DefaultRoute>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DefaultRoute {
     interface: u32,
     next_hop: Option<IpAddr>,
     source: IpAddr,
 }
 
-/// Returns the IPv4 and IPv6 [`Egress`] of the default routes outside of our TUN interface.
-pub(crate) fn default_egress() -> (Option<Egress>, Option<Egress>) {
-    (
-        egress(Ipv4Addr::UNSPECIFIED.into()),
-        egress(Ipv6Addr::UNSPECIFIED.into()),
-    )
+impl Egress {
+    pub(crate) fn current() -> Self {
+        Self {
+            addresses: local_addresses(),
+            ipv4: default_route(Ipv4Addr::UNSPECIFIED.into()),
+            ipv6: default_route(Ipv6Addr::UNSPECIFIED.into()),
+        }
+    }
 }
 
-fn egress(dst: IpAddr) -> Option<Egress> {
+fn local_addresses() -> BTreeSet<IpAddr> {
+    let adapters = match ipconfig::get_adapters() {
+        Ok(adapters) => adapters,
+        Err(e) => {
+            tracing::debug!("Failed to list network adapters: {e:#}");
+            return BTreeSet::new();
+        }
+    };
+
+    adapters
+        .iter()
+        .filter(|adapter| adapter.oper_status() == ipconfig::OperStatus::IfOperStatusUp)
+        .filter(|adapter| adapter.friendly_name() != TUNNEL_NAME)
+        .flat_map(|adapter| adapter.ip_addresses().iter().copied())
+        .collect()
+}
+
+fn default_route(dst: IpAddr) -> Option<DefaultRoute> {
     let route = match get_best_non_tunnel_route(dst) {
         Ok(route) => route,
         Err(e) => {
-            tracing::debug!(%dst, "No egress route: {e:#}");
+            tracing::debug!(%dst, "No default route: {e:#}");
             return None;
         }
     };
 
-    Some(Egress {
+    Some(DefaultRoute {
         interface: route.original.InterfaceIndex,
         // SAFETY: `NextHop` comes from a route that `GetBestRoute2` filled in.
         next_hop: unsafe { to_ip_addr(route.original.NextHop, dst) },
