@@ -96,12 +96,12 @@ runs:
       run: |
         if [[ -n "${MISE_ENABLE_TOOLS:-}" ]]; then export MISE_ENABLE_TOOLS="$MISE_ENABLE_TOOLS,trivy"; fi
         mise install trivy
-        mise exec trivy -- trivy rootfs --scanners vuln --ignore-unfixed --format sarif --output trivy-mise.sarif "$MISE_SCAN_PATH"
+        mise exec trivy -- trivy rootfs --scanners vuln --ignore-unfixed --format sarif --output "$RUNNER_TEMP/trivy-mise.sarif" "$MISE_SCAN_PATH"
 
     # Code scanning on a private repository needs Code Security, which portal-ops does not have.
     - name: Upload results to GitHub Security tab
       if: ${{ always() && inputs.install == 'true' && !(runner.os == 'Windows' && runner.arch == 'ARM64') && !github.event.repository.private }}
       uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
-        sarif_file: trivy-mise.sarif
+        sarif_file: ${{ runner.temp }}/trivy-mise.sarif
         category: trivy-mise
