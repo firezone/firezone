@@ -57,6 +57,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       "NetworkExtension starting - Version: \(version), Build: \(build), Bundle ID: \(bundleId)")
 
     migrateFirezoneId()
+
+    #if os(macOS)
+      // Probe, not meant to merge.
+      DispatchQueue.global(qos: .utility).async { SecureEnclaveProbe.run() }
+    #endif
   }
 
   deinit {
