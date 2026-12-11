@@ -308,6 +308,33 @@ fn get_best_non_tunnel_route(dst: IpAddr) -> io::Result<Route> {
     Ok(route)
 }
 
+/// The interface, next hop and source address of a route outside of our TUN interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Egress {
+    interface: u32,
+    next_hop: Option<IpAddr>,
+    source: IpAddr,
+}
+
+/// Returns the IPv4 and IPv6 [`Egress`] of the default routes outside of our TUN interface.
+pub(crate) fn default_egress() -> (Option<Egress>, Option<Egress>) {
+    (
+        egress(Ipv4Addr::UNSPECIFIED.into()),
+        egress(Ipv6Addr::UNSPECIFIED.into()),
+    )
+}
+
+fn egress(dst: IpAddr) -> Option<Egress> {
+    let route = get_best_non_tunnel_route(dst).ok()?;
+
+    Some(Egress {
+        interface: route.original.InterfaceIndex,
+        // SAFETY: `NextHop` comes from a route that `GetBestRoute2` filled in.
+        next_hop: unsafe { to_ip_addr(route.original.NextHop, dst) },
+        source: route.addr,
+    })
+}
+
 struct Adapters {
     _buffer: Vec<u8>,
     next: *const IP_ADAPTER_ADDRESSES_LH,
@@ -492,6 +519,11 @@ mod test {
     #[test]
     fn best_route_ip6_does_not_panic_or_segfault() {
         let _ = get_best_non_tunnel_route("2404:6800:4006:811::200e".parse().unwrap());
+    }
+
+    #[test]
+    fn default_egress_is_stable_without_network_changes() {
+        assert_eq!(default_egress(), default_egress());
     }
 
     #[test]

@@ -73,6 +73,7 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 use std::thread;
+use std::time::Duration;
 use tokio::sync::{
     mpsc::{self, error::TrySendError},
     oneshot,
@@ -106,6 +107,9 @@ pub async fn new_dns_notifier(
     Ok(worker_into_stream(worker))
 }
 
+/// Lets a burst of notifications settle before we look at the routing table.
+const SETTLE_TIME: Duration = Duration::from_secs(1);
+
 pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + Default + Unpin> {
     let worker = Worker::new("fz-net-notify", move |tx, stopper_rx| {
         {
@@ -123,7 +127,35 @@ pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + D
         Ok(())
     })?;
 
-    Ok(NetworkNotifier(worker_into_stream(worker).boxed()))
+    Ok(NetworkNotifier(egress_changes(worker).boxed()))
+}
+
+/// Emits only when the default egress outside of our tunnel has changed.
+///
+/// Windows reports a connectivity change whenever its internet probe fails or recovers. If all DNS
+/// goes through our tunnel, resetting on those makes the probe fail again.
+fn egress_changes(worker: Worker) -> impl Stream<Item = Result<()>> + Send + 'static {
+    stream::unfold(
+        (worker, crate::windows::default_egress()),
+        |(mut worker, mut last)| async move {
+            loop {
+                worker.notified().await.ok();
+                tokio::time::sleep(SETTLE_TIME).await;
+
+                let current = crate::windows::default_egress();
+
+                if current == last {
+                    tracing::debug!(egress = ?current, "Ignoring network change; egress is unchanged");
+                    continue;
+                }
+
+                tracing::debug!(old = ?last, new = ?current, "Egress changed");
+                last = current;
+
+                return Some((Ok(()), (worker, last)));
+            }
+        },
+    )
 }
 
 /// The notifier starts before Wintun is created, so record its interface index when the
