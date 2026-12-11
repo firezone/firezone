@@ -49,10 +49,35 @@ defmodule PortalWeb.Actors do
         ],
         loader: &load_actors/2
       )
+      |> Reauthentication.require_recent_sign_in(events: &grants_access?/3)
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
   end
+
+  # Adding a token, adding the actor to a group, or making the actor an admin,
+  # needs a recent sign-in.
+  defp grants_access?(event, params, socket)
+       when event in ["create_user", "create_service_account", "save", "confirm_email_change"] do
+    Map.get(params, "token_expiration") not in [nil, ""] or
+      socket.assigns.actor_group_membership.pending_group_additions != [] or
+      makes_admin?(event, params, socket)
+  end
+
+  defp grants_access?(event, _params, _socket),
+    do: event in ~w[add_pending_group open_add_token_form create_token]
+
+  defp makes_admin?("confirm_email_change", _params, socket),
+    do: makes_admin?("save", %{"actor" => socket.assigns.actor_form.pending_email_change || %{}}, socket)
+
+  defp makes_admin?(event, %{"actor" => %{"type" => "account_admin_user"}}, socket) do
+    case {event, socket.assigns.selected_actor} do
+      {"save", %Actor{type: :account_admin_user}} -> false
+      _creating_or_promoting -> true
+    end
+  end
+
+  defp makes_admin?(_event, _params, _socket), do: false
 
   # New Person Panel — skip type selection, go straight to user form
   def handle_params(params, uri, %{assigns: %{live_action: :new}} = socket) do
@@ -356,6 +381,9 @@ defmodule PortalWeb.Actors do
               |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor.id}"))
 
             {:noreply, socket}
+
+          {:error, :reauthentication_required} ->
+            {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
           {:error, changeset} ->
             {:noreply, assign(socket, actor_form: actor_form_state(to_form(changeset)))}
@@ -899,6 +927,9 @@ defmodule PortalWeb.Actors do
          |> put_flash(:success, flash_message)
          |> LiveTable.reload_live_table!("actors")
          |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor.id}"))}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         {:noreply, assign(socket, actor_form: actor_form_state(to_form(changeset)))}

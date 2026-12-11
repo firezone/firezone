@@ -4087,6 +4087,58 @@ defmodule PortalWeb.OIDCControllerTest do
   # ============================================================================
 
   # Sets up an OIDC provider with the Req.Test mock.
+  describe "signing in again to confirm a sensitive change" do
+    setup %{conn: conn} do
+      account = account_fixture()
+      %{provider: provider} = setup_oidc_provider(account)
+      actor = admin_actor_fixture(account: account, email: unique_email())
+      conn = authorize_conn_with_provider(conn, actor, provider)
+      [previous_session] = Repo.all(Portal.PortalSession)
+      redirect_to = ~p"/#{account}/settings/dns/edit"
+
+      {:ok,
+       account: account,
+       provider: provider,
+       actor: actor,
+       conn: conn,
+       previous_session: previous_session,
+       params: %{"as" => "reauth", "redirect_to" => redirect_to}}
+    end
+
+    test "asks the IdP for a fresh login", ctx do
+      conn = get(ctx.conn, ~p"/#{ctx.account.id}/sign_in/oidc/#{ctx.provider.id}?#{ctx.params}")
+
+      query = conn |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+      assert query["prompt"] == "login"
+      assert oidc_cookie_from_response(conn).params["as"] == "reauth"
+    end
+
+    test "replaces the session and returns to the change", ctx do
+      setup_successful_auth(ctx, ctx.actor)
+      auth_state = build_oidc_auth_state(ctx.account, ctx.provider, params: ctx.params)
+
+      conn = perform_callback(ctx.conn, auth_state)
+
+      assert redirected_to(conn) == ctx.params["redirect_to"]
+      assert [session] = Repo.all(Portal.PortalSession)
+      assert session.id != ctx.previous_session.id
+      assert session.actor_id == ctx.actor.id
+    end
+
+    test "refuses another admin", ctx do
+      other = admin_actor_fixture(account: ctx.account, email: unique_email())
+      setup_successful_auth(ctx, other, sub: "other-admin")
+      auth_state = build_oidc_auth_state(ctx.account, ctx.provider, params: ctx.params)
+
+      conn = perform_callback(ctx.conn, auth_state)
+
+      assert redirected_to(conn) =~ ~p"/#{ctx.account.slug}/sign_in?"
+      assert redirected_to(conn) =~ "as=reauth"
+      assert flash(conn, :error) == PortalWeb.Reauthentication.actor_mismatch_message()
+      assert Repo.all(Portal.PortalSession) == [ctx.previous_session]
+    end
+  end
+
   defp setup_oidc_provider(account, opts \\ []) do
     provider = oidc_provider_fixture(:mock, Keyword.put(opts, :account, account))
     %{provider: provider}

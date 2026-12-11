@@ -1,0 +1,20 @@
+<%= @summary %>
+
+<%= @summary %> in the admin portal of your Firezone account "<%= @account.slug %>" on <%= @occurred_at %>.
+
+This change was made by:
+Admin: <%= @changed_by.email %>
+IP Address: <%= @changed_by.remote_ip %>
+Location: <%= @changed_by.location %>
+User Agent: <%= @changed_by.user_agent %>
+
+Review it here:
+<%= @review_url %>
+
+If you did not expect this change, please contact another account admin or support@firezone.dev immediately.
+
+Thanks,
+The Firezone Team
+
+--
+Turn off these notifications: <%= @unsubscribe_url %>

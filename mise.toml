@@ -6,6 +6,18 @@ monorepo_root = true
 # detected and yanked within 24-48 hours, so a 7-day cooldown blocks the bulk
 # of them at resolution time. Requires mise >= 2026.4.25.
 minimum_release_age = "7d"
+# The root `mise.lock` covers every config root, so it locks the union of the
+# platforms they install on. A tool without a build for one of them needs `os`.
+lockfile_platforms = [
+  "linux-arm64",
+  "linux-arm64-musl",
+  "linux-x64",
+  "linux-x64-musl",
+  "macos-arm64",
+  "macos-x64",
+  "windows-arm64",
+  "windows-x64",
+]
 
 [tools]
 python = "3.11.18"    # Static analysis
@@ -15,8 +27,11 @@ prettier = "3.6.2"    # Formatting
 bats = "1.14.0"       # Bash unit testing
 actionlint = "1.7.12" # Linting GitHub Actions
 uv = "0.13.9"         # CI Python scripts
+trivy = "0.70.0"      # Scanning mise installs and images
 
 [monorepo]
+# One `mise.lock` at the repo root covers every config root below.
+lockfile = true
 config_roots = [
   "elixir",
   "kotlin/android",

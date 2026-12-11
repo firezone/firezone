@@ -81,6 +81,29 @@ defmodule Portal.Authentication.Subject do
     %{subject | attestation: attestation}
   end
 
+  @recent_sign_in_secs 60 * 60
+
+  @doc """
+  How long after signing in to the portal a person may make sensitive changes
+  before they have to sign in again.
+  """
+  @spec recent_sign_in_secs() :: pos_integer()
+  def recent_sign_in_secs, do: @recent_sign_in_secs
+
+  @doc """
+  True for a portal session that signed in too long ago to make a sensitive
+  change. Other credentials never sign in to the portal, so they never need to.
+  """
+  @spec reauthentication_required?(t()) :: boolean()
+  def reauthentication_required?(%__MODULE__{
+        credential: %Credential.PortalSession{authenticated_at: %DateTime{} = authenticated_at}
+      }) do
+    DateTime.diff(DateTime.utc_now(), authenticated_at, :second) >= @recent_sign_in_secs
+  end
+
+  def reauthentication_required?(%__MODULE__{credential: %Credential.PortalSession{}}), do: true
+  def reauthentication_required?(%__MODULE__{}), do: false
+
   # The issuer is a DER-encoded X.509 Name and must be safe for JSON logs.
   defp encode_attestation(:attested_cert_issuer, value), do: Base.encode64(value)
   defp encode_attestation(:attested_at, value), do: DateTime.to_iso8601(value)
