@@ -641,7 +641,10 @@ defmodule Portal.TelemetryTest do
                Portal.Telemetry.authorization_granted(:gateway,
                  iceless_feature_enabled: true,
                  initiator_iceless_capable: true,
-                 receiver_iceless_capable: true
+                 receiver_iceless_capable: true,
+                 psk_fallback_reason: nil,
+                 initiator_endpoint: "client/v4/websocket",
+                 receiver_endpoint: "gateway/v3/websocket"
                )
 
       assert_receive {:authorization_granted, ^test_pid, measurements, metadata}
@@ -652,7 +655,10 @@ defmodule Portal.TelemetryTest do
                receiver: :gateway,
                iceless_feature_enabled: true,
                initiator_iceless_capable: true,
-               receiver_iceless_capable: true
+               receiver_iceless_capable: true,
+               psk_fallback_reason: nil,
+               initiator_endpoint: "client/v4/websocket",
+               receiver_endpoint: "gateway/v3/websocket"
              }
     end
 
@@ -661,7 +667,10 @@ defmodule Portal.TelemetryTest do
                Portal.Telemetry.authorization_granted(:client,
                  iceless_feature_enabled: false,
                  initiator_iceless_capable: true,
-                 receiver_iceless_capable: false
+                 receiver_iceless_capable: false,
+                 psk_fallback_reason: nil,
+                 initiator_endpoint: "client/v4/websocket",
+                 receiver_endpoint: "gateway/v3/websocket"
                )
 
       assert_receive {:authorization_granted, ^test_pid, _measurements, metadata}
@@ -670,7 +679,10 @@ defmodule Portal.TelemetryTest do
                receiver: :client,
                iceless_feature_enabled: false,
                initiator_iceless_capable: true,
-               receiver_iceless_capable: false
+               receiver_iceless_capable: false,
+               psk_fallback_reason: nil,
+               initiator_endpoint: "client/v4/websocket",
+               receiver_endpoint: "gateway/v3/websocket"
              }
     end
 
@@ -679,7 +691,10 @@ defmodule Portal.TelemetryTest do
                Portal.Telemetry.authorization_granted(:gateway,
                  iceless_feature_enabled: nil,
                  initiator_iceless_capable: "yes",
-                 receiver_iceless_capable: true
+                 receiver_iceless_capable: true,
+                 psk_fallback_reason: nil,
+                 initiator_endpoint: "client/v4/websocket",
+                 receiver_endpoint: "gateway/v3/websocket"
                )
 
       assert_receive {:authorization_granted, ^test_pid, _measurements, metadata}
@@ -687,6 +702,33 @@ defmodule Portal.TelemetryTest do
       assert metadata.iceless_feature_enabled == false
       assert metadata.initiator_iceless_capable == false
       assert metadata.receiver_iceless_capable == true
+    end
+
+    test "keeps why the pair didn't derive its own preshared key", %{test_pid: test_pid} do
+      assert :ok =
+               Portal.Telemetry.authorization_granted(:client,
+                 iceless_feature_enabled: false,
+                 initiator_iceless_capable: false,
+                 receiver_iceless_capable: false,
+                 psk_fallback_reason: :receiver_blocked,
+                 initiator_endpoint: "client/v4/websocket",
+                 receiver_endpoint: "device/v1"
+               )
+
+      assert_receive {:authorization_granted, ^test_pid, _measurements, metadata}
+
+      assert metadata.psk_fallback_reason == :receiver_blocked
+      assert metadata.receiver_endpoint == "device/v1"
+    end
+
+    test "raises when a device PSK input is missing" do
+      assert_raise KeyError, fn ->
+        Portal.Telemetry.authorization_granted(:gateway,
+          iceless_feature_enabled: true,
+          initiator_iceless_capable: true,
+          receiver_iceless_capable: true
+        )
+      end
     end
 
     test "raises when an iceless input is missing" do
@@ -709,7 +751,28 @@ defmodule Portal.TelemetryTest do
                    receiver: :gateway,
                    iceless_feature_enabled: true,
                    initiator_iceless_capable: true,
-                   receiver_iceless_capable: true
+                   receiver_iceless_capable: true,
+                   psk_fallback_reason: nil,
+                   initiator_endpoint: "client/v4/websocket",
+                   receiver_endpoint: "gateway/v3/websocket"
+                 },
+                 @config
+               )
+    end
+
+    test "returns :ok for a pair that fell back, from an initiator on an older portal node" do
+      assert :ok =
+               Portal.Telemetry.handle_authorization_metric(
+                 [:portal, :authorization, :granted],
+                 %{count: 1},
+                 %{
+                   receiver: :gateway,
+                   iceless_feature_enabled: false,
+                   initiator_iceless_capable: false,
+                   receiver_iceless_capable: false,
+                   psk_fallback_reason: :missing_key,
+                   initiator_endpoint: nil,
+                   receiver_endpoint: "gateway/v3/channel"
                  },
                  @config
                )
@@ -724,7 +787,10 @@ defmodule Portal.TelemetryTest do
                    receiver: :client,
                    iceless_feature_enabled: false,
                    initiator_iceless_capable: true,
-                   receiver_iceless_capable: true
+                   receiver_iceless_capable: true,
+                   psk_fallback_reason: nil,
+                   initiator_endpoint: "client/v4/websocket",
+                   receiver_endpoint: "gateway/v3/websocket"
                  },
                  @config
                )

@@ -39,6 +39,58 @@ defmodule PortalAPI.Protocol.DevicePskTest do
     end
   end
 
+  @allowing %{
+    disabled: false,
+    account_enabled: true,
+    initiator_capable: true,
+    receiver_capable: true,
+    initiator_blocked: false,
+    receiver_blocked: false,
+    has_key: true
+  }
+
+  describe "mode/1 and fallback_reason/1" do
+    test "use device mode only when every input allows it" do
+      keys = Map.keys(@allowing)
+
+      combinations =
+        Enum.reduce(keys, [%{}], fn key, acc ->
+          for inputs <- acc, value <- [true, false], do: Map.put(inputs, key, value)
+        end)
+
+      assert length(combinations) == 128
+
+      for inputs <- combinations do
+        expected = if inputs == @allowing, do: :device, else: :portal
+        assert DevicePsk.mode(inputs) == expected, "for #{inspect(inputs)}"
+        assert is_nil(DevicePsk.fallback_reason(inputs)) == (expected == :device)
+      end
+    end
+
+    test "name the first input that keeps a pair from device mode" do
+      assert DevicePsk.fallback_reason(@allowing) == nil
+      assert DevicePsk.fallback_reason(%{@allowing | disabled: true}) == :disabled
+      assert DevicePsk.fallback_reason(%{@allowing | account_enabled: false}) == :account_disabled
+      assert DevicePsk.fallback_reason(%{@allowing | initiator_capable: false}) == :initiator_incapable
+      assert DevicePsk.fallback_reason(%{@allowing | receiver_capable: false}) == :receiver_incapable
+      assert DevicePsk.fallback_reason(%{@allowing | initiator_blocked: true}) == :initiator_blocked
+      assert DevicePsk.fallback_reason(%{@allowing | receiver_blocked: true}) == :receiver_blocked
+      assert DevicePsk.fallback_reason(%{@allowing | has_key: false}) == :missing_key
+
+      assert DevicePsk.fallback_reason(%{@allowing | disabled: true, has_key: false}) == :disabled
+    end
+  end
+
+  describe "capable?/1" do
+    test "needs version 1 among the versions" do
+      assert DevicePsk.capable?(MapSet.new([1]))
+      assert DevicePsk.capable?(MapSet.new([1, 2]))
+      refute DevicePsk.capable?(MapSet.new([2]))
+      refute DevicePsk.capable?(MapSet.new())
+      refute DevicePsk.capable?(nil)
+    end
+  end
+
   describe "component/1" do
     test "names gateways and each kind of client" do
       assert DevicePsk.component(%Device{type: :gateway}) == :gateway

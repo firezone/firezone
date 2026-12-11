@@ -77,7 +77,8 @@ defmodule PortalAPI.Client.ChannelTest do
         client_version: client_version,
         attestation: Keyword.get(opts, :attestation),
         trust_anchor_certificate_ids: Keyword.get(opts, :trust_anchor_certificate_ids, []),
-        previous_public_key: Keyword.get(opts, :previous_public_key)
+        previous_public_key: Keyword.get(opts, :previous_public_key),
+        device_psk_versions: Keyword.get(opts, :device_psk_versions, MapSet.new())
       })
       |> subscribe_and_join(channel, "client")
 
@@ -4579,6 +4580,59 @@ defmodule PortalAPI.Client.ChannelTest do
       assert Map.take(received_client, device_fields) == Map.take(client, device_fields)
     end
 
+    test "tells the gateway what decides the device PSK mode", %{
+      dns_resource: resource,
+      dns_resource_policy: policy,
+      membership: membership,
+      client: client,
+      gateway_token: gateway_token,
+      gateway: gateway,
+      global_relay: global_relay,
+      subject: subject
+    } do
+      subject = put_user_agent(subject, "Mac OS/14 apple-client/1.3.0")
+      socket = join_channel(client, subject, device_psk_versions: MapSet.new([1]))
+      assert_push "init", _init_payload
+
+      :ok = Portal.Presence.Relays.connect(global_relay)
+
+      :ok = PG.register(gateway.id)
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+      :ok = PubSub.subscribe(Portal.Sockets.socket_id(gateway_token.id))
+
+      # Prime cache
+      send(socket.channel_pid, %Changes.Change{
+        lsn: System.unique_integer([:positive, :monotonic]),
+        op: :insert,
+        struct: resource
+      })
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: System.unique_integer([:positive, :monotonic]),
+        op: :insert,
+        struct: policy
+      })
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: System.unique_integer([:positive, :monotonic]),
+        op: :insert,
+        struct: membership
+      })
+
+      push(socket, "create_flow", %{
+        "resource_id" => resource.id,
+        "connected_gateway_ids" => []
+      })
+
+      assert_receive {:authorize, {_channel_pid, _ref}, payload}
+
+      assert payload.initiator_device_psk_versions == MapSet.new([1])
+      assert payload.initiator_component == :apple
+      assert payload.initiator_version == "1.3.0"
+      assert payload.initiator_endpoint == "client/v1/channel"
+      assert payload.psk_public_key == nil
+    end
+
     test "ends the authorization when the attesting certificate expires", %{
       account: account,
       group: group,
@@ -7184,7 +7238,10 @@ defmodule PortalAPI.Client.ChannelTest do
                receiver: :client,
                iceless_feature_enabled: true,
                initiator_iceless_capable: true,
-               receiver_iceless_capable: true
+               receiver_iceless_capable: true,
+               psk_fallback_reason: :account_disabled,
+               initiator_endpoint: "client/v1/channel",
+               receiver_endpoint: "client/v1/channel"
              }
     end
 

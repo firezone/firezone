@@ -253,7 +253,7 @@ defmodule PortalAPI.Gateway.Protocol do
   def handle_info({:authorize, {channel_pid, ref}, request}, socket) do
     initiator = request.initiator
 
-    {use_iceless, socket} =
+    {%{use_iceless: use_iceless}, socket} =
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, request)
 
     ref_tuple =
@@ -520,7 +520,7 @@ defmodule PortalAPI.Gateway.Protocol do
   # `initiator_iceless_capable` is always false on the deprecated 1.4 paths:
   # those clients predate the capability handshake, so they can never go ICE-less.
   defp accept_legacy(socket, client_id, resource, attrs) do
-    {_use_iceless, socket} =
+    {_mode, socket} =
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, %{
         initiator: %{id: client_id},
         resource: resource,

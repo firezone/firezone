@@ -539,7 +539,7 @@ defmodule PortalAPI.Device.V1.Channel do
     initiator = request.initiator
     device = socket.assigns.client
 
-    {use_iceless, socket} =
+    {%{use_iceless: use_iceless}, socket} =
       Authorizations.accept(socket, device, socket.assigns.subject.account, request)
 
     site_id = request.resource.site && request.resource.site.id

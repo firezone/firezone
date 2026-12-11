@@ -4509,11 +4509,16 @@ assert site_ids == [site.id]
       gateway_channel_pid = socket.channel_pid
       assert_receive {:authorization_granted, ^gateway_channel_pid, metadata}
 
+      # The request is built by hand without the device PSK fields, as an older portal node
+      # builds it, so the initiator's endpoint is unknown.
       assert metadata == %{
                receiver: :gateway,
                iceless_feature_enabled: false,
                initiator_iceless_capable: true,
-               receiver_iceless_capable: true
+               receiver_iceless_capable: true,
+               psk_fallback_reason: :account_disabled,
+               initiator_endpoint: nil,
+               receiver_endpoint: "gateway/v1/channel"
              }
     end
 

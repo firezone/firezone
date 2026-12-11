@@ -12,6 +12,31 @@ defmodule PortalAPI.Protocol.DevicePsk do
 
   @type component :: :gateway | :headless | :gui | :apple | :android
 
+  @typedoc """
+  What decides whether a pair uses device mode version 1. Each is true when it allows device mode,
+  except `disabled` and the two `blocked` inputs.
+  """
+  @type inputs :: %{
+          disabled: boolean(),
+          account_enabled: boolean(),
+          initiator_capable: boolean(),
+          receiver_capable: boolean(),
+          initiator_blocked: boolean(),
+          receiver_blocked: boolean(),
+          has_key: boolean()
+        }
+
+  @type fallback_reason ::
+          :disabled
+          | :account_disabled
+          | :initiator_incapable
+          | :receiver_incapable
+          | :initiator_blocked
+          | :receiver_blocked
+          | :missing_key
+
+  @version 1
+
   @max_value_bytes 64
   @max_entries 8
 
@@ -42,6 +67,38 @@ defmodule PortalAPI.Protocol.DevicePsk do
       _other -> []
     end
   end
+
+  @doc """
+  Whether a pair uses device mode (`:device`) or the portal's preshared key (`:portal`).
+  """
+  @spec mode(inputs()) :: :device | :portal
+  def mode(inputs) do
+    if fallback_reason(inputs), do: :portal, else: :device
+  end
+
+  @doc """
+  The first input that keeps a pair from device mode, or `nil` when nothing does.
+  """
+  @spec fallback_reason(inputs()) :: fallback_reason() | nil
+  def fallback_reason(%{} = inputs) do
+    cond do
+      inputs.disabled != false -> :disabled
+      inputs.account_enabled != true -> :account_disabled
+      inputs.initiator_capable != true -> :initiator_incapable
+      inputs.receiver_capable != true -> :receiver_incapable
+      inputs.initiator_blocked != false -> :initiator_blocked
+      inputs.receiver_blocked != false -> :receiver_blocked
+      inputs.has_key != true -> :missing_key
+      true -> nil
+    end
+  end
+
+  @doc """
+  Whether a set of versions from `parse_versions/1` includes the one the portal uses.
+  """
+  @spec capable?(term()) :: boolean()
+  def capable?(%MapSet{} = versions), do: MapSet.member?(versions, @version)
+  def capable?(_versions), do: false
 
   @doc """
   The component a device's version belongs to, as `device_psk_blocked_versions` names it.

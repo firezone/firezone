@@ -8,6 +8,7 @@ defmodule PortalAPI.Client.Protocol do
   alias PortalAPI.Client.Views
   alias PortalAPI.MetricsConfig
   alias PortalAPI.Protocol.Authorizations
+  alias PortalAPI.Protocol.DevicePsk
   alias PortalAPI.Protocol.Durability
   alias PortalAPI.Protocol
   alias PortalAPI.Protocol.Relays
@@ -301,7 +302,7 @@ defmodule PortalAPI.Client.Protocol do
     initiator = request.initiator
     client = socket.assigns.client
 
-    {use_iceless, socket} =
+    {%{use_iceless: use_iceless}, socket} =
       Authorizations.accept(socket, client, socket.assigns.subject.account, request)
 
     payload =
@@ -1855,7 +1856,12 @@ defmodule PortalAPI.Client.Protocol do
       preshared_key: secrets.preshared_key,
       ice_credentials: secrets.ice_credentials,
       responder_token: secrets.responder_token,
-      initiator_iceless_capable: socket.assigns.iceless_capable
+      initiator_iceless_capable: socket.assigns.iceless_capable,
+      initiator_device_psk_versions: Map.get(socket.assigns, :device_psk_versions, MapSet.new()),
+      initiator_component: DevicePsk.component(client),
+      initiator_version: client.last_seen_version,
+      initiator_endpoint: Authorizations.endpoint(socket),
+      psk_public_key: nil
     }
   end
 
