@@ -64,6 +64,9 @@ defmodule PortalWeb.Resources do
         ],
         loader: &load_resources/2
       )
+      |> Reauthentication.require_recent_sign_in(
+        events: ~w[open_grant_form submit_grant disable_policy enable_policy]
+      )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
@@ -1128,6 +1131,7 @@ defmodule PortalWeb.Resources do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.resource_grant.postures)
+      |> Postures.put_device_trust(socket.assigns.resource_grant.postures)
 
     result =
       Enum.reduce_while(selected_group_ids, :ok, fn group_id, :ok ->
@@ -1154,6 +1158,9 @@ defmodule PortalWeb.Resources do
          |> assign(resource_grant: base_resource_grant(socket))
          |> assign(resource_ui: base_resource_ui())
          |> LiveTable.reload_live_table!("resources")}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         {:noreply,
@@ -1540,6 +1547,9 @@ defmodule PortalWeb.Resources do
     LiveTable.mark_stale_unless_reflected(socket, "resources", socket.assigns.resources, change)
   end
 
+  defp apply_group_state_change(socket, {:error, :reauthentication_required}),
+    do: {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
   defp apply_group_state_change(socket, {:error, _}) do
     {:noreply, put_flash(socket, :error, "Could not update group access.")}
   end
@@ -1750,7 +1760,7 @@ defmodule PortalWeb.Resources do
     def get_resource(id, subject) do
       from(r in Resource, as: :resources)
       |> where([resources: r], r.id == ^id)
-      |> preload(:site)
+      |> preload_site()
       |> Safe.scoped(subject)
       |> Safe.one()
     end
@@ -1765,9 +1775,20 @@ defmodule PortalWeb.Resources do
     def get_internet_resource(subject) do
       from(r in Resource, as: :resources)
       |> where([resources: r], r.type == :internet)
-      |> preload(:site)
+      |> preload_site()
       |> Safe.scoped(subject)
       |> Safe.one()
+    end
+
+    # Sites are keyed by (account_id, id); joining on the account looks the site up by
+    # its primary key rather than by id alone.
+    defp preload_site(query) do
+      query
+      |> join(:left, [resources: r], s in assoc(r, :site),
+        on: s.account_id == r.account_id,
+        as: :site
+      )
+      |> preload([site: s], site: s)
     end
 
     def count_resources(subject) do
@@ -1964,7 +1985,7 @@ defmodule PortalWeb.Resources do
     def insert_policy(attrs, subject) do
       changeset =
         %Portal.Policy{}
-        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust postures]a)
+        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
         |> validate_required(~w[group_id resource_id]a)
         |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
         |> Portal.Policy.changeset()

@@ -2,6 +2,8 @@ defmodule Portal.Repo.Migrations.DropPlanAndAccountMetrics do
   use Ecto.Migration
 
   def up do
+    execute("SET LOCAL lock_timeout TO '2s'")
+
     drop_if_exists table(:account_metrics)
     drop_if_exists table(:plan_metrics)
   end

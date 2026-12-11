@@ -4,25 +4,22 @@
 //! All call sites recording to the same instrument must use a single, consistent definition.
 //! Individual data points are differentiated through attributes instead.
 
+mod dropped_packets;
+mod packet_count;
+
+pub use dropped_packets::{Direction, DropError, DropReason, DroppedPackets, Interface};
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
+pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
-/// How many packets we have processed.
-pub fn network_packets() -> Counter<u64> {
+/// How many packets we have transferred.
+pub fn network_packet_count() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.network.packets")
-        .with_description("The number of packets processed.")
-        .with_unit("{packet}")
-        .build()
-}
-
-/// How many packets were dropped or discarded.
-pub fn network_packet_dropped() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.network.dropped")
-        .with_description("Count of packets that are dropped or discarded")
+        .u64_counter("connlib.network.packet.count")
+        .with_description("The number of packets transferred.")
         .with_unit("{packet}")
         .build()
 }
@@ -66,9 +63,9 @@ pub fn network_send_blocked_duration() -> Histogram<f64> {
 /// How many packets we have processed in a single syscall.
 ///
 /// The batch is the syscall: one packet per record means the IO path is not batching at all.
-pub fn network_packets_batch_count() -> Histogram<u64> {
+pub fn network_packet_batch_count() -> Histogram<u64> {
     connlib_meter()
-        .u64_histogram("connlib.network.packets.batch_count")
+        .u64_histogram("connlib.network.packet.batch_count")
         .with_description("How many packets we have processed in a single syscall.")
         .with_unit("{packet}")
         // Small batches are by far the most common, so keep unit steps over the range a single
@@ -85,27 +82,74 @@ pub fn network_packets_batch_count() -> Histogram<u64> {
         .build()
 }
 
-/// How many connected flow sockets were evicted from the socket pool's cache.
+/// How long a connected flow socket lived, from its creation until it left the socket pool.
 ///
-/// Only recorded on Apple, the only platform with per-destination flow sockets. Rebinding
-/// on a network change discards the whole pool and does not count; this measures cache
-/// churn - sockets displaced to make room for another pair.
-pub fn flow_socket_evictions() -> Counter<u64> {
+/// Only recorded on Apple, the only platform with per-destination flow sockets. Sockets
+/// displaced to make room for another pair carry `error.type=evicted`; those discarded with
+/// the whole pool (e.g. rebinding on a network change) carry none.
+pub fn flow_socket_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.flow_sockets.evicted")
-        .with_description(
-            "Number of connected flow sockets evicted from the socket pool's cache to make room for another pair.",
-        )
-        .with_unit("{socket}")
+        .f64_histogram("connlib.flow_socket.duration")
+        .with_description("How long a connected flow socket lived, by the reason it was removed.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0,
+            21_600.0, 43_200.0, 86_400.0,
+        ])
         .build()
 }
 
-/// Round-trip time of a request to a relay.
-pub fn relay_rtt() -> Histogram<f64> {
+/// For how long the session has been running, split into time awake and asleep, to turn counts of rare events into rates per device-hour.
+pub struct Uptime {
+    counter: Counter<u64>,
+    counted_until: jiff::Timestamp,
+    asleep: Duration,
+}
+
+impl Uptime {
+    pub fn new(now: jiff::Timestamp) -> Self {
+        Self {
+            counter: connlib_meter()
+                .u64_counter("connlib.uptime")
+                .with_description(
+                    "For how long the session has been running, by whether the system was awake or asleep.",
+                )
+                .with_unit("s")
+                .build(),
+            counted_until: now,
+            asleep: Duration::ZERO,
+        }
+    }
+
+    /// Adds the whole seconds since the last call, counting `late_by` as asleep.
+    pub fn record(&mut self, now: jiff::Timestamp, late_by: Duration) {
+        let (awake, asleep) = self.advance(now, late_by);
+
+        self.counter
+            .add(awake, &[KeyValue::new("connlib.uptime.state", "awake")]);
+        self.counter
+            .add(asleep, &[KeyValue::new("connlib.uptime.state", "asleep")]);
+    }
+
+    /// Returns the whole seconds awake and asleep not yet counted.
+    fn advance(&mut self, now: jiff::Timestamp, late_by: Duration) -> (u64, u64) {
+        let total = now.duration_since(self.counted_until).as_secs().max(0) as u64;
+        self.counted_until += jiff::SignedDuration::from_secs(total as i64);
+
+        self.asleep += late_by;
+        let asleep = self.asleep.as_secs().min(total);
+        self.asleep -= Duration::from_secs(asleep);
+
+        (total - asleep, asleep)
+    }
+}
+
+/// Duration of a request to a relay, from its first transmission until its response.
+pub fn relay_request_duration() -> Histogram<f64> {
     connlib_meter()
-        .f64_histogram("connlib.relay.rtt")
+        .f64_histogram("connlib.relay.request.duration")
         .with_description(
-            "Round-trip time of a request to a relay, measured from its first transmission.",
+            "Duration of a request to a relay, from its first transmission until its response.",
         )
         .with_unit("s")
         .with_boundaries(vec![
@@ -115,30 +159,47 @@ pub fn relay_rtt() -> Histogram<f64> {
         .build()
 }
 
-/// Number of relay allocations that were freed, by reason.
-pub fn relay_allocations_freed() -> Counter<u64> {
+/// How long a relay allocation lasted, from its first request until it is freed.
+pub fn relay_allocation_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.relay.allocation.freed")
-        .with_description("Number of relay allocations that were freed, by reason.")
-        .with_unit("{allocation}")
+        .f64_histogram("connlib.relay.allocation.duration")
+        .with_description("How long a relay allocation lasted, by the reason it was freed.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0, 604_800.0,
+        ])
         .build()
 }
 
-/// Number of errors encountered while processing a packet batch.
-pub fn tunnel_errors() -> Counter<u64> {
+/// Number of successful connections to the portal.
+pub fn portal_connects() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("tunnel.error")
-        .with_description("Number of errors encountered while processing a packet batch.")
-        .with_unit("{error}")
+        .u64_counter("connlib.portal.connect")
+        .with_description("Number of successful connections to the portal.")
+        .with_unit("{connection}")
         .build()
 }
 
-/// Number of portal connection hiccups by cause.
-pub fn portal_connection_hiccups() -> Counter<u64> {
+/// Number of attempts to connect to the portal that failed, by cause.
+pub fn portal_connect_failures() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.portal.connection.hiccup")
-        .with_description("Number of portal connection hiccups by cause.")
-        .with_unit("{hiccup}")
+        .u64_counter("connlib.portal.connect.failure")
+        .with_description("Number of attempts to connect to the portal that failed, by cause.")
+        .with_unit("{failure}")
+        .build()
+}
+
+/// How long a portal connection lasted, recorded when it ends.
+pub fn portal_connection_duration() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.portal.connection.duration")
+        .with_description("How long a portal connection lasted, by the reason it ended.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0, 604_800.0,
+        ])
         .build()
 }
 
@@ -177,11 +238,11 @@ pub fn socket_rebinds() -> Counter<u64> {
         .build()
 }
 
-/// How long a connection took to establish, from its creation until it can send packets.
+/// How long a connection took to establish or fail, from its creation until it can send packets or fails.
 pub fn connection_setup_duration() -> Histogram<f64> {
     connlib_meter()
         .f64_histogram("connlib.connection.setup.duration")
-        .with_description("Time from creating a connection until it is established.")
+        .with_description("Time from creating a connection until it is established or fails.")
         .with_unit("s")
         .with_boundaries(vec![
             0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0, 30.0, 60.0,
@@ -189,12 +250,16 @@ pub fn connection_setup_duration() -> Histogram<f64> {
         .build()
 }
 
-/// Number of connections that failed, by reason.
-pub fn connection_failed() -> Counter<u64> {
+/// How long an established connection lasted, from its first completed WireGuard handshake until it ends.
+pub fn connection_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.connection.failed")
-        .with_description("Number of connections that failed, by reason.")
-        .with_unit("{connection}")
+        .f64_histogram("connlib.connection.duration")
+        .with_description("How long an established connection lasted, by the reason it ended.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0,
+        ])
         .build()
 }
 
@@ -296,20 +361,6 @@ impl<const N: usize> Clone for QueueDepth<N> {
             enqueued: AtomicU32::new(0),
         }
     }
-}
-
-/// The number of buffers allocated in a buffer pool.
-pub fn buffer_count() -> UpDownCounter<i64> {
-    buffer_count_with(&connlib_meter())
-}
-
-/// [`buffer_count`] recorded through the given `meter` rather than the global meter.
-pub fn buffer_count_with(meter: &Meter) -> UpDownCounter<i64> {
-    meter
-        .i64_up_down_counter("connlib.buffer.count")
-        .with_description("The number of buffers allocated in the pool.")
-        .with_unit("{buffers}")
-        .build()
 }
 
 /// Duration of a single event-loop poll.
@@ -428,4 +479,33 @@ fn connlib_meter() -> Meter {
 
 fn relay_meter() -> Meter {
     opentelemetry::global::meter("relay")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn uptime_counts_late_alarms_as_asleep() {
+        let start = jiff::Timestamp::UNIX_EPOCH;
+        let mut uptime = Uptime::new(start);
+
+        assert_eq!(
+            uptime.advance(start + Duration::from_millis(1500), Duration::ZERO),
+            (1, 0)
+        );
+        // Suspended for 1h, so the next alarm fired late.
+        assert_eq!(
+            uptime.advance(
+                start + Duration::from_millis(3_602_000),
+                Duration::from_secs(3600)
+            ),
+            (1, 3600)
+        );
+        assert_eq!(
+            uptime.advance(start + Duration::from_millis(3_603_000), Duration::ZERO),
+            (1, 0)
+        );
+    }
 }

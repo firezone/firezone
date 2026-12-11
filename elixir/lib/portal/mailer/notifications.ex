@@ -187,9 +187,74 @@ defmodule Portal.Mailer.Notifications do
     |> render_body(__MODULE__, :account_deletion_completed, account: account)
   end
 
+  def sensitive_change_email(
+        account,
+        notification,
+        action,
+        count,
+        changed_by,
+        %DateTime{} = occurred_at,
+        %Actor{type: :account_admin_user} = admin
+      ) do
+    summary = sensitive_change_summary(notification, action, count)
+
+    default_email()
+    |> subject(summary)
+    |> reply_to("support@firezone.dev")
+    |> to(admin.email)
+    |> with_account_id(account.id)
+    |> render_body(__MODULE__, :sensitive_change,
+      account: account,
+      summary: summary,
+      changed_by: changed_by,
+      occurred_at: Calendar.strftime(occurred_at, "%B %-d, %Y at %H:%M UTC"),
+      review_url: sensitive_change_url(account, notification),
+      unsubscribe_url: unsubscribe_url(admin, notification)
+    )
+  end
+
   # Staff-authored HTML only, see Portal.Ops.queue_product_announcement/3.
   # sobelow_skip ["XSS.Raw"]
   defp announcement_html(html_body), do: Phoenix.HTML.raw(html_body)
+
+  defp sensitive_change_summary(:account_slug, _action, _count), do: "The account slug was changed"
+  defp sensitive_change_summary(:dns_settings, _action, _count), do: "The DNS settings were changed"
+  defp sensitive_change_summary(:admins, :created, 1), do: "An admin was added"
+  defp sensitive_change_summary(:admins, :created, count), do: "#{count} admins were added"
+  defp sensitive_change_summary(:admins, _action, 1), do: "A user was made an admin"
+  defp sensitive_change_summary(:admins, _action, count), do: "#{count} users were made admins"
+
+  defp sensitive_change_summary(notification, action, 1),
+    do: "#{sensitive_change_thing(notification, 1)} was #{action}"
+
+  defp sensitive_change_summary(notification, action, count),
+    do: "#{count} #{sensitive_change_thing(notification, count)} were #{action}"
+
+  defp sensitive_change_thing(:trust_anchors, 1), do: "A trust anchor"
+  defp sensitive_change_thing(:trust_anchors, _count), do: "trust anchors"
+  defp sensitive_change_thing(:auth_providers, 1), do: "An authentication provider"
+  defp sensitive_change_thing(:auth_providers, _count), do: "authentication providers"
+  defp sensitive_change_thing(:directories, 1), do: "A directory"
+  defp sensitive_change_thing(:directories, _count), do: "directories"
+  defp sensitive_change_thing(:api_tokens, 1), do: "An API token"
+  defp sensitive_change_thing(:api_tokens, _count), do: "API tokens"
+  defp sensitive_change_thing(:service_account_tokens, 1), do: "A service account token"
+  defp sensitive_change_thing(:service_account_tokens, _count), do: "service account tokens"
+  defp sensitive_change_thing(:gateway_tokens, 1), do: "A Gateway token"
+  defp sensitive_change_thing(:gateway_tokens, _count), do: "Gateway tokens"
+  defp sensitive_change_thing(:policies, 1), do: "A policy"
+  defp sensitive_change_thing(:policies, _count), do: "policies"
+
+  defp sensitive_change_url(account, :trust_anchors), do: url(~p"/#{account}/settings/trust_anchors")
+  defp sensitive_change_url(account, :auth_providers), do: url(~p"/#{account}/settings/authentication")
+  defp sensitive_change_url(account, :directories), do: url(~p"/#{account}/settings/directory_sync")
+  defp sensitive_change_url(account, :account_slug), do: url(~p"/#{account}/settings/account")
+  defp sensitive_change_url(account, :dns_settings), do: url(~p"/#{account}/settings/dns")
+  defp sensitive_change_url(account, :api_tokens), do: url(~p"/#{account}/settings/api_clients")
+  defp sensitive_change_url(account, :service_account_tokens), do: url(~p"/#{account}/service_accounts")
+  defp sensitive_change_url(account, :gateway_tokens), do: url(~p"/#{account}/sites")
+  defp sensitive_change_url(account, :policies), do: url(~p"/#{account}/policies")
+  defp sensitive_change_url(account, :admins), do: url(~p"/#{account}/actors")
 
   defp unsubscribe_url(actor, notification) do
     url(~p"/#{actor.account_id}/unsubscribe/#{UnsubscribeToken.sign(actor, notification)}")

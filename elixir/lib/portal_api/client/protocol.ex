@@ -206,9 +206,17 @@ defmodule PortalAPI.Client.Protocol do
   ##### Forwarding replies from the gateway to the client #####
   #############################################################
 
-  def handle_info({tag, %{type: :gateway, id: gateway_id}, candidates}, socket)
-      when tag in [:ice_candidates, :invalidate_ice_candidates] do
-    Protocol.push(socket, Atom.to_string(tag), %{gateway_id: gateway_id, candidates: candidates})
+  def handle_info({:ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+    Protocol.push(socket, "gateway_ice_candidates", %{gateway_id: gateway_id, candidates: candidates})
+    {:noreply, socket}
+  end
+
+  def handle_info({:invalidate_ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+    Protocol.push(socket, "invalidate_gateway_ice_candidates", %{
+      gateway_id: gateway_id,
+      candidates: candidates
+    })
+
     {:noreply, socket}
   end
 
@@ -386,11 +394,8 @@ defmodule PortalAPI.Client.Protocol do
     handle_info(:disconnect, socket)
   end
 
-  # A CA revoked a certificate. The session is only cut if it is the one this
-  # connection actually presented: the device columns the sync job matched on
-  # record the last certificate a device ever showed, so a device that attested
-  # once and has since been connecting without a certificate would otherwise be
-  # dropped over a certificate it is not using.
+  # A CA revoked the certificate this connection presented. It arrives through
+  # the certificate group the channel joined at registration.
   #
   # Its authorizations go too. The tunnel is being torn down either way, so the
   # client has to re-authorize on its next connect regardless, and nothing else
@@ -416,13 +421,12 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  # A connection that joins after the first one of a Client that keeps its first connection,
-  # past the check at connect, is told to close.
+  # Another user's connection to a Client without a key that joins after this one, past the
+  # check at connect, is told to close.
   def handle_info({_ref, :join, client_id, pids}, socket)
       when client_id == socket.assigns.client.id do
-    if registration(socket) == :first_wins do
-      for pid <- pids, pid != self(), do: send(pid, :duplicate_connection)
-    end
+    same_user = PG.members(PG.device_actor_key(client_id, socket.assigns.subject.actor.id))
+    for pid <- pids, pid != self(), pid not in same_user, do: send(pid, :duplicate_connection)
 
     {:noreply, socket}
   end
@@ -432,15 +436,7 @@ defmodule PortalAPI.Client.Protocol do
     Session.close_transport(socket)
   end
 
-  # A Client before 1.6.0 connected with the same device id. A connection that keeps its first
-  # connection stays and closes the newcomer when it joins. Any other connection ends.
-  def handle_info(:replaced, socket) do
-    if registration(socket) == :first_wins do
-      {:noreply, socket}
-    else
-      handle_info(:disconnect, socket)
-    end
-  end
+  def handle_info({:superseded, other}, socket), do: Session.handle_superseded(other, socket)
 
   def handle_info({:DOWN, _ref, :process, pid, _reason}, socket) do
     case Session.monitored(socket, pid) do
@@ -495,8 +491,12 @@ defmodule PortalAPI.Client.Protocol do
         }
       )
 
-    dispatch_failed_policy_authorizations(failed)
-    dispatch_confirmed_policy_authorizations(entries, failed)
+    failed_ids = MapSet.new(failed, fn {attrs, _snapshot} -> attrs.id end)
+    written = Enum.reject(entries, fn {attrs, _snapshot} -> MapSet.member?(failed_ids, attrs.id) end)
+    lapsed = delete_lapsed_policy_authorizations(written)
+
+    dispatch_failed_policy_authorizations(failed ++ lapsed)
+    dispatch_confirmed_policy_authorizations(entries, failed ++ lapsed)
 
     if failed != [] do
       Logger.warning(
@@ -504,8 +504,68 @@ defmodule PortalAPI.Client.Protocol do
       )
     end
 
-    inserted
+    inserted - length(lapsed)
   end
+
+  # A grant is decided on the channel's cache, which can still hold a policy, resource or device
+  # state that a change has since replaced, and it is written up to a flush later. The change's
+  # own delete runs after that change commits, so a grant it missed was written after the change
+  # and this check, run after the write, sees it.
+  defp delete_lapsed_policy_authorizations([]), do: []
+
+  defp delete_lapsed_policy_authorizations(entries) do
+    attrs_list = Enum.map(entries, fn {attrs, _snapshot} -> attrs end)
+    current = Database.grant_inputs(attrs_list)
+    departed = departed_pool_receivers(attrs_list, current)
+
+    lapsed =
+      Enum.filter(entries, fn {attrs, _snapshot} = entry ->
+        MapSet.member?(departed, attrs.id) or lapsed_grant?(entry, current)
+      end)
+
+    :ok = Database.delete_policy_authorizations_by_id(Enum.map(lapsed, fn {attrs, _snapshot} -> attrs end))
+    lapsed
+  end
+
+  defp lapsed_grant?({_attrs, nil}, _current), do: true
+
+  defp lapsed_grant?({attrs, snapshot}, current) do
+    case Map.get(current, attrs.id) do
+      %{policy_disabled?: false} = inputs ->
+        not same_time?(inputs.policy_updated_at, snapshot.policy_updated_at) or
+          not same_time?(inputs.resource_updated_at, snapshot.resource_updated_at) or
+          (snapshot.device_verified? and is_nil(inputs.device_verified_at))
+
+      _disabled_or_gone ->
+        true
+    end
+  end
+
+  # A pool grant also lapses when its receiver has left the pool, as when its user leaves the
+  # pool's group. Pools that hold each asker's own devices are left to the device's users.
+  defp departed_pool_receivers(attrs_list, current) do
+    attrs_list
+    |> Enum.flat_map(&shared_pool_grant(&1, Map.get(current, &1.id)))
+    |> Enum.group_by(fn {pool, _attrs} -> pool end, fn {_pool, attrs} -> attrs end)
+    |> Enum.flat_map(fn {{account_id, criteria}, pool_attrs} ->
+      members = Database.pool_members(account_id, criteria, Enum.map(pool_attrs, & &1.receiving_device_id))
+      for attrs <- pool_attrs, not MapSet.member?(members, attrs.receiving_device_id), do: attrs.id
+    end)
+    |> MapSet.new()
+  end
+
+  defp shared_pool_grant(attrs, %{resource_type: :device_pool, criteria: criteria}) do
+    if Portal.Resource.DeviceMembershipCriteria.per_actor?(criteria) do
+      []
+    else
+      [{{attrs.account_id, criteria}, attrs}]
+    end
+  end
+
+  defp shared_pool_grant(_attrs, _inputs), do: []
+
+  defp same_time?(%DateTime{} = left, %DateTime{} = right), do: DateTime.compare(left, right) == :eq
+  defp same_time?(_left, _right), do: false
 
   defp dispatch_failed_policy_authorizations(failed) do
     for {attrs, _metadata} <- failed do
@@ -876,6 +936,7 @@ defmodule PortalAPI.Client.Protocol do
       policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
       case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+             metadata: grant_snapshot(socket, attrs),
              dispatch: fn ->
                PG.deliver(
                  gateway.id,
@@ -958,6 +1019,7 @@ defmodule PortalAPI.Client.Protocol do
       policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
       case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+             metadata: grant_snapshot(socket, attrs),
              dispatch: fn ->
                PG.deliver(
                  gateway.id,
@@ -1246,6 +1308,7 @@ defmodule PortalAPI.Client.Protocol do
         policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
         case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+               metadata: grant_snapshot(socket, attrs),
                dispatch: fn ->
                  PG.deliver(
                    gateway.id,
@@ -1663,6 +1726,7 @@ defmodule PortalAPI.Client.Protocol do
     policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
     case Portal.Queue.enqueue(Portal.Queue.name(:policy_authorization_queue), attrs,
+           metadata: grant_snapshot(socket, attrs),
            dispatch: fn ->
              PG.deliver(
                target_client_id,
@@ -1858,6 +1922,8 @@ defmodule PortalAPI.Client.Protocol do
         protocol_version: protocol_version(socket)
       )
 
+    :ok = delete_lapsed_authorizations(socket, cache)
+
     # Hydrate the policy_authorizations caches so the channel can react to filter
     # changes and policy_authorization deletions for resources another client has been
     # authorized to access via this one.
@@ -1893,6 +1959,21 @@ defmodule PortalAPI.Client.Protocol do
 
       {:noreply, socket}
     end
+  end
+
+  # A grant was made for the connection that asked for it. One whose policy does not
+  # hold for this connection, such as one from another network, is deleted, and the
+  # delete tells its gateway to drop it.
+  defp delete_lapsed_authorizations(socket, cache) do
+    %{client: client, subject: subject} = socket.assigns
+    auth_provider_id = Credential.auth_provider_id(subject.credential)
+
+    conforming_policy_ids =
+      for {id, policy} <- cache.policies,
+          {:ok, _expires_at} <- [Portal.Policies.Evaluator.ensure_policy_conforms(policy, client, auth_provider_id)],
+          do: Ecto.UUID.load!(id)
+
+    Database.delete_lapsed_policy_authorizations(client, conforming_policy_ids)
   end
 
   defp init(socket, resources, relays) do
@@ -2054,47 +2135,6 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  # X.509 AUTH PROVIDERS
-
-  defp handle_change(
-         %Change{
-           op: :update,
-           old_struct: %Portal.X509.AuthProvider{
-             id: auth_provider_id,
-             is_disabled: false
-           },
-           struct: %Portal.X509.AuthProvider{
-             id: auth_provider_id,
-             is_disabled: true
-           }
-         },
-         %{
-           assigns: %{
-             subject: %{
-               credential: %Credential.X509{auth_provider_id: auth_provider_id}
-             }
-           }
-         } = socket
-       ) do
-    handle_info(:disconnect, socket)
-  end
-
-  defp handle_change(
-         %Change{
-           op: :delete,
-           old_struct: %Portal.X509.AuthProvider{id: auth_provider_id}
-         },
-         %{
-           assigns: %{
-             subject: %{
-               credential: %Credential.X509{auth_provider_id: auth_provider_id}
-             }
-           }
-         } = socket
-       ) do
-    handle_info(:disconnect, socket)
-  end
-
   # ACCOUNTS
 
   defp handle_change(
@@ -2239,7 +2279,8 @@ Relays.render(relays, relay_owner(socket)),
              group_id: old_group_id,
              conditions: old_conditions,
              postures: old_postures,
-             device_trust: old_device_trust
+             device_trust: old_device_trust,
+             trust_anchor_ids: old_trust_anchor_ids
            },
            struct: %Portal.Policy{
              resource_id: resource_id,
@@ -2247,6 +2288,7 @@ Relays.render(relays, relay_owner(socket)),
              conditions: conditions,
              postures: postures,
              device_trust: device_trust,
+             trust_anchor_ids: trust_anchor_ids,
              is_disabled: is_disabled
            }
          } = change,
@@ -2254,7 +2296,7 @@ Relays.render(relays, relay_owner(socket)),
        )
        when old_resource_id != resource_id or old_group_id != group_id or
               old_conditions != conditions or old_postures != postures or
-              old_device_trust != device_trust do
+              old_device_trust != device_trust or old_trust_anchor_ids != trust_anchor_ids do
     # TODO: Optimization
     # Breaking update - process this as a delete and then create to make our lives easier.
     # We could be smarter here and process the individual side effects more cleverly to avoid
@@ -2548,6 +2590,24 @@ Relays.render(relays, relay_owner(socket)),
   # `:allow_access` and any later `:reject_access` (from the Queue's
   # `:on_failed` callback when the insert fails FK) share a sender pid, so the
   # gateway sees them in send order.
+  # The versions a grant was decided on, which the flush compares against current state.
+  defp grant_snapshot(socket, attrs) do
+    %{cache: cache, client: client} = socket.assigns
+
+    %{
+      policy_updated_at: cached_updated_at(cache.policies, attrs.policy_id),
+      resource_updated_at: cached_updated_at(cache.resources, attrs.resource_id),
+      device_verified?: not is_nil(client.verified_at)
+    }
+  end
+
+  defp cached_updated_at(cached, id) do
+    case Map.get(cached, Ecto.UUID.dump!(id)) do
+      %{updated_at: updated_at} -> updated_at
+      nil -> nil
+    end
+  end
+
   defp policy_authorization_attrs(
          policy_authorization_id,
          %Portal.Device{
@@ -2753,14 +2813,21 @@ Relays.render(relays, relay_owner(socket)),
       {:joined, socket, previous_pid} ->
         :ok = register_device(socket)
         :ok = PG.join(socket.assigns.subject.credential.id)
+        :ok = join_certificate(socket)
 
-        # The account CDC subscription is already active. Checking current state
-        # after subscribing closes the connect race: an earlier change is seen
-        # here, while a later one arrives through the CDC-derived broadcast.
+        # The account CDC subscription and the certificate group are already
+        # joined. Checking current state after that closes the connect race: an
+        # earlier change is seen here, while a later one is delivered.
         cond do
-          not x509_session_enabled?(socket) -> handle_info(:disconnect, socket)
-          not trust_anchor_kept?(socket) -> Session.close_transport(socket)
-          true -> register_session(socket, previous_pid)
+          not trust_anchor_kept?(socket) ->
+            Session.close_transport(socket)
+
+          certificate_revoked?(socket) ->
+            %{issuer: issuer, serial: serial} = socket.assigns.attestation
+            handle_info({:certificate_revoked, issuer, serial}, socket)
+
+          true ->
+            register_session(socket, previous_pid)
         end
 
       result ->
@@ -2768,54 +2835,34 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  # A Client without a key from 1.6.0 keeps its first connection: a connection that finds
-  # another already there closes itself, and two that join at once both close. A Client with a
-  # key replaces its other connections. An older Client replaces the older Clients' connections.
+  # A Client without a key keeps the first connection against other users: a connection that
+  # finds another user's already there closes itself, and two that join at once both close. It
+  # replaces the same user's connections, so a roam or a restart reconnects at once. A Client with
+  # a key replaces its other connections.
+  defp register_device(%{assigns: %{client: %{key_hash: nil, id: client_id}}} = socket) do
+    register_per_user(socket, client_id, socket.assigns.subject.actor.id)
+  end
+
   defp register_device(socket) do
-    client_id = socket.assigns.client.id
+    :ok = PG.join(socket.assigns.client.id)
+    Session.supersede(socket, PG.members(socket.assigns.client.id))
+  end
 
-    case registration(socket) do
-      :first_wins ->
-        :ok = PG.join(client_id)
-        {_ref, members} = PG.monitor(client_id)
+  defp register_per_user(socket, client_id, actor_id) do
+    actor_key = PG.device_actor_key(client_id, actor_id)
+    # Joined before the device group, so the members notified of this join see whose it is.
+    :ok = PG.join(actor_key)
+    :ok = PG.join(client_id)
+    {_ref, _members} = PG.monitor(client_id)
 
-        if Enum.any?(members, &(&1 != self())) do
-          send(self(), :duplicate_connection)
-        end
-
-        :ok
-
-      :replace ->
-        :ok = PG.join(client_id)
-        for pid <- PG.members(client_id), pid != self(), do: send(pid, :duplicate_connection)
-        :ok
-
-      :newest_wins ->
-        for pid <- PG.members(client_id), pid != self(), do: send(pid, :replaced)
-        PG.join(client_id)
+    if PG.other_actor_members(client_id, actor_id) == [] do
+      Session.supersede(socket, PG.members(actor_key))
+    else
+      send(self(), :duplicate_connection)
     end
-  end
 
-  defp registration(%{assigns: %{client: client, client_version: version}}) do
-    cond do
-      not is_nil(client.key_hash) -> :replace
-      Portal.Version.client_first_connection_wins?(client, version) -> :first_wins
-      true -> :newest_wins
-    end
+    :ok
   end
-
-  defp x509_session_enabled?(%{
-         assigns: %{
-           subject: %{
-             actor: %{id: actor_id},
-             credential: %Credential.X509{auth_provider_id: auth_provider_id}
-           }
-         }
-       }) do
-    Database.x509_session_enabled?(auth_provider_id, actor_id)
-  end
-
-  defp x509_session_enabled?(_socket), do: true
 
   defp expire_attestation(%{assigns: %{client: %{attested?: true, attested_until: %DateTime{} = attested_until}}} = socket) do
     if DateTime.compare(DateTime.utc_now(), attested_until) == :gt do
@@ -2829,7 +2876,6 @@ Relays.render(relays, relay_owner(socket)),
 
   defp expire_attestation(socket), do: socket
 
-  defp certificate_session?(%{assigns: %{subject: %{credential: %Credential.X509{}}}}), do: true
   defp certificate_session?(socket), do: not is_nil(socket.assigns[:attestation])
 
   defp trust_anchor_kept?(%{assigns: %{trust_anchor_certificate_ids: [_ | _] = ids}} = socket),
@@ -2856,19 +2902,12 @@ Relays.render(relays, relay_owner(socket)),
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deletion or certificate revocation sent while the scope was down
-  # missed its PG delivery.
+  # A token deletion sent while the scope was down missed its PG delivery.
   defp register_session(socket, _current_pid) do
-    cond do
-      not client_token_kept?(socket) ->
-        handle_info(:disconnect, socket)
-
-      certificate_revoked?(socket) ->
-        %{issuer: issuer, serial: serial} = socket.assigns.attestation
-        handle_info({:certificate_revoked, issuer, serial}, socket)
-
-      true ->
-        {:noreply, socket}
+    if client_token_kept?(socket) do
+      {:noreply, socket}
+    else
+      handle_info(:disconnect, socket)
     end
   end
 
@@ -2881,6 +2920,11 @@ Relays.render(relays, relay_owner(socket)),
     do: Database.certificate_revoked?(socket.assigns.client.account_id, issuer, serial)
 
   defp certificate_revoked?(_socket), do: false
+
+  defp join_certificate(%{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket),
+    do: PG.join(PG.certificate_key(socket.assigns.client.account_id, issuer, serial))
+
+  defp join_certificate(_socket), do: :ok
 
   defp track_presence(socket) do
     range = proto_range(socket)
@@ -3082,21 +3126,8 @@ Relays.render(relays, relay_owner(socket)),
   end
 
   defmodule Database do
-    import Ecto.Query, only: [from: 2, dynamic: 1]
+    import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
     alias Portal.Resource.DeviceMembershipCriteria
-
-    def x509_session_enabled?(auth_provider_id, actor_id) do
-      from(auth_provider in Portal.X509.AuthProvider,
-        join: actor in Portal.Actor,
-        on: actor.account_id == auth_provider.account_id,
-        where: auth_provider.id == ^auth_provider_id,
-        where: auth_provider.is_disabled == false,
-        where: actor.id == ^actor_id,
-        where: actor.is_disabled == false
-      )
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
-    end
 
     def fetch_device_with_actor_and_account(%Device{} = client) do
       from(device in Device,
@@ -3124,6 +3155,77 @@ Relays.render(relays, relay_owner(socket)),
 
     # Nothing else clears these when a channel stops, so a cut session would
     # otherwise leave its grants behind.
+    def delete_lapsed_policy_authorizations(client, conforming_policy_ids) do
+      {_count, nil} =
+        from(a in Portal.PolicyAuthorization,
+          where: a.account_id == ^client.account_id,
+          where: a.initiating_device_id == ^client.id,
+          where: a.policy_id not in ^conforming_policy_ids
+        )
+        |> Portal.Safe.unscoped()
+        |> Portal.Safe.delete_all()
+
+      :ok
+    end
+
+    def grant_inputs(attrs_list) do
+      ids_by_account = Enum.group_by(attrs_list, & &1.account_id, & &1.id)
+
+      conditions =
+        Enum.reduce(ids_by_account, dynamic(false), fn {account_id, ids}, acc ->
+          dynamic([a], ^acc or (a.account_id == ^account_id and a.id in ^ids))
+        end)
+
+      from(a in Portal.PolicyAuthorization,
+        join: p in Portal.Policy,
+        on: p.account_id == a.account_id and p.id == a.policy_id,
+        join: r in Portal.Resource,
+        on: r.account_id == a.account_id and r.id == a.resource_id,
+        join: d in Device,
+        on: d.account_id == a.account_id and d.id == a.initiating_device_id,
+        where: ^conditions,
+        select:
+          {a.id,
+           %{
+             policy_disabled?: p.is_disabled,
+             policy_updated_at: p.updated_at,
+             resource_updated_at: r.updated_at,
+             resource_type: r.type,
+             criteria: r.device_membership_criteria,
+             device_verified_at: d.verified_at
+           }}
+      )
+      |> Portal.Safe.unscoped()
+      |> Portal.Safe.all()
+      |> Map.new()
+    end
+
+    def pool_members(account_id, criteria, device_ids) do
+      from(d in Device, as: :devices, where: d.account_id == ^account_id and d.id in ^device_ids, select: d.id)
+      |> DeviceMembershipCriteria.where_members(criteria, :all)
+      |> Portal.Safe.unscoped()
+      |> Portal.Safe.all()
+      |> MapSet.new()
+    end
+
+    def delete_policy_authorizations_by_id([]), do: :ok
+
+    def delete_policy_authorizations_by_id(attrs_list) do
+      ids_by_account = Enum.group_by(attrs_list, & &1.account_id, & &1.id)
+
+      conditions =
+        Enum.reduce(ids_by_account, dynamic(false), fn {account_id, ids}, acc ->
+          dynamic([a], ^acc or (a.account_id == ^account_id and a.id in ^ids))
+        end)
+
+      {_count, nil} =
+        from(a in Portal.PolicyAuthorization, where: ^conditions)
+        |> Portal.Safe.unscoped()
+        |> Portal.Safe.delete_all()
+
+      :ok
+    end
+
     def delete_policy_authorizations(client) do
       from(a in Portal.PolicyAuthorization,
         where: a.account_id == ^client.account_id,

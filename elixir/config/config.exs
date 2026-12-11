@@ -129,7 +129,6 @@ config :portal, Portal.ChangeLogs.Consumer,
     oidc_auth_providers
     email_otp_auth_providers
     userpass_auth_providers
-    x509_auth_providers
     entra_directories
     okta_directories
     google_directories
@@ -201,7 +200,6 @@ config :portal, Portal.Changes.Consumer,
     oidc_auth_providers
     email_otp_auth_providers
     userpass_auth_providers
-    x509_auth_providers
     entra_directories
     okta_directories
     google_directories
@@ -701,8 +699,7 @@ config :portal, PortalAPI.Sockets.RateLimit,
   capacity: 1
 
 # Device certificates per token and per account. Each one is a Key Vault signature, and the
-# vault's limit is shared by every account in the region. A device asks about every two months,
-# and ephemeral devices that share a token ask at every start.
+# vault's limit is shared by every account in the region. A device asks about every two months.
 config :portal, PortalAPI.DeviceCertificateController,
   token_refill_rate: 1,
   token_capacity: 60,

@@ -17,9 +17,9 @@ use clap::Parser;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
-use phoenix_channel::PhoenixChannel;
-use phoenix_channel::get_user_agent;
-use phoenix_channel::{DeviceInfo, LoginUrl};
+use portal_socket::PortalSocket;
+use portal_socket::get_user_agent;
+use portal_socket::{DeviceInfo, LoginUrl};
 use secrecy::SecretString;
 use std::{
     net::IpAddr,
@@ -212,7 +212,7 @@ fn main() {
 }
 
 fn try_main() -> Result<()> {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow!("Failed to install default crypto provider"))?;
 
@@ -308,7 +308,7 @@ fn try_main() -> Result<()> {
     let mut dns_controller = DnsController { dns_control_method };
     // Deactivate Firezone DNS control in case the system or Tunnel service crashed
     // and we need to recover. <https://github.com/firezone/firezone/issues/4899>
-    dns_controller.deactivate()?;
+    dns_controller.deactivate();
 
     let rt = async_runtime::current_thread()?;
 
@@ -392,17 +392,15 @@ fn try_main() -> Result<()> {
             }
         });
 
-        // The Headless Client will bail out here if there's no Internet, because `PhoenixChannel` will try to
+        // The Headless Client will bail out here if there's no Internet, because `PortalSocket` will try to
         // resolve the portal host and fail. This is intentional behavior. The Headless Client should always be running under a manager like `systemd` or Windows' Service Controller,
         // so when it fails it will be restarted with backoff. `systemd` can additionally make us wait
         // for an Internet connection if it launches us at startup.
         // When running interactively, it is useful for the user to see that we can't reach the portal.
-        let portal = PhoenixChannel::disconnected(
+        let portal = PortalSocket::disconnected(
             url,
-            Some(token),
+            token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
-            "client",
-            (),
             move || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(max_partition_time)
@@ -428,7 +426,7 @@ fn try_main() -> Result<()> {
             Arc::new(UdpSocketFactory::default()),
             portal,
             config,
-            metrics_exporter,
+            metrics_exporter.handle(),
         );
 
         analytics::new_session(firezone_id.clone(), cli.api_url.to_string());
@@ -523,8 +521,12 @@ fn try_main() -> Result<()> {
 
         drop(session);
 
-        // Drain the event-stream to allow the event-loop to gracefully shutdown.
-        let _ = tokio::time::timeout(Duration::from_secs(1), event_stream.drain()).await;
+        // Drain the event-stream to allow the event-loop to gracefully shutdown, then flush the metrics.
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            event_stream.drain().await;
+            metrics_exporter.await;
+        })
+        .await;
 
         telemetry::stop();
 

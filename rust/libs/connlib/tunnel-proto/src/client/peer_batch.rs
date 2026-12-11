@@ -1,5 +1,5 @@
+use jiff::Timestamp;
 use std::net::SocketAddr;
-use std::time::Instant;
 
 use anyhow::Result;
 use connlib_model::ClientOrGatewayId;
@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 
 use super::ClientState;
 use crate::batch::BatchingKey;
-use crate::{FailedToDecapsulate, packet_kind};
+use crate::{DropReason, FailedToDecapsulate};
 
 /// The decision taken for the first packet of a flow in a [`PeerBatch`], reused for the rest.
 pub(super) struct Decision {
@@ -34,7 +34,7 @@ pub struct PeerBatch<'a> {
     packets: snownet::CommittedBatch<ClientOrGatewayId>,
     local: SocketAddr,
     from: SocketAddr,
-    now: Instant,
+    now: Timestamp,
     /// The routing decisions of the flows seen so far.
     decisions: SmallVec<[Decision; 2]>,
     closed: bool,
@@ -46,7 +46,7 @@ impl<'a> PeerBatch<'a> {
         packets: snownet::CommittedBatch<ClientOrGatewayId>,
         local: SocketAddr,
         from: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Self {
         Self {
             state,
@@ -73,9 +73,9 @@ impl Iterator for PeerBatch<'_> {
             Ok(Some(packet)) => packet,
             Ok(None) => return Some(Ok(None)),
             Err(e) => {
-                return Some(Err(
-                    e.context(FailedToDecapsulate(packet_kind::Kind::Wireguard))
-                ));
+                return Some(Err(e
+                    .context(DropReason::DecapsulationFailed)
+                    .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))));
             }
         };
 

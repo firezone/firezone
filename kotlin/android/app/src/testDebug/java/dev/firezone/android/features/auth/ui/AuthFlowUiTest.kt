@@ -32,7 +32,7 @@ class AuthFlowUiTest {
 
         val outcome = session.complete(fabricatedAuthCallback("a-different-state"))
 
-        assertEquals(AuthCallbackOutcome.Error("Invalid state parameter"), outcome)
+        assertEquals(AuthCallbackOutcome.Unsolicited("Invalid state parameter"), outcome)
     }
 
     private companion object {

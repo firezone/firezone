@@ -39,4 +39,9 @@ defmodule Portal.Changes.Hooks.TrustAnchorCertificatesTest do
       old_struct: %TrustAnchorCertificate{id: ^certificate_id}
     }
   end
+
+  test "does not broadcast a deleted system certificate", %{data: data} do
+    assert :ok = on_delete(4, Map.put(data, "system", true))
+    refute_receive %Change{}
+  end
 end

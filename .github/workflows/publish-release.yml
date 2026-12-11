@@ -62,8 +62,6 @@ jobs:
           echo "major_version=$MAJOR_VERSION" >> "$GITHUB_OUTPUT"
           echo "major_minor_version=$MAJOR_MINOR_VERSION" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Set up Docker Buildx
-        uses: ./.github/actions/setup-buildx
       - name: Pull and push
         run: |
           set -xe
@@ -202,7 +200,7 @@ jobs:
           version=${release_name#"$COMPONENT"-}
           echo "version=$version" >> "$GITHUB_OUTPUT"
           scripts/open-version-bump-pr.sh "$COMPONENT" "$version"
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:
@@ -226,8 +224,15 @@ jobs:
   # The website half of the version bump (changelog entry + displayed version
   # markers) lives in firezone/website. Notify it of the publish; its
   # open-version-bump-pr workflow runs that repo's scripts/bump-versions.sh
-  # and opens the PR there.
+  # and opens the PR there. It waits for every artifact the website points
+  # users to, so a failed publish never reaches the website.
   notify-website:
+    needs:
+      - publish-docker-images
+      - publish-nix-cache
+      - regenerate-apt-index
+      - regenerate-rpm-index
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -238,7 +243,7 @@ jobs:
           - apple-client
           - android-client
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:

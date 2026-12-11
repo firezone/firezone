@@ -24,7 +24,7 @@ jobs:
       contents: write # release-drafter needs to create/update releases
     env:
       # mark:next-apple-version
-      RELEASE_NAME: apple-client-1.5.25
+      RELEASE_NAME: apple-client-1.6.0
     steps:
       - name: Set release metadata
         id: release-metadata
@@ -59,7 +59,7 @@ jobs:
       matrix:
         protocol: [tcp, quic]
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
           client-id: ${{ vars.BOT_CLIENT_ID }}
@@ -340,9 +340,9 @@ jobs:
     # Skip builds on CD (push to main) - only needed for PR validation and releases
     if: github.event_name != 'push'
     needs: update-release-draft
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
-      XCODE_VERSION: "26.2"
+      XCODE_VERSION: "27.2"
     permissions:
       contents: write # for attaching the build artifacts to the release
       id-token: write # OIDC auth
@@ -356,10 +356,10 @@ jobs:
             build-script: scripts/build/ios-appstore.sh
             upload-script: scripts/upload/app-store-connect.sh
             # mark:next-apple-version
-            artifact-file: "firezone-ios-client-1.5.25.ipa"
+            artifact-file: "firezone-ios-client-1.6.0.ipa"
             platform: iOS
             # mark:next-apple-version
-            release-name: apple-client-1.5.25
+            release-name: apple-client-1.6.0
 
           - job_name: build-macos-appstore
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
@@ -373,11 +373,11 @@ jobs:
             build-script: scripts/build/macos-standalone.sh
             upload-script: scripts/upload/github-release.sh
             # mark:next-apple-version
-            artifact-file: "firezone-macos-client-1.5.25.dmg"
+            artifact-file: "firezone-macos-client-1.6.0.dmg"
             # mark:next-apple-version
-            pkg-artifact-file: "firezone-macos-client-1.5.25.pkg"
+            pkg-artifact-file: "firezone-macos-client-1.6.0.pkg"
             # mark:next-apple-version
-            release-name: apple-client-1.5.25
+            release-name: apple-client-1.6.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

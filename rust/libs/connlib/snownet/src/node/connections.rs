@@ -4,7 +4,7 @@ use std::{
     hash::Hash,
     iter, mem,
     net::SocketAddr,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -12,11 +12,12 @@ use deadline_map::{DeadlineMap, PollTimeout};
 use fast_random_state::FastRandomState;
 use ip_packet::IpPacket;
 use is::stun::{StunMessage, TransId};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Event,
     node::{
-        Connection, ConnectionState, Transmit, allocations::Allocations,
+        Connection, Transmit, allocations::Allocations,
         inflight_stun_requests::InflightStunRequests,
     },
 };
@@ -38,10 +39,10 @@ pub struct Connections<TId, RId> {
     validated_paths: ValidatedPaths<TId>,
     contested_addresses: opentelemetry::metrics::Counter<u64>,
 
-    disconnected_ids: HashMap<TId, Instant, FastRandomState>,
-    disconnected_public_keys: HashMap<[u8; 32], Instant, FastRandomState>,
-    disconnected_tunnel_ids: HashMap<sanstun::TunnelId, Instant, FastRandomState>,
-    disconnected_ufrags: HashMap<String, Instant, FastRandomState>,
+    disconnected_ids: HashMap<TId, Timestamp, FastRandomState>,
+    disconnected_public_keys: HashMap<[u8; 32], Timestamp, FastRandomState>,
+    disconnected_tunnel_ids: HashMap<sanstun::TunnelId, Timestamp, FastRandomState>,
+    disconnected_ufrags: HashMap<String, Timestamp, FastRandomState>,
 }
 
 /// The Frostlink connections that validated a path to each remote socket.
@@ -121,14 +122,25 @@ where
     TId: Eq + Hash + Copy + Ord + fmt::Display,
     RId: Copy + Eq + Hash + PartialEq + Ord + fmt::Debug + fmt::Display,
 {
-    const RECENT_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+    const RECENT_DISCONNECT_TIMEOUT: SignedDuration = SignedDuration::from_secs(5);
 
-    pub(crate) fn remove_established(&mut self, id: &TId, now: Instant) -> Option<Connection<RId>> {
-        let connection = self
+    pub(crate) fn remove_established(
+        &mut self,
+        id: &TId,
+        now: Timestamp,
+    ) -> Option<Connection<RId>> {
+        let mut connection = self
             .established
             .remove(id)
             .or_else(|| self.closing.remove(id).map(|(c, _)| c))?;
+        connection.last_now = now;
+        self.forget(id, &connection, now);
 
+        Some(connection)
+    }
+
+    /// Removes the indices of a removed connection and remembers it as recently disconnected.
+    fn forget(&mut self, id: &TId, connection: &Connection<RId>, now: Timestamp) {
         self.established_by_tunnel_id
             .remove(&connection.tunnel.id());
         if let Some(ufrag) = connection.agent.local_ufrag() {
@@ -144,12 +156,10 @@ where
         if let Some(ufrag) = connection.agent.local_ufrag() {
             self.disconnected_ufrags.insert(ufrag.to_owned(), now);
         }
-
-        Some(connection)
     }
 
     /// Closes the connection to `id` and sends `goodbye` to the peer.
-    pub(crate) fn close(&mut self, id: TId, goodbye: IpPacket, now: Instant) -> Result<()> {
+    pub(crate) fn close(&mut self, id: TId, goodbye: IpPacket, now: Timestamp) -> Result<()> {
         let connection = self
             .established
             .remove(&id)
@@ -169,7 +179,7 @@ where
     pub(crate) fn remove_closing(
         &mut self,
         filter: impl Fn(&Connection<RId>) -> bool,
-        now: Instant,
+        now: Timestamp,
     ) {
         let ids = self
             .closing
@@ -188,7 +198,7 @@ where
         transmits: &mut VecDeque<Transmit>,
         events: &mut VecDeque<Event<TId, RId>>,
         inflight_stun_requests: &mut InflightStunRequests<TId>,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.reindex();
 
@@ -228,56 +238,63 @@ where
             }
         }
 
-        for (&cid, (connection, goodbye)) in self.closing.iter_mut() {
-            if now >= goodbye.deadline {
-                tracing::debug!(id = %cid, state = %connection.state, index = %connection.tunnel.id(), "Connection closed proactively (failed to send goodbye in time)");
-                connection.state = ConnectionState::Failed;
-                continue;
-            }
-
-            connection.handle_timeout(
-                cid,
-                now,
-                allocations,
-                transmits,
-                &mut VecDeque::new(),
-                inflight_stun_requests,
-                &mut ValidatedPaths::default(),
-            );
-
-            // The goodbye may have to wait for a channel binding or a handshake, e.g. when
-            // the peer's handshake response arrived but it has not confirmed the session yet.
-            let Ok(socket) = connection.ready_socket(cid) else {
-                continue;
-            };
-
-            let encrypted = connection
-                .encapsulate(cid, socket, &goodbye.packet, now, allocations)
-                .and_then(|batch| {
-                    let Some(batch) = batch else {
-                        return Ok(None);
-                    };
-
-                    let transmit = batch.encrypt_single(&goodbye.packet)?;
-
-                    Ok(Some(transmit))
-                });
-
-            let transmit = match encrypted {
-                Ok(Some(transmit)) => transmit,
-                Ok(None) => {
-                    tracing::debug!(%cid, "Cannot send goodbye yet");
-                    continue;
+        let closed = self
+            .closing
+            .extract_if(|&cid, (connection, goodbye)| {
+                if now >= goodbye.deadline {
+                    tracing::debug!(id = %cid, state = %connection.state, index = %connection.tunnel.id(), "Connection closed proactively (failed to send goodbye in time)");
+                    connection.last_now = now;
+                    return true;
                 }
-                Err(e) => {
-                    tracing::debug!(%cid, "Cannot send goodbye yet: {e:#}");
-                    continue;
-                }
-            };
 
-            transmits.push_back(transmit);
-            tracing::info!(%cid, "Connection closed proactively (sent goodbye)");
-            connection.state = ConnectionState::Failed;
+                connection.handle_timeout(
+                    cid,
+                    now,
+                    allocations,
+                    transmits,
+                    &mut VecDeque::new(),
+                    inflight_stun_requests,
+                    &mut ValidatedPaths::default(),
+                );
+
+                // The goodbye may have to wait for a channel binding or a handshake, e.g. when
+                // the peer's handshake response arrived but it has not confirmed the session yet.
+                let Ok(socket) = connection.ready_socket(cid) else {
+                    return false;
+                };
+
+                let encrypted = connection
+                    .encapsulate(cid, socket, &goodbye.packet, now, allocations)
+                    .and_then(|batch| {
+                        let Some(batch) = batch else {
+                            return Ok(None);
+                        };
+
+                        let transmit = batch.encrypt_single(&goodbye.packet)?;
+
+                        Ok(Some(transmit))
+                    });
+
+                let transmit = match encrypted {
+                    Ok(Some(transmit)) => transmit,
+                    Ok(None) => {
+                        tracing::debug!(%cid, "Cannot send goodbye yet");
+                        return false;
+                    }
+                    Err(e) => {
+                        tracing::debug!(%cid, "Cannot send goodbye yet: {e:#}");
+                        return false;
+                    }
+                };
+
+                transmits.push_back(transmit);
+                tracing::info!(%cid, "Connection closed proactively (sent goodbye)");
+                true
+            })
+            .collect::<Vec<_>>();
+
+        for (cid, (connection, _)) in closed {
+            self.forget(&cid, &connection, now);
         }
 
         self.reindex();
@@ -287,7 +304,7 @@ where
     /// Soft-resets all connections for a roam.
     ///
     /// The roam restarts all allocations, so every connection waits for a relay again.
-    pub(crate) fn reset_for_roam(&mut self, now: Instant) -> usize {
+    pub(crate) fn reset_for_roam(&mut self, now: Timestamp) -> usize {
         let mut num_connections = 0;
 
         for (cid, conn) in self.iter_mut() {
@@ -341,7 +358,7 @@ where
         self.established.iter_mut()
     }
 
-    pub(crate) fn get_mut(&mut self, id: &TId, now: Instant) -> Result<&mut Connection<RId>> {
+    pub(crate) fn get_mut(&mut self, id: &TId, now: Timestamp) -> Result<&mut Connection<RId>> {
         let connection = self
             .established
             .get_mut(id)
@@ -357,7 +374,7 @@ where
     pub(crate) fn get_established_mut_by_tunnel_id(
         &mut self,
         tunnel_id: sanstun::TunnelId,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(TId, &mut Connection<RId>)> {
         let id = *self
             .established_by_tunnel_id
@@ -374,7 +391,7 @@ where
     pub(crate) fn get_established_mut_by_public_key(
         &mut self,
         key: [u8; 32],
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(TId, &mut Connection<RId>)> {
         let has_key = |c: &Connection<RId>| c.tunnel.remote_static_public().as_bytes() == &key;
 
@@ -399,7 +416,7 @@ where
         &mut self,
         message: &StunMessage,
         inflight_stun_requests: &mut InflightStunRequests<TId>,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(TId, &mut Connection<RId>)> {
         if message.is_binding_request() {
             let (ufrag, _) = message
@@ -435,7 +452,7 @@ where
     fn get_mut_including_closing(
         &mut self,
         id: &TId,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<&mut Connection<RId>> {
         if let Some(connection) = self.established.get_mut(id) {
             return Ok(connection);
@@ -483,7 +500,7 @@ where
         !self.established.is_empty() && self.established.values().all(|c| c.agent.is_frostlink())
     }
 
-    pub(crate) fn poll_timeout(&mut self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.reindex();
 
         iter::empty()
@@ -528,7 +545,7 @@ where
         });
     }
 
-    fn remove_failed(&mut self, events: &mut VecDeque<Event<TId, RId>>, now: Instant) {
+    fn remove_failed(&mut self, events: &mut VecDeque<Event<TId, RId>>, now: Timestamp) {
         self.remove_closing(Connection::is_failed, now);
 
         for id in mem::take(&mut self.failed) {
@@ -566,7 +583,7 @@ where
 }
 
 impl<RId> PollTimeout for Connection<RId> {
-    fn poll_timeout(&mut self) -> Option<Instant> {
+    fn poll_timeout(&mut self) -> Option<Timestamp> {
         Connection::poll_timeout(self)
     }
 }
@@ -574,21 +591,21 @@ impl<RId> PollTimeout for Connection<RId> {
 #[derive(Debug)]
 struct Goodbye {
     packet: IpPacket,
-    deadline: Instant,
+    deadline: Timestamp,
 }
 
 #[derive(Debug)]
 pub struct UnknownConnection {
     kind: &'static str,
     id: String,
-    disconnected_for: Option<Duration>,
+    disconnected_for: Option<SignedDuration>,
 }
 
 impl UnknownConnection {
     fn by_id<TId>(
         id: TId,
-        disconnected_ids: &HashMap<TId, Instant, FastRandomState>,
-        now: Instant,
+        disconnected_ids: &HashMap<TId, Timestamp, FastRandomState>,
+        now: Timestamp,
     ) -> Self
     where
         TId: fmt::Display + Eq + Hash,
@@ -604,8 +621,8 @@ impl UnknownConnection {
 
     fn by_tunnel_id(
         id: sanstun::TunnelId,
-        disconnected_tunnel_ids: &HashMap<sanstun::TunnelId, Instant, FastRandomState>,
-        now: Instant,
+        disconnected_tunnel_ids: &HashMap<sanstun::TunnelId, Timestamp, FastRandomState>,
+        now: Timestamp,
     ) -> Self {
         Self {
             id: id.to_string(),
@@ -618,8 +635,8 @@ impl UnknownConnection {
 
     fn by_public_key(
         key: [u8; 32],
-        disconnected_public_keys: &HashMap<[u8; 32], Instant, FastRandomState>,
-        now: Instant,
+        disconnected_public_keys: &HashMap<[u8; 32], Timestamp, FastRandomState>,
+        now: Timestamp,
     ) -> Self {
         Self {
             id: into_u256(key).to_string(),
@@ -632,8 +649,8 @@ impl UnknownConnection {
 
     fn by_local_ufrag(
         key: &str,
-        disconnected_ufrags: &HashMap<String, Instant, FastRandomState>,
-        now: Instant,
+        disconnected_ufrags: &HashMap<String, Timestamp, FastRandomState>,
+        now: Timestamp,
     ) -> Self {
         Self {
             id: key.to_owned(),
@@ -654,22 +671,6 @@ impl UnknownConnection {
 
     pub fn recently_disconnected(&self) -> bool {
         self.disconnected_for.is_some()
-    }
-
-    /// The error message without the ID, which may be chosen by an unauthenticated peer.
-    pub fn metric_label(&self) -> &'static str {
-        match (self.kind, self.recently_disconnected()) {
-            ("id", false) => "No connection for id",
-            ("id", true) => "No connection for id (recently disconnected)",
-            ("tunnel id", false) => "No connection for tunnel id",
-            ("tunnel id", true) => "No connection for tunnel id (recently disconnected)",
-            ("public key", false) => "No connection for public key",
-            ("public key", true) => "No connection for public key (recently disconnected)",
-            ("ufrag", false) => "No connection for ufrag",
-            ("ufrag", true) => "No connection for ufrag (recently disconnected)",
-            ("STUN trans ID", _) => "No connection for STUN trans ID",
-            (_, _) => "No connection",
-        }
     }
 }
 
@@ -703,16 +704,18 @@ mod tests {
 
     use crate::{
         IceConfig, RelaySocket,
-        node::{ConnectionState, allocations::Allocations},
+        node::{ConnectionFailure, ConnectionState, allocations::Allocations},
     };
     use stun_codec::rfc5389::attributes::{Realm, Username};
 
     use super::*;
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test]
     fn explicitly_removed_connection() {
         let mut connections = Connections::default();
-        let mut now = Instant::now();
+        let mut now = T0;
 
         let (id, idx, key) = insert_dummy_connection(&mut connections);
 
@@ -732,11 +735,12 @@ mod tests {
     #[test]
     fn failed_connection() {
         let mut connections = Connections::default();
-        let mut now = Instant::now();
+        let mut now = T0;
 
         let (id, idx, key) = insert_dummy_connection(&mut connections);
 
-        connections.get_mut(&id, now).unwrap().state = ConnectionState::Failed;
+        connections.get_mut(&id, now).unwrap().state =
+            ConnectionState::Failed(ConnectionFailure::IceTimeout);
         handle_timeout(&mut connections, now);
         now += Duration::from_secs(1);
 
@@ -768,19 +772,18 @@ mod tests {
     fn connection_without_relay_gets_one_once_available() {
         let mut connections: Connections<u32, u32> = Connections::default();
         let mut allocations: Allocations<u32> = Allocations::for_test();
-        let now = Instant::now();
 
         let conn = new_connection(Some(1), [1u8; 32]);
         connections.insert_established(1, conn);
 
         connections.clear_relays(std::iter::once(1u32));
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, None);
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, None);
 
-        add_sampleable_allocation(&mut allocations, 2, now);
-        handle_timeout_with_allocations(&mut connections, &mut allocations, now);
+        add_sampleable_allocation(&mut allocations, 2, T0);
+        handle_timeout_with_allocations(&mut connections, &mut allocations, T0);
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, Some(2));
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, Some(2));
     }
 
     #[test]
@@ -789,23 +792,22 @@ mod tests {
         // must not stay pinned to relays that no longer exist.
         let mut connections: Connections<u32, u32> = Connections::default();
         let mut allocations: Allocations<u32> = Allocations::for_test();
-        let now = Instant::now();
 
         let mut conn = new_connection(Some(1), [1u8; 32]);
         conn.agent = crate::agent::Agent::frostlink();
         connections.insert_established(1, conn);
 
-        connections.reset_for_roam(now);
+        connections.reset_for_roam(T0);
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, None);
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, None);
 
-        add_sampleable_allocation(&mut allocations, 2, now);
-        handle_timeout_with_allocations(&mut connections, &mut allocations, now);
+        add_sampleable_allocation(&mut allocations, 2, T0);
+        handle_timeout_with_allocations(&mut connections, &mut allocations, T0);
 
-        assert_eq!(connections.get_mut(&1, now).unwrap().relay, Some(2));
+        assert_eq!(connections.get_mut(&1, T0).unwrap().relay, Some(2));
     }
 
-    fn add_sampleable_allocation(allocations: &mut Allocations<u32>, rid: u32, now: Instant) {
+    fn add_sampleable_allocation(allocations: &mut Allocations<u32>, rid: u32, now: Timestamp) {
         allocations.upsert(
             rid,
             RelaySocket::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 3478 + rid as u16)),
@@ -818,14 +820,14 @@ mod tests {
         allocations.receive_binding_response(&rid, Duration::from_millis(20), now);
     }
 
-    fn handle_timeout(connections: &mut Connections<u32, u32>, now: Instant) {
+    fn handle_timeout(connections: &mut Connections<u32, u32>, now: Timestamp) {
         handle_timeout_with_allocations(connections, &mut Allocations::for_test(), now);
     }
 
     fn handle_timeout_with_allocations(
         connections: &mut Connections<u32, u32>,
         allocations: &mut Allocations<u32>,
-        now: Instant,
+        now: Timestamp,
     ) {
         connections.handle_timeout(
             allocations,
@@ -854,7 +856,7 @@ mod tests {
         id: u32,
         idx: sanstun::TunnelId,
         key: sanstun::PublicKey,
-        now: Instant,
+        now: Timestamp,
         is_recently_disconnected: bool,
     ) {
         // Get by ID
@@ -886,17 +888,19 @@ mod tests {
     }
 
     fn new_connection(relay: Option<u32>, key: [u8; 32]) -> Connection<u32> {
-        let tunnel =
-            sanstun::Interface::new(Zeroizing::new(random()), Instant::now(), Duration::ZERO)
-                .new_tunnel(
-                    sanstun::PublicKey::from(key),
-                    sanstun::TunnelConfig::default(),
-                    Instant::now(),
-                )
-                .unwrap();
+        let tunnel = sanstun::Interface::new(Zeroizing::new(random()), Timestamp::UNIX_EPOCH)
+            .new_tunnel(
+                sanstun::PublicKey::from(key),
+                sanstun::TunnelConfig::default(),
+                Timestamp::UNIX_EPOCH,
+            )
+            .unwrap();
 
         Connection {
-            agent: crate::agent::Agent::ice(IceAgent::new(is::IceCreds::new())),
+            agent: crate::agent::Agent::ice(
+                IceAgent::new(is::IceCreds::new()),
+                crate::test_anchor(),
+            ),
             tunnel,
             preshared_key: sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
             remote_pub_key: sanstun::PublicKey::from(rand::random::<[u8; 32]>()),
@@ -906,12 +910,15 @@ mod tests {
                 wg_buffer: AllocRingBuffer::new(1),
             },
             disconnected_at: None,
-            intent_sent_at: Instant::now(),
+            intent_sent_at: T0,
             candidate_timeout: None,
             first_handshake_completed_at: None,
             default_ice_config: IceConfig::client_default(),
             idle_ice_config: IceConfig::client_idle(),
             poll_timeout_cache: Default::default(),
+            last_now: T0,
+            connection_duration: otel_instruments::connection_duration(),
+            connection_setup_duration: otel_instruments::connection_setup_duration(),
         }
     }
 }

@@ -6,6 +6,7 @@ license = { workspace = true }
 
 [dependencies]
 ip-packet = { workspace = true }
+jiff = { workspace = true }
 sanstun = { workspace = true }
 tracing = { workspace = true }
 

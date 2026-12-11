@@ -13,6 +13,8 @@ defmodule PortalAPI.Schemas.PoolMember do
                :actor_id,
                :attested?,
                :attested_until,
+               :certificate_until,
+               :trust_anchor_ids,
                :token_id,
                :device_serial,
                :device_uuid,
@@ -47,8 +49,8 @@ defmodule PortalAPI.Schemas.PoolMember do
                :type,
                :updated_at,
                :verified_at,
-               :ephemeral,
-               :key_hash
+               :key_hash,
+               :enrolled_token_id
              ]}
     OpenApiSpex.schema(%{
       title: "PoolMember",

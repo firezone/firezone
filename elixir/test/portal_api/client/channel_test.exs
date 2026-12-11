@@ -10,7 +10,6 @@ defmodule PortalAPI.Client.ChannelTest do
 
   import Portal.AccountFixtures
   import Portal.ActorFixtures
-  import Portal.AuthProviderFixtures
   import Portal.DeviceFixtures
   import Portal.GroupFixtures
   import Portal.IdentityFixtures
@@ -45,6 +44,7 @@ defmodule PortalAPI.Client.ChannelTest do
       end)
 
     session_ref = Keyword.get_lazy(opts, :session_ref, fn -> make_ref() end)
+    attested_until = Keyword.get_lazy(opts, :attested_until, fn -> attested_until(opts) end)
 
     # Apply the connection snapshot onto the Device struct to match what
     # Socket.connect does
@@ -62,7 +62,9 @@ defmodule PortalAPI.Client.ChannelTest do
         last_seen_version: client_version,
         last_seen_at: DateTime.utc_now(),
         attested?: Keyword.get(opts, :attested?, false),
-        attested_until: Keyword.get_lazy(opts, :attested_until, fn -> attested_until(opts) end),
+        attested_until: attested_until,
+        certificate_until: Keyword.get(opts, :certificate_until, attested_until),
+        trust_anchor_ids: Keyword.get(opts, :trust_anchor_ids, []),
         posture: Keyword.get(opts, :posture, %{})
     }
 
@@ -149,40 +151,6 @@ defmodule PortalAPI.Client.ChannelTest do
 
   defp put_user_agent(subject, user_agent) do
     %{subject | context: %{subject.context | user_agent: user_agent}}
-  end
-
-  defp assert_x509_account_disable_disconnects_channel(
-         %{account: account, client: client, subject: subject},
-         channel
-       ) do
-    Process.flag(:trap_exit, true)
-    provider = x509_provider_fixture(account: account, is_disabled: false)
-
-    credential = %Portal.Authentication.Credential.X509{
-      id: Ecto.UUID.generate(),
-      auth_provider_id: provider.id
-    }
-
-    join_channel(client, %{subject | credential: credential}, channel: channel)
-    assert_push "init", _init_payload
-
-    account |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
-
-    old_data = %{
-      "id" => account.id,
-      "is_disabled" => false
-    }
-
-    assert :ok =
-             Portal.Changes.Hooks.Accounts.on_update(
-               1,
-               old_data,
-               %{old_data | "is_disabled" => true}
-             )
-
-    assert_push "disconnect", %{reason: "token_expired"}
-    assert_receive :socket_drain
-    assert_receive {:EXIT, _pid, :shutdown}
   end
 
   defp gateway_authorization_generation(channel_pid, resource_id) do
@@ -426,6 +394,90 @@ defmodule PortalAPI.Client.ChannelTest do
 
       dns_resource_id = dns_resource.id
       assert_push "resource_deleted", ^dns_resource_id
+    end
+
+    test "deletes the grants whose policy does not hold for this connection", %{
+      account: account,
+      actor: actor,
+      group: group,
+      membership: membership,
+      client: client,
+      subject: subject,
+      site: site,
+      gateway: gateway,
+      dns_resource: dns_resource,
+      dns_resource_policy: dns_resource_policy
+    } do
+      office_resource = dns_resource_fixture(account: account, site: site)
+
+      office_policy =
+        policy_fixture(
+          account: account,
+          group: group,
+          resource: office_resource,
+          conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}]
+        )
+
+      grant_attrs = [
+        account: account,
+        actor: actor,
+        client: client,
+        gateway: gateway,
+        group: group,
+        membership: membership
+      ]
+
+      office_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: office_resource, policy: office_policy])
+
+      kept_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: dns_resource, policy: dns_resource_policy])
+
+      subject = %{subject | context: %{subject.context | remote_ip: {198, 51, 100, 7}}}
+      join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      refute Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: office_grant.id)
+      assert Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: kept_grant.id)
+    end
+
+    test "keeps a grant whose address condition still holds", %{
+      account: account,
+      actor: actor,
+      group: group,
+      membership: membership,
+      client: client,
+      subject: subject,
+      site: site,
+      gateway: gateway
+    } do
+      office_resource = dns_resource_fixture(account: account, site: site)
+
+      office_policy =
+        policy_fixture(
+          account: account,
+          group: group,
+          resource: office_resource,
+          conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}]
+        )
+
+      office_grant =
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
+          account: account,
+          actor: actor,
+          client: client,
+          gateway: gateway,
+          group: group,
+          membership: membership,
+          resource: office_resource,
+          policy: office_policy
+        )
+
+      subject = %{subject | context: %{subject.context | remote_ip: {192, 0, 2, 7}}}
+      join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      assert Repo.get_by(Portal.PolicyAuthorization, account_id: account.id, id: office_grant.id)
     end
 
     test "disconnects when the actor is disabled before it joins", %{
@@ -1478,86 +1530,6 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
-    test "disconnects an X.509 channel when actor CDC reports it disabled", %{
-      account: account,
-      actor: actor,
-      client: client,
-      subject: subject
-    } do
-      Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
-
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
-
-      join_channel(client, %{subject | credential: credential})
-      assert_push "init", _init_payload
-
-      actor |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
-
-      old_data = %{
-        "id" => actor.id,
-        "account_id" => account.id,
-        "type" => actor.type,
-        "is_disabled" => false
-      }
-
-      assert :ok =
-               Portal.Changes.Hooks.Actors.on_update(
-                 1,
-                 old_data,
-                 %{old_data | "is_disabled" => true}
-               )
-
-      assert_push "disconnect", %{reason: "token_expired"}
-      assert_receive {:EXIT, _pid, :shutdown}
-    end
-
-    test "disconnects an X.509 channel when provider CDC reports it disabled", %{
-      account: account,
-      client: client,
-      subject: subject
-    } do
-      Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
-
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
-
-      join_channel(client, %{subject | credential: credential})
-      assert_push "init", _init_payload
-
-      provider |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
-
-      old_data = %{
-        "id" => provider.id,
-        "account_id" => account.id,
-        "is_disabled" => false
-      }
-
-      assert :ok =
-               Portal.Changes.Hooks.X509AuthProviders.on_update(
-                 1,
-                 old_data,
-                 %{old_data | "is_disabled" => true}
-               )
-
-      assert_push "disconnect", %{reason: "token_expired"}
-      assert_receive {:EXIT, _pid, :shutdown}
-    end
-
-    test "disconnects an X.509 v1 channel when account CDC reports it disabled", context do
-      assert_x509_account_disable_disconnects_channel(context, PortalAPI.Client.Channel)
-    end
-
-    test "disconnects an X.509 v2 channel when account CDC reports it disabled", context do
-      assert_x509_account_disable_disconnects_channel(context, PortalAPI.Client.V2.Channel)
-    end
-
     test "cuts the session when its own certificate is revoked", %{
       account: account,
       client: client,
@@ -1592,31 +1564,46 @@ defmodule PortalAPI.Client.ChannelTest do
              )
     end
 
-    test "reconnects an X.509 session when a trust anchor certificate is deleted", %{
+    test "cuts the session through its certificate group when the device row names another certificate",
+         %{account: account, client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
+      join_channel(client, subject, attestation: attestation)
+      assert_push "init", _init_payload
+
+      refute fetch_device!(client).last_attested_cert_serial == attestation.serial
+
+      assert :ok =
+               PG.deliver(
+                 PG.certificate_key(account.id, attestation.issuer, attestation.serial),
+                 {:certificate_revoked, attestation.issuer, attestation.serial}
+               )
+
+      assert_push "disconnect", %{reason: "certificate_revoked"}
+      assert_receive :socket_drain
+    end
+
+    test "disconnects at its first registration when the session certificate is already revoked", %{
       account: account,
       client: client,
       subject: subject
     } do
       Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
+      attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
 
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
+      crl_revocation_fixture(
+        account: account,
+        issuer: attestation.issuer,
+        serial: attestation.serial,
+        distribution_point: "http://crl.example.test/ca.crl"
+      )
 
-      join_channel(client, %{subject | credential: credential})
-      assert_push "init", _init_payload
+      assert {:shutdown, _call} = catch_exit(join_channel(client, subject, attestation: attestation))
 
-      assert :ok =
-               Portal.Changes.Hooks.TrustAnchorCertificates.on_delete(1, %{
-                 "id" => Ecto.UUID.generate(),
-                 "account_id" => account.id
-               })
-
-      refute_push "disconnect", %{}
+      assert_push "disconnect", %{reason: "certificate_revoked"}
       assert_receive :socket_drain
       assert_receive {:EXIT, _pid, :shutdown}
+      refute_push "init", _init_payload
     end
 
     test "reconnects an attested session when a trust anchor certificate is deleted", %{
@@ -1654,32 +1641,6 @@ defmodule PortalAPI.Client.ChannelTest do
 
       refute_receive :socket_drain
       assert Process.alive?(socket.channel_pid)
-    end
-
-    test "reconnects an X.509 session that joins after its trust anchor certificate is deleted",
-         %{account: account, client: client, subject: subject} do
-      Process.flag(:trap_exit, true)
-      provider = x509_provider_fixture(account: account, is_disabled: false)
-      trust_anchor = trust_anchor_fixture(account: account)
-      certificate_ids = Enum.map(trust_anchor.certificates, & &1.id)
-      Repo.delete!(trust_anchor)
-
-      credential = %Portal.Authentication.Credential.X509{
-        id: Ecto.UUID.generate(),
-        auth_provider_id: provider.id
-      }
-
-      assert {:shutdown, _call} =
-               catch_exit(
-                 join_channel(client, %{subject | credential: credential},
-                   attestation: %{issuer: <<"i">>, serial: "AABBCC"},
-                   trust_anchor_certificate_ids: certificate_ids
-                 )
-               )
-
-      assert_receive :socket_drain
-      assert_receive {:EXIT, _pid, :shutdown}
-      refute_push "init", _init_payload
     end
 
     test "reconnects an attested session that joins after its trust anchor certificate is deleted",
@@ -1792,28 +1753,40 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
-      assert_receive :duplicate_connection
+      assert_receive {:superseded, _claim}
       assert Process.alive?(socket.channel_pid)
     end
 
-    test "a 1.6.0 Client without a key closes when it finds a connection already there", %{
+    test "a Client without a key closes when it finds another user's connection", %{
       client: client,
       subject: subject
     } do
       Process.flag(:trap_exit, true)
       :ok = PG.join(client.id)
-      join_channel(client, subject, client_version: "1.6.0")
+      join_channel(client, subject)
       assert_push "init", _init_payload
 
       assert_receive {:EXIT, _pid, _reason}
       refute_push "disconnect", _payload
     end
 
-    test "a 1.6.0 Client without a key stays when an older Client connects", %{client: client, subject: subject} do
-      socket = join_channel(client, subject, client_version: "1.6.0")
+    test "a Client without a key replaces the same user's connection", %{client: client, subject: subject} do
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+      :ok = PG.join(client.id)
+      socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
-      send(socket.channel_pid, :replaced)
+      assert_receive {:superseded, _claim}
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "a Client without a key keeps its first connection against another user", %{
+      client: client,
+      subject: subject
+    } do
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
       :ok = PG.join(client.id)
 
       assert_receive :duplicate_connection
@@ -1821,24 +1794,38 @@ defmodule PortalAPI.Client.ChannelTest do
       refute_push "disconnect", _payload
     end
 
-    test "an older Client ends when another older Client connects", %{client: client, subject: subject} do
-      Process.flag(:trap_exit, true)
-      socket = join_channel(client, subject, client_version: "1.5.0")
+    test "a Client without a key leaves the same user's later connection open", %{
+      client: client,
+      subject: subject
+    } do
+      join_channel(client, subject)
       assert_push "init", _init_payload
 
-      send(socket.channel_pid, :replaced)
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+      :ok = PG.join(client.id)
 
-      assert_push "disconnect", %{reason: "token_expired"}
+      refute_receive :duplicate_connection
+    end
+
+    test "a replaced connection tells the Client why it closes", %{client: client, subject: subject} do
+      Process.flag(:trap_exit, true)
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+
+      send(socket.channel_pid, {:superseded, {System.os_time() + 1_000_000_000, self()}})
+
+      assert_push "disconnect", %{reason: "replaced"}
       assert_receive {:EXIT, _pid, _reason}
     end
 
-    test "a 1.6.0 Client without a key keeps its first connection", %{client: client, subject: subject} do
-      socket = join_channel(client, subject, client_version: "1.6.0")
+    test "of two connections that replace each other, the newer stays", %{client: client, subject: subject} do
+      socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
-      :ok = PG.join(client.id)
+      send(socket.channel_pid, {:superseded, {0, self()}})
 
-      assert_receive :duplicate_connection
+      assert_receive {:superseded, {_registered_at, pid}}
+      assert pid == socket.channel_pid
       assert Process.alive?(socket.channel_pid)
       refute_push "disconnect", _payload
     end
@@ -2957,8 +2944,8 @@ defmodule PortalAPI.Client.ChannelTest do
           ip_stack: :ipv4_only
         )
 
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
 
       membership =
         membership_fixture(
@@ -2986,7 +2973,7 @@ defmodule PortalAPI.Client.ChannelTest do
       Process.unlink(unattested_socket.channel_pid)
       Process.exit(unattested_socket.channel_pid, :shutdown)
 
-      join_channel(client, subject, attested?: true)
+      join_channel(client, subject, attested?: true, trust_anchor_ids: [anchor.id])
       assert_push "init", %{resources: resources}
       assert Enum.any?(resources, &(&1.id == resource.id))
     end
@@ -3002,13 +2989,13 @@ defmodule PortalAPI.Client.ChannelTest do
       site = site_fixture(account: account)
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
 
       membership_fixture(account: account, actor: actor, group: group)
 
       client = verify_device(client)
-      socket = join_channel(client, subject, attested?: true)
+      socket = join_channel(client, subject, attested?: true, trust_anchor_ids: [anchor.id])
       assert_push "init", %{resources: resources}
       assert Enum.any?(resources, &(&1.id == resource.id))
 
@@ -3035,16 +3022,17 @@ defmodule PortalAPI.Client.ChannelTest do
       site = site_fixture(account: account)
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
       membership_fixture(account: account, actor: actor, group: group)
 
-      socket = join_channel(client, subject, attested?: true)
+      socket = join_channel(client, subject, attested?: true, trust_anchor_ids: [anchor.id])
       assert_push "init", %{resources: resources}
       assert Enum.any?(resources, &(&1.id == resource.id))
 
       :sys.replace_state(socket.channel_pid, fn state ->
-        client = %{state.assigns.client | attested_until: DateTime.add(DateTime.utc_now(), -1, :second)}
+        expired = DateTime.add(DateTime.utc_now(), -1, :second)
+        client = %{state.assigns.client | attested_until: expired, certificate_until: expired}
         %{state | assigns: %{state.assigns | client: client}}
       end)
 
@@ -3815,6 +3803,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
         account: account,
+        actor: subject.actor,
         client: client,
         gateway: gateway
       )
@@ -3902,6 +3891,21 @@ defmodule PortalAPI.Client.ChannelTest do
         assert_push ^event, payload
         assert payload == %{gateway_id: gateway.id, candidates: ["cand1"]}
       end
+    end
+
+    test "names candidates from a gateway after the gateway from version 4", %{
+      client: client,
+      gateway: gateway,
+      subject: subject
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+
+      send(socket.channel_pid, {:ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
+
+      send(socket.channel_pid, {:invalidate_ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      assert_push "invalidate_gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
     end
 
     test "pushes candidates from a client", %{client: client, subject: subject} do
@@ -4255,6 +4259,7 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client = client_fixture(account: account) |> fetch_device!()
       Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
         account: account,
+        actor: subject.actor,
         client: client,
         gateway: target_client
       )
@@ -4585,11 +4590,11 @@ defmodule PortalAPI.Client.ChannelTest do
       subject: subject
     } do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
-      trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :organization)
+      anchor = trust_anchor_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
 
       attested_until = DateTime.add(DateTime.utc_now(), 10, :second)
-      socket = join_channel(client, subject, attested?: true, attested_until: attested_until)
+      socket = join_channel(client, subject, attested?: true, attested_until: attested_until, trust_anchor_ids: [anchor.id])
       assert_push "init", _init_payload
 
       :ok = Portal.Presence.Relays.connect(global_relay)
@@ -4667,6 +4672,87 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:reject_access, %Portal.PolicyAuthorization{} = pa}, 500
       assert pa.initiating_device_id == client_id
       assert pa.resource_id == resource_id
+    end
+
+    test "writes a grant whose policy, resource and device are unchanged at its flush", ctx do
+      %{account: account, dns_resource: resource, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      refute_receive {:reject_access, %Portal.PolicyAuthorization{}}, 200
+      assert [_grant] = Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id))
+    end
+
+    test "rejects a grant whose policy is disabled before its flush", ctx do
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      policy |> Ecto.Changeset.change(is_disabled: true) |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose policy changed after the channel decided it", ctx do
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      policy
+      |> Ecto.Changeset.change(conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}])
+      |> Repo.update!()
+
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose resource changed after the channel decided it", ctx do
+      %{dns_resource: resource, client: client, subject: subject} = ctx
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      resource |> Ecto.Changeset.change(address: "moved.example.com") |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
+    end
+
+    test "rejects a grant whose device is unverified before its flush", ctx do
+      %{dns_resource: resource, client: client, subject: subject} = ctx
+
+      client = client |> Ecto.Changeset.change(verified_at: DateTime.utc_now()) |> Repo.update!()
+
+      socket = join_channel(client, subject)
+      assert_push "init", _init_payload
+      connect_flow_peers(ctx)
+
+      push(socket, "create_flow", %{"resource_id" => resource.id, "connected_gateway_ids" => []})
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
+
+      client |> Ecto.Changeset.change(verified_at: nil) |> Repo.update!()
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      assert_lapsed_grant_rejected(ctx)
     end
 
     test "returns online gateway connected to an internet resource", %{
@@ -10700,5 +10786,20 @@ defmodule PortalAPI.Client.ChannelTest do
     start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
   end
 
+  defp connect_flow_peers(%{global_relay: relay, gateway: gateway, gateway_token: gateway_token}) do
+    :ok = Portal.Presence.Relays.connect(relay)
+    :ok = PG.register(gateway.id)
+    :ok = connect_gateway_presence(gateway, gateway_token.id)
+  end
 
+  defp assert_lapsed_grant_rejected(%{account: account, client: client, dns_resource: resource}) do
+    client_id = client.id
+    resource_id = resource.id
+
+    assert_receive {:reject_access,
+                    %Portal.PolicyAuthorization{initiating_device_id: ^client_id, resource_id: ^resource_id}},
+                   500
+
+    assert Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id)) == []
+  end
 end

@@ -92,6 +92,16 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert log =~ "Unknown client message"
     end
 
+    test "sends WebSocket pings", ctx do
+      {ws, firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+      [pid] = PG.members(client_id(firezone_id))
+
+      send(pid, :socket_ping)
+
+      assert WebSocketClient.recv_control(ws) == {:ping, ""}
+    end
+
     test "answers WebSocket pings", ctx do
       {ws, _firezone_id} = connect_client(ctx)
       {:ok, _init} = WebSocketClient.recv_message(ws, "init")
@@ -147,6 +157,16 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       assert WebSocketClient.recv_control(ws) == {:close, 4002, "certificate_revoked"}
     end
 
+    test "closes with 4003 when a newer connection replaces it", ctx do
+      {ws, firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+      [pid] = PG.members(client_id(firezone_id))
+
+      send(pid, {:superseded, {System.os_time() + 1_000_000_000, self()}})
+
+      assert WebSocketClient.recv_control(ws) == {:close, 4003, "replaced"}
+    end
+
     test "closes with 1012 when the node drains", ctx do
       {ws, firezone_id} = connect_client(ctx)
       {:ok, _init} = WebSocketClient.recv_message(ws, "init")
@@ -159,7 +179,7 @@ defmodule PortalAPI.Sockets.ConnectionTest do
   end
 
   describe "/gateway/v4" do
-    test "sends init and refuses a second connection of the same gateway", ctx do
+    test "sends init and replaces an earlier connection of the same gateway", ctx do
       gateway_token = gateway_token_fixture(account: ctx.account, site: ctx.site)
       params = gateway_params()
 
@@ -170,8 +190,10 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       [pid] = PG.members(gateway.id)
       assert pid in PortalAPI.Gateway.V4.Socket.connections()
 
-      assert {:error, 409, _headers, body} = connect_gateway(ctx, gateway_token, params)
-      assert %{"code" => "gateway_already_connected"} = JSON.decode!(body)
+      {:ok, new_ws} = connect_gateway(ctx, gateway_token, params)
+      {:ok, _init} = WebSocketClient.recv_message(new_ws, "init")
+
+      assert WebSocketClient.recv(ws) |> skip_messages(ws) == {:close, 4003, "replaced"}
     end
 
     test "authorizes a client on /client/v5", ctx do

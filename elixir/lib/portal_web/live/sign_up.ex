@@ -1645,8 +1645,7 @@ defmodule PortalWeb.SignUp do
       ExternalIdentity,
       GitHub,
       Google,
-      Safe,
-      X509
+      Safe
     }
 
     @spec find_accounts_by_owner_email(String.t()) :: [Portal.Account.t()]
@@ -1738,9 +1737,6 @@ defmodule PortalWeb.SignUp do
       |> Ecto.Multi.run(:provider, fn _repo, %{account: account} ->
         create_email_provider(account)
       end)
-      |> Ecto.Multi.run(:x509_provider, fn _repo, %{account: account} ->
-        create_x509_provider(account)
-      end)
       |> Ecto.Multi.run(:idp_provider, fn _repo, %{account: account} ->
         create_idp_provider(account, registration[:identity])
       end)
@@ -1802,16 +1798,6 @@ defmodule PortalWeb.SignUp do
             {:ok, Portal.EmailOTP.AuthProvider.t()} | {:error, Ecto.Changeset.t()}
     def create_email_provider(account) do
       create_provider(account, :email_otp, EmailOTP.AuthProvider, %{name: "Email (OTP)"})
-    end
-
-    @spec create_x509_provider(Portal.Account.t()) ::
-            {:ok, Portal.X509.AuthProvider.t()} | {:error, Ecto.Changeset.t()}
-    def create_x509_provider(account) do
-      create_provider(account, :x509, X509.AuthProvider, %{
-        name: "X.509",
-        context: :clients_only,
-        is_disabled: true
-      })
     end
 
     # The provider the admin signed up with becomes the default, so Firezone

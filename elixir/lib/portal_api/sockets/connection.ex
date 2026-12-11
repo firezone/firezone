@@ -8,11 +8,13 @@ defmodule PortalAPI.Sockets.Connection do
     * The upgrade request authenticates the device, as on the older paths. A refused
       connection gets the same HTTP problem details.
     * The portal sends `init` once the device is connected.
-    * The device keeps the connection alive with WebSocket ping frames.
+    * The portal sends a WebSocket ping every 10 seconds, which keeps NAT mappings open and lets
+      the device notice a dead connection when nothing arrives for a while. The device's pongs
+      keep the connection inside the portal's idle timeout.
     * The portal closes with 1000 when it ends the session, 1012 when the node drains, 1003 on
       a binary frame and 1007 on a frame that is not a message. When the device must not
       reconnect with the same credential, it closes with a code in the 4000 range and the
-      reason: 4001 `token_expired` and 4002 `certificate_revoked`.
+      reason: 4001 `token_expired`, 4002 `certificate_revoked` and 4003 `replaced`.
 
   The connection process runs the protocol module itself, so the device's state, presence and
   `Portal.PG` groups belong to the one process that holds the WebSocket.
@@ -23,7 +25,9 @@ defmodule PortalAPI.Sockets.Connection do
 
   @registry __MODULE__.Registry
 
-  @close_codes %{"token_expired" => 4001, "certificate_revoked" => 4002}
+  @ping_interval :timer.seconds(10)
+
+  @close_codes %{"token_expired" => 4001, "certificate_revoked" => 4002, "replaced" => 4003}
 
   @doc "Starts the registry that lists the open connections of each socket module."
   def registry_child_spec do
@@ -66,6 +70,7 @@ defmodule PortalAPI.Sockets.Connection do
   def init(state) do
     {:ok, _owner} = Registry.register(@registry, state.handler, nil)
     :ok = Portal.PubSub.subscribe(state.id)
+    schedule_ping()
     {:ok, %{state | socket: state.protocol.start(state.socket)}}
   end
 
@@ -82,6 +87,11 @@ defmodule PortalAPI.Sockets.Connection do
 
   def handle_info({:socket_push, event, payload}, state) do
     {:push, encode(event, payload), state}
+  end
+
+  def handle_info(:socket_ping, state) do
+    schedule_ping()
+    {:push, {:ping, ""}, state}
   end
 
   def handle_info({:socket_close, reason}, state) do
@@ -126,6 +136,8 @@ defmodule PortalAPI.Sockets.Connection do
   end
 
   defp close(reason), do: {Map.fetch!(@close_codes, reason), reason}
+
+  defp schedule_ping, do: Process.send_after(self(), :socket_ping, @ping_interval)
 
   defp encode(event, payload) do
     {:text, Phoenix.json_library().encode_to_iodata!(%{event: event, payload: payload})}

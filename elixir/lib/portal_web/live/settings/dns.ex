@@ -11,6 +11,7 @@ defmodule PortalWeb.Settings.DNS do
       socket
       |> assign(page_title: "DNS")
       |> assign(dns_account: account)
+      |> Reauthentication.require_recent_sign_in(live_actions: [:edit], events: ["submit"])
 
     {:ok, socket}
   end
@@ -78,7 +79,7 @@ defmodule PortalWeb.Settings.DNS do
       <div
         id="edit-dns-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -444,6 +445,9 @@ defmodule PortalWeb.Settings.DNS do
           |> push_patch(to: ~p"/#{socket.assigns.account}/settings/dns")
 
         {:noreply, socket}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         {:noreply, assign(socket, form: to_form(changeset))}

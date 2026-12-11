@@ -5,7 +5,7 @@ defmodule PortalAPI.Gateway.Connection do
   its site and its authorizations.
   """
   alias Portal.Authentication
-  alias Portal.{Device, PG, Version}
+  alias Portal.{Device, Version}
   alias PortalAPI.Sockets.DeviceIdentity
   alias __MODULE__.Database
   require Logger
@@ -46,7 +46,6 @@ defmodule PortalAPI.Gateway.Connection do
          {:ok, public_key} <- validate_public_key(attrs),
          {:ok, identity} <- device_identity(connect_info, subject),
          {:ok, site, gateway} <- resolve_gateway(gateway_token, attrs, identity, subject),
-         :ok <- ensure_gateway_not_connected(gateway),
          {:ok, gateway} <- put_reported_metadata(gateway, attrs, subject),
          {:ok, gateway} <- maybe_put_firezone_id(gateway, site, attrs, subject) do
       version = derive_version(context.user_agent)
@@ -103,21 +102,8 @@ defmodule PortalAPI.Gateway.Connection do
     end
   end
 
-  # First-wins for a gateway without a key: one that appears connected must disconnect before a
-  # replacement is allowed. A gateway with a key proves it is the same device, so its newest
-  # connection replaces the others. Cross-node registration races are resolved after join.
-  defp ensure_gateway_not_connected(%Device{key_hash: nil} = gateway) do
-    if PG.members(gateway.id) == [] do
-      :ok
-    else
-      {:error, :conflict}
-    end
-  end
-
-  defp ensure_gateway_not_connected(%Device{}), do: :ok
-
   # Multi-owner (site) token: gateways are identified by their reported
-  # firezone_id and created on the fly, or by their key when they have one.
+  # firezone_id and created on the fly, or by the device their certificate names.
   # A key never moves a gateway to another site.
   defp resolve_gateway(%Portal.DeviceToken{device_id: nil} = gateway_token, attrs, identity, subject) do
     with {:ok, site} <- Database.fetch_site(gateway_token.site_id, subject),
@@ -133,7 +119,7 @@ defmodule PortalAPI.Gateway.Connection do
   # has a key, it connects only with that key.
   defp resolve_gateway(%Portal.DeviceToken{} = gateway_token, _attrs, identity, subject) do
     with {:ok, gateway} <- Database.fetch_gateway(gateway_token.device_id, subject),
-         {:ok, gateway} <- bind_key(gateway, identity, subject) do
+         {:ok, gateway} <- check_key(gateway, identity) do
       {:ok, gateway.site_device.site, gateway}
     end
   end
@@ -141,13 +127,13 @@ defmodule PortalAPI.Gateway.Connection do
   defp find_or_create_gateway(site, changeset, nil, subject),
     do: Database.find_or_create_gateway(site, changeset, subject)
 
-  defp find_or_create_gateway(site, changeset, identity, subject),
-    do: Database.find_or_create_keyed_gateway(site, changeset, identity, subject)
+  defp find_or_create_gateway(site, _changeset, identity, subject),
+    do: Database.find_keyed_gateway(site, identity, subject)
 
-  defp bind_key(%Device{key_hash: nil} = gateway, nil, _subject), do: {:ok, gateway}
-  defp bind_key(%Device{}, nil, _subject), do: {:error, :device_certificate_required}
-  defp bind_key(%Device{key_hash: key_hash} = gateway, %{key_hash: key_hash}, _subject), do: {:ok, gateway}
-  defp bind_key(%Device{} = gateway, identity, subject), do: Database.bind_key(gateway, identity, subject)
+  defp check_key(%Device{key_hash: nil} = gateway, nil), do: {:ok, gateway}
+  defp check_key(%Device{}, nil), do: {:error, :device_certificate_required}
+  defp check_key(%Device{id: id, key_hash: key_hash} = gateway, %{device_id: id, key_hash: key_hash}), do: {:ok, gateway}
+  defp check_key(%Device{}, _identity), do: {:error, :device_certificate_invalid}
 
   # Hardware metadata is self-reported on every connection. Only fields present
   # in the socket params are cast, so an older gateway that omits a field keeps
@@ -446,119 +432,36 @@ defmodule PortalAPI.Gateway.Connection do
       |> Safe.exists?()
     end
 
-    # A gateway with a key is found by its key, and only in the token's site. A new key claims
-    # the site's gateway with the reported firezone_id and no key, else gets a new gateway. A copy
-    # of the gateway that connected at the same time may insert first.
-    def find_or_create_keyed_gateway(site, changeset, identity, subject) do
-      firezone_id = Ecto.Changeset.get_field(changeset, :firezone_id)
-
-      with nil <- find_by_key_hash(identity.key_hash, subject),
-           nil <- claim_gateway(site, firezone_id, identity, subject) do
-        insert_keyed_gateway(site, changeset, identity, subject)
-      else
-        %Device{type: :gateway} = gateway -> in_site(gateway, site)
-        %Device{} -> {:error, :device_key_conflict}
-        {:error, _reason} = error -> error
-      end
-    end
-
-    # The token names the gateway, so a new key binds to it when it has none and is not
-    # connected without one.
-    def bind_key(gateway, identity, subject) do
-      cond do
-        not is_nil(gateway.key_hash) or not is_nil(find_by_key_hash(identity.key_hash, subject)) ->
-          {:error, :device_key_conflict}
-
-        Portal.PG.members(gateway.id) != [] ->
-          {:error, :conflict}
-
-        true ->
-          gateway |> unkeyed() |> set_key(identity) |> bound(gateway)
-      end
-    end
-
-    defp insert_keyed_gateway(site, changeset, identity, subject) do
-      result =
-        changeset
-        |> Ecto.Changeset.put_change(:key_hash, identity.key_hash)
-        |> insert_gateway(subject)
-
-      if key_hash_taken?(result),
-        do: find_or_create_keyed_gateway(site, changeset, identity, subject),
-        else: result
-    end
-
-    defp key_hash_taken?({:error, %Ecto.Changeset{errors: errors}}), do: Keyword.has_key?(errors, :key_hash)
-    defp key_hash_taken?(_result), do: false
-
-    defp bound(nil, _gateway), do: {:error, :device_key_conflict}
-    defp bound({:error, _reason} = error, _gateway), do: error
-    defp bound(%Device{} = updated, gateway), do: {:ok, %{updated | site_device: gateway.site_device}}
-
-    defp find_by_key_hash(key_hash, subject) do
-      from(d in Device, where: d.key_hash == ^key_hash)
+    # A gateway with a key is found by the device its certificate names, only in the token's site,
+    # while the row still has that key.
+    def find_keyed_gateway(site, identity, subject) do
+      from(d in Device,
+        left_join: sd in assoc(d, :site_device),
+        on: sd.account_id == d.account_id,
+        where: d.id == ^identity.device_id and d.key_hash == ^identity.key_hash,
+        preload: [site_device: sd]
+      )
       |> Safe.scoped(subject)
       |> Safe.one()
-    end
-
-    defp in_site(gateway, site) do
-      case Safe.preload(gateway, :site_device) do
-        %Device{site_device: %SiteDevice{site_id: site_id}} = gateway when site_id == site.id ->
+      |> case do
+        %Device{type: :gateway, site_device: %SiteDevice{site_id: site_id}} = gateway when site_id == site.id ->
           {:ok, gateway}
 
         %Device{} ->
           {:error, :device_key_conflict}
+
+        nil ->
+          {:error, :device_certificate_invalid}
+
+        {:error, _reason} = error ->
+          error
       end
-    end
-
-    # The gateway that the firezone_id finds without a key, unless it is connected without one.
-    defp claim_gateway(_site, nil, _identity, _subject), do: nil
-
-    defp claim_gateway(site, firezone_id, identity, subject) do
-      case find_gateway(site, firezone_id, subject) do
-        %Device{} = gateway -> claim_unconnected(gateway, identity)
-        other -> other
-      end
-    end
-
-    defp claim_unconnected(gateway, identity) do
-      if Portal.PG.members(gateway.id) == [] do
-        gateway |> unkeyed() |> set_key(identity)
-      else
-        {:error, :conflict}
-      end
-    end
-
-    defp unkeyed(gateway) do
-      from(d in Device,
-        where: d.account_id == ^gateway.account_id,
-        where: d.id == ^gateway.id,
-        where: is_nil(d.key_hash)
-      )
-    end
-
-    # A racing connect that claimed the row first, or gave its key to another row first, leaves
-    # it unchanged here.
-    defp set_key(query, identity) do
-      case from(d in query, select: d, update: [set: [key_hash: ^identity.key_hash]])
-           |> Safe.unscoped()
-           |> Safe.update_all([]) do
-        {1, [gateway]} -> gateway
-        {0, []} -> nil
-      end
-    rescue
-      error in Postgrex.Error ->
-        if Device.key_hash_taken?(error) do
-          nil
-        else
-          reraise error, __STACKTRACE__
-        end
     end
 
     @dialyzer {:no_opaque, [insert_gateway: 2]}
     defp insert_gateway(changeset, subject) do
       with :ok <- Portal.Devices.RegistrationRateLimit.check(subject.account) do
-        changeset |> Safe.scoped(subject) |> Safe.insert()
+        Portal.Devices.enroll(changeset, subject)
       end
     end
 

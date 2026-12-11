@@ -31,7 +31,8 @@ members = [
     "libs/connlib/l4-udp-dns-server",
     "libs/connlib/model",
     "libs/connlib/otel-instruments",
-    "libs/connlib/phoenix-channel",
+    "libs/connlib/packet-kind",
+    "libs/connlib/portal-socket",
     "libs/connlib/snownet",
     "libs/connlib/socket-factory",
     "libs/connlib/tun",
@@ -54,6 +55,8 @@ members = [
     "libs/incremental-inet-checksum",
     "libs/known-dirs",
     "libs/logging",
+    "libs/managed-certificate-claims",
+    "libs/managed-certificate-claims-ffi",
     "libs/otel-attributes",
     "libs/otel-azure-export",
     "libs/otel-metric-patterns",
@@ -64,8 +67,6 @@ members = [
     "libs/telemetry",
     "libs/tunnel-bypass-resolver",
     "libs/windows-security",
-    "libs/x509-claims",
-    "libs/x509-claims-ffi",
     "libs/x509-credential",
     "libs/x509-keystore",
     "otel-ingest-proxy",
@@ -93,13 +94,14 @@ edition = "2024"
 
 [workspace.dependencies]
 admx-macro = { path = "gui-client/admx-macro" }
-afl = "0.18.2"
+afl = "0.19.0"
 anyhow = { package = "anyhow-ext", path = "libs/anyhow-ext" }
 arbitrary = "1.4.2"
 arboard = { version = "3.6.1", default-features = false }
 async-runtime = { path = "libs/async-runtime" }
 async-trait = "0.1.89"
 atomicfs = { path = "libs/atomicfs" }
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8.8", default-features = false }
 aya = "0.16.0"
 aya-build = "0.2.1"
@@ -142,7 +144,6 @@ etc-hosts-dns-client = { path = "libs/connlib/etc-hosts-dns-client" }
 eventloop-budget = { path = "libs/eventloop-budget" }
 fast-random-state = { path = "libs/fast-random-state" }
 fastrand = "2.3.0"
-filetime = "0.2.29"
 flow-log-spool = { path = "libs/flow-log-spool" }
 flow-log-upload = { path = "libs/flow-log-upload" }
 flow-log-writer = { path = "libs/flow-log-writer" }
@@ -172,8 +173,8 @@ ip_network = { version = "0.4.1", default-features = false }
 ip_network_table = { version = "0.2.0", default-features = false }
 is = "0.12.0"
 itertools = "0.15.0"
-jiff = { version = "0.2.24", default-features = false }
-jsonschema = { version = "0.59.0", default-features = false }
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
+jsonschema = { version = "0.63.2", default-features = false }
 keyring-core = "1.0.0"
 known-dirs = { path = "libs/known-dirs" }
 known-folders = "1.4.2"
@@ -186,8 +187,10 @@ libc = "0.2.186"
 logging = { path = "libs/logging" }
 lru = "0.19.0"
 mach2 = "0.7.0"
+managed-certificate-claims = { path = "libs/managed-certificate-claims" }
+managed-certificate-claims-ffi = { path = "libs/managed-certificate-claims-ffi" }
 memchr = "2.7.4"
-mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.0" }
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.1" }
 mio = "1.2.1"
 moka = "0.12.15"
 native-dialog = "0.9.0"
@@ -209,9 +212,10 @@ otel-instruments = { path = "libs/connlib/otel-instruments" }
 otel-metric-patterns = { path = "libs/otel-metric-patterns" }
 otel-metrics-export = { path = "libs/otel-metrics-export" }
 output_vt100 = "0.1.3"
-parking_lot = "0.12.5"
-phoenix-channel = { path = "libs/connlib/phoenix-channel" }
+packet-kind = { path = "libs/connlib/packet-kind" }
+parking_lot = "0.13.0"
 png = "0.18.1"
+portal-socket = { path = "libs/connlib/portal-socket" }
 prefetch = { path = "libs/prefetch" }
 proc-macro2 = "1.0.106"
 process-memory = { path = "libs/process-memory" }
@@ -221,17 +225,17 @@ quinn-udp = { version = "0.6.0", features = ["fast-apple-datapath"] }
 quote = "1.0.45"
 rand = "0.10.1"
 rangemap = "1.7.1"
-rcgen = { version = "0.14.9", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14.9", default-features = false, features = ["aws_lc_rs"] }
 relay-client-proto = { path = "relay/client-proto" }
 relay-server-proto = { path = "relay/server-proto" }
 reqwest = { version = "0.13.4", default-features = false }
 resolv-conf = "0.7.6"
-ring = "0.17.14"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 ringbuffer = "0.16.0"
 roxmltree = "0.21.1"
 rpassword = "7.5.3"
 rtnetlink = { version = "0.24.0", default-features = false, features = ["tokio_socket"] }
-rustls = { version = "0.23.40", default-features = false, features = ["ring"] }
+rustls = { version = "0.23.40", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 rustls-native-certs = "0.8.1"
 rustls-pki-types = "1.14.1"
 sadness-generator = "0.7.0"
@@ -240,8 +244,8 @@ sd-notify = "0.5.0" # This is a pure Rust re-implementation, so it isn't vulnera
 secrecy = "0.10.3"
 seeded-rng = { path = "tests/seeded-rng" }
 semver = "1.0.28"
-sentry = { version = "0.48.5", default-features = false }
-sentry-tracing = "0.48.5"
+sentry = { version = "0.49.6", default-features = false }
+sentry-tracing = "0.49.6"
 serde = "1.0.228"
 serde_json = "1.0.150"
 serde_variant = "0.1.3"
@@ -266,7 +270,6 @@ supports-color = "3.0.2"
 syn = "3.0.0"
 tauri = "2.12.0"
 tauri-build = { version = "2.7.0", default-features = false }
-tauri-plugin-dialog = "2.8.0"
 tauri-plugin-opener = "2.7.0"
 tauri-runtime = "2.12.0"
 tauri-specta = "=2.0.0-rc.21"
@@ -314,8 +317,6 @@ windows-package-identity = { path = "gui-client/package-identity" }
 windows-security = { path = "libs/windows-security" }
 windows-service = "0.8.1"
 winreg = "0.56.0"
-x509-claims = { path = "libs/x509-claims" }
-x509-claims-ffi = { path = "libs/x509-claims-ffi" }
 x509-credential = { path = "libs/x509-credential" }
 x509-keystore = { path = "libs/x509-keystore" }
 x509-parser = "0.18.0"

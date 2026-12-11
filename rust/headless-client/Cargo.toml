@@ -1,7 +1,7 @@
 [package]
 name = "firezone-headless-client"
 # mark:next-headless-version
-version = "1.5.17"
+version = "1.6.0"
 edition = { workspace = true }
 authors = ["Firezone, Inc."]
 license = { workspace = true }
@@ -26,7 +26,7 @@ mimalloc = { workspace = true }
 opentelemetry-otlp = { workspace = true, features = ["metrics", "grpc-tonic"] }
 otel-attributes = { workspace = true }
 otel-metrics-export = { workspace = true }
-phoenix-channel = { workspace = true }
+portal-socket = { workspace = true }
 rpassword = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }

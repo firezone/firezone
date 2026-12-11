@@ -124,6 +124,8 @@ jobs:
             --spec "$BENCHER_SPEC" \
             --image "$IMAGE" \
             --job-timeout 300 \
+            --iter 3 \
+            --fold median \
             "${branch[@]}" \
             --adapter json \
             --file /tmp/tunnel-bench.json \

@@ -26,8 +26,7 @@ url = { workspace = true }
 windows-security = { workspace = true } # Locks the spool (Bearer tokens) to SYSTEM/Administrators.
 
 [dev-dependencies]
-filetime = { workspace = true }
-jiff = { workspace = true, features = ["std"] }
+jiff = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

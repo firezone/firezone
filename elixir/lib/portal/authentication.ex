@@ -379,8 +379,9 @@ defmodule Portal.Authentication do
     end
   end
 
+  # A sign-in token belongs to the one device that signed in.
   defp interactive_client_token_changeset(attrs) do
-    %Portal.DeviceToken{}
+    %Portal.DeviceToken{enrollment_limit: 1}
     |> cast(attrs, ~w[secret_nonce nonce_hash account_id actor_id auth_provider_id expires_at]a)
     |> validate_required([:account_id, :actor_id, :auth_provider_id, :expires_at])
     |> validate_length(:secret_nonce, max: 128)
@@ -631,16 +632,18 @@ defmodule Portal.Authentication do
   def build_subject(%PortalSession{} = session, %Context{} = context) do
     credential = %Credential.PortalSession{
       id: session.id,
-      auth_provider_id: session.auth_provider_id
+      auth_provider_id: session.auth_provider_id,
+      authenticated_at: session.inserted_at
     }
 
     do_build_subject(session, context, credential)
   end
 
   defp do_build_subject(token_or_session, context, credential) do
-    account = Database.get_account_by_id!(token_or_session.account_id)
+    %{account_id: account_id, actor_id: actor_id} = token_or_session
+    account = Database.get_account_by_id!(account_id)
 
-    with {:ok, actor} <- Database.fetch_active_actor_by_id(token_or_session.actor_id) do
+    with {:ok, actor} <- Database.fetch_active_actor_by_id(account_id, actor_id) do
       {:ok,
        %Subject{
          actor: actor,
@@ -674,8 +677,12 @@ defmodule Portal.Authentication do
       |> Safe.one!()
     end
 
-    def fetch_active_actor_by_id(id) do
-      from(a in Actor, where: a.id == ^id, where: a.is_disabled == false)
+    def fetch_active_actor_by_id(account_id, id) do
+      from(a in Actor,
+        where: a.account_id == ^account_id,
+        where: a.id == ^id,
+        where: a.is_disabled == false
+      )
       |> Safe.unscoped()
       |> Safe.one()
       |> case do
@@ -1027,8 +1034,12 @@ defmodule Portal.Authentication do
       |> Safe.unscoped()
       |> Safe.update_all([])
       |> case do
-        {1, [passcode]} -> {:ok, Safe.preload(passcode, :actor)}
-        {0, _} -> {:error, :not_found}
+        {1, [passcode]} ->
+          {:ok,
+           Safe.preload(passcode, actor: from(a in Actor, where: a.account_id == ^account_id))}
+
+        {0, _} ->
+          {:error, :not_found}
       end
     end
 

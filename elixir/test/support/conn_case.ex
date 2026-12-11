@@ -4,6 +4,7 @@ defmodule PortalWeb.ConnCase do
   use PortalWeb, :verified_routes
   import Phoenix.LiveViewTest
   import Phoenix.ConnTest
+  import Ecto.Query, only: [from: 2]
 
   using do
     quote do
@@ -132,6 +133,25 @@ defmodule PortalWeb.ConnCase do
     |> put_req_cookie(cookie_name, cookie_value)
     |> Plug.Conn.assign(:account, subject.account)
     |> Plug.Conn.assign(:subject, subject)
+  end
+
+  @doc """
+  Moves the sign-in of the portal session that `authorize_conn/2` made far
+  enough into the past that sensitive changes need a new sign-in.
+  """
+  def backdate_sign_in(%Plug.Conn{assigns: %{subject: subject}} = conn) do
+    signed_in_at = DateTime.add(DateTime.utc_now(), -2, :hour)
+
+    {1, nil} =
+      Portal.Repo.update_all(
+        from(s in Portal.PortalSession,
+          where: s.account_id == ^subject.account.id and s.id == ^subject.credential.id
+        ),
+        set: [inserted_at: signed_in_at]
+      )
+
+    subject = put_in(subject.credential.authenticated_at, signed_in_at)
+    Plug.Conn.assign(conn, :subject, subject)
   end
 
   @doc """

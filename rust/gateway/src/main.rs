@@ -3,7 +3,7 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use crate::eventloop::{Eventloop, PHOENIX_TOPIC};
+use crate::eventloop::Eventloop;
 use anyhow::{Context, ErrorExt, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
@@ -13,12 +13,12 @@ use bin_shared::{
 use clap::Parser;
 
 use opentelemetry_otlp::WithExportConfig;
-use phoenix_channel::LoginUrl;
-use phoenix_channel::get_user_agent;
+use portal_socket::LoginUrl;
+use portal_socket::get_user_agent;
 use tunnel::GatewayTunnel;
 
 use clock::Clock;
-use phoenix_channel::PhoenixChannel;
+use portal_socket::PortalSocket;
 use secrecy::{ExposeSecret, SecretString};
 use std::{collections::BTreeSet, fmt, net::IpAddr};
 use std::{path::PathBuf, process::ExitCode};
@@ -69,7 +69,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Calling `install_default` only once per process should always succeed");
 
@@ -97,6 +97,12 @@ fn main() -> ExitCode {
             let exit_code = if needs_new_token(&e) {
                 tracing::info!(
                     "Replace the token in `/etc/firezone/gateway-token` and start the service again"
+                );
+
+                ExitCode::from(EX_CONFIG)
+            } else if was_replaced(&e) {
+                tracing::info!(
+                    "Give each Gateway its own `FIREZONE_ID` and start the service again"
                 );
 
                 ExitCode::from(EX_CONFIG)
@@ -221,6 +227,7 @@ async fn try_main(cli: Cli) -> Result<()> {
 
     let otlp_exporter = cli
         .otlp_grpc_endpoint
+        .filter(|endpoint| !endpoint.is_empty())
         .map(tonic_otlp_exporter)
         .transpose()?;
     otel_metrics_export::install_meter_provider(|builder| {
@@ -259,12 +266,10 @@ async fn try_main(cli: Cli) -> Result<()> {
         .max_partition_time
         .unwrap_or(DEFAULT_MAX_PARTITION_TIME);
 
-    let portal = PhoenixChannel::disconnected(
+    let portal = PortalSocket::disconnected(
         login,
         token,
         get_user_agent("gateway", env!("CARGO_PKG_VERSION")),
-        PHOENIX_TOPIC,
-        (),
         move || {
             ExponentialBackoffBuilder::default()
                 .with_max_interval(Duration::from_secs(60))
@@ -276,6 +281,7 @@ async fn try_main(cli: Cli) -> Result<()> {
 
     let additional_host_candidates = cli.additional_host_candidates;
     let local_flow_logs = cli.flow_logs;
+    let listen_port = cli.listen_port;
 
     let eventloop = async_runtime::spawn_thread("fz-eventloop", move || async move {
         let clock = Clock::new();
@@ -283,9 +289,10 @@ async fn try_main(cli: Cli) -> Result<()> {
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             nameservers,
+            listen_port,
             clock.now(),
-        )
-        .context("Failed to create tunnel")?;
+            clock.anchor(),
+        );
         tunnel.set_additional_host_candidates(additional_host_candidates, clock.now());
 
         let mut tun_device_manager = TunDeviceManager::new(ip_packet::MAX_IP_SIZE)
@@ -327,8 +334,14 @@ struct EventloopFailed;
 
 /// Returns whether the portal refused our token and will keep refusing it.
 fn needs_new_token(e: &anyhow::Error) -> bool {
-    e.any_downcast_ref::<phoenix_channel::Error>()
-        .is_some_and(phoenix_channel::Error::requires_sign_in)
+    e.any_downcast_ref::<portal_socket::Error>()
+        .is_some_and(portal_socket::Error::requires_sign_in)
+}
+
+/// Returns whether a newer connection with our `FIREZONE_ID` took over our session.
+fn was_replaced(e: &anyhow::Error) -> bool {
+    e.any_downcast_ref::<portal_socket::Error>()
+        .is_some_and(|e| matches!(e, portal_socket::Error::Replaced))
 }
 
 fn tonic_otlp_exporter(
@@ -438,6 +451,12 @@ struct Cli {
     )]
     additional_host_candidates: Vec<IpAddr>,
 
+    /// UDP port to listen on.
+    ///
+    /// If the port is taken, a free one is picked instead.
+    #[arg(long, env = "FIREZONE_LISTEN_PORT", default_value_t = tunnel::DEFAULT_LISTEN_PORT)]
+    listen_port: u16,
+
     /// Deprecated: unused.
     #[arg(long, env = "FIREZONE_NO_INC_BUF", hide = true)]
     no_inc_buf: bool,
@@ -536,11 +555,22 @@ mod tests {
     #[test]
     fn only_an_invalid_token_needs_a_new_one() {
         let invalid_token =
-            anyhow::Error::new(phoenix_channel::Error::InvalidToken).context(EventloopFailed);
+            anyhow::Error::new(portal_socket::Error::InvalidToken).context(EventloopFailed);
         let unrelated = anyhow::Error::msg("TUN device disappeared").context(EventloopFailed);
 
         assert!(needs_new_token(&invalid_token));
         assert!(!needs_new_token(&unrelated));
+    }
+
+    #[test]
+    fn only_a_replaced_session_was_replaced() {
+        let replaced = anyhow::Error::new(portal_socket::Error::Replaced).context(EventloopFailed);
+        let invalid_token =
+            anyhow::Error::new(portal_socket::Error::InvalidToken).context(EventloopFailed);
+
+        assert!(was_replaced(&replaced));
+        assert!(!was_replaced(&invalid_token));
+        assert!(!needs_new_token(&replaced));
     }
 
     #[test]

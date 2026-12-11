@@ -1,7 +1,7 @@
 [package]
 name = "firezone-gui-client"
 # mark:next-gui-version
-version = "1.5.22"
+version = "1.6.0"
 description = "Firezone"
 edition = { workspace = true }
 default-run = "firezone-gui-client"
@@ -19,7 +19,7 @@ extended-description = ""
 revision = ""
 priority = "optional"
 depends = "libwebkit2gtk-4.1-0, libgtk-3-0"
-recommends = "p11-kit-modules, firezone-archive-keyring"
+recommends = "p11-kit-modules, firezone-archive-keyring, xdg-desktop-portal"
 maintainer-scripts = "linux_package/"
 assets = [
     ["target/release/firezone-gui-client", "usr/bin/firezone-client-gui", "755"],
@@ -67,6 +67,7 @@ assets = [
 
 [package.metadata.generate-rpm.recommends]
 p11-kit = "*"
+xdg-desktop-portal = "*"
 
 [dependencies]
 anyhow = { workspace = true }
@@ -88,7 +89,7 @@ gui-ipc-msg = { workspace = true }
 hex = { workspace = true }
 ip-packet = { workspace = true }
 ip_network = { workspace = true }
-jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+jiff = { workspace = true, features = ["tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 keyring-core = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }
@@ -97,11 +98,12 @@ otel-attributes = { workspace = true }
 otel-metrics-export = { workspace = true }
 output_vt100 = { workspace = true }
 parking_lot = { workspace = true }
-phoenix-channel = { workspace = true }
 png = { workspace = true } # `png` is mostly free since we already need it for Tauri
+portal-socket = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
-rustls = { workspace = true, features = ["ring"] }
+rfd = { workspace = true }
+rustls = { workspace = true }
 sadness-generator = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 semver = { workspace = true, features = ["serde"] }
@@ -115,7 +117,6 @@ specta-typescript = { workspace = true }
 strum = { workspace = true, features = ["derive"] }
 subtle = { workspace = true }
 tauri = { workspace = true, features = ["image-png"] }
-tauri-plugin-dialog = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tauri-runtime = { workspace = true }
 tauri-specta = { workspace = true, features = ["derive", "typescript"] }

@@ -278,6 +278,37 @@ defmodule PortalWeb.Settings.ProfileTest do
       assert preferences(actor).notifications.product_feedback_requests == [:email]
     end
 
+    test "shows a toggle for each kind of security change", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      {:ok, lv, html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/profile")
+
+      assert html =~ "Security changes"
+
+      for notification <- Portal.Actor.Preferences.sensitive_change_notifications() do
+        assert has_element?(lv, "#notifications_#{notification}_email[checked]")
+      end
+
+      refute html =~ "notifications_group_memberships_email"
+    end
+
+    test "saves security change preferences", %{conn: conn, account: account, actor: actor} do
+      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/profile")
+
+      toggle(lv, :gateway_tokens, false)
+
+      notifications = preferences(actor).notifications
+      assert notifications.gateway_tokens == []
+      assert notifications.policies == nil
+      refute has_element?(lv, "#notifications_gateway_tokens_email[checked]")
+
+      toggle(lv, :gateway_tokens, true)
+      assert preferences(actor).notifications.gateway_tokens == [:email]
+    end
+
     test "leaves the notifications that did not change unset", %{
       conn: conn,
       account: account,
@@ -401,7 +432,7 @@ defmodule PortalWeb.Settings.ProfileTest do
       assert has_element?(lv, "[data-sidebar-nav-item][href='#{~p"/#{account}/settings/account"}']", "Settings")
       refute has_element?(lv, "[data-sidebar-nav-item].bg-brand-wash", "Settings")
       refute html =~ "settings/notifications"
-      assert has_element?(lv, "#user-menu-button .ri-arrow-down-s-line")
+      assert has_element?(lv, "#user-menu-button .ri-arrow-up-s-line")
     end
   end
 

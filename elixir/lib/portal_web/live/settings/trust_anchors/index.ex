@@ -9,37 +9,12 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
   @max_upload_size 1_000_000
   @max_upload_entries 10
-  @max_trust_anchors 10
-  @max_trust_anchor_certificates 20
 
   @selected_trust_anchor_events ~w[validate_edit update_trust_anchor delete_trust_anchor]
 
   defmodule Database do
     import Ecto.Query
     alias Portal.{Safe, TrustAnchor}
-
-    # The system anchor is Firezone's, so it never counts against the account's limits.
-    def count_trust_anchors(subject) do
-      from(t in TrustAnchor, where: not t.system)
-      |> Safe.scoped(subject)
-      |> Safe.aggregate(:count)
-    end
-
-    # Counts certificates rather than anchors, since one anchor may hold a
-    # whole bundle. The anchor being edited is excluded so its own rows are
-    # not counted twice against the certificates replacing them.
-    def count_trust_anchor_certificates(subject, except_trust_anchor_id) do
-      from(c in Portal.TrustAnchorCertificate, where: not c.system)
-      |> then(fn queryable ->
-        if except_trust_anchor_id do
-          where(queryable, [c], c.trust_anchor_id != ^except_trust_anchor_id)
-        else
-          queryable
-        end
-      end)
-      |> Safe.scoped(subject)
-      |> Safe.aggregate(:count)
-    end
 
     def list_trust_anchors(subject) do
       from(t in TrustAnchor, order_by: [desc: t.system, asc: t.inserted_at, asc: t.id])
@@ -167,6 +142,13 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
         max_entries: @max_upload_entries,
         max_file_size: @max_upload_size,
         auto_upload: true
+      )
+      |> Reauthentication.require_recent_sign_in(
+        live_actions: [:new, :edit],
+        events: ~w[
+          create_trust_anchor update_trust_anchor confirm_update_trust_anchor
+          confirm_delete_trust_anchor delete_trust_anchor
+        ]
       )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
@@ -307,7 +289,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
       <div
         id="trust-anchor-show-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -329,7 +311,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
       <div
         id="trust-anchor-new-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -374,7 +356,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
       <div
         id="trust-anchor-edit-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -992,6 +974,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     changeset =
       attrs
       |> build_creation_changeset(socket.assigns.subject)
+      |> TrustAnchor.validate_limits(socket.assigns.subject)
       |> Map.put(:action, :insert)
 
     socket =
@@ -1006,7 +989,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     attrs = resolve_certs_attrs(socket, attrs)
     changeset = build_creation_changeset(attrs, socket.assigns.subject)
 
-    case Safe.scoped(changeset, socket.assigns.subject) |> Safe.insert() do
+    case TrustAnchor.insert(changeset, socket.assigns.subject) do
       {:ok, _trust_anchor} ->
         socket =
           socket
@@ -1015,6 +998,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
           |> push_patch(to: ~p"/#{socket.assigns.account}/settings/trust_anchors")
 
         {:noreply, socket}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         changeset = surface_certificate_errors(changeset)
@@ -1025,7 +1011,8 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
   def handle_event("validate_edit", %{"trust_anchor" => attrs}, socket) do
     changeset =
       socket.assigns.selected_trust_anchor
-      |> build_edit_changeset(attrs, socket.assigns.subject)
+      |> build_edit_changeset(attrs)
+      |> TrustAnchor.validate_limits(socket.assigns.subject)
       |> Map.put(:action, :update)
 
     socket =
@@ -1039,7 +1026,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
   def handle_event("update_trust_anchor", %{"trust_anchor" => attrs}, socket) do
     attrs = resolve_certs_attrs(socket, attrs)
     trust_anchor = socket.assigns.selected_trust_anchor
-    changeset = build_edit_changeset(trust_anchor, attrs, socket.assigns.subject)
+    changeset = build_edit_changeset(trust_anchor, attrs)
 
     if changeset.valid? and removes_certificates?(changeset, trust_anchor) do
       {:noreply,
@@ -1056,11 +1043,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
       attrs ->
         changeset =
-          build_edit_changeset(
-            socket.assigns.selected_trust_anchor,
-            attrs,
-            socket.assigns.subject
-          )
+          build_edit_changeset(socket.assigns.selected_trust_anchor, attrs)
 
         socket
         |> assign(pending_update: nil)
@@ -1107,6 +1090,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
         {:noreply, socket}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, _reason} ->
         socket =
           socket
@@ -1117,30 +1103,16 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     end
   end
 
+  # The account is set up front so the anchor's certificate rows carry it.
+  # The caps are checked by `TrustAnchor.insert/2`.
   defp build_creation_changeset(attrs, subject) do
-    %TrustAnchor{}
+    %TrustAnchor{account_id: subject.account.id}
     |> cast(attrs, [:name, :certs])
     |> TrustAnchor.changeset()
-    |> validate_anchor_limit(subject)
-    |> validate_certificate_limit(subject, nil)
-  end
-
-  # Every attested connect validates the presented certificate against every
-  # anchor the account holds, so the pool is capped to keep that work bounded.
-  defp validate_anchor_limit(changeset, subject) do
-    if Database.count_trust_anchors(subject) >= @max_trust_anchors do
-      add_error(
-        changeset,
-        :name,
-        "an account may have at most #{@max_trust_anchors} trust anchors"
-      )
-    else
-      changeset
-    end
   end
 
   defp save_trust_anchor(socket, changeset) do
-    case Safe.scoped(changeset, socket.assigns.subject) |> Safe.update() do
+    case TrustAnchor.update(changeset, socket.assigns.subject) do
       {:ok, trust_anchor} ->
         clear_revocation_errors(trust_anchor, socket.assigns.subject)
         trust_anchors = Database.list_trust_anchors(socket.assigns.subject)
@@ -1153,6 +1125,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
           |> push_patch(to: ~p"/#{socket.assigns.account}/settings/trust_anchors")
 
         {:noreply, socket}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         changeset = surface_certificate_errors(changeset)
@@ -1167,31 +1142,12 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     Enum.any?(trust_anchor.certificates, &(not MapSet.member?(kept, &1.fingerprint)))
   end
 
-  defp build_edit_changeset(trust_anchor, attrs, subject) do
+  # The caps are checked by `TrustAnchor.update/2`.
+  defp build_edit_changeset(trust_anchor, attrs) do
     trust_anchor
     |> cast(attrs, [:name, :certs])
     |> seed_certs_pem_if_untouched(attrs, trust_anchor)
     |> TrustAnchor.changeset()
-    |> validate_certificate_limit(subject, trust_anchor.id)
-  end
-
-  # The anchor cap alone does not bound the work an attested connect does: one
-  # anchor may carry a bundle of any size, and an edit can grow it without ever
-  # adding an anchor. Every connect validates against every certificate the
-  # account holds, so the certificates are what has to be capped.
-  defp validate_certificate_limit(changeset, subject, trust_anchor_id) do
-    pending = changeset |> get_field(:certs, []) |> length()
-    existing = Database.count_trust_anchor_certificates(subject, trust_anchor_id)
-
-    if existing + pending > @max_trust_anchor_certificates do
-      add_error(
-        changeset,
-        :certs,
-        "an account may have at most #{@max_trust_anchor_certificates} CA certificates"
-      )
-    else
-      changeset
-    end
   end
 
   defp seed_certs_pem_if_untouched(changeset, attrs, trust_anchor) do
@@ -1596,7 +1552,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
   defp stale_event?(_event, _assigns), do: false
 
   defp edit_trust_anchor(socket, trust_anchor) do
-    changeset = build_edit_changeset(trust_anchor, %{}, socket.assigns.subject)
+    changeset = build_edit_changeset(trust_anchor, %{})
 
     socket =
       socket

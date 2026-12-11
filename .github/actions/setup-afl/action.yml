@@ -1,6 +1,5 @@
----
 name: "Setup AFL++"
-description: "Restores AFL++ tools and runtime after mise setup"
+description: "Restores AFL++ tools, runtime and LLVM plugins after mise setup"
 runs:
   using: "composite"
   steps:
@@ -9,10 +8,25 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/share/afl.rs
-        key: afl-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/tests/fuzz/mise.toml', 'rust/tests/fuzz/mise.lock') }}
-    # The mise cache can contain cargo-afl without its separately cached runtime.
-    - name: Populate AFL++ cache
+        key: afl-v3-v5.03c-plugins-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/tests/fuzz/mise.toml') }}
+    # The plugins must match the toolchain's LLVM; they do not link libLLVM, so only building them needs it.
+    - name: Install LLVM
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      working-directory: ${{ github.workspace }}
-      run: mise --cd rust/tests/fuzz install --force cargo:cargo-afl
+      run: |
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+        echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm23.list
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends llvm-23-dev
+    # `--update` only keeps plugins that already exist, so build them in a second step.
+    - name: Build AFL++
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ github.workspace }}/rust/tests/fuzz
+      env:
+        LLVM_CONFIG: llvm-config-23
+        NO_PYTHON: "1"
+      run: |
+        mise install --force cargo:cargo-afl
+        mise x -- cargo afl config --update --force --tag v5.03c
+        mise x -- cargo afl config --build --plugins --force

@@ -15,6 +15,39 @@ defmodule PortalWeb.Settings.Profile do
     %{value: "actors", label: "Actors", icon: "ri-user-line"}
   ]
 
+  @sensitive_change_rows [
+    %{
+      notification: :trust_anchors,
+      label: "Trust Anchors",
+      description: "An admin adds, changes, or removes a trust anchor"
+    },
+    %{
+      notification: :auth_providers,
+      label: "Authentication Providers",
+      description: "An admin adds, changes, or removes an authentication provider"
+    },
+    %{
+      notification: :directories,
+      label: "Directories",
+      description: "An admin adds, changes, or removes a directory"
+    },
+    %{notification: :account_slug, label: "Account Slug", description: "An admin changes the account slug"},
+    %{notification: :dns_settings, label: "DNS Settings", description: "An admin changes the DNS settings"},
+    %{
+      notification: :api_tokens,
+      label: "API Tokens",
+      description: "An admin creates an API token or changes its permissions"
+    },
+    %{
+      notification: :service_account_tokens,
+      label: "Service Account Tokens",
+      description: "An admin creates a service account token"
+    },
+    %{notification: :gateway_tokens, label: "Gateway Tokens", description: "An admin creates a Gateway token"},
+    %{notification: :policies, label: "Policies", description: "An admin creates or changes a policy"},
+    %{notification: :admins, label: "Admins", description: "An admin adds an admin or makes a user an admin"}
+  ]
+
   def mount(_params, _session, socket) do
     actor = socket.assigns.subject.actor
     actor = %{actor | preferences: actor.preferences || %Preferences{}}
@@ -27,6 +60,7 @@ defmodule PortalWeb.Settings.Profile do
         confirm_disconnect_id: nil,
         expanded_grant_id: nil,
         start_page_options: @start_page_options,
+        sensitive_change_rows: @sensitive_change_rows,
         form: to_form(build_changeset(actor)),
         notifications_form: to_form(%{}, as: :notifications),
         seats_warning_plan?: Portal.Billing.seats_warning_plan?(socket.assigns.account)
@@ -40,7 +74,6 @@ defmodule PortalWeb.Settings.Profile do
     <div class="flex flex-col h-full">
       <%!-- Profile header --%>
       <div class="relative overflow-hidden px-6 pt-6 pb-5 border-b border-border">
-        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand opacity-50"></div>
         <div class="flex items-center gap-5">
           <Core.icon name="ri-user-line" class="shrink-0 w-16 h-16 text-brand" />
           <div class="flex-1 min-w-0">
@@ -102,6 +135,23 @@ defmodule PortalWeb.Settings.Profile do
                 preferences={@actor.preferences}
                 label="Product Feedback Requests"
                 description="Getting started help and requests for feedback on Firezone"
+              />
+            </tbody>
+          </table>
+
+          <div class="flex items-baseline justify-between mt-8 pb-2 border-b border-border text-[10px] font-semibold tracking-widest uppercase text-subtle">
+            <h3>Security changes</h3>
+            <span>Email</span>
+          </div>
+
+          <table id="sensitive-change-notifications" class="w-full text-sm text-body">
+            <tbody class="divide-y divide-border">
+              <.notification_row
+                :for={row <- @sensitive_change_rows}
+                notification={row.notification}
+                preferences={@actor.preferences}
+                label={row.label}
+                description={row.description}
               />
             </tbody>
           </table>

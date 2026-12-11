@@ -68,7 +68,10 @@ defmodule PortalWeb.GettingStarted do
   end
 
   def update(assigns, socket) do
-    {:ok, socket |> assign(subject: assigns.subject) |> assign_initial_state()}
+    {:ok,
+     socket
+     |> assign(subject: assigns.subject, current_path: assigns[:current_path])
+     |> assign_initial_state()}
   end
 
   # The subject the layout passes in is not refreshed after we save, so it is only
@@ -95,13 +98,25 @@ defmodule PortalWeb.GettingStarted do
       resource: nil,
       address_form: address_form(),
       gateway_env: nil,
+      gateway_sign_in_path: nil,
       deploy_tab: "debian",
       client_tab: client_tab(context.user_agent),
       gateway_online?: false,
       reached?: false
     )
     |> load_progress()
+    |> record_auto_open()
   end
+
+  # Opening from the sidebar sends an `open` event, but opening by itself doesn't,
+  # so it's recorded here. Only on the connected render: the static render before
+  # it would count every page load twice.
+  defp record_auto_open(%{assigns: %{open?: true}} = socket) do
+    if connected?(socket), do: Portal.Telemetry.getting_started_auto_opened()
+    socket
+  end
+
+  defp record_auto_open(socket), do: socket
 
   # Works out how far along the picked goal is, for the sidebar's progress bar.
   defp load_progress(%{assigns: %{goal: goal}} = socket) when goal in @flows, do: start(socket, goal)
@@ -137,6 +152,7 @@ defmodule PortalWeb.GettingStarted do
             resource={@resource}
             address_form={@address_form}
             gateway_env={@gateway_env}
+            gateway_sign_in_path={@gateway_sign_in_path}
             deploy_tab={@deploy_tab}
             gateway_online?={@gateway_online?}
             reached?={@reached?}
@@ -404,6 +420,7 @@ defmodule PortalWeb.GettingStarted do
   attr :resource, :any, required: true
   attr :address_form, :any, required: true
   attr :gateway_env, :any, required: true
+  attr :gateway_sign_in_path, :string, default: nil
   attr :deploy_tab, :string, required: true
   attr :gateway_online?, :boolean, required: true
   attr :reached?, :boolean, required: true
@@ -513,6 +530,17 @@ defmodule PortalWeb.GettingStarted do
           gateway_env={@gateway_env}
           target={@target}
         />
+        <div
+          :if={is_nil(@gateway_env) and @gateway_sign_in_path}
+          id="getting-started-gateway-sign-in"
+          class="mb-4 rounded border border-border bg-surface px-4 py-3 text-sm text-body"
+        >
+          Gateway tokens need a sign-in from the last hour.
+          <.link href={@gateway_sign_in_path} class="font-medium text-brand hover:underline">
+            Sign in again
+          </.link>
+          to get yours.
+        </div>
         <.live_status
           id="getting-started-status-gateway"
           done?={@gateway_online?}
@@ -568,9 +596,7 @@ defmodule PortalWeb.GettingStarted do
   attr :gateway_env, :list, required: true
   attr :target, :any, required: true
 
-  # Each method in as few steps as it allows. The Debian package asks for the token
-  # interactively, so connecting it is its own line: pasted together with the
-  # install commands, the lines after it would be read as the token.
+  # Each method in as few steps as it allows.
   defp gateway_install(assigns) do
     assigns = assign(assigns, tabs: @deploy_tabs)
 
@@ -583,12 +609,12 @@ defmodule PortalWeb.GettingStarted do
         <Core.code_block
           id="getting-started-gateway-debian-install"
           class="text-xs rounded"
-        >{SiteComponents.gateway_debian_install_commands(@gateway_env) |> String.trim()}</Core.code_block>
+        >{SiteComponents.gateway_debian_install_commands(@gateway_env)}</Core.code_block>
         <p class="pt-1 text-xs text-body">2. Connect it, and paste this token when asked:</p>
         <Core.code_block
           id="getting-started-gateway-debian-connect"
           class="text-xs rounded"
-        >sudo firezone-gateway authenticate && sudo firezone-gateway enable-service</Core.code_block>
+        >{SiteComponents.gateway_debian_connect_command()}</Core.code_block>
         <Core.code_block
           id="getting-started-gateway-debian-token"
           class="text-xs rounded"
@@ -983,15 +1009,21 @@ defmodule PortalWeb.GettingStarted do
     {:noreply, assign(socket, address_form: form)}
   end
 
+  # Adding the Resource also grants Everyone access to it, so it needs a recent
+  # sign-in.
   def handle_event(
         "save_address",
         %{"resource" => %{"address" => address}},
         %{assigns: %{view: :remote_access, step: 1, resource: nil}} = socket
       ) do
-    with {:ok, resource} <- Database.create_resource(address, socket.assigns.subject),
+    with false <- Reauthentication.required?(socket),
+         {:ok, resource} <- Database.create_resource(address, socket.assigns.subject),
          {:ok, socket} <- save(socket, %{getting_started_resource_id: resource.id}) do
       {:noreply, socket |> assign(resource: resource, step: 2) |> enter_step()}
     else
+      true ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, address_form: validate_form(changeset))}
 
@@ -1094,6 +1126,17 @@ defmodule PortalWeb.GettingStarted do
            }
          } = socket
        ) do
+    if Reauthentication.required?(socket) do
+      path = Reauthentication.sign_in_path(socket.assigns.subject.account, socket.assigns.current_path)
+      assign(socket, gateway_sign_in_path: path)
+    else
+      create_gateway_env(socket)
+    end
+  end
+
+  defp prepare_step(socket), do: socket
+
+  defp create_gateway_env(socket) do
     %{resource: resource, actor: actor, subject: subject} = socket.assigns
     gateway_id = preference(actor, :getting_started_gateway_id)
 
@@ -1108,8 +1151,6 @@ defmodule PortalWeb.GettingStarted do
         put_flash(socket, :error, "The Gateway install command couldn't be created. Please try again.")
     end
   end
-
-  defp prepare_step(socket), do: socket
 
   defp total_steps(:device_mesh), do: 3
   defp total_steps(:remote_access), do: 4

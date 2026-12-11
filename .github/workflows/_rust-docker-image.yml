@@ -155,7 +155,6 @@ jobs:
           path: /tmp/digests/${{ inputs.image_name }}
       - name: Display structure of downloaded artifacts
         run: ls -R /tmp/digests
-      - uses: ./.github/actions/setup-buildx
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -188,15 +187,8 @@ jobs:
           fi
           echo "ref=${image}@${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
 
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - name: Scan image with Trivy
+        uses: ./.github/actions/scan-image
         with:
-          image-ref: ${{ steps.manifest.outputs.ref }}
-          format: sarif
-          output: trivy-results.sarif
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-      - uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
-        with:
-          sarif_file: trivy-results.sarif
+          image: ${{ steps.manifest.outputs.ref }}
           category: trivy-${{ inputs.image_prefix && format('{0}-', inputs.image_prefix) || '' }}${{ inputs.image_name }}

@@ -25,7 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import uniffi.x509claims.DetailField
+import uniffi.managedcertificateclaims.DetailField
 import dev.firezone.android.core.data.model.Config as FirezoneConfig
 
 // Renders the settings screens to PNGs; `./gradlew recordRoborazziDebug` writes them.

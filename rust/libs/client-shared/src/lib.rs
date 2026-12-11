@@ -12,7 +12,7 @@ use connlib_model::{ResourceId, ResourceView};
 use eventloop::{Command, Eventloop};
 use futures::StreamExt;
 use futures::future::{MaybeDone, maybe_done};
-use phoenix_channel::{PhoenixChannel, PublicKeyParam};
+use portal_socket::{PortalSocket, PublicKeyParam};
 use serde::{Deserialize, Serialize};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::collections::HashSet;
@@ -30,8 +30,6 @@ use tun::Tun;
 use crate::eventloop::UserNotification;
 
 mod eventloop;
-
-const PHOENIX_TOPIC: &str = "client";
 
 /// A session is the entry-point for connlib, maintains the runtime and the tunnel.
 ///
@@ -81,9 +79,9 @@ impl Session {
     pub fn connect(
         tcp_socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
-        portal: PhoenixChannel<(), EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         config: SessionConfig,
-        metrics_exporter: otel_metrics_export::Exporter,
+        metrics_exporter: otel_metrics_export::ExporterHandle,
     ) -> (Self, EventStream) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let event_stream = EventStream::new(
@@ -102,7 +100,7 @@ impl Session {
                     tun_config_sender,
                     connected_as_sender,
                     user_notification_sender,
-                )?
+                )
                 .run()
                 .await
             },

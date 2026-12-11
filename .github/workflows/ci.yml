@@ -23,6 +23,7 @@ jobs:
     outputs:
       jobs_to_run: ${{ steps.plan.outputs.jobs_to_run }}
       elixir_changed: ${{ steps.plan.outputs.elixir_changed }}
+      data_plane_sha: ${{ steps.plan.outputs.data_plane_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Plan jobs to run
@@ -30,7 +31,7 @@ jobs:
         run: |
           set -e
 
-          jobs="elixir,rust,tauri,kotlin,swift,codeql,control-plane,data-plane,loadtest,nix";
+          jobs="elixir,rust,gui-client,kotlin,swift,codeql,control-plane,data-plane,loadtest,nix";
 
           # For workflow_dispatch or workflow_call, run all jobs
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "workflow_call" ]; then
@@ -111,7 +112,7 @@ jobs:
           # (rust/gui-client for Tauri, rust/client-ffi for the Swift/Kotlin FFI)
           # are leaf crates that nothing in the data plane depends on, so a change
           # confined to them only needs the workspace `rust` job above plus the
-          # tauri / kotlin / swift jobs. Run the data-plane chain only for rust
+          # gui-client / kotlin / swift jobs. Run the data-plane chain only for rust
           # changes outside those shims.
           if grep '^rust/' changed_files.txt | grep -qEv '^rust/(gui-client|client-ffi)/'; then
             jobs="${jobs},control-plane,data-plane,loadtest"
@@ -137,15 +138,13 @@ jobs:
             jobs="${jobs},kotlin,swift"
           fi
           if grep -q '^rust/gui-client/' changed_files.txt; then
-            jobs="${jobs},tauri"
+            jobs="${jobs},gui-client"
           fi
           if grep -q '^rust/tests/gui-smoke-test/' changed_files.txt; then
-            jobs="${jobs},tauri"
+            jobs="${jobs},gui-client"
           fi
-          # The install canary (scripts/tests/gui-client-install-*) runs inside
-          # the tauri build, so re-run that build when the canary changes.
-          if grep -q '^scripts/tests/gui-client-install' changed_files.txt; then
-            jobs="${jobs},tauri"
+          if grep -q '^scripts/tests/gui-client-' changed_files.txt; then
+            jobs="${jobs},gui-client"
           fi
           if grep -q '^elixir/' changed_files.txt; then
             jobs="${jobs},elixir,codeql,control-plane,data-plane"
@@ -160,6 +159,30 @@ jobs:
             jobs="${jobs},control-plane,data-plane"
           fi
 
+          # The data-plane images are built from rust/ alone, and pushes to main
+          # and the merge queue build them for every commit. When a PR changes
+          # nothing they are built from, such as a portal-only change, its
+          # integration and compatibility tests use the images of its base
+          # commit instead of building the same ones again.
+          if [ "${{ github.event_name }}" = "pull_request" ] \
+            && [[ "$jobs" == *data-plane* ]] \
+            && ! grep -qE '^(rust/|mise-tasks/)' changed_files.txt; then
+            base_sha=$(git rev-parse "$base")
+            reuse=true
+
+            for image in client gateway relay; do
+              if ! docker manifest inspect "ghcr.io/firezone/debug/$image:$base_sha" > /dev/null; then
+                echo "No $image image for $base_sha, building the data plane"
+                reuse=false
+              fi
+            done
+
+            if [ "$reuse" = "true" ]; then
+              echo "Reusing the data-plane images of $base_sha"
+              echo "data_plane_sha=$base_sha" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
           echo "jobs_to_run=$jobs" >> "$GITHUB_OUTPUT"
 
   required-check:
@@ -171,7 +194,7 @@ jobs:
         swift,
         elixir,
         rust,
-        tauri,
+        gui-client,
         codeql,
         control-plane,
         headless-client,
@@ -204,7 +227,7 @@ jobs:
   # is never an error.
   commit-screenshots:
     name: commit-screenshots
-    needs: [kotlin, swift, tauri]
+    needs: [kotlin, swift, gui-client]
     # Release PRs publish a QA'd snapshot; keep its screenshots unchanged.
     if: "!cancelled() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'chore/publish-') && github.event.pull_request.head.repo.full_name == github.repository"
     runs-on: ubuntu-24.04
@@ -282,7 +305,7 @@ jobs:
       # own commits, so a re-render does not chain into the next one.
       - name: Push the re-rendered screenshots
         id: push
-        uses: firezone/actions/commit@f92afb7395591f2205bdcfd42b975c8dcf51bb6b # main
+        uses: firezone/actions/commit@958a4363f2131ea1333f06a69c3f0641f40fa1a4 # main
         with:
           token: ${{ github.token }}
           branch: ${{ github.head_ref }}
@@ -292,7 +315,7 @@ jobs:
             kotlin/android/screenshots/*.png
             swift/apple/screenshots/*.png
       # Dependabot's runs cannot read Actions secrets, so they comment as GitHub Actions.
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         if: steps.push.outputs.sha != '' && github.actor != 'dependabot[bot]'
         with:
@@ -322,7 +345,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: bats-core/bats-action@77d6fb60505b4d0d1d73e48bd035b55074bbfb43 # v4.0.0
+      - uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # v4.1.0
         id: setup-bats
         with:
           # The action downloads each library from GitHub and only authenticates
@@ -378,10 +401,10 @@ jobs:
       id-token: write # OIDC auth
       security-events: write # trivy SARIF upload from setup-mise
 
-  tauri:
+  gui-client:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'tauri')
-    uses: ./.github/workflows/_tauri.yml
+    if: contains(needs.planner.outputs.jobs_to_run, 'gui-client')
+    uses: ./.github/workflows/_gui-client.yml
     secrets: inherit
     permissions:
       contents: write # release draft and build artifact uploads
@@ -422,7 +445,7 @@ jobs:
 
   headless-client:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_headless-client.yml
     secrets: inherit
     permissions:
@@ -435,7 +458,7 @@ jobs:
 
   gateway:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_gateway.yml
     secrets: inherit
     permissions:
@@ -448,7 +471,7 @@ jobs:
 
   relay:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_relay.yml
     secrets: inherit
     permissions:
@@ -461,7 +484,7 @@ jobs:
 
   otel-ingest-proxy:
     needs: planner
-    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane')
+    if: contains(needs.planner.outputs.jobs_to_run, 'data-plane') && needs.planner.outputs.data_plane_sha == ''
     uses: ./.github/workflows/_otel-ingest-proxy.yml
     secrets: inherit
     permissions:
@@ -482,7 +505,16 @@ jobs:
 
   integration-tests:
     uses: ./.github/workflows/_integration_tests.yml
-    needs: [control-plane, headless-client, gateway, relay]
+    needs: [planner, control-plane, headless-client, gateway, relay]
+    # The data-plane builds are skipped when the planner reuses the images of
+    # the base commit.
+    if: >-
+      !cancelled()
+      && needs.control-plane.result == 'success'
+      && (needs.planner.outputs.data_plane_sha != ''
+        || (needs.headless-client.result == 'success'
+          && needs.gateway.result == 'success'
+          && needs.relay.result == 'success'))
     secrets: inherit
     permissions:
       contents: read
@@ -491,24 +523,28 @@ jobs:
     with:
       id: integration
       api_fuzz: true
-      gateway_image: ${{ needs.gateway.outputs.gateway_image }}
-      client_image: ${{ needs.headless-client.outputs.client_image }}
-      relay_image: ${{ needs.relay.outputs.relay_image }}
+      gateway_scripts: true
+      gateway_image: ${{ needs.gateway.outputs.gateway_image || 'ghcr.io/firezone/debug/gateway' }}
+      gateway_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
+      client_image: ${{ needs.headless-client.outputs.client_image || 'ghcr.io/firezone/debug/client' }}
+      client_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
+      relay_image: ${{ needs.relay.outputs.relay_image || 'ghcr.io/firezone/debug/relay' }}
+      relay_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
 
   compatibility-tests:
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         client:
-          - image: ${{ needs.headless-client.outputs.client_image }}
-            tag: ${{ github.sha }}
+          - image: ${{ needs.headless-client.outputs.client_image || 'ghcr.io/firezone/debug/client' }}
+            tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
             ci-name: sha
           - image: "ghcr.io/firezone/client"
             tag: "latest"
             ci-name: latest
         gateway:
-          - image: ${{ needs.gateway.outputs.gateway_image }}
-            tag: ${{ github.sha }}
+          - image: ${{ needs.gateway.outputs.gateway_image || 'ghcr.io/firezone/debug/gateway' }}
+            tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
             ci-name: sha
           - image: "ghcr.io/firezone/gateway"
             tag: "latest"
@@ -516,10 +552,17 @@ jobs:
     # Don't run compatibility tests when called from hotfix.yml or publish.yml on `main` because
     # it'll be red if there was a breaking change we're trying to publish,
     # and the deploy_production workflow checks for main to be green.
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: >-
+      !cancelled()
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+      && needs.control-plane.result == 'success'
+      && (needs.planner.outputs.data_plane_sha != ''
+        || (needs.headless-client.result == 'success'
+          && needs.gateway.result == 'success'
+          && needs.relay.result == 'success'))
     name: compatibility-tests-client(${{ matrix.client.ci-name }})-gateway(${{ matrix.gateway.ci-name }})
     uses: ./.github/workflows/_integration_tests.yml
-    needs: [control-plane, headless-client, gateway, relay]
+    needs: [planner, control-plane, headless-client, gateway, relay]
     secrets: inherit
     permissions:
       contents: read
@@ -531,6 +574,8 @@ jobs:
       gateway_tag: ${{ matrix.gateway.tag }}
       client_image: ${{ matrix.client.image }}
       client_tag: ${{ matrix.client.tag }}
+      relay_image: ${{ needs.relay.outputs.relay_image || 'ghcr.io/firezone/debug/relay' }}
+      relay_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
 
   coverage-finish:
     name: coverage-finish
@@ -546,5 +591,5 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           parallel-finished: true
-          carryforward: portal,rust-test-Linux,rust-test-macOS,rust-test-Windows,rust-fuzz-ip-packet,rust-fuzz-relay,rust-fuzz-tunnel,rust-fuzz-x509-claims,swift-test,kotlin-test,kotlin-emulator
+          carryforward: portal,rust-test-Linux,rust-test-macOS,rust-test-Windows,rust-fuzz-ip-packet,rust-fuzz-relay,rust-fuzz-tunnel,rust-fuzz-managed-certificate-claims,swift-test,kotlin-test,kotlin-emulator
           fail-on-error: false # Make CI less flaky
