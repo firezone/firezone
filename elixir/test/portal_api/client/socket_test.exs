@@ -16,6 +16,18 @@ defmodule PortalAPI.Client.SocketTest do
   @client_remote_ip {189, 172, 73, 153}
 
   describe "connect/3" do
+    test "counts the socket process as connected under its socket version" do
+      token = client_token_fixture() |> encode_token()
+
+      assert {:ok, _socket} =
+               connect(PortalAPI.Client.V4.Socket, connect_attrs(token: token),
+                 connect_info: build_connect_info(token: token)
+               )
+
+      assert {self(), nil} in Registry.lookup(PortalAPI.Sockets.Connected, {"client", "4"})
+      assert Enum.any?(PortalAPI.Sockets.connected_counts(), &match?({"client", "4", n} when n >= 1, &1))
+    end
+
     test "only new device IDs consume the account registration bucket" do
       Portal.Config.put_env_override(:portal, PortalAPI.Sockets.RateLimit,
         refill_rate: 100_000,

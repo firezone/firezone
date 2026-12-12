@@ -55,6 +55,7 @@ defmodule Portal.Application do
       # Named pg scope for Portal.PG, isolated so a crash here does not affect replication
       %{id: Portal.PG, start: {:pg, :start_link, [Portal.PG]}},
       Portal.PubSub,
+      PortalAPI.Sockets.connected_registry_child_spec(),
 
       # Application services
       Portal.Presence,
