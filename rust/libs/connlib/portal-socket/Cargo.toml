@@ -47,7 +47,7 @@ hostname = "0.4.2"
 
 [dev-dependencies]
 test-case = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "tracing"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "tracing"] }
 
 [lints]
 workspace = true

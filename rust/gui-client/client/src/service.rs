@@ -985,12 +985,13 @@ impl<'a> Handler<'a> {
                 device_uuid: device_info::uuid(),
                 ..Default::default()
             },
-            certificate,
         )
         .context("Failed to create `LoginUrl`")?;
+        let client_tls_auth = portal_socket::ClientTlsAuth::new(certificate.as_ref())?;
 
         let portal = PortalSocket::disconnected(
             url,
+            client_tls_auth,
             token,
             get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
             || {

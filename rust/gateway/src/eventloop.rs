@@ -703,8 +703,9 @@ async fn portal_socket_event_loop(
     use futures::future::Either;
     use futures::future::select;
 
-    let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
-    portal.connect(ips, Duration::ZERO, public_key.clone());
+    portal.connect(public_key.clone(), Duration::ZERO, |host| {
+        resolve_portal_host_ips(resolver.clone(), host)
+    });
 
     loop {
         match select(poll_fn(|cx| portal.poll(cx)), pin!(cmd_rx.recv())).await {
@@ -735,8 +736,9 @@ async fn portal_socket_event_loop(
 
                 let _ = event_tx.send(Ok(PortalEvent::Disconnected)).await;
 
-                let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
-                portal.connect(ips, backoff, public_key.clone());
+                portal.connect(public_key.clone(), backoff, |host| {
+                    resolve_portal_host_ips(resolver.clone(), host)
+                });
             }
             Either::Left((Ok(portal_socket::Event::Connected), _)) => {
                 if let Err(portal_socket::NotConnected(msg)) = portal.send(
@@ -755,8 +757,9 @@ async fn portal_socket_event_loop(
             Either::Right((Some(PortalCommand::Connect(key)), _)) => {
                 public_key = key;
 
-                let ips = resolve_portal_host_ips(&resolver, portal.host()).await;
-                portal.connect(ips, Duration::ZERO, public_key.clone());
+                portal.connect(public_key.clone(), Duration::ZERO, |host| {
+                    resolve_portal_host_ips(resolver.clone(), host)
+                });
             }
             Either::Right((Some(PortalCommand::Send(msg)), _)) => match portal.send(msg) {
                 Ok(()) => {}
@@ -782,12 +785,14 @@ fn lookup_to_ips(lookup: &Lookup) -> impl Iterator<Item = IpAddr> + '_ {
         .filter_map(|record| record.data.ip_addr())
 }
 
-async fn resolve_portal_host_ips(resolver: &TokioResolver, host: String) -> Vec<IpAddr> {
-    resolver
+async fn resolve_portal_host_ips(resolver: TokioResolver, host: String) -> Result<Vec<IpAddr>> {
+    let ips = resolver
         .lookup_ip(host.clone())
         .await
         .context("Failed to lookup portal host")
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .map(|ips| ips.iter().collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    Ok(ips)
 }

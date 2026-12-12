@@ -38,8 +38,8 @@ use url::Url;
 
 pub use get_user_agent::get_user_agent;
 pub use login_url::{DeviceInfo, LoginUrl, LoginUrlError, NoParams, PublicKeyParam};
+pub use tls::{ClientTlsAuth, ClientTlsAuthError};
 pub use tokio_tungstenite::tungstenite::http::StatusCode;
-pub use x509_credential::ClientCertificate;
 
 const MAX_BUFFERED_MESSAGES: usize = 32; // Chosen pretty arbitrarily. If we are connected, these should never build up.
 
@@ -54,15 +54,14 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The WebSocket connection to the portal.
 pub struct PortalSocket<TOutboundMsg, TInboundMsg, TFinish> {
+    login: LoginUrl<TFinish>,
+    client_tls_auth: ClientTlsAuth,
     state: State<TOutboundMsg>,
     waker: Option<Waker>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
 
     _phantom: PhantomData<TInboundMsg>,
 
-    // Stored here to allow re-connecting.
-    url_prototype: LoginUrl<TFinish>,
-    last_url: Option<Url>,
     user_agent: String,
     /// Secret headers for the upgrade request, such as the authentication token.
     headers: Vec<(&'static str, SecretString)>,
@@ -124,7 +123,7 @@ async fn create_and_connect_websocket(
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, InternalError> {
     tracing::debug!(%host, ?addresses, %user_agent, "Connecting to portal");
 
-    let conn = tokio::time::timeout(connect_timeout, async move {
+    let conn = tokio::time::timeout(connect_timeout, async {
         let duration = Duration::from_secs(5);
         let socket = tokio::time::timeout(duration, connect(addresses.clone(), &*socket_factory))
             .await
@@ -151,6 +150,8 @@ async fn create_and_connect_websocket(
     })
     .await
     .map_err(|_| InternalError::ConnectTimeout)??;
+
+    tracing::info!(%host, "Connected to portal");
 
     Ok(conn)
 }
@@ -263,6 +264,8 @@ pub enum Error {
         #[source]
         final_error: BoxError,
     },
+    #[error("The Firezone Portal connection is misconfigured")]
+    InvalidConfiguration(#[source] BoxError),
     #[error("Firezone ran into an unrecoverable error")]
     FatalIo(#[source] io::Error),
 }
@@ -284,6 +287,7 @@ impl Error {
             Error::CertificateRejected(_) => false,
             Error::Replaced => false,
             Error::MaxRetriesReached { .. } => false,
+            Error::InvalidConfiguration(_) => false,
             Error::FatalIo(_) => false,
         }
     }
@@ -334,6 +338,8 @@ enum InternalError {
     Serde(serde_json::Error),
     WsClose(Option<CloseFrame>),
     StreamClosed,
+    InvalidConfiguration(BoxError),
+    ResolveHost(anyhow::Error),
     SocketConnection(Vec<(SocketAddr, io::Error)>),
     NoAddresses,
     ConnectTimeout,
@@ -392,7 +398,9 @@ impl InternalError {
             | Self::Serde(_)
             | Self::WsClose(_)
             | Self::StreamClosed
-            | Self::ReadTimeout => ConnectFailureReason::Other,
+            | Self::ReadTimeout
+            | Self::InvalidConfiguration(_)
+            | Self::ResolveHost(_) => ConnectFailureReason::Other,
         }
     }
 
@@ -412,6 +420,8 @@ impl InternalError {
             ) => DisconnectReason::NetworkError,
             Self::WebSocket(_)
             | Self::Serde(_)
+            | Self::InvalidConfiguration(_)
+            | Self::ResolveHost(_)
             | Self::SocketConnection(_)
             | Self::NoAddresses
             | Self::ConnectTimeout => DisconnectReason::Other,
@@ -485,6 +495,8 @@ impl fmt::Display for InternalError {
                 write!(f, "portal sent empty websocket close frame")
             }
             InternalError::StreamClosed => write!(f, "websocket stream was closed"),
+            InternalError::InvalidConfiguration(_) => write!(f, "invalid portal configuration"),
+            InternalError::ResolveHost(_) => write!(f, "failed to resolve portal host"),
             InternalError::SocketConnection(errors) => {
                 write!(
                     f,
@@ -513,6 +525,8 @@ impl std::error::Error for InternalError {
         match self {
             InternalError::WebSocket(e) => Some(e),
             InternalError::Serde(e) => Some(e),
+            InternalError::InvalidConfiguration(e) => Some(e.as_ref()),
+            InternalError::ResolveHost(e) => Some(e.as_ref()),
             InternalError::SocketConnection(_) => None,
             InternalError::WsClose(_) => None,
             InternalError::StreamClosed => None,
@@ -551,31 +565,31 @@ where
     TInboundMsg: DeserializeOwned,
     TFinish: IntoIterator<Item = (&'static str, String)>,
 {
-    /// Creates a new [PortalSocket] to the given endpoint in the `disconnected` state.
+    /// Creates a new [PortalSocket] in the disconnected state.
     ///
     /// You must explicitly call [`PortalSocket::connect`] to establish a connection.
     ///
-    /// The provided URL must contain a host.
     pub fn disconnected(
-        url: LoginUrl<TFinish>,
+        login: LoginUrl<TFinish>,
+        client_tls_auth: ClientTlsAuth,
         token: SecretString,
         user_agent: String,
         make_reconnect_backoff: impl Fn() -> ExponentialBackoff + Send + 'static,
         socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
     ) -> Self {
         Self {
+            login,
+            client_tls_auth,
             make_initial_backoff: Box::new(make_initial_backoff),
             make_reconnect_backoff: Box::new(make_reconnect_backoff),
             backoff: None,
             was_connected: false,
-            url_prototype: url,
             user_agent,
             headers: [("X-Authorization", bearer(&token))].into_iter().collect(),
             state: State::Closed,
             socket_factory,
             waker: None,
             _phantom: PhantomData,
-            last_url: None,
         }
     }
 
@@ -604,9 +618,28 @@ where
         Ok(())
     }
 
-    /// Establishes a new connection, dropping the current one if any exists.
-    pub fn connect(&mut self, addresses: Vec<IpAddr>, backoff: Duration, params: TFinish) {
-        let url = self.url_prototype.to_url(params);
+    /// Starts a new connection, closing the current one if any exists.
+    ///
+    /// The resolver receives the dial hostname after any rewrite to the hosted mTLS endpoint.
+    /// [`Self::poll`] drives the attempt and reports any connection errors.
+    pub fn connect<F>(
+        &mut self,
+        params: TFinish,
+        backoff: Duration,
+        resolve: impl FnOnce(String) -> F,
+    ) where
+        F: Future<Output = Result<Vec<IpAddr>>> + Send + 'static,
+    {
+        let client_tls_config = self.client_tls_auth.client_config();
+        let endpoint = self
+            .login
+            .to_url(params, client_tls_config.as_deref())
+            .map(|url| {
+                let host = url.host_str().expect("LoginUrl has a host").to_owned();
+                let resolve = resolve(host.clone());
+
+                (url, host, resolve)
+            });
 
         let closing = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closing(closing) => closing,
@@ -618,25 +651,30 @@ where
         };
 
         self.state = State::Connecting(Box::pin({
-            let url = url.clone();
-            let addresses = addresses
-                .into_iter()
-                .chain(self.host().parse::<IpAddr>().ok())
-                .unique()
-                .map(|ip| SocketAddr::new(ip, self.port()))
-                .collect();
-            let host = self.host();
             let user_agent = self.user_agent.clone();
             let headers = self.headers.clone();
             let socket_factory = self.socket_factory.clone();
-            let tls_client_config = self.url_prototype.tls_client_config();
 
             async move {
+                let (url, host, resolve) =
+                    endpoint.map_err(|e| InternalError::InvalidConfiguration(e.into()))?;
+
                 if let Err(e) = closing.await {
                     tracing::debug!("Failed to gracefully close connection: {e:#}");
                 }
 
+                let port = url.port().unwrap_or(443);
+                let addresses = resolve.await;
                 tokio::time::sleep(backoff).await;
+
+                let addresses = addresses
+                    .map_err(InternalError::ResolveHost)?
+                    .into_iter()
+                    .chain(host.parse::<IpAddr>().ok())
+                    .unique()
+                    .map(|ip| SocketAddr::new(ip, port))
+                    .collect();
+
                 let result = create_and_connect_websocket(
                     url,
                     addresses,
@@ -645,7 +683,7 @@ where
                     headers,
                     socket_factory,
                     CONNECT_TIMEOUT,
-                    tls_client_config,
+                    client_tls_config,
                 )
                 .await;
 
@@ -662,7 +700,6 @@ where
                 result
             }
         }));
-        self.last_url = Some(url);
 
         // In case we were already re-connecting, we need to wake the suspended task.
         if let Some(waker) = self.waker.take() {
@@ -672,18 +709,6 @@ where
         if backoff.is_zero() {
             self.backoff = None;
         }
-    }
-
-    pub fn url(&self) -> String {
-        self.url_prototype.base_url()
-    }
-
-    pub fn host(&self) -> String {
-        self.url_prototype.host_and_port().0.to_owned()
-    }
-
-    fn port(&self) -> u16 {
-        self.url_prototype.host_and_port().1
     }
 
     /// Initiate a graceful close of the connection.
@@ -741,10 +766,11 @@ where
                         self.backoff = None;
                         self.was_connected = true;
 
-                        let (host, _) = self.url_prototype.host_and_port();
-                        tracing::info!(%host, "Connected to portal");
-
                         return Poll::Ready(Ok(Event::Connected));
+                    }
+                    Poll::Ready(Err(InternalError::InvalidConfiguration(error))) => {
+                        self.state = State::Closed;
+                        return Poll::Ready(Err(Error::InvalidConfiguration(error)));
                     }
                     Poll::Ready(Err(InternalError::WebSocket(tungstenite::Error::Http(ref r))))
                         if let Some(error) = Error::from_rejection(r) =>
