@@ -45,9 +45,9 @@ jobs:
       build_id: ${{ steps.build.outputs.build_id }}
       phase: ${{ steps.build.outputs.phase }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
 
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           install_args: --cd swift/apple github:rorkai/App-Store-Connect-CLI
         env:
@@ -89,7 +89,7 @@ jobs:
             echo "source_sha=$source_sha"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ steps.release.outputs.source_sha }}
 
@@ -398,17 +398,17 @@ jobs:
             <<< "$release" >/dev/null
 
       # Load the locking action from this workflow's revision.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
 
-      - uses: ./.github/actions/create-release-review-lock
+      - uses: $/.github/actions/create-release-review-lock
         with:
           release-name: ${{ env.RELEASE_NAME }}
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
 
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           install_args: --cd swift/apple github:rorkai/App-Store-Connect-CLI
         env:

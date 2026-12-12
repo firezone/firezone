@@ -25,9 +25,9 @@ jobs:
     permissions:
       packages: write # push promoted Docker images to GHCR
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -91,7 +91,7 @@ jobs:
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - id: resolve
         env:
           release_name: ${{ inputs.release_name || github.event.release.name }}
@@ -152,7 +152,7 @@ jobs:
           - apple-client
           - android-client
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
       - name: Export gateway checksums
@@ -200,7 +200,7 @@ jobs:
           version=${release_name#"$COMPONENT"-}
           echo "version=$version" >> "$GITHUB_OUTPUT"
           scripts/open-version-bump-pr.sh "$COMPONENT" "$version"
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@v3.4.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:
@@ -243,7 +243,7 @@ jobs:
           - apple-client
           - android-client
     steps:
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@v3.4.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:
@@ -287,10 +287,10 @@ jobs:
           - project: apple-client
             component: ios-client
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - uses: ./.github/actions/create-sentry-release
+      - uses: $/.github/actions/create-sentry-release
         if: ${{ startsWith(github.event.release.name, matrix.project) }}
         with:
           project: ${{ matrix.project }}
@@ -315,14 +315,14 @@ jobs:
           - tag_prefix: gui-client
             deb_name: firezone-client-gui
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-azure-cli
+      - uses: $/.github/actions/setup-azure-cli
 
       - name: Azure login (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@v3.1.0
         with:
           client-id: ${{ secrets.AZURE_ARTIFACTS_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_ARTIFACTS_TENANT_ID }}
@@ -370,14 +370,14 @@ jobs:
       contents: read
       id-token: write # OIDC auth for Azure Storage
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-azure-cli
+      - uses: $/.github/actions/setup-azure-cli
 
       - name: Azure login (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@v3.1.0
         with:
           client-id: ${{ secrets.AZURE_ARTIFACTS_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_ARTIFACTS_TENANT_ID }}

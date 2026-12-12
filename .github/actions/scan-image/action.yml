@@ -11,7 +11,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - uses: ./.github/actions/setup-mise
+    - uses: $/.github/actions/setup-mise
       with:
         install: false
 
@@ -25,7 +25,7 @@ runs:
         mise exec trivy -- \
           trivy image --ignore-unfixed --format sarif --output "$OUTPUT" "$IMAGE"
 
-    - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+    - uses: github/codeql-action/upload-sarif@v4.39.5
       with:
         sarif_file: ${{ runner.temp }}/trivy.sarif
         category: ${{ inputs.category }}

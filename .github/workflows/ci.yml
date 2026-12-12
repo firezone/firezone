@@ -25,7 +25,7 @@ jobs:
       elixir_changed: ${{ steps.plan.outputs.elixir_changed }}
       data_plane_sha: ${{ steps.plan.outputs.data_plane_sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - name: Plan jobs to run
         id: plan
         run: |
@@ -209,7 +209,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - name: Check if all jobs are successful
         run: |
           set -e
@@ -236,50 +236,50 @@ jobs:
       pull-requests: write # the storage report comment
       security-events: write # trivy SARIF upload from setup-mise
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.head_ref }}
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
       # A platform the planner skipped uploads nothing, which leaves its images as committed.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           name: gui-client-screenshots
           path: rust/gui-client/screenshots
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           pattern: gui-client-tray-screenshots-*
           merge-multiple: true
           path: rust/gui-client/screenshots
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           name: android-screenshots
           path: kotlin/android/screenshots
       # System screens the emulator suites photographed, kept next to the rendered ones.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           pattern: android-emulator-screenshots-*
           merge-multiple: true
           path: kotlin/android/screenshots
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           name: macos-26-screenshots
           path: swift/apple/screenshots/macos/26
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           name: macos-15-screenshots
           path: swift/apple/screenshots/macos/15
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           name: ios-iphone-screenshots
           path: swift/apple/screenshots/ios/iphone
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         continue-on-error: true
         with:
           name: ios-ipad-screenshots
@@ -305,7 +305,7 @@ jobs:
       # own commits, so a re-render does not chain into the next one.
       - name: Push the re-rendered screenshots
         id: push
-        uses: firezone/actions/commit@958a4363f2131ea1333f06a69c3f0641f40fa1a4 # main
+        uses: firezone/actions/commit@958a4363f2131ea1333f06a69c3f0641f40fa1a4
         with:
           token: ${{ github.token }}
           branch: ${{ github.head_ref }}
@@ -315,7 +315,7 @@ jobs:
             kotlin/android/screenshots/*.png
             swift/apple/screenshots/*.png
       # Dependabot's runs cannot read Actions secrets, so they comment as GitHub Actions.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@v3.4.0
         id: app-token
         if: steps.push.outputs.sha != '' && github.actor != 'dependabot[bot]'
         with:
@@ -344,8 +344,8 @@ jobs:
     name: shell-tests
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # v4.1.0
+      - uses: actions/checkout@v7.0.1
+      - uses: bats-core/bats-action@4.1.0
         id: setup-bats
         with:
           # The action downloads each library from GitHub and only authenticates
@@ -587,7 +587,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Finalize coverage upload
-        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        uses: coverallsapp/github-action@v2.3.8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           parallel-finished: true
