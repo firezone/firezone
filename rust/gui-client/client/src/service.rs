@@ -84,10 +84,14 @@ pub enum ClientMsg {
     StartTelemetry {
         release: String,
     },
+    /// Check for updates now instead of at the next scheduled check.
+    ///
+    /// Ignored while a check is already pending.
+    CheckForUpdates,
     /// Install the downloaded update announced by [`ServerMsg::UpdateReady`].
     ///
-    /// Only a failure is reported, as [`ServerMsg::InstallUpdateFailed`]. On success, the
-    /// installer stops the Tunnel service.
+    /// Answered with [`ServerMsg::InstallUpdateStarted`] once the installer runs, or with
+    /// [`ServerMsg::InstallUpdateFailed`].
     InstallUpdate,
     #[cfg(debug_assertions)]
     Panic,
@@ -140,6 +144,8 @@ pub enum ServerMsg {
     X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
     /// A newer release is downloaded and verified, or no longer offered.
     UpdateReady(Option<updates::Release>),
+    /// The installer runs and will stop the Tunnel service.
+    InstallUpdateStarted,
     InstallUpdateFailed(String),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
@@ -212,7 +218,8 @@ async fn ipc_listen(
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     let (update_tx, update_rx) = tokio::sync::watch::channel(None);
-    tokio::spawn(platform::check_for_updates(update_tx));
+    let (check_for_updates_tx, check_for_updates_rx) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(platform::check_for_updates(update_tx, check_for_updates_rx));
 
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
@@ -224,6 +231,7 @@ async fn ipc_listen(
             log_filter_reloader,
             &metrics_exporter,
             update_rx.clone(),
+            check_for_updates_tx.clone(),
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -297,6 +305,7 @@ struct Handler<'a> {
     update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
     update_ready_changes: BoxStream<'static, Option<updates::Release>>,
     update_install: Option<BoxFuture<'static, Result<()>>>,
+    check_for_updates: tokio::sync::mpsc::Sender<()>,
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
@@ -491,6 +500,7 @@ impl<'a> Handler<'a> {
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
         mut update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
+        check_for_updates: tokio::sync::mpsc::Sender<()>,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -594,6 +604,7 @@ impl<'a> Handler<'a> {
             .boxed(),
             update_ready,
             update_install: None,
+            check_for_updates,
             tun_device,
             dns_notifier,
             network_notifier,
@@ -671,7 +682,11 @@ impl<'a> Handler<'a> {
                         tracing::debug!("{e:#}");
                     }
                 }
-                Event::UpdateInstallStarted(Ok(())) => {}
+                Event::UpdateInstallStarted(Ok(())) => {
+                    if let Err(e) = self.send_ipc(ServerMsg::InstallUpdateStarted).await {
+                        tracing::debug!("{e:#}");
+                    }
+                }
                 Event::UpdateInstallStarted(Err(e)) => {
                     tracing::debug!("Failed to install update: {e:#}");
 
@@ -960,6 +975,11 @@ impl<'a> Handler<'a> {
                     analytics::identify(release, None, None, None);
                 }
             }
+            ClientMsg::CheckForUpdates => {
+                if let Err(e) = self.check_for_updates.try_send(()) {
+                    tracing::debug!("Not checking for updates now: {e}");
+                }
+            }
             ClientMsg::InstallUpdate => {
                 if self.update_install.is_some() {
                     tracing::debug!("Already installing an update");
@@ -1237,6 +1257,7 @@ pub fn run_smoke_test() -> Result<()> {
             &log_filter_reloader,
             &metrics_exporter,
             tokio::sync::watch::channel(None).1,
+            tokio::sync::mpsc::channel(1).0,
         )
         .await?
         .run(&mut signals)

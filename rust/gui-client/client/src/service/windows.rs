@@ -368,7 +368,12 @@ fn run_service(arguments: Vec<OsString>) {
 /// Downloads newer releases once Firezone's signature on them is verified and announces them in `ready`.
 ///
 /// Returns without checking if the `checkForUpdates` policy is off.
-pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<Release>>) {
+///
+/// Each message on `check_now` starts a check right away, unless one is already pending.
+pub(crate) async fn check_for_updates(
+    ready: tokio::sync::watch::Sender<Option<Release>>,
+    mut check_now: tokio::sync::mpsc::Receiver<()>,
+) {
     let ours = match updates::current_version() {
         Ok(ours) => ours,
         Err(e) => {
@@ -400,7 +405,22 @@ pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<R
     }
 
     loop {
-        match notifier.next().await {
+        let next = match futures::future::select(
+            std::pin::pin!(notifier.next()),
+            std::pin::pin!(check_now.recv()),
+        )
+        .await
+        {
+            futures::future::Either::Left((next, _)) => Some(next),
+            futures::future::Either::Right(_) => None,
+        };
+        let Some(next) = next else {
+            tracing::debug!("Checking for updates now");
+            notifier.check_now();
+            continue;
+        };
+
+        match next {
             Some(release) => match download_update(&release).await {
                 Ok(()) => {
                     ready.send_replace(Some(release));
@@ -417,6 +437,9 @@ pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<R
                 }
             }
         }
+
+        // Requests that arrived while we downloaded are answered by the check we just did.
+        while check_now.try_recv().is_ok() {}
     }
 }
 

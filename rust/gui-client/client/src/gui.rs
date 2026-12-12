@@ -207,6 +207,18 @@ impl GuiIntegration for TauriIntegration {
         Ok(())
     }
 
+    fn copy_for_update_progress(&self) -> Result<std::path::PathBuf> {
+        os::copy_for_update_progress()
+    }
+
+    fn show_update_progress(
+        &self,
+        copy: &std::path::Path,
+        version: &semver::Version,
+    ) -> Result<()> {
+        os::show_update_progress(copy, version)
+    }
+
     fn set_window_visible(&self, visible: bool) -> Result<()> {
         let win = self.main_window()?;
 
@@ -308,6 +320,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
         SingleInstance::First { server, lock } => (server, lock),
         SingleInstance::SecondHandedOff => bail!(AlreadyRunning),
     };
+    os::delete_update_progress_copies();
 
     let general_settings = settings::load_general_settings().unwrap_or_default();
     let developer_settings = settings::load_developer_settings().unwrap_or_default();
@@ -327,7 +340,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
 
         let (updates_tx, updates_rx) = mpsc::channel(1);
 
-        os::spawn_update_checker(updates_tx, config.debug_update_check);
+        os::spawn_update_checker(updates_tx, ctlr_tx.clone(), config.debug_update_check);
 
         if config.smoke_test {
             let ctlr_tx = ctlr_tx.clone();

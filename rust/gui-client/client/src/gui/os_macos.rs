@@ -17,6 +17,7 @@ pub(crate) fn notification_app_id() -> String {
 /// MDM policy once it receives the authoritative settings over IPC.
 pub(crate) fn spawn_update_checker(
     updates_tx: tokio::sync::mpsc::Sender<Option<crate::updates::Release>>,
+    _: tokio::sync::mpsc::Sender<crate::controller::ControllerRequest>,
     debug_mode: bool,
 ) {
     tokio::spawn(async move {
@@ -24,3 +25,13 @@ pub(crate) fn spawn_update_checker(
         tracing::error!("Error in updates::checker_task: {error:#}");
     });
 }
+
+pub(crate) fn copy_for_update_progress() -> anyhow::Result<std::path::PathBuf> {
+    anyhow::bail!("Installing updates is only supported on Windows")
+}
+
+pub(crate) fn show_update_progress(_: &std::path::Path, _: &semver::Version) -> anyhow::Result<()> {
+    anyhow::bail!("Installing updates is only supported on Windows")
+}
+
+pub(crate) fn delete_update_progress_copies() {}

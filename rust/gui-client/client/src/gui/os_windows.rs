@@ -56,9 +56,43 @@ pub(crate) fn notification_app_id() -> String {
     }
 }
 
-/// Does nothing, the Tunnel service checks for updates and announces them over IPC.
+/// Asks the Tunnel service to check for updates every 30 seconds in debug mode.
+///
+/// The Tunnel service checks for updates and announces them over IPC.
 pub(crate) fn spawn_update_checker(
     _: tokio::sync::mpsc::Sender<Option<crate::updates::Release>>,
-    _debug_mode: bool,
+    ctlr_tx: tokio::sync::mpsc::Sender<crate::controller::ControllerRequest>,
+    debug_mode: bool,
 ) {
+    if !debug_mode {
+        return;
+    }
+
+    tokio::spawn(async move {
+        loop {
+            if ctlr_tx
+                .send(crate::controller::ControllerRequest::CheckForUpdates)
+                .await
+                .is_err()
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+    });
+}
+
+pub(crate) fn copy_for_update_progress() -> Result<std::path::PathBuf> {
+    crate::update_progress::copy_current_exe()
+}
+
+pub(crate) fn show_update_progress(
+    copy: &std::path::Path,
+    version: &semver::Version,
+) -> Result<()> {
+    crate::update_progress::spawn(copy, version)
+}
+
+pub(crate) fn delete_update_progress_copies() {
+    crate::update_progress::delete_leftover_copies();
 }

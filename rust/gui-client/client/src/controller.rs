@@ -56,6 +56,8 @@ pub struct Controller<I: GuiIntegration> {
     log_filter_reloader: FilterReloadHandle,
     /// A release that's ready to download
     release: Option<updates::Release>,
+    /// The copy of our executable that shows the progress of installing `release`.
+    update_progress_copy: Option<PathBuf>,
     ctrl_rx: ReceiverStream<ControllerRequest>,
     status: Status,
     /// Who the portal said we are in the current session's `init`.
@@ -111,6 +113,11 @@ pub trait GuiIntegration {
     /// Clicking it installs the release on Windows and opens its download URL on Linux.
     fn show_update_notification(&self, release: updates::Release) -> Result<()>;
 
+    /// Copies the running executable so it can show the progress of an update that replaces it.
+    fn copy_for_update_progress(&self) -> Result<PathBuf>;
+    /// Starts the copy made by [`Self::copy_for_update_progress`] to show the progress of installing `version`.
+    fn show_update_progress(&self, copy: &Path, version: &semver::Version) -> Result<()>;
+
     fn save_general_settings(&self, settings: &GeneralSettings)
     -> impl Future<Output = Result<()>>;
     fn save_developer_settings(
@@ -152,6 +159,8 @@ pub enum ControllerRequest {
     ResetConnlib,
     SetDeveloperSettingsUnlocked(bool),
     SetForceRelayedConnections(bool),
+    /// Asks the Tunnel service to check for updates now.
+    CheckForUpdates,
 }
 
 // The failure flags are all mutually exclusive
@@ -313,6 +322,7 @@ impl<I: GuiIntegration> Controller<I> {
             integration,
             log_filter_reloader,
             release: None,
+            update_progress_copy: None,
             ctrl_rx: ReceiverStream::new(ctrl_rx),
             status: Default::default(),
             connected_as: None,
@@ -773,6 +783,7 @@ impl<I: GuiIntegration> Controller<I> {
                 self.refresh_ui_state();
             }
             ResetConnlib => self.send_ipc(&service::ClientMsg::ManualReset).await?,
+            CheckForUpdates => self.send_ipc(&service::ClientMsg::CheckForUpdates).await?,
             SetDeveloperSettingsUnlocked(unlocked) => {
                 self.developer_settings.unlocked = unlocked;
 
@@ -905,6 +916,20 @@ impl<I: GuiIntegration> Controller<I> {
 
                 self.refresh_ui_state();
                 self.update_disabled_resources().await?;
+            }
+            service::ServerMsg::InstallUpdateStarted => {
+                tracing::info!("Update installer started, quitting");
+
+                if let Some(copy) = self.update_progress_copy.take()
+                    && let Some(release) = &self.release
+                    && let Err(e) = self
+                        .integration
+                        .show_update_progress(&copy, &release.version)
+                {
+                    tracing::debug!("Failed to show update progress: {e:#}");
+                }
+
+                return Ok(ControlFlow::Break(()));
             }
             service::ServerMsg::TerminatingGracefully => {
                 tracing::info!("Tunnel service exited gracefully");
@@ -1196,10 +1221,15 @@ impl<I: GuiIntegration> Controller<I> {
             return Ok(());
         };
 
-        self.integration.show_notification(
-            format!("Installing Firezone {}", release.version),
-            "Firezone will quit to install the update. Start it again once it is done.",
-        )?;
+        tracing::info!(version = %release.version, "Installing update");
+
+        self.update_progress_copy = self
+            .integration
+            .copy_for_update_progress()
+            .inspect_err(|e| {
+                tracing::debug!("Failed to copy executable for update progress: {e:#}")
+            })
+            .ok();
         self.send_ipc(&service::ClientMsg::InstallUpdate).await?;
 
         Ok(())
@@ -2329,7 +2359,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installs_the_pending_update_and_shows_a_failure() {
+    async fn installs_the_pending_update_after_a_failure() {
         let _guard = logging::test("debug");
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
@@ -2374,6 +2404,24 @@ mod tests {
                     .then_some(())
             })
             .await;
+
+        test_controller
+            .ctrl_tx
+            .send(ControllerRequest::SystemTrayMenu(
+                system_tray::Event::InstallUpdate,
+            ))
+            .await
+            .unwrap();
+        mock_tunnel.next_msg().await;
+        mock_tunnel
+            .tx
+            .send(&service::ServerMsg::InstallUpdateStarted)
+            .await
+            .unwrap();
+        let version = test_controller
+            .wait_integration(|i| i.update_progress.first().cloned())
+            .await;
+        assert_eq!(version, semver::Version::new(1, 99, 0));
     }
 
     #[tokio::test]
@@ -3066,6 +3114,7 @@ mod tests {
         tray_states: Vec<system_tray::AppState>,
         notifications: Vec<(String, String)>,
         update_notifications: Vec<updates::Release>,
+        update_progress: Vec<semver::Version>,
         window_visibilities: Vec<bool>,
         shown_overview_page: Vec<SessionViewModel>,
         shown_settings_page: Vec<(MdmSettings, GeneralSettings, AdvancedSettings)>,
@@ -3166,6 +3215,16 @@ mod tests {
 
         fn show_update_notification(&self, release: updates::Release) -> Result<()> {
             self.lock().update_notifications.push(release);
+
+            Ok(())
+        }
+
+        fn copy_for_update_progress(&self) -> Result<PathBuf> {
+            Ok(PathBuf::from("update-progress.exe"))
+        }
+
+        fn show_update_progress(&self, _: &Path, version: &semver::Version) -> Result<()> {
+            self.lock().update_progress.push(version.clone());
 
             Ok(())
         }

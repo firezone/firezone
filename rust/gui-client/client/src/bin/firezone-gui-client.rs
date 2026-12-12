@@ -196,6 +196,12 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
 
             return Ok(());
         }
+        #[cfg(target_os = "windows")]
+        Some(Cmd::UpdateProgress(UpdateProgressArgs { version, exe })) => {
+            firezone_gui_client::update_progress::run(version, exe)?;
+
+            return Ok(());
+        }
         Some(Cmd::SmokeTest) => {
             // Can't check elevation here because the Windows CI is always elevated
             gui::run(rt, config, reloader)?;
@@ -287,6 +293,8 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
 #[command(author, version, about, long_about = None)]
 struct Cli {
     /// If true, check for updates every 30 seconds and pretend our current version is 1.0.0, so we'll always show the notification dot.
+    ///
+    /// On Windows, ask the Tunnel service to check every 30 seconds instead; it compares with its real version.
     #[arg(long, hide = true)]
     debug_update_check: bool,
     #[command(subcommand)]
@@ -406,6 +414,21 @@ enum Cmd {
     OpenTrayMenu,
     #[command(hide = true)]
     CloseTrayMenu,
+    /// Shows the progress of an update from a temporary copy of the executable.
+    ///
+    /// Runs no GUI, so it needs neither the package identity nor the Tunnel service.
+    #[cfg(target_os = "windows")]
+    #[command(hide = true)]
+    UpdateProgress(UpdateProgressArgs),
+}
+
+#[cfg(target_os = "windows")]
+#[derive(clap::Parser)]
+struct UpdateProgressArgs {
+    /// The version being installed.
+    version: semver::Version,
+    /// The installed executable to start once the update is done.
+    exe: std::path::PathBuf,
 }
 
 #[derive(clap::Parser)]

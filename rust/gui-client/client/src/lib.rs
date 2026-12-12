@@ -26,6 +26,8 @@ pub mod mock_tunnel;
 pub mod package_identity;
 pub mod service;
 pub mod settings;
+#[cfg(target_os = "windows")]
+pub mod update_progress;
 
 /// Bundle ID / App ID that the client uses to distinguish itself from other programs on the system
 ///

@@ -22,6 +22,7 @@ pub fn install() -> Result<()> {
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
 pub(crate) async fn check_for_updates(
     _: tokio::sync::watch::Sender<Option<crate::updates::Release>>,
+    _: tokio::sync::mpsc::Receiver<()>,
 ) {
 }
 

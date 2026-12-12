@@ -96,6 +96,13 @@ impl Notifier {
         self.fsm.handle_check(release);
     }
 
+    /// Checks right away and a full interval after that.
+    #[cfg_attr(not(target_os = "windows"), expect(dead_code))]
+    pub(crate) fn check_now(&mut self) {
+        self.fsm.state = State::CheckNetwork;
+        self.interval.reset();
+    }
+
     /// Returns the last release again after the next check, even if it is unchanged.
     #[cfg_attr(not(target_os = "windows"), expect(dead_code))]
     pub(crate) fn retry(&mut self) {
