@@ -811,6 +811,26 @@ defmodule Portal.Config.Definitions do
   )
 
   @doc """
+  Replacement for `tokens_key_base`. When it and `tokens_salt_12_11_2026` are set, new tokens
+  are signed with them, and tokens signed with `tokens_key_base` and `tokens_salt` are still
+  accepted.
+  """
+  defconfig(:tokens_key_base_12_11_2026, :string,
+    sensitive: true,
+    default: nil,
+    changeset: &Portal.Changeset.validate_base64/2
+  )
+
+  @doc """
+  Replacement for `tokens_salt`. See `tokens_key_base_12_11_2026`.
+  """
+  defconfig(:tokens_salt_12_11_2026, :string,
+    sensitive: true,
+    default: nil,
+    changeset: &Portal.Changeset.validate_base64/2
+  )
+
+  @doc """
   Primary secret key base for the Phoenix application.
   """
   defconfig(:secret_key_base, :string,

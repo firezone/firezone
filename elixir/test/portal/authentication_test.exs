@@ -794,8 +794,8 @@ defmodule Portal.AuthenticationTest do
       gateway = gateway_fixture()
       token = gateway_token_fixture(gateway: gateway)
       config = Portal.Config.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      salt = Keyword.fetch!(config, :salt) <> "gateway"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      salt = base_salt <> "gateway"
       malformed = "." <> Plug.Crypto.sign(key_base, salt, {token.account_id, token.id, nil})
 
       assert {:error, :invalid_token} = verify_gateway_token(malformed)
@@ -1578,6 +1578,129 @@ defmodule Portal.AuthenticationTest do
     end
   end
 
+  describe "signing key rotation" do
+    setup do
+      [old_key] = Application.fetch_env!(:portal, Portal.Tokens) |> Keyword.fetch!(:keys)
+
+      new_key =
+        {Base.encode64(:crypto.strong_rand_bytes(48)), Base.encode64(:crypto.strong_rand_bytes(24))}
+
+      account = account_fixture()
+      actor = actor_fixture(account: account)
+      auth_provider = google_provider_fixture(account: account).auth_provider
+
+      {:ok, client_token} =
+        create_interactive_client_token(%{
+          account_id: account.id,
+          actor_id: actor.id,
+          auth_provider_id: auth_provider.id,
+          secret_nonce: "nonce",
+          expires_at: DateTime.add(DateTime.utc_now(), 1, :day)
+        })
+
+      gateway = gateway_fixture(account: account)
+
+      %{
+        old_key: old_key,
+        new_key: new_key,
+        client_token: client_token,
+        gateway_token: gateway_token_fixture(gateway: gateway),
+        relay_token: relay_token_fixture()
+      }
+    end
+
+    test "tokens signed with the previous key are still accepted", %{
+      old_key: old_key,
+      new_key: new_key,
+      client_token: client_token,
+      gateway_token: gateway_token,
+      relay_token: relay_token
+    } do
+      encoded_client = "nonce" <> encode_fragment!(client_token)
+      encoded_gateway = encode_fragment!(gateway_token)
+      encoded_relay = encode_fragment!(relay_token)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key, old_key])
+
+      assert {:ok, %{id: id}} = use_token(encoded_client, build_context(type: :client))
+      assert id == client_token.id
+      assert {:ok, %{id: id}} = verify_gateway_token(encoded_gateway)
+      assert id == gateway_token.id
+      assert gateway_token?(encoded_gateway)
+      assert {:ok, %{id: id}} = verify_relay_token(encoded_relay)
+      assert id == relay_token.id
+    end
+
+    test "new tokens are signed with the first key", %{
+      old_key: old_key,
+      new_key: {new_key_base, new_salt} = new_key,
+      client_token: client_token,
+      gateway_token: gateway_token,
+      relay_token: relay_token
+    } do
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key, old_key])
+
+      encoded_client = "nonce" <> encode_fragment!(client_token)
+      encoded_gateway = encode_fragment!(gateway_token)
+      encoded_relay = encode_fragment!(relay_token)
+
+      [_nonce, signed] = String.split(encoded_gateway, ".", parts: 2)
+
+      assert {:ok, {_account_id, id, _fragment}} =
+               Plug.Crypto.verify(new_key_base, new_salt <> "device", signed, max_age: :infinity)
+
+      assert id == gateway_token.id
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key])
+
+      assert {:ok, _token} = use_token(encoded_client, build_context(type: :client))
+      assert {:ok, _token} = verify_gateway_token(encoded_gateway)
+      assert {:ok, _token} = verify_relay_token(encoded_relay)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [old_key])
+
+      assert {:error, :invalid_token} = use_token(encoded_client, build_context(type: :client))
+      assert {:error, :invalid_token} = verify_gateway_token(encoded_gateway)
+      assert {:error, :invalid_token} = verify_relay_token(encoded_relay)
+    end
+
+    test "tokens signed with a removed key are rejected", %{
+      new_key: new_key,
+      client_token: client_token,
+      gateway_token: gateway_token,
+      relay_token: relay_token
+    } do
+      encoded_client = "nonce" <> encode_fragment!(client_token)
+      encoded_gateway = encode_fragment!(gateway_token)
+      encoded_relay = encode_fragment!(relay_token)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key])
+
+      assert {:error, :invalid_token} = use_token(encoded_client, build_context(type: :client))
+      assert {:error, :invalid_token} = verify_gateway_token(encoded_gateway)
+      refute gateway_token?(encoded_gateway)
+      assert {:error, :invalid_token} = verify_relay_token(encoded_relay)
+    end
+
+    test "decode_fragment/2 accepts both keys", %{old_key: old_key, new_key: new_key} do
+      code = %Portal.OAuthAuthorizationCode{
+        account_id: Ecto.UUID.generate(),
+        id: Ecto.UUID.generate(),
+        secret_fragment: "fragment"
+      }
+
+      encoded_old = encode_fragment!(code)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key, old_key])
+      encoded_new = encode_fragment!(code)
+
+      assert encoded_new != encoded_old
+      assert {:ok, {"", _account_id, id, "fragment"}} = decode_fragment(encoded_old, "mcp_code")
+      assert id == code.id
+      assert {:ok, {"", _account_id, ^id, "fragment"}} = decode_fragment(encoded_new, "mcp_code")
+    end
+  end
+
   describe "legacy token compatibility" do
     test "gateway tokens work with legacy gateway_group salt" do
       # This tests backward compatibility for tokens created before
@@ -1589,8 +1712,8 @@ defmodule Portal.AuthenticationTest do
 
       # Manually create an encoded token using the legacy salt
       config = Application.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      legacy_salt = Keyword.fetch!(config, :salt) <> "gateway_group"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      legacy_salt = base_salt <> "gateway_group"
       body = {token.account_id, token.id, token.secret_fragment}
       legacy_encoded = "." <> Plug.Crypto.sign(key_base, legacy_salt, body)
 
@@ -1605,8 +1728,8 @@ defmodule Portal.AuthenticationTest do
 
       # Manually create an encoded token using the legacy salt
       config = Application.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      legacy_salt = Keyword.fetch!(config, :salt) <> "relay_group"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      legacy_salt = base_salt <> "relay_group"
       body = {nil, token.id, token.secret_fragment}
       legacy_encoded = "." <> Plug.Crypto.sign(key_base, legacy_salt, body)
 
@@ -1773,8 +1896,8 @@ defmodule Portal.AuthenticationTest do
     test "a new token is signed with the device salt", %{token: token} do
       [_empty, signed] = String.split(encode_fragment!(token), ".", parts: 2)
       config = Application.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      salt = Keyword.fetch!(config, :salt) <> "device"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      salt = base_salt <> "device"
 
       assert {:ok, {_account_id, id, _fragment}} =
                Plug.Crypto.verify(key_base, salt, signed, max_age: :infinity)
@@ -2022,8 +2145,8 @@ defmodule Portal.AuthenticationTest do
 
   defp sign_with_salt(type, nonce, body) do
     config = Application.fetch_env!(:portal, Portal.Tokens)
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt) <> type
+    [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+    salt = base_salt <> type
 
     nonce <> "." <> Plug.Crypto.sign(key_base, salt, body)
   end
