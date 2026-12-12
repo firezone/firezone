@@ -230,8 +230,10 @@ config :portal, Portal.Changes.Consumer,
   batch_size: 500
 
 config :portal, Portal.Tokens,
-  key_base: "5OVYJ83AcoQcPmdKNksuBhJFBhjHD1uUa9mDOHV/6EIdBQ6pXksIhkVeWIzFk5S2",
-  salt: "t01wa0K4lUd7mKa0HAtZdE+jFOPDDej2"
+  keys: [
+    {"5OVYJ83AcoQcPmdKNksuBhJFBhjHD1uUa9mDOHV/6EIdBQ6pXksIhkVeWIzFk5S2",
+     "t01wa0K4lUd7mKa0HAtZdE+jFOPDDej2"}
+  ]
 
 config :portal, Portal.Telemetry,
   metrics_reporter: nil,
