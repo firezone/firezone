@@ -186,6 +186,10 @@ defmodule PortalAPI.Device.V1.Channel do
     {:noreply, socket}
   end
 
+  # A device acknowledges an authorization with `peer_authorized`; this is the `/client` event.
+  def handle_in("client_device_authorization_created" = event, payload, socket),
+    do: Client.Protocol.unknown_message(event, payload, socket)
+
   def handle_in(event, payload, %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket),
     do: serve_only_in(event, payload, socket)
 
@@ -250,16 +254,14 @@ defmodule PortalAPI.Device.V1.Channel do
          name: payload.client_name,
          slug: payload.client_slug,
          public_key: payload.client_public_key,
-         preshared_key: payload.preshared_key,
          ipv4: payload.client_ipv4,
          ipv6: payload.client_ipv6
        },
        target: %{type: :device, pool_id: payload.resource_id},
-       local_ice_credentials: payload.local_ice_credentials,
-       remote_ice_credentials: payload.remote_ice_credentials,
        connection: connection(payload.use_iceless, payload.ice_role),
        flow_logs_ingest_token: payload.flow_logs_ingest_token
-     }}
+     }
+     |> put_device_access_granted_secrets(payload)}
   end
 
   def encode("authorization_creation_failed", payload, _context),
@@ -719,6 +721,19 @@ defmodule PortalAPI.Device.V1.Channel do
     access_granted
     |> Map.put(:local_ice_credentials, payload.client_ice_credentials)
     |> Map.put(:remote_ice_credentials, payload.gateway_ice_credentials)
+    |> put_in([:peer, :preshared_key], payload.preshared_key)
+  end
+
+  defp put_device_access_granted_secrets(access_granted, %{psk_mode: "device_v1"} = payload) do
+    access_granted
+    |> Map.put(:psk_mode, "device_v1")
+    |> put_in([:peer, :psk_public_key], payload.psk_public_key)
+  end
+
+  defp put_device_access_granted_secrets(access_granted, payload) do
+    access_granted
+    |> Map.put(:local_ice_credentials, payload.local_ice_credentials)
+    |> Map.put(:remote_ice_credentials, payload.remote_ice_credentials)
     |> put_in([:peer, :preshared_key], payload.preshared_key)
   end
 

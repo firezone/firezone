@@ -57,7 +57,8 @@ defmodule Portal.Telemetry do
       handler_id: "portal-authorization-metrics",
       events: [
         [:portal, :authorization, :granted],
-        [:portal, :authorization, :failed]
+        [:portal, :authorization, :failed],
+        [:portal, :authorization, :timed_out]
       ]
     },
     ice_candidates: %{
@@ -382,6 +383,20 @@ defmodule Portal.Telemetry do
   @spec authorization_failed(:client | :gateway, atom()) :: :ok
   def authorization_failed(receiver, reason) when receiver in [:client, :gateway] and is_atom(reason) do
     :telemetry.execute([:portal, :authorization, :failed], %{count: 1}, %{receiver: receiver, reason: reason})
+  end
+
+  @doc """
+  Records that a receiver never answered an authorization the portal granted, so the initiator was
+  told it is offline. `psk_public_key_sent` says whether the initiator sent a PSK public key: the
+  receiver decides the mode and, in device mode, answers only after it set up the connection.
+  """
+  @spec authorization_timed_out(:client | :gateway, boolean()) :: :ok
+  def authorization_timed_out(receiver, psk_public_key_sent)
+      when receiver in [:client, :gateway] and is_boolean(psk_public_key_sent) do
+    :telemetry.execute([:portal, :authorization, :timed_out], %{count: 1}, %{
+      receiver: receiver,
+      psk_public_key_sent: psk_public_key_sent
+    })
   end
 
   @doc """
@@ -717,6 +732,15 @@ defmodule Portal.Telemetry do
       :"portal.authorizations.failed",
       %{
         description: "Total policy authorizations a receiver failed after the portal granted them",
+        unit: :"1"
+      }
+    )
+
+    :otel_meter.create_counter(
+      meter,
+      :"portal.authorizations.timed_out",
+      %{
+        description: "Total policy authorizations a receiver never answered after the portal granted them",
         unit: :"1"
       }
     )
@@ -1068,6 +1092,29 @@ defmodule Portal.Telemetry do
       :otel_ctx.get_current(),
       :opentelemetry_experimental.get_meter(),
       :"portal.authorizations.failed",
+      measurements.count,
+      attrs
+    )
+
+    :ok
+  end
+
+  def handle_authorization_metric(
+        [:portal, :authorization, :timed_out],
+        measurements,
+        %{receiver: receiver, psk_public_key_sent: psk_public_key_sent},
+        config
+      ) do
+    attrs = %{
+      "authorization.receiver" => to_string(receiver),
+      "psk.public_key_sent" => psk_public_key_sent,
+      "node_name" => config.node_name
+    }
+
+    :otel_counter.add(
+      :otel_ctx.get_current(),
+      :opentelemetry_experimental.get_meter(),
+      :"portal.authorizations.timed_out",
       measurements.count,
       attrs
     )

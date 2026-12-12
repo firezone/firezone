@@ -1,0 +1,36 @@
+{
+  "event": "authorize_peer",
+  "payload": {
+    "ref": "SFMyNTY.g2gDbQAAAAlwbGFjZWhvbGRlcm4GAAAAAAAAAAFiAAFRgA.signature",
+    "psk_mode": "device_v1",
+    "peer": {
+      "id": "3abd725a-733b-4801-ac16-72f26cd98a24",
+      "name": "Initiating device",
+      "slug": "initiating-device",
+      "public_key": "PZ4lOMFTurnaj+VkuUxUhut0EHA4j+lDHW3QA0Xj1Lk=",
+      "ipv4": "100.64.0.14",
+      "ipv6": "fd00:2021:1111::f",
+      "psk_public_key": "Gftfz9XVdgNnIhB6xddiIYVBkWIx6/4RKJk+fKPrjBY="
+    },
+    "target": {
+      "type": "device",
+      "pool_id": "5d0c8a1e-7b3f-4c2d-9e6a-1f2b3c4d5e6f",
+      "filters": [
+        {
+          "protocol": "tcp",
+          "port_range_start": 443,
+          "port_range_end": 443
+        },
+        {
+          "protocol": "icmp"
+        }
+      ]
+    },
+    "connection": {
+      "type": "ice",
+      "role": "controlled"
+    },
+    "expires_at": 1729813989,
+    "flow_logs_ingest_token": "flow-logs-ingest-token"
+  }
+}

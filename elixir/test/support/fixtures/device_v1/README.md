@@ -8,17 +8,20 @@ both modes:
 - `portal`: the portal sends the `preshared_key` and ICE credentials. A message with no
   `psk_mode` is in this mode.
 
-Each file is `{"event": ..., "payload": ...}`. Names are `<event>.<case>.json`.
+Each file is `{"event": ..., "payload": ...}`. Names are `<event>.<case>.json`. The `_pool` cases
+have a device pool as the target; the others a resource.
 
-| File                                      | Direction        |
-| ----------------------------------------- | ---------------- |
-| `request_access.json`                     | device to portal |
-| `authorize_peer.{device_v1,portal}.json`  | portal to device |
-| `peer_authorized.device_v1.json`          | device to portal |
-| `peer_authorized.device_v1_rejected.json` | device to portal |
-| `peer_authorized.portal.json`             | device to portal |
-| `access_granted.{device_v1,portal}.json`  | portal to device |
-| `access_denied.psk_rejected.json`         | portal to device |
+| File                                          | Direction        |
+| --------------------------------------------- | ---------------- |
+| `request_access.json`                         | device to portal |
+| `authorize_peer.{device_v1,portal}.json`      | portal to device |
+| `authorize_peer.{device_v1,portal}_pool.json` | portal to device |
+| `peer_authorized.device_v1.json`              | device to portal |
+| `peer_authorized.device_v1_rejected.json`     | device to portal |
+| `peer_authorized.portal.json`                 | device to portal |
+| `access_granted.{device_v1,portal}.json`      | portal to device |
+| `access_granted.{device_v1,portal}_pool.json` | portal to device |
+| `access_denied.psk_rejected.json`             | portal to device |
 
 A device rejects its peer's key by sending `peer_authorized` without `psk_public_key`. The
 initiator then gets `access_denied` with reason `psk_rejected`. In portal mode the same message

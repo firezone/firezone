@@ -763,7 +763,40 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "authorization_timed_out/2" do
+    test "emits the receiver and whether the initiator sent a PSK public key" do
+      test_pid = self()
+      handler_id = "test-authorization-timed-out-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler_id,
+        [:portal, :authorization, :timed_out],
+        fn _event, measurements, metadata, _config ->
+          send(test_pid, {:authorization_timed_out, self(), measurements, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      assert :ok = Portal.Telemetry.authorization_timed_out(:client, true)
+
+      assert_receive {:authorization_timed_out, ^test_pid, %{count: 1},
+                      %{receiver: :client, psk_public_key_sent: true}}
+    end
+  end
+
   describe "handle_authorization_metric/4" do
+    test "returns :ok for a timed out authorization" do
+      assert :ok =
+               Portal.Telemetry.handle_authorization_metric(
+                 [:portal, :authorization, :timed_out],
+                 %{count: 1},
+                 %{receiver: :client, psk_public_key_sent: false},
+                 @config
+               )
+    end
+
     test "returns :ok for a failed authorization" do
       assert :ok =
                Portal.Telemetry.handle_authorization_metric(

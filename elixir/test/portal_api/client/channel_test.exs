@@ -8461,6 +8461,238 @@ defmodule PortalAPI.Client.ChannelTest do
   end
 
 
+  describe "device-derived preshared keys between clients" do
+    @initiator_key Base.encode64(:binary.copy(<<1>>, 32))
+    @target_key Base.encode64(:binary.copy(<<2>>, 32))
+    @capable [device_psk_versions: MapSet.new([1])]
+
+    setup %{account: account, actor: actor, group: group, subject: subject} do
+      account = update_account(account, %{features: %{device_psk: true}})
+      subject = put_user_agent(%{subject | account: account}, "Mac OS/14 apple-client/1.5.16")
+
+      target_client = client_fixture(account: account, actor: actor, name: "Device 42") |> fetch_device!()
+
+      target_subject =
+        subject_fixture(account: account, actor: actor, type: :client, user_agent: "Mac OS/14 apple-client/1.5.16")
+
+      target_subject = %{target_subject | account: account}
+
+      pool_resource = own_devices_pool_resource_fixture(account: account)
+      policy_fixture(account: account, group: group, resource: pool_resource)
+
+      %{
+        account: account,
+        subject: subject,
+        target_client: target_client,
+        target_subject: target_subject,
+        pool_resource: pool_resource
+      }
+    end
+
+    test "each client gets the other's key, and the initiator only once the target acknowledged", ctx do
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      target_socket = join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlled} = authorized
+      assert authorized.psk_mode == "device_v1"
+      assert authorized.psk_public_key == @initiator_key
+      assert is_binary(authorized.ref)
+      refute Map.has_key?(authorized, :preshared_key)
+      refute Map.has_key?(authorized, :local_ice_credentials)
+      refute Map.has_key?(authorized, :remote_ice_credentials)
+
+      refute_push "client_device_access_authorized", %{ice_role: :controlling}, 100
+
+      ack = push(target_socket, "client_device_authorization_created", %{"ref" => authorized.ref, "psk_public_key" => @target_key})
+      assert_reply ack, :ok
+
+      target_client_id = ctx.target_client.id
+      assert_push "client_device_access_authorized", %{ice_role: :controlling, client_id: ^target_client_id} = granted
+      assert granted.psk_mode == "device_v1"
+      assert granted.psk_public_key == @target_key
+      assert granted.client_name == ctx.target_client.name
+      assert granted.client_slug == ctx.target_client.slug
+      refute Map.has_key?(granted, :preshared_key)
+      refute Map.has_key?(granted, :local_ice_credentials)
+      refute Map.has_key?(granted, :remote_ice_credentials)
+    end
+
+    test "the ref is signed for the target and carries none of the portal's secrets", ctx do
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, ref: signed_ref}
+
+      key_base = PortalAPI.Endpoint.config(:secret_key_base)
+      {:ok, data} = Plug.Crypto.verify(key_base, "client_device_authorization_ref", signed_ref, max_age: 60)
+      {:ok, binary} = Base.url_decode64(data)
+      target_client_id = ctx.target_client.id
+      initiator_pid = initiating_socket.channel_pid
+
+      assert {^target_client_id, {:client_device, ^initiator_pid, _ref, rid_bytes, false}} =
+               Plug.Crypto.non_executable_binary_to_term(binary, [:safe])
+
+      assert Ecto.UUID.load!(rid_bytes) == ctx.pool_resource.id
+    end
+
+    test "the initiator gets psk_rejected at once when the target rejected its key", ctx do
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      target_socket = join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, ref: signed_ref}
+
+      ack = push(target_socket, "client_device_authorization_created", %{"ref" => signed_ref})
+      assert_reply ack, :ok
+
+      target_client_id = ctx.target_client.id
+      assert_push "client_device_access_denied", %{client_id: ^target_client_id, reason: :psk_rejected}
+      refute_push "client_device_access_authorized", %{ice_role: :controlling}, 100
+    end
+
+    test "the initiator gets psk_rejected at once when the target's key is malformed", ctx do
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      target_socket = join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, ref: signed_ref}
+
+      ack = push(target_socket, "client_device_authorization_created", %{"ref" => signed_ref, "psk_public_key" => "short"})
+      assert_reply ack, :error, %{reason: :invalid_psk_public_key}
+
+      target_client_id = ctx.target_client.id
+      assert_push "client_device_access_denied", %{client_id: ^target_client_id, reason: :psk_rejected}
+    end
+
+    test "another client cannot acknowledge with the target's ref", ctx do
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      other_client = client_fixture(account: ctx.account, actor: ctx.actor) |> fetch_device!()
+      other_socket = join_channel(other_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, ref: signed_ref}
+
+      ack = push(other_socket, "client_device_authorization_created", %{"ref" => signed_ref, "psk_public_key" => @target_key})
+      assert_reply ack, :error, %{reason: :invalid_ref}
+
+      refute_push "client_device_access_authorized", %{ice_role: :controlling}, 100
+      refute_push "client_device_access_denied", _
+    end
+
+    test "a target that never acknowledges times out as offline, and a late acknowledgement is dropped", ctx do
+      test_pid = self()
+      handler_id = "test-c2c-timeout-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler_id,
+        [:portal, :authorization, :timed_out],
+        fn _event, _measurements, metadata, _config -> send(test_pid, {:timed_out, metadata}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      target_socket = join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, ref: signed_ref}
+
+      [ref] = initiating_socket.channel_pid |> :sys.get_state() |> pending_client_device_refs()
+      send(initiating_socket.channel_pid, {:authorization_creation_timeout, ref})
+
+      target_client_id = ctx.target_client.id
+      assert_push "client_device_access_denied", %{client_id: ^target_client_id, reason: :offline}
+      assert_receive {:timed_out, %{receiver: :client, psk_public_key_sent: true}}
+
+      ack = push(target_socket, "client_device_authorization_created", %{"ref" => signed_ref, "psk_public_key" => @target_key})
+      assert_reply ack, :ok
+
+      refute_push "client_device_access_authorized", %{ice_role: :controlling}, 100
+    end
+
+    test "an acknowledgement after the target reconnected still reaches the initiator", ctx do
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      target_socket = join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, ref: signed_ref}
+
+      Process.unlink(target_socket.channel_pid)
+      close(target_socket)
+
+      reconnected_socket = join_channel(ctx.target_client, ctx.target_subject, @capable)
+      assert_push "init", _
+
+      ack = push(reconnected_socket, "client_device_authorization_created", %{"ref" => signed_ref, "psk_public_key" => @target_key})
+      assert_reply ack, :ok
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlling, psk_public_key: @target_key}
+    end
+
+    test "falls back to the portal's secrets, replied at once, when the target lacks version 1", ctx do
+      initiating_socket = join_channel(ctx.client, ctx.subject, [channel: PortalAPI.Client.V3.Channel] ++ @capable)
+      assert_push "init", _
+      join_channel(ctx.target_client, ctx.target_subject)
+      assert_push "init", _
+
+      request_device(initiating_socket, ctx)
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlled} = authorized
+      refute Map.has_key?(authorized, :psk_mode)
+      refute Map.has_key?(authorized, :psk_public_key)
+      refute Map.has_key?(authorized, :ref)
+      assert is_binary(authorized.preshared_key)
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlling} = granted
+      refute Map.has_key?(granted, :psk_mode)
+      assert granted.preshared_key == authorized.preshared_key
+      assert granted.local_ice_credentials == authorized.remote_ice_credentials
+    end
+
+    defp request_device(socket, ctx) do
+      push(socket, "request_access", %{
+        "resource_ids" => [ctx.pool_resource.id],
+        "ipv4" => Portal.Types.INET.to_string(ctx.target_client.ipv4),
+        "psk_public_key" => @initiator_key
+      })
+    end
+
+    defp pending_client_device_refs(state) do
+      for {ref, %{target_client_id: _}} <- state.assigns.pending_authorizations, do: ref
+    end
+  end
+
+  describe "handle_in/3 client_device_authorization_created" do
+    test "rejects a ref it did not sign", %{client: client, subject: subject} do
+      socket = join_channel(client, subject)
+      assert_push "init", _
+
+      ref = push(socket, "client_device_authorization_created", %{"ref" => "not-a-ref"})
+      assert_reply ref, :error, %{reason: :invalid_ref}
+    end
+  end
+
   describe "device pools by control protocol" do
     setup %{account: account, group: group, subject: subject} do
       pool_resource = own_devices_pool_resource_fixture(account: account)

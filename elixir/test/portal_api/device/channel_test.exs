@@ -810,6 +810,140 @@ defmodule PortalAPI.Device.ChannelTest do
     end
   end
 
+  describe "device-derived preshared keys through a device pool" do
+    @initiator_key Base.encode64(:binary.copy(<<1>>, 32))
+    @target_key Base.encode64(:binary.copy(<<2>>, 32))
+    @capable [device_psk_versions: MapSet.new([1])]
+
+    setup %{account: account, subject: subject, device: device} do
+      account = update_account(account, %{features: %{internet_resource: true, device_psk: true}})
+      subject = %{subject | account: account}
+
+      :ok = Presence.Relays.connect(relay_fixture(%{lat: 37.0, lon: -120.0}))
+
+      group = group_fixture(account: account)
+      initiator_actor = actor_fixture(account: account)
+      membership_fixture(account: account, actor: initiator_actor, group: group)
+
+      pool = device_pool_resource_fixture(account: account, devices: [device])
+      policy_fixture(account: account, group: group, resource: pool)
+
+      initiator_subject =
+        subject_fixture(
+          account: account,
+          actor: initiator_actor,
+          type: :client,
+          user_agent: "iOS/18.0 apple-client/1.5.16"
+        )
+
+      initiator_subject = %{initiator_subject | account: account}
+      initiator = client_fixture(account: account, actor: initiator_actor) |> fetch_device!()
+
+      %{subject: subject, pool: pool, initiator: initiator, initiator_subject: initiator_subject}
+    end
+
+    test "two devices on /device/v1 each get the other's key", ctx do
+      target_socket = join_channel(ctx.device, ctx.subject, @capable)
+      assert_push "init", _
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, @capable)
+      assert_push "init", _
+
+      request_pool_access(initiator_socket, ctx)
+
+      assert_push "authorize_peer", authorize_peer
+      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.device_v1_pool")
+      assert authorize_peer.peer.psk_public_key == @initiator_key
+
+      peer_authorized = fixture_payload("peer_authorized.device_v1") |> Map.merge(%{"ref" => authorize_peer.ref, "psk_public_key" => @target_key})
+      reply_ref = push(target_socket, "peer_authorized", peer_authorized)
+      assert_reply reply_ref, :ok
+
+      assert_push "access_granted", access_granted
+      assert_matches_fixture("access_granted", access_granted, "access_granted.device_v1_pool")
+      assert access_granted.peer.id == ctx.device.id
+      assert access_granted.peer.psk_public_key == @target_key
+      assert access_granted.target == %{type: :device, pool_id: ctx.pool.id}
+    end
+
+    test "two devices on /device/v1 use the portal's secrets when the initiator lacks version 1", ctx do
+      target_socket = join_channel(ctx.device, ctx.subject, @capable)
+      assert_push "init", _
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject)
+      assert_push "init", _
+
+      request_pool_access(initiator_socket, ctx)
+
+      assert_push "authorize_peer", authorize_peer
+      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.portal_pool")
+
+      peer_authorized = fixture_payload("peer_authorized.portal") |> Map.put("ref", authorize_peer.ref)
+      reply_ref = push(target_socket, "peer_authorized", peer_authorized)
+      assert_reply reply_ref, :ok
+
+      assert_push "access_granted", access_granted
+      assert_matches_fixture("access_granted", access_granted, "access_granted.portal_pool")
+      assert access_granted.peer.preshared_key == authorize_peer.peer.preshared_key
+    end
+
+    test "a /device/v1 initiator gets the key of a /client target", ctx do
+      target_socket = join_client(ctx.device, ctx.subject, @capable)
+      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, @capable)
+      assert_push "init", _
+
+      request_pool_access(initiator_socket, ctx)
+
+      assert_push "client_device_access_authorized", %{psk_mode: "device_v1", ref: signed_ref} = authorized
+      assert authorized.psk_public_key == @initiator_key
+
+      ack = push(target_socket, "client_device_authorization_created", %{"ref" => signed_ref, "psk_public_key" => @target_key})
+      assert_reply ack, :ok
+
+      assert_push "access_granted", access_granted
+      assert access_granted.psk_mode == "device_v1"
+      assert access_granted.peer.psk_public_key == @target_key
+      refute Map.has_key?(access_granted.peer, :preshared_key)
+      refute Map.has_key?(access_granted, :local_ice_credentials)
+    end
+
+    test "a /client initiator gets the key of a /device/v1 target", ctx do
+      target_socket = join_channel(ctx.device, ctx.subject, @capable)
+      assert_push "init", _
+      initiator_socket = join_client(ctx.initiator, ctx.initiator_subject, @capable)
+
+      push(initiator_socket, "request_access", %{
+        "resource_ids" => [ctx.pool.id],
+        "ipv4" => Portal.Types.INET.to_string(ctx.device.ipv4),
+        "psk_public_key" => @initiator_key
+      })
+
+      assert_push "authorize_peer", %{psk_mode: "device_v1", ref: signed_ref}
+      reply_ref = push(target_socket, "peer_authorized", %{"ref" => signed_ref, "psk_public_key" => @target_key})
+      assert_reply reply_ref, :ok
+
+      device_id = ctx.device.id
+      assert_push "client_device_access_authorized", %{client_id: ^device_id, ice_role: :controlling} = granted
+      assert granted.psk_mode == "device_v1"
+      assert granted.psk_public_key == @target_key
+      refute Map.has_key?(granted, :preshared_key)
+    end
+
+    test "refuses the /client acknowledgement event", ctx do
+      socket = join_channel(ctx.device, ctx.subject, @capable)
+      assert_push "init", _
+
+      ref = push(socket, "client_device_authorization_created", %{"ref" => "a-ref"})
+      assert_reply ref, :error, %{reason: :unknown_message}
+    end
+
+    defp request_pool_access(socket, ctx) do
+      push(socket, "request_access", %{
+        "resource_ids" => [ctx.pool.id],
+        "device_ip" => Portal.Types.INET.to_string(ctx.device.ipv4),
+        "psk_public_key" => @initiator_key
+      })
+    end
+  end
+
   describe "wire fixtures in test/support/fixtures/device_v1" do
     setup %{account: account, site: site} do
       filters = [%{protocol: :tcp, ports: ["443"]}, %{protocol: :icmp}]

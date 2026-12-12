@@ -64,6 +64,9 @@ defmodule PortalAPI.Client.Protocol do
 
   @max_ice_candidate_gateways 64
 
+  @client_device_ref_salt "client_device_authorization_ref"
+  @client_device_ref_max_age_seconds 60
+
   # Admin-only data, so a receiving client's ingest token does not include it.
   @admin_only_initiator_claims ~w[initiator_actor_email initiator_auth_provider_id
                                   initiator_device_serial initiator_device_uuid
@@ -260,7 +263,7 @@ defmodule PortalAPI.Client.Protocol do
   # for the pending request and the gateway it was sent to.
   def handle_info({:authorized, ref, reply}, socket) do
     if Map.has_key?(socket.assigns.pending_authorizations, ref) do
-      release_device_access(socket, ref, reply.use_iceless, reply.name, reply.slug)
+      release_device_access(socket, ref, reply)
     else
       release_gateway_authorization(socket, reply.resource_id, ref, reply)
     end
@@ -269,8 +272,15 @@ defmodule PortalAPI.Client.Protocol do
   # The receiver failed the authorization, so the initiator hears it before its request times
   # out. A failure for a request that was already answered or timed out does nothing.
   def handle_info({:authorization_failed, ref, %{receiver_id: receiver_id, resource_id: resource_id, reason: reason}}, socket) do
-    case Map.get(socket.assigns.pending_authorizations, resource_id) do
-      {^ref, timer_ref, _initiator_token, address, ^receiver_id} ->
+    pending_authorizations = socket.assigns.pending_authorizations
+
+    case {Map.get(pending_authorizations, ref), Map.get(pending_authorizations, resource_id)} do
+      {%{target_client_id: ^receiver_id, timer_ref: timer_ref, deny_payload: deny_payload}, _resource_entry} ->
+        Process.cancel_timer(timer_ref)
+        Protocol.push(socket, "client_device_access_denied", %{deny_payload | reason: reason})
+        {:noreply, assign(socket, :pending_authorizations, Map.delete(pending_authorizations, ref))}
+
+      {nil, {^ref, timer_ref, _initiator_token, address, ^receiver_id}} ->
         Process.cancel_timer(timer_ref)
         push_authorization_creation_failed(socket, resource_id, reason, address)
 
@@ -308,7 +318,8 @@ defmodule PortalAPI.Client.Protocol do
 
       # Client-to-client: the target's channel never acked that it pushed the
       # authorization to its data plane (e.g. it disconnected in the window).
-      {%{deny_payload: deny_payload}, remaining} ->
+      {%{deny_payload: deny_payload} = pending, remaining} ->
+        Portal.Telemetry.authorization_timed_out(:client, Map.get(pending, :psk_public_key_sent, false))
         Protocol.push(socket, "client_device_access_denied", deny_payload)
         {:noreply, assign(socket, :pending_authorizations, remaining)}
     end
@@ -319,7 +330,7 @@ defmodule PortalAPI.Client.Protocol do
     initiator = request.initiator
     client = socket.assigns.client
 
-    {%{use_iceless: use_iceless}, socket} =
+    {%{use_iceless: use_iceless, psk_mode: psk_mode}, socket} =
       Authorizations.accept(socket, client, socket.assigns.subject.account, request)
 
     payload =
@@ -330,9 +341,6 @@ defmodule PortalAPI.Client.Protocol do
         client_public_key: initiator.public_key,
         client_ipv4: initiator.ipv4,
         client_ipv6: initiator.ipv6,
-        preshared_key: request.preshared_key,
-        local_ice_credentials: request.ice_credentials.receiver,
-        remote_ice_credentials: request.ice_credentials.initiator,
         ice_role: :controlled,
         resource: Views.Resource.render(request.resource, client, protocol_version(socket)),
         flow_logs_ingest_token: request.responder_token,
@@ -340,19 +348,7 @@ defmodule PortalAPI.Client.Protocol do
       }
       |> maybe_put_expires_at(request.expires_at)
 
-    Protocol.push(socket, "client_device_access_authorized", payload)
-
-    # The initiator is told only after the push, so its ICE candidates, which come over this
-    # socket too, cannot reach this client before the authorization.
-    Authorizations.reply(initiator_pid, ref, client, %{
-      resource_id: Ecto.UUID.load!(request.resource.id),
-      site_id: nil,
-      preshared_key: request.preshared_key,
-      ice_credentials: request.ice_credentials,
-      use_iceless: use_iceless
-    })
-
-    {:noreply, socket}
+    authorize_client_device(socket, psk_mode, payload, {initiator_pid, ref}, request)
   end
 
   def handle_info({:public_key_changed, type, device_id, public_key}, socket) do
@@ -789,6 +785,20 @@ defmodule PortalAPI.Client.Protocol do
 
   def handle_in("no_relays", payload, socket) do
     Relays.no_relays(socket, payload, relay_owner(socket))
+  end
+
+  # The receiving side of a device-mode client-to-client authorization acknowledges it with its own
+  # PSK public key, or with none when it rejected the initiator's.
+  def handle_in("client_device_authorization_created", %{"ref" => signed_ref} = payload, socket)
+      when is_binary(signed_ref) do
+    case decode_client_device_ref(socket, signed_ref) do
+      {:ok, reply_to} ->
+        client_device_authorization_created(socket, payload, reply_to)
+
+      :error ->
+        Logger.error("Client replied with an invalid ref")
+        {:reply, {:error, %{reason: :invalid_ref}}, socket}
+    end
   end
 
   # Catch-all for unknown messages
@@ -1391,8 +1401,9 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   # A malformed key fails the request: falling back would hide a client bug.
-  defp request_device_access(resource_ids, target, {:ok, _psk_public_key}, payload, socket),
-    do: handle_request_device_access(resource_ids, target, payload, socket)
+  # The parsed key travels in `payload` under an atom key, which a client's JSON cannot set.
+  defp request_device_access(resource_ids, target, {:ok, psk_public_key}, payload, socket),
+    do: handle_request_device_access(resource_ids, target, Map.put(payload, :psk_public_key, psk_public_key), socket)
 
   defp request_device_access(_resource_ids, _target, {:error, reason}, payload, socket),
     do: push_device_access_denied(socket, payload, reason)
@@ -1745,7 +1756,9 @@ defmodule PortalAPI.Client.Protocol do
     # ahead of it at the target's data plane.
     ref = make_ref()
 
-    {receiver_message, initiator_payload} =
+    psk_public_key = Map.get(payload, :psk_public_key)
+
+    {{:authorize, reply_to, request}, initiator_payload} =
       build_device_access_messages(
         target_client_id,
         target_meta,
@@ -1756,6 +1769,8 @@ defmodule PortalAPI.Client.Protocol do
         ref,
         socket
       )
+
+    receiver_message = {:authorize, reply_to, %{request | psk_public_key: psk_public_key}}
 
     policy_authorization = struct(Portal.PolicyAuthorization, attrs)
 
@@ -1784,6 +1799,7 @@ defmodule PortalAPI.Client.Protocol do
             target_client_id: target_client_id,
             resource_id: resource_id,
             expires_at: expires_at,
+            psk_public_key_sent: is_binary(psk_public_key),
             deny_payload: %{
               client_id: target_client_id,
               ipv4: payload["ipv4"],
@@ -3081,7 +3097,102 @@ Relays.render(relays, relay_owner(socket)),
     }
   end
 
-  defp release_device_access(socket, ref, use_iceless, client_name, client_slug) do
+  # In device mode the client derives the preshared key and ICE credentials from the initiator's
+  # PSK public key, so the portal's never leave the portal, not even inside the ref. The initiator
+  # is told only once the client acknowledges with `client_device_authorization_created`.
+  defp authorize_client_device(socket, :device, payload, {initiator_pid, ref}, request) do
+    ref_tuple = {:client_device, initiator_pid, ref, request.resource.id, payload.use_iceless}
+
+    payload =
+      Map.merge(payload, %{
+        psk_mode: "device_v1",
+        psk_public_key: request.psk_public_key,
+        ref: encode_client_device_ref(socket, ref_tuple)
+      })
+
+    Protocol.push(socket, "client_device_access_authorized", payload)
+    {:noreply, socket}
+  end
+
+  defp authorize_client_device(socket, :portal, payload, {initiator_pid, ref}, request) do
+    payload =
+      Map.merge(payload, %{
+        preshared_key: request.preshared_key,
+        local_ice_credentials: request.ice_credentials.receiver,
+        remote_ice_credentials: request.ice_credentials.initiator
+      })
+
+    Protocol.push(socket, "client_device_access_authorized", payload)
+
+    # The initiator is told only after the push, so its ICE candidates, which come over this
+    # socket too, cannot reach this client before the authorization.
+    Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
+      resource_id: Ecto.UUID.load!(request.resource.id),
+      site_id: nil,
+      preshared_key: request.preshared_key,
+      ice_credentials: request.ice_credentials,
+      use_iceless: payload.use_iceless
+    })
+
+    {:noreply, socket}
+  end
+
+  defp client_device_authorization_created(socket, payload, {initiator_pid, ref, rid_bytes, use_iceless}) do
+    client = socket.assigns.client
+    resource_id = Ecto.UUID.load!(rid_bytes)
+
+    case PskPublicKey.parse(payload["psk_public_key"]) do
+      {:ok, psk_public_key} when is_binary(psk_public_key) ->
+        Authorizations.reply(initiator_pid, ref, client, %{
+          resource_id: resource_id,
+          site_id: nil,
+          psk_mode: :device,
+          psk_public_key: psk_public_key,
+          use_iceless: use_iceless
+        })
+
+        {:reply, :ok, socket}
+
+      # The client rejected the initiator's key.
+      {:ok, nil} ->
+        Authorizations.fail(initiator_pid, ref, client, %{resource_id: resource_id, reason: :psk_rejected})
+        {:reply, :ok, socket}
+
+      {:error, reason} ->
+        Authorizations.fail(initiator_pid, ref, client, %{resource_id: resource_id, reason: :psk_rejected})
+        {:reply, {:error, %{reason: reason}}, socket}
+    end
+  end
+
+  # Signed for this client, so another client cannot acknowledge an authorization it was not sent.
+  defp encode_client_device_ref(socket, tuple) do
+    ref =
+      {socket.assigns.client.id, tuple}
+      |> :erlang.term_to_binary()
+      |> Base.url_encode64()
+
+    key_base = PortalAPI.Endpoint.config(:secret_key_base)
+    Plug.Crypto.sign(key_base, @client_device_ref_salt, ref)
+  end
+
+  defp decode_client_device_ref(socket, signed_ref) do
+    key_base = PortalAPI.Endpoint.config(:secret_key_base)
+    client_id = socket.assigns.client.id
+
+    with {:ok, ref} <-
+           Plug.Crypto.verify(key_base, @client_device_ref_salt, signed_ref,
+             max_age: @client_device_ref_max_age_seconds
+           ),
+         {:ok, binary} <- Base.url_decode64(ref),
+         {^client_id, {:client_device, initiator_pid, ref, rid_bytes, use_iceless}} <-
+           Plug.Crypto.non_executable_binary_to_term(binary, [:safe]) do
+      {:ok, {initiator_pid, ref, rid_bytes, use_iceless}}
+    else
+      _other -> :error
+    end
+  end
+
+  defp release_device_access(socket, ref, reply) do
     case Map.pop(socket.assigns.pending_authorizations, ref) do
       {nil, _} ->
         {:noreply, socket}
@@ -3091,9 +3202,10 @@ Relays.render(relays, relay_owner(socket)),
 
         initiator_payload =
           initiator_payload
-          |> Map.put(:use_iceless, use_iceless)
-          |> Map.put(:client_name, client_name)
-          |> Map.put(:client_slug, client_slug)
+          |> Map.put(:use_iceless, reply.use_iceless)
+          |> Map.put(:client_name, reply.name)
+          |> Map.put(:client_slug, reply.slug)
+          |> put_device_access_secrets(reply)
 
         Protocol.push(socket, "client_device_access_authorized", initiator_payload)
 
@@ -3103,6 +3215,15 @@ Relays.render(relays, relay_owner(socket)),
          |> put_outbound_authorization(pending)}
     end
   end
+
+  # A reply from a receiver that predates device mode has no `psk_mode`.
+  defp put_device_access_secrets(initiator_payload, %{psk_mode: :device, psk_public_key: psk_public_key}) do
+    initiator_payload
+    |> Map.drop([:preshared_key, :local_ice_credentials, :remote_ice_credentials])
+    |> Map.merge(%{psk_mode: "device_v1", psk_public_key: psk_public_key})
+  end
+
+  defp put_device_access_secrets(initiator_payload, _reply), do: initiator_payload
 
   # The receiving gateway checks its authorization cache before it forwards the candidates.
   defp deliver_to_gateways(socket, gateway_ids, tag, candidates) when is_list(gateway_ids) do
