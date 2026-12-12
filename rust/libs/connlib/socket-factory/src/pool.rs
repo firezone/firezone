@@ -38,6 +38,8 @@ pub(crate) struct Socket<'a> {
     pub(crate) state: &'a quinn_udp::UdpSocketState,
     /// Whether the socket is `connect`ed to a fixed peer and thus takes Darwin's fast path.
     pub(crate) connected: bool,
+    #[cfg(windows)]
+    pub(crate) first_coalesced: &'a crate::uro::FirstCoalesced,
 }
 
 impl Socket<'_> {
@@ -64,6 +66,8 @@ pub(crate) struct OwnedSocket {
     socket: tokio::net::UdpSocket,
     state: quinn_udp::UdpSocketState,
     connected: bool,
+    #[cfg(windows)]
+    first_coalesced: crate::uro::FirstCoalesced,
 }
 
 impl OwnedSocket {
@@ -73,12 +77,14 @@ impl OwnedSocket {
         connected: bool,
     ) -> Self {
         #[cfg(windows)]
-        enable_gro(&socket, &state);
+        let first_coalesced = enable_gro(&socket, &state);
 
         Self {
             socket,
             state,
             connected,
+            #[cfg(windows)]
+            first_coalesced,
         }
     }
 
@@ -87,6 +93,8 @@ impl OwnedSocket {
             inner: &self.socket,
             state: &self.state,
             connected: self.connected,
+            #[cfg(windows)]
+            first_coalesced: &self.first_coalesced,
         }
     }
 
@@ -165,18 +173,23 @@ fn force_buffer_size(
 
 /// Opts a socket into URO unless broken coalescing has been observed (see [`crate::uro`]).
 #[cfg(windows)]
-fn enable_gro(socket: &tokio::net::UdpSocket, state: &quinn_udp::UdpSocketState) {
+fn enable_gro(
+    socket: &tokio::net::UdpSocket,
+    state: &quinn_udp::UdpSocketState,
+) -> crate::uro::FirstCoalesced {
     if crate::uro::is_broken() {
-        return;
+        return crate::uro::FirstCoalesced::disabled();
     }
 
     if let Err(e) = state.set_gro(UdpSockRef::from(socket), true) {
         tracing::debug!("Failed to enable URO: {e}");
 
-        return;
+        return crate::uro::FirstCoalesced::disabled();
     }
 
     tracing::debug!("Enabled URO");
+
+    crate::uro::FirstCoalesced::enabled()
 }
 
 /// Polls a single socket for readiness and, when ready, tries to receive a batch.
@@ -257,6 +270,7 @@ pub(crate) fn recv_batch(
             .map(|b| &b[..])
             .zip(batch.metas.iter_mut())
             .take(len),
+        socket.first_coalesced,
     ) {
         socket.disable_gro();
     }
