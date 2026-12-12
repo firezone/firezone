@@ -14,6 +14,7 @@ use bin_shared::{
     signals,
 };
 use clap::Parser;
+use client_shared::ResetReason;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
@@ -460,7 +461,7 @@ fn try_main() -> Result<()> {
                     break Ok(());
                 },
                 () = hangup.recv() => {
-                    session.reset("SIGHUP".to_owned());
+                    session.reset(ResetReason::RequestedByUser);
                     continue;
                 },
                 result = dns_notifier.next() => {
@@ -473,12 +474,12 @@ fn try_main() -> Result<()> {
                 },
                 result = network_notifier.next() => {
                     result.context("Network notifier stream ended")??;
-                    session.reset("network changed".to_owned());
+                    session.reset(ResetReason::NetworkChanged);
                     continue;
                 },
                 result = resume_notifier.next() => {
                     result.context("Resume notifier stream ended")??;
-                    session.reset("resumed from sleep".to_owned());
+                    session.reset(ResetReason::ResumedFromSleep);
                     continue;
                 },
                 event = event_stream.next() => event.context("event stream unexpectedly ran empty")?,

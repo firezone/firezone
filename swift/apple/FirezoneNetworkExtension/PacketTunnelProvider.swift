@@ -248,7 +248,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     Task { @Sendable in
-      await adapter.reset(reason: "awoke from sleep")
+      await adapter.reset(reason: .resumedFromSleep)
     }
   }
 
@@ -358,7 +358,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       case .manualReset:
         let adapter = self.adapter
         Task { @Sendable in
-          await adapter?.reset(reason: "requested by user")
+          await adapter?.reset(reason: .requestedByUser)
         }
         completionHandler?(nil)
 

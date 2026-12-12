@@ -642,7 +642,9 @@ impl RealTunnelSystem {
                 let added = self.network.add_host(client_id, client, nat_ip4);
                 debug_assert!(added);
                 client.exec_mut(|c| {
-                    c.tunnel.inner_mut().reset("roam", now);
+                    c.tunnel
+                        .inner_mut()
+                        .reset(tunnel_proto::ResetReason::NetworkChanged, now);
                     c.state_mut().set_portal_connected(false);
                 });
 

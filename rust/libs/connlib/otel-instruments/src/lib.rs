@@ -12,6 +12,7 @@ pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter
 pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
+use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -227,15 +228,48 @@ pub fn contested_addresses() -> Counter<u64> {
         .build()
 }
 
-/// How often we moved our UDP sockets to a new port because another device held our public socket.
-pub fn socket_rebinds() -> Counter<u64> {
+/// How often we reset our network state, by `connlib.network.reset.reason`.
+pub fn network_resets() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.socket.rebinds")
-        .with_description(
-            "Number of times we rebound our UDP sockets to a new port because a relay reported our public socket as taken.",
-        )
-        .with_unit("{rebind}")
+        .u64_counter("connlib.network.resets")
+        .with_description("Number of times we reset our network state, by reason.")
+        .with_unit("{reset}")
         .build()
+}
+
+/// Why we reset our network state.
+///
+/// Recorded as the `connlib.network.reset.reason` of `connlib.network.resets`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum ResetReason {
+    NetworkChanged,
+    ResumedFromSleep,
+    RequestedByUser,
+    /// The event loop ran so late that the system was likely asleep without telling us.
+    EventLoopLate {
+        late_by: Duration,
+    },
+    /// A relay reported our public socket as taken by another device.
+    SocketTaken,
+}
+
+impl fmt::Display for ResetReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NetworkChanged => write!(f, "network changed"),
+            Self::ResumedFromSleep => write!(f, "resumed from sleep"),
+            Self::RequestedByUser => write!(f, "requested by user"),
+            Self::EventLoopLate { late_by } => write!(f, "event loop ran {late_by:.0?} late"),
+            Self::SocketTaken => write!(f, "socket is taken by another device"),
+        }
+    }
+}
+
+impl From<ResetReason> for opentelemetry::Value {
+    fn from(value: ResetReason) -> Self {
+        opentelemetry::Value::from(<&'static str>::from(value))
+    }
 }
 
 /// How long a connection took to establish or fail, from its creation until it can send packets or fails.

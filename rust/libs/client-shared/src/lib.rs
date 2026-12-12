@@ -3,9 +3,9 @@
 //! Main connlib library for clients.
 pub use connlib_model::StaticSecret;
 pub use eventloop::DisconnectError;
-pub use tunnel::TunConfig;
 use tunnel::messages::client::EgressMessages;
 pub use tunnel::messages::client::{IngressMessages, ResourceDescription};
+pub use tunnel::{ResetReason, TunConfig};
 
 use anyhow::Result;
 use connlib_model::{ResourceId, ResourceView};
@@ -116,7 +116,7 @@ impl Session {
     /// - Close and re-open a connection to the portal.
     /// - Delete all allocations.
     /// - Rebind local UDP sockets.
-    pub fn reset(&self, reason: String) {
+    pub fn reset(&self, reason: ResetReason) {
         let _ = self.channel.send(Command::Reset(reason));
     }
 

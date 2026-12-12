@@ -114,7 +114,6 @@ pub struct Tunnel<TRoleState> {
     io: Io,
 
     packet_counter: opentelemetry::metrics::Counter<u64>,
-    socket_rebinds: opentelemetry::metrics::Counter<u64>,
     dropped_packets: DroppedPackets,
 
     /// The local IPs advertised as host candidates on our UDP port.
@@ -151,7 +150,6 @@ impl<TRoleState> Tunnel<TRoleState> {
                 udp,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
@@ -204,7 +202,7 @@ pub trait Role: Sized {
     ) -> Poll<Result<Self::Event, TunnelError>>;
     fn poll_timeout(&mut self) -> Option<Timestamp>;
     fn handle_timeout(&mut self, now: Timestamp);
-    fn reset(&mut self, now: Timestamp, reason: &str);
+    fn reset(&mut self, now: Timestamp, reason: ResetReason);
     fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Timestamp);
 }
 
@@ -227,7 +225,7 @@ impl Role for ClientState {
         ClientState::handle_timeout(self, now);
     }
 
-    fn reset(&mut self, now: Timestamp, reason: &str) {
+    fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         ClientState::reset(self, now, reason);
     }
 
@@ -255,7 +253,7 @@ impl Role for GatewayState {
         GatewayState::handle_timeout(self, now);
     }
 
-    fn reset(&mut self, now: Timestamp, reason: &str) {
+    fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         GatewayState::reset(self, now, reason);
     }
 
@@ -304,13 +302,22 @@ impl<R: Role> Tunnel<R> {
 
     /// Binds our UDP sockets to a new port that the OS picks and resets.
     pub fn reset_on_new_port(&mut self, now: Timestamp) {
-        self.socket_rebinds.add(1, &[]);
         self.io.reset_on_new_port();
         let ips = mem::take(&mut self.additional_host_candidates);
         self.set_additional_host_candidates(ips, now);
         self.handle_overdue_timeout(now);
-        self.role_state
-            .reset(now, "socket is taken by another device");
+        self.reset_role_state(ResetReason::SocketTaken, now);
+    }
+
+    fn reset_role_state(&mut self, reason: ResetReason, now: Timestamp) {
+        otel_instruments::network_resets().add(
+            1,
+            &[opentelemetry::KeyValue::new(
+                "connlib.network.reset.reason",
+                reason,
+            )],
+        );
+        self.role_state.reset(now, reason);
     }
 
     fn handle_overdue_timeout(&mut self, now: Timestamp) {
@@ -353,7 +360,6 @@ impl ClientTunnel {
                 anchor,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
@@ -364,9 +370,9 @@ impl ClientTunnel {
         self.role_state.public_key()
     }
 
-    pub fn reset(&mut self, reason: &str, now: Timestamp) {
+    pub fn reset(&mut self, reason: ResetReason, now: Timestamp) {
         self.handle_overdue_timeout(now);
-        self.role_state.reset(now, reason);
+        self.reset_role_state(reason, now);
         self.io.reset();
     }
 
@@ -645,7 +651,6 @@ impl GatewayTunnel {
             ),
             role_state: GatewayState::new(rand::random(), now, anchor),
             packet_counter: otel_instruments::network_packet_count(),
-            socket_rebinds: otel_instruments::socket_rebinds(),
             dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
