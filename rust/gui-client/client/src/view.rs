@@ -164,27 +164,27 @@ pub struct LogsRecounted(pub FileCount);
 
 /// The platform keystore's certificate as the device trust page renders it.
 #[derive(Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
-pub struct X509CertificateChanged(pub Option<X509Certificate>);
+pub struct ManagedTlsIdentityChanged(pub Option<ManagedTlsIdentity>);
 
 /// A certificate the Tunnel service loaded from the platform keystore.
 #[derive(Clone, serde::Serialize, specta::Type)]
-pub struct X509Certificate {
-    pub fields: Vec<X509DetailField>,
+pub struct ManagedTlsIdentity {
+    pub fields: Vec<ManagedCertificateDetailField>,
 }
 
 /// A label-value row of the certificate, and what is wrong with it.
 #[derive(Clone, serde::Serialize, specta::Type)]
-pub struct X509DetailField {
+pub struct ManagedCertificateDetailField {
     pub label: String,
     /// What the row carries, [`None`] when it carries nothing.
     pub value: Option<String>,
     /// Why the value is not usable as what the row names, [`None`] when it is.
-    pub problem: Option<X509ValidationError>,
+    pub problem: Option<ManagedCertificateValidationError>,
 }
 
-/// Mirrors [`x509_keystore::ValidationError`].
+/// Mirrors [`managed_tls_identity::ValidationError`].
 #[derive(Clone, serde::Serialize, specta::Type)]
-pub enum X509ValidationError {
+pub enum ManagedCertificateValidationError {
     Empty,
     TooLong,
     Ambiguous,
@@ -196,46 +196,50 @@ pub enum X509ValidationError {
     DigitalSignatureNotAllowed,
 }
 
-impl From<Option<&x509_keystore::ParsedCertificate>> for X509CertificateChanged {
-    fn from(certificate: Option<&x509_keystore::ParsedCertificate>) -> Self {
-        Self(certificate.map(X509Certificate::from))
+impl From<Option<&managed_tls_identity::ParsedCertificate>> for ManagedTlsIdentityChanged {
+    fn from(certificate: Option<&managed_tls_identity::ParsedCertificate>) -> Self {
+        Self(certificate.map(ManagedTlsIdentity::from))
     }
 }
 
-impl From<&x509_keystore::ParsedCertificate> for X509Certificate {
-    fn from(certificate: &x509_keystore::ParsedCertificate) -> Self {
+impl From<&managed_tls_identity::ParsedCertificate> for ManagedTlsIdentity {
+    fn from(certificate: &managed_tls_identity::ParsedCertificate) -> Self {
         Self {
             fields: certificate
                 .detail_fields()
                 .into_iter()
-                .map(X509DetailField::from)
+                .map(ManagedCertificateDetailField::from)
                 .collect(),
         }
     }
 }
 
-impl From<x509_keystore::DetailField> for X509DetailField {
-    fn from(field: x509_keystore::DetailField) -> Self {
+impl From<managed_tls_identity::DetailField> for ManagedCertificateDetailField {
+    fn from(field: managed_tls_identity::DetailField) -> Self {
         Self {
             label: field.label,
             value: field.value,
-            problem: field.problem.map(X509ValidationError::from),
+            problem: field.problem.map(ManagedCertificateValidationError::from),
         }
     }
 }
 
-impl From<x509_keystore::ValidationError> for X509ValidationError {
-    fn from(error: x509_keystore::ValidationError) -> Self {
+impl From<managed_tls_identity::ValidationError> for ManagedCertificateValidationError {
+    fn from(error: managed_tls_identity::ValidationError) -> Self {
         match error {
-            x509_keystore::ValidationError::Empty => Self::Empty,
-            x509_keystore::ValidationError::TooLong => Self::TooLong,
-            x509_keystore::ValidationError::Ambiguous => Self::Ambiguous,
-            x509_keystore::ValidationError::PlaceholderIdentifier => Self::PlaceholderIdentifier,
-            x509_keystore::ValidationError::UnknownAttribute => Self::UnknownAttribute,
-            x509_keystore::ValidationError::NotYetValid => Self::NotYetValid,
-            x509_keystore::ValidationError::Expired => Self::Expired,
-            x509_keystore::ValidationError::MissingClientAuthEku => Self::MissingClientAuthEku,
-            x509_keystore::ValidationError::DigitalSignatureNotAllowed => {
+            managed_tls_identity::ValidationError::Empty => Self::Empty,
+            managed_tls_identity::ValidationError::TooLong => Self::TooLong,
+            managed_tls_identity::ValidationError::Ambiguous => Self::Ambiguous,
+            managed_tls_identity::ValidationError::PlaceholderIdentifier => {
+                Self::PlaceholderIdentifier
+            }
+            managed_tls_identity::ValidationError::UnknownAttribute => Self::UnknownAttribute,
+            managed_tls_identity::ValidationError::NotYetValid => Self::NotYetValid,
+            managed_tls_identity::ValidationError::Expired => Self::Expired,
+            managed_tls_identity::ValidationError::MissingClientAuthEku => {
+                Self::MissingClientAuthEku
+            }
+            managed_tls_identity::ValidationError::DigitalSignatureNotAllowed => {
                 Self::DigitalSignatureNotAllowed
             }
         }
@@ -428,7 +432,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             LogFilterChanged,
             DeveloperSettingsChanged,
             LogsRecounted,
-            X509CertificateChanged,
+            ManagedTlsIdentityChanged,
         ])
         .commands(tauri_specta::collect_commands![
             clear_logs,

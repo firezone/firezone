@@ -75,7 +75,7 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
             firezone_id: "00000000-0000-0000-0000-000000000000".to_owned(),
             advanced_settings: advanced_settings.clone(),
             mdm_settings: MdmSettings::default(),
-            x509_certificate: Ok(None),
+            managed_tls_identity: Ok(None),
         })
         .await?;
 
@@ -93,8 +93,10 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
                     .send(&ServerMsg::OnUpdateResources(mock_resource_list()))
                     .await?;
             }
-            ClientMsg::ReloadX509 => {
-                ipc_tx.send(&ServerMsg::X509Certificate(Ok(None))).await?;
+            ClientMsg::ReloadManagedTlsIdentity => {
+                ipc_tx
+                    .send(&ServerMsg::ManagedTlsIdentity(Ok(None)))
+                    .await?;
             }
             ClientMsg::Disconnect => {
                 ipc_tx.send(&ServerMsg::DisconnectedGracefully).await?;
