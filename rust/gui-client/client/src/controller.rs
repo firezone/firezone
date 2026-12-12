@@ -135,17 +135,17 @@ pub enum ControllerRequest {
     ApplyLogFilter(String),
     /// Clear the GUI's logs and await the Tunnel service to clear its logs
     ClearLogs(oneshot::Sender<Result<(), String>>),
-    /// The same as the arguments to `client::logging::export_logs_to`
+    /// The same as the arguments to `client::logging::export_logs_to`, and who to tell once it finished
     ExportLogs {
         path: PathBuf,
         stem: PathBuf,
+        done: oneshot::Sender<()>,
     },
     Fail(Failure),
     OpenTrayMenu,
     CloseTrayMenu,
     SignIn,
     SignOut,
-    UpdateState,
     SystemTrayMenu(system_tray::Event),
     ResetConnlib,
     SetDeveloperSettingsUnlocked(bool),
@@ -342,14 +342,16 @@ impl<I: GuiIntegration> Controller<I> {
     pub async fn main_loop(mut self) -> Result<()> {
         self.maybe_start_session().await?;
         self.update_telemetry_context().await?;
+        self.notify_settings_changed()?;
         self.notify_device_trust_changed()?;
+        self.recount_logs().await?;
         self.refresh_ui_state();
 
         if !ran_before::get().await? || !self.general_settings.start_minimized {
             let (_, session_view_model) = self.build_ui_state();
 
             self.integration.show_overview_page(&session_view_model)?;
-            self.reload_device_trust().await?;
+            self.refresh_window().await?;
         }
 
         loop {
@@ -622,7 +624,7 @@ impl<I: GuiIntegration> Controller<I> {
                 self.send_ipc(&service::ClientMsg::ClearLogs).await?;
                 self.clear_logs_callback = Some(completion_tx);
             }
-            ExportLogs { path, stem } => {
+            ExportLogs { path, stem, done } => {
                 // Exporting logs is a best-effort diagnostic action, so a failure must
                 // notify the user rather than bring down the whole controller.
                 if let Err(error) = logging::export_logs_to(path, stem).await {
@@ -631,6 +633,7 @@ impl<I: GuiIntegration> Controller<I> {
                         .integration
                         .show_notification("Failed to export logs", format!("{error:#}"));
                 }
+                let _ = done.send(());
             }
             Fail(Failure::Crash) => {
                 tracing::error!("Crashing on purpose");
@@ -722,7 +725,7 @@ impl<I: GuiIntegration> Controller<I> {
                         self.signed_in_with().cloned(),
                     )?,
                 };
-                self.reload_device_trust().await?;
+                self.refresh_window().await?;
 
                 // When the About or Settings windows are hidden / shown, log the
                 // run ID and uptime. This makes it easy to check client stability on
@@ -747,17 +750,6 @@ impl<I: GuiIntegration> Controller<I> {
                 self.status = Status::Quitting;
                 self.quit_timeout = Some(Box::pin(tokio::time::sleep(QUIT_TIMEOUT)));
                 self.send_ipc(&service::ClientMsg::Disconnect).await?;
-                self.refresh_ui_state();
-            }
-            UpdateState => {
-                self.notify_settings_changed()?;
-                self.notify_device_trust_changed()?;
-
-                let file_count = logging::count_logs()
-                    .await
-                    .context("Failed to count log files")?;
-                self.integration.notify_logs_recounted(&file_count)?;
-
                 self.refresh_ui_state();
             }
             ResetConnlib => self.send_ipc(&service::ClientMsg::ManualReset).await?,
@@ -820,12 +812,9 @@ impl<I: GuiIntegration> Controller<I> {
                     ));
                 };
                 tx.send(result)
-                    .map_err(|_| anyhow!("Couldn't send `ClearLogs` result to Tauri task"))?;
+                    .map_err(|_| anyhow!("Couldn't send `ClearLogs` result to the GUI"))?;
 
-                let file_count = logging::count_logs()
-                    .await
-                    .context("Failed to count log files")?;
-                self.integration.notify_logs_recounted(&file_count)?;
+                self.recount_logs().await?;
             }
             service::ServerMsg::ConnectResult(result) => {
                 self.handle_connect_result(result).await?;
@@ -983,7 +972,7 @@ impl<I: GuiIntegration> Controller<I> {
                 let (_, session_view_model) = self.build_ui_state();
 
                 self.integration.show_overview_page(&session_view_model)?;
-                self.reload_device_trust().await?;
+                self.refresh_window().await?;
 
                 gui_ipc_msg::ServerMsg::Ack
             }
@@ -1389,8 +1378,15 @@ impl<I: GuiIntegration> Controller<I> {
     /// Sent for every shown window: the tray menu re-shows the same windows for the life of
     /// the process, so only this keeps the Device Trust page's certificate current. Fire-and-forget:
     /// the fresh read arrives as an ordinary [`service::ServerMsg::X509Certificate`] push.
-    async fn reload_device_trust(&mut self) -> Result<()> {
-        self.send_ipc(&service::ClientMsg::ReloadX509).await
+    /// Refreshes what the window shows but nothing tells the Controller about when it changes.
+    async fn refresh_window(&mut self) -> Result<()> {
+        self.send_ipc(&service::ClientMsg::ReloadX509).await?;
+        self.recount_logs().await
+    }
+
+    async fn recount_logs(&mut self) -> Result<()> {
+        let file_count = logging::count_logs().await?;
+        self.integration.notify_logs_recounted(&file_count)
     }
 
     /// Tells the GUI what the Tunnel service last loaded from the keystore.

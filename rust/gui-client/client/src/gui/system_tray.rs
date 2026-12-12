@@ -22,24 +22,43 @@ pub use builder::{Entry, Event, Item, Menu, Window};
 mod builder;
 mod compositor;
 
-// The tray is drawn by a platform-native backend rather than Tauri's own tray,
-// so that menu-item icons (e.g. Site status) actually render:
-//
-// - **Windows / macOS**: Tauri's built-in tray (the `tray-icon` feature),
-//   which renders per-item icons natively.
-// - **Linux**: `ksni`, a pure-Rust StatusNotifierItem implementation that
-//   speaks the DBusMenu protocol directly and can attach per-item icon data
-//   (a PNG) — which GNOME (with the AppIndicator extension) and KDE render,
-//   unlike Tauri's `libappindicator` path.
-#[cfg(not(target_os = "linux"))]
-mod tray_tauri;
-#[cfg(not(target_os = "linux"))]
-pub(crate) use tray_tauri::Tray;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod tray_native;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) use tray_native::Tray;
 
-#[cfg(target_os = "linux")]
-mod tray_ksni;
-#[cfg(target_os = "linux")]
-pub(crate) use tray_ksni::Tray;
+/// macOS runs the client for development only, without a tray.
+#[cfg(target_os = "macos")]
+pub(crate) struct Tray;
+
+#[cfg(target_os = "macos")]
+impl Tray {
+    #[expect(
+        clippy::unused_async,
+        reason = "The other platforms await the GUI thread"
+    )]
+    pub(crate) async fn new(
+        _: MainThread,
+        _: impl Fn(Event) + Send + Sync + 'static,
+    ) -> anyhow::Result<Self> {
+        Ok(Self)
+    }
+
+    pub(crate) fn update(&mut self, _: AppState) {}
+
+    pub(crate) fn set_icon(&mut self, _: Icon) {}
+
+    pub(crate) fn open_menu(&self) -> anyhow::Result<()> {
+        anyhow::bail!("There is no tray on macOS")
+    }
+
+    pub(crate) fn close_menu(&self) -> anyhow::Result<()> {
+        anyhow::bail!("There is no tray on macOS")
+    }
+}
+
+/// Runs a closure on the thread that runs the GUI event loop.
+pub(crate) type MainThread = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
 // Figma is the source of truth for the tray icon layers
 // <https://www.figma.com/design/THvQQ1QxKlsk47H9DZ2bhN/Core-Library?node-id=1250-772&t=nHBOzOnSY5Ol4asV-0>

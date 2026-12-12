@@ -1,0 +1,22 @@
+name: "Setup GUI dependencies"
+description: "Sets up the system libraries for building and testing the GUI client"
+inputs:
+  runtime:
+    description: "Whether to also set up runtime dependencies"
+    required: false
+    default: "false"
+runs:
+  using: "composite"
+  steps:
+    - name: Install GUI build deps
+      if: ${{ runner.os == 'Linux' }}
+      uses: ./.github/actions/apt-install
+      with:
+        packages: libdbus-1-dev libfontconfig-dev libfreetype-dev
+
+    - name: Install GUI runtime deps
+      if: ${{ runner.os == 'Linux' && inputs.runtime == 'true' }}
+      uses: ./.github/actions/apt-install
+      with:
+        packages: at-spi2-core gnome-keyring libxkbcommon-x11-0
+        update: "false"
