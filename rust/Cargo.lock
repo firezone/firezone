@@ -9241,7 +9241,7 @@ dependencies = [
 [[package]]
 name = "tracing-macros"
 version = "0.1.0"
-source = "git+https://github.com/tokio-rs/tracing?branch=main#8d4d4d6ceaba222a1fcf94d98f030d2970a26611"
+source = "git+https://github.com/tokio-rs/tracing?branch=main#501518429e224776e5b1d93f00f857d2ffd581a4"
 dependencies = [
  "tracing",
 ]
