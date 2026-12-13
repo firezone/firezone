@@ -99,12 +99,12 @@ fn set_unicast_interface(socket: &TcpSocket, addr: SocketAddr, interface: u32) -
 
     // SAFETY: `socket` is a valid socket that outlives this call and `optval` matches the size the option expects.
     let result = match addr {
-        // `IP_UNICAST_IF` takes the interface index in network byte order.
         SocketAddr::V4(_) => unsafe {
             setsockopt(
                 socket,
                 IPPROTO_IP.0,
                 IP_UNICAST_IF,
+                // `IP_UNICAST_IF` takes the interface index in network byte order.
                 Some(&interface.to_be_bytes()),
             )
         },
@@ -113,6 +113,7 @@ fn set_unicast_interface(socket: &TcpSocket, addr: SocketAddr, interface: u32) -
                 socket,
                 IPPROTO_IPV6.0,
                 IPV6_UNICAST_IF,
+                // `IPV6_UNICAST_IF` takes the interface index in host byte order.
                 Some(&interface.to_ne_bytes()),
             )
         },
