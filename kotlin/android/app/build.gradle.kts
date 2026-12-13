@@ -352,7 +352,7 @@ dependencies {
     implementation("io.sentry:sentry-android:8.66.0")
 
     // Compose
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
