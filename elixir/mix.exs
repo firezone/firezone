@@ -115,7 +115,7 @@ defmodule Portal.MixProject do
       # Auth
       {:plug_crypto, "~> 2.0"},
       {:jose, "~> 1.11"},
-      {:argon2_elixir, "~> 4.0"},
+      {:argon2_elixir, "~> 5.0"},
 
       # Background jobs
       {:oban, "~> 2.22"},
