@@ -356,16 +356,14 @@ defmodule Portal.Authentication do
   their own, such as authorization codes and refresh tokens.
   """
   def decode_fragment(encoded_token, type) when is_binary(encoded_token) and is_binary(type) do
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt)
-
     # try_decode/3 returns whatever its `with` fell through on, which for a
     # string with no "." separator is a plain list rather than an error tuple.
-    case try_decode(encoded_token, key_base, salt <> type) do
-      {:ok, decoded} -> {:ok, decoded}
-      _other -> {:error, :invalid_token}
-    end
+    Enum.find_value(verification_keys(), {:error, :invalid_token}, fn {key_base, salt} ->
+      case try_decode(encoded_token, key_base, salt <> type) do
+        {:ok, decoded} -> {:ok, decoded}
+        _other -> nil
+      end
+    end)
   end
 
   @doc "Constant time check of a presented fragment against a stored hash."
@@ -411,9 +409,7 @@ defmodule Portal.Authentication do
 
   defp encode_token(account_id, id, fragment, type) do
     body = {account_id, id, fragment}
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt)
+    [{key_base, salt} | _verification_only] = verification_keys()
     "." <> Plug.Crypto.sign(key_base, salt <> type, body)
   end
 
@@ -443,23 +439,19 @@ defmodule Portal.Authentication do
   decides.
   """
   def gateway_token?(encoded_token) when is_binary(encoded_token) do
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    base_salt = Keyword.fetch!(config, :salt)
-
     case String.split(encoded_token, ".", parts: 2) do
-      [_nonce, signed] -> signed_gateway_token?(signed, key_base, base_salt)
+      [_nonce, signed] -> signed_gateway_token?(signed)
       _other -> false
     end
   end
 
-  defp signed_gateway_token?(signed, key_base, base_salt) do
-    case decode_infrastructure_token(signed, key_base, base_salt, ["gateway", "gateway_group"]) do
+  defp signed_gateway_token?(signed) do
+    case decode_infrastructure_token(signed, ["gateway", "gateway_group"]) do
       {:ok, _decoded} ->
         true
 
       {:error, :invalid} ->
-        case decode_infrastructure_token(signed, key_base, base_salt, ["device"]) do
+        case decode_infrastructure_token(signed, ["device"]) do
           {:ok, {account_id, id, _fragment}} when is_binary(account_id) and is_binary(id) ->
             Database.legacy_gateway_token?(account_id, id)
 
@@ -491,13 +483,9 @@ defmodule Portal.Authentication do
   defp confirm_gateway_token_rotation(_token), do: :ok
 
   defp verify_infrastructure_token(encoded_token, salts, fetch_fn) do
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    base_salt = Keyword.fetch!(config, :salt)
-
     with [nonce, signed] <- String.split(encoded_token, ".", parts: 2),
          {:ok, {account_id, id, fragment}} <-
-           decode_infrastructure_token(signed, key_base, base_salt, salts),
+           decode_infrastructure_token(signed, salts),
          {:ok, token} <- apply_fetch(fetch_fn, account_id, id),
          :ok <- verify_secret_hash(token, nonce, fragment) do
       {:ok, token}
@@ -511,8 +499,10 @@ defmodule Portal.Authentication do
   defp apply_fetch(fetch_fn, account_id, id) when is_function(fetch_fn, 2),
     do: fetch_fn.(account_id, id)
 
-  defp decode_infrastructure_token(signed, key_base, base_salt, salts) do
-    Enum.find_value(salts, {:error, :invalid}, fn salt ->
+  defp decode_infrastructure_token(signed, salts) do
+    candidates = for {key_base, base_salt} <- verification_keys(), salt <- salts, do: {key_base, base_salt, salt}
+
+    Enum.find_value(candidates, {:error, :invalid}, fn {key_base, base_salt, salt} ->
       case Plug.Crypto.verify(key_base, base_salt <> salt, signed, max_age: :infinity) do
         {:ok, _} = result -> result
         {:error, _} -> nil
@@ -533,13 +523,12 @@ defmodule Portal.Authentication do
   end
 
   defp decode_token_with_context(encoded_token, %Context{} = context) do
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    base_salt = Keyword.fetch!(config, :salt)
+    candidates =
+      for {key_base, base_salt} <- verification_keys(),
+          salt <- context_salts(context.type),
+          do: {key_base, base_salt, salt}
 
-    context.type
-    |> context_salts()
-    |> Enum.find_value({:error, :invalid_token}, fn salt ->
+    Enum.find_value(candidates, {:error, :invalid_token}, fn {key_base, base_salt, salt} ->
       case try_decode(encoded_token, key_base, base_salt <> salt) do
         {:ok, {nonce, account_id, id, fragment}} ->
           {:ok, {hash_input_nonce(salt, nonce), account_id, id, fragment}}
@@ -655,8 +644,12 @@ defmodule Portal.Authentication do
     end
   end
 
-  defp fetch_config! do
-    Portal.Config.fetch_env!(:portal, Portal.Tokens)
+  # Each key is a {key_base, salt} pair. New tokens are signed with the first;
+  # all of them verify tokens.
+  defp verification_keys do
+    :portal
+    |> Portal.Config.fetch_env!(Portal.Tokens)
+    |> Keyword.fetch!(:keys)
   end
 
   defp context_salts(:client), do: ["device", "device_hashed", "client"]

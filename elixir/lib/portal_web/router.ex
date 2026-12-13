@@ -2,7 +2,7 @@ defmodule PortalWeb.Router do
   use PortalWeb, :router
 
   pipeline :public do
-    plug :accepts, ["html", "xml"]
+    plug :accepts, ["html"]
     plug :fetch_session
     plug PortalWeb.WebsiteAttribution
     plug PortalWeb.Cookie.SignUpBrowser
@@ -35,8 +35,12 @@ defmodule PortalWeb.Router do
     Plug.Conn.delete_resp_cookie(conn, "fz_recent_account_ids", cookie_opts)
   end
 
+  pipeline :xml do
+    plug :accepts, ["xml"]
+  end
+
   scope "/browser", PortalWeb do
-    pipe_through :public
+    pipe_through :xml
 
     get "/config.xml", BrowserController, :config
   end
