@@ -295,16 +295,16 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.10.2")
 
     // Hilt
-    implementation("com.google.dagger:hilt-android:2.60.1")
+    implementation("com.google.dagger:hilt-android:2.61")
     implementation("androidx.browser:browser:1.10.0")
     implementation("com.google.firebase:firebase-installations")
     implementation("com.google.android.gms:play-services-tasks:18.4.1")
     implementation("androidx.hilt:hilt-lifecycle-viewmodel-compose:1.4.0")
     ksp("androidx.hilt:hilt-compiler:1.4.0")
-    ksp("com.google.dagger:hilt-android-compiler:2.60.1")
+    ksp("com.google.dagger:hilt-android-compiler:2.61")
     // Instrumented Tests
-    androidTestImplementation("com.google.dagger:hilt-android-testing:2.60.1")
-    kspAndroidTest("com.google.dagger:hilt-android-compiler:2.60.1")
+    androidTestImplementation("com.google.dagger:hilt-android-testing:2.61")
+    kspAndroidTest("com.google.dagger:hilt-android-compiler:2.61")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
@@ -312,7 +312,7 @@ dependencies {
     // Mints the test certificates; the platform offers no way to build one.
     androidTestImplementation("org.bouncycastle:bcpkix-jdk18on:1.87")
     // Unit Tests
-    testImplementation("com.google.dagger:hilt-android-testing:2.60.1")
+    testImplementation("com.google.dagger:hilt-android-testing:2.61")
 
     // Retrofit 2
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
