@@ -23,6 +23,7 @@ import dev.firezone.android.features.session.ui.rememberTunnelService
 import dev.firezone.android.features.settings.ui.compose.SettingsScreen
 import dev.firezone.android.ui.theme.FirezoneTheme
 import kotlinx.coroutines.flow.emptyFlow
+import uniffi.connlib.ResetReason
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -79,7 +80,7 @@ internal class SettingsActivity : AppCompatActivity() {
                         showDeveloperSettings = it
                         if (!it && forceRelayedConnections) tunnelService?.setForceRelayedConnections(false)
                     },
-                    onResetConnlib = { tunnelService?.reset("requested by user") },
+                    onResetConnlib = { tunnelService?.reset(ResetReason.REQUESTED_BY_USER) },
                     forceRelayedConnections = forceRelayedConnections,
                     onForceRelayedConnectionsChange = { tunnelService?.setForceRelayedConnections(it) },
                     onLogsShown = { viewModel.onViewResume(applicationContext) },

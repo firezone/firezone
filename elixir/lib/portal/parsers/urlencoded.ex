@@ -19,9 +19,11 @@ defmodule Portal.Parsers.URLENCODED do
     case apply(mod, fun, [conn, opts | args]) do
       {:ok, body, conn} ->
         Portal.Conn.wrap_errors(conn, fn conn ->
-          validate_utf8 = Keyword.get(opts, :validate_utf8, true)
-          params = Plug.Conn.Query.decode(body, [], Plug.Parsers.BadEncodingError, validate_utf8)
-          {:ok, params, conn}
+          query_opts =
+            [invalid_exception: Plug.Parsers.BadEncodingError] ++
+              Keyword.take(opts, [:validate_utf8, :max_params])
+
+          {:ok, Plug.Conn.Query.decode(body, [], query_opts), conn}
         end)
 
       {:more, _data, conn} ->

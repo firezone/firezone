@@ -8,6 +8,7 @@ import uniffi.connlib.ClientTlsIdentity
 import uniffi.connlib.Event
 import uniffi.connlib.EventStream
 import uniffi.connlib.NoHandle
+import uniffi.connlib.ResetReason
 
 // Stands in for a connlib session. `disconnect` ends the event stream, which is the part of the
 // real session's behaviour the service's event loop is built around.
@@ -43,7 +44,7 @@ class FakeSession(
         events.close()
     }
 
-    override fun reset(reason: String) {
+    override fun reset(reason: ResetReason) {
         commands.trySend("reset")
     }
 
