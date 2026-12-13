@@ -823,7 +823,7 @@ dependencies = [
  "ip_network",
  "ipconfig",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "known-dirs",
  "libc",
  "logging",
@@ -1499,7 +1499,7 @@ dependencies = [
  "flow-log-upload",
  "flow-log-writer",
  "futures",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "logging",
  "opentelemetry",
  "otel-attributes",
@@ -1532,7 +1532,7 @@ dependencies = [
 name = "clock"
 version = "0.1.0"
 dependencies = [
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "tokio",
  "windows",
@@ -1874,7 +1874,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2016,7 +2016,7 @@ name = "deadline-map"
 version = "0.1.0"
 dependencies = [
  "fast-random-state",
- "jiff 1.0.3",
+ "jiff 1.1.1",
 ]
 
 [[package]]
@@ -2276,7 +2276,7 @@ dependencies = [
  "dns-types",
  "ip-packet",
  "ip_network",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l3-tcp",
  "logging",
  "rand 0.10.4",
@@ -2342,7 +2342,7 @@ dependencies = [
  "bytes",
  "domain-new",
  "hashbrown 0.17.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "octseq",
  "rand 0.10.4",
  "serde",
@@ -2744,7 +2744,7 @@ dependencies = [
  "hex",
  "ip-packet",
  "ip_network",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "keyring-core",
  "known-dirs",
  "ksni",
@@ -2990,7 +2990,7 @@ dependencies = [
  "flow-log-spool",
  "http",
  "http-client",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "serde_with",
@@ -3011,7 +3011,7 @@ dependencies = [
  "atomicfs",
  "base64 0.23.1",
  "flow-log-spool",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "nix",
  "serde",
  "serde_json",
@@ -3034,7 +3034,7 @@ dependencies = [
  "flow-log-spool",
  "flow-log-writer",
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "jsonschema",
  "serde",
  "serde_json",
@@ -3130,7 +3130,7 @@ name = "frostlink"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "sanstun",
  "tracing",
  "zeroize",
@@ -4547,12 +4547,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.0.3"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core",
- "jiff-static 1.0.3",
+ "jiff-static 1.1.1",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -4563,9 +4563,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.0.2"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
@@ -4583,9 +4583,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.0.3"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
  "jiff-core",
  "proc-macro2",
@@ -4852,7 +4852,7 @@ name = "l3-tcp"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "smoltcp",
  "tracing",
 ]
@@ -4864,7 +4864,7 @@ dependencies = [
  "anyhow-ext",
  "dns-types",
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "rand 0.10.4",
  "tracing",
 ]
@@ -5997,7 +5997,7 @@ name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",
  "smallvec",
@@ -6020,7 +6020,7 @@ dependencies = [
  "futures",
  "http",
  "http-client",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "opentelemetry",
  "opentelemetry-proto",
  "opentelemetry_sdk",
@@ -6367,7 +6367,7 @@ dependencies = [
  "hex",
  "hostname",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "logging",
  "opentelemetry",
@@ -6869,7 +6869,7 @@ dependencies = [
  "hex",
  "hex-display",
  "is",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "logging",
  "otel-attributes",
  "otel-instruments",
@@ -6896,7 +6896,7 @@ dependencies = [
  "git-sha",
  "hex",
  "hmac 0.13.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "logging",
  "once_cell",
  "otel-attributes",
@@ -7224,7 +7224,7 @@ dependencies = [
  "blake2",
  "chacha20",
  "hmac 0.13.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "rand 0.10.4",
  "ring",
  "subtle",
@@ -7645,7 +7645,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.0",
  "jiff 0.2.24",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "schemars 0.9.0",
  "schemars 1.0.4",
  "serde_core",
@@ -7809,7 +7809,7 @@ dependencies = [
  "ip_network_table",
  "is",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l3-tcp",
  "rand 0.10.4",
  "relay-client-proto",
@@ -7905,7 +7905,7 @@ dependencies = [
  "ip-packet",
  "is",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
@@ -9459,7 +9459,7 @@ dependencies = [
  "http-client",
  "ip-packet",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l4-tcp-dns-server",
  "l4-udp-dns-server",
  "logging",
@@ -9491,7 +9491,7 @@ dependencies = [
  "flow-tracker",
  "gungraun",
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "mimalloc",
  "otel-metrics-export",
@@ -9545,7 +9545,7 @@ dependencies = [
  "ip_network",
  "ip_network_table",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l3-udp-dns-client",
  "logging",
  "lru",
