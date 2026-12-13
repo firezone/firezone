@@ -63,9 +63,13 @@
 //! Raymond Chen also explains it on his blog: <https://devblogs.microsoft.com/oldnewthing/20191125-00/?p=103135>
 
 use crate::DnsControlMethod;
+use crate::TUNNEL_NAME;
+use crate::windows::{DefaultRoute, default_route};
 use anyhow::{Context as _, Result, anyhow};
 use futures::{Stream, StreamExt as _, stream};
+use std::collections::BTreeSet;
 use std::ffi::c_void;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Deref as _;
 use std::thread;
 use std::time::Duration;
@@ -102,7 +106,7 @@ pub async fn new_dns_notifier(
     Ok(worker_into_stream(worker))
 }
 
-/// Lets a burst of notifications settle before we look at the routing table.
+/// Lets a burst of notifications settle before we read the [`Egress`].
 const SETTLE_TIME: Duration = Duration::from_secs(1);
 
 pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + Default + Unpin> {
@@ -110,11 +114,6 @@ pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + D
         {
             let com = ComGuard::new()?;
             let listener = Listener::new(&com, tx.clone())?;
-            // The NLM `Listener` above only reports machine-level connectivity (internet
-            // up/down). It misses the case where the interface we egress on disappears while
-            // another interface keeps the machine online (e.g. unplugging Ethernet while on
-            // Wi-Fi). That event is exactly what invalidates our Windows source-IP cache, so we
-            // additionally listen for per-address changes here, feeding the same notification.
             let _address_listener = AddressChangeListener::new(tx)?;
             stopper_rx.blocking_recv().ok();
             listener.close()?;
@@ -125,19 +124,17 @@ pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + D
     Ok(NetworkNotifier(egress_changes(worker).boxed()))
 }
 
-/// Emits only when the [`Egress`](crate::windows::Egress) outside of our tunnel has changed.
-///
-/// Windows reports a connectivity change whenever its internet probe fails or recovers. If all DNS
-/// goes through our tunnel, resetting on those makes the probe fail again.
+/// Emits only when the [`Egress`] has changed, similar to the Apple clients.
 fn egress_changes(worker: Worker) -> impl Stream<Item = Result<()>> + Send + 'static {
     stream::unfold(
-        (worker, crate::windows::Egress::current()),
+        (worker, Egress::current()),
         |(mut worker, mut last)| async move {
             loop {
                 worker.notified().await.ok();
                 tokio::time::sleep(SETTLE_TIME).await;
+                worker.discard_pending();
 
-                let current = crate::windows::Egress::current();
+                let current = Egress::current();
 
                 if current == last {
                     tracing::debug!(egress = ?current, "Ignoring network change; egress is unchanged");
@@ -151,6 +148,43 @@ fn egress_changes(worker: Worker) -> impl Stream<Item = Result<()>> + Send + 'st
             }
         },
     )
+}
+
+/// The local addresses and default routes outside of our TUN interface.
+///
+/// Connlib picks the source IPs for its traffic from these, so it needs to reset when they change.
+#[derive(Debug, PartialEq, Eq)]
+struct Egress {
+    addresses: BTreeSet<IpAddr>,
+    ipv4: Option<DefaultRoute>,
+    ipv6: Option<DefaultRoute>,
+}
+
+impl Egress {
+    fn current() -> Self {
+        Self {
+            addresses: local_addresses(),
+            ipv4: default_route(Ipv4Addr::UNSPECIFIED.into()),
+            ipv6: default_route(Ipv6Addr::UNSPECIFIED.into()),
+        }
+    }
+}
+
+fn local_addresses() -> BTreeSet<IpAddr> {
+    let adapters = match ipconfig::get_adapters() {
+        Ok(adapters) => adapters,
+        Err(e) => {
+            tracing::debug!("Failed to list network adapters: {e:#}");
+            return BTreeSet::new();
+        }
+    };
+
+    adapters
+        .iter()
+        .filter(|adapter| adapter.oper_status() == ipconfig::OperStatus::IfOperStatusUp)
+        .filter(|adapter| adapter.friendly_name() != TUNNEL_NAME)
+        .flat_map(|adapter| adapter.ip_addresses().iter().copied())
+        .collect()
 }
 
 /// Notifies whenever a local unicast IP address changes.
@@ -314,6 +348,11 @@ impl Worker {
             .await
             .context("Couldn't listen to notifications.")?;
         Ok(())
+    }
+
+    /// Drops notifications that arrived since the last call to [`Worker::notified`].
+    fn discard_pending(&mut self) {
+        self.rx.discard_pending();
     }
 }
 
@@ -906,6 +945,10 @@ impl NotifyReceiver {
             .recv()
             .await
             .context("All NotifySender instances are closed")
+    }
+
+    fn discard_pending(&mut self) {
+        while self.rx.try_recv().is_ok() {}
     }
 }
 
