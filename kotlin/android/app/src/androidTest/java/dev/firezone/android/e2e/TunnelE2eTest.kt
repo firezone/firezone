@@ -116,7 +116,7 @@ class TunnelE2eTest {
         runBlocking { repo.saveSettings(repo.getConfigSync().copy(accountSlug = CONFIGURED_SLUG)).first() }
         val session = signInAndConnect()
 
-        session.emit(Event.ConnectedToPortal(accountSlug = MOCK_ACCOUNT_SLUG, actorName = MOCK_ACTOR_NAME))
+        session.emit(Event.ConnectedToPortal(accountSlug = MOCK_ACCOUNT_SLUG, actorName = MOCK_ACTOR_NAME, sessionExpiresAt = null))
         launchApp()
 
         // The top bar shows the initial; the name itself is behind the menu.
@@ -192,7 +192,7 @@ class TunnelE2eTest {
     @Test
     fun signingOutDiscardsToken() {
         val session = signInAndConnect()
-        session.emit(Event.ConnectedToPortal(accountSlug = MOCK_ACCOUNT_SLUG, actorName = MOCK_ACTOR_NAME))
+        session.emit(Event.ConnectedToPortal(accountSlug = MOCK_ACCOUNT_SLUG, actorName = MOCK_ACTOR_NAME, sessionExpiresAt = null))
         launchApp()
 
         awaitText("J")

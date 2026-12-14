@@ -88,6 +88,11 @@
           Text(store.sessionHeading)
             .foregroundStyle(.secondary)
 
+          if let sessionExpiry = store.sessionExpiry {
+            Text(sessionExpiry)
+              .foregroundStyle(.secondary)
+          }
+
           Button("Sign Out") {
             signOut()
           }

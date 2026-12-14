@@ -167,6 +167,7 @@ pub enum ConnlibState {
 
 pub struct SignedIn {
     pub actor_name: String,
+    pub session_expires_at: Option<jiff::Timestamp>,
     pub favorite_resources: HashSet<ResourceId>,
     pub resources: Vec<ResourceView>,
     pub internet_resource_enabled: Option<bool>,
@@ -263,6 +264,7 @@ impl Default for Icon {
 fn signed_in(signed_in: &SignedIn) -> Menu {
     let SignedIn {
         actor_name,
+        session_expires_at,
         favorite_resources,
         resources, // Make sure these are presented in the order we receive them
         internet_resource_enabled,
@@ -272,10 +274,11 @@ fn signed_in(signed_in: &SignedIn) -> Menu {
         .iter()
         .any(|res| favorite_resources.contains(&res.id()));
 
-    let mut menu = Menu::default()
-        .disabled(session_heading(actor_name))
-        .item(Event::SignOut, SIGN_OUT)
-        .separator();
+    let mut menu = Menu::default().disabled(session_heading(actor_name));
+    if let Some(expires_at) = session_expires_at {
+        menu = menu.disabled(session_expiry(&jiff::ZonedDateTime::now(), *expires_at));
+    }
+    menu = menu.item(Event::SignOut, SIGN_OUT).separator();
 
     tracing::debug!(
         resource_count = resources.len(),
@@ -368,6 +371,26 @@ fn session_heading(actor_name: &str) -> String {
         "Signed in".to_owned()
     } else {
         format!("Signed in as {actor_name}")
+    }
+}
+
+fn session_expiry(now: &jiff::ZonedDateTime, expires_at: jiff::Timestamp) -> String {
+    let remaining = expires_at.duration_since(now.timestamp());
+
+    match (remaining.as_hours(), remaining.as_mins()) {
+        (24.., _) => {
+            let expires_at = expires_at.to_zoned_datetime(now.time_zone().clone());
+
+            format!(
+                "Session expires {}",
+                expires_at.strftime("%a %-d %b, %H:%M")
+            )
+        }
+        (hours @ 2.., _) => format!("Session expires in {hours} hours"),
+        (1, _) => "Session expires in 1 hour".to_owned(),
+        (_, minutes @ 2..) => format!("Session expires in {minutes} minutes"),
+        (_, 1) => "Session expires in 1 minute".to_owned(),
+        (_, _) => "Session expires in less than a minute".to_owned(),
     }
 }
 
@@ -466,6 +489,7 @@ mod tests {
         AppState {
             connlib: ConnlibState::SignedIn(SignedIn {
                 actor_name: "Jane Doe".into(),
+                session_expires_at: None,
                 favorite_resources,
                 resources,
                 internet_resource_enabled,
@@ -966,5 +990,41 @@ mod tests {
             "{}",
             serde_json::to_string_pretty(&actual).unwrap()
         );
+    }
+
+    #[test]
+    fn session_expiry_is_absolute_beyond_a_day() {
+        let now = "2026-12-03T10:00:00+11:00[Australia/Sydney]"
+            .parse::<jiff::ZonedDateTime>()
+            .unwrap();
+        let expires_at = "2026-12-10T08:51:00Z".parse().unwrap();
+
+        assert_eq!(
+            session_expiry(&now, expires_at),
+            "Session expires Thu 10 Dec, 19:51"
+        );
+    }
+
+    #[test]
+    fn session_expiry_is_relative_within_a_day() {
+        let now = "2026-12-10T10:00:00Z[UTC]"
+            .parse::<jiff::ZonedDateTime>()
+            .unwrap();
+
+        let cases = [
+            ("2026-12-11T09:59:00Z", "Session expires in 23 hours"),
+            ("2026-12-10T13:40:00Z", "Session expires in 3 hours"),
+            ("2026-12-10T11:00:00Z", "Session expires in 1 hour"),
+            ("2026-12-10T10:45:00Z", "Session expires in 45 minutes"),
+            ("2026-12-10T10:01:00Z", "Session expires in 1 minute"),
+            (
+                "2026-12-10T10:00:30Z",
+                "Session expires in less than a minute",
+            ),
+        ];
+
+        for (expires_at, expected) in cases {
+            assert_eq!(session_expiry(&now, expires_at.parse().unwrap()), expected);
+        }
     }
 }

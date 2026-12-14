@@ -114,6 +114,9 @@ pub struct InitClient {
     pub flow_logs: FlowLogsConfig,
     pub account_slug: String,
     pub actor_name: String,
+    /// When the session expires and the user has to sign in again.
+    #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -533,6 +536,31 @@ mod tests {
         let init = serde_json::from_str::<InitClient>(init).unwrap();
 
         assert_eq!(init.actor_name, "Jane Doe");
+    }
+
+    #[test]
+    fn can_deserialize_init_with_expires_at() {
+        let init = r#"{
+            "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
+            "resources": [],
+            "relays": [],
+            "authorizations": [],
+            "account_slug": "acme",
+            "actor_name": "Jane Doe",
+            "expires_at": 1729813989,
+            "flow_logs": {
+                "api_url": "https://flow-api.firezone.dev",
+                "upload_interval_secs": 60,
+                "upload_batch_size": 1000
+            }
+        }"#;
+
+        let init = serde_json::from_str::<InitClient>(init).unwrap();
+
+        assert_eq!(
+            init.expires_at,
+            Some(jiff::Timestamp::from_second(1729813989).unwrap())
+        );
     }
 
     #[test]
