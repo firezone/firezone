@@ -64,7 +64,15 @@ pub(crate) async fn delete_downloads() -> Result<()> {
     Ok(())
 }
 
+pub(crate) enum StagedUpdate {}
+
+impl StagedUpdate {
+    pub(crate) fn install(self) -> Result<()> {
+        match self {}
+    }
+}
+
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn install_update(_: crate::updates::Release) -> Result<()> {
+pub(crate) async fn stage_update(_: crate::updates::Release) -> Result<StagedUpdate> {
     bail!("Installing updates is not supported on Linux")
 }

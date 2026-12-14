@@ -7,6 +7,7 @@ use subprocess::Exec;
 
 const INSTALL_UPDATE_URL: &str = "firezone-fd0020211111://install_update";
 const OFFER_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+const MSIEXEC_TIMEOUT: Duration = Duration::from_secs(30);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 pub(crate) fn run(app: &App) -> Result<()> {
@@ -14,12 +15,14 @@ pub(crate) fn run(app: &App) -> Result<()> {
         "=== update test: the Tunnel service downloads and installs the latest release ==="
     );
 
+    let tunnel_log = std::env::temp_dir().join("firezone-installs-update-tunnel.log");
     let tunnel = crate::tunnel_service_command()
         .args([
             "run-interactive",
             "--skip-peer-verification",
             "--debug-update-check",
         ])
+        .stdout(std::fs::File::create(&tunnel_log)?)
         .start()?;
     let gui_log = std::env::temp_dir().join("firezone-installs-update-gui.log");
     let gui = app
@@ -42,10 +45,20 @@ pub(crate) fn run(app: &App) -> Result<()> {
             .join();
     };
 
-    // The installer starts the real Tunnel service, which needs the pipe.
+    gui_exit.fz_exit_ok().context("GUI process")?;
+
+    // The Tunnel service starts `msiexec` once the GUI is gone. The installer
+    // then starts the real Tunnel service, which needs the pipe.
+    let started = Instant::now();
+    while !std::fs::read_to_string(&tunnel_log)?.contains("Starting `msiexec`") {
+        if started.elapsed() > MSIEXEC_TIMEOUT {
+            bail!("Tunnel service did not start `msiexec` within {MSIEXEC_TIMEOUT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     tunnel.kill().context("Failed to kill tunnel service")?;
     let _ = tunnel.wait();
-    gui_exit.fz_exit_ok().context("GUI process")?;
+
     let offered = offered_version(&std::fs::read_to_string(&gui_log)?)
         .with_context(|| format!("No `Installing update` line in `{}`", gui_log.display()))?;
     tracing::info!(%offered, "GUI started installing an update");

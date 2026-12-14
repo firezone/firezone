@@ -375,25 +375,37 @@ fn run_service(arguments: Vec<OsString>) {
     rt.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
 }
 
-/// Verifies the downloaded MSI of `release` once more and starts `msiexec` to install it.
-///
-/// Returns once `msiexec` is running. The MSI stops this service during the upgrade.
-pub(crate) async fn install_update(release: Release) -> Result<()> {
+/// A downloaded MSI that we verified and can install.
+pub(crate) struct StagedUpdate {
+    msi: PathBuf,
+}
+
+impl StagedUpdate {
+    /// Starts `msiexec`, which stops this service during the upgrade.
+    pub(crate) fn install(self) -> Result<()> {
+        tracing::info!(msi = %self.msi.display(), "Starting `msiexec`");
+
+        std::process::Command::new("msiexec.exe")
+            .arg("/i")
+            .arg(&self.msi)
+            .args(["/qn", "/norestart", "/l*v"])
+            .arg(update_dir()?.join("msiexec.log"))
+            .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
+            .spawn()
+            .context("Failed to start `msiexec`")?;
+
+        Ok(())
+    }
+}
+
+/// Verifies the downloaded MSI of `release` once more.
+pub(crate) async fn stage_update(release: Release) -> Result<StagedUpdate> {
     let msi = msi_path(&release.version)?;
     verify(msi.clone()).await?;
 
-    tracing::info!(version = %release.version, "Installing update");
+    tracing::info!(version = %release.version, "Staged update");
 
-    std::process::Command::new("msiexec.exe")
-        .arg("/i")
-        .arg(&msi)
-        .args(["/qn", "/norestart", "/l*v"])
-        .arg(update_dir()?.join("msiexec.log"))
-        .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
-        .spawn()
-        .context("Failed to start `msiexec`")?;
-
-    Ok(())
+    Ok(StagedUpdate { msi })
 }
 
 /// Only `LocalSystem` and Administrators can write below the Tunnel service's config dir,

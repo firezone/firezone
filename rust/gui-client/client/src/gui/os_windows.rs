@@ -56,29 +56,22 @@ pub(crate) fn notification_app_id() -> String {
     }
 }
 
-/// Copies `firezone-update-progress.exe` into `%TEMP%`, out of the installer's way.
-pub(crate) fn copy_for_update_progress() -> Result<std::path::PathBuf> {
-    let exe = std::env::current_exe()
-        .context("Failed to get the current executable")?
-        .with_file_name("firezone-update-progress.exe");
+/// Starts a copy of `firezone-update-progress.exe` in `%TEMP%`, out of the installer's way,
+/// to show the progress of installing `version`, after which it starts us again.
+pub(crate) fn show_update_progress(version: &semver::Version) -> Result<()> {
+    let exe = std::env::current_exe().context("Failed to get the current executable")?;
+    let bin = exe.with_file_name("firezone-update-progress.exe");
     let dir = std::env::temp_dir().join("firezone-update");
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("Failed to create `{}`", dir.display()))?;
     let copy = dir.join("firezone-update-progress.exe");
-    std::fs::copy(&exe, &copy)
-        .with_context(|| format!("Failed to copy `{}` to `{}`", exe.display(), copy.display()))?;
-
-    Ok(copy)
-}
-
-/// Starts `bin` to show the progress of installing `version`, after which it starts us again.
-pub(crate) fn show_update_progress(bin: &std::path::Path, version: &semver::Version) -> Result<()> {
-    let exe = std::env::current_exe().context("Failed to get the current executable")?;
-    std::process::Command::new(bin)
+    std::fs::copy(&bin, &copy)
+        .with_context(|| format!("Failed to copy `{}` to `{}`", bin.display(), copy.display()))?;
+    std::process::Command::new(&copy)
         .arg(version.to_string())
         .arg(exe)
         .spawn()
-        .with_context(|| format!("Failed to start `{}`", bin.display()))?;
+        .with_context(|| format!("Failed to start `{}`", copy.display()))?;
 
     Ok(())
 }

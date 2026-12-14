@@ -86,7 +86,7 @@ pub enum ClientMsg {
     },
     /// Install the downloaded update announced by [`ServerMsg::UpdateReady`].
     ///
-    /// Answered with [`ServerMsg::InstallUpdateStarted`] once the installer runs, or with
+    /// Answered with [`ServerMsg::InstallUpdateStaged`] once the update is verified again, or with
     /// [`ServerMsg::InstallUpdateFailed`].
     InstallUpdate,
     #[cfg(debug_assertions)]
@@ -140,8 +140,8 @@ pub enum ServerMsg {
     X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
     /// A newer release is downloaded and verified, or no longer offered.
     UpdateReady(Option<updates::Release>),
-    /// The installer runs and will stop the Tunnel service.
-    InstallUpdateStarted,
+    /// The installer starts once this GUI disconnects, and will stop the Tunnel service.
+    InstallUpdateStaged,
     InstallUpdateFailed(String),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
@@ -369,7 +369,8 @@ struct Handler<'a> {
     telemetry_release: Option<String>,
     update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
     update_ready_changes: BoxStream<'static, Option<updates::Release>>,
-    update_install: Option<BoxFuture<'static, Result<()>>>,
+    update_verification: Option<BoxFuture<'static, Result<platform::StagedUpdate>>>,
+    staged_update: Option<platform::StagedUpdate>,
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
@@ -545,7 +546,7 @@ enum Event {
     DnsChanged(Result<()>),
     Resumed(Result<()>),
     UpdateReady(Option<updates::Release>),
-    UpdateInstallStarted(Result<()>),
+    UpdateVerified(Result<platform::StagedUpdate>),
 }
 
 // Open to better names
@@ -666,7 +667,8 @@ impl<'a> Handler<'a> {
             .fuse()
             .boxed(),
             update_ready,
-            update_install: None,
+            update_verification: None,
+            staged_update: None,
             tun_device,
             dns_notifier,
             network_notifier,
@@ -716,6 +718,12 @@ impl<'a> Handler<'a> {
                 }
                 Event::IpcDisconnected => {
                     tracing::info!("IPC client disconnected");
+
+                    if let Some(update) = self.staged_update.take()
+                        && let Err(e) = update.install()
+                    {
+                        tracing::error!("Failed to install update: {e:#}");
+                    }
                     break HandlerOk::ClientDisconnected;
                 }
                 Event::IpcError(error) => {
@@ -744,13 +752,14 @@ impl<'a> Handler<'a> {
                         tracing::debug!("{e:#}");
                     }
                 }
-                Event::UpdateInstallStarted(Ok(())) => {
-                    if let Err(e) = self.send_ipc(ServerMsg::InstallUpdateStarted).await {
+                Event::UpdateVerified(Ok(update)) => {
+                    self.staged_update = Some(update);
+                    if let Err(e) = self.send_ipc(ServerMsg::InstallUpdateStaged).await {
                         tracing::debug!("{e:#}");
                     }
                 }
-                Event::UpdateInstallStarted(Err(e)) => {
-                    tracing::debug!("Failed to install update: {e:#}");
+                Event::UpdateVerified(Err(e)) => {
+                    tracing::debug!("Failed to verify update: {e:#}");
 
                     if let Err(e) = self
                         .send_ipc(ServerMsg::InstallUpdateFailed(format!("{e:#}")))
@@ -853,11 +862,11 @@ impl<'a> Handler<'a> {
             return Poll::Ready(Event::UpdateReady(release));
         }
 
-        if let Some(update_install) = &mut self.update_install
-            && let Poll::Ready(result) = update_install.poll_unpin(cx)
+        if let Some(update_verification) = &mut self.update_verification
+            && let Poll::Ready(result) = update_verification.poll_unpin(cx)
         {
-            self.update_install = None;
-            return Poll::Ready(Event::UpdateInstallStarted(result));
+            self.update_verification = None;
+            return Poll::Ready(Event::UpdateVerified(result));
         }
 
         if let Some(event_stream) = self.session.as_event_stream()
@@ -1040,7 +1049,7 @@ impl<'a> Handler<'a> {
                 }
             }
             ClientMsg::InstallUpdate => {
-                if self.update_install.is_some() {
+                if self.update_verification.is_some() || self.staged_update.is_some() {
                     tracing::debug!("Already installing an update");
                     return Ok(());
                 }
@@ -1054,7 +1063,7 @@ impl<'a> Handler<'a> {
                     return Ok(());
                 };
 
-                self.update_install = Some(platform::install_update(release).boxed());
+                self.update_verification = Some(platform::stage_update(release).boxed());
             }
             #[cfg(debug_assertions)]
             ClientMsg::Panic => panic!("Explicit panic"),
