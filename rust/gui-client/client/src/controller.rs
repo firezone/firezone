@@ -112,7 +112,7 @@ pub trait GuiIntegration {
     /// Clicking it installs the release on Windows and opens its download URL on Linux.
     fn show_update_notification(&self, release: updates::Release) -> Result<()>;
 
-    /// Copies the running executable so it can show the progress of an update that replaces it.
+    /// Copies `firezone-update-progress.exe` out of the way of the installer, so it can show the progress of an update.
     fn copy_for_update_progress(&self) -> Result<PathBuf>;
     /// Starts the copy made by [`Self::copy_for_update_progress`] to show the progress of installing `version`.
     fn show_update_progress(&self, copy: &Path, version: &semver::Version) -> Result<()>;
