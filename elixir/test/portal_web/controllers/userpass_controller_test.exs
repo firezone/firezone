@@ -15,6 +15,67 @@ defmodule PortalWeb.UserpassControllerTest do
     {:ok, account: account, provider: provider, password_hash: password_hash}
   end
 
+  describe "sign_in/2 to confirm a sensitive change" do
+    setup %{account: account, provider: provider, password_hash: password_hash, conn: conn} do
+      actor =
+        actor_fixture(type: :account_admin_user, account: account, password_hash: password_hash)
+
+      conn = authorize_conn_with_provider(conn, actor, provider)
+      [previous_session] = Portal.Repo.all(Portal.PortalSession)
+
+      %{actor: actor, conn: conn, previous_session: previous_session}
+    end
+
+    test "replaces the session and returns to the change", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      actor: actor,
+      previous_session: previous_session
+    } do
+      redirect_to = ~p"/#{account}/settings/dns/edit"
+
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{
+          "userpass" => %{"idp_id" => actor.email, "secret" => @password},
+          "as" => "reauth",
+          "redirect_to" => redirect_to
+        })
+
+      assert redirected_to(conn) == redirect_to
+      assert [session] = Portal.Repo.all(Portal.PortalSession)
+      assert session.id != previous_session.id
+      assert session.actor_id == actor.id
+      assert conn.resp_cookies["sess_#{account.id}"].value
+    end
+
+    test "refuses another admin", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      password_hash: password_hash,
+      previous_session: previous_session
+    } do
+      other =
+        actor_fixture(type: :account_admin_user, account: account, password_hash: password_hash)
+
+      redirect_to = ~p"/#{account}/settings/dns/edit"
+
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{
+          "userpass" => %{"idp_id" => other.email, "secret" => @password},
+          "as" => "reauth",
+          "redirect_to" => redirect_to
+        })
+
+      assert redirected_to(conn) ==
+               ~p"/#{account.id}/sign_in?#{%{"as" => "reauth", "redirect_to" => redirect_to}}"
+
+      assert flash(conn, :error) == PortalWeb.Reauthentication.actor_mismatch_message()
+      assert Portal.Repo.all(Portal.PortalSession) == [previous_session]
+    end
+  end
+
   describe "sign_in/2" do
     test "redirects with error when account does not exist", %{conn: conn} do
       conn =

@@ -239,7 +239,7 @@ defmodule Portal.EndpointTest do
     end
   end
 
-  test "only exposes WebSocket requests on the mutual-TLS hostname" do
+  test "only exposes WebSocket and certificate requests on the mutual-TLS hostname" do
     rejected = Endpoint.call(conn(:get, "https://mtls.firezone.test/not-found"), [])
     assert rejected.status == 404
     assert rejected.private.phoenix_endpoint == Endpoint
@@ -251,6 +251,9 @@ defmodule Portal.EndpointTest do
       |> Endpoint.call([])
 
     assert forwarded.private.phoenix_endpoint == PortalAPI.Endpoint
+
+    certificate_request = Endpoint.call(conn(:post, "https://mtls.firezone.test/device/certificate"), [])
+    assert certificate_request.private.phoenix_endpoint == PortalAPI.Endpoint
   end
 
   test "distinguishes the mutual-TLS endpoint by hostname and port" do

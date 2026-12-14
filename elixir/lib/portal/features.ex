@@ -3,8 +3,8 @@ defmodule Portal.Features do
   use Ecto.Schema
 
   # :unified_devices is now read from account metadata; its value here is removed in a later PR.
-  @features [:x509_auth, :unified_devices]
-  @type feature :: :x509_auth | :unified_devices
+  @features [:unified_devices]
+  @type feature :: :unified_devices
 
   @primary_key false
 

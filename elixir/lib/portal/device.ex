@@ -43,6 +43,8 @@ defmodule Portal.Device do
           proto_range: Portal.Version.proto_range() | nil,
           attested?: boolean(),
           attested_until: DateTime.t() | nil,
+          certificate_until: DateTime.t() | nil,
+          trust_anchor_ids: [Ecto.UUID.t()],
           firezone_id_merged?: boolean(),
           public_key: String.t() | nil,
           last_seen_user_agent: String.t() | nil,
@@ -162,6 +164,13 @@ defmodule Portal.Device do
 
     # When the certificate that attested THIS connection expires.
     field :attested_until, :utc_datetime_usec, virtual: true
+
+    # When the certificate THIS connection presented expires, whether Firezone's CA or one of
+    # the account's trust anchors issued it.
+    field :certificate_until, :utc_datetime_usec, virtual: true
+
+    # The trust anchors that certificate chains to. Empty for a certificate from Firezone's CA.
+    field :trust_anchor_ids, {:array, :binary_id}, virtual: true, default: []
 
     # Posture provider rows matched to this device, by provider type. Live
     # connection state loaded at connect, read by policy postures.
@@ -287,10 +296,11 @@ defmodule Portal.Device do
   # carries no firezone_id at all: the column stays NULL and can never resolve
   # the row back to a client-supplied value. Every attested row pins a
   # certificate fingerprint, whether or not its certificate also carried an MDM
-  # device id, so that is what marks the row as certificate-identified.
-  # Unattested clients still require a firezone_id.
+  # device id, so that is what marks the row as certificate-identified. A client
+  # enrolled with the device CA is identified by its key in the same way.
+  # Other clients still require a firezone_id.
   defp validate_client_firezone_id(changeset) do
-    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) do
+    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) and is_nil(get_field(changeset, :key_hash)) do
       validate_required(changeset, [:firezone_id])
     else
       changeset

@@ -13,13 +13,14 @@ defmodule Portal.DeviceCAFixtures do
     %{point: point, private_key: private_key, key_hash: Portal.DeviceCA.key_hash(point)}
   end
 
-  @doc "A DER certificate for the key from the account's device CA."
-  def device_certificate(account, key \\ device_key()) do
-    {:ok, %{certificate: certificate}} = Portal.DeviceCA.issue(account.id, csr(key))
+  @doc "A DER certificate from the account's device CA that names the device and its key."
+  def device_certificate(account, device_id, key \\ device_key()) do
+    {:ok, %{certificate: certificate}} = Portal.DeviceCA.issue(account.id, device_id, key.point)
     certificate
   end
 
-  defp csr(%{point: point, private_key: private_key}) do
+  @doc "A DER CSR signed with the key."
+  def csr(%{point: point, private_key: private_key}) do
     info =
       {:CertificationRequestInfo, :v1, {:rdnSequence, []},
        {:CertificationRequestInfo_subjectPKInfo,

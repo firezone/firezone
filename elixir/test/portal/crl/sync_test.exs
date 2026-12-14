@@ -3,7 +3,6 @@ defmodule Portal.Crl.SyncTest do
   use Oban.Testing, repo: Portal.Repo
 
   import Portal.RevocationFixtures
-  import Portal.DeviceFixtures
   import Portal.AccountFixtures
   import Portal.TrustAnchorFixtures
   import Portal.DeviceTrustFixtures
@@ -236,73 +235,48 @@ defmodule Portal.Crl.SyncTest do
       assert failure(endpoint) =~ "crl_issuer_mismatch"
     end
 
-    test "notifies the session of a certificate that has just been revoked", %{
-      account: account,
-      pki: pki
-    } do
+    test "notifies the sessions riding on a revoked certificate", %{account: account, pki: pki} do
       leaf = leaf(pki, :rsa)
-      device =
-        attested_client_fixture(
-          account: account,
-          issuer_der: pki.ca_der,
-          certificate: leaf,
-          token: Portal.TokenFixtures.client_token_fixture(account: account)
-        )
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
       issuer = X509.subject(pki.ca_der)
       serial = cert_serial_hex(leaf)
 
-      Portal.PG.register(device.id)
+      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, issuer, serial))
       stub_crl(crl(pki.ca, revoked: [leaf]))
 
       assert perform(endpoint) == {:ok, :refreshed}
-
-      # Named rather than acted on: the device columns record the last
-      # certificate a device ever presented, so only the session knows whether
-      # this revocation is about the certificate it is actually using.
       assert_receive {:certificate_revoked, ^issuer, ^serial}
     end
 
-    test "leaves a device holding the same serial from another CA alone", %{
+    test "leaves a session holding the same serial from another CA alone", %{
       account: account,
       pki: pki
     } do
       leaf = leaf(pki, :rsa)
-      device =
-        attested_client_fixture(
-          account: account,
-          issuer_der: pki.untrusted_ca_der,
-          certificate: leaf,
-          token: Portal.TokenFixtures.client_token_fixture(account: account)
-        )
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      other_issuer = X509.subject(pki.untrusted_ca_der)
 
-      Portal.PG.register(device.id)
+      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, other_issuer, cert_serial_hex(leaf)))
       stub_crl(crl(pki.ca, revoked: [leaf]))
 
       assert perform(endpoint) == {:ok, :refreshed}
       refute_receive {:certificate_revoked, _issuer, _serial}
     end
 
-    test "does not notify again for a serial already cached", %{account: account, pki: pki} do
+    test "notifies again for a serial already cached", %{account: account, pki: pki} do
       leaf = leaf(pki, :rsa)
-      device =
-        attested_client_fixture(
-          account: account,
-          issuer_der: pki.ca_der,
-          certificate: leaf,
-          token: Portal.TokenFixtures.client_token_fixture(account: account)
-        )
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      issuer = X509.subject(pki.ca_der)
+      serial = cert_serial_hex(leaf)
 
       stub_crl(crl(pki.ca, revoked: [leaf]))
       assert perform(endpoint) == {:ok, :refreshed}
 
-      Portal.PG.register(device.id)
+      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, issuer, serial))
       stub_crl(crl(pki.ca, revoked: [leaf], number: 2))
 
       assert perform(endpoint) == {:ok, :refreshed}
-      refute_receive {:certificate_revoked, _issuer, _serial}
+      assert_receive {:certificate_revoked, ^issuer, ^serial}
     end
 
     test "applies the delta on top of the complete list", %{account: account, pki: pki} do

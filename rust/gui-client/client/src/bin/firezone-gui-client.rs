@@ -29,7 +29,7 @@ fn main() -> ExitCode {
     #[cfg(all(target_os = "windows", not(debug_assertions)))]
     attach_parent_console();
 
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Failed to install default crypto provider");
 

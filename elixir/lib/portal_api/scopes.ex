@@ -33,7 +33,6 @@ defmodule PortalAPI.Scopes do
     PortalAPI.PostureFieldController => :policies,
     PortalAPI.LogController => :logs,
     PortalAPI.EmailOTPAuthProviderController => :auth_providers,
-    PortalAPI.X509AuthProviderController => :auth_providers,
     PortalAPI.OIDCAuthProviderController => :auth_providers,
     PortalAPI.GoogleAuthProviderController => :auth_providers,
     PortalAPI.GitHubAuthProviderController => :auth_providers,

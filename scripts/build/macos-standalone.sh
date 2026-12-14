@@ -102,12 +102,23 @@ tell application "Finder"
         open
         update without registering applications
         delay 2
+        close
     end tell
 end tell
 EOF
 
-# Unmount disk image
-hdiutil detach "$mount_dir"
+# Finder and Spotlight can keep the volume busy for a few seconds after the window closes.
+sync
+for attempt in 1 2 3 4 5; do
+    if hdiutil detach "$mount_dir"; then
+        break
+    fi
+    if [ "$attempt" -eq 5 ]; then
+        hdiutil detach "$mount_dir" -force
+        break
+    fi
+    sleep $((attempt * 2))
+done
 
 # Convert to read-only
 hdiutil convert "$staging_dmg_path" -format UDZO -o "$dmg_path"

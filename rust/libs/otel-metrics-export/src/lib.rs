@@ -5,13 +5,15 @@
 mod pipeline;
 
 use std::{
+    io,
     pin::pin,
-    sync::Arc,
+    sync::{Arc, Weak},
     task::{Context, Poll, ready},
     time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::Bytes;
 use futures::{
     FutureExt as _,
@@ -22,7 +24,7 @@ use http_client::{HttpClient, TlsConfig};
 use opentelemetry::KeyValue;
 use secrecy::{ExposeSecret as _, SecretString};
 use socket_factory::{SocketFactory, TcpSocket};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 use url::{Origin, Url};
 
 pub use pipeline::install_meter_provider;
@@ -31,27 +33,44 @@ const MIN_EXPORT_INTERVAL: Duration = Duration::from_secs(10);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Handle to the thread exporting metrics to the portal.
+/// Owns the thread exporting metrics to the portal.
 ///
-/// Dropping it stops the thread.
+/// Dropping it makes the thread export once more and stop; awaiting it also waits for that.
 pub struct Exporter {
-    config: watch::Sender<Option<Config>>,
+    config: Arc<watch::Sender<Option<Config>>>,
+    flush: mpsc::UnboundedSender<oneshot::Sender<()>>,
     thread: Option<async_runtime::ThreadOutput<()>>,
+}
+
+/// Configures and flushes the export thread of an [`Exporter`] without keeping it alive.
+#[derive(Clone)]
+pub struct ExporterHandle {
+    config: Weak<watch::Sender<Option<Config>>>,
+    flush: mpsc::UnboundedSender<oneshot::Sender<()>>,
 }
 
 impl Exporter {
     /// Spawns the export thread, which samples the process' memory usage and exports nothing until [`Exporter::configure`] provides a token.
     pub fn spawn(socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Self {
         let (config, rx) = watch::channel(None);
+        let (flush, flush_rx) = mpsc::unbounded_channel();
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
             tokio::spawn(sample_memory_usage());
-            run(rx, socket_factory).await;
+            run(rx, flush_rx, socket_factory).await;
         });
 
         Self {
-            config,
+            config: Arc::new(config),
+            flush,
             thread: Some(thread),
+        }
+    }
+
+    pub fn handle(&self) -> ExporterHandle {
+        ExporterHandle {
+            config: Arc::downgrade(&self.config),
+            flush: self.flush.clone(),
         }
     }
 
@@ -70,6 +89,34 @@ impl Exporter {
         )
     }
 
+    /// See [`ExporterHandle::configure`].
+    pub fn configure(
+        &self,
+        endpoint: Option<&str>,
+        export_interval_secs: u64,
+        token: Option<SecretString>,
+        patterns: Vec<String>,
+    ) {
+        self.config.send_replace(parse_config(
+            endpoint,
+            export_interval_secs,
+            token,
+            patterns,
+        ));
+    }
+}
+
+impl ExporterHandle {
+    /// Exports everything recorded so far without stopping the thread; resolves once that export is done.
+    pub fn flush(&self) -> impl Future<Output = ()> + use<> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.flush.send(tx);
+
+        async move {
+            let _ = rx.await;
+        }
+    }
+
     /// Applies the portal's metrics config; a `None` endpoint or token stops exporting.
     ///
     /// Only metrics whose name matches one of `patterns` are exported.
@@ -80,20 +127,51 @@ impl Exporter {
         token: Option<SecretString>,
         patterns: Vec<String>,
     ) {
-        let config = match endpoint
-            .zip(token)
-            .map(|(endpoint, token)| Config::new(endpoint, export_interval_secs, token, patterns))
-            .transpose()
-        {
-            Ok(config) => config,
-            Err(e) => {
-                tracing::warn!("Invalid metrics config: {e:#}");
-
-                None
-            }
+        let Some(sender) = self.config.upgrade() else {
+            return;
         };
 
-        self.config.send_replace(config);
+        sender.send_replace(parse_config(
+            endpoint,
+            export_interval_secs,
+            token,
+            patterns,
+        ));
+    }
+}
+
+fn parse_config(
+    endpoint: Option<&str>,
+    export_interval_secs: u64,
+    token: Option<SecretString>,
+    patterns: Vec<String>,
+) -> Option<Config> {
+    endpoint
+        .zip(token)
+        .map(|(endpoint, token)| Config::new(endpoint, export_interval_secs, token, patterns))
+        .transpose()
+        .unwrap_or_else(|e| {
+            tracing::warn!("Invalid metrics config: {e:#}");
+
+            None
+        })
+}
+
+impl IntoFuture for Exporter {
+    type Output = ();
+    type IntoFuture = futures::future::BoxFuture<'static, ()>;
+
+    fn into_future(mut self) -> Self::IntoFuture {
+        let thread = self.thread.take();
+        drop(self);
+
+        Box::pin(async move {
+            let Some(thread) = thread else { return };
+
+            if let Err(e) = thread.await {
+                tracing::debug!("Metrics export thread failed: {e:#}");
+            }
+        })
     }
 }
 
@@ -103,6 +181,8 @@ struct Config {
     interval: Duration,
     token: SecretString,
     patterns: Vec<String>,
+    /// Shortly before the token's `exp`, so the last export still carries a valid token.
+    valid_until: jiff::Timestamp,
 }
 
 impl Config {
@@ -118,18 +198,53 @@ impl Config {
             endpoint.scheme() == "https",
             "Metrics endpoint must use HTTPS"
         );
+        let expires_at = token_expiry(&token)?;
 
         Ok(Self {
             endpoint,
             interval: Duration::from_secs(export_interval_secs).max(MIN_EXPORT_INTERVAL),
             token,
             patterns,
+            valid_until: expires_at - EXPORT_TIMEOUT,
         })
     }
+
+    fn is_expired(&self) -> bool {
+        jiff::Timestamp::now() >= self.valid_until
+    }
+
+    fn expiry_deadline(&self) -> Instant {
+        let remaining = self.valid_until.duration_since(jiff::Timestamp::now());
+
+        Instant::now() + Duration::try_from(remaining).unwrap_or_default()
+    }
+}
+
+/// Reads the `exp` claim of the JWT without verifying it; the export endpoint does that.
+fn token_expiry(token: &SecretString) -> Result<jiff::Timestamp> {
+    #[derive(serde::Deserialize)]
+    struct Claims {
+        exp: i64,
+    }
+
+    let payload = token
+        .expose_secret()
+        .split('.')
+        .nth(1)
+        .context("Metrics token is not a JWT")?;
+    let payload = URL_SAFE_NO_PAD
+        .decode(payload)
+        .context("Metrics token payload is not base64url")?;
+    let claims =
+        serde_json::from_slice::<Claims>(&payload).context("Metrics token payload has no `exp`")?;
+    let expires_at = jiff::Timestamp::from_second(claims.exp)?;
+
+    Ok(expires_at)
 }
 
 async fn run(
     mut config: watch::Receiver<Option<Config>>,
+    mut flush_requests: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
 ) {
     let mut connection = Connection {
@@ -144,7 +259,7 @@ async fn run(
         let Some(current) = config.borrow_and_update().clone() else {
             pipeline::discard();
 
-            if config.changed().await.is_err() {
+            if !config_changed(&mut config, &mut flush_requests).await {
                 return;
             }
 
@@ -152,24 +267,52 @@ async fn run(
             continue;
         };
 
-        let deadline = (last_export + current.interval).max(retry_at);
+        if current.is_expired() {
+            tracing::debug!("Metrics token expired; waiting for a new one");
+            pipeline::discard();
 
-        match wait_until(deadline, &mut config).await {
-            Wake::Deadline => {}
-            Wake::ConfigChanged => continue,
-            Wake::Closed => return,
+            if !config_changed(&mut config, &mut flush_requests).await {
+                return;
+            }
+
+            last_export = Instant::now();
+            continue;
         }
+
+        let deadline = (last_export + current.interval)
+            .max(retry_at)
+            .min(current.expiry_deadline());
+
+        let flush = match wait_until(deadline, &mut config, &mut flush_requests).await {
+            Wake::Deadline => None,
+            Wake::Flush(reply) => Some(reply),
+            Wake::ConfigChanged => continue,
+            Wake::Closed => {
+                match export(&current, &mut connection).await {
+                    Ok(Some(response)) if !response.status().is_success() => {
+                        tracing::debug!(status = %response.status(), "Failed to export metrics on shutdown");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!("Failed to export metrics on shutdown: {e:#}"),
+                }
+
+                return;
+            }
+        };
 
         last_export = Instant::now();
 
-        let response = match export(&current, &mut connection).await {
+        let result = export(&current, &mut connection).await;
+        drop(flush);
+
+        let response = match result {
             Ok(Some(response)) => response,
             Ok(None) => continue,
             Err(e) => {
                 tracing::debug!("Failed to export metrics: {e:#}");
                 export_duration.record(
                     last_export.elapsed().as_secs_f64(),
-                    &otel_attributes::error_layers(&e),
+                    &[otel_attributes::first_io_error_as_error_type(&e)],
                 );
                 continue;
             }
@@ -187,7 +330,7 @@ async fn run(
             Outcome::TokenRejected => {
                 tracing::debug!("Portal rejected metrics token; waiting for a new one");
 
-                if config.changed().await.is_err() {
+                if !config_changed(&mut config, &mut flush_requests).await {
                     return;
                 }
             }
@@ -218,18 +361,42 @@ async fn sample_memory_usage() {
 
 enum Wake {
     Deadline,
+    Flush(oneshot::Sender<()>),
     ConfigChanged,
     Closed,
 }
 
-async fn wait_until(deadline: Instant, config: &mut watch::Receiver<Option<Config>>) -> Wake {
+async fn wait_until(
+    deadline: Instant,
+    config: &mut watch::Receiver<Option<Config>>,
+    flush_requests: &mut mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+) -> Wake {
     let sleep = pin!(tokio::time::sleep_until(deadline.into()));
+    let flush = pin!(flush_requests.recv());
     let changed = pin!(config.changed());
 
-    match select(sleep, changed).await {
-        Either::Left(((), _)) => Wake::Deadline,
+    match select(select(sleep, flush), changed).await {
+        Either::Left((Either::Left(((), _)), _)) => Wake::Deadline,
+        Either::Left((Either::Right((Some(reply), _)), _)) => Wake::Flush(reply),
+        Either::Left((Either::Right((None, _)), _)) | Either::Right((Err(_), _)) => Wake::Closed,
         Either::Right((Ok(()), _)) => Wake::ConfigChanged,
-        Either::Right((Err(_), _)) => Wake::Closed,
+    }
+}
+
+/// Waits for the config to change and answers flush requests meanwhile; `false` once the [`Exporter`] is dropped.
+async fn config_changed(
+    config: &mut watch::Receiver<Option<Config>>,
+    flush_requests: &mut mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+) -> bool {
+    loop {
+        let changed = pin!(config.changed());
+        let flush = pin!(flush_requests.recv());
+
+        match select(changed, flush).await {
+            Either::Left((result, _)) => return result.is_ok(),
+            Either::Right((Some(_), _)) => continue,
+            Either::Right((None, changed)) => return changed.await.is_ok(),
+        }
     }
 }
 
@@ -257,6 +424,7 @@ async fn export(
 
     let response = tokio::time::timeout(EXPORT_TIMEOUT, connection.send(&config.endpoint, request))
         .await
+        .map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))
         .context("Metrics export timed out")??;
 
     Ok(Some(response))
@@ -381,6 +549,19 @@ mod tests {
     }
 
     #[test]
+    fn config_stops_short_of_the_token_expiry() {
+        let endpoint = "https://otlp.firezone.dev/v1/metrics";
+
+        assert_eq!(
+            Config::new(endpoint, 60, token(), vec![])
+                .unwrap()
+                .valid_until,
+            jiff::Timestamp::from_second(4_102_444_800).unwrap() - EXPORT_TIMEOUT
+        );
+        assert!(Config::new(endpoint, 60, SecretString::from("token"), vec![]).is_err());
+    }
+
+    #[test]
     fn outcome_reflects_the_portal_response() {
         assert_eq!(
             Outcome::from_response(&response(200, &[])),
@@ -405,7 +586,9 @@ mod tests {
     }
 
     fn token() -> SecretString {
-        SecretString::from("token")
+        let claims = URL_SAFE_NO_PAD.encode(r#"{"exp":4102444800}"#);
+
+        SecretString::from(format!("e30.{claims}.c2ln"))
     }
 
     fn response(status: u16, headers: &[(header::HeaderName, &str)]) -> http::Response<Bytes> {

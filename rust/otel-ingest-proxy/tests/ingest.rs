@@ -105,7 +105,7 @@ async fn rejects_undecodable_body() {
 }
 
 fn app() -> Router {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let ingest = Ingest::new(
         Verifier::from_ed_pem(PUBLIC_KEY).unwrap(),
         &Url::parse("https://127.0.0.1:1/v1/metrics").unwrap(),

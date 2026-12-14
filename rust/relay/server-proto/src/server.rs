@@ -543,7 +543,14 @@ where
             error_response.add_attribute(self.new_nonce_attribute(sender, now));
         }
 
-        let message = match message.username() {
+        // Only a request signed with the password of its `Username` gets a response signed with it.
+        let signed_username = message
+            .username()
+            .zip(message.message_integrity())
+            .filter(|(username, integrity)| integrity.is_signed_with(&self.auth_secret, username))
+            .map(|(username, _)| username);
+
+        let message = match signed_username {
             Some(username) => {
                 match AuthenticatedMessage::new(&self.auth_secret, username, error_response) {
                     Ok(message) => message,
@@ -554,7 +561,7 @@ where
                 }
             }
             None => {
-                tracing::debug!(target: "relay", client_message = ?message, "Unable to authenticate error response, message did not contain a `Username` attribute");
+                tracing::debug!(target: "relay", client_message = ?message, "Unable to authenticate error response, message is not signed with the password of its `Username`");
 
                 AuthenticatedMessage::new_dangerous_unauthenticated(error_response)
             }

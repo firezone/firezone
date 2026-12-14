@@ -226,22 +226,29 @@ defmodule PortalAPI.Schemas.Policy do
           default: true
         },
         device_trust: %Schema{
-          example: "none",
+          example: "off",
           type: :string,
-          enum: ["none", "organization"],
+          enum: ["off", "any", "selected"],
           description:
-            "The certificate the Client must present on its current connection. `none` asks for " <>
-              "none. `organization` asks for one that chains to one of the account's trust " <>
-              "anchors, and returns 422 when the account has no trust anchors.",
-          default: "none"
+            "The certificate the Client must present on its current connection. `off` asks for " <>
+              "none. `any` asks for one from Firezone or from any of the account's trust anchors. " <>
+              "`selected` asks for one that chains to a trust anchor in `trust_anchor_ids`.",
+          default: "off"
+        },
+        trust_anchor_ids: %Schema{
+          type: :array,
+          items: %Schema{type: :string, format: :uuid},
+          description:
+            "The trust anchors whose certificates `selected` accepts. Required when " <>
+              "`device_trust` is `selected`, and cleared for any other value."
         },
         require_attestation: %Schema{
           deprecated: true,
           example: false,
           type: :boolean,
           description:
-            "Deprecated: use `device_trust`. `true` is `organization` and `false` is `none`. " <>
-              "Ignored when `device_trust` is also given.",
+            "Deprecated: use `device_trust`. `true` is `selected` with every trust anchor of the " <>
+              "account, and `false` is `off`. Ignored when `device_trust` is also given.",
           default: false
         },
         is_disabled: %Schema{
@@ -307,18 +314,25 @@ defmodule PortalAPI.Schemas.Policy do
         },
         device_trust: %Schema{
           type: :string,
-          enum: ["none", "organization"],
+          enum: ["off", "any", "selected"],
           description:
-            "The certificate the Client must present on its current connection. `none` asks for " <>
-              "none. `organization` asks for one that chains to one of the account's trust " <>
-              "anchors, and returns 422 when the account has no trust anchors."
+            "The certificate the Client must present on its current connection. `off` asks for " <>
+              "none. `any` asks for one from Firezone or from any of the account's trust anchors. " <>
+              "`selected` asks for one that chains to a trust anchor in `trust_anchor_ids`."
+        },
+        trust_anchor_ids: %Schema{
+          type: :array,
+          items: %Schema{type: :string, format: :uuid},
+          description:
+            "The trust anchors whose certificates `selected` accepts. Required when " <>
+              "`device_trust` is `selected`, and cleared for any other value."
         },
         require_attestation: %Schema{
           deprecated: true,
           type: :boolean,
           description:
-            "Deprecated: use `device_trust`. `true` is `organization` and `false` is `none`. " <>
-              "Ignored when `device_trust` is also given."
+            "Deprecated: use `device_trust`. `true` is `selected` with every trust anchor of the " <>
+              "account, and `false` is `off`. Ignored when `device_trust` is also given."
         },
         is_disabled: %Schema{
           example: false,
@@ -402,17 +416,23 @@ defmodule PortalAPI.Schemas.Policy do
           description: "Whether flow logs are reported for connections authorized by this Policy"
         },
         device_trust: %Schema{
-          example: "none",
+          example: "off",
           type: :string,
-          enum: ["none", "organization"],
+          enum: ["off", "any", "selected"],
           description: "The certificate the Client must present on its current connection"
+        },
+        trust_anchor_ids: %Schema{
+          example: [],
+          type: :array,
+          items: %Schema{type: :string, format: :uuid},
+          description: "The trust anchors whose certificates `selected` accepts"
         },
         require_attestation: %Schema{
           deprecated: true,
           example: false,
           type: :boolean,
           description:
-            "Deprecated: use `device_trust`. True when `device_trust` is `organization`."
+            "Deprecated: use `device_trust`. True when `device_trust` is `selected`."
         },
         is_disabled: %Schema{
           example: false,
@@ -452,6 +472,7 @@ defmodule PortalAPI.Schemas.Policy do
         :is_disabled,
         :postures,
         :device_trust,
+        :trust_anchor_ids,
         :require_attestation,
         :resource_id
       ]

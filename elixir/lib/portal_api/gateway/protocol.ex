@@ -407,30 +407,7 @@ defmodule PortalAPI.Gateway.Protocol do
     handle_info(:disconnect, socket)
   end
 
-  # Another connection joined the group of a gateway without a key: a duplicate raced past the
-  # connect-time check. First wins, so the newcomers close.
-  def handle_info({_ref, :join, gateway_id, pids}, socket)
-      when gateway_id == socket.assigns.gateway.id do
-    for pid <- pids, pid != self() do
-      Logger.info("Disconnecting duplicate gateway connection",
-        gateway_id: socket.assigns.gateway.id
-      )
-
-      send(pid, :duplicate_connection)
-    end
-
-    {:noreply, socket}
-  end
-
-  # No "token_expired" push: the gateway exits on it, but a duplicate must reconnect.
-  def handle_info(:duplicate_connection, socket) do
-    Session.close_transport(socket)
-  end
-
-  def handle_info({_ref, :leave, gateway_id, _pids}, socket)
-      when gateway_id == socket.assigns.gateway.id do
-    {:noreply, socket}
-  end
+  def handle_info({:superseded, other}, socket), do: Session.handle_superseded(other, socket)
 
   def handle_info({:DOWN, _ref, :process, pid, _reason}, socket) do
     case Session.monitored(socket, pid) do
@@ -784,7 +761,7 @@ defmodule PortalAPI.Gateway.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket.assigns.gateway)
+        :ok = register_device(socket, socket.assigns.gateway)
         :ok = PG.join(socket.assigns.token_id)
 
         register_session(socket, previous_pid)
@@ -794,25 +771,10 @@ defmodule PortalAPI.Gateway.Protocol do
     end
   end
 
-  # A gateway without a key keeps its first connection: it watches its group and closes newer
-  # connections, and a connection that finds another already there closes itself. Two that join
-  # at once both close, and reconnect backoff jitter settles it. A gateway with a key replaces
-  # its other connections. Monitors die with the scope, so this re-arms on every registration.
-  defp register_device(%Device{key_hash: nil} = gateway) do
+  # The newest connection of a gateway replaces its others.
+  defp register_device(socket, gateway) do
     :ok = PG.join(gateway.id)
-    {_ref, members} = PG.monitor(gateway.id)
-
-    if Enum.any?(members, &(&1 != self())) do
-      send(self(), :duplicate_connection)
-    end
-
-    :ok
-  end
-
-  defp register_device(%Device{} = gateway) do
-    :ok = PG.join(gateway.id)
-    for pid <- PG.members(gateway.id), pid != self(), do: send(pid, :duplicate_connection)
-    :ok
+    Session.supersede(socket, PG.members(gateway.id))
   end
 
   # Only enqueue + arm on the first successful registration; re-registrations

@@ -6,40 +6,48 @@ defmodule Portal.Changes.Hooks.AuthProviders do
   def on_insert(_lsn, _data), do: :ok
 
   @impl true
+  def on_update(_lsn, old_data, %{"account_id" => account_id, "id" => provider_id} = data) do
+    cond do
+      narrowed?(old_data, data) ->
+        Database.delete_client_tokens_for_provider(account_id, provider_id)
+        Database.delete_portal_sessions_for_provider(account_id, provider_id)
+        Database.delete_oauth_credentials_for_provider(account_id, provider_id)
 
-  def on_update(
-        _lsn,
-        %{"is_disabled" => false},
-        %{"is_disabled" => true, "account_id" => account_id, "id" => provider_id}
-      ) do
-    Database.delete_client_tokens_for_provider(account_id, provider_id)
-    Database.delete_portal_sessions_for_provider(account_id, provider_id)
-    Database.delete_oauth_credentials_for_provider(account_id, provider_id)
+      data["context"] == "portal_only" and old_data["context"] != "portal_only" ->
+        Database.delete_client_tokens_for_provider(account_id, provider_id)
+
+      data["context"] == "clients_only" and old_data["context"] != "clients_only" ->
+        Database.delete_portal_sessions_for_provider(account_id, provider_id)
+        Database.delete_oauth_credentials_for_provider(account_id, provider_id)
+
+      true ->
+        :ok
+    end
 
     :ok
   end
 
-  def on_update(
-        _lsn,
-        %{"workspace_domains" => old_domains},
-        %{"workspace_domains" => new_domains, "account_id" => account_id, "id" => provider_id}
-      )
-      when is_list(old_domains) do
-    if Enum.all?(old_domains, &(&1 in (new_domains || []))) do
-      :ok
-    else
-      Database.delete_client_tokens_for_provider(account_id, provider_id)
-      Database.delete_portal_sessions_for_provider(account_id, provider_id)
-      Database.delete_oauth_credentials_for_provider(account_id, provider_id)
-
-      :ok
-    end
-  end
-
-  def on_update(_lsn, _old_data, _new_data), do: :ok
-
   @impl true
   def on_delete(_lsn, _old_data), do: :ok
+
+  defp narrowed?(old_data, data) do
+    (old_data["is_disabled"] == false and data["is_disabled"] == true) or
+      old_data["issuer"] != data["issuer"] or
+      not subset?(old_data["tenant_ids"], data["tenant_ids"]) or
+      google_narrowed?(google_scope(old_data), google_scope(data))
+  end
+
+  defp google_scope(%{"workspace_domains" => domains}) when is_list(domains), do: {:domains, domains}
+  defp google_scope(%{"is_legacy_unrestricted" => true}), do: :unrestricted
+  defp google_scope(%{"workspace_domains" => nil}), do: :personal
+  defp google_scope(_data), do: nil
+
+  defp google_narrowed?(scope, scope), do: false
+  defp google_narrowed?(_old, :unrestricted), do: false
+  defp google_narrowed?({:domains, old}, {:domains, new}), do: not subset?(old, new)
+  defp google_narrowed?(_old, _new), do: true
+
+  defp subset?(old, new), do: Enum.all?(old || [], &(&1 in (new || [])))
 
   defmodule Database do
     import Ecto.Query

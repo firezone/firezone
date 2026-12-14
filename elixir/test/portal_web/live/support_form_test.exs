@@ -21,11 +21,10 @@ defmodule PortalWeb.SupportFormTest do
 
   for recipient <- [nil, "", "   "] do
     @tag recipient: recipient
-    test "disables feedback when recipient is #{inspect(recipient)}", %{view: view, account: account, url: url} do
-      assert has_element?(view, "#support-link[disabled]")
-      target = view |> render() |> Floki.parse_document!() |> Floki.find("#support-link") |> Floki.attribute("phx-target") |> hd() |> String.to_integer()
-      view |> with_target(target) |> render_hook("open", %{url: url})
-      view |> with_target(target) |> render_hook("submit", %{support: %{message: "Feedback"}})
+    test "hides feedback when recipient is #{inspect(recipient)}", %{view: view, account: account, url: url} do
+      refute has_element?(view, "#support-link")
+      view |> with_target("#support") |> render_hook("open", %{url: url})
+      view |> with_target("#support") |> render_hook("submit", %{support: %{message: "Feedback"}})
       refute has_element?(view, "#support-modal")
       refute_email_sent()
 

@@ -7,7 +7,7 @@ enum SessionCommand {
   case setInternetResourceState(Bool)
   case setAdditionalHostCandidates([String])
   case setDns([String])
-  case reset(String)
+  case reset(ResetReason)
   case setForceRelayedConnections(Bool)
 }
 

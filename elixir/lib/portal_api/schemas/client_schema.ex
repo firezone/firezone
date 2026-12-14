@@ -14,6 +14,8 @@ defmodule PortalAPI.Schemas.Client do
                :actor,
                :attested?,
                :attested_until,
+               :certificate_until,
+               :trust_anchor_ids,
                :posture,
                :token_id,
                :firezone_id_merged?,

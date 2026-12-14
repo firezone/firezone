@@ -7,8 +7,8 @@ use ip_packet::IpPacket;
 use smallvec::SmallVec;
 
 use super::{GatewayState, OutboundRewrite};
+use crate::FailedToDecapsulate;
 use crate::batch::BatchingKey;
-use crate::{FailedToDecapsulate, packet_kind};
 
 /// The decision taken for the first packet of a flow in a [`PeerBatch`], reused for the rest.
 pub(super) struct Decision {

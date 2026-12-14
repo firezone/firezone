@@ -364,7 +364,7 @@ impl Io {
         let (resolver, _) = resolver::channels();
 
         Io::new(
-            Sockets::new(udp.clone()),
+            Sockets::new(udp.clone(), crate::DEFAULT_LISTEN_PORT),
             CryptoWorkers::default(),
             resolver,
             Arc::new(socket_factory::tcp),
