@@ -106,7 +106,7 @@ pub async fn new_dns_notifier(
     Ok(worker_into_stream(worker))
 }
 
-/// Lets a burst of notifications settle before we read the [`Egress`].
+/// How long notifications must stay quiet before we read the [`Egress`].
 const SETTLE_TIME: Duration = Duration::from_secs(1);
 
 pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + Default + Unpin> {
@@ -131,8 +131,7 @@ fn egress_changes(worker: Worker) -> impl Stream<Item = Result<()>> + Send + 'st
         |(mut worker, mut last)| async move {
             loop {
                 worker.notified().await.ok();
-                tokio::time::sleep(SETTLE_TIME).await;
-                worker.discard_pending();
+                while let Ok(Ok(())) = tokio::time::timeout(SETTLE_TIME, worker.notified()).await {}
 
                 let current = Egress::current();
 
@@ -348,11 +347,6 @@ impl Worker {
             .await
             .context("Couldn't listen to notifications.")?;
         Ok(())
-    }
-
-    /// Drops notifications that arrived since the last call to [`Worker::notified`].
-    fn discard_pending(&mut self) {
-        self.rx.discard_pending();
     }
 }
 
@@ -945,10 +939,6 @@ impl NotifyReceiver {
             .recv()
             .await
             .context("All NotifySender instances are closed")
-    }
-
-    fn discard_pending(&mut self) {
-        while self.rx.try_recv().is_ok() {}
     }
 }
 
