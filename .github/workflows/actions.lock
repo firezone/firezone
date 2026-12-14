@@ -191,7 +191,7 @@ workflows:
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/claude.yml':
         - 'actions/checkout@v7.0.1'
-        - 'anthropics/claude-code-action@v1.0.294'
+        - 'anthropics/claude-code-action@v1.0.296'
     '.github/workflows/dependabot-pr-body.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/event-loop-bench.yml':
@@ -302,9 +302,9 @@ dependencies:
         commit: 'sha1-be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd'
         owner_id: 69522701
         repo_id: 286780795
-    'anthropics/claude-code-action@v1.0.294':
-        ref: 'v1.0.294'
-        commit: 'sha1-8691f69327002595490e21392d8cf8d0308763df'
+    'anthropics/claude-code-action@v1.0.296':
+        ref: 'v1.0.296'
+        commit: 'sha1-d305b0f28abc435c6c13fb5a49abec683fbfc74f'
         owner_id: 76263028
         repo_id: 986421638
         uses:
