@@ -390,7 +390,7 @@ impl StagedUpdate {
             .arg("/i")
             .arg(&self.msi)
             .args(["/qn", "/norestart", "/l*v"])
-            .arg(update_dir()?.join("msiexec.log"));
+            .arg(update_dir()?.join(MSIEXEC_LOG));
 
         // A job that does not allow breaking away denies it. `msiexec` only hands the
         // installation to the Windows Installer service, so it may stay in our job.
@@ -407,6 +407,30 @@ impl StagedUpdate {
 
         Ok(())
     }
+}
+
+/// How long after booting Windows we install a downloaded update right away.
+const BOOT_INSTALL_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+const MSIEXEC_LOG: &str = "msiexec.log";
+
+/// Whether Windows booted within [`BOOT_INSTALL_WINDOW`] and `msiexec` did not run since.
+///
+/// `msiexec` restarts this service when it rolls back a failed upgrade.
+pub(crate) fn is_boot_install_due() -> bool {
+    // SAFETY: `GetTickCount64` has no preconditions.
+    let uptime = Duration::from_millis(unsafe {
+        windows::Win32::System::SystemInformation::GetTickCount64()
+    });
+    if uptime > BOOT_INSTALL_WINDOW {
+        return false;
+    }
+
+    let ran_since_boot = update_dir()
+        .and_then(|dir| Ok(std::fs::metadata(dir.join(MSIEXEC_LOG))?.modified()?))
+        .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age < uptime));
+
+    !ran_since_boot
 }
 
 /// Verifies the downloaded MSI of `release` once more.

@@ -159,6 +159,8 @@ impl ServerMsg {
 
 /// Announces newer releases in `ready` once they are ready to install.
 ///
+/// Installs a downloaded release right away if Windows just booted.
+///
 /// Returns without checking if the `checkForUpdates` policy is off or Nix installed us.
 ///
 /// With `debug_update_check`, pretends to be version 1.0.0 and checks right away and then every 30 seconds.
@@ -201,6 +203,15 @@ async fn check_for_updates(
     }
     if let Some(version) = downloaded {
         match updates::release(version) {
+            Ok(release) if !debug_update_check && platform::is_boot_install_due() => {
+                if let Err(e) = platform::stage_update(release.clone())
+                    .await
+                    .and_then(platform::StagedUpdate::install)
+                {
+                    tracing::warn!("Failed to install update at boot: {e:#}");
+                    notifier.offer(release);
+                }
+            }
             Ok(release) => notifier.offer(release),
             Err(e) => tracing::debug!("{e:#}"),
         }

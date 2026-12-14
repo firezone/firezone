@@ -180,6 +180,8 @@ features = [
     "Win32_Security_Cryptography_Sip",
     # IPC system
     "Win32_System_Pipes",
+    # `GetTickCount64` to install updates right after booting.
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     # `ProcessIdToSessionId` for the GUI-pipe cross-session check.
     "Win32_System_RemoteDesktop",

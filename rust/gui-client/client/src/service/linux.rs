@@ -64,6 +64,10 @@ pub(crate) async fn delete_downloads() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn is_boot_install_due() -> bool {
+    false
+}
+
 pub(crate) enum StagedUpdate {}
 
 impl StagedUpdate {
