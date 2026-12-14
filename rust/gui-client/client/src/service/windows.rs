@@ -396,8 +396,9 @@ pub(crate) async fn install_downloaded_update(signals: &mut signals::Terminate) 
         };
         let msi = msi_path(&version)?;
         verify(msi.clone()).await?;
+        let msiexec = install_update(&msi)?;
 
-        anyhow::Ok(Some(install_update(&msi)?))
+        anyhow::Ok(Some(msiexec))
     }
     .await;
     let mut msiexec = match result {
