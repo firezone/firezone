@@ -16,17 +16,23 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HLOCAL},
+        Foundation::{HANDLE, HLOCAL, WIN32_ERROR},
         Security::{
             Authorization::ConvertSidToStringSidW, GetTokenInformation, LookupAccountSidW,
             SID_NAME_USE, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
         },
-        System::Threading::{
-            DETACHED_PROCESS, GetCurrentProcess, OpenProcess, OpenProcessToken,
-            PROCESS_QUERY_LIMITED_INFORMATION,
+        System::{
+            ApplicationInstallationAndServicing::{
+                MSIDBOPEN_READONLY, MSIHANDLE, MsiDatabaseOpenViewW, MsiOpenDatabaseW,
+                MsiRecordGetStringW, MsiViewExecute, MsiViewFetch,
+            },
+            Threading::{
+                DETACHED_PROCESS, GetCurrentProcess, OpenProcess, OpenProcessToken,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
         },
     },
-    core::{Owned, PWSTR},
+    core::{HSTRING, Owned, PWSTR},
 };
 use windows_service::{
     service::{
@@ -593,7 +599,7 @@ async fn download_update(version: &Version) -> Result<()> {
     download(&url, &partial)
         .await
         .with_context(|| format!("Failed to download `{url}`"))?;
-    if let Err(e) = verify(partial.clone()).await {
+    if let Err(e) = verify(partial.clone(), version.clone()).await {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(e);
     }
@@ -617,13 +623,17 @@ async fn delete_downloads() -> Result<()> {
     Ok(())
 }
 
-async fn verify(msi: PathBuf) -> Result<()> {
+async fn verify(msi: PathBuf, version: Version) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         verify_signature(&msi)
-            .with_context(|| format!("Failed to verify signature of `{}`", msi.display()))
+            .with_context(|| format!("Failed to verify signature of `{}`", msi.display()))?;
+        verify_msi_properties(&msi, &version)
+            .with_context(|| format!("Failed to verify properties of `{}`", msi.display()))?;
+
+        anyhow::Ok(())
     })
     .await
-    .context("Failed to join signature verification task")??;
+    .context("Failed to join verification task")??;
 
     Ok(())
 }
@@ -757,6 +767,63 @@ fn verify_signature(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// The `UpgradeCode` in `win_files/main.wxs`.
+const UPGRADE_CODE: &str = "{8AEF9B86-7239-57FE-9F44-5E8928AAA545}";
+
+/// Checks that the MSI installs `version` of the GUI client.
+///
+/// Firezone's signature is also on its older MSIs and on other products' MSIs.
+fn verify_msi_properties(path: &std::path::Path, version: &Version) -> Result<()> {
+    let mut db = Owned::<MSIHANDLE>::default();
+    // SAFETY: The path outlives the call and `db` takes ownership of the handle it receives.
+    WIN32_ERROR(unsafe { MsiOpenDatabaseW(&HSTRING::from(path), MSIDBOPEN_READONLY, &mut *db) })
+        .ok()
+        .context("Failed to open MSI database")?;
+
+    let upgrade_code = msi_property(*db, "UpgradeCode")?;
+    anyhow::ensure!(
+        upgrade_code.eq_ignore_ascii_case(UPGRADE_CODE),
+        "`UpgradeCode` is `{upgrade_code}` instead of the GUI client's"
+    );
+    let product_version = msi_property(*db, "ProductVersion")?;
+    anyhow::ensure!(
+        product_version
+            .parse::<Version>()
+            .is_ok_and(|v| v == *version),
+        "`ProductVersion` is `{product_version}` instead of `{version}`"
+    );
+
+    Ok(())
+}
+
+fn msi_property(db: MSIHANDLE, name: &str) -> Result<String> {
+    let query = HSTRING::from(format!(
+        "SELECT `Value` FROM `Property` WHERE `Property` = '{name}'"
+    ));
+    let mut view = Owned::<MSIHANDLE>::default();
+    let mut record = Owned::<MSIHANDLE>::default();
+    let mut value = [0u16; 64];
+    let mut len = value.len() as u32;
+
+    // SAFETY: `db` is an open database, `query` outlives the call and `view` and `record` take
+    // ownership of the handles they receive. `len` is the capacity of `value` in characters,
+    // which bounds what `MsiRecordGetStringW` writes, including the terminating null.
+    unsafe {
+        WIN32_ERROR(MsiDatabaseOpenViewW(db, &query, &mut *view)).ok()?;
+        WIN32_ERROR(MsiViewExecute(*view, MSIHANDLE::default())).ok()?;
+        WIN32_ERROR(MsiViewFetch(*view, &mut *record)).ok()?;
+        WIN32_ERROR(MsiRecordGetStringW(
+            *record,
+            1,
+            Some(PWSTR(value.as_mut_ptr())),
+            Some(&mut len),
+        ))
+        .ok()?;
+    }
+
+    Ok(String::from_utf16_lossy(&value[..len as usize]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -769,4 +836,5 @@ mod tests {
 
         println!("Running as user: {username}")
     }
+
 }
