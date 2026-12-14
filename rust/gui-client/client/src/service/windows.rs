@@ -22,8 +22,8 @@ use windows::{
             SID_NAME_USE, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
         },
         System::Threading::{
-            CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS, GetCurrentProcess, OpenProcess,
-            OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+            DETACHED_PROCESS, GetCurrentProcess, OpenProcess, OpenProcessToken,
+            PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
     core::{Owned, PWSTR},
@@ -495,31 +495,14 @@ fn are_update_checks_allowed() -> bool {
 fn install_update(msi: &std::path::Path) -> Result<std::process::Child> {
     tracing::info!(msi = %msi.display(), "Starting `msiexec`");
 
-    let mut msiexec = std::process::Command::new("msiexec.exe");
-    msiexec
+    std::process::Command::new("msiexec.exe")
         .arg("/i")
         .arg(msi)
         .args(["/qn", "/norestart", "/l*v"])
-        .arg(update_dir()?.join(MSIEXEC_LOG));
-
-    // A job that does not allow breaking away denies it. `msiexec` only hands the
-    // installation to the Windows Installer service, so it may stay in our job.
-    let child = match msiexec
-        .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
+        .arg(update_dir()?.join(MSIEXEC_LOG))
+        .creation_flags(DETACHED_PROCESS.0)
         .spawn()
-    {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            tracing::debug!("Our job forbids breaking away, starting `msiexec` inside it");
-
-            msiexec
-                .creation_flags(DETACHED_PROCESS.0)
-                .spawn()
-                .context("Failed to start `msiexec`")?
-        }
-        result => result.context("Failed to start `msiexec`")?,
-    };
-
-    Ok(child)
+        .context("Failed to start `msiexec`")
 }
 
 /// How long after booting Windows we install a downloaded update right away.
