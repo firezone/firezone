@@ -394,9 +394,7 @@ pub(crate) async fn install_downloaded_update(signals: &mut signals::Terminate) 
         let Some(version) = delete_stale_downloads(&our_version()?).await? else {
             return Ok(None);
         };
-        let msi = msi_path(&version)?;
-        verify(msi.clone()).await?;
-        let msiexec = install_update(&msi)?;
+        let msiexec = install_update(&msi_path(&version)?)?;
 
         anyhow::Ok(Some(msiexec))
     }
@@ -562,7 +560,7 @@ async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
             .to_str()
             .and_then(|name| name.strip_prefix("Firezone_")?.strip_suffix(".msi"))
         else {
-            continue; // E.g. the `msiexec` log.
+            continue; // E.g. the `msiexec` log or an unfinished download.
         };
 
         match version.parse::<Version>() {
@@ -574,10 +572,12 @@ async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
     Ok(newer)
 }
 
-/// Downloads the MSI of `version` unless a verified copy is already there.
+/// Downloads the MSI of `version` unless it is already there.
+///
+/// Only a verified download gets the name of the MSI, so there is no need to verify it again.
 async fn download_update(version: &Version) -> Result<()> {
     let msi = msi_path(version)?;
-    if matches!(tokio::fs::try_exists(&msi).await, Ok(true)) && verify(msi.clone()).await.is_ok() {
+    if matches!(tokio::fs::try_exists(&msi).await, Ok(true)) {
         tracing::debug!(%version, "Update is already downloaded");
         return Ok(());
     }
@@ -589,10 +589,14 @@ async fn download_update(version: &Version) -> Result<()> {
         .with_context(|| format!("Failed to create `{}`", dir.display()))?;
 
     let url = updates::download_url(version)?;
-    download(&url, &msi)
+    let partial = msi.with_extension("msi.partial");
+    download(&url, &partial)
         .await
         .with_context(|| format!("Failed to download `{url}`"))?;
-    verify(msi.clone()).await?;
+    verify(partial.clone()).await?;
+    tokio::fs::rename(&partial, &msi)
+        .await
+        .with_context(|| format!("Failed to rename `{}`", partial.display()))?;
 
     tracing::info!(%version, "Downloaded update");
 
@@ -638,7 +642,7 @@ async fn download(url: &url::Url, path: &std::path::Path) -> Result<()> {
     while let Some(chunk) = response.chunk().await? {
         file.write_all(&chunk).await?;
     }
-    file.flush().await?;
+    file.sync_all().await?;
 
     Ok(())
 }
