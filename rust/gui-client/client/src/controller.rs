@@ -56,8 +56,8 @@ pub struct Controller<I: GuiIntegration> {
     log_filter_reloader: FilterReloadHandle,
     /// The release the Tunnel service last offered.
     release: Option<updates::Release>,
-    /// The copy of `firezone-update-progress.exe` that shows the progress of installing `release`.
-    update_progress_copy: Option<PathBuf>,
+    /// The `firezone-update-progress.exe` that shows the progress of installing `release`.
+    update_progress_bin: Option<PathBuf>,
     ctrl_rx: ReceiverStream<ControllerRequest>,
     status: Status,
     /// Who the portal said we are in the current session's `init`.
@@ -114,8 +114,8 @@ pub trait GuiIntegration {
 
     /// Copies `firezone-update-progress.exe` out of the way of the installer, so it can show the progress of an update.
     fn copy_for_update_progress(&self) -> Result<PathBuf>;
-    /// Starts the copy made by [`Self::copy_for_update_progress`] to show the progress of installing `version`.
-    fn show_update_progress(&self, copy: &Path, version: &semver::Version) -> Result<()>;
+    /// Starts the binary returned by [`Self::copy_for_update_progress`] to show the progress of installing `version`.
+    fn show_update_progress(&self, bin: &Path, version: &semver::Version) -> Result<()>;
 
     fn save_general_settings(&self, settings: &GeneralSettings)
     -> impl Future<Output = Result<()>>;
@@ -312,7 +312,7 @@ impl<I: GuiIntegration> Controller<I> {
             integration,
             log_filter_reloader,
             release: None,
-            update_progress_copy: None,
+            update_progress_bin: None,
             ctrl_rx: ReceiverStream::new(ctrl_rx),
             status: Default::default(),
             connected_as: None,
@@ -899,11 +899,11 @@ impl<I: GuiIntegration> Controller<I> {
             service::ServerMsg::InstallUpdateStarted => {
                 tracing::info!("Update installer started, quitting");
 
-                if let Some(copy) = self.update_progress_copy.take()
+                if let Some(bin) = self.update_progress_bin.take()
                     && let Some(release) = &self.release
                     && let Err(e) = self
                         .integration
-                        .show_update_progress(&copy, &release.version)
+                        .show_update_progress(&bin, &release.version)
                 {
                     tracing::debug!("Failed to show update progress: {e:#}");
                 }
@@ -1202,7 +1202,7 @@ impl<I: GuiIntegration> Controller<I> {
 
         tracing::info!(version = %release.version, "Installing update");
 
-        self.update_progress_copy = self
+        self.update_progress_bin = self
             .integration
             .copy_for_update_progress()
             .inspect_err(|e| tracing::warn!("Failed to copy executable for update progress: {e:#}"))

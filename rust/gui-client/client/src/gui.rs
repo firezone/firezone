@@ -218,12 +218,8 @@ impl GuiIntegration for TauriIntegration {
         os::copy_for_update_progress()
     }
 
-    fn show_update_progress(
-        &self,
-        copy: &std::path::Path,
-        version: &semver::Version,
-    ) -> Result<()> {
-        os::show_update_progress(copy, version)
+    fn show_update_progress(&self, bin: &std::path::Path, version: &semver::Version) -> Result<()> {
+        os::show_update_progress(bin, version)
     }
 
     fn set_window_visible(&self, visible: bool) -> Result<()> {

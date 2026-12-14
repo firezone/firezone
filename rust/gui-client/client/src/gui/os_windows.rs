@@ -71,17 +71,14 @@ pub(crate) fn copy_for_update_progress() -> Result<std::path::PathBuf> {
     Ok(copy)
 }
 
-/// Starts `copy` to show the progress of installing `version`, after which it starts us again.
-pub(crate) fn show_update_progress(
-    copy: &std::path::Path,
-    version: &semver::Version,
-) -> Result<()> {
+/// Starts `bin` to show the progress of installing `version`, after which it starts us again.
+pub(crate) fn show_update_progress(bin: &std::path::Path, version: &semver::Version) -> Result<()> {
     let exe = std::env::current_exe().context("Failed to get the current executable")?;
-    std::process::Command::new(copy)
+    std::process::Command::new(bin)
         .arg(version.to_string())
         .arg(exe)
         .spawn()
-        .with_context(|| format!("Failed to start `{}`", copy.display()))?;
+        .with_context(|| format!("Failed to start `{}`", bin.display()))?;
 
     Ok(())
 }

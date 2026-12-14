@@ -56,6 +56,32 @@ pub fn run(version: Version, exe: PathBuf) -> Result<()> {
     Ok(())
 }
 
+struct Progress {
+    target: Version,
+    exe: PathBuf,
+    stage: Stage,
+    started: Instant,
+}
+
+impl Progress {
+    /// Advances the stage and returns it if it changed.
+    fn poll(&mut self) -> Option<Stage> {
+        let stage = if self.started.elapsed() > TIMEOUT && !self.stage.is_done() {
+            Stage::Failed
+        } else {
+            self.stage.observe(observe(&self.exe), &self.target)
+        };
+
+        if stage == self.stage {
+            return None;
+        }
+
+        self.stage = stage;
+
+        Some(stage)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
     /// The installer has not stopped the Tunnel service yet.
@@ -95,32 +121,6 @@ impl Stage {
             Stage::Preparing | Stage::Installing => false,
             Stage::Succeeded | Stage::Failed => true,
         }
-    }
-}
-
-struct Progress {
-    target: Version,
-    exe: PathBuf,
-    stage: Stage,
-    started: Instant,
-}
-
-impl Progress {
-    /// Advances the stage and returns it if it changed.
-    fn poll(&mut self) -> Option<Stage> {
-        let stage = if self.started.elapsed() > TIMEOUT && !self.stage.is_done() {
-            Stage::Failed
-        } else {
-            self.stage.observe(observe(&self.exe), &self.target)
-        };
-
-        if stage == self.stage {
-            return None;
-        }
-
-        self.stage = stage;
-
-        Some(stage)
     }
 }
 
@@ -173,6 +173,17 @@ fn file_version(exe: &Path) -> Result<Version> {
     ))
 }
 
+/// Shows a task dialog with a marquee progress bar until the update is done.
+///
+/// `TaskDialogIndirect` runs the dialog's message loop and blocks until the dialog closes.
+/// `TDF_CALLBACK_TIMER` makes it call [`dialog_callback`] about every 200 ms with `TDN_TIMER`,
+/// which polls `progress` and updates the dialog through `TDM_*` messages:
+///
+/// - On success, it clicks OK itself, which closes the dialog.
+/// - On failure, it shows the error and enables OK for the user to close it.
+///
+/// OK is disabled until then, and without `TDF_ALLOW_DIALOG_CANCELLATION` there is no other way to
+/// close the dialog.
 fn show_dialog(progress: &mut Progress) -> Result<()> {
     let title = HSTRING::from("Firezone");
     let instruction = HSTRING::from(format!("Updating Firezone to {}", progress.target));
