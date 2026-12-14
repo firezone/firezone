@@ -161,7 +161,7 @@ impl ServerMsg {
 ///
 /// Returns without checking if the `checkForUpdates` policy is off or Nix installed us.
 ///
-/// With `debug_update_check`, pretends to be version 1.0.0 and checks every 30 seconds.
+/// With `debug_update_check`, pretends to be version 1.0.0 and checks right away and then every 30 seconds.
 async fn check_for_updates(
     ready: tokio::sync::watch::Sender<Option<updates::Release>>,
     debug_update_check: bool,
@@ -196,6 +196,9 @@ async fn check_for_updates(
     }
 
     let mut notifier = updates::Notifier::new(ours, interval_in_seconds);
+    if debug_update_check {
+        notifier.skip_random_wait();
+    }
     if let Some(version) = downloaded {
         match updates::release(version) {
             Ok(release) => notifier.offer(release),

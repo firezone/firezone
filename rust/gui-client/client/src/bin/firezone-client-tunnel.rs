@@ -76,7 +76,7 @@ enum Cmd {
     /// where the Tauri MSI bundler doesn't work yet
     Install,
     Run {
-        /// Pretend to be version 1.0.0 and check for updates every 30 seconds.
+        /// Pretend to be version 1.0.0 and check for updates right away and every 30 seconds.
         #[arg(long)]
         debug_update_check: bool,
     },
@@ -90,7 +90,7 @@ enum Cmd {
         #[cfg(debug_assertions)]
         #[arg(long)]
         skip_peer_verification: bool,
-        /// Pretend to be version 1.0.0 and check for updates every 30 seconds.
+        /// Pretend to be version 1.0.0 and check for updates right away and every 30 seconds.
         #[arg(long)]
         debug_update_check: bool,
     },

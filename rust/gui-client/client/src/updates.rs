@@ -41,6 +41,13 @@ impl Notifier {
         }
     }
 
+    /// Checks right away instead of after a random wait.
+    pub(crate) fn skip_random_wait(&mut self) {
+        self.fsm.state = State::CheckNetwork;
+        // Discard the first interval, which always elapses instantly
+        self.interval.reset();
+    }
+
     /// Checks the website until the release to offer changes and returns it.
     pub(crate) async fn next(&mut self) -> Option<Release> {
         loop {
