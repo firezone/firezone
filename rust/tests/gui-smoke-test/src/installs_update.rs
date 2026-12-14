@@ -47,8 +47,8 @@ pub(crate) fn run() -> Result<()> {
 
 /// Waits until `msiexec` writes its log or exits, or fails to start.
 fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
-    let msiexec_log = std::path::PathBuf::from(std::env::var("ProgramData")?)
-        .join(r"dev.firezone.client\data\logs\msiexec.log");
+    let log_dir = std::path::PathBuf::from(std::env::var("ProgramData")?)
+        .join(r"dev.firezone.client\data\logs");
 
     let started = Instant::now();
     loop {
@@ -66,7 +66,7 @@ fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
 
             return Ok(());
         }
-        if msiexec_log.exists() {
+        if wrote_msiexec_log(&log_dir) {
             return Ok(());
         }
         if started.elapsed() > MSIEXEC_TIMEOUT {
@@ -74,6 +74,17 @@ fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn wrote_msiexec_log(log_dir: &std::path::Path) -> bool {
+    std::fs::read_dir(log_dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("msiexec.") && name.ends_with(".log"))
+        })
+    })
 }
 
 fn start_tunnel_service(log: &std::path::Path) -> Result<subprocess::Job> {
