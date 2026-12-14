@@ -87,7 +87,7 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
                     .send(&ServerMsg::ConnectedToPortal(ConnectedAs {
                         account_slug: "example-corp".to_owned(),
                         actor_name: "Jane Doe".to_owned(),
-                        session_expires_at: None,
+                        session_expires_at: Some("2037-12-10T17:30:00Z".parse()?),
                     }))
                     .await?;
                 ipc_tx
