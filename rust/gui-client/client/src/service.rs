@@ -203,6 +203,12 @@ async fn ipc_listen(
 
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
+    // Before the IPC server exists, so no GUI is connected while `msiexec` stops this service.
+    #[cfg(target_os = "windows")]
+    if platform::install_downloaded_update(signals).await {
+        return Ok(());
+    }
+
     #[cfg(target_os = "windows")]
     tokio::spawn(platform::check_for_updates());
 

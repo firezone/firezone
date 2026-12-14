@@ -1,4 +1,5 @@
-//! Lets the debug Tunnel service download the latest release and install it over whatever is installed.
+//! Lets the debug Tunnel service download the latest release and install it over whatever is installed
+//! when it starts again.
 
 use anyhow::{Context as _, Result, bail};
 use std::time::{Duration, Instant};
@@ -10,21 +11,18 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 pub(crate) fn run() -> Result<()> {
     tracing::info!(
-        "=== update test: the Tunnel service downloads the latest release and installs it ==="
+        "=== update test: the Tunnel service downloads the latest release and installs it on restart ==="
     );
 
-    let tunnel_log = std::env::temp_dir().join("firezone-installs-update-tunnel.log");
-    let tunnel = crate::tunnel_service_command()
-        .args([
-            "--debug-update-check",
-            "run-interactive",
-            "--skip-peer-verification",
-        ])
-        .stdout(std::fs::File::create(&tunnel_log)?)
-        .start()?;
+    let download_log = std::env::temp_dir().join("firezone-installs-update-download.log");
+    let tunnel = start_tunnel_service(&download_log)?;
+    let downloaded = wait_for_log(&download_log, "Downloaded update", DOWNLOAD_TIMEOUT);
+    tunnel.kill().context("Failed to kill tunnel service")?;
+    let _ = tunnel.wait();
+    downloaded?;
 
-    // The installer starts the real Tunnel service, which needs the pipe.
-    wait_for_log(&tunnel_log, "Starting `msiexec`", DOWNLOAD_TIMEOUT)?;
+    let tunnel_log = std::env::temp_dir().join("firezone-installs-update-install.log");
+    let tunnel = start_tunnel_service(&tunnel_log)?;
     let msiexec_started = wait_for_msiexec(&tunnel_log);
     tunnel.kill().context("Failed to kill tunnel service")?;
     let _ = tunnel.wait();
@@ -48,9 +46,6 @@ pub(crate) fn run() -> Result<()> {
 }
 
 /// Waits until `msiexec` writes its log or exits, or fails to start.
-///
-/// The installer starts the real Tunnel service, which needs the pipe that the debug Tunnel
-/// service holds, so we must not wait for `msiexec` to exit after a successful start.
 fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
     let msiexec_log = std::path::PathBuf::from(std::env::var("ProgramData")?)
         .join(r"dev.firezone.client\config\update\msiexec.log");
@@ -79,6 +74,19 @@ fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn start_tunnel_service(log: &std::path::Path) -> Result<subprocess::Job> {
+    let tunnel = crate::tunnel_service_command()
+        .args([
+            "--debug-update-check",
+            "run-interactive",
+            "--skip-peer-verification",
+        ])
+        .stdout(std::fs::File::create(log)?)
+        .start()?;
+
+    Ok(tunnel)
 }
 
 fn wait_for_log(log: &std::path::Path, line: &str, timeout: Duration) -> Result<()> {

@@ -168,7 +168,8 @@ jobs:
       - name: Dump the update logs
         if: failure() && runner.os == 'Windows'
         run: |
-          Get-Content "$env:TEMP\firezone-installs-update-tunnel.log" -ErrorAction Continue
+          Get-Content "$env:TEMP\firezone-installs-update-download.log" -ErrorAction Continue
+          Get-Content "$env:TEMP\firezone-installs-update-install.log" -ErrorAction Continue
           Get-Content "$env:ProgramData\dev.firezone.client\config\update\msiexec.log" -ErrorAction Continue
           Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" | Format-List ProcessId, ParentProcessId, CreationDate, CommandLine
           Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='MsiInstaller'} -MaxEvents 30 -ErrorAction Continue | Format-List TimeCreated, Id, Message
