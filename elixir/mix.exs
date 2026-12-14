@@ -128,7 +128,7 @@ defmodule Portal.MixProject do
 
       # Email
       {:gen_smtp, "~> 1.0"},
-      {:swoosh, "~> 1.30.0"},
+      {:swoosh, "~> 1.31.0"},
       {:phoenix_swoosh, "~> 1.0"},
 
       # IP Geolocation
