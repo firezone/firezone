@@ -15,6 +15,7 @@ use std::{
     mem::size_of,
     os::windows::process::CommandExt as _,
     pin::pin,
+    sync::LazyLock,
     time::Duration,
 };
 use windows::{
@@ -391,6 +392,8 @@ fn run_service(arguments: Vec<OsString>) {
 ///
 /// `msiexec` stops this service during the upgrade. If it exits first, the upgrade did not happen.
 pub(crate) async fn install_downloaded_update(signals: &mut signals::Terminate) -> bool {
+    LazyLock::force(&DOWNGRADED_FROM);
+
     let debug_update_check = DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed);
     if !debug_update_check && !is_boot_install_due() {
         return false;
@@ -484,6 +487,10 @@ fn our_version() -> Result<Version> {
 }
 
 fn are_update_checks_allowed() -> bool {
+    if DOWNGRADED_FROM.is_some() {
+        return false;
+    }
+
     match load_mdm_settings() {
         Ok(mdm_settings) if mdm_settings.check_for_updates == Some(false) => {
             tracing::debug!("Update checks are disabled by policy");
@@ -503,6 +510,43 @@ fn are_update_checks_allowed() -> bool {
         Err(e) => {
             tracing::debug!("Failed to load advanced settings: {e:#}");
             true
+        }
+    }
+}
+
+/// The highest version that ran on this device, if it is higher than ours.
+static DOWNGRADED_FROM: LazyLock<Option<Version>> = LazyLock::new(record_highest_version);
+
+/// Stores our version as the highest one that ran unless a higher one did, and returns that one.
+fn record_highest_version() -> Option<Version> {
+    let ours = updates::current_version().ok()?;
+    let path = known_dirs::tunnel_service_config()?.join("highest_version.txt");
+    let highest = match std::fs::read_to_string(&path) {
+        Ok(highest) => Version::parse(highest.trim())
+            .inspect_err(|e| tracing::debug!("Failed to parse the highest version that ran: {e}"))
+            .ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            tracing::debug!("Failed to read the highest version that ran: {e}");
+            None
+        }
+    };
+
+    match highest {
+        Some(highest) if highest > ours => {
+            tracing::info!(
+                "Firezone was downgraded from {highest} to {ours}, not installing updates automatically"
+            );
+
+            Some(highest)
+        }
+        Some(highest) if highest == ours => None,
+        _ => {
+            if let Err(e) = std::fs::write(&path, ours.to_string()) {
+                tracing::debug!("Failed to save the highest version that ran: {e}");
+            }
+
+            None
         }
     }
 }
