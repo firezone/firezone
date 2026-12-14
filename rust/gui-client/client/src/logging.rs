@@ -126,9 +126,7 @@ pub fn setup_tunnel(
         },
         Ok,
     )?;
-    std::fs::create_dir_all(&log_path)
-        .context("We should have permissions to create our log dir")?;
-    secure_log_dir(&log_path)?;
+    create_tunnel_log_dir(&log_path)?;
 
     let directives = get_log_filter();
 
@@ -225,6 +223,12 @@ fn system_layer() -> Result<tracing_journald::Layer> {
 #[expect(clippy::unnecessary_wraps, reason = "Linux signature needs `Result`")]
 fn system_layer() -> Result<tracing_subscriber::layer::Identity> {
     Ok(tracing_subscriber::layer::Identity::new())
+}
+
+/// Creates the Tunnel service's log dir and secures it with [`secure_log_dir`].
+pub(crate) fn create_tunnel_log_dir(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir).context("We should have permissions to create our log dir")?;
+    secure_log_dir(dir)
 }
 
 /// Restricts writes to the Tunnel service's log dir to `LocalSystem` and

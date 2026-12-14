@@ -500,11 +500,14 @@ fn are_update_checks_allowed() -> bool {
 fn install_update(msi: &std::path::Path) -> Result<std::process::Child> {
     tracing::info!(msi = %msi.display(), "Starting `msiexec`");
 
+    let log_dir = tunnel_service_logs()?;
+    crate::logging::create_tunnel_log_dir(&log_dir)?;
+
     std::process::Command::new("msiexec.exe")
         .arg("/i")
         .arg(msi)
         .args(["/qn", "/norestart", "/l*v"])
-        .arg(msiexec_log()?)
+        .arg(log_dir.join(MSIEXEC_LOG))
         .creation_flags(DETACHED_PROCESS.0)
         .spawn()
         .context("Failed to start `msiexec`")
@@ -513,12 +516,11 @@ fn install_update(msi: &std::path::Path) -> Result<std::process::Child> {
 /// How long after booting Windows we install a downloaded update right away.
 const BOOT_INSTALL_WINDOW: Duration = Duration::from_secs(5 * 60);
 
-/// The Tunnel service's log dir only lets `LocalSystem` and Administrators write, and exporting logs includes it.
-fn msiexec_log() -> Result<PathBuf> {
-    let dir =
-        known_dirs::tunnel_service_logs().context("Failed to find the Tunnel service log dir")?;
+/// Lives in the Tunnel service's log dir, which only `LocalSystem` and Administrators can write to and exporting logs includes.
+const MSIEXEC_LOG: &str = "msiexec.log";
 
-    Ok(dir.join("msiexec.log"))
+fn tunnel_service_logs() -> Result<PathBuf> {
+    known_dirs::tunnel_service_logs().context("Failed to find the Tunnel service log dir")
 }
 
 /// Whether Windows booted within [`BOOT_INSTALL_WINDOW`] and `msiexec` did not run since.
@@ -533,8 +535,8 @@ fn is_boot_install_due() -> bool {
         return false;
     }
 
-    let ran_since_boot = msiexec_log()
-        .and_then(|log| Ok(std::fs::metadata(log)?.modified()?))
+    let ran_since_boot = tunnel_service_logs()
+        .and_then(|dir| Ok(std::fs::metadata(dir.join(MSIEXEC_LOG))?.modified()?))
         .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age < uptime));
 
     !ran_since_boot
