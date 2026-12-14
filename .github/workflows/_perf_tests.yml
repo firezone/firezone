@@ -135,7 +135,7 @@ jobs:
       checks: write # Bencher check annotations
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: bencherdev/bencher@v0.6.18
+      - uses: bencherdev/bencher@v0.6.19
       - name: Download performance test results
         uses: actions/download-artifact@v8.0.2
         with:
