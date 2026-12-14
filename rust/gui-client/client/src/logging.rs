@@ -235,9 +235,13 @@ fn secure_log_dir(dir: &Path) -> Result<()> {
     for path in dir.ancestors().take(3) {
         windows_security::ensure_trusted_owner(path)?;
     }
-    windows_security::SecurityDescriptor::from_sddl(LOG_DIR_SDDL)?
-        .apply_to_path(dir)
-        .context("Failed to set permissions on the Tunnel service's log dir")?;
+    // Protected DACL: Full Access for `LocalSystem` and `BUILTIN\Administrators`,
+    // read for `BUILTIN\Users`, inherited by everything inside.
+    windows_security::SecurityDescriptor::from_sddl(
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)",
+    )?
+    .apply_to_path(dir)
+    .context("Failed to set permissions on the Tunnel service's log dir")?;
 
     // Users could add entries before the DACL above was in place, some of
     // them legitimate logs, so remove those instead of refusing the dir.
@@ -263,12 +267,6 @@ fn remove_untrusted(path: &Path) -> io::Result<()> {
         _ => fs::remove_file(path),
     }
 }
-
-/// Protected DACL with Full Access for `LocalSystem` and
-/// `BUILTIN\Administrators` and read access for `BUILTIN\Users`, all
-/// inherited by files and directories inside.
-#[cfg(target_os = "windows")]
-const LOG_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)";
 
 #[cfg(not(target_os = "windows"))]
 #[expect(clippy::unnecessary_wraps, reason = "Windows signature needs `Result`")]
