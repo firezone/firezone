@@ -76,7 +76,6 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
             advanced_settings: advanced_settings.clone(),
             mdm_settings: MdmSettings::default(),
             x509_certificate: Ok(None),
-            update_ready: None,
         })
         .await?;
 
@@ -97,7 +96,7 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
             ClientMsg::ReloadX509 => {
                 ipc_tx.send(&ServerMsg::X509Certificate(Ok(None))).await?;
             }
-            ClientMsg::Disconnect => {
+            ClientMsg::Disconnect { .. } => {
                 ipc_tx.send(&ServerMsg::DisconnectedGracefully).await?;
             }
             ClientMsg::ClearLogs => {
@@ -117,13 +116,6 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
                     .send(&ServerMsg::AdvancedSettingsApplied(Ok(
                         advanced_settings.clone()
                     )))
-                    .await?;
-            }
-            ClientMsg::InstallUpdate => {
-                ipc_tx
-                    .send(&ServerMsg::InstallUpdateFailed(
-                        "The mock Tunnel service cannot install updates".to_owned(),
-                    ))
                     .await?;
             }
             // The real service has no reply for these either.

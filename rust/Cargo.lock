@@ -2963,9 +2963,7 @@ name = "firezone-update-progress"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
- "clap",
  "embed-resource",
- "semver",
  "windows",
  "windows-service",
 ]

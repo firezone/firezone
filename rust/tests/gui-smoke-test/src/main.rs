@@ -60,13 +60,9 @@ enum Cmd {
     Replicate6791,
     /// Assert the GUI quits on `--quit-after`. Needs access to the staging network, so CI can't run it.
     QuitsAfterTimeout,
-    /// Assert the Tunnel service installs the latest release. Leaves it installed.
+    /// Assert the Tunnel service installs the latest release when the GUI quits. Leaves it installed.
     #[cfg(target_os = "windows")]
-    InstallsUpdate {
-        /// Install it by quitting the GUI instead of clicking the notification.
-        #[arg(long)]
-        on_quit: bool,
-    },
+    InstallsUpdate,
     /// Photograph the tray menu with a resource submenu expanded.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     TrayScreenshot {
@@ -101,7 +97,7 @@ fn main() -> Result<()> {
         Cmd::Replicate6791 => replicate_6791(&App::new()?)?,
         Cmd::QuitsAfterTimeout => quits_after_timeout(&App::new()?)?,
         #[cfg(target_os = "windows")]
-        Cmd::InstallsUpdate { on_quit } => installs_update::run(&App::new()?, on_quit)?,
+        Cmd::InstallsUpdate => installs_update::run(&App::new()?)?,
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         Cmd::TrayScreenshot { submenu, output } => tray_screenshot::capture(&submenu, &output)?,
     }

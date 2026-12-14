@@ -5,59 +5,34 @@ use anyhow::{Context as _, Result, bail};
 use std::time::{Duration, Instant};
 use subprocess::Exec;
 
-const INSTALL_UPDATE_URL: &str = "firezone-fd0020211111://install_update";
 const OFFER_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const MSIEXEC_TIMEOUT: Duration = Duration::from_secs(30);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// With `on_quit`, the GUI installs the update as it quits. Otherwise, it installs it on a click.
-pub(crate) fn run(app: &App, on_quit: bool) -> Result<()> {
+/// Quitting the GUI installs the update.
+pub(crate) fn run(app: &App) -> Result<()> {
     tracing::info!(
-        on_quit,
-        "=== update test: the Tunnel service downloads and installs the latest release ==="
+        "=== update test: the Tunnel service downloads the latest release and installs it when the GUI quits ==="
     );
 
     let tunnel_log = std::env::temp_dir().join("firezone-installs-update-tunnel.log");
     let tunnel = crate::tunnel_service_command()
         .args([
+            "--debug-update-check",
             "run-interactive",
             "--skip-peer-verification",
-            "--debug-update-check",
         ])
         .stdout(std::fs::File::create(&tunnel_log)?)
         .start()?;
+
+    wait_for_log(&tunnel_log, "Downloaded update", OFFER_TIMEOUT)?;
     let gui_log = std::env::temp_dir().join("firezone-installs-update-gui.log");
-
-    let gui_exit = if on_quit {
-        wait_for_log(&tunnel_log, "Downloaded update", OFFER_TIMEOUT)?;
-        let gui = app
-            .gui_command(&["--quit-after", "10"])
-            .stdout(std::fs::File::create(&gui_log)?)
-            .start()?;
-
-        gui.wait_timeout(OFFER_TIMEOUT)?
-            .with_context(|| format!("The GUI did not quit within {OFFER_TIMEOUT:?}"))?
-    } else {
-        let gui = app
-            .gui_command(&[])
-            .stdout(std::fs::File::create(&gui_log)?)
-            .start()?;
-
-        // Clicking the notification before the update is downloaded does nothing,
-        // so click until the GUI quits for the installer.
-        let started = Instant::now();
-        loop {
-            if let Some(status) = gui.wait_timeout(Duration::from_secs(10))? {
-                break status;
-            }
-            if started.elapsed() > OFFER_TIMEOUT {
-                bail!("The GUI did not start installing an update within {OFFER_TIMEOUT:?}");
-            }
-            let _ = app
-                .gui_command(&["open-deep-link", INSTALL_UPDATE_URL])
-                .join();
-        }
-    };
+    let gui_exit = app
+        .gui_command(&["--quit-after", "10"])
+        .stdout(std::fs::File::create(&gui_log)?)
+        .start()?
+        .wait_timeout(OFFER_TIMEOUT)?
+        .with_context(|| format!("The GUI did not quit within {OFFER_TIMEOUT:?}"))?;
 
     gui_exit.fz_exit_ok().context("GUI process")?;
 
@@ -75,9 +50,9 @@ pub(crate) fn run(app: &App, on_quit: bool) -> Result<()> {
         bail!("Tunnel service failed to start `msiexec`: {error}");
     }
 
-    let offered = offered_version(&std::fs::read_to_string(&gui_log)?)
-        .with_context(|| format!("No `Installing update` line in `{}`", gui_log.display()))?;
-    tracing::info!(%offered, "GUI started installing an update");
+    let offered = offered_version(&std::fs::read_to_string(&tunnel_log)?)
+        .with_context(|| format!("No `Starting msiexec` line in `{}`", tunnel_log.display()))?;
+    tracing::info!(%offered, "Tunnel service started installing an update");
 
     let started = Instant::now();
     while !(installed_version().as_deref() == Some(offered.as_str()) && is_service_running()) {
@@ -134,13 +109,15 @@ fn wait_for_log(log: &std::path::Path, line: &str, timeout: Duration) -> Result<
     Ok(())
 }
 
-/// The version in the GUI's `Installing update version=…` log line.
+/// The version of the MSI in the Tunnel service's log line about starting `msiexec`.
 fn offered_version(log: &str) -> Option<String> {
-    log.lines()
-        .find(|line| line.contains("Installing update"))?
-        .split_whitespace()
-        .find_map(|field| field.strip_prefix("version="))
-        .map(ToOwned::to_owned)
+    let line = log
+        .lines()
+        .find(|line| line.contains("Starting `msiexec`"))?;
+    let (_, msi) = line.split_once("Firezone_")?;
+    let (version, _) = msi.split_once(".msi")?;
+
+    Some(version.to_owned())
 }
 
 /// The `DisplayVersion` of the installed Firezone, as Programs and Features shows it.

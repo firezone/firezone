@@ -1,4 +1,4 @@
-use crate::updates::Release;
+use crate::{settings::load_mdm_settings, updates};
 use anyhow::{Context as _, Result};
 use bin_shared::DnsControlMethod;
 use futures::channel::mpsc;
@@ -249,18 +249,17 @@ fn uninstall_tunnel_service(
 /// Cross-platform entry point for systemd / Windows services
 ///
 /// Linux uses the CLI args from here, Windows does not
-pub fn run(
-    _log_dir: Option<PathBuf>,
-    _dns_control: DnsControlMethod,
-    debug_update_check: bool,
-) -> Result<()> {
-    DEBUG_UPDATE_CHECK.store(debug_update_check, std::sync::atomic::Ordering::Relaxed);
+pub fn run(_log_dir: Option<PathBuf>, _dns_control: DnsControlMethod) -> Result<()> {
     windows_service::service_dispatcher::start(SERVICE_NAME, run_service_ffi).context("windows_service::service_dispatcher failed. This isn't running in an interactive terminal, right?")
 }
 
-/// Passes `--debug-update-check` from the command line to [`run_service`].
 static DEBUG_UPDATE_CHECK: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Pretends to be version 1.0.0 and checks for updates right away and then every 30 seconds.
+pub fn enable_debug_update_check() {
+    DEBUG_UPDATE_CHECK.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 // Generates `run_service_ffi` from `service_run`
 windows_service::define_windows_service!(run_service_ffi, run_service);
@@ -356,7 +355,6 @@ fn run_service(arguments: Vec<OsString>) {
             &log_filter_reloader,
             SocketId::Tunnel,
             &mut signals,
-            DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed),
         ))
         .inspect_err(|e| tracing::error!("Tunnel service failed: {e:#}"));
 
@@ -373,6 +371,75 @@ fn run_service(arguments: Vec<OsString>) {
     });
 
     rt.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
+}
+
+/// Announces newer versions in `ready` once they are downloaded and verified.
+///
+/// Installs a downloaded version right away if Windows just booted.
+pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<Version>>) {
+    let debug_update_check = DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed);
+    let (ours, interval_in_seconds) = match debug_update_check {
+        true => (Version::new(1, 0, 0), 30),
+        false => match updates::current_version() {
+            Ok(ours) => (ours, 86_400),
+            Err(e) => {
+                tracing::error!("{e:#}");
+                return;
+            }
+        },
+    };
+    let downloaded = delete_stale_downloads(&ours)
+        .await
+        .inspect_err(|e| tracing::debug!("Failed to delete stale updates: {e:#}"))
+        .ok()
+        .flatten();
+
+    match load_mdm_settings() {
+        Ok(mdm_settings) if mdm_settings.check_for_updates == Some(false) => {
+            tracing::debug!("Update checks are disabled by policy");
+            return;
+        }
+        Ok(_) => {}
+        Err(e) => tracing::debug!("Failed to read MDM policy: {e:#}"),
+    }
+
+    let mut notifier = updates::Notifier::new(ours, interval_in_seconds);
+    if debug_update_check {
+        notifier.skip_random_wait();
+    }
+    if let Some(version) = downloaded {
+        if !debug_update_check && is_boot_install_due() {
+            if let Err(e) = stage_update(version.clone())
+                .await
+                .and_then(StagedUpdate::install)
+            {
+                tracing::warn!("Failed to install update at boot: {e:#}");
+                notifier.offer(version);
+            }
+        } else {
+            notifier.offer(version);
+        }
+    }
+
+    loop {
+        match notifier.next().await {
+            Some(version) => match download_update(&version).await {
+                Ok(()) => {
+                    ready.send_replace(Some(version));
+                }
+                Err(e) => {
+                    tracing::debug!(%version, "Failed to download update: {e:#}");
+                    notifier.retry();
+                }
+            },
+            None => {
+                ready.send_replace(None);
+                if let Err(e) = delete_downloads().await {
+                    tracing::debug!("{e:#}");
+                }
+            }
+        }
+    }
 }
 
 /// A downloaded MSI that we verified and can install.
@@ -427,7 +494,7 @@ const MSIEXEC_LOG: &str = "msiexec.log";
 /// Whether Windows booted within [`BOOT_INSTALL_WINDOW`] and `msiexec` did not run since.
 ///
 /// `msiexec` restarts this service when it rolls back a failed upgrade.
-pub(crate) fn is_boot_install_due() -> bool {
+fn is_boot_install_due() -> bool {
     // SAFETY: `GetTickCount64` has no preconditions.
     let uptime = Duration::from_millis(unsafe {
         windows::Win32::System::SystemInformation::GetTickCount64()
@@ -443,12 +510,12 @@ pub(crate) fn is_boot_install_due() -> bool {
     !ran_since_boot
 }
 
-/// Verifies the downloaded MSI of `release` once more.
-pub(crate) async fn stage_update(release: Release) -> Result<StagedUpdate> {
-    let msi = msi_path(&release.version)?;
+/// Verifies the downloaded MSI of `version` once more.
+pub(crate) async fn stage_update(version: Version) -> Result<StagedUpdate> {
+    let msi = msi_path(&version)?;
     verify(msi.clone()).await?;
 
-    tracing::info!(version = %release.version, "Staged update");
+    tracing::info!(%version, "Staged update");
 
     Ok(StagedUpdate { msi })
 }
@@ -470,7 +537,7 @@ fn msi_path(version: &Version) -> Result<PathBuf> {
 }
 
 /// Deletes downloaded MSIs that are not newer than `ours` and returns the version of the one that is.
-pub(crate) async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
+async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
     let dir = update_dir()?;
     let mut entries = match tokio::fs::read_dir(&dir).await {
         Ok(entries) => entries,
@@ -497,11 +564,11 @@ pub(crate) async fn delete_stale_downloads(ours: &Version) -> Result<Option<Vers
     Ok(newer)
 }
 
-/// Downloads the MSI of `release` unless a verified copy is already there.
-pub(crate) async fn download_update(release: &Release) -> Result<()> {
-    let msi = msi_path(&release.version)?;
+/// Downloads the MSI of `version` unless a verified copy is already there.
+async fn download_update(version: &Version) -> Result<()> {
+    let msi = msi_path(version)?;
     if matches!(tokio::fs::try_exists(&msi).await, Ok(true)) && verify(msi.clone()).await.is_ok() {
-        tracing::debug!(version = %release.version, "Update is already downloaded");
+        tracing::debug!(%version, "Update is already downloaded");
         return Ok(());
     }
 
@@ -511,21 +578,18 @@ pub(crate) async fn download_update(release: &Release) -> Result<()> {
         .await
         .with_context(|| format!("Failed to create `{}`", dir.display()))?;
 
-    let url = release
-        .download_url
-        .as_ref()
-        .context("Release has no download URL")?;
-    download(url, &msi)
+    let url = updates::download_url(version)?;
+    download(&url, &msi)
         .await
         .with_context(|| format!("Failed to download `{url}`"))?;
     verify(msi).await?;
 
-    tracing::info!(version = %release.version, "Downloaded update");
+    tracing::info!(%version, "Downloaded update");
 
     Ok(())
 }
 
-pub(crate) async fn delete_downloads() -> Result<()> {
+async fn delete_downloads() -> Result<()> {
     let dir = update_dir()?;
     match tokio::fs::remove_dir_all(&dir).await {
         Ok(()) => {}

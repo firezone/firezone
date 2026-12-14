@@ -64,8 +64,6 @@ pub enum Event {
     AdminPortal,
     /// Cancels any ongoing sign-in flow
     CancelSignIn,
-    /// Asks the Tunnel service to install the pending update
-    InstallUpdate,
     /// Copies this string to the desktop clipboard
     Copy(String),
     /// Marks this Resource as non-favorite

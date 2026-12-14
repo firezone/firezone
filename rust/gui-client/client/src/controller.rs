@@ -7,7 +7,7 @@ use crate::{
         AdvancedSettings, AdvancedSettingsPatch, ControlPlane, DeveloperSettings,
         DeveloperSettingsViewModel, GeneralSettings, MdmSettings, SignInSettings,
     },
-    updates, uptime,
+    uptime,
     view::{ClientSettingsForm, SessionViewModel},
 };
 use anyhow::{Context, ErrorExt as _, Result, anyhow, bail};
@@ -54,8 +54,6 @@ pub struct Controller<I: GuiIntegration> {
     ipc_rx: ipc::ClientRead<service::ServerMsg>,
     integration: I,
     log_filter_reloader: FilterReloadHandle,
-    /// The release the Tunnel service last offered.
-    release: Option<updates::Release>,
     ctrl_rx: ReceiverStream<ControllerRequest>,
     status: Status,
     /// Who the portal said we are in the current session's `init`.
@@ -105,11 +103,8 @@ pub trait GuiIntegration {
     fn close_tray_menu(&self) -> Result<()>;
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()>;
 
-    /// Shows a notification about a new release.
-    fn show_update_notification(&self, release: updates::Release) -> Result<()>;
-
-    /// Starts `firezone-update-progress.exe` to show the progress of installing `version`.
-    fn show_update_progress(&self, version: Option<&semver::Version>) -> Result<()>;
+    /// Starts `firezone-update-progress.exe` to show the progress of an update.
+    fn show_update_progress(&self) -> Result<()>;
 
     fn is_installer_running(&self) -> bool;
 
@@ -236,10 +231,9 @@ impl<I: GuiIntegration> Controller<I> {
 
         let (mut ipc_rx, mut ipc_client) = connect_to_tunnel_service(socket).await?;
 
-        let (firezone_id, advanced_settings, mdm_settings, x509, update_ready) =
-            receive_hello(&mut ipc_rx)
-                .await
-                .map_err(FailedToReceiveHello)?;
+        let (firezone_id, advanced_settings, mdm_settings, x509) = receive_hello(&mut ipc_rx)
+            .await
+            .map_err(FailedToReceiveHello)?;
 
         // The GUI bootstraps logging with a default filter before connecting;
         // now that the authoritative settings have arrived, apply the effective
@@ -307,7 +301,6 @@ impl<I: GuiIntegration> Controller<I> {
             ipc_rx,
             integration,
             log_filter_reloader,
-            release: None,
             ctrl_rx: ReceiverStream::new(ctrl_rx),
             status: Default::default(),
             connected_as: None,
@@ -329,9 +322,6 @@ impl<I: GuiIntegration> Controller<I> {
 
         if let Some(response) = migration_response {
             let _ = controller.handle_service_ipc_msg(response).await?;
-        }
-        if let Some(release) = update_ready {
-            controller.handle_update_notification(Some(release))?;
         }
 
         controller.main_loop().await?;
@@ -512,11 +502,6 @@ impl<I: GuiIntegration> Controller<I> {
     }
 
     async fn handle_deep_link(&mut self, url: &Url) -> Result<()> {
-        if deep_link::is_install_update(url) {
-            self.install_update().await?;
-            return Ok(());
-        }
-
         let auth_response =
             deep_link::parse_auth_callback(url).context("Couldn't parse scheme request")?;
 
@@ -669,7 +654,6 @@ impl<I: GuiIntegration> Controller<I> {
                     .open_url(url.expose_secret())
                     .context("Couldn't open auth page")?;
             }
-            SystemTrayMenu(system_tray::Event::InstallUpdate) => self.install_update().await?,
             SystemTrayMenu(system_tray::Event::AddFavorite(resource_id)) => {
                 self.general_settings.favorite_resources.insert(resource_id);
                 self.refresh_favorite_resources().await?;
@@ -744,12 +728,8 @@ impl<I: GuiIntegration> Controller<I> {
                 tracing::info!("User clicked Quit in the menu");
                 self.status = Status::Quitting;
                 self.quit_timeout = Some(Box::pin(tokio::time::sleep(QUIT_TIMEOUT)));
-                // Once the Tunnel service answers, we disconnect and quit.
-                if self.release.is_some() {
-                    self.install_update().await?;
-                } else {
-                    self.send_ipc(&service::ClientMsg::Disconnect).await?;
-                }
+                self.send_ipc(&service::ClientMsg::Disconnect { quit: true })
+                    .await?;
                 self.refresh_ui_state();
             }
             UpdateState => {
@@ -897,32 +877,11 @@ impl<I: GuiIntegration> Controller<I> {
                 self.refresh_ui_state();
                 self.update_disabled_resources().await?;
             }
-            service::ServerMsg::InstallUpdateStaged => {
-                if let Status::Quitting = self.status {
-                    tracing::info!("Update is staged and installs once we quit");
-                    self.send_ipc(&service::ClientMsg::Disconnect).await?;
-
-                    return Ok(ControlFlow::Continue(()));
-                }
-
-                tracing::info!("Update is staged, quitting so that it installs");
-
-                if let Some(release) = &self.release
-                    && let Err(e) = self
-                        .integration
-                        .show_update_progress(Some(&release.version))
-                {
-                    tracing::warn!("Failed to show update progress: {e:#}");
-                }
-
-                return Ok(ControlFlow::Break(()));
-            }
             service::ServerMsg::TerminatingGracefully => {
                 tracing::info!("Tunnel service exited gracefully");
 
                 if self.integration.is_installer_running() {
-                    let version = self.release.as_ref().map(|release| &release.version);
-                    if let Err(e) = self.integration.show_update_progress(version) {
+                    if let Err(e) = self.integration.show_update_progress() {
                         tracing::warn!("Failed to show update progress: {e:#}");
                     }
 
@@ -959,18 +918,6 @@ impl<I: GuiIntegration> Controller<I> {
                 tracing::error!("Tunnel service failed to save advanced settings: {err}");
                 self.integration
                     .show_notification("Failed to save settings", &err)?;
-            }
-            service::ServerMsg::UpdateReady(release) => self.handle_update_notification(release)?,
-            service::ServerMsg::InstallUpdateFailed(error) => {
-                if let Status::Quitting = self.status {
-                    tracing::debug!("Failed to install update: {error}");
-                    self.send_ipc(&service::ClientMsg::Disconnect).await?;
-
-                    return Ok(ControlFlow::Continue(()));
-                }
-
-                self.integration
-                    .show_notification("Failed to install update", error)?;
             }
             service::ServerMsg::X509Certificate(result) => {
                 self.x509 = result;
@@ -1202,24 +1149,8 @@ impl<I: GuiIntegration> Controller<I> {
         }
     }
 
-    /// Set (or clear) update notification
-    fn handle_update_notification(&mut self, release: Option<updates::Release>) -> Result<()> {
-        let Some(release) = release else {
-            self.release = None;
-            self.refresh_ui_state();
-            return Ok(());
-        };
-
-        self.release = Some(release.clone());
-        self.refresh_ui_state();
-
-        self.integration.show_update_notification(release)?;
-
-        Ok(())
-    }
-
     async fn notify_if_updated(&mut self) -> Result<()> {
-        let ours = updates::current_version()?;
+        let ours = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
         let last = self.general_settings.last_version.replace(ours.clone());
 
         if last.as_ref() == Some(&ours) {
@@ -1239,19 +1170,6 @@ impl<I: GuiIntegration> Controller<I> {
         {
             tracing::warn!("Failed to save the version that ran last: {e:#}");
         }
-
-        Ok(())
-    }
-
-    async fn install_update(&mut self) -> Result<()> {
-        let Some(release) = &self.release else {
-            tracing::debug!("No update to install");
-            return Ok(());
-        };
-
-        tracing::info!(version = %release.version, "Installing update");
-
-        self.send_ipc(&service::ClientMsg::InstallUpdate).await?;
 
         Ok(())
     }
@@ -1339,7 +1257,6 @@ impl<I: GuiIntegration> Controller<I> {
 
         self.integration.set_tray_menu(system_tray::AppState {
             connlib,
-            release: self.release.clone(),
             hide_admin_portal_menu_item: self
                 .mdm_settings
                 .hide_admin_portal_menu_item
@@ -1376,7 +1293,8 @@ impl<I: GuiIntegration> Controller<I> {
         tracing::debug!("disconnecting connlib");
         // This is redundant if the token is expired, in that case
         // connlib already disconnected itself.
-        self.send_ipc(&service::ClientMsg::Disconnect).await?;
+        self.send_ipc(&service::ClientMsg::Disconnect { quit: false })
+            .await?;
         self.refresh_ui_state();
         Ok(())
     }
@@ -1573,7 +1491,6 @@ async fn receive_hello(
     AdvancedSettings,
     MdmSettings,
     Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
-    Option<updates::Release>,
 )> {
     const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -1590,7 +1507,6 @@ async fn receive_hello(
         advanced_settings,
         mdm_settings,
         x509_certificate,
-        update_ready,
     } = server_msg
     else {
         bail!("Expected `Hello` from tunnel service but got `{server_msg}`")
@@ -1601,7 +1517,6 @@ async fn receive_hello(
         advanced_settings,
         mdm_settings,
         x509_certificate,
-        update_ready,
     ))
 }
 
@@ -2066,7 +1981,7 @@ mod tests {
         assert_eq!(response, Ok(gui_ipc_msg::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect),
+            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
             "expected `Disconnect` but got {msg:?}"
         );
         let (_rx, mut tx) = test_controller.gui_ipc_connect().await;
@@ -2107,7 +2022,7 @@ mod tests {
         assert_eq!(response, Ok(gui_ipc_msg::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect),
+            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
             "expected `Disconnect` but got {msg:?}"
         );
 
@@ -2143,7 +2058,7 @@ mod tests {
         );
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect),
+            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
             "expected `Disconnect` but got {msg:?}"
         );
 
@@ -2199,7 +2114,7 @@ mod tests {
         );
         assert!(matches!(
             mock_tunnel.next_msg().await,
-            service::ClientMsg::Disconnect
+            service::ClientMsg::Disconnect { quit: false }
         ));
 
         assert_eq!(
@@ -2230,7 +2145,7 @@ mod tests {
         assert_eq!(response, Ok(gui_ipc_msg::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect),
+            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
             "expected `Disconnect` but got {msg:?}"
         );
         let (_rx, mut tx) = test_controller.gui_ipc_connect().await;
@@ -2309,7 +2224,7 @@ mod tests {
 
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect),
+            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
             "expected `Disconnect` but got {msg:?}"
         );
 
@@ -2354,111 +2269,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shows_update_notification() {
+    async fn quitting_tells_the_tunnel_service() {
         let _guard = logging::test("debug");
         let mut test_controller = Controller::start_for_test();
         let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
         mock_tunnel.send_hello().await;
-
-        let release = updates::Release {
-            download_url: Some(
-                Url::parse("https://www.firezone.dev/dl/firezone-client-gui-windows/1.99.0/x86_64")
-                    .unwrap(),
-            ),
-            version: semver::Version::new(1, 99, 0),
-        };
-        mock_tunnel
-            .tx
-            .send(&service::ServerMsg::UpdateReady(Some(release.clone())))
-            .await
-            .unwrap();
-
-        let shown = test_controller
-            .wait_integration(|i| i.update_notifications.first().cloned())
-            .await;
-        assert_eq!(shown, release);
-    }
-
-    #[tokio::test]
-    async fn installs_the_pending_update_after_a_failure() {
-        let _guard = logging::test("debug");
-        let mut test_controller = Controller::start_for_test();
-        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
-        mock_tunnel.send_hello().await;
-        mock_tunnel
-            .tx
-            .send(&service::ServerMsg::UpdateReady(Some(updates::Release {
-                download_url: None,
-                version: semver::Version::new(1, 99, 0),
-            })))
-            .await
-            .unwrap();
-        test_controller
-            .wait_integration(|i| i.update_notifications.first().cloned())
-            .await;
-
-        test_controller
-            .ctrl_tx
-            .send(ControllerRequest::SystemTrayMenu(
-                system_tray::Event::InstallUpdate,
-            ))
-            .await
-            .unwrap();
-        let msg = mock_tunnel.next_msg().await;
-        assert!(
-            matches!(msg, service::ClientMsg::InstallUpdate),
-            "expected `InstallUpdate` but got {msg:?}"
-        );
-
-        mock_tunnel
-            .tx
-            .send(&service::ServerMsg::InstallUpdateFailed("Boom".to_owned()))
-            .await
-            .unwrap();
-        test_controller
-            .wait_integration(|i| {
-                i.notifications
-                    .contains(&("Failed to install update".to_owned(), "Boom".to_owned()))
-                    .then_some(())
-            })
-            .await;
-
-        test_controller
-            .ctrl_tx
-            .send(ControllerRequest::SystemTrayMenu(
-                system_tray::Event::InstallUpdate,
-            ))
-            .await
-            .unwrap();
-        mock_tunnel.next_msg().await;
-        mock_tunnel
-            .tx
-            .send(&service::ServerMsg::InstallUpdateStaged)
-            .await
-            .unwrap();
-        let version = test_controller
-            .wait_integration(|i| i.update_progress.first().cloned())
-            .await;
-        assert_eq!(version, Some(semver::Version::new(1, 99, 0)));
-    }
-
-    #[tokio::test]
-    async fn installs_the_pending_update_on_quit() {
-        let _guard = logging::test("debug");
-        let mut test_controller = Controller::start_for_test();
-        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
-        mock_tunnel.send_hello().await;
-        mock_tunnel
-            .tx
-            .send(&service::ServerMsg::UpdateReady(Some(updates::Release {
-                download_url: None,
-                version: semver::Version::new(1, 99, 0),
-            })))
-            .await
-            .unwrap();
-        test_controller
-            .wait_integration(|i| i.update_notifications.first().cloned())
-            .await;
 
         test_controller
             .ctrl_tx
@@ -2467,18 +2282,8 @@ mod tests {
             .unwrap();
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::InstallUpdate),
-            "expected `InstallUpdate` but got {msg:?}"
-        );
-        mock_tunnel
-            .tx
-            .send(&service::ServerMsg::InstallUpdateStaged)
-            .await
-            .unwrap();
-        let msg = mock_tunnel.next_msg().await;
-        assert!(
-            matches!(msg, service::ClientMsg::Disconnect),
-            "expected `Disconnect` but got {msg:?}"
+            matches!(msg, service::ClientMsg::Disconnect { quit: true }),
+            "expected `Disconnect` for quitting but got {msg:?}"
         );
         mock_tunnel
             .tx
@@ -2487,7 +2292,6 @@ mod tests {
             .unwrap();
 
         (&mut test_controller.join_handle).await.unwrap().unwrap();
-        assert!(test_controller.integration().update_progress.is_empty());
     }
 
     #[tokio::test]
@@ -2919,7 +2723,6 @@ mod tests {
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: mdm_settings.clone(),
                     x509_certificate: Ok(None),
-                    update_ready: None,
                 })
                 .await
                 .unwrap();
@@ -3014,7 +2817,7 @@ mod tests {
             .await;
         assert!(matches!(
             mock_tunnel.next_msg().await,
-            service::ClientMsg::Disconnect
+            service::ClientMsg::Disconnect { quit: false }
         ));
         test_controller.sign_in().await;
         let service::ClientMsg::Connect { api_url, .. } = mock_tunnel.next_msg().await else {
@@ -3202,8 +3005,6 @@ mod tests {
         tray_icons: Vec<system_tray::Icon>,
         tray_states: Vec<system_tray::AppState>,
         notifications: Vec<(String, String)>,
-        update_notifications: Vec<updates::Release>,
-        update_progress: Vec<Option<semver::Version>>,
         window_visibilities: Vec<bool>,
         shown_overview_page: Vec<SessionViewModel>,
         shown_settings_page: Vec<(MdmSettings, GeneralSettings, AdvancedSettings)>,
@@ -3302,15 +3103,7 @@ mod tests {
             Ok(())
         }
 
-        fn show_update_notification(&self, release: updates::Release) -> Result<()> {
-            self.lock().update_notifications.push(release);
-
-            Ok(())
-        }
-
-        fn show_update_progress(&self, version: Option<&semver::Version>) -> Result<()> {
-            self.lock().update_progress.push(version.cloned());
-
+        fn show_update_progress(&self) -> Result<()> {
             Ok(())
         }
 
@@ -3382,7 +3175,6 @@ mod tests {
                     advanced_settings: AdvancedSettings::default(),
                     mdm_settings: MdmSettings::default(),
                     x509_certificate,
-                    update_ready: None,
                 })
                 .await
                 .unwrap();

@@ -8,11 +8,7 @@ use client_ipc::SocketId;
 /// Cross-platform entry point for systemd / Windows services
 ///
 /// Linux uses the CLI args from here, Windows does not
-pub fn run(
-    log_dir: Option<PathBuf>,
-    dns_control: DnsControlMethod,
-    debug_update_check: bool,
-) -> Result<()> {
+pub fn run(log_dir: Option<PathBuf>, dns_control: DnsControlMethod) -> Result<()> {
     let (_handle, log_filter_reloader, _flow_log_guard, _cleanup) =
         crate::logging::setup_tunnel(log_dir)?;
     if !elevation_check()? {
@@ -27,7 +23,6 @@ pub fn run(
         &log_filter_reloader,
         SocketId::Tunnel,
         &mut signals,
-        debug_update_check,
     ))
     .inspect_err(|e| tracing::error!("IPC service failed: {e:#}"))?;
 
@@ -49,24 +44,7 @@ pub fn install() -> Result<()> {
 
 /// Does nothing, the Tunnel service only installs updates on Windows.
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn delete_stale_downloads(_: &semver::Version) -> Result<Option<semver::Version>> {
-    Ok(None)
-}
-
-/// Does nothing, the GUI links to the download instead.
-#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn download_update(_: &crate::updates::Release) -> Result<()> {
-    Ok(())
-}
-
-#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn delete_downloads() -> Result<()> {
-    Ok(())
-}
-
-pub(crate) fn is_boot_install_due() -> bool {
-    false
-}
+pub(crate) async fn check_for_updates(_: tokio::sync::watch::Sender<Option<semver::Version>>) {}
 
 pub(crate) enum StagedUpdate {}
 
@@ -77,6 +55,6 @@ impl StagedUpdate {
 }
 
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn stage_update(_: crate::updates::Release) -> Result<StagedUpdate> {
-    bail!("Installing updates is not supported on Linux")
+pub(crate) async fn stage_update(_: semver::Version) -> Result<StagedUpdate> {
+    bail!("Installing updates is not supported on this platform")
 }

@@ -8,21 +8,14 @@
 mod imp;
 
 #[cfg(target_os = "windows")]
-#[derive(clap::Parser)]
-struct Cli {
-    /// The `Firezone.exe` to start once the installer is done.
-    exe: std::path::PathBuf,
-    /// The version being installed, if known.
-    version: Option<semver::Version>,
-}
-
-#[cfg(target_os = "windows")]
 fn main() -> anyhow::Result<()> {
-    use clap::Parser as _;
+    use anyhow::Context as _;
 
-    let cli = Cli::parse();
+    let exe = std::env::args_os()
+        .nth(1)
+        .context("Usage: firezone-update-progress <Firezone.exe>")?;
 
-    imp::run(cli.exe, cli.version)
+    imp::run(exe.into())
 }
 
 #[cfg(not(target_os = "windows"))]

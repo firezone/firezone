@@ -163,7 +163,7 @@ jobs:
       - name: Tunnel service installs the latest release when the GUI quits
         if: runner.os == 'Windows'
         working-directory: ./rust
-        run: cargo run -p gui-smoke-test -- installs-update --on-quit
+        run: cargo run -p gui-smoke-test -- installs-update
         timeout-minutes: 15
       - name: Dump the update logs
         if: failure() && runner.os == 'Windows'

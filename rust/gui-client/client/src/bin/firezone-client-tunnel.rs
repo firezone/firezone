@@ -26,20 +26,20 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
+    #[cfg(target_os = "windows")]
+    if cli.debug_update_check {
+        service::enable_debug_update_check();
+    }
+
     match cli.command {
         Cmd::Install => service::install(),
-        Cmd::Run { debug_update_check } => {
-            service::run(cli.log_dir, cli.dns_control, debug_update_check)
-        }
+        Cmd::Run => service::run(cli.log_dir, cli.dns_control),
         #[cfg(debug_assertions)]
         Cmd::RunInteractive {
             skip_peer_verification,
-            debug_update_check,
-        } => service::run_interactive(cli.dns_control, skip_peer_verification, debug_update_check),
+        } => service::run_interactive(cli.dns_control, skip_peer_verification),
         #[cfg(not(debug_assertions))]
-        Cmd::RunInteractive { debug_update_check } => {
-            service::run_interactive(cli.dns_control, false, debug_update_check)
-        }
+        Cmd::RunInteractive {} => service::run_interactive(cli.dns_control, false),
         Cmd::RunSmokeTest => service::run_smoke_test(),
     }
 }
@@ -62,6 +62,11 @@ pub struct Cli {
     #[arg(long, env = "FIREZONE_DNS_CONTROL", default_value = "none")]
     dns_control: DnsControlMethod,
 
+    /// Pretend to be version 1.0.0 and check for updates right away and every 30 seconds.
+    #[cfg(target_os = "windows")]
+    #[arg(long)]
+    debug_update_check: bool,
+
     /// File logging directory. Should be a path that's writeable by the current user.
     #[arg(short, long, env = "LOG_DIR")]
     log_dir: Option<PathBuf>,
@@ -70,16 +75,13 @@ pub struct Cli {
     partition: bin_shared::max_partition_time::MaxPartitionTimeArgs,
 }
 
-#[derive(clap::Subcommand)]
+#[derive(clap::Subcommand, Default)]
 enum Cmd {
     /// Needed to test the Tunnel service on aarch64 Windows,
     /// where the Tauri MSI bundler doesn't work yet
     Install,
-    Run {
-        /// Pretend to be version 1.0.0 and check for updates right away and every 30 seconds.
-        #[arg(long)]
-        debug_update_check: bool,
-    },
+    #[default]
+    Run,
     /// Run the Tunnel service in an interactive terminal instead of as a
     /// background service. Used for local development and debugging.
     RunInteractive {
@@ -90,9 +92,6 @@ enum Cmd {
         #[cfg(debug_assertions)]
         #[arg(long)]
         skip_peer_verification: bool,
-        /// Pretend to be version 1.0.0 and check for updates right away and every 30 seconds.
-        #[arg(long)]
-        debug_update_check: bool,
     },
     RunSmokeTest,
 }
@@ -116,6 +115,6 @@ mod tests {
         assert_eq!(actual.log_dir, Some(PathBuf::from("bogus_log_dir")));
 
         let actual = Cli::try_parse_from([EXE_NAME, "run"]).unwrap();
-        assert!(matches!(actual.command, Cmd::Run { .. }));
+        assert!(matches!(actual.command, Cmd::Run));
     }
 }

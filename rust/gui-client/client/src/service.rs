@@ -4,7 +4,6 @@ use crate::{
         AdvancedSettings, AdvancedSettingsPatch, MdmSettings, load_advanced_settings,
         load_mdm_settings, save_advanced,
     },
-    updates,
 };
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use backoff::ExponentialBackoffBuilder;
@@ -20,7 +19,7 @@ use client_shared::{ConnectedAs, ResetReason};
 use connlib_model::{ResourceId, ResourceView};
 use futures::{
     Future as _, FutureExt, SinkExt as _, Stream, StreamExt,
-    future::{BoxFuture, poll_fn},
+    future::poll_fn,
     stream::BoxStream,
     task::{Context, Poll},
 };
@@ -49,6 +48,8 @@ mod platform;
 #[path = "service/macos.rs"]
 mod platform;
 
+#[cfg(target_os = "windows")]
+pub use platform::enable_debug_update_check;
 pub use platform::{elevation_check, install, run};
 
 #[cfg(target_os = "windows")]
@@ -68,7 +69,10 @@ pub enum ClientMsg {
         /// The token's API URL captured at sign-in, including any MDM override.
         api_url: url::Url,
     },
-    Disconnect,
+    Disconnect {
+        /// The user quits the GUI, so we install a downloaded update once it disconnects.
+        quit: bool,
+    },
     /// Persist new advanced settings to the protected on-disk file owned by
     /// the Tunnel service and reload the log filter.
     ApplyAdvancedSettings(AdvancedSettings),
@@ -84,11 +88,6 @@ pub enum ClientMsg {
     StartTelemetry {
         release: String,
     },
-    /// Install the downloaded update announced by [`ServerMsg::UpdateReady`].
-    ///
-    /// Answered with [`ServerMsg::InstallUpdateStaged`] once the update is verified again, or with
-    /// [`ServerMsg::InstallUpdateFailed`].
-    InstallUpdate,
     #[cfg(debug_assertions)]
     Panic,
 }
@@ -108,7 +107,6 @@ pub enum ServerMsg {
         advanced_settings: AdvancedSettings,
         mdm_settings: MdmSettings,
         x509_certificate: Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
-        update_ready: Option<updates::Release>,
     },
     /// The Tunnel service finished clearing its log dir.
     ClearedLogs(Result<(), String>),
@@ -138,11 +136,6 @@ pub enum ServerMsg {
     ///
     /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadX509`].
     X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
-    /// A newer release is downloaded and verified, or no longer offered.
-    UpdateReady(Option<updates::Release>),
-    /// The installer starts once this GUI disconnects, and will stop the Tunnel service.
-    InstallUpdateStaged,
-    InstallUpdateFailed(String),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
     /// This is a hint that the Client should exit with a message like,
@@ -157,87 +150,6 @@ impl ServerMsg {
     }
 }
 
-/// Announces newer releases in `ready` once they are ready to install.
-///
-/// Installs a downloaded release right away if Windows just booted.
-///
-/// Returns without checking if the `checkForUpdates` policy is off or Nix installed us.
-///
-/// With `debug_update_check`, pretends to be version 1.0.0 and checks right away and then every 30 seconds.
-async fn check_for_updates(
-    ready: tokio::sync::watch::Sender<Option<updates::Release>>,
-    debug_update_check: bool,
-) {
-    let (ours, interval_in_seconds) = match debug_update_check {
-        true => (semver::Version::new(1, 0, 0), 30),
-        false => match updates::current_version() {
-            Ok(ours) => (ours, 86_400),
-            Err(e) => {
-                tracing::error!("{e:#}");
-                return;
-            }
-        },
-    };
-    let downloaded = platform::delete_stale_downloads(&ours)
-        .await
-        .inspect_err(|e| tracing::debug!("Failed to delete stale updates: {e:#}"))
-        .ok()
-        .flatten();
-
-    match load_mdm_settings() {
-        Ok(mdm_settings) if mdm_settings.check_for_updates == Some(false) => {
-            tracing::debug!("Update checks are disabled by policy");
-            return;
-        }
-        Ok(_) => {}
-        Err(e) => tracing::debug!("Failed to read MDM policy: {e:#}"),
-    }
-    if updates::is_installed_by_nix() {
-        tracing::debug!("Not checking for updates, Nix manages our version");
-        return;
-    }
-
-    let mut notifier = updates::Notifier::new(ours, interval_in_seconds);
-    if debug_update_check {
-        notifier.skip_random_wait();
-    }
-    if let Some(version) = downloaded {
-        match updates::release(version) {
-            Ok(release) if !debug_update_check && platform::is_boot_install_due() => {
-                if let Err(e) = platform::stage_update(release.clone())
-                    .await
-                    .and_then(platform::StagedUpdate::install)
-                {
-                    tracing::warn!("Failed to install update at boot: {e:#}");
-                    notifier.offer(release);
-                }
-            }
-            Ok(release) => notifier.offer(release),
-            Err(e) => tracing::debug!("{e:#}"),
-        }
-    }
-
-    loop {
-        match notifier.next().await {
-            Some(release) => match platform::download_update(&release).await {
-                Ok(()) => {
-                    ready.send_replace(Some(release));
-                }
-                Err(e) => {
-                    tracing::debug!(version = %release.version, "Failed to download update: {e:#}");
-                    notifier.retry();
-                }
-            },
-            None => {
-                ready.send_replace(None);
-                if let Err(e) = platform::delete_downloads().await {
-                    tracing::debug!("{e:#}");
-                }
-            }
-        }
-    }
-}
-
 /// Run the Tunnel service and terminate gracefully if we catch a terminate signal
 ///
 /// If an IPC client is connected when we catch a terminate signal, we send the
@@ -247,7 +159,6 @@ async fn ipc_listen(
     log_filter_reloader: &FilterReloadHandle,
     socket_id: SocketId,
     signals: &mut signals::Terminate,
-    debug_update_check: bool,
 ) -> Result<()> {
     // Create the device ID and Tunnel service config dir if needed
     // This also gives the GUI a safe place to put the log filter config
@@ -296,7 +207,7 @@ async fn ipc_listen(
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     let (update_tx, update_rx) = tokio::sync::watch::channel(None);
-    tokio::spawn(check_for_updates(update_tx, debug_update_check));
+    tokio::spawn(platform::check_for_updates(update_tx));
 
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
@@ -378,10 +289,9 @@ struct Handler<'a> {
     session: Session,
     force_relayed_connections: bool,
     telemetry_release: Option<String>,
-    update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
-    update_ready_changes: BoxStream<'static, Option<updates::Release>>,
-    update_verification: Option<BoxFuture<'static, Result<platform::StagedUpdate>>>,
-    staged_update: Option<platform::StagedUpdate>,
+    /// The newer version that is downloaded and verified.
+    update_ready: tokio::sync::watch::Receiver<Option<semver::Version>>,
+    install_update_on_disconnect: bool,
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
@@ -556,8 +466,6 @@ enum Event {
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
     Resumed(Result<()>),
-    UpdateReady(Option<updates::Release>),
-    UpdateVerified(Result<platform::StagedUpdate>),
 }
 
 // Open to better names
@@ -575,7 +483,7 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
-        mut update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
+        update_ready: tokio::sync::watch::Receiver<Option<semver::Version>>,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -641,14 +549,12 @@ impl<'a> Handler<'a> {
             })
             .and_then(std::convert::identity);
 
-        let update = update_ready.borrow_and_update().clone();
         ipc_tx
             .send(&ServerMsg::Hello {
                 firezone_id: device_id.id.clone(),
                 advanced_settings: advanced_settings.clone(),
                 mdm_settings: mdm_settings.clone(),
                 x509_certificate: x509_of(&keystore),
-                update_ready: update,
             })
             .await
             .context("Failed to greet to new GUI process")?; // Greet the GUI process. If the GUI process doesn't receive this after connecting, it knows that the tunnel service isn't responding.
@@ -666,20 +572,8 @@ impl<'a> Handler<'a> {
             session: Session::None,
             force_relayed_connections: false,
             telemetry_release: None,
-            update_ready_changes: futures::stream::unfold(
-                update_ready.clone(),
-                |mut update_ready| async move {
-                    update_ready.changed().await.ok()?;
-                    let release = update_ready.borrow_and_update().clone();
-
-                    Some((release, update_ready))
-                },
-            )
-            .fuse()
-            .boxed(),
             update_ready,
-            update_verification: None,
-            staged_update: None,
+            install_update_on_disconnect: false,
             tun_device,
             dns_notifier,
             network_notifier,
@@ -730,8 +624,12 @@ impl<'a> Handler<'a> {
                 Event::IpcDisconnected => {
                     tracing::info!("IPC client disconnected");
 
-                    if let Some(update) = self.staged_update.take()
-                        && let Err(e) = update.install()
+                    let update = self.update_ready.borrow().clone();
+                    if self.install_update_on_disconnect
+                        && let Some(version) = update
+                        && let Err(e) = platform::stage_update(version)
+                            .await
+                            .and_then(platform::StagedUpdate::install)
                     {
                         tracing::error!("Failed to install update: {e:#}");
                     }
@@ -757,27 +655,6 @@ impl<'a> Handler<'a> {
                 }
                 Event::Resumed(Err(e)) => {
                     tracing::warn!("Error while listening for resume events: {e:#}")
-                }
-                Event::UpdateReady(release) => {
-                    if let Err(e) = self.send_ipc(ServerMsg::UpdateReady(release)).await {
-                        tracing::debug!("{e:#}");
-                    }
-                }
-                Event::UpdateVerified(Ok(update)) => {
-                    self.staged_update = Some(update);
-                    if let Err(e) = self.send_ipc(ServerMsg::InstallUpdateStaged).await {
-                        tracing::debug!("{e:#}");
-                    }
-                }
-                Event::UpdateVerified(Err(e)) => {
-                    tracing::debug!("Failed to verify update: {e:#}");
-
-                    if let Err(e) = self
-                        .send_ipc(ServerMsg::InstallUpdateFailed(format!("{e:#}")))
-                        .await
-                    {
-                        tracing::debug!("{e:#}");
-                    }
                 }
                 Event::NetworkChanged(Ok(())) => {
                     self.reset_session(ResetReason::NetworkChanged).await
@@ -867,17 +744,6 @@ impl<'a> Handler<'a> {
                 Some(Err(error)) => Event::IpcError(error),
                 None => Event::IpcDisconnected,
             });
-        }
-
-        if let Poll::Ready(Some(release)) = self.update_ready_changes.poll_next_unpin(cx) {
-            return Poll::Ready(Event::UpdateReady(release));
-        }
-
-        if let Some(update_verification) = &mut self.update_verification
-            && let Poll::Ready(result) = update_verification.poll_unpin(cx)
-        {
-            self.update_verification = None;
-            return Poll::Ready(Event::UpdateVerified(result));
         }
 
         if let Some(event_stream) = self.session.as_event_stream()
@@ -998,7 +864,8 @@ impl<'a> Handler<'a> {
                 self.send_ipc(ServerMsg::X509Certificate(x509_of(&self.keystore)))
                     .await?;
             }
-            ClientMsg::Disconnect => {
+            ClientMsg::Disconnect { quit } => {
+                self.install_update_on_disconnect = quit;
                 self.session = Session::None;
                 telemetry::set_account_slug(None);
                 self.dns_controller.deactivate();
@@ -1058,23 +925,6 @@ impl<'a> Handler<'a> {
 
                     analytics::identify(release, None, None, None);
                 }
-            }
-            ClientMsg::InstallUpdate => {
-                if self.update_verification.is_some() || self.staged_update.is_some() {
-                    tracing::debug!("Already installing an update");
-                    return Ok(());
-                }
-
-                let release = self.update_ready.borrow().clone();
-                let Some(release) = release else {
-                    self.send_ipc(ServerMsg::InstallUpdateFailed(
-                        "No update has been downloaded".to_owned(),
-                    ))
-                    .await?;
-                    return Ok(());
-                };
-
-                self.update_verification = Some(platform::stage_update(release).boxed());
             }
             #[cfg(debug_assertions)]
             ClientMsg::Panic => panic!("Explicit panic"),
@@ -1251,11 +1101,7 @@ impl<'a> Handler<'a> {
 ///
 /// Mostly used for debugging, but also handy for running a release build
 /// interactively, hence it remains available in release builds.
-pub fn run_interactive(
-    dns_control: DnsControlMethod,
-    skip_peer_verification: bool,
-    debug_update_check: bool,
-) -> Result<()> {
+pub fn run_interactive(dns_control: DnsControlMethod, skip_peer_verification: bool) -> Result<()> {
     let log_filter_reloader = logging::setup_stdout()?;
     tracing::info!(
         arch = std::env::consts::ARCH,
@@ -1289,7 +1135,6 @@ pub fn run_interactive(
         &log_filter_reloader,
         SocketId::Tunnel,
         &mut signals,
-        debug_update_check,
     ))
 }
 
@@ -1373,7 +1218,6 @@ mod tests {
                 &log_filter_reloader,
                 id,
                 &mut signals,
-                false,
             )
             .await
         });

@@ -12,7 +12,6 @@ use crate::{
         self, AdvancedSettings, DeveloperSettings, DeveloperSettingsViewModel, GeneralSettings,
         GeneralSettingsViewModel, LogFilterViewModel, MdmSettings, SignInSettings,
     },
-    updates,
     view::{
         DeveloperSettingsChanged, GeneralSettingsChanged, LogFilterChanged, LogsRecounted,
         SessionChanged, SessionViewModel, X509CertificateChanged,
@@ -180,42 +179,13 @@ impl GuiIntegration for TauriIntegration {
     }
 
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()> {
-        spawn_notification(title.into(), body.into(), None);
+        spawn_notification(title.into(), body.into());
 
         Ok(())
     }
 
-    #[cfg(target_os = "windows")]
-    fn show_update_notification(&self, release: updates::Release) -> Result<()> {
-        spawn_notification(
-            format!("Firezone {} is ready to install", release.version),
-            "Click here to install the update".to_owned(),
-            Some(deep_link::install_update_url()),
-        );
-
-        Ok(())
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    fn show_update_notification(&self, release: updates::Release) -> Result<()> {
-        match release.download_url {
-            Some(url) => spawn_notification(
-                format!("Firezone {} available for download", release.version),
-                "Click here to download the new version".to_owned(),
-                Some(url),
-            ),
-            None => spawn_notification(
-                format!("Firezone {} is available", release.version),
-                "Update it with your package manager".to_owned(),
-                None,
-            ),
-        }
-
-        Ok(())
-    }
-
-    fn show_update_progress(&self, version: Option<&semver::Version>) -> Result<()> {
-        os::show_update_progress(version)
+    fn show_update_progress(&self) -> Result<()> {
+        os::show_update_progress()
     }
 
     fn is_installer_running(&self) -> bool {
@@ -299,15 +269,29 @@ pub struct RunConfig {
 ///
 /// Notifications are fire-and-forget: failures are only logged because
 /// there is nothing the caller could do about them.
-fn spawn_notification(title: String, body: String, open_url: Option<url::Url>) {
+fn spawn_notification(title: String, body: String) {
     let app_id = os::notification_app_id();
 
     tokio::spawn(async move {
-        match desktop_notifications::show(&app_id, &title, &body, open_url.as_ref()).await {
+        match desktop_notifications::show(&app_id, &title, &body, None).await {
             Ok(()) => tracing::debug!(%title, %body, "Showed notification"),
             Err(e) => tracing::debug!(%title, "Failed to show notification: {e:#}"),
         }
     });
+}
+
+/// Deletes the file where previous versions persisted the last version we notified about.
+// TODO: Remove this after a few releases.
+async fn delete_legacy_version_file() {
+    let Some(path) = known_dirs::session().map(|dir| dir.join("latest_version_seen.txt")) else {
+        return;
+    };
+
+    match tokio::fs::remove_file(&path).await {
+        Ok(()) => tracing::debug!(path = %path.display(), "Deleted legacy version file"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::debug!("Failed to delete legacy version file: {e}"),
+    }
 }
 
 /// Runs the Tauri GUI and returns on exit or unrecoverable error
@@ -339,7 +323,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             .await
             .context("Never received ready event from Tauri")?;
 
-        tokio::spawn(updates::delete_legacy_version_file());
+        tokio::spawn(delete_legacy_version_file());
 
         if config.smoke_test {
             let ctlr_tx = ctlr_tx.clone();
@@ -601,7 +585,7 @@ pub fn show_update_progress_if_installing() -> bool {
         return false;
     }
 
-    match os::show_update_progress(None) {
+    match os::show_update_progress() {
         Ok(()) => true,
         Err(e) => {
             tracing::warn!("Failed to show update progress: {e:#}");

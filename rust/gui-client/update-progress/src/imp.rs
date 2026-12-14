@@ -1,16 +1,11 @@
 use anyhow::{Context as _, Result};
-use semver::Version;
 use std::{
-    ffi::c_void,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, S_OK, WPARAM},
-        Storage::FileSystem::{
-            GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
-        },
         UI::{
             Controls::{
                 PBST_ERROR, TASKDIALOG_ELEMENTS, TASKDIALOG_MESSAGES, TASKDIALOG_NOTIFICATIONS,
@@ -22,7 +17,7 @@ use windows::{
             WindowsAndMessaging::{IDOK, SendMessageW},
         },
     },
-    core::{HRESULT, HSTRING, PCWSTR, w},
+    core::{HRESULT, HSTRING, PCWSTR},
 };
 use windows_service::{
     service::{ServiceAccess, ServiceState},
@@ -33,13 +28,9 @@ const TUNNEL_SERVICE_NAME: &str = "FirezoneClientTunnelService";
 /// How long the installer may take before we report a failure.
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-/// Shows the progress of installing `version` until the installer is done, then starts `exe`.
-///
-/// Without a `version`, the installer is done once the Tunnel service runs again.
-pub fn run(exe: PathBuf, version: Option<Version>) -> Result<()> {
+/// Shows the progress of an update until the Tunnel service runs again, then starts `exe`.
+pub fn run(exe: PathBuf) -> Result<()> {
     let mut progress = Progress {
-        target: version,
-        exe,
         stage: Stage::Preparing,
         started: Instant::now(),
     };
@@ -51,16 +42,14 @@ pub fn run(exe: PathBuf, version: Option<Version>) -> Result<()> {
         }
     }
 
-    std::process::Command::new(&progress.exe)
+    std::process::Command::new(&exe)
         .spawn()
-        .with_context(|| format!("Failed to start `{}`", progress.exe.display()))?;
+        .with_context(|| format!("Failed to start `{}`", exe.display()))?;
 
     Ok(())
 }
 
 struct Progress {
-    target: Option<Version>,
-    exe: PathBuf,
     stage: Stage,
     started: Instant,
 }
@@ -71,7 +60,7 @@ impl Progress {
         let stage = if self.started.elapsed() > TIMEOUT && !self.stage.is_done() {
             Stage::Failed
         } else {
-            self.stage.observe(observe(&self.exe), self.target.as_ref())
+            self.stage.observe(is_service_running())
         };
 
         if stage == self.stage {
@@ -93,32 +82,11 @@ enum Stage {
     Failed,
 }
 
-#[derive(Debug)]
-enum Observation {
-    ServiceStopped,
-    ServiceRunning {
-        /// Version of the installed executable, if we could read it.
-        installed: Option<Version>,
-    },
-}
-
 impl Stage {
-    fn observe(self, observation: Observation, target: Option<&Version>) -> Self {
-        match (self, observation) {
-            (Stage::Succeeded, _) => Stage::Succeeded,
-            (Stage::Failed, _) => Stage::Failed,
-            (_, Observation::ServiceRunning { installed: Some(v) }) if target == Some(&v) => {
-                Stage::Succeeded
-            }
-            (Stage::Preparing, Observation::ServiceStopped) => Stage::Installing,
-            (Stage::Installing, Observation::ServiceRunning { installed: Some(_) })
-                if target.is_none() =>
-            {
-                Stage::Succeeded
-            }
-            (Stage::Installing, Observation::ServiceRunning { installed: Some(_) }) => {
-                Stage::Failed
-            }
+    fn observe(self, service_running: bool) -> Self {
+        match (self, service_running) {
+            (Stage::Preparing, false) => Stage::Installing,
+            (Stage::Installing, true) => Stage::Succeeded,
             (stage, _) => stage,
         }
     }
@@ -131,53 +99,12 @@ impl Stage {
     }
 }
 
-fn observe(exe: &Path) -> Observation {
-    let state = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+/// The installer removes and re-creates the service, so a missing service counts as stopped.
+fn is_service_running() -> bool {
+    ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .and_then(|manager| manager.open_service(TUNNEL_SERVICE_NAME, ServiceAccess::QUERY_STATUS))
-        .and_then(|service| service.query_status());
-
-    match state {
-        Ok(status) if status.current_state == ServiceState::Running => {
-            Observation::ServiceRunning {
-                installed: file_version(exe).ok(),
-            }
-        }
-        Ok(_) => Observation::ServiceStopped,
-        // The installer removes and re-creates the service.
-        Err(_) => Observation::ServiceStopped,
-    }
-}
-
-/// Reads the version from the `VERSIONINFO` resource of `exe`.
-fn file_version(exe: &Path) -> Result<Version> {
-    let path = HSTRING::from(exe.as_os_str());
-
-    // SAFETY: `path` is a null-terminated string that outlives the call.
-    let len = unsafe { GetFileVersionInfoSizeW(&path, None) };
-    anyhow::ensure!(len != 0, "`{}` has no version info", exe.display());
-
-    let mut data = vec![0u8; len as usize];
-    // SAFETY: `data` has room for the `len` bytes we pass.
-    unsafe { GetFileVersionInfoW(&path, None, len, data.as_mut_ptr().cast()) }
-        .context("`GetFileVersionInfoW` failed")?;
-
-    let mut info = std::ptr::null_mut::<c_void>();
-    let mut info_len = 0u32;
-    // SAFETY: `data` holds the version info read above; `info` ends up pointing into it.
-    let found = unsafe { VerQueryValueW(data.as_ptr().cast(), w!("\\"), &mut info, &mut info_len) };
-    anyhow::ensure!(
-        found.as_bool() && !info.is_null() && info_len as usize >= size_of::<VS_FIXEDFILEINFO>(),
-        "`{}` has no fixed version info",
-        exe.display()
-    );
-    // SAFETY: `info` points to a `VS_FIXEDFILEINFO` inside `data`, which is not necessarily aligned.
-    let info = unsafe { info.cast::<VS_FIXEDFILEINFO>().read_unaligned() };
-
-    Ok(Version::new(
-        u64::from(info.dwFileVersionMS >> 16),
-        u64::from(info.dwFileVersionMS & 0xffff),
-        u64::from(info.dwFileVersionLS >> 16),
-    ))
+        .and_then(|service| service.query_status())
+        .is_ok_and(|status| status.current_state == ServiceState::Running)
 }
 
 /// Shows a task dialog with a marquee progress bar until the update is done.
@@ -193,10 +120,7 @@ fn file_version(exe: &Path) -> Result<Version> {
 /// close the dialog.
 fn show_dialog(progress: &mut Progress) -> Result<()> {
     let title = HSTRING::from("Firezone");
-    let instruction = HSTRING::from(match &progress.target {
-        Some(target) => format!("Updating Firezone to {target}"),
-        None => "Updating Firezone".to_owned(),
-    });
+    let instruction = HSTRING::from("Updating Firezone");
     let content = HSTRING::from("Waiting for the installer...");
 
     let config = TASKDIALOGCONFIG {
@@ -286,40 +210,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn succeeds_once_the_new_version_runs() {
-        let target = Version::new(1, 6, 1);
-
+    fn succeeds_once_the_service_runs_again() {
         let stage = Stage::Preparing
-            .observe(running(Some(Version::new(1, 6, 0))), Some(&target))
-            .observe(Observation::ServiceStopped, Some(&target))
-            .observe(running(None), Some(&target))
-            .observe(running(Some(target.clone())), Some(&target));
+            .observe(true)
+            .observe(false)
+            .observe(false)
+            .observe(true);
 
         assert_eq!(stage, Stage::Succeeded);
-    }
-
-    #[test]
-    fn fails_if_the_old_version_comes_back() {
-        let target = Version::new(1, 6, 1);
-
-        let stage = Stage::Preparing
-            .observe(Observation::ServiceStopped, Some(&target))
-            .observe(running(Some(Version::new(1, 6, 0))), Some(&target));
-
-        assert_eq!(stage, Stage::Failed);
-    }
-
-    #[test]
-    fn without_a_target_succeeds_once_the_service_runs_again() {
-        let stage = Stage::Preparing
-            .observe(running(Some(Version::new(1, 6, 0))), None)
-            .observe(Observation::ServiceStopped, None)
-            .observe(running(Some(Version::new(1, 6, 0))), None);
-
-        assert_eq!(stage, Stage::Succeeded);
-    }
-
-    fn running(installed: Option<Version>) -> Observation {
-        Observation::ServiceRunning { installed }
     }
 }

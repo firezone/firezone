@@ -101,7 +101,6 @@ parking_lot = { workspace = true }
 png = { workspace = true } # `png` is mostly free since we already need it for Tauri
 portal-socket = { workspace = true }
 rand = { workspace = true }
-reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 rfd = { workspace = true }
 rustls = { workspace = true }
 sadness-generator = { workspace = true }
@@ -155,6 +154,7 @@ mimalloc = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 admx-macro = { workspace = true }
 mimalloc = { workspace = true }
+reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 windows-native-keyring-store = { workspace = true }
 windows-security = { workspace = true }
 windows-service = { workspace = true }
