@@ -142,12 +142,9 @@ defmodule PortalWeb.LiveTableTest do
     } do
       assigns = time_range_assigns(assigns, filter_to_form(%{}, %{}, "table-id", timestamp: "24h"))
 
-      document = render_component(&live_table/1, assigns) |> Floki.parse_fragment!()
-      range = Floki.find(document, "form#table-id-filters #table-id-timestamp-range")
-
-      # `contents` removes the wrapper box, so each control is an item of the
-      # filter row and wraps on its own.
-      assert Floki.attribute(range, "class") == ["contents"]
+      document = render_table(assigns)
+      range = Floki.find(document, "#table-id-filters-menu #table-id-timestamp-range")
+      assert [_] = range
 
       options = Floki.find(range, "select[name='table-id[timestamp][preset]'] option")
 
@@ -179,9 +176,7 @@ defmodule PortalWeb.LiveTableTest do
 
       form = filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "custom")
 
-      document =
-        render_component(&live_table/1, time_range_assigns(assigns, form))
-        |> Floki.parse_fragment!()
+      document = assigns |> time_range_assigns(form) |> render_table()
 
       assert [selected] = Floki.find(document, "#table-id-timestamp-range option[selected]")
       assert Floki.attribute(selected, "value") == ["custom"]
@@ -198,28 +193,259 @@ defmodule PortalWeb.LiveTableTest do
       range = %Portal.Repo.Filter.Range{from: ~U[2026-07-29 10:00:00Z]}
 
       default =
-        render_component(
-          &live_table/1,
-          time_range_assigns(
-            assigns,
-            filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "24h")
-          )
-        )
-        |> Floki.parse_fragment!()
+        assigns
+        |> time_range_assigns(filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "24h"))
+        |> render_table()
 
       assert Floki.find(default, "button[title='Clear all filters']") == []
 
       other =
-        render_component(
-          &live_table/1,
-          time_range_assigns(
-            assigns,
-            filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "7d")
-          )
-        )
-        |> Floki.parse_fragment!()
+        assigns
+        |> time_range_assigns(filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "7d"))
+        |> render_table()
 
       assert [_] = Floki.find(other, "button[title='Clear all filters']")
+    end
+
+    test "keeps search inline and puts every other filter in the Filters menu", %{assigns: assigns} do
+      document =
+        assigns
+        |> Map.merge(%{filters: menu_test_filters(), filter: filter_to_form(%{}, "table-id")})
+        |> render_table()
+
+      assert [_] = Floki.find(document, "form#table-id-filters input[name='table-id[search]']")
+      assert Floki.find(document, "#table-id-filters-menu input[name='table-id[search]']") == []
+
+      menu = Floki.find(document, "#table-id-filters-menu")
+      assert "hidden" in classes(menu)
+      assert Floki.attribute(menu, "role") == ["group"]
+      assert Floki.attribute(menu, "aria-label") == ["Filters"]
+
+      assert [_, _] = Floki.find(menu, "input[type=radio][name='table-id[status]']")
+      assert [_, _] = Floki.find(menu, "input[type=checkbox][name='table-id[object][]']")
+      assert [_] = Floki.find(menu, "select#table-id-role")
+      assert [_] = Floki.find(menu, "input[type=checkbox][name='table-id[system]']")
+
+      # Each section is labelled by its title, except toggles, which carry their own label.
+      assert Floki.attribute(menu, "#table-id-filters-menu-status", "aria-labelledby") ==
+               ["table-id-filters-menu-status-title"]
+
+      assert Floki.text(Floki.find(menu, "#table-id-filters-menu-status-title")) =~ "Status"
+      assert Floki.find(menu, "#table-id-filters-menu-system-title") == []
+
+      button = Floki.find(document, "button#table-id-filters-button")
+      assert Floki.attribute(button, "aria-expanded") == ["false"]
+      assert Floki.attribute(button, "aria-controls") == ["table-id-filters-menu"]
+      assert Floki.text(button) |> String.trim() == "Filters"
+
+      wrapper = Floki.find(document, "#table-id-filters-menu-wrapper")
+      assert Floki.attribute(wrapper, "phx-hook") == ["FiltersMenu"]
+      assert Floki.attribute(wrapper, "data-menu") == ["table-id-filters-menu"]
+      assert Floki.attribute(wrapper, "data-button") == ["table-id-filters-button"]
+
+      assert Floki.find(document, "[id^='table-id-filter-chip-']") == []
+      assert Floki.find(document, "button[title='Clear all filters']") == []
+    end
+
+    test "does not render the Filters menu when there is only a search filter", %{assigns: assigns} do
+      document =
+        assigns
+        |> Map.merge(%{
+          filters: [%Portal.Repo.Filter{name: :search, title: "Query", type: {:string, :websearch}}],
+          filter: filter_to_form(%{}, "table-id")
+        })
+        |> render_table()
+
+      assert Floki.find(document, "#table-id-filters-button") == []
+      assert Floki.find(document, "#table-id-filters-menu") == []
+    end
+
+    test "counts applied filters and shows a removable chip for each", %{assigns: assigns} do
+      form =
+        filter_to_form(
+          %{search: "foo", status: "disabled", object: ["groups", "policies"], role: "admin", system: true},
+          "table-id"
+        )
+
+      document =
+        assigns
+        |> Map.merge(%{filters: menu_test_filters(), filter: form})
+        |> render_table()
+
+      button = Floki.find(document, "button#table-id-filters-button")
+      assert button |> Floki.text() |> String.replace(~r/\s+/, " ") |> String.trim() == "Filters · 4"
+
+      assert chip_text(document, "status") == "Status: Disabled"
+      assert chip_text(document, "object") == "Object: Groups, Policies"
+      assert chip_text(document, "role") == "Role: Admins"
+      assert chip_text(document, "system") == "Show system updates"
+
+      # Search is visible in its own box, so it has no chip.
+      assert Floki.find(document, "#table-id-filter-chip-search") == []
+
+      remove = Floki.find(document, "#table-id-filter-chip-status button")
+      assert Floki.attribute(remove, "aria-label") == ["Remove Status filter"]
+
+      # Removing the chip pushes the filter event and keeps keyboard focus on the Filters button.
+      assert [phx_click] = Floki.attribute(remove, "phx-click")
+
+      assert JSON.decode!(phx_click) == [
+               ["push", %{"event" => "filter", "value" => %{"table_id" => "table-id", "remove" => "status"}}],
+               ["focus", %{"to" => "#table-id-filters-button"}]
+             ]
+
+      assert [_] = Floki.find(document, "button[title='Clear all filters']")
+    end
+
+    test "does not count filters that hold their default value", %{assigns: assigns} do
+      filters = menu_test_filters() ++ [timestamp_filter()]
+      form = filter_to_form(%{object: [], system: false, status: ""}, %{}, "table-id", timestamp: "24h")
+
+      document =
+        assigns
+        |> Map.merge(%{filters: filters, filter: form})
+        |> render_table()
+
+      assert Floki.text(Floki.find(document, "#table-id-filters-button")) |> String.trim() == "Filters"
+      assert Floki.find(document, "[id^='table-id-filter-chip-']") == []
+      assert Floki.find(document, "button[title='Clear all filters']") == []
+    end
+
+    test "shows time range chips as a preset label or the custom dates", %{assigns: assigns} do
+      preset =
+        assigns
+        |> time_range_assigns(
+          filter_to_form(
+            %{timestamp: %Portal.Repo.Filter.Range{from: ~U[2026-07-29 10:00:00Z]}},
+            %{},
+            "table-id",
+            timestamp: "7d"
+          )
+        )
+        |> render_table()
+
+      assert chip_text(preset, "timestamp") == "Timestamp: last 7 days"
+
+      range = %Portal.Repo.Filter.Range{from: ~U[2026-07-29 10:00:00Z], to: ~U[2026-07-30 09:30:00Z]}
+
+      custom =
+        assigns
+        |> time_range_assigns(filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "custom"))
+        |> render_table()
+
+      assert chip_text(custom, "timestamp") == "Timestamp: Jul 29, 10:00 – Jul 30, 09:30 UTC"
+    end
+
+    test "shows chip values for grouped options, values without a label and filters without options", %{
+      assigns: assigns
+    } do
+      filters = [
+        %Portal.Repo.Filter{
+          name: :site_id,
+          title: "Site",
+          type: {:string, :uuid},
+          values: [{"Sites", [{"Frankfurt", "site-1"}, {"Ashburn", "site-2"}]}]
+        },
+        %Portal.Repo.Filter{
+          name: :role,
+          title: "Role",
+          type: {:string, :select},
+          values: [{"Admins", "admin"}]
+        },
+        %Portal.Repo.Filter{name: :port, title: "Port", type: :integer},
+        %Portal.Repo.Filter{name: :protocol_port, title: "Protocol / port", type: {:string, :protocol_port}}
+      ]
+
+      form = filter_to_form(%{site_id: "site-2", role: "auditor", port: 443, protocol_port: "udp/53"}, "table-id")
+      document = assigns |> Map.merge(%{filters: filters, filter: form}) |> render_table()
+
+      assert chip_text(document, "site_id") == "Site: Ashburn"
+      # A value that matches no option falls back to the value itself.
+      assert chip_text(document, "role") == "Role: auditor"
+      assert chip_text(document, "port") == "Port: 443"
+      assert chip_text(document, "protocol_port") == "Protocol / port: udp/53"
+    end
+
+    test "reads multi-select values in the map shape they have when loaded from the URL", %{assigns: assigns} do
+      form = filter_to_form(%{object: %{"0" => "policies", "1" => "groups"}}, "table-id")
+      document = assigns |> Map.merge(%{filters: menu_test_filters(), filter: form}) |> render_table()
+
+      assert chip_text(document, "object") == "Object: Groups, Policies"
+      checked =
+        document
+        |> Floki.find("#table-id-filters-menu input[type=checkbox][name='table-id[object][]'][checked]")
+        |> Enum.flat_map(&Floki.attribute(&1, "value"))
+
+      assert Enum.sort(checked) == ["groups", "policies"]
+    end
+
+    test "shows only the title on a select chip until its options load", %{assigns: assigns} do
+      # The static render leaves query-backed select options empty.
+      filters = [%Portal.Repo.Filter{name: :directory_id, title: "Directory", type: {:string, :select}, values: []}]
+      form = filter_to_form(%{directory_id: "0b8c1f7e-6a52-4b1e-9d2f-3c4a5b6c7d8e"}, "table-id")
+      document = assigns |> Map.merge(%{filters: filters, filter: form}) |> render_table()
+
+      assert chip_text(document, "directory_id") == "Directory"
+    end
+
+    test "puts time ranges first in the menu", %{assigns: assigns} do
+      document =
+        assigns
+        |> Map.merge(%{
+          filters: menu_test_filters() ++ [timestamp_filter()],
+          filter: filter_to_form(%{}, %{}, "table-id", timestamp: "24h")
+        })
+        |> render_table()
+
+      sections =
+        document
+        |> Floki.find("#table-id-filters-menu > div")
+        |> Enum.flat_map(&Floki.attribute(&1, "id"))
+
+      assert sections == [
+               "table-id-filters-menu-timestamp",
+               "table-id-filters-menu-status",
+               "table-id-filters-menu-object",
+               "table-id-filters-menu-role",
+               "table-id-filters-menu-system"
+             ]
+    end
+
+    test "renders every filter type inside the menu", %{assigns: assigns} do
+      filters = [
+        %Portal.Repo.Filter{name: :port, title: "Port", type: :integer},
+        %Portal.Repo.Filter{name: :protocol_port, title: "Protocol / port", type: {:string, :protocol_port}},
+        %Portal.Repo.Filter{
+          name: :site_id,
+          title: "Site",
+          type: {:string, :uuid},
+          values: [{"Sites", [{"Frankfurt", "site-1"}]}]
+        },
+        %Portal.Repo.Filter{
+          name: :kind,
+          title: "Kind",
+          type: :string,
+          values: Enum.map(1..6, &{"Kind #{&1}", "kind-#{&1}"})
+        },
+        timestamp_filter()
+      ]
+
+      menu =
+        assigns
+        |> Map.merge(%{filters: filters, filter: filter_to_form(%{}, %{}, "table-id", timestamp: "24h")})
+        |> render_table()
+        |> Floki.find("#table-id-filters-menu")
+
+      assert [_] = Floki.find(menu, "input[type=number][name='table-id[port]']")
+      assert [_] = Floki.find(menu, "input[type=text][name='table-id[protocol_port]']")
+      assert [_] = Floki.find(menu, "select[name='table-id[site_id]']")
+      assert [_] = Floki.find(menu, "select[name='table-id[kind]']")
+
+      assert Floki.attribute(menu, "select[name='table-id[timestamp][preset]']", "aria-label") ==
+               ["Timestamp range"]
+
+      # Every filter gets its own section.
+      assert length(Floki.find(menu, "#table-id-filters-menu > div")) == 5
     end
 
     test "uses the filtered empty hint when filters are active and nothing matches", %{
@@ -1047,6 +1273,93 @@ defmodule PortalWeb.LiveTableTest do
     end
   end
 
+  describe "handle_live_table_event/3 for removing a filter" do
+    setup do
+      subject = subject_fixture()
+
+      socket =
+        %Phoenix.LiveView.Socket{
+          assigns: %{subject: subject, __changed__: %{}}
+        }
+        |> put_uri_assigns(
+          "/actors?table-id_page=2" <>
+            "&table-id_filter%5Bstatus%5D=disabled" <>
+            "&table-id_filter%5Btype%5D=admin" <>
+            "&table-id_order_by=actors%3Aasc%3Aname"
+        )
+        |> assign_live_table("table-id",
+          query_module: PortalWeb.Actors.Database,
+          sortable_fields: [{:actors, :name}],
+          callback: fn socket, list_opts ->
+            {:ok, %{socket | private: %{list_opts: list_opts}}}
+          end
+        )
+
+      %{socket: socket}
+    end
+
+    test "drops only that filter and resets the page", %{socket: socket} do
+      assert handle_live_table_event("filter", %{"table_id" => "table-id", "remove" => "status"}, socket)
+             |> fetch_patched_query_params!() == %{
+               "table-id_filter[type]" => "admin",
+               "table-id_order_by" => "actors:asc:name"
+             }
+    end
+
+    test "ignores names that aren't filters of the table", %{socket: socket} do
+      assert handle_live_table_event("filter", %{"table_id" => "table-id", "remove" => "order_by"}, socket) ==
+               {:noreply, socket}
+    end
+  end
+
+  describe "handle_live_table_event/3 for removing a time range or multi-select filter" do
+    setup do
+      socket =
+        %Phoenix.LiveView.Socket{assigns: %{subject: subject_fixture(), __changed__: %{}}}
+        |> put_uri_assigns(
+          "/logs/change_logs?change_logs_page=2" <>
+            "&change_logs_filter%5Btimestamp%5D%5Bpreset%5D=custom" <>
+            "&change_logs_filter%5Btimestamp%5D%5Bfrom%5D=2026-07-29T10%3A00%3A00" <>
+            "&change_logs_filter%5Btimestamp%5D%5Bto%5D=2026-07-30T10%3A00%3A00" <>
+            "&change_logs_filter%5Bobject%5D%5B%5D=policies" <>
+            "&change_logs_filter%5Bobject%5D%5B%5D=groups" <>
+            "&change_logs_filter%5Boperation%5D=update"
+        )
+        |> assign_live_table("change_logs",
+          query_module: PortalWeb.Logs.ChangeLogs.Database,
+          sortable_fields: [],
+          callback: fn socket, list_opts ->
+            {:ok, %{socket | private: %{list_opts: list_opts}}}
+          end
+        )
+
+      %{socket: socket}
+    end
+
+    test "drops every bound and the preset of a time range", %{socket: socket} do
+      params =
+        handle_live_table_event("filter", %{"table_id" => "change_logs", "remove" => "timestamp"}, socket)
+        |> fetch_patched_query_params!()
+
+      refute Enum.any?(Map.keys(params), &String.starts_with?(&1, "change_logs_filter[timestamp]"))
+      assert params["change_logs_filter[operation]"] == "update"
+      # `put_uri_assigns/2` decodes with `URI.decode_query/1`, which keeps only the last
+      # of the repeated `object[]` keys, so either value may be the one carried over.
+      assert params["change_logs_filter[object][]"] in ["policies", "groups"]
+      refute Map.has_key?(params, "change_logs_page")
+    end
+
+    test "drops every value of a multi-select", %{socket: socket} do
+      params =
+        handle_live_table_event("filter", %{"table_id" => "change_logs", "remove" => "object"}, socket)
+        |> fetch_patched_query_params!()
+
+      refute Enum.any?(Map.keys(params), &String.starts_with?(&1, "change_logs_filter[object]"))
+      assert params["change_logs_filter[operation]"] == "update"
+      assert params["change_logs_filter[timestamp][preset]"] == "custom"
+    end
+  end
+
   describe "handle_live_table_event/3 for ordering" do
     setup do
       subject = subject_fixture()
@@ -1147,17 +1460,52 @@ defmodule PortalWeb.LiveTableTest do
     URI.decode_query(uri.query)
   end
 
+  defp render_table(assigns) do
+    render_component(&live_table/1, assigns) |> Floki.parse_fragment!()
+  end
+
+  defp classes(element) do
+    element |> Floki.attribute("class") |> Enum.flat_map(&String.split/1)
+  end
+
+  defp chip_text(document, name, table_id \\ "table-id") do
+    document
+    |> Floki.find("##{table_id}-filter-chip-#{name}")
+    |> Floki.text()
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
+
+  defp timestamp_filter do
+    %Portal.Repo.Filter{name: :timestamp, title: "Timestamp", type: {:range, :datetime}}
+  end
+
+  defp menu_test_filters do
+    [
+      %Portal.Repo.Filter{name: :search, title: "Query", type: {:string, :websearch}},
+      %Portal.Repo.Filter{
+        name: :status,
+        title: "Status",
+        type: :string,
+        values: [{"Active", "active"}, {"Disabled", "disabled"}]
+      },
+      %Portal.Repo.Filter{
+        name: :object,
+        title: "Object",
+        type: {:list, :string},
+        values: [{"Groups", "groups"}, {"Policies", "policies"}]
+      },
+      %Portal.Repo.Filter{
+        name: :role,
+        title: "Role",
+        type: {:string, :select},
+        values: [{"Admins", "admin"}, {"Users", "user"}]
+      },
+      %Portal.Repo.Filter{name: :system, title: "Show system updates", type: :boolean}
+    ]
+  end
+
   defp time_range_assigns(assigns, form) do
-    %{
-      assigns
-      | filters: [
-          %Portal.Repo.Filter{
-            name: :timestamp,
-            title: "Timestamp",
-            type: {:range, :datetime}
-          }
-        ],
-        filter: form
-    }
+    %{assigns | filters: [timestamp_filter()], filter: form}
   end
 end

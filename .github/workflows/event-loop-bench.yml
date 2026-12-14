@@ -39,15 +39,15 @@ jobs:
       # Bencher only measures on Linux. PRs from forks and Dependabot have no access to its API key.
       BENCHER: ${{ startsWith(matrix.runs-on, 'ubuntu') && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-rust-stable
-      - uses: ./.github/actions/setup-rust-sccache
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-rust-stable
+      - uses: $/.github/actions/setup-rust-sccache
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       # Runs each benchmark once, so a broken one fails here instead of on Bencher.
       - name: Test bench
         run: cargo bench -p tunnel-bench --bench throughput -- --test
-      - uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
+      - uses: bencherdev/bencher@v0.6.19
         if: env.BENCHER == 'true'
       - name: Push image to the Bencher registry
         if: env.BENCHER == 'true'
@@ -107,7 +107,6 @@ jobs:
               if [ "$measure" = throughput ]; then lower=0.99; upper=_; else lower=_; upper=0.99; fi
               branch+=(
                 --threshold-measure "$measure"
-                --threshold-metric value
                 --threshold-test t_test
                 --threshold-max-sample-size 64
                 --threshold-min-sample-size 10
@@ -125,8 +124,10 @@ jobs:
             --spec "$BENCHER_SPEC" \
             --image "$IMAGE" \
             --job-timeout 300 \
+            --iter 3 \
+            --fold median \
             "${branch[@]}" \
-            --adapter json_v1 \
+            --adapter json_v0 \
             --file /tmp/tunnel-bench.json \
             --github-actions "$GH_TOKEN" \
             --ci-id event-loop \

@@ -96,7 +96,7 @@ class AuthCallbackHandlerTest {
 
         val outcome = handler.handle(callback("eu", state = "wrong-state"))
 
-        assertTrue(outcome is AuthCallbackOutcome.Error)
+        assertTrue(outcome is AuthCallbackOutcome.Unsolicited)
         assertEquals(initial, repo.getConfigSync())
         assertEquals(originalSettings, repo.getActiveSignInSettingsSync())
         assertEquals("existing-token", tokenStore.get())

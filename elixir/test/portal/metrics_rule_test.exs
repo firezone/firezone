@@ -63,10 +63,10 @@ defmodule Portal.MetricsRuleTest do
   test "count_devices/1 counts the devices whose attributes contain the match" do
     account = team_account_fixture()
     actor = actor_fixture(account: account)
-    client = client_fixture(account: account, actor: actor)
-    client_fixture(account: account)
-    gateway = gateway_fixture(account: account)
-    client_fixture()
+    client = client_fixture(account: account, actor: actor) |> seen("apple-client/1.5.25", "1.5.25")
+    client_fixture(account: account) |> seen("gui-client/1.5.22", "1.5.22")
+    gateway = gateway_fixture(account: account, last_seen_version: "1.6.6")
+    client_fixture() |> seen("Android/14 android-client/1.5.19", "1.5.19")
 
     assert MetricsRule.count_devices(%{"account_id" => account.id}) == 3
     assert MetricsRule.count_devices(%{"plan" => "team"}) == 3
@@ -77,6 +77,24 @@ defmodule Portal.MetricsRuleTest do
     assert MetricsRule.count_devices(%{"device_id" => gateway.id, "account_id" => account.id}) == 1
     assert MetricsRule.count_devices(%{"device_id" => gateway.id, "device_type" => "client"}) == 0
     assert MetricsRule.count_devices(%{}) == 4
+  end
+
+  test "count_devices/1 counts only devices on a version that exports metrics" do
+    account = team_account_fixture()
+    client_fixture(account: account) |> seen("apple-client/1.5.24", "1.5.24")
+    client_fixture(account: account) |> seen("headless-client/1.5.16", "1.5.16")
+    client_fixture(account: account) |> seen("headless-client/1.5.17", "1.5.17")
+    client_fixture(account: account) |> seen("macOS/15.0 apple-client/1.10.0", "1.10.0")
+    client_fixture(account: account) |> seen("Windows/11 gui-client/1.5.21", "1.5.21")
+    client_fixture(account: account)
+    gateway_fixture(account: account, last_seen_version: "1.6.5")
+    gateway_fixture(account: account, last_seen_version: "1.6.6-beta")
+
+    assert MetricsRule.count_devices(%{"account_id" => account.id}) == 3
+  end
+
+  defp seen(device, user_agent, version) do
+    Portal.Repo.update!(Ecto.Changeset.change(device, last_seen_user_agent: user_agent, last_seen_version: version))
   end
 
   defp rule_changeset(attrs) do

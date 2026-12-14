@@ -147,7 +147,7 @@ enum LogFormat {
 }
 
 fn main() -> ExitCode {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Calling `install_default` only once per process should always succeed");
 
@@ -917,6 +917,7 @@ async fn portal_socket_event_loop(
                 backoff,
                 max_elapsed_time,
                 error,
+                ..
             }) => {
                 is_connected.store(false, Ordering::Relaxed);
                 tracing::info!(

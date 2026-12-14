@@ -21,6 +21,10 @@ echo "Generating UniFFI bindings..."
 mkdir -p "${GENERATED_DIR}"
 
 cd "${RUST_DIR}"
+
+# The bindings come from a host build, so it must not use the SDK of the platform Xcode is building for.
+unset SDKROOT
+
 cargo build -p client-ffi
 cargo run -p uniffi-bindgen -- generate \
     --library "${RUST_TARGET_DIR}/debug/libconnlib.a" \
@@ -31,7 +35,7 @@ rm -f "${GENERATED_DIR}"/*.modulemap
 
 # The bindings are delivered via bridging header instead of a Clang module, so the
 # canImport block must go; libconnlib.a carries one binding set per UniFFI namespace.
-for namespace in connlib x509claims; do
+for namespace in connlib managedcertificateclaims; do
     generated_swift="${GENERATED_DIR}/${namespace}.swift"
     if [ -f "${generated_swift}" ]; then
         sed -i.bak "/#if canImport(${namespace}FFI)/,/#endif/s/^/\/\/ /" "${generated_swift}"

@@ -753,7 +753,9 @@ impl<I: GuiIntegration> Controller<I> {
                 self.notify_settings_changed()?;
                 self.notify_device_trust_changed()?;
 
-                let file_count = logging::count_logs().await?;
+                let file_count = logging::count_logs()
+                    .await
+                    .context("Failed to count log files")?;
                 self.integration.notify_logs_recounted(&file_count)?;
 
                 self.refresh_ui_state();
@@ -820,7 +822,9 @@ impl<I: GuiIntegration> Controller<I> {
                 tx.send(result)
                     .map_err(|_| anyhow!("Couldn't send `ClearLogs` result to Tauri task"))?;
 
-                let file_count = logging::count_logs().await?;
+                let file_count = logging::count_logs()
+                    .await
+                    .context("Failed to count log files")?;
                 self.integration.notify_logs_recounted(&file_count)?;
             }
             service::ServerMsg::ConnectResult(result) => {

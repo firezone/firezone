@@ -76,7 +76,7 @@ defmodule Portal.Endpoint do
     mtls_origin = configured_origin(:mtls_external_url)
 
     cond do
-      origin == mtls_origin and not websocket_upgrade?(conn) ->
+      origin == mtls_origin and not (websocket_upgrade?(conn) or certificate_request?(conn)) ->
         conn
         |> Plug.Conn.send_resp(:not_found, "Not Found")
         |> Plug.Conn.halt()
@@ -140,6 +140,9 @@ defmodule Portal.Endpoint do
       conn
     end
   end
+
+  # A device asks for its certificate on the mutual-TLS host to link it to its MDM certificate.
+  defp certificate_request?(conn), do: conn.method == "POST" and conn.request_path == "/device/certificate"
 
   defp websocket_upgrade?(conn) do
     Plug.Conn.get_req_header(conn, "upgrade")

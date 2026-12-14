@@ -7,7 +7,7 @@ import dev.firezone.android.core.data.Repository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import uniffi.x509claims.parseClientCertificate
+import uniffi.managedcertificateclaims.parseClientCertificate
 import javax.inject.Inject
 
 /** Answers whether the app still has to find the device certificate, and whose turn that is. */

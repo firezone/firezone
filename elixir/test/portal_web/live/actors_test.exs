@@ -84,6 +84,38 @@ defmodule PortalWeb.ActorsTest do
       assert has_element?(lv, "select#actors-directory_id option[value='#{directory.id}']", "Acme Entra")
     end
 
+    test "opens a filtered deep link with its chips, and removes one filter from its chip", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account, name: "Acme Entra")
+      disabled = disabled_actor_fixture(account: account, name: "Dana Disabled")
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/actors?actors_filter[status]=disabled&actors_filter[directory_id]=#{directory.id}")
+
+      assert has_element?(lv, "#actors-filters-button", "· 2")
+      assert has_element?(lv, "#actors-filter-chip-status", "Disabled")
+      assert has_element?(lv, "#actors-filter-chip-directory_id", "Acme Entra")
+      refute has_element?(lv, "#actors-filter-chip-directory_id", directory.id)
+      refute has_element?(lv, "#actor-#{disabled.id}")
+
+      lv
+      |> element("#actors-filter-chip-directory_id button[aria-label='Remove Directory filter']")
+      |> render_click()
+
+      query = lv |> assert_patch() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+      assert query == %{"actors_filter[status]" => "disabled"}
+
+      render_async(lv)
+      refute has_element?(lv, "#actors-filter-chip-directory_id")
+      assert has_element?(lv, "#actors-filters-button", "· 1")
+      assert has_element?(lv, "#actor-#{disabled.id}", "Dana Disabled")
+    end
+
     test "opens and closes new actor side panel", %{conn: conn, account: account, actor: actor} do
       {:ok, lv, _html} =
         conn

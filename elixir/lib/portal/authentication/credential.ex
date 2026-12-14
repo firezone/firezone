@@ -16,9 +16,8 @@ defmodule Portal.Authentication.Credential do
     and the audience the token was minted for, and never an auth provider,
     since the token is bound to the actor rather than to the sign-in that
     produced it.
-  - `PortalSession` - Portal sessions for web users.
-  - `X509` - Ephemeral credentials authenticated by a client certificate. These
-    have an `auth_provider_id`, but no persisted client token.
+  - `PortalSession` - Portal sessions for web users. Carries when the person
+    signed in, so sensitive changes can ask for a recent sign-in.
 
   Each kind carries only the fields it has: the token kinds that participate in
   scopes have scopes and no auth provider, and the rest have an auth provider
@@ -71,23 +70,13 @@ defmodule Portal.Authentication.Credential do
 
   defmodule PortalSession do
     @moduledoc "A portal session, always minted through an auth provider."
-    @enforce_keys [:id, :auth_provider_id]
-    defstruct [:id, :auth_provider_id]
+    @enforce_keys [:id, :auth_provider_id, :authenticated_at]
+    defstruct [:id, :auth_provider_id, :authenticated_at]
 
     @type t :: %__MODULE__{
             id: Ecto.UUID.t(),
-            auth_provider_id: Ecto.UUID.t()
-          }
-  end
-
-  defmodule X509 do
-    @moduledoc "A credential proved by a client certificate, with no persisted token."
-    @enforce_keys [:id, :auth_provider_id]
-    defstruct [:id, :auth_provider_id]
-
-    @type t :: %__MODULE__{
-            id: Ecto.UUID.t(),
-            auth_provider_id: Ecto.UUID.t()
+            auth_provider_id: Ecto.UUID.t(),
+            authenticated_at: DateTime.t()
           }
   end
 
@@ -97,7 +86,6 @@ defmodule Portal.Authentication.Credential do
           | GatewayToken.t()
           | OAuthToken.t()
           | PortalSession.t()
-          | X509.t()
 
   @doc """
   The scopes a credential narrows the public API to, or `nil` for a kind that
@@ -112,7 +100,6 @@ defmodule Portal.Authentication.Credential do
   def scopes(%ClientToken{}), do: nil
   def scopes(%GatewayToken{}), do: nil
   def scopes(%PortalSession{}), do: nil
-  def scopes(%X509{}), do: nil
 
   @doc """
   The auth provider a credential was minted through, or `nil` for a kind that
@@ -127,5 +114,4 @@ defmodule Portal.Authentication.Credential do
   def auth_provider_id(%ClientToken{auth_provider_id: id}), do: id
   def auth_provider_id(%GatewayToken{}), do: nil
   def auth_provider_id(%PortalSession{auth_provider_id: id}), do: id
-  def auth_provider_id(%X509{auth_provider_id: id}), do: id
 end

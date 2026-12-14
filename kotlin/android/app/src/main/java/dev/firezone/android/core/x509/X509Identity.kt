@@ -3,8 +3,8 @@ package dev.firezone.android.core.x509
 
 import dev.firezone.android.core.Log
 import uniffi.connlib.ClientTlsIdentity
-import uniffi.x509claims.ParsedCertificate
-import uniffi.x509claims.parseClientCertificate
+import uniffi.managedcertificateclaims.ParsedCertificate
+import uniffi.managedcertificateclaims.parseClientCertificate
 import java.security.GeneralSecurityException
 import java.security.PrivateKey
 import java.security.cert.X509Certificate

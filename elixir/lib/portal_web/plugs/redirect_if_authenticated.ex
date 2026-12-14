@@ -22,9 +22,9 @@ defmodule PortalWeb.Plugs.RedirectIfAuthenticated do
         } = conn,
         _opts
       )
-      when as in ["client", "gui-client", "headless-client", "oauth"] do
-    # Client and app-approval sign-ins proceed even with a portal session. The
-    # approval flow needs its own, so being signed in must not skip it.
+      when as in ["client", "gui-client", "headless-client", "oauth", "reauth"] do
+    # Client, app-approval and sign-in-again flows proceed even with a portal
+    # session. Each needs a fresh sign-in, so being signed in must not skip it.
     conn
   end
 

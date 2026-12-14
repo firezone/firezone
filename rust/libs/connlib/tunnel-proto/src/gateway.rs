@@ -18,7 +18,8 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
 use crate::unroutable_packet::UnroutablePacket;
-use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control, packet_kind};
+use crate::{DropReason, ResetReason};
+use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{ClientId, IceCandidate, PublicKey, RelayId, ResourceId};
 use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};
@@ -223,6 +224,7 @@ impl GatewayState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
+            .context(DropReason::DecapsulationFailed)
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
@@ -673,7 +675,7 @@ impl GatewayState {
         }
     }
 
-    pub fn reset(&mut self, now: Timestamp, reason: &str) {
+    pub fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         tracing::info!("Resetting network state ({reason})");
 
         self.node.reset(now);
@@ -776,8 +778,8 @@ fn handle_assigned_ips_event(
         return None;
     };
 
-    if !peer.is_allowed(req.resource) {
-        tracing::warn!(cid = %peer.id(), rid = %req.resource, domain = %req.domain, "Received `AssignedIpsEvent` for resource that is not allowed");
+    if !peer.allows_dns_resource_domain(req.resource, &req.domain) {
+        tracing::warn!(cid = %peer.id(), rid = %req.resource, domain = %req.domain, "Received `AssignedIpsEvent` for a domain the resource does not allow");
 
         return inactive_domain_status(req.resource, req.domain);
     }

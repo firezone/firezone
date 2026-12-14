@@ -4,6 +4,7 @@ defmodule PortalWeb.LiveTable do
   on top of `Portal.Repo.list/3` and allows to render a table with sorting, filtering and pagination.
   """
   use Phoenix.LiveView
+  alias Phoenix.LiveView.JS
   alias PortalWeb.Components.Table
   alias PortalWeb.Components.Core
   alias PortalWeb.Components.Form
@@ -83,7 +84,8 @@ defmodule PortalWeb.LiveTable do
     # Rows haven't loaded yet, e.g. on the static render before the loader runs.
     assigns =
       assign(assigns,
-        show_skeleton: assigns.loading and is_nil(assigns.query_error) and Enum.empty?(assigns.rows)
+        show_skeleton: assigns.loading and is_nil(assigns.query_error) and Enum.empty?(assigns.rows),
+        active_filters: active_filters(assigns.filter, assigns.filters)
       )
 
     ~H"""
@@ -94,6 +96,7 @@ defmodule PortalWeb.LiveTable do
         live_table_id={@id}
         form={@filter}
         filters={@filters}
+        active_filters={@active_filters}
         notice={@notice}
       />
       <div class="flex-1 overflow-auto flex flex-col">
@@ -159,7 +162,7 @@ defmodule PortalWeb.LiveTable do
         <div
           :if={
             Enum.empty?(@rows) and not @loading and is_nil(@query_error) and
-              not has_filter?(@filter, @filters)
+              @active_filters == []
           }
           id={"#{@id}-empty"}
           class="flex flex-1 items-center justify-center"
@@ -169,7 +172,7 @@ defmodule PortalWeb.LiveTable do
         <div
           :if={
             Enum.empty?(@rows) and not @loading and is_nil(@query_error) and
-              has_filter?(@filter, @filters)
+              @active_filters != []
           }
           id={"#{@id}-empty"}
           class="flex flex-1 items-center justify-center"
@@ -192,7 +195,7 @@ defmodule PortalWeb.LiveTable do
               size="sm"
               class="font-medium"
             >
-              Clear filters
+              Clear all
             </Form.button>
           </div>
         </div>
@@ -202,15 +205,100 @@ defmodule PortalWeb.LiveTable do
     """
   end
 
-  # A filter that only holds its default value is not an active filter.
-  defp has_filter?(filter, filters) do
-    keys =
-      filters
-      |> Enum.map(&to_string(&1.name))
-      |> Enum.reject(&Map.get(filter.params, "#{&1}_default", false))
+  # Filters holding a value the person picked. A filter that only holds its
+  # default value (the default time range, an unchecked toggle) is not applied.
+  defp active_filters(form, filters) do
+    Enum.filter(filters, fn filter ->
+      key = to_string(filter.name)
 
-    Map.take(filter.params, keys) != %{}
+      Map.has_key?(form.params, key) and not Map.get(form.params, "#{key}_default", false) and
+        applied_value?(filter, form.params[key])
+    end)
   end
+
+  defp applied_value?(%{type: {:list, _}}, value), do: list_filter_current(value) != []
+  defp applied_value?(_filter, value), do: value not in [nil, "", false, [], %{}]
+
+  # The search box stays in the bar; every other filter lives in the Filters menu.
+  defp search_filter?(%{type: {:string, type}}) when type in [:websearch, :websearch_wide, :email],
+    do: true
+
+  defp search_filter?(_filter), do: false
+
+  # Time ranges come first in the menu so a long list of checkboxes after them
+  # doesn't push them out of view. `Enum.sort_by/2` is stable, so the other
+  # filters keep their declared order.
+  defp menu_filters(filters) do
+    filters
+    |> Enum.reject(&search_filter?/1)
+    |> Enum.sort_by(&(&1.type != {:range, :datetime}))
+  end
+
+  # The human-readable value of an applied filter for its chip, or `nil` when
+  # the filter's title says it all (toggles).
+  defp filter_chip_value(%{type: :boolean}, _form), do: nil
+
+  # Options of a select backed by a query load on the connected mount. Until
+  # then the chip shows only its title rather than a raw ID.
+  defp filter_chip_value(%{type: {:string, :select}, values: []}, _form), do: nil
+
+  defp filter_chip_value(%{type: {:range, :datetime}} = filter, form) do
+    key = to_string(filter.name)
+
+    case form.params["#{key}_preset"] do
+      "custom" -> custom_range_label(form.params[key])
+      preset -> preset_label(preset)
+    end
+  end
+
+  defp filter_chip_value(%{values: values} = filter, form) when is_list(values) and values != [] do
+    picked = filter |> picked_values(form) |> Enum.map(&to_string/1)
+
+    labels =
+      values
+      |> Enum.flat_map(fn
+        {_group, options} when is_list(options) -> options
+        option -> [option]
+      end)
+      |> Enum.flat_map(fn
+        {label, value} -> if to_string(value) in picked, do: [label], else: []
+        _other -> []
+      end)
+
+    case labels do
+      [] -> Enum.join(picked, ", ")
+      labels -> Enum.join(labels, ", ")
+    end
+  end
+
+  defp filter_chip_value(filter, form) do
+    filter |> picked_values(form) |> Enum.map_join(", ", &to_string/1)
+  end
+
+  defp picked_values(%{type: {:list, _}} = filter, form),
+    do: list_filter_current(form.params[to_string(filter.name)])
+
+  defp picked_values(filter, form), do: List.wrap(form.params[to_string(filter.name)])
+
+  defp preset_label(preset) do
+    case List.keyfind(@time_presets, preset, 0) do
+      {_preset, label, _seconds} -> String.downcase(label)
+      nil -> preset
+    end
+  end
+
+  defp custom_range_label(%Portal.Repo.Filter.Range{from: from, to: to}),
+    do: "#{chip_datetime(from)} – #{chip_datetime(to)} UTC"
+
+  defp custom_range_label(_range), do: "custom range"
+
+  defp chip_datetime(%DateTime{} = datetime) do
+    datetime
+    |> DateTime.shift_zone!("Etc/UTC")
+    |> Calendar.strftime("%b %-d, %H:%M")
+  end
+
+  defp chip_datetime(_datetime), do: "…"
 
   # Normalizes a multi-select filter's current value into a plain list of
   # strings, regardless of whether it came from a form submission (list) or
@@ -231,7 +319,7 @@ defmodule PortalWeb.LiveTable do
 
   defp datetime_input(assigns) do
     ~H"""
-    <label class="inline-flex items-center gap-1.5">
+    <label class="flex flex-col gap-1 w-full">
       <span class="text-xs font-medium text-body select-none">
         {@label}
       </span>
@@ -246,7 +334,7 @@ defmodule PortalWeb.LiveTable do
         phx-update="ignore"
         class={[
           "bg-input border text-heading text-xs font-medium rounded h-8",
-          "px-2 py-1.5 w-56",
+          "px-2 py-1.5 w-full",
           "[&::-webkit-calendar-picker-indicator]:cursor-pointer",
           "border-input-border",
           "focus:border-border-focus focus:ring-1 focus:ring-border-focus/30 outline-none transition-colors",
@@ -278,6 +366,23 @@ defmodule PortalWeb.LiveTable do
   defp notice_style(_), do: "bg-raised text-heading"
 
   defp resource_filter(assigns) do
+    menu = menu_filters(assigns.filters)
+    menu_id = "#{assigns.live_table_id}-filters-menu"
+    button_id = "#{assigns.live_table_id}-filters-button"
+
+    assigns =
+      assign(assigns,
+        search: Enum.filter(assigns.filters, &search_filter?/1),
+        menu: menu,
+        chips:
+          for filter <- menu, filter in assigns.active_filters do
+            {filter, filter_chip_value(filter, assigns.form)}
+          end,
+        menu_id: menu_id,
+        button_id: button_id,
+        close_menu: close_filters_menu(menu_id, button_id)
+      )
+
     ~H"""
     <div class="flex items-start sm:items-center gap-3 px-6 py-3 border-b border-border bg-raised shrink-0">
       <.form
@@ -287,25 +392,109 @@ defmodule PortalWeb.LiveTable do
         phx-change="filter"
         phx-debounce="100"
         data-prevent-enter-submit
-        class="flex flex-wrap items-center gap-x-3 gap-y-2 flex-1 min-w-0"
+        class="flex flex-wrap items-center gap-2 flex-1 min-w-0"
       >
         <Form.input type="hidden" name="table_id" value={@live_table_id} />
         <.filter
-          :for={filter <- @filters}
+          :for={filter <- @search}
           live_table_id={@live_table_id}
           form={@form}
           filter={filter}
         />
+        <div
+          :if={@menu != []}
+          id={"#{@menu_id}-wrapper"}
+          class="relative shrink-0"
+          phx-hook="FiltersMenu"
+          phx-click-away={@close_menu}
+          data-close={@close_menu}
+          data-menu={@menu_id}
+          data-button={@button_id}
+        >
+          <button
+            type="button"
+            id={@button_id}
+            aria-expanded="false"
+            aria-controls={@menu_id}
+            phx-click={
+              JS.toggle_class("hidden", to: "##{@menu_id}")
+              |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+            }
+            class={[
+              "inline-flex items-center gap-1.5 px-3 h-8 rounded border text-xs font-medium cursor-pointer transition-colors",
+              if(@chips != [],
+                do: "border-brand/40 bg-brand-muted text-heading",
+                else: "border-input-border bg-input text-body hover:text-heading"
+              )
+            ]}
+          >
+            <Core.icon name="ri-filter-3-line" class="w-3.5 h-3.5" /> Filters
+            <span :if={@chips != []} class="tabular-nums">· {length(@chips)}</span>
+          </button>
+          <div
+            id={@menu_id}
+            role="group"
+            aria-label="Filters"
+            class={[
+              "hidden absolute left-0 top-full mt-1 z-40",
+              # 6rem leaves room for the collapsed sidebar and the bar's padding on phones.
+              "w-[min(26rem,calc(100vw-6rem))] max-h-[60vh] overflow-y-auto",
+              "rounded border border-border bg-elevated shadow-lg"
+            ]}
+          >
+            <div
+              :for={filter <- @menu}
+              id={"#{@menu_id}-#{filter.name}"}
+              role={filter.type != :boolean && "group"}
+              aria-labelledby={filter.type != :boolean && "#{@menu_id}-#{filter.name}-title"}
+              class="px-4 py-3 border-b border-border last:border-b-0"
+            >
+              <p
+                :if={filter.type != :boolean}
+                id={"#{@menu_id}-#{filter.name}-title"}
+                class="mb-2 text-[10px] font-semibold tracking-widest uppercase text-subtle"
+              >
+                {filter.title}
+              </p>
+              <div class="flex flex-wrap items-center gap-2">
+                <.filter live_table_id={@live_table_id} form={@form} filter={filter} />
+              </div>
+            </div>
+          </div>
+        </div>
+        <span
+          :for={{filter, value} <- @chips}
+          id={"#{@live_table_id}-filter-chip-#{filter.name}"}
+          title={if value, do: "#{filter.title}: #{value}", else: filter.title}
+          class="inline-flex items-center h-8 max-w-full rounded border border-border-strong bg-surface text-xs overflow-hidden shrink-0"
+        >
+          <span :if={value} class="pl-2.5 text-subtle whitespace-nowrap">{filter.title}:&nbsp;</span>
+          <span :if={value} class="pr-1.5 max-w-56 truncate font-medium text-heading">{value}</span>
+          <span :if={is_nil(value)} class="pl-2.5 pr-2 font-medium text-heading whitespace-nowrap">
+            {filter.title}
+          </span>
+          <button
+            type="button"
+            phx-click={
+              JS.push("filter", value: %{table_id: @live_table_id, remove: filter.name})
+              |> JS.focus(to: "##{@button_id}")
+            }
+            aria-label={"Remove #{filter.title} filter"}
+            class="flex items-center justify-center self-stretch w-7 border-l border-border text-subtle hover:text-heading hover:bg-raised cursor-pointer transition-colors"
+          >
+            <Core.icon name="ri-close-line" class="w-3.5 h-3.5" />
+          </button>
+        </span>
         <button
-          :if={has_filter?(@form, @filters)}
+          :if={@active_filters != []}
           type="button"
           phx-click="filter"
           phx-value-table_id={@live_table_id}
           phx-value-filter={nil}
-          class="order-last inline-flex items-center gap-1 px-2.5 h-8 rounded text-xs font-medium text-body hover:text-heading hover:bg-surface cursor-pointer transition-colors shrink-0"
+          class="order-last inline-flex items-center px-2.5 h-8 rounded text-xs font-medium text-body hover:text-heading hover:bg-surface cursor-pointer transition-colors shrink-0"
           title="Clear all filters"
         >
-          <Core.icon name="ri-close-line" class="w-3.5 h-3.5" /> Reset
+          Clear all
         </button>
       </.form>
       <span
@@ -339,6 +528,11 @@ defmodule PortalWeb.LiveTable do
     """
   end
 
+  defp close_filters_menu(menu_id, button_id) do
+    JS.add_class("hidden", to: "##{menu_id}")
+    |> JS.set_attribute({"aria-expanded", "false"}, to: "##{button_id}")
+  end
+
   defp filter(%{filter: %{type: {:range, :datetime}}} = assigns) do
     # `datetime-local` carries no zone, so the bounds are interpreted against
     # whatever wall clock the input is showing. In Local mode the browser may
@@ -365,18 +559,19 @@ defmodule PortalWeb.LiveTable do
     <div
       id={"#{@live_table_id}-#{@filter.name}-range"}
       phx-hook="DatetimeRangeFilter"
-      class="contents"
+      class="flex flex-col gap-2 w-full"
     >
-      <label class="inline-flex items-center gap-1.5">
-        <span class="text-xs font-medium text-body select-none">{@filter.title}</span>
-        <div class="relative">
+      <div class="flex items-center gap-2">
+      <label class="flex-1 min-w-0">
+        <div class="relative w-full">
           <select
             id={"#{@live_table_id}-#{@filter.name}-preset"}
             name={"#{@form[@filter.name].name}[preset]"}
+            aria-label={"#{@filter.title} range"}
             class={[
               "appearance-none bg-none bg-input border border-input-border text-heading text-xs font-medium",
               "rounded h-8 pl-2 pr-7 outline-none transition-colors cursor-pointer",
-              "focus:border-border-focus focus:ring-1 focus:ring-border-focus/30"
+              "focus:border-border-focus focus:ring-1 focus:ring-border-focus/30 w-full"
             ]}
           >
             <option
@@ -392,13 +587,18 @@ defmodule PortalWeb.LiveTable do
           </span>
         </div>
       </label>
-      <div class="inline-flex h-8 items-center rounded border border-input-border bg-raised p-0.5 shrink-0">
+      <div
+        role="radiogroup"
+        aria-label="Time zone"
+        class="inline-flex h-8 items-center rounded border border-input-border bg-raised p-0.5 shrink-0"
+      >
         <label
           :for={target <- ["utc", "local"]}
           for={"#{@live_table_id}-#{@filter.name}-mode-#{target}"}
           data-tz-target={target}
           class={[
             "flex items-center px-2 h-7 text-[10px] font-semibold tracking-wide uppercase rounded transition-colors cursor-pointer",
+            "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-border-focus",
             if(@mode == target,
               do: "bg-filter-active text-filter-text shadow-sm",
               else: "text-body hover:text-heading"
@@ -416,10 +616,11 @@ defmodule PortalWeb.LiveTable do
             name={"#{@form[@filter.name].name}[mode]"}
             value={target}
             checked={@mode == target}
-            class="hidden"
+            class="sr-only"
           />
           {String.upcase(target)}
         </label>
+      </div>
       </div>
       <.datetime_input
         :if={@preset == "custom"}
@@ -485,7 +686,10 @@ defmodule PortalWeb.LiveTable do
 
   defp filter(%{filter: %{type: :integer}} = assigns) do
     ~H"""
-    <div class="relative w-24 shrink-0" phx-feedback-for={@form[@filter.name].name}>
+    <div
+      class="relative w-full"
+      phx-feedback-for={@form[@filter.name].name}
+    >
       <input
         type="number"
         name={@form[@filter.name].name}
@@ -518,7 +722,10 @@ defmodule PortalWeb.LiveTable do
 
   defp filter(%{filter: %{type: {:string, :protocol_port}}} = assigns) do
     ~H"""
-    <div class="relative w-36 shrink-0" phx-feedback-for={@form[@filter.name].name}>
+    <div
+      class="relative w-full"
+      phx-feedback-for={@form[@filter.name].name}
+    >
       <Core.icon name="ri-route-line" class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-subtle pointer-events-none" />
       <input
         type="text"
@@ -580,66 +787,26 @@ defmodule PortalWeb.LiveTable do
   end
 
   defp filter(%{filter: %{type: {:list, :string}}} = assigns) do
-    current = list_filter_current(assigns.form[assigns.filter.name].value)
-    selected_count = length(current)
-    panel_id = "#{assigns.live_table_id}-#{assigns.filter.name}-panel"
-    trigger_id = "#{assigns.live_table_id}-#{assigns.filter.name}-trigger"
-
     assigns =
-      assign(assigns,
-        current: current,
-        selected_count: selected_count,
-        panel_id: panel_id,
-        trigger_id: trigger_id
-      )
+      assign(assigns, current: list_filter_current(assigns.form[assigns.filter.name].value))
 
     ~H"""
-    <div class="relative shrink-0">
-      <button
-        type="button"
-        id={@trigger_id}
-        phx-hook="Popover"
-        data-popover-target-id={@panel_id}
-        data-popover-trigger="click"
-        data-popover-placement="bottom"
-        class={[
-          "inline-flex items-center gap-1.5 px-3 py-1.5 h-8 rounded border text-xs font-medium cursor-pointer transition-colors",
-          if(@selected_count > 0,
-            do: "border-brand/40 bg-brand-muted text-heading",
-            else:
-              "border-input-border bg-input text-body hover:text-heading"
-          )
-        ]}
-      >
-        <span>{@filter.title}</span>
-        <span
-          :if={@selected_count > 0}
-          class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-semibold rounded-full bg-brand text-white tabular-nums"
+    <div class="w-full">
+      <input type="hidden" name={"_reset:#{@form[@filter.name].name}[]"} value="" />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5">
+        <label
+          :for={{label, value} <- @filter.values}
+          class="flex items-center gap-2 min-w-0 py-1 text-xs text-heading cursor-pointer"
         >
-          {@selected_count}
-        </span>
-        <Core.icon name="ri-arrow-down-s-line" class="w-3.5 h-3.5 text-subtle" />
-      </button>
-      <div
-        id={@panel_id}
-        class="invisible opacity-0 fixed z-50 w-56 max-h-72 overflow-y-auto text-xs rounded border border-border bg-elevated shadow-lg"
-      >
-        <input type="hidden" name={"_reset:#{@form[@filter.name].name}[]"} value="" />
-        <div class="py-1">
-          <label
-            :for={{label, value} <- @filter.values}
-            class="flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:bg-raised transition-colors"
-          >
-            <input
-              type="checkbox"
-              name={"#{@form[@filter.name].name}[]"}
-              value={value}
-              checked={value in @current}
-              class="w-3.5 h-3.5 rounded border-input-border text-brand focus:ring-1 focus:ring-border-focus/30 cursor-pointer"
-            />
-            <span class="text-heading">{label}</span>
-          </label>
-        </div>
+          <input
+            type="checkbox"
+            name={"#{@form[@filter.name].name}[]"}
+            value={value}
+            checked={value in @current}
+            class="w-3.5 h-3.5 shrink-0 rounded border-input-border text-brand focus:ring-1 focus:ring-border-focus/30 cursor-pointer"
+          />
+          <span class="truncate" title={label}>{label}</span>
+        </label>
       </div>
     </div>
     """
@@ -647,7 +814,7 @@ defmodule PortalWeb.LiveTable do
 
   defp filter(%{filter: %{type: {:string, :uuid}}} = assigns) do
     ~H"""
-    <div class="flex items-center order-4">
+    <div class="w-full">
       <div class="w-full">
         <Form.input
           type="group_select"
@@ -665,11 +832,13 @@ defmodule PortalWeb.LiveTable do
 
   defp filter(%{filter: %{type: {:string, :select}}} = assigns) do
     ~H"""
-    <div class="relative shrink-0 order-4">
+    <div class="relative w-full">
       <select
         id={"#{@live_table_id}-#{@filter.name}"}
         name={@form[@filter.name].name}
+        aria-label={@filter.title}
         class={[
+          "w-full",
           "appearance-none bg-none h-8 pl-3 pr-8 rounded border text-xs font-medium",
           "cursor-pointer transition-colors outline-none",
           "focus:ring-1 focus:ring-border-focus/30",
@@ -701,25 +870,29 @@ defmodule PortalWeb.LiveTable do
   defp filter(%{filter: %{type: :string, values: values}} = assigns)
        when values != [] and length(values) < 5 do
     ~H"""
-    <div class="inline-flex items-center gap-0.5 h-8 rounded border border-input-border bg-raised p-0.5 shrink-0">
+    <div
+      role="radiogroup"
+      aria-label={@filter.title}
+      class="inline-flex items-center gap-0.5 h-8 rounded border border-input-border bg-raised p-0.5 shrink-0"
+    >
       <label
         for={"#{@live_table_id}-#{@filter.name}-__all__"}
         class={[
           "px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer",
+          "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-border-focus",
           if(is_nil(@form[@filter.name].value),
             do: "bg-filter-active text-filter-text shadow-sm",
             else: "text-body hover:text-heading"
           )
         ]}
       >
-        <Form.input
+        <input
           id={"#{@live_table_id}-#{@filter.name}-__all__"}
           type="radio"
-          field={@form[@filter.name]}
           name={"_reset:" <> @form[@filter.name].name}
           value="true"
           checked={is_nil(@form[@filter.name].value)}
-          class="hidden"
+          class="sr-only"
         /> All
       </label>
       <label
@@ -727,19 +900,20 @@ defmodule PortalWeb.LiveTable do
         for={"#{@live_table_id}-#{@filter.name}-#{value}"}
         class={[
           "px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer",
+          "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-border-focus",
           if(@form[@filter.name].value == value,
             do: "bg-filter-active text-filter-text shadow-sm",
             else: "text-body hover:text-heading"
           )
         ]}
       >
-        <Form.input
+        <input
           id={"#{@live_table_id}-#{@filter.name}-#{value}"}
           type="radio"
-          field={@form[@filter.name]}
+          name={@form[@filter.name].name}
           value={value}
           checked={@form[@filter.name].value == value}
-          class="hidden"
+          class="sr-only"
         />
         {label}
       </label>
@@ -749,7 +923,7 @@ defmodule PortalWeb.LiveTable do
 
   defp filter(%{filter: %{type: :string, values: values}} = assigns) when values != [] do
     ~H"""
-    <div class="flex items-center order-4">
+    <div class="w-full">
       <div class="w-full">
         <Form.input
           type="select"
@@ -782,9 +956,8 @@ defmodule PortalWeb.LiveTable do
         checked={@checked}
         size="sm"
         label={@filter.title}
-        label_class="text-xs font-medium text-body select-none"
-        label_position="before"
-        class="h-8 px-2.5 rounded border border-input-border bg-input"
+        label_class="text-xs font-medium text-heading select-none"
+        label_position="after"
       />
     </div>
     """
@@ -1477,7 +1650,7 @@ defmodule PortalWeb.LiveTable do
         {Atom.to_string(key), value}
       end
 
-    # The default preset is not an active filter, see `has_filter?/2`.
+    # The default preset is not an active filter, see `active_filters/2`.
     preset_marks =
       Enum.reduce(time_presets, %{}, fn {key, preset}, acc ->
         acc
@@ -1692,11 +1865,16 @@ defmodule PortalWeb.LiveTable do
         %{"_target" => ["_reset:" <> id, field], "table_id" => id},
         socket
       ) do
-    update_query_params(socket, fn query_params ->
-      query_params
-      |> delete_page_from_params(id)
-      |> Map.reject(fn {key, _} -> String.starts_with?(key, "#{id}_filter[#{field}]") end)
-    end)
+    reset_filter(socket, id, field)
+  end
+
+  # A filter chip's remove button.
+  def handle_live_table_event("filter", %{"remove" => field, "table_id" => id}, socket) do
+    if Map.has_key?(filter_types(socket, id), field) do
+      reset_filter(socket, id, field)
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_live_table_event("filter", %{"table_id" => id} = params, socket) do
@@ -1707,6 +1885,14 @@ defmodule PortalWeb.LiveTable do
       query_params
       |> delete_page_from_params(id)
       |> put_filter_to_params(id, filter)
+    end)
+  end
+
+  defp reset_filter(socket, id, field) do
+    update_query_params(socket, fn query_params ->
+      query_params
+      |> delete_page_from_params(id)
+      |> Map.reject(fn {key, _} -> String.starts_with?(key, "#{id}_filter[#{field}]") end)
     end)
   end
 

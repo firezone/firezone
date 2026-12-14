@@ -20,6 +20,7 @@ otel-instruments = { workspace = true }
 rand = { workspace = true }
 ringbuffer = { workspace = true }
 smallvec = { workspace = true }
+strum = { workspace = true, features = ["derive"] }
 stun_codec = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
