@@ -11,6 +11,8 @@ use std::{
 use subprocess::Exec;
 use tracing_subscriber::EnvFilter;
 
+#[cfg(target_os = "windows")]
+mod installs_update;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod tray_screenshot;
 
@@ -58,6 +60,9 @@ enum Cmd {
     Replicate6791,
     /// Assert the GUI quits on `--quit-after`. Needs access to the staging network, so CI can't run it.
     QuitsAfterTimeout,
+    /// Assert the Tunnel service installs the latest release. Leaves it installed.
+    #[cfg(target_os = "windows")]
+    InstallsUpdate,
     /// Photograph the tray menu with a resource submenu expanded.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     TrayScreenshot {
@@ -91,6 +96,8 @@ fn main() -> Result<()> {
         Cmd::HandsOffToFirstInstance => single_instance_test(&App::new()?)?,
         Cmd::Replicate6791 => replicate_6791(&App::new()?)?,
         Cmd::QuitsAfterTimeout => quits_after_timeout(&App::new()?)?,
+        #[cfg(target_os = "windows")]
+        Cmd::InstallsUpdate => installs_update::run(&App::new()?)?,
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         Cmd::TrayScreenshot { submenu, output } => tray_screenshot::capture(&submenu, &output)?,
     }
