@@ -22,22 +22,27 @@ pub(crate) struct Notifier {
 }
 
 impl Notifier {
-    pub(crate) fn new(current_version: Version, interval_in_seconds: u64) -> Self {
+    /// Unless `wait_randomly` is false, waits a random part of the interval before the first check.
+    pub(crate) fn new(
+        current_version: Version,
+        interval_in_seconds: u64,
+        wait_randomly: bool,
+    ) -> Self {
         let mut interval = tokio::time::interval(Duration::from_secs(interval_in_seconds));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+        let mut fsm = Checker::new(current_version);
+        if !wait_randomly {
+            fsm.state = State::CheckNetwork;
+            // Discard the first interval, which always elapses instantly
+            interval.reset();
+        }
+
         Self {
-            fsm: Checker::new(current_version),
+            fsm,
             interval,
             interval_in_seconds,
         }
-    }
-
-    /// Checks right away instead of after a random wait.
-    pub(crate) fn skip_random_wait(&mut self) {
-        self.fsm.state = State::CheckNetwork;
-        // Discard the first interval, which always elapses instantly
-        self.interval.reset();
     }
 
     /// Checks the website until the version to offer changes and returns it.

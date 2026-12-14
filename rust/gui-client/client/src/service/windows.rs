@@ -443,10 +443,7 @@ pub(crate) async fn check_for_updates() {
     }
 
     let interval_in_seconds = if debug_update_check { 30 } else { 86_400 };
-    let mut notifier = updates::Notifier::new(ours, interval_in_seconds);
-    if debug_update_check {
-        notifier.skip_random_wait();
-    }
+    let mut notifier = updates::Notifier::new(ours, interval_in_seconds, !debug_update_check);
     if let Some(version) = downloaded {
         notifier.offer(version);
     }
