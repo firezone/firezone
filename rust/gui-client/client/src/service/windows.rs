@@ -390,14 +390,14 @@ pub(crate) async fn install_downloaded_update(signals: &mut signals::Terminate) 
         return false;
     }
 
-    let result: Result<Option<std::process::Child>> = async {
+    let result = async {
         let Some(version) = delete_stale_downloads(&our_version()?).await? else {
             return Ok(None);
         };
         let msi = msi_path(&version)?;
         verify(msi.clone()).await?;
 
-        Ok(Some(install_update(&msi)?))
+        anyhow::Ok(Some(install_update(&msi)?))
     }
     .await;
     let mut msiexec = match result {
