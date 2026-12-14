@@ -72,6 +72,18 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+Write-Output "==> Checking only SYSTEM and Administrators can write to the tunnel service's log dir..."
+$logDirAcl = Get-Acl "$env:ProgramData\dev.firezone.client\data\logs"
+$writeRights = [Security.AccessControl.FileSystemRights]"Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership"
+$otherWriters = $logDirAcl.Access | Where-Object {
+    ($_.FileSystemRights -band $writeRights) -and
+    $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin "S-1-5-18", "S-1-5-32-544"
+}
+if (-not $logDirAcl.AreAccessRulesProtected -or $otherWriters) {
+    Write-Error "Tunnel service log dir has an unexpected DACL: $($logDirAcl.Sddl)"
+    exit 1
+}
+
 # `register-sparse.exe` (MSI deferred CA, runs as LocalSystem)
 # calls `ProvisionPackageForAllUsersAsync`, which returns success
 # before the AppX deployment service has finished syncing the

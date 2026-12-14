@@ -32,6 +32,8 @@ parking_lot = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 memchr = { workspace = true }
+otel-attributes = { workspace = true }
+strum = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 bufferpool = { workspace = true }
@@ -39,6 +41,8 @@ derive_more = { workspace = true, features = ["deref"] }
 futures = { workspace = true }
 ip-packet = { workspace = true }
 memchr = { workspace = true }
+otel-attributes = { workspace = true }
+strum = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 
 [lints]
