@@ -4,6 +4,9 @@
 .SYNOPSIS
 Adds the Firezone GUI Client to Intune as one Win32 app per architecture.
 
+If this script already added an app for an architecture, the new one supersedes it,
+so running it again with a newer version rolls that version out.
+
 .EXAMPLE
 ./New-FirezoneIntuneApp.ps1 -GroupId 00000000-0000-0000-0000-000000000000
 #>
@@ -20,6 +23,17 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Invoke-Graph([string]$Method, [string]$Uri, $Body) {
     Invoke-MgGraphRequest -Method $Method -Uri "beta/$Uri" -Body ($Body | ConvertTo-Json -Depth 10) -ContentType 'application/json'
+}
+
+function Get-PreviousApp([string]$Notes) {
+    $uri = "beta/deviceAppManagement/mobileApps?`$filter=isof('microsoft.graph.win32LobApp')"
+    $apps = while ($uri) {
+        $page = Invoke-MgGraphRequest -Uri $uri
+        $page.value
+        $uri = $page.'@odata.nextLink'
+    }
+    $apps | Where-Object { $_.notes -eq $Notes -and $_.committedContentVersion } |
+        Sort-Object createdDateTime | Select-Object -Last 1
 }
 
 function Wait-FileState([string]$Uri, [string]$State) {
@@ -47,6 +61,8 @@ Connect-MgGraph -Scopes 'DeviceManagementApps.ReadWrite.All' -NoWelcome
 
 $architectures = [ordered]@{ x86_64 = 'x64'; aarch64 = 'arm64' }
 foreach ($arch in $architectures.Keys) {
+    $notes = "Managed by New-FirezoneIntuneApp.ps1 ($arch)"
+    $previous = Get-PreviousApp $notes
     $name = "firezone-client-gui-windows_${Version}_$arch.intunewin"
     $package = Join-Path ([IO.Path]::GetTempPath()) $name
     $content = "$package.content"
@@ -73,9 +89,10 @@ foreach ($arch in $architectures.Keys) {
         publisher                      = 'Firezone'
         displayVersion                 = $Version
         informationUrl                 = 'https://www.firezone.dev/kb/install/windows'
+        notes                          = $notes
         fileName                       = $name
         setupFilePath                  = $info.SetupFile
-        installCommandLine             = 'msiexec /i firezone.msi /qn /norestart'
+        installCommandLine             = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1'
         uninstallCommandLine           = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1'
         installExperience              = @{ runAsAccount = 'system'; deviceRestartBehavior = 'basedOnReturnCode' }
         allowedArchitectures           = $architectures[$arch]
@@ -131,6 +148,19 @@ foreach ($arch in $architectures.Keys) {
         committedContentVersion = $contentVersion.id
     }
     Remove-Item $package, $content
+
+    if ($previous) {
+        Write-Output "==> Superseding $($previous.displayName) $($previous.displayVersion)..."
+        # Intune allows at most 11 apps in a supersedence graph, so only the newest two stay linked.
+        $null = Invoke-MgGraphRequest -Method POST -Uri "beta/deviceAppManagement/mobileApps/$($previous.id)/updateRelationships" -Body '{"relationships":[]}' -ContentType 'application/json'
+        $null = Invoke-Graph POST "$appUri/updateRelationships" @{
+            relationships = @(@{
+                    '@odata.type'    = '#microsoft.graph.mobileAppSupersedence'
+                    supersedenceType = 'update'
+                    targetId         = $previous.id
+                })
+        }
+    }
 
     if ($GroupId) {
         Write-Output "==> Assigning to group $GroupId as Required..."

@@ -1,6 +1,9 @@
-# Checks the Intune detection and uninstall scripts against an installed Firezone.
+# Checks the Intune scripts against an installed Firezone.
 
-param([Parameter(Mandatory)][string]$Version)
+param(
+    [Parameter(Mandatory)][string]$Version,
+    [Parameter(Mandatory)][string]$Msi
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -49,4 +52,25 @@ if ($installed.Count -ne 0) {
     Write-Error "Firezone is still registered as installed"
     exit 1
 }
-Write-Output "==> Detection and uninstall scripts work"
+
+Write-Output "==> Installing with install.ps1..."
+$package = New-Item -ItemType Directory "$env:RUNNER_TEMP\intune-package"
+Copy-Item "$intune\install.ps1" $package
+Copy-Item $Msi "$package\firezone.msi"
+Remove-ItemProperty "HKLM:\SOFTWARE\Policies\Firezone" -Name checkForUpdates -ErrorAction SilentlyContinue
+# Intune runs install commands from a 32-bit process.
+& "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$package\install.ps1"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "install.ps1 exited with $LASTEXITCODE"
+    exit 1
+}
+if (-not (Test-Detected $Version)) {
+    Write-Error "Firezone $Version is not detected after install.ps1"
+    exit 1
+}
+$policy = Get-ItemProperty "HKLM:\SOFTWARE\Policies\Firezone"
+if ($policy.checkForUpdates -ne 0) {
+    Write-Error "checkForUpdates is '$($policy.checkForUpdates)', expected 0"
+    exit 1
+}
+Write-Output "==> Intune scripts work"
