@@ -115,7 +115,7 @@ pub struct InitClient {
     pub account_slug: String,
     pub actor_name: String,
     /// When the session expires and the user has to sign in again.
-    #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
+    #[serde(with = "jiff::fmt::serde::timestamp::second::optional")]
     pub expires_at: Option<jiff::Timestamp>,
 }
 
@@ -449,6 +449,7 @@ mod tests {
             "authorizations": [],
             "account_slug": "acme",
             "actor_name": "Jane Doe",
+            "expires_at": null,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -487,6 +488,7 @@ mod tests {
             "authorizations": [],
             "account_slug": "acme",
             "actor_name": "Jane Doe",
+            "expires_at": null,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -507,6 +509,7 @@ mod tests {
             "relays": [],
             "authorizations": [],
             "actor_name": "Jane Doe",
+            "expires_at": null,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -526,6 +529,7 @@ mod tests {
             "authorizations": [],
             "account_slug": "acme",
             "actor_name": "Jane Doe",
+            "expires_at": null,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -564,6 +568,47 @@ mod tests {
     }
 
     #[test]
+    fn init_with_null_expires_at_has_no_expiry() {
+        let init = r#"{
+            "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
+            "resources": [],
+            "relays": [],
+            "authorizations": [],
+            "account_slug": "acme",
+            "actor_name": "Jane Doe",
+            "expires_at": null,
+            "flow_logs": {
+                "api_url": "https://flow-api.firezone.dev",
+                "upload_interval_secs": 60,
+                "upload_batch_size": 1000
+            }
+        }"#;
+
+        let init = serde_json::from_str::<InitClient>(init).unwrap();
+
+        assert_eq!(init.expires_at, None);
+    }
+
+    #[test]
+    fn init_without_expires_at_is_rejected() {
+        let init = r#"{
+            "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
+            "resources": [],
+            "relays": [],
+            "authorizations": [],
+            "account_slug": "acme",
+            "actor_name": "Jane Doe",
+            "flow_logs": {
+                "api_url": "https://flow-api.firezone.dev",
+                "upload_interval_secs": 60,
+                "upload_batch_size": 1000
+            }
+        }"#;
+
+        serde_json::from_str::<InitClient>(init).unwrap_err();
+    }
+
+    #[test]
     fn init_without_actor_name_is_rejected() {
         let init = r#"{
             "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
@@ -571,6 +616,7 @@ mod tests {
             "relays": [],
             "authorizations": [],
             "account_slug": "acme",
+            "expires_at": null,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -589,7 +635,8 @@ mod tests {
             "relays": [],
             "authorizations": [],
             "account_slug": "acme",
-            "actor_name": "Jane Doe"
+            "actor_name": "Jane Doe",
+            "expires_at": null
         }"#;
 
         serde_json::from_str::<InitClient>(init).unwrap_err();
@@ -797,6 +844,7 @@ mod tests {
                 },
                 "account_slug": "acme",
                 "actor_name": "Jane Doe",
+                "expires_at": null,
                 "relays": [],
                 "authorizations": [],
                 "resources": [
@@ -858,6 +906,7 @@ mod tests {
                 },
                 "account_slug": "acme",
                 "actor_name": "Jane Doe",
+                "expires_at": null,
                 "relays": [],
                 "authorizations": [],
                 "resources": [

@@ -1977,10 +1977,13 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   defp init(socket, resources, relays) do
+    expires_at = socket.assigns.subject.expires_at
+
     payload = %{
       flow_logs: flow_logs_config(),
       account_slug: socket.assigns.subject.account.slug,
       actor_name: socket.assigns.subject.actor.name,
+      expires_at: expires_at && DateTime.to_unix(expires_at, :second),
       resources: Views.Resource.render_many(resources, socket.assigns.client, protocol_version(socket)),
       authorizations: Views.PolicyAuthorization.render_many(socket.assigns.authorizations_cache),
       relays:
@@ -1991,8 +1994,6 @@ Relays.render(relays, relay_owner(socket)),
           | account: socket.assigns.subject.account
         })
     }
-
-    payload = maybe_put_expires_at(payload, socket.assigns.subject.expires_at)
 
     Protocol.push(socket, "init", protocol_extension(socket, :extend_init, payload))
   end
