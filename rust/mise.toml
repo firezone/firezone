@@ -15,7 +15,7 @@ auto_install = false
 "github:tauri-apps/tauri" = { version = "2.11.2", version_prefix = "tauri-cli-v" }
 "aqua:sigstore/cosign" = { version = "3.1.6", os = ["linux"] }
 "github:cargo-bins/cargo-binstall" = "1.28.0"
-"github:DevinR528/cargo-sort" = "2.1.4"
+"github:DevinR528/cargo-sort" = "2.1.5"
 
 [tools."github:EmbarkStudios/cargo-deny"]
 version = "0.19.4"
