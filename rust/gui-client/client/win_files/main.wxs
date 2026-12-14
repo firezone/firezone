@@ -127,6 +127,9 @@ product name and the bundle identifier. They must never change, or upgrades brea
             <Component Id="Path" Guid="587C91CE-FD9B-5807-B03A-12228500D029" Win64="$(var.Win64)">
                 <File Id="Path" Name="Firezone.exe" Source="$(var.TargetDir)\firezone-gui-client.exe" KeyPath="yes" Checksum="yes"/>
             </Component>
+            <Component Id="UpdateProgressExe" Guid="01EE77B4-2D25-4A4A-9CD8-E06AAD3AF28D" Win64="$(var.Win64)">
+                <File Id="UpdateProgressExeFile" Name="firezone-update-progress.exe" Source="$(var.TargetDir)\firezone-update-progress.exe" KeyPath="yes"/>
+            </Component>
             <Component Id="CMP_UninstallShortcut" Guid="*">
 
                 <Shortcut Id="UninstallShortcut"
@@ -198,6 +201,7 @@ product name and the bundle identifier. They must never change, or upgrades brea
             <ComponentRef Id="FirezoneClientTunnelService"/>
             <ComponentRef Id="SparsePackageMsix"/>
             <ComponentRef Id="RegisterSparseExe"/>
+            <ComponentRef Id="UpdateProgressExe"/>
             <ComponentRef Id="FirezoneCli"/>
         </Feature>
 

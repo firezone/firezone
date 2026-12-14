@@ -112,7 +112,6 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
 
     let config = gui::RunConfig {
         inject_faults: cli.inject_faults,
-        debug_update_check: cli.debug_update_check,
         smoke_test: cli
             .command
             .as_ref()
@@ -193,12 +192,6 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
 
             rt.block_on(deep_link::open(deep_link.url))
                 .context("Failed to open deep-link")?;
-
-            return Ok(());
-        }
-        #[cfg(target_os = "windows")]
-        Some(Cmd::UpdateProgress(UpdateProgressArgs { version, exe })) => {
-            firezone_gui_client::update_progress::run(version, exe)?;
 
             return Ok(());
         }
@@ -292,11 +285,6 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
 struct Cli {
-    /// If true, check for updates every 30 seconds and pretend our current version is 1.0.0, so we'll always show the notification dot.
-    ///
-    /// On Windows, ask the Tunnel service to check every 30 seconds instead; it compares with its real version.
-    #[arg(long, hide = true)]
-    debug_update_check: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 
@@ -414,21 +402,6 @@ enum Cmd {
     OpenTrayMenu,
     #[command(hide = true)]
     CloseTrayMenu,
-    /// Shows the progress of an update from a temporary copy of the executable.
-    ///
-    /// Runs no GUI, so it needs neither the package identity nor the Tunnel service.
-    #[cfg(target_os = "windows")]
-    #[command(hide = true)]
-    UpdateProgress(UpdateProgressArgs),
-}
-
-#[cfg(target_os = "windows")]
-#[derive(clap::Parser)]
-struct UpdateProgressArgs {
-    /// The version being installed.
-    version: semver::Version,
-    /// The installed executable to start once the update is done.
-    exe: std::path::PathBuf,
 }
 
 #[derive(clap::Parser)]

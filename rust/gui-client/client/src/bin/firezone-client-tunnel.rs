@@ -28,13 +28,18 @@ fn main() -> Result<()> {
 
     match cli.command {
         Cmd::Install => service::install(),
-        Cmd::Run => service::run(cli.log_dir, cli.dns_control),
+        Cmd::Run { debug_update_check } => {
+            service::run(cli.log_dir, cli.dns_control, debug_update_check)
+        }
         #[cfg(debug_assertions)]
         Cmd::RunInteractive {
             skip_peer_verification,
-        } => service::run_interactive(cli.dns_control, skip_peer_verification),
+            debug_update_check,
+        } => service::run_interactive(cli.dns_control, skip_peer_verification, debug_update_check),
         #[cfg(not(debug_assertions))]
-        Cmd::RunInteractive {} => service::run_interactive(cli.dns_control, false),
+        Cmd::RunInteractive { debug_update_check } => {
+            service::run_interactive(cli.dns_control, false, debug_update_check)
+        }
         Cmd::RunSmokeTest => service::run_smoke_test(),
     }
 }
@@ -65,13 +70,16 @@ pub struct Cli {
     partition: bin_shared::max_partition_time::MaxPartitionTimeArgs,
 }
 
-#[derive(clap::Subcommand, Default)]
+#[derive(clap::Subcommand)]
 enum Cmd {
     /// Needed to test the Tunnel service on aarch64 Windows,
     /// where the Tauri MSI bundler doesn't work yet
     Install,
-    #[default]
-    Run,
+    Run {
+        /// Pretend to be version 1.0.0 and check for updates every 30 seconds.
+        #[arg(long)]
+        debug_update_check: bool,
+    },
     /// Run the Tunnel service in an interactive terminal instead of as a
     /// background service. Used for local development and debugging.
     RunInteractive {
@@ -82,6 +90,9 @@ enum Cmd {
         #[cfg(debug_assertions)]
         #[arg(long)]
         skip_peer_verification: bool,
+        /// Pretend to be version 1.0.0 and check for updates every 30 seconds.
+        #[arg(long)]
+        debug_update_check: bool,
     },
     RunSmokeTest,
 }
@@ -105,6 +116,6 @@ mod tests {
         assert_eq!(actual.log_dir, Some(PathBuf::from("bogus_log_dir")));
 
         let actual = Cli::try_parse_from([EXE_NAME, "run"]).unwrap();
-        assert!(matches!(actual.command, Cmd::Run));
+        assert!(matches!(actual.command, Cmd::Run { .. }));
     }
 }

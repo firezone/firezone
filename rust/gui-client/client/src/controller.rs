@@ -64,7 +64,6 @@ pub struct Controller<I: GuiIntegration> {
     connected_as: Option<ConnectedAs>,
     quit_timeout: Option<Pin<Box<tokio::time::Sleep>>>,
     telemetry_allowed: bool,
-    updates_rx: Option<ReceiverStream<Option<updates::Release>>>,
     uptime: uptime::Tracker,
 
     gui_ipc_clients: BoxStream<
@@ -159,8 +158,6 @@ pub enum ControllerRequest {
     ResetConnlib,
     SetDeveloperSettingsUnlocked(bool),
     SetForceRelayedConnections(bool),
-    /// Asks the Tunnel service to check for updates now.
-    CheckForUpdates,
 }
 
 // The failure flags are all mutually exclusive
@@ -205,7 +202,6 @@ impl Status {
 enum EventloopTick {
     IpcMsg(Option<Result<service::ServerMsg>>),
     ControllerRequest(Option<ControllerRequest>),
-    UpdateNotification(Option<updates::Release>),
     NewInstanceLaunched(
         Option<
             Result<(
@@ -238,7 +234,6 @@ impl<I: GuiIntegration> Controller<I> {
         legacy_advanced_settings_path: PathBuf,
         log_filter_reloader: FilterReloadHandle,
         telemetry_allowed: bool,
-        updates_rx: mpsc::Receiver<Option<updates::Release>>,
         gui_ipc: ipc::Server,
     ) -> Result<()> {
         tracing::debug!("Starting new instance of `Controller`");
@@ -266,11 +261,6 @@ impl<I: GuiIntegration> Controller<I> {
         {
             tracing::warn!("Failed to apply start-on-login policy: {e:#}");
         }
-
-        let updates_rx = match mdm_settings.check_for_updates {
-            Some(true) | None => Some(ReceiverStream::new(updates_rx)),
-            Some(false) => None,
-        };
 
         telemetry::set_firezone_id(firezone_id);
 
@@ -328,7 +318,6 @@ impl<I: GuiIntegration> Controller<I> {
             connected_as: None,
             quit_timeout: None,
             telemetry_allowed,
-            updates_rx,
             uptime: Default::default(),
             gui_ipc_clients: stream::unfold(gui_ipc, |mut gui_ipc| async move {
                 let result = gui_ipc
@@ -385,9 +374,6 @@ impl<I: GuiIntegration> Controller<I> {
                 EventloopTick::ControllerRequest(None) => {
                     tracing::warn!("Controller channel closed, breaking main loop");
                     break;
-                }
-                EventloopTick::UpdateNotification(notification) => {
-                    self.handle_update_notification(notification)?
                 }
                 EventloopTick::NewInstanceLaunched(None) => {
                     return Err(anyhow!("GUI IPC socket closed"));
@@ -474,12 +460,6 @@ impl<I: GuiIntegration> Controller<I> {
 
             if let Poll::Ready(new_instance) = self.gui_ipc_clients.poll_next_unpin(cx) {
                 return Poll::Ready(EventloopTick::NewInstanceLaunched(new_instance));
-            }
-
-            if let Some(Poll::Ready(Some(notification))) =
-                self.updates_rx.as_mut().map(|rx| rx.poll_next_unpin(cx))
-            {
-                return Poll::Ready(EventloopTick::UpdateNotification(notification));
             }
 
             Poll::Pending
@@ -783,7 +763,6 @@ impl<I: GuiIntegration> Controller<I> {
                 self.refresh_ui_state();
             }
             ResetConnlib => self.send_ipc(&service::ClientMsg::ManualReset).await?,
-            CheckForUpdates => self.send_ipc(&service::ClientMsg::CheckForUpdates).await?,
             SetDeveloperSettingsUnlocked(unlocked) => {
                 self.developer_settings.unlocked = unlocked;
 
@@ -2340,15 +2319,15 @@ mod tests {
         mock_tunnel.send_hello().await;
 
         let release = updates::Release {
-            download_url: Url::parse(
-                "https://www.firezone.dev/dl/firezone-client-gui-windows/1.99.0/x86_64",
-            )
-            .unwrap(),
+            download_url: Some(
+                Url::parse("https://www.firezone.dev/dl/firezone-client-gui-windows/1.99.0/x86_64")
+                    .unwrap(),
+            ),
             version: semver::Version::new(1, 99, 0),
         };
-        test_controller
-            .updates_tx
-            .send(Some(release.clone()))
+        mock_tunnel
+            .tx
+            .send(&service::ServerMsg::UpdateReady(Some(release.clone())))
             .await
             .unwrap();
 
@@ -2367,10 +2346,7 @@ mod tests {
         mock_tunnel
             .tx
             .send(&service::ServerMsg::UpdateReady(Some(updates::Release {
-                download_url: Url::parse(
-                    "https://www.firezone.dev/dl/firezone-client-gui-windows/1.99.0/x86_64",
-                )
-                .unwrap(),
+                download_url: None,
                 version: semver::Version::new(1, 99, 0),
             })))
             .await
@@ -3014,7 +2990,6 @@ mod tests {
         join_handle: tokio::task::JoinHandle<Result<()>>,
         tunnel_server: ipc::Server,
         ctrl_tx: mpsc::Sender<ControllerRequest>,
-        updates_tx: mpsc::Sender<Option<updates::Release>>,
         integration: Arc<Mutex<MockIntegration>>,
         gui_id: u32,
         legacy_advanced_settings_path: PathBuf,
@@ -3444,7 +3419,6 @@ mod tests {
             let legacy_advanced_settings_path = settings_dir.path().join("advanced_settings.json");
 
             let (ctrl_tx, ctrl_rx) = mpsc::channel(16);
-            let (updates_tx, updates_rx) = mpsc::channel(16);
             let (_, log_filter_reloader) = logging::try_filter::<()>("debug").unwrap();
             let integration = Arc::new(Mutex::new(MockIntegration::default()));
 
@@ -3457,7 +3431,6 @@ mod tests {
                 legacy_advanced_settings_path.clone(),
                 log_filter_reloader,
                 false,
-                updates_rx,
                 gui_ipc_server,
             ));
 
@@ -3466,7 +3439,6 @@ mod tests {
                 integration,
                 tunnel_server: tunnel_ipc_server,
                 ctrl_tx,
-                updates_tx,
                 gui_id,
                 legacy_advanced_settings_path,
                 _settings_dir: settings_dir,

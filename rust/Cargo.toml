@@ -8,6 +8,7 @@ members = [
     "gui-client/gui-ipc-msg",
     "gui-client/ipc-protocol",
     "gui-client/package-identity",
+    "gui-client/update-progress",
     "headless-client",
     "libs/anyhow-ext",
     "libs/async-runtime",

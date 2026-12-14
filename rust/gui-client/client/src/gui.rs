@@ -198,11 +198,18 @@ impl GuiIntegration for TauriIntegration {
 
     #[cfg(not(target_os = "windows"))]
     fn show_update_notification(&self, release: updates::Release) -> Result<()> {
-        spawn_notification(
-            format!("Firezone {} available for download", release.version),
-            "Click here to download the new version".to_owned(),
-            Some(release.download_url),
-        );
+        match release.download_url {
+            Some(url) => spawn_notification(
+                format!("Firezone {} available for download", release.version),
+                "Click here to download the new version".to_owned(),
+                Some(url),
+            ),
+            None => spawn_notification(
+                format!("Firezone {} is available", release.version),
+                "Update it with your package manager".to_owned(),
+                None,
+            ),
+        }
 
         Ok(())
     }
@@ -285,7 +292,6 @@ impl GuiIntegration for TauriIntegration {
 
 pub struct RunConfig {
     pub inject_faults: bool,
-    pub debug_update_check: bool,
     pub smoke_test: bool,
     pub no_deep_links: bool,
     pub telemetry_allowed: bool,
@@ -338,9 +344,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             .await
             .context("Never received ready event from Tauri")?;
 
-        let (updates_tx, updates_rx) = mpsc::channel(1);
-
-        os::spawn_update_checker(updates_tx, ctlr_tx.clone(), config.debug_update_check);
+        tokio::spawn(updates::delete_legacy_version_file());
 
         if config.smoke_test {
             let ctlr_tx = ctlr_tx.clone();
@@ -422,7 +426,6 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             legacy_advanced_settings_path,
             reloader,
             config.telemetry_allowed,
-            updates_rx,
             gui_ipc,
         ));
 

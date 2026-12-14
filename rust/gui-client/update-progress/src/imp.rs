@@ -1,8 +1,3 @@
-//! A window that shows the progress of an update the Tunnel service installs.
-//!
-//! It runs from a temporary copy of `Firezone.exe` because the installer replaces the original.
-//! It starts the installed `Firezone.exe` once the installer is done.
-
 use anyhow::{Context as _, Result};
 use semver::Version;
 use std::{
@@ -34,57 +29,9 @@ use windows_service::{
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 
-/// Prefix of the directories in `%TEMP%` that hold the copies.
-const COPY_DIR_PREFIX: &str = "firezone-update-";
 const TUNNEL_SERVICE_NAME: &str = "FirezoneClientTunnelService";
 /// How long the installer may take before we report a failure.
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
-
-/// Copies the running executable into a new directory in `%TEMP%`.
-pub fn copy_current_exe() -> Result<PathBuf> {
-    let exe = std::env::current_exe().context("Failed to get the current executable")?;
-    let dir = std::env::temp_dir().join(format!("{COPY_DIR_PREFIX}{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&dir).with_context(|| format!("Failed to create `{}`", dir.display()))?;
-    let copy = dir.join(exe.file_name().context("Executable has no file name")?);
-    std::fs::copy(&exe, &copy)
-        .with_context(|| format!("Failed to copy `{}` to `{}`", exe.display(), copy.display()))?;
-
-    Ok(copy)
-}
-
-/// Starts `copy` to show the progress of installing `version` over the running executable.
-pub fn spawn(copy: &Path, version: &Version) -> Result<()> {
-    let exe = std::env::current_exe().context("Failed to get the current executable")?;
-    std::process::Command::new(copy)
-        .arg("update-progress")
-        .arg(version.to_string())
-        .arg(exe)
-        .spawn()
-        .with_context(|| format!("Failed to start `{}`", copy.display()))?;
-
-    Ok(())
-}
-
-/// Deletes the copies of earlier updates.
-pub fn delete_leftover_copies() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(COPY_DIR_PREFIX)
-        {
-            continue;
-        }
-
-        if let Err(e) = std::fs::remove_dir_all(entry.path()) {
-            tracing::debug!(path = %entry.path().display(), "Failed to delete update copy: {e}");
-        }
-    }
-}
 
 /// Shows the progress of installing `version` until the installer is done, then starts `exe`.
 pub fn run(version: Version, exe: PathBuf) -> Result<()> {
@@ -95,9 +42,7 @@ pub fn run(version: Version, exe: PathBuf) -> Result<()> {
         started: Instant::now(),
     };
 
-    if let Err(e) = show_dialog(&mut progress) {
-        tracing::warn!("Failed to show update progress: {e:#}");
-
+    if show_dialog(&mut progress).is_err() {
         while !progress.stage.is_done() {
             std::thread::sleep(Duration::from_secs(1));
             progress.poll();
@@ -173,7 +118,6 @@ impl Progress {
             return None;
         }
 
-        tracing::debug!(?stage, "Update progressed");
         self.stage = stage;
 
         Some(stage)
@@ -188,17 +132,12 @@ fn observe(exe: &Path) -> Observation {
     match state {
         Ok(status) if status.current_state == ServiceState::Running => {
             Observation::ServiceRunning {
-                installed: file_version(exe)
-                    .inspect_err(|e| tracing::debug!("Failed to read installed version: {e:#}"))
-                    .ok(),
+                installed: file_version(exe).ok(),
             }
         }
         Ok(_) => Observation::ServiceStopped,
         // The installer removes and re-creates the service.
-        Err(e) => {
-            tracing::trace!("Failed to query the Tunnel service: {e}");
-            Observation::ServiceStopped
-        }
+        Err(_) => Observation::ServiceStopped,
     }
 }
 

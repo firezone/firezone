@@ -19,6 +19,7 @@ pnpm exec vite build
 # loads the Vite dev server instead.
 cargo build --release -p firezone-gui-client --features tauri/custom-protocol
 cargo build --release -p firezone-cli
+cargo build --release -p firezone-update-progress
 
 case "$OSTYPE" in
 linux*)
@@ -40,6 +41,7 @@ msys* | cygwin*)
         "$release/firezone-gui-client.exe" \
         "$release/firezone-client-tunnel.exe" \
         "$release/register-sparse.exe" \
+        "$release/firezone-update-progress.exe" \
         "$release/firezone-cli.exe"
 
     # The sparse MSIX that gives the app its package identity, picked up by WiX.

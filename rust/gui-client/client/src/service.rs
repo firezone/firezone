@@ -84,10 +84,6 @@ pub enum ClientMsg {
     StartTelemetry {
         release: String,
     },
-    /// Check for updates now instead of at the next scheduled check.
-    ///
-    /// Ignored while a check is already pending.
-    CheckForUpdates,
     /// Install the downloaded update announced by [`ServerMsg::UpdateReady`].
     ///
     /// Answered with [`ServerMsg::InstallUpdateStarted`] once the installer runs, or with
@@ -161,6 +157,73 @@ impl ServerMsg {
     }
 }
 
+/// Announces newer releases in `ready` once they are ready to install.
+///
+/// Returns without checking if the `checkForUpdates` policy is off or Nix installed us.
+///
+/// With `debug_update_check`, pretends to be version 1.0.0 and checks every 30 seconds.
+async fn check_for_updates(
+    ready: tokio::sync::watch::Sender<Option<updates::Release>>,
+    debug_update_check: bool,
+) {
+    let (ours, interval_in_seconds) = match debug_update_check {
+        true => (semver::Version::new(1, 0, 0), 30),
+        false => match updates::current_version() {
+            Ok(ours) => (ours, 86_400),
+            Err(e) => {
+                tracing::error!("{e:#}");
+                return;
+            }
+        },
+    };
+    let downloaded = platform::delete_stale_downloads(&ours)
+        .await
+        .inspect_err(|e| tracing::debug!("Failed to delete stale updates: {e:#}"))
+        .ok()
+        .flatten();
+
+    match load_mdm_settings() {
+        Ok(mdm_settings) if mdm_settings.check_for_updates == Some(false) => {
+            tracing::debug!("Update checks are disabled by policy");
+            return;
+        }
+        Ok(_) => {}
+        Err(e) => tracing::debug!("Failed to read MDM policy: {e:#}"),
+    }
+    if updates::is_installed_by_nix() {
+        tracing::debug!("Not checking for updates, Nix manages our version");
+        return;
+    }
+
+    let mut notifier = updates::Notifier::new(ours, interval_in_seconds);
+    if let Some(version) = downloaded {
+        match updates::release(version) {
+            Ok(release) => notifier.offer(release),
+            Err(e) => tracing::debug!("{e:#}"),
+        }
+    }
+
+    loop {
+        match notifier.next().await {
+            Some(release) => match platform::download_update(&release).await {
+                Ok(()) => {
+                    ready.send_replace(Some(release));
+                }
+                Err(e) => {
+                    tracing::debug!(version = %release.version, "Failed to download update: {e:#}");
+                    notifier.retry();
+                }
+            },
+            None => {
+                ready.send_replace(None);
+                if let Err(e) = platform::delete_downloads().await {
+                    tracing::debug!("{e:#}");
+                }
+            }
+        }
+    }
+}
+
 /// Run the Tunnel service and terminate gracefully if we catch a terminate signal
 ///
 /// If an IPC client is connected when we catch a terminate signal, we send the
@@ -170,6 +233,7 @@ async fn ipc_listen(
     log_filter_reloader: &FilterReloadHandle,
     socket_id: SocketId,
     signals: &mut signals::Terminate,
+    debug_update_check: bool,
 ) -> Result<()> {
     // Create the device ID and Tunnel service config dir if needed
     // This also gives the GUI a safe place to put the log filter config
@@ -218,8 +282,7 @@ async fn ipc_listen(
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     let (update_tx, update_rx) = tokio::sync::watch::channel(None);
-    let (check_for_updates_tx, check_for_updates_rx) = tokio::sync::mpsc::channel(1);
-    tokio::spawn(platform::check_for_updates(update_tx, check_for_updates_rx));
+    tokio::spawn(check_for_updates(update_tx, debug_update_check));
 
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
@@ -231,7 +294,6 @@ async fn ipc_listen(
             log_filter_reloader,
             &metrics_exporter,
             update_rx.clone(),
-            check_for_updates_tx.clone(),
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -305,7 +367,6 @@ struct Handler<'a> {
     update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
     update_ready_changes: BoxStream<'static, Option<updates::Release>>,
     update_install: Option<BoxFuture<'static, Result<()>>>,
-    check_for_updates: tokio::sync::mpsc::Sender<()>,
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
@@ -500,7 +561,6 @@ impl<'a> Handler<'a> {
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
         mut update_ready: tokio::sync::watch::Receiver<Option<updates::Release>>,
-        check_for_updates: tokio::sync::mpsc::Sender<()>,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -604,7 +664,6 @@ impl<'a> Handler<'a> {
             .boxed(),
             update_ready,
             update_install: None,
-            check_for_updates,
             tun_device,
             dns_notifier,
             network_notifier,
@@ -975,11 +1034,6 @@ impl<'a> Handler<'a> {
                     analytics::identify(release, None, None, None);
                 }
             }
-            ClientMsg::CheckForUpdates => {
-                if let Err(e) = self.check_for_updates.try_send(()) {
-                    tracing::debug!("Not checking for updates now: {e}");
-                }
-            }
             ClientMsg::InstallUpdate => {
                 if self.update_install.is_some() {
                     tracing::debug!("Already installing an update");
@@ -1172,7 +1226,11 @@ impl<'a> Handler<'a> {
 ///
 /// Mostly used for debugging, but also handy for running a release build
 /// interactively, hence it remains available in release builds.
-pub fn run_interactive(dns_control: DnsControlMethod, skip_peer_verification: bool) -> Result<()> {
+pub fn run_interactive(
+    dns_control: DnsControlMethod,
+    skip_peer_verification: bool,
+    debug_update_check: bool,
+) -> Result<()> {
     let log_filter_reloader = logging::setup_stdout()?;
     tracing::info!(
         arch = std::env::consts::ARCH,
@@ -1206,6 +1264,7 @@ pub fn run_interactive(dns_control: DnsControlMethod, skip_peer_verification: bo
         &log_filter_reloader,
         SocketId::Tunnel,
         &mut signals,
+        debug_update_check,
     ))
 }
 
@@ -1257,7 +1316,6 @@ pub fn run_smoke_test() -> Result<()> {
             &log_filter_reloader,
             &metrics_exporter,
             tokio::sync::watch::channel(None).1,
-            tokio::sync::mpsc::channel(1).0,
         )
         .await?
         .run(&mut signals)
@@ -1290,6 +1348,7 @@ mod tests {
                 &log_filter_reloader,
                 id,
                 &mut signals,
+                false,
             )
             .await
         });

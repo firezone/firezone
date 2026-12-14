@@ -1,4 +1,4 @@
-use crate::updates::{self, Release};
+use crate::updates::Release;
 use anyhow::{Context as _, Result};
 use bin_shared::DnsControlMethod;
 use futures::channel::mpsc;
@@ -249,9 +249,18 @@ fn uninstall_tunnel_service(
 /// Cross-platform entry point for systemd / Windows services
 ///
 /// Linux uses the CLI args from here, Windows does not
-pub fn run(_log_dir: Option<PathBuf>, _dns_control: DnsControlMethod) -> Result<()> {
+pub fn run(
+    _log_dir: Option<PathBuf>,
+    _dns_control: DnsControlMethod,
+    debug_update_check: bool,
+) -> Result<()> {
+    DEBUG_UPDATE_CHECK.store(debug_update_check, std::sync::atomic::Ordering::Relaxed);
     windows_service::service_dispatcher::start(SERVICE_NAME, run_service_ffi).context("windows_service::service_dispatcher failed. This isn't running in an interactive terminal, right?")
 }
+
+/// Passes `--debug-update-check` from the command line to [`run_service`].
+static DEBUG_UPDATE_CHECK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 // Generates `run_service_ffi` from `service_run`
 windows_service::define_windows_service!(run_service_ffi, run_service);
@@ -347,6 +356,7 @@ fn run_service(arguments: Vec<OsString>) {
             &log_filter_reloader,
             SocketId::Tunnel,
             &mut signals,
+            DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed),
         ))
         .inspect_err(|e| tracing::error!("Tunnel service failed: {e:#}"));
 
@@ -363,84 +373,6 @@ fn run_service(arguments: Vec<OsString>) {
     });
 
     rt.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
-}
-
-/// Downloads newer releases once Firezone's signature on them is verified and announces them in `ready`.
-///
-/// Returns without checking if the `checkForUpdates` policy is off.
-///
-/// Each message on `check_now` starts a check right away, unless one is already pending.
-pub(crate) async fn check_for_updates(
-    ready: tokio::sync::watch::Sender<Option<Release>>,
-    mut check_now: tokio::sync::mpsc::Receiver<()>,
-) {
-    let ours = match updates::current_version() {
-        Ok(ours) => ours,
-        Err(e) => {
-            tracing::error!("{e:#}");
-            return;
-        }
-    };
-    let downloaded = delete_stale_downloads(&ours)
-        .await
-        .inspect_err(|e| tracing::debug!("Failed to delete stale updates: {e:#}"))
-        .ok()
-        .flatten();
-
-    match crate::settings::load_mdm_settings() {
-        Ok(mdm_settings) if mdm_settings.check_for_updates == Some(false) => {
-            tracing::debug!("Update checks are disabled by policy");
-            return;
-        }
-        Ok(_) => {}
-        Err(e) => tracing::debug!("Failed to read MDM policy: {e:#}"),
-    }
-
-    let mut notifier = updates::Notifier::new(ours, 86_400);
-    if let Some(version) = downloaded {
-        match updates::release(version) {
-            Ok(release) => notifier.offer(release),
-            Err(e) => tracing::debug!("{e:#}"),
-        }
-    }
-
-    loop {
-        let next = match futures::future::select(
-            std::pin::pin!(notifier.next()),
-            std::pin::pin!(check_now.recv()),
-        )
-        .await
-        {
-            futures::future::Either::Left((next, _)) => Some(next),
-            futures::future::Either::Right(_) => None,
-        };
-        let Some(next) = next else {
-            tracing::debug!("Checking for updates now");
-            notifier.check_now();
-            continue;
-        };
-
-        match next {
-            Some(release) => match download_update(&release).await {
-                Ok(()) => {
-                    ready.send_replace(Some(release));
-                }
-                Err(e) => {
-                    tracing::debug!(version = %release.version, "Failed to download update: {e:#}");
-                    notifier.retry();
-                }
-            },
-            None => {
-                ready.send_replace(None);
-                if let Err(e) = delete_update_dir().await {
-                    tracing::debug!("{e:#}");
-                }
-            }
-        }
-
-        // Requests that arrived while we downloaded are answered by the check we just did.
-        while check_now.try_recv().is_ok() {}
-    }
 }
 
 /// Verifies the downloaded MSI of `release` once more and starts `msiexec` to install it.
@@ -481,7 +413,7 @@ fn msi_path(version: &Version) -> Result<PathBuf> {
 }
 
 /// Deletes downloaded MSIs that are not newer than `ours` and returns the version of the one that is.
-async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
+pub(crate) async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
     let dir = update_dir()?;
     let mut entries = match tokio::fs::read_dir(&dir).await {
         Ok(entries) => entries,
@@ -509,22 +441,26 @@ async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
 }
 
 /// Downloads the MSI of `release` unless a verified copy is already there.
-async fn download_update(release: &Release) -> Result<()> {
+pub(crate) async fn download_update(release: &Release) -> Result<()> {
     let msi = msi_path(&release.version)?;
     if matches!(tokio::fs::try_exists(&msi).await, Ok(true)) && verify(msi.clone()).await.is_ok() {
         tracing::debug!(version = %release.version, "Update is already downloaded");
         return Ok(());
     }
 
-    delete_update_dir().await?;
+    delete_downloads().await?;
     let dir = update_dir()?;
     tokio::fs::create_dir(&dir)
         .await
         .with_context(|| format!("Failed to create `{}`", dir.display()))?;
 
-    download(&release.download_url, &msi)
+    let url = release
+        .download_url
+        .as_ref()
+        .context("Release has no download URL")?;
+    download(url, &msi)
         .await
-        .with_context(|| format!("Failed to download `{}`", release.download_url))?;
+        .with_context(|| format!("Failed to download `{url}`"))?;
     verify(msi).await?;
 
     tracing::info!(version = %release.version, "Downloaded update");
@@ -532,7 +468,7 @@ async fn download_update(release: &Release) -> Result<()> {
     Ok(())
 }
 
-async fn delete_update_dir() -> Result<()> {
+pub(crate) async fn delete_downloads() -> Result<()> {
     let dir = update_dir()?;
     match tokio::fs::remove_dir_all(&dir).await {
         Ok(()) => {}

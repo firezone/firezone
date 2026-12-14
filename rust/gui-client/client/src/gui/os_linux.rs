@@ -35,21 +35,6 @@ pub(crate) fn notification_app_id() -> String {
     "Firezone".to_owned()
 }
 
-/// Checks for updates in the GUI.
-///
-/// The checker always runs; the controller enforces the `checkForUpdates`
-/// MDM policy once it receives the authoritative settings over IPC.
-pub(crate) fn spawn_update_checker(
-    updates_tx: tokio::sync::mpsc::Sender<Option<crate::updates::Release>>,
-    _: tokio::sync::mpsc::Sender<crate::controller::ControllerRequest>,
-    debug_mode: bool,
-) {
-    tokio::spawn(async move {
-        let Err(error) = crate::updates::checker_task(updates_tx, debug_mode).await;
-        tracing::error!("Error in updates::checker_task: {error:#}");
-    });
-}
-
 pub(crate) fn copy_for_update_progress() -> anyhow::Result<std::path::PathBuf> {
     anyhow::bail!("Installing updates is only supported on Windows")
 }

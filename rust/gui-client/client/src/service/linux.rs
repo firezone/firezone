@@ -8,7 +8,11 @@ use client_ipc::SocketId;
 /// Cross-platform entry point for systemd / Windows services
 ///
 /// Linux uses the CLI args from here, Windows does not
-pub fn run(log_dir: Option<PathBuf>, dns_control: DnsControlMethod) -> Result<()> {
+pub fn run(
+    log_dir: Option<PathBuf>,
+    dns_control: DnsControlMethod,
+    debug_update_check: bool,
+) -> Result<()> {
     let (_handle, log_filter_reloader, _flow_log_guard, _cleanup) =
         crate::logging::setup_tunnel(log_dir)?;
     if !elevation_check()? {
@@ -23,6 +27,7 @@ pub fn run(log_dir: Option<PathBuf>, dns_control: DnsControlMethod) -> Result<()
         &log_filter_reloader,
         SocketId::Tunnel,
         &mut signals,
+        debug_update_check,
     ))
     .inspect_err(|e| tracing::error!("IPC service failed: {e:#}"))?;
 
@@ -42,12 +47,21 @@ pub fn install() -> Result<()> {
     bail!("`install_ipc_service` not implemented and not needed on Linux")
 }
 
-/// Does nothing, the GUI checks for updates itself.
+/// Does nothing, the Tunnel service only installs updates on Windows.
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn check_for_updates(
-    _: tokio::sync::watch::Sender<Option<crate::updates::Release>>,
-    _: tokio::sync::mpsc::Receiver<()>,
-) {
+pub(crate) async fn delete_stale_downloads(_: &semver::Version) -> Result<Option<semver::Version>> {
+    Ok(None)
+}
+
+/// Does nothing, the GUI links to the download instead.
+#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
+pub(crate) async fn download_update(_: &crate::updates::Release) -> Result<()> {
+    Ok(())
+}
+
+#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
+pub(crate) async fn delete_downloads() -> Result<()> {
+    Ok(())
 }
 
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]

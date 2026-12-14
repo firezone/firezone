@@ -127,8 +127,7 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
                     .await?;
             }
             // The real service has no reply for these either.
-            ClientMsg::CheckForUpdates
-            | ClientMsg::SetAdditionalHostCandidates(_)
+            ClientMsg::SetAdditionalHostCandidates(_)
             | ClientMsg::SetInternetResourceState(_)
             | ClientMsg::ManualReset
             | ClientMsg::SetForceRelayedConnections(_)

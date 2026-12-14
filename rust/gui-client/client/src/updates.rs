@@ -5,14 +5,14 @@ use rand::RngExt as _;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{str::FromStr, time::Duration};
-use tokio::sync::mpsc;
 
 const BASE_URL: &str = "https://www.firezone.dev";
 
 /// GUI-friendly release struct
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Release {
-    pub download_url: url::Url,
+    /// `None` if the package manager updates Firezone.
+    pub download_url: Option<url::Url>,
     pub version: Version,
 }
 
@@ -20,25 +20,6 @@ pub struct Release {
 #[derive(Debug, Deserialize)]
 struct ApiReleasesResponse {
     gui: Version,
-}
-
-/// Periodically checks the website for newer releases and notifies the GUI.
-///
-/// The last version we notified about is only kept in memory, so the user
-/// is reminded about a pending update once per GUI session.
-pub async fn checker_task(ctlr_tx: mpsc::Sender<Option<Release>>, debug_mode: bool) -> Result<!> {
-    delete_legacy_version_file().await;
-
-    let mut notifier = if debug_mode {
-        Notifier::new(Version::new(1, 0, 0), 30)
-    } else {
-        Notifier::new(current_version()?, 86_400)
-    };
-
-    loop {
-        let notification = notifier.next().await;
-        ctlr_tx.send(notification).await?;
-    }
 }
 
 /// Checks the website for newer releases on a schedule.
@@ -91,20 +72,11 @@ impl Notifier {
     }
 
     /// Offers `release` as if a check had just found it.
-    #[cfg_attr(not(target_os = "windows"), expect(dead_code))]
     pub(crate) fn offer(&mut self, release: Release) {
         self.fsm.handle_check(release);
     }
 
-    /// Checks right away and a full interval after that.
-    #[cfg_attr(not(target_os = "windows"), expect(dead_code))]
-    pub(crate) fn check_now(&mut self) {
-        self.fsm.state = State::CheckNetwork;
-        self.interval.reset();
-    }
-
     /// Returns the last release again after the next check, even if it is unchanged.
-    #[cfg_attr(not(target_os = "windows"), expect(dead_code))]
     pub(crate) fn retry(&mut self) {
         self.fsm.notification = None;
     }
@@ -112,7 +84,7 @@ impl Notifier {
 
 /// Deletes the file where previous versions persisted the last version we notified about.
 // TODO: Remove this after a few releases.
-async fn delete_legacy_version_file() {
+pub(crate) async fn delete_legacy_version_file() {
     let Some(path) = known_dirs::session().map(|dir| dir.join("latest_version_seen.txt")) else {
         return;
     };
@@ -236,12 +208,16 @@ pub(crate) async fn check() -> Result<Release> {
 
 /// Returns the release of the given version for this platform.
 pub(crate) fn release(version: Version) -> Result<Release> {
-    let download_url = download_url_for(
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        package_suffix(),
-        &version,
-    )?;
+    let download_url = (!is_installed_from_repository())
+        .then(|| {
+            download_url_for(
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                package_suffix(),
+                &version,
+            )
+        })
+        .transpose()?;
 
     Ok(Release {
         download_url,
@@ -284,6 +260,58 @@ fn package_suffix() -> &'static str {
 #[cfg(not(target_os = "linux"))]
 fn package_suffix() -> &'static str {
     ""
+}
+
+/// Whether Nix installed us, in which case Nix also manages our version.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_installed_by_nix() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.starts_with("/nix/store"))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn is_installed_by_nix() -> bool {
+    false
+}
+
+/// Whether apt, dnf or zypper is configured to install Firezone from our package repository.
+#[cfg(target_os = "linux")]
+fn is_installed_from_repository() -> bool {
+    const DIRS: [&str; 3] = [
+        "/etc/apt/sources.list.d",
+        "/etc/yum.repos.d",
+        "/etc/zypp/repos.d",
+    ];
+    const EXTENSIONS: [&str; 3] = ["list", "sources", "repo"];
+
+    let configs = DIRS
+        .into_iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| EXTENSIONS.iter().any(|e| ext == *e))
+        });
+
+    std::iter::once(std::path::PathBuf::from("/etc/apt/sources.list"))
+        .chain(configs)
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .any(|config| mentions_repository(&config))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_installed_from_repository() -> bool {
+    false
+}
+
+/// Whether a package manager config refers to our package repository outside of a comment.
+#[cfg(target_os = "linux")]
+fn mentions_repository(config: &str) -> bool {
+    config
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with('#'))
+        .any(|line| line.contains("artifacts.firezone.dev"))
 }
 
 /// Whether the given [`os-release`] contents describe an RPM-based distribution.
@@ -393,7 +421,7 @@ mod tests {
         ))
         .unwrap();
         Release {
-            download_url,
+            download_url: Some(download_url),
             version,
         }
     }
@@ -457,5 +485,29 @@ mod tests {
         assert!(!is_rpm_based("ID=ubuntu\nID_LIKE=debian\n"));
         assert!(!is_rpm_based("ID=debian\n"));
         assert!(!is_rpm_based(""));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn repository_detection() {
+        // `/etc/apt/sources.list.d/firezone.list`
+        assert!(mentions_repository(
+            "deb [signed-by=/etc/apt/keyrings/firezone.gpg] https://artifacts.firezone.dev/apt/ stable main\n"
+        ));
+        // `/etc/apt/sources.list.d/firezone.sources`
+        assert!(mentions_repository(
+            "Types: deb\nURIs: https://artifacts.firezone.dev/apt/\nSuites: stable\nComponents: main\n"
+        ));
+        // `/etc/yum.repos.d/firezone.repo`
+        assert!(mentions_repository(
+            "[firezone]\nname=Firezone\nbaseurl=https://artifacts.firezone.dev/rpm/$basearch/\nenabled=1\n"
+        ));
+
+        assert!(!mentions_repository(
+            "# deb https://artifacts.firezone.dev/apt/ stable main\n"
+        ));
+        assert!(!mentions_repository(
+            "deb http://archive.ubuntu.com/ubuntu noble main\n"
+        ));
     }
 }
