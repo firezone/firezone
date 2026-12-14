@@ -8,7 +8,7 @@ workflows:
         - 'azure/login@v3.1.0'
     '.github/workflows/_codeql.yml':
         - 'actions/checkout@v7.0.1'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
     '.github/workflows/_collect_images.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -20,7 +20,7 @@ workflows:
         - 'docker/login-action@v4.8.0'
         - 'docker/metadata-action@v6.2.0'
         - 'docker/setup-buildx-action@v4.4.1'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/_elixir.yml':
         - 'actions/cache@v6.1.0'
@@ -29,7 +29,7 @@ workflows:
         - 'chetan/git-restore-mtime-action@v2.3'
         - 'coverallsapp/github-action@v2.3.8'
         - 'dorny/test-reporter@v3.2.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'oasdiff/oasdiff-action@v0.1.23'
     '.github/workflows/_gateway.yml':
@@ -37,7 +37,7 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'azure/login@v3.1.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'release-drafter/release-drafter@v7.11.0'
@@ -50,7 +50,7 @@ workflows:
         - 'actions/setup-node@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'azure/login@v3.1.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'pnpm/action-setup@v6.1.1'
@@ -76,7 +76,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'android-actions/setup-android@v4.0.4'
         - 'coverallsapp/github-action@v2.3.8'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'google-github-actions/auth@v3.0.0'
         - 'gradle/actions@v6.4.1'
         - 'jdx/mise-action@v5.3.0'
@@ -114,7 +114,7 @@ workflows:
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
@@ -127,7 +127,7 @@ workflows:
         - 'docker/metadata-action@v6.2.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'docker/setup-qemu-action@v4.4.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/_rust.yml':
         - 'actions/cache@v6.1.0'
@@ -136,7 +136,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'bencherdev/bencher@v0.6.18'
         - 'coverallsapp/github-action@v2.3.8'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'reactivecircus/android-emulator-runner@v2.38.0'
@@ -145,7 +145,7 @@ workflows:
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'amannn/action-semantic-pull-request@v6.1.1'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'lycheeverse/lychee-action@v2.9.0'
     '.github/workflows/_swift.yml':
@@ -155,7 +155,7 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'coverallsapp/github-action@v2.3.8'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'matbour/setup-sentry-cli@v3.0.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
@@ -164,7 +164,7 @@ workflows:
     '.github/workflows/_winget.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/apple-reviewer-screenshot.yml':
         - 'actions/cache@v6.1.0'
@@ -173,7 +173,7 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'firezone/actions@f92afb7395591f2205bdcfd42b975c8dcf51bb6b'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
@@ -187,7 +187,7 @@ workflows:
         - 'bats-core/bats-action@4.1.0'
         - 'coverallsapp/github-action@v2.3.8'
         - 'firezone/actions@958a4363f2131ea1333f06a69c3f0641f40fa1a4'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/claude.yml':
         - 'actions/checkout@v7.0.1'
@@ -206,7 +206,7 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'firezone/actions@958a4363f2131ea1333f06a69c3f0641f40fa1a4'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
@@ -217,7 +217,7 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'firezone/actions@958a4363f2131ea1333f06a69c3f0641f40fa1a4'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
@@ -238,13 +238,13 @@ workflows:
     '.github/workflows/submit-android-release.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'google-github-actions/auth@v3.0.0'
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/submit-apple-release.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
 dependencies:
     'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9':
@@ -388,9 +388,9 @@ dependencies:
         repo_id: 273043452
         uses:
             - 'actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f'
-    'github/codeql-action@v4.39.5':
-        ref: 'v4.39.5'
-        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
+    'github/codeql-action@v4.39.6':
+        ref: 'v4.39.6'
+        commit: 'sha1-819595899d1cfe1cc8699600736abce75d59edb3'
         owner_id: 9919
         repo_id: 259445878
     'google-github-actions/auth@v3.0.0':

@@ -22,7 +22,6 @@ use std::{
 use std::{future, iter, mem};
 use tokio::sync::{mpsc, watch};
 use tun::Tun;
-use tunnel::DropReason;
 use tunnel::messages::client::{
     Authorization, AuthorizationCreated, AuthorizationCreationFailed, ClientDeviceAccessAuthorized,
     ClientDeviceAccessDenied, ClientIceCandidateError, ClientIceCandidates, ClientRejectAccess,
@@ -32,6 +31,7 @@ use tunnel::messages::client::{
 };
 use tunnel::messages::{IngestToken, RelaysPresence, SnownetCapabilities};
 use tunnel::{ClientEvent, ClientTunnel, DnsResourceRecord, IpConfig, TunConfig, TunnelError};
+use tunnel::{DropReason, ResetReason};
 
 /// In-memory cache for DNS resource records.
 ///
@@ -85,7 +85,7 @@ pub struct Eventloop {
 
 /// Commands that can be sent to the [`Eventloop`].
 pub enum Command {
-    Reset(String),
+    Reset(ResetReason),
     Stop,
     SetDns(Vec<IpAddr>),
     SetTun(Box<dyn Tun>),
@@ -305,9 +305,9 @@ impl Eventloop {
 
                 if late_by >= Duration::from_secs(30) {
                     let result = self
-                        .handle_eventloop_command(Command::Reset(format!(
-                            "event loop ran {late_by:.0?} late"
-                        )))
+                        .handle_eventloop_command(Command::Reset(ResetReason::EventLoopLate {
+                            late_by,
+                        }))
                         .await?;
 
                     return Ok(result);
@@ -400,7 +400,7 @@ impl Eventloop {
                 tunnel.set_tun(tun);
             }
             Command::Reset(reason) => {
-                self.reset_tunnel(|tunnel, now| tunnel.reset(&reason, now))
+                self.reset_tunnel(|tunnel, now| tunnel.reset(reason, now))
                     .await?;
             }
         }
