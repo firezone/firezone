@@ -48,9 +48,7 @@ mod platform;
 #[path = "service/macos.rs"]
 mod platform;
 
-#[cfg(target_os = "windows")]
-pub use platform::enable_debug_update_check;
-pub use platform::{elevation_check, install, run};
+pub use platform::{elevation_check, enable_debug_update_check, install, run};
 
 #[cfg(target_os = "windows")]
 pub(crate) use platform::ProcessToken;
@@ -204,12 +202,10 @@ async fn ipc_listen(
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     // Before the IPC server exists, so no GUI is connected while `msiexec` stops this service.
-    #[cfg(target_os = "windows")]
     if platform::install_downloaded_update(signals).await {
         return Ok(());
     }
 
-    #[cfg(target_os = "windows")]
     tokio::spawn(platform::check_for_updates());
 
     let mut server = ipc::Server::new(socket_id)?;

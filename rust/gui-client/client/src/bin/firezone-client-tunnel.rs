@@ -26,7 +26,6 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    #[cfg(target_os = "windows")]
     if cli.debug_update_check {
         service::enable_debug_update_check();
     }
@@ -64,7 +63,6 @@ pub struct Cli {
 
     /// Pretend to be version 1.0.0, check for updates right away and every 30 seconds,
     /// and install a downloaded update at startup regardless of uptime.
-    #[cfg(target_os = "windows")]
     #[arg(long)]
     debug_update_check: bool,
 
