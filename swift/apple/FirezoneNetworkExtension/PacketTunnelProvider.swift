@@ -185,7 +185,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       providerCommandSender: commandSender
     )
 
-    // Store adapter reference so it's accessible to wake() and stopTunnel()
+    // Store adapter reference so it's accessible to stopTunnel()
     self.adapter = adapter
 
     // Start command consumer loop
@@ -241,15 +241,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
   override func wake() {
     Log.log("wake")
-
-    guard let adapter else {
-      Log.warning("Adapter is nil")
-      return
-    }
-
-    Task { @Sendable in
-      await adapter.reset(reason: .resumedFromSleep)
-    }
   }
 
   // This can be called by the system, or initiated by connlib.
