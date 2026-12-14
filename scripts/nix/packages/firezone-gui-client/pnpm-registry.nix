@@ -1,11 +1,13 @@
-# Rewrites a pnpm v9 lockfile so that every package resolves to a local
-# tarball fetched by its own fixed-output `fetchurl`, keyed by the lockfile's
-# integrity hash. `pnpm install --offline --frozen-lockfile` then needs no
-# network and no aggregate dependency hash.
+# Lays out every package of a pnpm v9 lockfile as a static npm registry
+# directory (`<name>/-/<basename>-<version>.tgz`). Each tarball is its own
+# fixed-output `fetchurl`, keyed by the lockfile's integrity hash, so
+# lockfile changes never require a Nix change. `pnpm-registry.mjs` serves
+# the directory on loopback so `pnpm install --frozen-lockfile` can install
+# from the unmodified lockfile without network access.
 {
   lib,
   fetchurl,
-  writeText,
+  linkFarm,
 }:
 lockfile:
 let
@@ -24,24 +26,22 @@ let
       );
     in
     if m == null then
-      throw "pnpm-lock.nix: unsupported lockfile entry:\n${block}"
+      throw "pnpm-registry.nix: unsupported lockfile entry:\n${block}"
     else
       let
         name = lib.elemAt m 0;
         version = lib.elemAt m 1;
         integrity = lib.elemAt m 2;
         baseName = lib.last (lib.splitString "/" name);
+        path = "${name}/-/${baseName}-${version}.tgz";
       in
-      lib.nameValuePair "{integrity: ${integrity}}" "{integrity: ${integrity}, tarball: file:${
-        fetchurl {
+      {
+        name = path;
+        path = fetchurl {
           name = "${baseName}-${version}.tgz";
-          url = "https://registry.npmjs.org/${name}/-/${baseName}-${version}.tgz";
+          url = "https://registry.npmjs.org/${path}";
           hash = integrity;
-        }
-      }}";
-
-  replacements = builtins.listToAttrs (map parse blocks);
+        };
+      };
 in
-writeText "pnpm-lock.yaml" (
-  builtins.replaceStrings (lib.attrNames replacements) (lib.attrValues replacements) text
-)
+linkFarm "pnpm-registry" (map parse blocks)

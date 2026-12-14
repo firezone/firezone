@@ -59,6 +59,7 @@ import uniffi.connlib.DeviceInfo
 import uniffi.connlib.Event
 import uniffi.connlib.EventStream
 import uniffi.connlib.ProtectSocket
+import uniffi.connlib.ResetReason
 import uniffi.connlib.SessionInterface
 import uniffi.connlib.configureLogger
 import uniffi.connlib.enforceLogSizeCap
@@ -424,7 +425,7 @@ class TunnelService : VpnService() {
         sendTunnelCommand(TunnelCommand.SetDns(dnsList))
     }
 
-    fun reset(reason: String) {
+    fun reset(reason: ResetReason) {
         sendTunnelCommand(TunnelCommand.Reset(reason))
     }
 
@@ -717,7 +718,7 @@ class TunnelService : VpnService() {
         ) : TunnelCommand()
 
         data class Reset(
-            val reason: String,
+            val reason: ResetReason,
         ) : TunnelCommand()
 
         data class SetForceRelayedConnections(

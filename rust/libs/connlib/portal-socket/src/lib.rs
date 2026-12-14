@@ -99,6 +99,7 @@ impl<T> Connected<T> {
             | DisconnectReason::NetworkError
             | DisconnectReason::InvalidToken
             | DisconnectReason::CertificateRevoked
+            | DisconnectReason::Replaced
             | DisconnectReason::Other => Some(otel_attributes::error_type(<&str>::from(reason))),
         };
 
@@ -250,6 +251,13 @@ pub enum Error {
     /// It words its rejections for the user, so anything we wrap around one only repeats it.
     #[error("{0}")]
     CertificateRejected(String),
+    /// Another connection with this device's Firezone ID took over its session.
+    ///
+    /// Reconnecting would take the session back and knock the other one off in turn.
+    #[error(
+        "Another device connected with this device's Firezone ID, so this one was disconnected. Give each device its own Firezone ID."
+    )]
+    Replaced,
     #[error("The connection to the Firezone Portal was lost and could not be restored")]
     MaxRetriesReached {
         #[source]
@@ -274,19 +282,21 @@ impl Error {
             Error::ClientCertificateSigningFailed(_) => false,
             // The certificate is the credential the portal refused, so a new token cannot help.
             Error::CertificateRejected(_) => false,
+            Error::Replaced => false,
             Error::MaxRetriesReached { .. } => false,
             Error::FatalIo(_) => false,
         }
     }
 
     /// Classifies a close frame by its code. The portal closes with a code in the 4000 range when
-    /// the device must not reconnect with the same credential.
+    /// the device must not reconnect.
     fn from_close_frame(frame: &CloseFrame) -> Option<Self> {
         match u16::from(frame.code) {
             4001 => Some(Error::InvalidToken),
             4002 => Some(Error::CertificateRejected(
                 "This device's certificate has been revoked".to_owned(),
             )),
+            4003 => Some(Error::Replaced),
             _ => None,
         }
     }
@@ -352,6 +362,7 @@ enum DisconnectReason {
     NetworkError,
     InvalidToken,
     CertificateRevoked,
+    Replaced,
     ClosedByPortal,
     ClosedLocally,
     #[strum(serialize = "_OTHER")]
@@ -638,13 +649,14 @@ where
                 )
                 .await;
 
-                if let Err(e) = &result {
-                    otel_instruments::portal_connect_failures().add(
+                match &result {
+                    Ok(_) => otel_instruments::portal_connects().add(1, &[]),
+                    Err(e) => otel_instruments::portal_connect_failures().add(
                         1,
                         &[otel_attributes::error_type(<&str>::from(
                             e.connect_failure_reason(),
                         ))],
-                    );
+                    ),
                 }
 
                 result
@@ -931,6 +943,7 @@ fn close_frame_reason(frame: Option<&CloseFrame>) -> DisconnectReason {
     match frame.and_then(Error::from_close_frame) {
         Some(Error::InvalidToken) => DisconnectReason::InvalidToken,
         Some(Error::CertificateRejected(_)) => DisconnectReason::CertificateRevoked,
+        Some(Error::Replaced) => DisconnectReason::Replaced,
         _ => DisconnectReason::ClosedByPortal,
     }
 }
@@ -1118,6 +1131,10 @@ mod tests {
         assert!(matches!(
             Error::from_close_frame(&close(4002)),
             Some(Error::CertificateRejected(_))
+        ));
+        assert!(matches!(
+            Error::from_close_frame(&close(4003)),
+            Some(Error::Replaced)
         ));
         assert!(Error::from_close_frame(&close(1000)).is_none());
         assert!(Error::from_close_frame(&close(1012)).is_none());

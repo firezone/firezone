@@ -2279,7 +2279,8 @@ Relays.render(relays, relay_owner(socket)),
              group_id: old_group_id,
              conditions: old_conditions,
              postures: old_postures,
-             device_trust: old_device_trust
+             device_trust: old_device_trust,
+             trust_anchor_ids: old_trust_anchor_ids
            },
            struct: %Portal.Policy{
              resource_id: resource_id,
@@ -2287,6 +2288,7 @@ Relays.render(relays, relay_owner(socket)),
              conditions: conditions,
              postures: postures,
              device_trust: device_trust,
+             trust_anchor_ids: trust_anchor_ids,
              is_disabled: is_disabled
            }
          } = change,
@@ -2294,7 +2296,7 @@ Relays.render(relays, relay_owner(socket)),
        )
        when old_resource_id != resource_id or old_group_id != group_id or
               old_conditions != conditions or old_postures != postures or
-              old_device_trust != device_trust do
+              old_device_trust != device_trust or old_trust_anchor_ids != trust_anchor_ids do
     # TODO: Optimization
     # Breaking update - process this as a delete and then create to make our lives easier.
     # We could be smarter here and process the individual side effects more cleverly to avoid

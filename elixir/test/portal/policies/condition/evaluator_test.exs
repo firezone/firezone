@@ -1025,11 +1025,11 @@ defmodule Portal.Policies.EvaluatorTest do
     end
 
     test "passes when conditions and postures pass, expiring with the first", ctx do
-      policy = %{device_trust: :none, conditions: [ctx.condition], postures: ctx.postures}
+      policy = %{device_trust: :off, conditions: [ctx.condition], postures: ctx.postures}
       assert {:ok, %DateTime{} = expires_at} = ensure_policy_conforms(policy, ctx.verified, nil)
       assert DateTime.compare(expires_at, DateTime.utc_now()) == :gt
 
-      assert {:ok, nil} = ensure_policy_conforms(%{device_trust: :none, conditions: [ctx.condition], postures: nil}, ctx.verified, nil)
+      assert {:ok, nil} = ensure_policy_conforms(%{device_trust: :off, conditions: [ctx.condition], postures: nil}, ctx.verified, nil)
     end
 
     test "combines expiries from conditions and postures", ctx do
@@ -1040,90 +1040,116 @@ defmodule Portal.Policies.EvaluatorTest do
       fresh = %Portal.Intune.Device{last_sync_at: DateTime.add(now, -600)}
       client = %{ctx.verified | posture: %{intune: [fresh]}}
 
-      assert {:ok, %DateTime{} = from_conditions} = ensure_policy_conforms(%{device_trust: :none, conditions: [timed], postures: nil}, client, nil)
-      assert {:ok, %DateTime{} = from_postures} = ensure_policy_conforms(%{device_trust: :none, conditions: [], postures: ctx.postures}, client, nil)
-      assert {:ok, combined} = ensure_policy_conforms(%{device_trust: :none, conditions: [timed], postures: ctx.postures}, client, nil)
+      assert {:ok, %DateTime{} = from_conditions} = ensure_policy_conforms(%{device_trust: :off, conditions: [timed], postures: nil}, client, nil)
+      assert {:ok, %DateTime{} = from_postures} = ensure_policy_conforms(%{device_trust: :off, conditions: [], postures: ctx.postures}, client, nil)
+      assert {:ok, combined} = ensure_policy_conforms(%{device_trust: :off, conditions: [timed], postures: ctx.postures}, client, nil)
       assert combined == Enum.min([from_conditions, from_postures], DateTime)
     end
 
     test "reports condition failures", ctx do
-      policy = %{device_trust: :none, conditions: [ctx.condition], postures: ctx.postures}
+      policy = %{device_trust: :off, conditions: [ctx.condition], postures: ctx.postures}
       client = %{ctx.verified | verified_at: nil}
       assert ensure_policy_conforms(policy, client, nil) == {:error, [:client_verified]}
     end
 
     test "reports posture failures", ctx do
-      policy = %{device_trust: :none, conditions: [ctx.condition], postures: ctx.postures}
+      policy = %{device_trust: :off, conditions: [ctx.condition], postures: ctx.postures}
       client = %{ctx.verified | posture: %{intune: [ctx.stale]}}
       assert ensure_policy_conforms(policy, client, nil) == {:error, [:postures]}
     end
 
     test "reports both when both fail", ctx do
-      policy = %{device_trust: :none, conditions: [ctx.condition], postures: ctx.postures}
+      policy = %{device_trust: :off, conditions: [ctx.condition], postures: ctx.postures}
       client = %{ctx.verified | verified_at: nil, posture: %{}}
       assert ensure_policy_conforms(policy, client, nil) == {:error, [:client_verified, :postures]}
     end
 
-    test "requires the current connection to have attested", ctx do
-      policy = %{device_trust: :organization, conditions: [], postures: nil}
-      attested_until = DateTime.add(DateTime.utc_now(), 1, :hour)
+    test "any certificate accepts one from Firezone or a trust anchor", ctx do
+      policy = %{device_trust: :any, trust_anchor_ids: [], conditions: [], postures: nil}
+      until = DateTime.add(DateTime.utc_now(), 1, :hour)
+      anchor_id = Ecto.UUID.generate()
 
-      assert ensure_policy_conforms(policy, %{ctx.verified | attested?: true, attested_until: attested_until}, nil) == {:ok, attested_until}
-      assert ensure_policy_conforms(policy, %{ctx.verified | attested?: false}, nil) == {:error, [:device_attested]}
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: until}, nil) == {:ok, until}
+
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: until, trust_anchor_ids: [anchor_id]}, nil) ==
+               {:ok, until}
+
+      assert ensure_policy_conforms(policy, ctx.verified, nil) == {:error, [:device_attested]}
     end
 
-    test "requires the attesting certificate to still be valid", ctx do
-      policy = %{device_trust: :organization, conditions: [], postures: nil}
+    test "selected anchors accept only a certificate from one of them", ctx do
+      selected = Ecto.UUID.generate()
+      policy = %{device_trust: :selected, trust_anchor_ids: [selected], conditions: [], postures: nil}
+      until = DateTime.add(DateTime.utc_now(), 1, :hour)
+
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: until, trust_anchor_ids: [selected]}, nil) ==
+               {:ok, until}
+
+      other = %{ctx.verified | certificate_until: until, trust_anchor_ids: [Ecto.UUID.generate()]}
+      assert ensure_policy_conforms(policy, other, nil) == {:error, [:device_attested]}
+
+      firezone = %{ctx.verified | certificate_until: until}
+      assert ensure_policy_conforms(policy, firezone, nil) == {:error, [:device_attested]}
+    end
+
+    test "requires the certificate to still be valid", ctx do
+      anchor_id = Ecto.UUID.generate()
       expired = DateTime.add(DateTime.utc_now(), -1, :second)
+      client = %{ctx.verified | certificate_until: expired, trust_anchor_ids: [anchor_id]}
 
-      assert ensure_policy_conforms(policy, %{ctx.verified | attested?: true, attested_until: expired}, nil) == {:error, [:device_attested]}
-      assert ensure_policy_conforms(policy, %{ctx.verified | attested?: true, attested_until: nil}, nil) == {:error, [:device_attested]}
+      for policy <- [
+            %{device_trust: :any, trust_anchor_ids: [], conditions: [], postures: nil},
+            %{device_trust: :selected, trust_anchor_ids: [anchor_id], conditions: [], postures: nil}
+          ] do
+        assert ensure_policy_conforms(policy, client, nil) == {:error, [:device_attested]}
+      end
     end
 
-    test "expires with the attesting certificate when it ends first", ctx do
+    test "expires with the certificate when it ends first", ctx do
       always = Enum.map(~w[M T W R F S U], &"#{&1}/00:00-23:59/UTC")
       timed = %{property: :current_utc_datetime, operator: :is_in_day_of_week_time_ranges, values: always}
-      policy = %{device_trust: :organization, conditions: [timed], postures: nil}
-      client = %{ctx.verified | attested?: true}
+      policy = %{device_trust: :any, trust_anchor_ids: [], conditions: [timed], postures: nil}
       now = ~U[2026-06-03 12:00:00Z]
       Portal.Config.put_env_override(:portal, :current_time_fn, fn -> now end)
 
-      assert {:ok, %DateTime{} = window_end} = ensure_policy_conforms(%{policy | device_trust: :none}, client, nil)
+      assert {:ok, %DateTime{} = window_end} = ensure_policy_conforms(%{policy | device_trust: :off}, ctx.verified, nil)
 
       sooner = DateTime.add(now, 1, :second)
-      assert ensure_policy_conforms(policy, %{client | attested_until: sooner}, nil) == {:ok, sooner}
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: sooner}, nil) == {:ok, sooner}
 
       later = DateTime.add(now, 2, :day)
-      assert ensure_policy_conforms(policy, %{client | attested_until: later}, nil) == {:ok, window_end}
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: later}, nil) == {:ok, window_end}
     end
 
     test "ignores past attestation of the device row", ctx do
-      policy = %{device_trust: :organization, conditions: [], postures: nil}
-      client = %{ctx.verified | attested?: false, last_attested_at: DateTime.utc_now()}
+      policy = %{device_trust: :any, trust_anchor_ids: [], conditions: [], postures: nil}
+      client = %{ctx.verified | last_attested_at: DateTime.utc_now()}
 
       assert ensure_policy_conforms(policy, client, nil) == {:error, [:device_attested]}
     end
 
-    test "reports attestation with the other failures", ctx do
-      policy = %{device_trust: :organization, conditions: [ctx.condition], postures: ctx.postures}
-      client = %{ctx.verified | attested?: false, verified_at: nil, posture: %{}}
+    test "reports the certificate with the other failures", ctx do
+      policy = %{device_trust: :any, trust_anchor_ids: [], conditions: [ctx.condition], postures: ctx.postures}
+      client = %{ctx.verified | verified_at: nil, posture: %{}}
 
       assert ensure_policy_conforms(policy, client, nil) == {:error, [:device_attested, :client_verified, :postures]}
     end
 
     test "gives a gateway device the same result as a client device with the same state", ctx do
-      attested_until = DateTime.add(DateTime.utc_now(), 1, :hour)
+      until = DateTime.add(DateTime.utc_now(), 1, :hour)
+      anchor_id = Ecto.UUID.generate()
 
       clients = [
         ctx.verified,
         %{ctx.verified | verified_at: nil},
         %{ctx.verified | posture: %{intune: [ctx.stale]}},
         %{ctx.verified | posture: %{}},
-        %{ctx.verified | attested?: true, attested_until: attested_until}
+        %{ctx.verified | certificate_until: until},
+        %{ctx.verified | certificate_until: until, trust_anchor_ids: [anchor_id]}
       ]
 
-      for device_trust <- [:none, :organization], client <- clients do
-        policy = %{device_trust: device_trust, conditions: [ctx.condition], postures: ctx.postures}
+      for device_trust <- [:off, :any, :selected], client <- clients do
+        policy = %{device_trust: device_trust, trust_anchor_ids: [anchor_id], conditions: [ctx.condition], postures: ctx.postures}
         assert ensure_policy_conforms(policy, %{client | type: :gateway}, nil) == ensure_policy_conforms(policy, client, nil)
       end
     end

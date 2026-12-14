@@ -78,6 +78,7 @@ defmodule Portal.PolicyFixtures do
         :resource_id,
         :flow_log_uploads_enabled,
         :device_trust,
+        :trust_anchor_ids,
         :postures
       ])
       |> Ecto.Changeset.cast_embed(:conditions,

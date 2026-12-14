@@ -49,6 +49,13 @@ defmodule PortalWeb.Policies do
         ],
         loader: &load_policies/2
       )
+      |> Reauthentication.require_recent_sign_in(
+        live_actions: [:new, :edit],
+        events: ~w[
+          submit_policy_form save_policy_breaking_change
+          confirm_disable_policy disable_policy enable_policy
+        ]
+      )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
@@ -473,7 +480,7 @@ defmodule PortalWeb.Policies do
       tab: :overview
     }) ++
       init_condition_assigns(policy, socket) ++
-      [policy_postures: Postures.for_account(socket.assigns.account, policy.postures, policy.device_trust)]
+      [policy_postures: Postures.for_account(socket.assigns.account, policy)]
   end
 
   defp edit_changeset(socket, params) do
@@ -487,7 +494,7 @@ defmodule PortalWeb.Policies do
   # authorization the policy granted.
   defp breaking_change?(changeset) do
     Enum.any?(
-      ~w[group_id resource_id conditions postures flow_log_uploads_enabled device_trust]a,
+      ~w[group_id resource_id conditions postures flow_log_uploads_enabled device_trust trust_anchor_ids]a,
       &Map.has_key?(changeset.changes, &1)
     )
   end
@@ -500,6 +507,9 @@ defmodule PortalWeb.Policies do
          |> put_flash(:success, "Policy updated successfully.")
          |> LiveTable.reload_live_table!("policies")
          |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{updated.id}"))}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         {:noreply, merge_state(socket, :policy_panel, form: to_form(changeset))}
@@ -664,6 +674,7 @@ defmodule PortalWeb.Policies do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.policy_postures)
+      |> Postures.put_device_trust(socket.assigns.policy_postures)
 
     changeset =
       if socket.assigns.live_action == :new do
@@ -682,6 +693,7 @@ defmodule PortalWeb.Policies do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.policy_postures)
+      |> Postures.put_device_trust(socket.assigns.policy_postures)
 
     if socket.assigns.live_action == :new do
       case create_policy(params, socket.assigns.subject) do
@@ -691,6 +703,9 @@ defmodule PortalWeb.Policies do
            |> put_flash(:success, "Policy created successfully.")
            |> LiveTable.reload_live_table!("policies")
            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy.id}"))}
+
+        {:error, :reauthentication_required} ->
+          {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
         {:error, changeset} ->
           {:noreply, merge_state(socket, :policy_panel, form: to_form(changeset))}
@@ -954,7 +969,7 @@ defmodule PortalWeb.Policies do
 
   defp new_policy(attrs, %Authentication.Subject{} = subject) do
     %Policy{}
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust postures]a)
+    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()
@@ -971,7 +986,7 @@ defmodule PortalWeb.Policies do
 
   defp change_policy(%Policy{} = policy, attrs \\ %{}) do
     policy
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust postures]a)
+    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()
@@ -1175,7 +1190,19 @@ defmodule PortalWeb.Policies do
     def get_policy(id, subject) do
       from(p in Policy, as: :policies)
       |> where([policies: p], p.id == ^id)
-      |> preload(group: [:directory], resource: [])
+      |> join(:left, [policies: p], g in assoc(p, :group),
+        on: g.account_id == p.account_id,
+        as: :group
+      )
+      |> join(:left, [group: g], d in assoc(g, :directory),
+        on: d.account_id == g.account_id,
+        as: :directory
+      )
+      |> join(:inner, [policies: p], r in assoc(p, :resource),
+        on: r.account_id == p.account_id,
+        as: :resource
+      )
+      |> preload([group: g, directory: d, resource: r], group: {g, directory: d}, resource: r)
       |> Safe.scoped(subject)
       |> Safe.one()
     end

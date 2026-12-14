@@ -1,5 +1,7 @@
 //! Generate a persistent device ID, stores it to disk, and reads it back.
 
+#[cfg(target_os = "windows")]
+use crate::windows::ensure_trusted_owner;
 use anyhow::{Context as _, Result};
 use sha2::Digest;
 use std::{
@@ -90,12 +92,21 @@ fn get_or_create_at(path: &Path, app_id: &str) -> Result<DeviceId> {
     // Make sure the dir exists, and fix its permissions before writing files
     // into it.
     fs::create_dir_all(dir).context("Failed to create dir for firezone-id")?;
+    if let Some(parent) = dir.parent() {
+        ensure_trusted_owner(parent)?;
+    }
+    ensure_trusted_owner(dir)?;
     set_dir_permissions(dir).with_context(|| {
         format!(
             "Couldn't set permissions on Tunnel service config dir `{}`",
             dir.display()
         )
     })?;
+    // Users could add files before the DACL above was in place.
+    #[cfg(target_os = "windows")]
+    for entry in fs::read_dir(dir)? {
+        ensure_trusted_owner(&entry?.path())?;
+    }
 
     // Try to read it from the disk
     if let Ok(id) = get_at_or_compute(path, app_id) {
@@ -159,6 +170,12 @@ fn set_dir_permissions(dir: &Path) -> Result<()> {
 #[cfg(target_os = "windows")]
 fn set_dir_permissions(dir: &Path) -> Result<()> {
     windows_security::SecurityDescriptor::from_sddl(DIR_SDDL)?.apply_to_path(dir)
+}
+
+#[cfg(not(target_os = "windows"))]
+#[expect(clippy::unnecessary_wraps)]
+fn ensure_trusted_owner(_: &Path) -> Result<()> {
+    Ok(())
 }
 
 /// SDDL for the Tunnel service config directory.
@@ -280,6 +297,42 @@ mod tests {
         let read_device_id = get_or_create_at(&path, CLIENT_APP_ID).unwrap();
 
         assert_eq!(read_device_id.id, plain_id.to_string());
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn rejects_junction_as_dir() {
+        let dir = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        let link = dir.path().join("link");
+        let status = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(target.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(get_or_create_at(&link.join("id.json"), CLIENT_APP_ID).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    #[ignore = "Needs admin"]
+    fn rejects_id_file_owned_by_users() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("id.json");
+        std::fs::write(&path, r#"{"id":"planted"}"#).unwrap();
+        let status = std::process::Command::new("icacls")
+            .arg(&path)
+            .args(["/setowner", "*S-1-5-32-545"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(get_or_create_at(&path, CLIENT_APP_ID).is_err());
     }
 
     #[test]

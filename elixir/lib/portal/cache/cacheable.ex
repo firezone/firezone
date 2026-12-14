@@ -49,6 +49,7 @@ defimpl Portal.Cache.Cacheable, for: Portal.Policy do
       postures: policy.postures,
       flow_log_uploads_enabled: policy.flow_log_uploads_enabled,
       device_trust: policy.device_trust,
+      trust_anchor_ids: policy.trust_anchor_ids,
       updated_at: policy.updated_at
     }
   end

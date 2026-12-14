@@ -7,6 +7,7 @@ defmodule Portal.Cache.Cacheable.Policy do
     :postures,
     :flow_log_uploads_enabled,
     :device_trust,
+    :trust_anchor_ids,
     :updated_at
   ]
 
@@ -36,7 +37,8 @@ defmodule Portal.Cache.Cacheable.Policy do
           conditions: [condition()],
           postures: Portal.Policies.Postures.t() | nil,
           flow_log_uploads_enabled: boolean(),
-          device_trust: :none | :organization,
+          device_trust: :off | :any | :selected,
+          trust_anchor_ids: [Ecto.UUID.t()],
           updated_at: DateTime.t()
         }
 end

@@ -15,6 +15,8 @@ defmodule PortalAPI.Schemas.Gateway do
                :actor_id,
                :attested?,
                :attested_until,
+               :certificate_until,
+               :trust_anchor_ids,
                :posture,
                :token_id,
                :device_serial,

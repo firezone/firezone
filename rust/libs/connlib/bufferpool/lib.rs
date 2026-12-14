@@ -11,10 +11,8 @@
 use std::{
     cell::RefCell,
     ops::{Deref, DerefMut},
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
-
-use opentelemetry::{KeyValue, metrics::UpDownCounter};
 
 /// A pooled byte buffer; its capacity picks the pool it returns to when dropped.
 ///
@@ -202,8 +200,6 @@ impl Drop for Bytes {
         let capacity = buffer.capacity();
 
         let Some(class) = Class::of_capacity(capacity) else {
-            count(-1, capacity);
-
             return;
         };
 
@@ -227,32 +223,10 @@ impl Drop for Bytes {
 
 /// Allocates an empty buffer that is initialised up to its `capacity`.
 fn allocate(capacity: usize) -> Vec<u8> {
-    count(1, capacity);
-
     let mut buffer = vec![0; capacity];
     buffer.clear();
 
     buffer
-}
-
-/// Records a change in the number of allocated buffers of `capacity` bytes.
-fn count(delta: i64, capacity: usize) {
-    static COUNTER: OnceLock<UpDownCounter<i64>> = OnceLock::new();
-
-    COUNTER
-        .get_or_init(|| {
-            cfg_select! {
-                test => { tests::counter() }
-                _ => { otel_instruments::buffer_count() }
-            }
-        })
-        .add(
-            delta,
-            &[KeyValue::new(
-                "system.buffer.pool.buffer_size",
-                capacity as i64,
-            )],
-        );
 }
 
 fn depot(class: Class) -> MutexGuard<'static, Depot> {
@@ -434,17 +408,11 @@ impl Depot {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, sync::LazyLock, time::Duration};
-
-    use opentelemetry::{Value, metrics::MeterProvider};
-    use opentelemetry_sdk::metrics::{
-        InMemoryMetricExporter, PeriodicReader, SdkMeterProvider,
-        data::{AggregatedMetrics, MetricData},
-    };
+    use std::collections::HashSet;
 
     use super::*;
 
-    /// The class the tests that observe depots, magazines or the buffer count have to themselves.
+    /// The class the tests that observe depots or magazines have to themselves.
     const CLASS: Class = Class::K32;
     const BATCH_SIZE: usize = CLASS.batch();
 
@@ -522,31 +490,6 @@ mod tests {
         drop(buffer);
 
         assert_eq!(Bytes::pull(CLASS).0.capacity(), CLASS.size());
-    }
-
-    #[test]
-    fn discarded_buffer_is_subtracted_from_buffer_count() {
-        let _exclusive = exclusive(CLASS);
-        let grown = 2 * CLASS.size() + 1; // A capacity that is no class.
-        let before = num_buffers(&[CLASS.size(), grown]);
-
-        let mut buffer = Bytes::pull(CLASS);
-        buffer.0.resize(grown, 0);
-        drop(buffer);
-
-        assert_eq!(num_buffers(&[CLASS.size(), grown]), before);
-    }
-
-    #[test]
-    fn buffer_count_includes_pooled_buffers() {
-        let _exclusive = exclusive(CLASS);
-        let before = num_buffers(&[CLASS.size()]);
-
-        let buffers = (0..3).map(|_| Bytes::pull(CLASS)).collect::<Vec<_>>();
-        drop(buffers);
-        let _buffers = (0..3).map(|_| Bytes::pull(CLASS)).collect::<Vec<_>>();
-
-        assert_eq!(num_buffers(&[CLASS.size()]), before + 3);
     }
 
     /// The whole point of pooling is passing buffers around cheaply: a handle is the buffer itself.
@@ -689,52 +632,4 @@ mod tests {
     fn depot_len(class: Class) -> usize {
         depot(class).full.iter().map(Batch::len).sum()
     }
-
-    /// The number of allocated buffers of the given sizes the metrics report.
-    fn num_buffers(sizes: &[usize]) -> i64 {
-        std::thread::sleep(Duration::from_millis(100)); // Wait for metrics to be exported.
-
-        let metrics = METRICS.1.get_finished_metrics().unwrap();
-
-        let Some(metric) = metrics
-            .iter()
-            .last()
-            .and_then(|m| m.scope_metrics().next())
-            .and_then(|m| m.metrics().next())
-        else {
-            return 0;
-        };
-        let AggregatedMetrics::I64(MetricData::Sum(sum)) = metric.data() else {
-            panic!("Not an i64 sum");
-        };
-
-        sum.data_points()
-            .filter(|point| {
-                point.attributes().any(|kv| {
-                    sizes
-                        .iter()
-                        .any(|size| kv.value == Value::I64(*size as i64))
-                })
-            })
-            .map(|point| point.value())
-            .sum()
-    }
-
-    pub(super) fn counter() -> UpDownCounter<i64> {
-        otel_instruments::buffer_count_with(&METRICS.0.meter("bufferpool"))
-    }
-
-    static METRICS: LazyLock<(SdkMeterProvider, InMemoryMetricExporter)> = LazyLock::new(|| {
-        let exporter = InMemoryMetricExporter::default();
-
-        let provider = SdkMeterProvider::builder()
-            .with_reader(
-                PeriodicReader::builder(exporter.clone())
-                    .with_interval(Duration::from_millis(1))
-                    .build(),
-            )
-            .build();
-
-        (provider, exporter)
-    });
 }

@@ -85,7 +85,7 @@ defmodule PortalAPI.Client.Socket do
 
       socket =
         socket
-        |> assign_connect(subject, client, version, attested?, proof)
+        |> assign_connect(subject, client, version, attested?, proof, identity)
         |> assign(:previous_public_key, previous_public_key)
 
       {:ok, socket}
@@ -347,7 +347,7 @@ defmodule PortalAPI.Client.Socket do
     OpenTelemetry.Tracer.set_attributes(attributes)
   end
 
-  defp assign_connect(socket, subject, client, version, attested?, proof) do
+  defp assign_connect(socket, subject, client, version, attested?, proof, identity) do
     client = %{client | actor_id: subject.actor.id}
 
     socket
@@ -356,6 +356,8 @@ defmodule PortalAPI.Client.Socket do
       client
       | attested?: attested?,
         attested_until: attested_until(attested?, proof),
+        certificate_until: certificate_until(proof, identity),
+        trust_anchor_ids: trust_anchor_ids(proof),
         posture: posture_rows(client, subject)
     })
     |> assign(:attestation, attestation(attested?, proof))
@@ -389,6 +391,13 @@ defmodule PortalAPI.Client.Socket do
 
   defp trust_anchor_certificate_ids(%{trust_anchor_certificate_ids: ids}), do: ids
   defp trust_anchor_certificate_ids(_proof), do: []
+
+  defp certificate_until(%{not_after: %DateTime{} = not_after}, _identity), do: not_after
+  defp certificate_until(_proof, %{not_after: %DateTime{} = not_after}), do: not_after
+  defp certificate_until(_proof, _identity), do: nil
+
+  defp trust_anchor_ids(%{trust_anchor_ids: ids}), do: ids
+  defp trust_anchor_ids(_proof), do: []
 
   defp insert_changeset(actor, subject, attrs) do
     required_fields = ~w[firezone_id name]a

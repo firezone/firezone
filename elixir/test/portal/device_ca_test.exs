@@ -52,7 +52,7 @@ defmodule Portal.DeviceCATest do
 
       subject = Portal.SubjectFixtures.subject_fixture(account: account, type: :client)
       assert PortalAPI.Client.DeviceTrust.Database.fetch_anchors(subject) == []
-      refute Portal.Policy.Database.trust_anchors?(account.id)
+      assert Portal.Policy.Database.trust_anchor_ids(account.id) == []
     end
 
     test "returns the existing CA" do

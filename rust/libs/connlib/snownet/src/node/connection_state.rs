@@ -4,6 +4,7 @@ use ip_packet::IpPacket;
 use jiff::Timestamp;
 use ringbuffer::AllocRingBuffer;
 
+use super::ConnectionFailure;
 use crate::IceConfig;
 use crate::agent::Agent;
 
@@ -30,7 +31,7 @@ pub(crate) enum ConnectionState {
         peer_socket: PeerSocket,
     },
     /// The connection failed in an unrecoverable way and will be GC'd.
-    Failed,
+    Failed(ConnectionFailure),
 }
 
 impl ConnectionState {
@@ -43,7 +44,7 @@ impl ConnectionState {
             ConnectionState::Connected { last_activity, .. } => Some(idle_at(*last_activity)),
             ConnectionState::Connecting { .. }
             | ConnectionState::Idle { .. }
-            | ConnectionState::Failed => None,
+            | ConnectionState::Failed(_) => None,
         }
     }
 
@@ -89,7 +90,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(cid, peer_socket, agent, default_ice_config, "upsert", now);
@@ -110,7 +111,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(
@@ -139,7 +140,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(
@@ -168,7 +169,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(
@@ -219,7 +220,7 @@ impl ConnectionState {
     pub(crate) fn peer_socket(&self) -> Option<PeerSocket> {
         match self {
             Self::Connected { peer_socket, .. } | Self::Idle { peer_socket } => Some(*peer_socket),
-            Self::Connecting { .. } | Self::Failed => None,
+            Self::Connecting { .. } | Self::Failed(_) => None,
         }
     }
 }
@@ -232,7 +233,7 @@ impl fmt::Display for ConnectionState {
                 write!(f, "Connected({})", peer_socket.kind())
             }
             ConnectionState::Idle { peer_socket } => write!(f, "Idle({})", peer_socket.kind()),
-            ConnectionState::Failed => write!(f, "Failed"),
+            ConnectionState::Failed(_) => write!(f, "Failed"),
         }
     }
 }
