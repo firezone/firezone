@@ -22,21 +22,24 @@ pub(crate) struct Notifier {
 }
 
 impl Notifier {
-    /// Unless `wait_randomly` is false, waits a random part of the interval before the first check.
-    pub(crate) fn new(
-        current_version: Version,
-        interval_in_seconds: u64,
-        wait_randomly: bool,
-    ) -> Self {
+    /// Checks once a day, the first time after a random part of that day.
+    pub(crate) fn new(current_version: Version) -> Self {
+        Self::with_interval(current_version, 86_400, State::WaitRandom)
+    }
+
+    /// Checks right away and then every 30 seconds.
+    pub(crate) fn debug(current_version: Version) -> Self {
+        Self::with_interval(current_version, 30, State::CheckNetwork)
+    }
+
+    fn with_interval(current_version: Version, interval_in_seconds: u64, first: State) -> Self {
         let mut interval = tokio::time::interval(Duration::from_secs(interval_in_seconds));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Discard the first interval, which always elapses instantly
+        interval.reset();
 
         let mut fsm = Checker::new(current_version);
-        if !wait_randomly {
-            fsm.state = State::CheckNetwork;
-            // Discard the first interval, which always elapses instantly
-            interval.reset();
-        }
+        fsm.state = first;
 
         Self {
             fsm,

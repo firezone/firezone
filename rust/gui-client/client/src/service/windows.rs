@@ -442,8 +442,11 @@ pub(crate) async fn check_for_updates() {
         return;
     }
 
-    let interval_in_seconds = if debug_update_check { 30 } else { 86_400 };
-    let mut notifier = updates::Notifier::new(ours, interval_in_seconds, !debug_update_check);
+    let mut notifier = if debug_update_check {
+        updates::Notifier::debug(ours)
+    } else {
+        updates::Notifier::new(ours)
+    };
     if let Some(version) = downloaded {
         notifier.offer(version);
     }
