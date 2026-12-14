@@ -255,6 +255,23 @@ jobs:
         run: mise run build --out ${{ env.BINARY_DEST_PATH }}
       - name: Ensure unmodified Git workspace
         run: git diff --exit-code
+      - name: Package MSI for Intune
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          # The Content Prep Tool has no release assets, so it is pinned to the commit of v1.8.7.
+          $tool = "$env:RUNNER_TEMP\IntuneWinAppUtil.exe"
+          Invoke-WebRequest https://raw.githubusercontent.com/microsoft/Microsoft-Win32-Content-Prep-Tool/1d6cfcbdf8c28edc596337031f74df951f38f718/IntuneWinAppUtil.exe -OutFile $tool
+          if ((Get-FileHash $tool).Hash -ne 'C1BA45B5CB939E84AF064BB7FF4B38FB3DFE33C8DC1078FD9B157672EAE671F6') {
+              throw "Unexpected IntuneWinAppUtil.exe checksum"
+          }
+          # Fixed file names inside the package keep the install and uninstall commands the same across releases.
+          $staging = New-Item -ItemType Directory "$env:RUNNER_TEMP\intune"
+          Copy-Item "$env:BINARY_DEST_PATH.msi" "$staging\firezone.msi"
+          Copy-Item ../../scripts/intune/uninstall.ps1 $staging
+          & $tool -c $staging -s firezone.msi -o $env:RUNNER_TEMP -q
+          if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
+          Move-Item "$env:RUNNER_TEMP\firezone.intunewin" "$env:BINARY_DEST_PATH.intunewin"
       - name: Upload deb / msi package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -292,7 +309,7 @@ jobs:
         shell: bash
         run: |
           # The asset names are tied to the update checker in `rust/gui-client/client/src/updates.rs`.
-          if [[ "$RUNNER_OS" == Linux ]]; then exts=(deb rpm); else exts=(msi); fi
+          if [[ "$RUNNER_OS" == Linux ]]; then exts=(deb rpm); else exts=(msi intunewin); fi
           for ext in "${exts[@]}"; do
               ARTIFACT_PATH="$BINARY_DEST_PATH.$ext" ../../scripts/upload/github-release.sh
           done
@@ -468,6 +485,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ../../scripts/tests/gui-client-upgrade-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+      - name: Test Intune detection and uninstall scripts
+        shell: powershell
+        run: ../../scripts/tests/gui-client-intune-windows.ps1 "${{ env.FIREZONE_GUI_VERSION }}"
       - name: Dump MsiInstaller event log
         if: always()
         shell: pwsh
