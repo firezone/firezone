@@ -228,7 +228,9 @@ fn system_layer() -> Result<tracing_subscriber::layer::Identity> {
 /// Creates the Tunnel service's log dir and secures it with [`secure_log_dir`].
 pub(crate) fn create_tunnel_log_dir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).context("We should have permissions to create our log dir")?;
-    secure_log_dir(dir)
+    secure_log_dir(dir)?;
+
+    Ok(())
 }
 
 /// Restricts writes to the Tunnel service's log dir to `LocalSystem` and
