@@ -99,6 +99,21 @@ defmodule PortalWeb.SignUpTest do
       refute has_element?(lv, ".ri-building-line")
     end
 
+    test "renders HTML when the Accept header prefers XML", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("accept", "application/xml, text/html")
+        |> get(~p"/sign_up")
+
+      assert html_response(conn, 200) =~ "Let&#39;s get started!"
+    end
+
+    test "rejects a request that only accepts XML", %{conn: conn} do
+      conn = put_req_header(conn, "accept", "application/xml")
+
+      assert_error_sent 406, fn -> get(conn, ~p"/sign_up") end
+    end
+
     test "renders the sign-up chooser by default", %{conn: conn} do
       {:ok, lv, html} = live(conn, ~p"/sign_up")
 

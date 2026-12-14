@@ -17,7 +17,6 @@ use crate::authorization_rejections::AuthorizationRejections;
 use peer_batch::{Decision, PeerBatch};
 use resource::{DevicePoolResource, InternetResource, Resource};
 
-use crate::DropReason;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::client::client_on_client::InboundResult;
 use crate::client::dns_cache::DnsCache;
@@ -43,6 +42,7 @@ use crate::portal_connection::PortalConnection;
 use crate::unique_packet_buffer::UniquePacketBuffer;
 use crate::unroutable_packet::UnroutablePacket;
 use crate::{ClientEvent, FailedToDecapsulate, otel};
+use crate::{DropReason, ResetReason};
 use crate::{IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, TunConfig, dns, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{
@@ -2464,7 +2464,7 @@ impl ClientState {
         }
     }
 
-    pub fn reset(&mut self, now: Timestamp, reason: &str) {
+    pub fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         tracing::info!("Resetting network state ({reason})");
 
         self.node.reset(now);
@@ -3213,7 +3213,7 @@ mod tests {
             test_ingest_token(),
         );
 
-        state.reset(T0, "test");
+        state.reset(T0, ResetReason::NetworkChanged);
         let preferred_gateways = state.preferred_gateways(ResourceId::from_u128(100));
 
         assert_eq!(

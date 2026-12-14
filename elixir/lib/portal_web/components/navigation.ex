@@ -290,7 +290,12 @@ defmodule PortalWeb.Components.Navigation do
         </nav>
 
         <%!-- Getting started guide: its sidebar entry, and the modal it opens --%>
-        <.live_component module={PortalWeb.GettingStarted} id="getting-started" subject={@subject} />
+        <.live_component
+          module={PortalWeb.GettingStarted}
+          id="getting-started"
+          subject={@subject}
+          current_path={@current_path}
+        />
 
         <%!-- Settings --%>
         <div class="border-t border-border py-2 px-2 shrink-0">

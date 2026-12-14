@@ -47,10 +47,21 @@ defmodule PortalWeb.ServiceAccounts do
         ],
         loader: &load_actors/2
       )
+      |> Reauthentication.require_recent_sign_in(events: &grants_access?/3)
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
   end
+
+  # Adding a token, or adding the actor to a group, needs a recent sign-in.
+  defp grants_access?(event, params, socket)
+       when event in ["create_user", "create_service_account", "save", "confirm_email_change"] do
+    Map.get(params, "token_expiration") not in [nil, ""] or
+      socket.assigns.actor_group_membership.pending_group_additions != []
+  end
+
+  defp grants_access?(event, _params, _socket),
+    do: event in ~w[add_pending_group open_add_token_form create_token]
 
   # New Service Account Panel
   def handle_params(params, uri, %{assigns: %{live_action: :new}} = socket) do

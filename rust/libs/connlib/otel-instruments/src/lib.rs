@@ -12,6 +12,7 @@ pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter
 pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
 use opentelemetry::KeyValue;
+use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -82,18 +83,20 @@ pub fn network_packet_batch_count() -> Histogram<u64> {
         .build()
 }
 
-/// How many connected flow sockets were evicted from the socket pool's cache.
+/// How long a connected flow socket lived, from its creation until it left the socket pool.
 ///
-/// Only recorded on Apple, the only platform with per-destination flow sockets. Rebinding
-/// on a network change discards the whole pool and does not count; this measures cache
-/// churn - sockets displaced to make room for another pair.
-pub fn flow_socket_evictions() -> Counter<u64> {
+/// Only recorded on Apple, the only platform with per-destination flow sockets. Sockets
+/// displaced to make room for another pair carry `error.type=evicted`; those discarded with
+/// the whole pool (e.g. rebinding on a network change) carry none.
+pub fn flow_socket_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.flow_sockets.evicted")
-        .with_description(
-            "Number of connected flow sockets evicted from the socket pool's cache to make room for another pair.",
-        )
-        .with_unit("{socket}")
+        .f64_histogram("connlib.flow_socket.duration")
+        .with_description("How long a connected flow socket lived, by the reason it was removed.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0,
+            21_600.0, 43_200.0, 86_400.0,
+        ])
         .build()
 }
 
@@ -157,12 +160,16 @@ pub fn relay_request_duration() -> Histogram<f64> {
         .build()
 }
 
-/// Number of relay allocations that were freed, by reason.
-pub fn relay_allocations_freed() -> Counter<u64> {
+/// How long a relay allocation lasted, from its first request until it is freed.
+pub fn relay_allocation_duration() -> Histogram<f64> {
     connlib_meter()
-        .u64_counter("connlib.relay.allocation.freed")
-        .with_description("Number of relay allocations that were freed, by reason.")
-        .with_unit("{allocation}")
+        .f64_histogram("connlib.relay.allocation.duration")
+        .with_description("How long a relay allocation lasted, by the reason it was freed.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0, 21_600.0, 43_200.0,
+            86_400.0, 604_800.0,
+        ])
         .build()
 }
 
@@ -221,15 +228,63 @@ pub fn contested_addresses() -> Counter<u64> {
         .build()
 }
 
-/// How often we moved our UDP sockets to a new port because another device held our public socket.
-pub fn socket_rebinds() -> Counter<u64> {
+/// How often we reset our network state, by `connlib.network.reset.reason`.
+pub fn network_resets() -> Counter<u64> {
     connlib_meter()
-        .u64_counter("connlib.socket.rebinds")
-        .with_description(
-            "Number of times we rebound our UDP sockets to a new port because a relay reported our public socket as taken.",
-        )
-        .with_unit("{rebind}")
+        .u64_counter("connlib.network.resets")
+        .with_description("Number of times we reset our network state, by reason.")
+        .with_unit("{reset}")
         .build()
+}
+
+/// How long a URO-enabled UDP socket took from opting into URO until its first coalesced receive, by whether that receive proved coalescing broken.
+pub fn uro_first_coalesced_duration() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.socket.uro.first_coalesced.duration")
+        .with_description(
+            "Time from opting a UDP socket into URO until its first coalesced receive.",
+        )
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 10_800.0,
+            43_200.0, 86_400.0,
+        ])
+        .build()
+}
+
+/// Why we reset our network state.
+///
+/// Recorded as the `connlib.network.reset.reason` of `connlib.network.resets`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum ResetReason {
+    NetworkChanged,
+    ResumedFromSleep,
+    RequestedByUser,
+    /// The event loop ran so late that the system was likely asleep without telling us.
+    EventLoopLate {
+        late_by: Duration,
+    },
+    /// A relay reported our public socket as taken by another device.
+    SocketTaken,
+}
+
+impl fmt::Display for ResetReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NetworkChanged => write!(f, "network changed"),
+            Self::ResumedFromSleep => write!(f, "resumed from sleep"),
+            Self::RequestedByUser => write!(f, "requested by user"),
+            Self::EventLoopLate { late_by } => write!(f, "event loop ran {late_by:.0?} late"),
+            Self::SocketTaken => write!(f, "socket is taken by another device"),
+        }
+    }
+}
+
+impl From<ResetReason> for opentelemetry::Value {
+    fn from(value: ResetReason) -> Self {
+        opentelemetry::Value::from(<&'static str>::from(value))
+    }
 }
 
 /// How long a connection took to establish or fail, from its creation until it can send packets or fails.
