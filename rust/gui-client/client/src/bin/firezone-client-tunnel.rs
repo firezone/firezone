@@ -62,7 +62,7 @@ pub struct Cli {
     #[arg(long, env = "FIREZONE_DNS_CONTROL", default_value = "none")]
     dns_control: DnsControlMethod,
 
-    /// Pretend to be version 1.0.0 and check for updates right away and every 30 seconds.
+    /// Pretend to be version 1.0.0, check for updates right away and every 30 seconds, and install them right after downloading.
     #[cfg(target_os = "windows")]
     #[arg(long)]
     debug_update_check: bool,

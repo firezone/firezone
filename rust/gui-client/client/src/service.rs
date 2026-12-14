@@ -69,10 +69,7 @@ pub enum ClientMsg {
         /// The token's API URL captured at sign-in, including any MDM override.
         api_url: url::Url,
     },
-    Disconnect {
-        /// The user quits the GUI, so we install a downloaded update once it disconnects.
-        quit: bool,
-    },
+    Disconnect,
     /// Persist new advanced settings to the protected on-disk file owned by
     /// the Tunnel service and reload the log filter.
     ApplyAdvancedSettings(AdvancedSettings),
@@ -206,8 +203,8 @@ async fn ipc_listen(
 
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
-    let (update_tx, update_rx) = tokio::sync::watch::channel(None);
-    tokio::spawn(platform::check_for_updates(update_tx));
+    #[cfg(target_os = "windows")]
+    tokio::spawn(platform::check_for_updates());
 
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
@@ -218,7 +215,6 @@ async fn ipc_listen(
             &mut dns_controller,
             log_filter_reloader,
             &metrics_exporter,
-            update_rx.clone(),
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -289,9 +285,6 @@ struct Handler<'a> {
     session: Session,
     force_relayed_connections: bool,
     telemetry_release: Option<String>,
-    /// The newer version that is downloaded and verified.
-    update_ready: tokio::sync::watch::Receiver<Option<semver::Version>>,
-    install_update_on_disconnect: bool,
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
@@ -483,7 +476,6 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
-        update_ready: tokio::sync::watch::Receiver<Option<semver::Version>>,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -572,8 +564,6 @@ impl<'a> Handler<'a> {
             session: Session::None,
             force_relayed_connections: false,
             telemetry_release: None,
-            update_ready,
-            install_update_on_disconnect: false,
             tun_device,
             dns_notifier,
             network_notifier,
@@ -623,16 +613,6 @@ impl<'a> Handler<'a> {
                 }
                 Event::IpcDisconnected => {
                     tracing::info!("IPC client disconnected");
-
-                    let update = self.update_ready.borrow().clone();
-                    if self.install_update_on_disconnect
-                        && let Some(version) = update
-                        && let Err(e) = platform::stage_update(version)
-                            .await
-                            .and_then(platform::StagedUpdate::install)
-                    {
-                        tracing::error!("Failed to install update: {e:#}");
-                    }
                     break HandlerOk::ClientDisconnected;
                 }
                 Event::IpcError(error) => {
@@ -864,8 +844,7 @@ impl<'a> Handler<'a> {
                 self.send_ipc(ServerMsg::X509Certificate(x509_of(&self.keystore)))
                     .await?;
             }
-            ClientMsg::Disconnect { quit } => {
-                self.install_update_on_disconnect = quit;
+            ClientMsg::Disconnect => {
                 self.session = Session::None;
                 telemetry::set_account_slug(None);
                 self.dns_controller.deactivate();
@@ -1185,7 +1164,6 @@ pub fn run_smoke_test() -> Result<()> {
             &mut dns_controller,
             &log_filter_reloader,
             &metrics_exporter,
-            tokio::sync::watch::channel(None).1,
         )
         .await?
         .run(&mut signals)

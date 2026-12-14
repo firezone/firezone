@@ -730,8 +730,7 @@ impl<I: GuiIntegration> Controller<I> {
                 tracing::info!("User clicked Quit in the menu");
                 self.status = Status::Quitting;
                 self.quit_timeout = Some(Box::pin(tokio::time::sleep(QUIT_TIMEOUT)));
-                self.send_ipc(&service::ClientMsg::Disconnect { quit: true })
-                    .await?;
+                self.send_ipc(&service::ClientMsg::Disconnect).await?;
                 self.refresh_ui_state();
             }
             UpdateState => {
@@ -1289,8 +1288,7 @@ impl<I: GuiIntegration> Controller<I> {
         tracing::debug!("disconnecting connlib");
         // This is redundant if the token is expired, in that case
         // connlib already disconnected itself.
-        self.send_ipc(&service::ClientMsg::Disconnect { quit: false })
-            .await?;
+        self.send_ipc(&service::ClientMsg::Disconnect).await?;
         self.refresh_ui_state();
         Ok(())
     }
@@ -1977,7 +1975,7 @@ mod tests {
         assert_eq!(response, Ok(gui_ipc_msg::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
+            matches!(msg, service::ClientMsg::Disconnect),
             "expected `Disconnect` but got {msg:?}"
         );
         let (_rx, mut tx) = test_controller.gui_ipc_connect().await;
@@ -2018,7 +2016,7 @@ mod tests {
         assert_eq!(response, Ok(gui_ipc_msg::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
+            matches!(msg, service::ClientMsg::Disconnect),
             "expected `Disconnect` but got {msg:?}"
         );
 
@@ -2054,7 +2052,7 @@ mod tests {
         );
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
+            matches!(msg, service::ClientMsg::Disconnect),
             "expected `Disconnect` but got {msg:?}"
         );
 
@@ -2110,7 +2108,7 @@ mod tests {
         );
         assert!(matches!(
             mock_tunnel.next_msg().await,
-            service::ClientMsg::Disconnect { quit: false }
+            service::ClientMsg::Disconnect
         ));
 
         assert_eq!(
@@ -2141,7 +2139,7 @@ mod tests {
         assert_eq!(response, Ok(gui_ipc_msg::ServerMsg::Ack));
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
+            matches!(msg, service::ClientMsg::Disconnect),
             "expected `Disconnect` but got {msg:?}"
         );
         let (_rx, mut tx) = test_controller.gui_ipc_connect().await;
@@ -2220,7 +2218,7 @@ mod tests {
 
         let msg = mock_tunnel.next_msg().await;
         assert!(
-            matches!(msg, service::ClientMsg::Disconnect { quit: false }),
+            matches!(msg, service::ClientMsg::Disconnect),
             "expected `Disconnect` but got {msg:?}"
         );
 
@@ -2262,32 +2260,6 @@ mod tests {
             1,
             "should not show repeated notifications"
         );
-    }
-
-    #[tokio::test]
-    async fn quitting_tells_the_tunnel_service() {
-        let _guard = logging::test("debug");
-        let mut test_controller = Controller::start_for_test();
-        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
-        mock_tunnel.send_hello().await;
-
-        test_controller
-            .ctrl_tx
-            .send(ControllerRequest::SystemTrayMenu(system_tray::Event::Quit))
-            .await
-            .unwrap();
-        let msg = mock_tunnel.next_msg().await;
-        assert!(
-            matches!(msg, service::ClientMsg::Disconnect { quit: true }),
-            "expected `Disconnect` for quitting but got {msg:?}"
-        );
-        mock_tunnel
-            .tx
-            .send(&service::ServerMsg::DisconnectedGracefully)
-            .await
-            .unwrap();
-
-        (&mut test_controller.join_handle).await.unwrap().unwrap();
     }
 
     #[tokio::test]
@@ -2789,7 +2761,7 @@ mod tests {
             .await;
         assert!(matches!(
             mock_tunnel.next_msg().await,
-            service::ClientMsg::Disconnect { quit: false }
+            service::ClientMsg::Disconnect
         ));
         test_controller.sign_in().await;
         let service::ClientMsg::Connect { api_url, .. } = mock_tunnel.next_msg().await else {

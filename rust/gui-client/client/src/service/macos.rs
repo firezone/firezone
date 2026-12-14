@@ -17,20 +17,3 @@ pub fn elevation_check() -> Result<bool> {
 pub fn install() -> Result<()> {
     bail!("not implemented")
 }
-
-/// Does nothing, the Tunnel service only installs updates on Windows.
-#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn check_for_updates(_: tokio::sync::watch::Sender<Option<semver::Version>>) {}
-
-pub(crate) enum StagedUpdate {}
-
-impl StagedUpdate {
-    pub(crate) fn install(self) -> Result<()> {
-        match self {}
-    }
-}
-
-#[expect(clippy::unused_async, reason = "Signature must match Windows.")]
-pub(crate) async fn stage_update(_: semver::Version) -> Result<StagedUpdate> {
-    bail!("Installing updates is not supported on this platform")
-}

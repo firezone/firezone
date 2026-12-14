@@ -96,7 +96,7 @@ async fn serve(server_io: DuplexStream) -> Result<()> {
             ClientMsg::ReloadX509 => {
                 ipc_tx.send(&ServerMsg::X509Certificate(Ok(None))).await?;
             }
-            ClientMsg::Disconnect { .. } => {
+            ClientMsg::Disconnect => {
                 ipc_tx.send(&ServerMsg::DisconnectedGracefully).await?;
             }
             ClientMsg::ClearLogs => {

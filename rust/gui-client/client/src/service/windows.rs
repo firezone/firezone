@@ -256,7 +256,7 @@ pub fn run(_log_dir: Option<PathBuf>, _dns_control: DnsControlMethod) -> Result<
 static DEBUG_UPDATE_CHECK: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Pretends to be version 1.0.0 and checks for updates right away and then every 30 seconds.
+/// Pretends to be version 1.0.0, checks for updates right away and then every 30 seconds, and installs them right after downloading.
 pub fn enable_debug_update_check() {
     DEBUG_UPDATE_CHECK.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -373,10 +373,8 @@ fn run_service(arguments: Vec<OsString>) {
     rt.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
 }
 
-/// Announces newer versions in `ready` once they are downloaded and verified.
-///
-/// Installs a downloaded version right away if Windows just booted.
-pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<Version>>) {
+/// Downloads newer versions and installs them if Windows just booted.
+pub(crate) async fn check_for_updates() {
     let debug_update_check = DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed);
     let (ours, interval_in_seconds) = match debug_update_check {
         true => (Version::new(1, 0, 0), 30),
@@ -408,32 +406,27 @@ pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<V
         notifier.skip_random_wait();
     }
     if let Some(version) = downloaded {
-        if !debug_update_check && is_boot_install_due() {
-            if let Err(e) = stage_update(version.clone())
-                .await
-                .and_then(StagedUpdate::install)
-            {
-                tracing::warn!("Failed to install update at boot: {e:#}");
-                notifier.offer(version);
-            }
-        } else {
-            notifier.offer(version);
-        }
+        notifier.offer(version);
     }
 
     loop {
         match notifier.next().await {
-            Some(version) => match download_update(&version).await {
-                Ok(()) => {
-                    ready.send_replace(Some(version));
+            Some(version) => {
+                let msi = match download_update(&version).await {
+                    Ok(msi) => msi,
+                    Err(e) => {
+                        tracing::debug!(%version, "Failed to download update: {e:#}");
+                        notifier.retry();
+                        continue;
+                    }
+                };
+                if (debug_update_check || is_boot_install_due())
+                    && let Err(e) = install_update(&msi)
+                {
+                    tracing::warn!("Failed to install update: {e:#}");
                 }
-                Err(e) => {
-                    tracing::debug!(%version, "Failed to download update: {e:#}");
-                    notifier.retry();
-                }
-            },
+            }
             None => {
-                ready.send_replace(None);
                 if let Err(e) = delete_downloads().await {
                     tracing::debug!("{e:#}");
                 }
@@ -442,48 +435,41 @@ pub(crate) async fn check_for_updates(ready: tokio::sync::watch::Sender<Option<V
     }
 }
 
-/// A downloaded MSI that we verified and can install.
-pub(crate) struct StagedUpdate {
-    msi: PathBuf,
-}
+/// Starts `msiexec` on a verified MSI, which stops this service during the upgrade.
+fn install_update(msi: &std::path::Path) -> Result<()> {
+    tracing::info!(msi = %msi.display(), "Starting `msiexec`");
 
-impl StagedUpdate {
-    /// Starts `msiexec`, which stops this service during the upgrade.
-    pub(crate) fn install(self) -> Result<()> {
-        tracing::info!(msi = %self.msi.display(), "Starting `msiexec`");
+    let mut msiexec = std::process::Command::new("msiexec.exe");
+    msiexec
+        .arg("/i")
+        .arg(msi)
+        .args(["/qn", "/norestart", "/l*v"])
+        .arg(update_dir()?.join(MSIEXEC_LOG));
 
-        let mut msiexec = std::process::Command::new("msiexec.exe");
-        msiexec
-            .arg("/i")
-            .arg(&self.msi)
-            .args(["/qn", "/norestart", "/l*v"])
-            .arg(update_dir()?.join(MSIEXEC_LOG));
+    // A job that does not allow breaking away denies it. `msiexec` only hands the
+    // installation to the Windows Installer service, so it may stay in our job.
+    let mut child = match msiexec
+        .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
+        .spawn()
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            tracing::debug!("Our job forbids breaking away, starting `msiexec` inside it");
 
-        // A job that does not allow breaking away denies it. `msiexec` only hands the
-        // installation to the Windows Installer service, so it may stay in our job.
-        let mut child = match msiexec
-            .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
-            .spawn()
-        {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                tracing::debug!("Our job forbids breaking away, starting `msiexec` inside it");
+            msiexec
+                .creation_flags(DETACHED_PROCESS.0)
+                .spawn()
+                .context("Failed to start `msiexec`")?
+        }
+        result => result.context("Failed to start `msiexec`")?,
+    };
 
-                msiexec
-                    .creation_flags(DETACHED_PROCESS.0)
-                    .spawn()
-                    .context("Failed to start `msiexec`")?
-            }
-            result => result.context("Failed to start `msiexec`")?,
-        };
+    // Usually, `msiexec` stops this service before it exits.
+    std::thread::spawn(move || match child.wait() {
+        Ok(status) => tracing::info!(%status, "`msiexec` exited"),
+        Err(e) => tracing::warn!("Failed to wait for `msiexec`: {e}"),
+    });
 
-        // Usually, `msiexec` stops this service before it exits.
-        std::thread::spawn(move || match child.wait() {
-            Ok(status) => tracing::info!(%status, "`msiexec` exited"),
-            Err(e) => tracing::warn!("Failed to wait for `msiexec`: {e}"),
-        });
-
-        Ok(())
-    }
+    Ok(())
 }
 
 /// How long after booting Windows we install a downloaded update right away.
@@ -508,16 +494,6 @@ fn is_boot_install_due() -> bool {
         .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age < uptime));
 
     !ran_since_boot
-}
-
-/// Verifies the downloaded MSI of `version` once more.
-pub(crate) async fn stage_update(version: Version) -> Result<StagedUpdate> {
-    let msi = msi_path(&version)?;
-    verify(msi.clone()).await?;
-
-    tracing::info!(%version, "Staged update");
-
-    Ok(StagedUpdate { msi })
 }
 
 /// Only `LocalSystem` and Administrators can write below the Tunnel service's config dir,
@@ -564,12 +540,12 @@ async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
     Ok(newer)
 }
 
-/// Downloads the MSI of `version` unless a verified copy is already there.
-async fn download_update(version: &Version) -> Result<()> {
+/// Downloads the MSI of `version` unless a verified copy is already there and returns its path.
+async fn download_update(version: &Version) -> Result<PathBuf> {
     let msi = msi_path(version)?;
     if matches!(tokio::fs::try_exists(&msi).await, Ok(true)) && verify(msi.clone()).await.is_ok() {
         tracing::debug!(%version, "Update is already downloaded");
-        return Ok(());
+        return Ok(msi);
     }
 
     delete_downloads().await?;
@@ -582,11 +558,11 @@ async fn download_update(version: &Version) -> Result<()> {
     download(&url, &msi)
         .await
         .with_context(|| format!("Failed to download `{url}`"))?;
-    verify(msi).await?;
+    verify(msi.clone()).await?;
 
     tracing::info!(%version, "Downloaded update");
 
-    Ok(())
+    Ok(msi)
 }
 
 async fn delete_downloads() -> Result<()> {

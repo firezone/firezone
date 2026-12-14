@@ -1,18 +1,16 @@
 //! Lets the debug Tunnel service download the latest release and install it over whatever is installed.
 
-use crate::{App, ExitStatusExt as _};
 use anyhow::{Context as _, Result, bail};
 use std::time::{Duration, Instant};
 use subprocess::Exec;
 
-const OFFER_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const MSIEXEC_TIMEOUT: Duration = Duration::from_secs(30);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// Quitting the GUI installs the update.
-pub(crate) fn run(app: &App) -> Result<()> {
+pub(crate) fn run() -> Result<()> {
     tracing::info!(
-        "=== update test: the Tunnel service downloads the latest release and installs it when the GUI quits ==="
+        "=== update test: the Tunnel service downloads the latest release and installs it ==="
     );
 
     let tunnel_log = std::env::temp_dir().join("firezone-installs-update-tunnel.log");
@@ -25,30 +23,12 @@ pub(crate) fn run(app: &App) -> Result<()> {
         .stdout(std::fs::File::create(&tunnel_log)?)
         .start()?;
 
-    wait_for_log(&tunnel_log, "Downloaded update", OFFER_TIMEOUT)?;
-    let gui_log = std::env::temp_dir().join("firezone-installs-update-gui.log");
-    let gui_exit = app
-        .gui_command(&["--quit-after", "10"])
-        .stdout(std::fs::File::create(&gui_log)?)
-        .start()?
-        .wait_timeout(OFFER_TIMEOUT)?
-        .with_context(|| format!("The GUI did not quit within {OFFER_TIMEOUT:?}"))?;
-
-    gui_exit.fz_exit_ok().context("GUI process")?;
-
-    // The Tunnel service starts `msiexec` once the GUI is gone. The installer
-    // then starts the real Tunnel service, which needs the pipe.
-    wait_for_log(&tunnel_log, "Starting `msiexec`", MSIEXEC_TIMEOUT)?;
+    // The installer starts the real Tunnel service, which needs the pipe.
+    wait_for_log(&tunnel_log, "Starting `msiexec`", DOWNLOAD_TIMEOUT)?;
     let msiexec_started = wait_for_msiexec(&tunnel_log);
     tunnel.kill().context("Failed to kill tunnel service")?;
     let _ = tunnel.wait();
     msiexec_started?;
-    if let Some(error) = std::fs::read_to_string(&tunnel_log)?
-        .lines()
-        .find(|line| line.contains("Failed to install update"))
-    {
-        bail!("Tunnel service failed to start `msiexec`: {error}");
-    }
 
     let offered = offered_version(&std::fs::read_to_string(&tunnel_log)?)
         .with_context(|| format!("No `Starting msiexec` line in `{}`", tunnel_log.display()))?;
@@ -67,7 +47,7 @@ pub(crate) fn run(app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Waits until `msiexec` writes its log or exits.
+/// Waits until `msiexec` writes its log or exits, or fails to start.
 ///
 /// The installer starts the real Tunnel service, which needs the pipe that the debug Tunnel
 /// service holds, so we must not wait for `msiexec` to exit after a successful start.
@@ -77,10 +57,14 @@ fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
 
     let started = Instant::now();
     loop {
-        if let Some(exited) = std::fs::read_to_string(tunnel_log)?
+        let log = std::fs::read_to_string(tunnel_log)?;
+        if let Some(error) = log
             .lines()
-            .find(|line| line.contains("`msiexec` exited"))
+            .find(|line| line.contains("Failed to install update"))
         {
+            bail!("Tunnel service failed to start `msiexec`: {error}");
+        }
+        if let Some(exited) = log.lines().find(|line| line.contains("`msiexec` exited")) {
             if !exited.contains("exit code: 0") || exited.contains("exit code: 0x") {
                 bail!("`msiexec` failed: {exited}");
             }

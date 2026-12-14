@@ -160,7 +160,7 @@ jobs:
         run: dbus-run-session -- cargo run -p gui-smoke-test -- tray-screenshot --submenu "Lab hardware" --output gui-client/screenshots/gnome-tray-menu-device-pool-light.png
         timeout-minutes: 5
       # Last, because it leaves the latest release installed and its Tunnel service running.
-      - name: Tunnel service installs the latest release when the GUI quits
+      - name: Tunnel service installs the latest release
         if: runner.os == 'Windows'
         working-directory: ./rust
         run: cargo run -p gui-smoke-test -- installs-update
@@ -168,7 +168,6 @@ jobs:
       - name: Dump the update logs
         if: failure() && runner.os == 'Windows'
         run: |
-          Get-Content "$env:TEMP\firezone-installs-update-gui.log" -ErrorAction Continue
           Get-Content "$env:TEMP\firezone-installs-update-tunnel.log" -ErrorAction Continue
           Get-Content "$env:ProgramData\dev.firezone.client\config\update\msiexec.log" -ErrorAction Continue
           Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" | Format-List ProcessId, ParentProcessId, CreationDate, CommandLine
