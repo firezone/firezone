@@ -171,6 +171,8 @@ jobs:
           Get-Content "$env:TEMP\firezone-installs-update-gui.log" -ErrorAction Continue
           Get-Content "$env:TEMP\firezone-installs-update-tunnel.log" -ErrorAction Continue
           Get-Content "$env:ProgramData\dev.firezone.client\config\update\msiexec.log" -ErrorAction Continue
+          Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" | Format-List ProcessId, ParentProcessId, CreationDate, CommandLine
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='MsiInstaller'} -MaxEvents 30 -ErrorAction Continue | Format-List TimeCreated, Id, Message
         shell: pwsh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && (steps.windows-tray.outcome == 'success' || steps.windows-tray-device-pool.outcome == 'success' || steps.gnome-tray.outcome == 'success' || steps.gnome-tray-device-pool.outcome == 'success') }}

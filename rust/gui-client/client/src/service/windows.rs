@@ -394,16 +394,26 @@ impl StagedUpdate {
 
         // A job that does not allow breaking away denies it. `msiexec` only hands the
         // installation to the Windows Installer service, so it may stay in our job.
-        match msiexec
+        let mut child = match msiexec
             .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
             .spawn()
         {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => msiexec
-                .creation_flags(DETACHED_PROCESS.0)
-                .spawn()
-                .context("Failed to start `msiexec`")?,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                tracing::debug!("Our job forbids breaking away, starting `msiexec` inside it");
+
+                msiexec
+                    .creation_flags(DETACHED_PROCESS.0)
+                    .spawn()
+                    .context("Failed to start `msiexec`")?
+            }
             result => result.context("Failed to start `msiexec`")?,
         };
+
+        // Usually, `msiexec` stops this service before it exits.
+        std::thread::spawn(move || match child.wait() {
+            Ok(status) => tracing::info!(%status, "`msiexec` exited"),
+            Err(e) => tracing::warn!("Failed to wait for `msiexec`: {e}"),
+        });
 
         Ok(())
     }

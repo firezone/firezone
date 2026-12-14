@@ -64,8 +64,10 @@ pub(crate) fn run(app: &App, on_quit: bool) -> Result<()> {
     // The Tunnel service starts `msiexec` once the GUI is gone. The installer
     // then starts the real Tunnel service, which needs the pipe.
     wait_for_log(&tunnel_log, "Starting `msiexec`", MSIEXEC_TIMEOUT)?;
+    let msiexec_started = wait_for_msiexec(&tunnel_log);
     tunnel.kill().context("Failed to kill tunnel service")?;
     let _ = tunnel.wait();
+    msiexec_started?;
     if let Some(error) = std::fs::read_to_string(&tunnel_log)?
         .lines()
         .find(|line| line.contains("Failed to install update"))
@@ -88,6 +90,36 @@ pub(crate) fn run(app: &App, on_quit: bool) -> Result<()> {
     tracing::info!("=== update test complete: Firezone {offered} is installed ===");
 
     Ok(())
+}
+
+/// Waits until `msiexec` writes its log or exits.
+///
+/// The installer starts the real Tunnel service, which needs the pipe that the debug Tunnel
+/// service holds, so we must not wait for `msiexec` to exit after a successful start.
+fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
+    let msiexec_log = std::path::PathBuf::from(std::env::var("ProgramData")?)
+        .join(r"dev.firezone.client\config\update\msiexec.log");
+
+    let started = Instant::now();
+    loop {
+        if let Some(exited) = std::fs::read_to_string(tunnel_log)?
+            .lines()
+            .find(|line| line.contains("`msiexec` exited"))
+        {
+            if !exited.contains("exit code: 0") || exited.contains("exit code: 0x") {
+                bail!("`msiexec` failed: {exited}");
+            }
+
+            return Ok(());
+        }
+        if msiexec_log.exists() {
+            return Ok(());
+        }
+        if started.elapsed() > MSIEXEC_TIMEOUT {
+            bail!("`msiexec` neither wrote its log nor exited within {MSIEXEC_TIMEOUT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn wait_for_log(log: &std::path::Path, line: &str, timeout: Duration) -> Result<()> {
