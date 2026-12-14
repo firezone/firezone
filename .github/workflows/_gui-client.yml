@@ -237,7 +237,7 @@ jobs:
           # Only install what this job uses: the parent `mise.toml`s pull in many more
           # tools, and some have no ARM64 entries in the lockfiles, which fails
           # `MISE_LOCKED`. Each tool's `os` limits it to the platforms that need it.
-          MISE_ENABLE_TOOLS: github:getsentry/sentry-cli,cargo:cargo-deb,cargo:cargo-generate-rpm,github:wixtoolset/wix3
+          MISE_ENABLE_TOOLS: github:getsentry/sentry-cli,cargo:cargo-deb,cargo:cargo-generate-rpm,github:wixtoolset/wix3,http:IntuneWinAppUtil
       - name: Check sentry-cli runs
         shell: bash
         run: mise exec -- sentry-cli --version
@@ -259,17 +259,11 @@ jobs:
         if: ${{ runner.os == 'Windows' }}
         shell: pwsh
         run: |
-          # The Content Prep Tool has no release assets, so it is pinned to the commit of v1.8.7.
-          $tool = "$env:RUNNER_TEMP\IntuneWinAppUtil.exe"
-          Invoke-WebRequest https://raw.githubusercontent.com/microsoft/Microsoft-Win32-Content-Prep-Tool/1d6cfcbdf8c28edc596337031f74df951f38f718/IntuneWinAppUtil.exe -OutFile $tool
-          if ((Get-FileHash $tool).Hash -ne 'C1BA45B5CB939E84AF064BB7FF4B38FB3DFE33C8DC1078FD9B157672EAE671F6') {
-              throw "Unexpected IntuneWinAppUtil.exe checksum"
-          }
           # Fixed file names inside the package keep the install and uninstall commands the same across releases.
           $staging = New-Item -ItemType Directory "$env:RUNNER_TEMP\intune"
           Copy-Item "$env:BINARY_DEST_PATH.msi" "$staging\firezone.msi"
           Copy-Item ../../scripts/intune/install.ps1, ../../scripts/intune/uninstall.ps1 $staging
-          & $tool -c $staging -s firezone.msi -o $env:RUNNER_TEMP -q
+          mise exec -- IntuneWinAppUtil -c $staging -s firezone.msi -o $env:RUNNER_TEMP -q
           if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
           Move-Item "$env:RUNNER_TEMP\firezone.intunewin" "$env:BINARY_DEST_PATH.intunewin"
       - name: Upload deb / msi package
