@@ -16,7 +16,7 @@ use bin_shared::{
     signals,
 };
 use client_ipc::{self as ipc, SocketId};
-use client_shared::ConnectedAs;
+use client_shared::{ConnectedAs, ResetReason};
 use connlib_model::{ResourceId, ResourceView};
 use futures::{
     Future as _, FutureExt, SinkExt as _, Stream, StreamExt,
@@ -756,8 +756,10 @@ impl<'a> Handler<'a> {
                         tracing::debug!("{e:#}");
                     }
                 }
-                Event::NetworkChanged(Ok(())) => self.reset_session("network changed").await,
-                Event::Resumed(Ok(())) => self.reset_session("resumed from sleep").await,
+                Event::NetworkChanged(Ok(())) => {
+                    self.reset_session(ResetReason::NetworkChanged).await
+                }
+                Event::Resumed(Ok(())) => self.reset_session(ResetReason::ResumedFromSleep).await,
                 Event::DnsChanged(Ok(())) => {
                     let Session::Connected { connlib, .. } = &self.session else {
                         continue;
@@ -777,13 +779,13 @@ impl<'a> Handler<'a> {
 
     /// Tells connlib that the network underneath it has changed, or retries the connection if we
     /// were waiting for a network in the first place.
-    async fn reset_session(&mut self, reason: &str) {
+    async fn reset_session(&mut self, reason: ResetReason) {
         match &self.session {
             Session::Creating { .. } => {
                 tracing::debug!(%reason, "Ignoring reset since we're still signing in");
             }
             Session::Connected { connlib, .. } => {
-                connlib.reset(reason.to_owned());
+                connlib.reset(reason);
             }
             Session::WaitingForNetwork {
                 token,
@@ -1009,7 +1011,7 @@ impl<'a> Handler<'a> {
 
                 connlib.set_internet_resource_state(state);
             }
-            ClientMsg::ManualReset => self.reset_session("requested by user").await,
+            ClientMsg::ManualReset => self.reset_session(ResetReason::RequestedByUser).await,
             ClientMsg::SetForceRelayedConnections(enabled) => {
                 self.force_relayed_connections = enabled;
 

@@ -50,4 +50,10 @@ run = "./gradlew recordRoborazziDebug"
 java = "openjdk-17"
 ktlint = "1.8.0"
 "aqua:firebase/firebase-tools" = "15.37.0"
-"github:tamtom/play-console-cli" = { version = "0.10.0", bin = "gplay", matching_regex = "^gplay-" }
+
+[tools."github:tamtom/play-console-cli"]
+version = "0.10.0"
+bin = "gplay"
+matching_regex = "^gplay-"
+# No Windows ARM64 build.
+os = ["linux", "macos", "windows/x64"]

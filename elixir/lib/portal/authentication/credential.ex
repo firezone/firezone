@@ -16,7 +16,8 @@ defmodule Portal.Authentication.Credential do
     and the audience the token was minted for, and never an auth provider,
     since the token is bound to the actor rather than to the sign-in that
     produced it.
-  - `PortalSession` - Portal sessions for web users.
+  - `PortalSession` - Portal sessions for web users. Carries when the person
+    signed in, so sensitive changes can ask for a recent sign-in.
 
   Each kind carries only the fields it has: the token kinds that participate in
   scopes have scopes and no auth provider, and the rest have an auth provider
@@ -69,12 +70,13 @@ defmodule Portal.Authentication.Credential do
 
   defmodule PortalSession do
     @moduledoc "A portal session, always minted through an auth provider."
-    @enforce_keys [:id, :auth_provider_id]
-    defstruct [:id, :auth_provider_id]
+    @enforce_keys [:id, :auth_provider_id, :authenticated_at]
+    defstruct [:id, :auth_provider_id, :authenticated_at]
 
     @type t :: %__MODULE__{
             id: Ecto.UUID.t(),
-            auth_provider_id: Ecto.UUID.t()
+            auth_provider_id: Ecto.UUID.t(),
+            authenticated_at: DateTime.t()
           }
   end
 

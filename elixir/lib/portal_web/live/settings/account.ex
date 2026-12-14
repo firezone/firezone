@@ -53,9 +53,24 @@ defmodule PortalWeb.Settings.Account do
         usage_panel: nil,
         swag_form: nil
       )
+      |> Reauthentication.require_recent_sign_in(events: &sensitive_change?/3)
 
     {:ok, socket}
   end
+
+  # Changing the slug, deleting the account, or asking to move it to another
+  # region needs a recent sign-in.
+  defp sensitive_change?(event, _params, _socket)
+       when event in ~w[confirm_delete_account delete_account open_region_transfer request_region_transfer],
+       do: true
+
+  defp sensitive_change?("submit_account", %{"account" => params}, socket) do
+    %{account: account, slug_history: slug_history} = socket.assigns
+    changeset = account_changeset(account, params, slug_history)
+    Map.has_key?(changeset.changes, :slug)
+  end
+
+  defp sensitive_change?(_event, _params, _socket), do: false
 
   def handle_params(%{"item" => item}, _uri, %{assigns: %{live_action: :usage}} = socket)
       when item in @usage_items do
@@ -1059,6 +1074,9 @@ defmodule PortalWeb.Settings.Account do
            account_form: to_form(account_changeset(updated_account, %{}, slug_history))
          )}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, changeset} ->
         {:noreply, assign(socket, account_form: to_form(changeset))}
     end
@@ -1231,6 +1249,9 @@ defmodule PortalWeb.Settings.Account do
                deletion_feedback_form: deletion_feedback_form(),
                error: nil
              )}
+
+          {:error, :reauthentication_required} ->
+            {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
           {:error, _reason} ->
             {:noreply,
@@ -1433,7 +1454,7 @@ defmodule PortalWeb.Settings.Account do
     alias Portal.Actor
 
     @spec update_account(Ecto.Changeset.t(), Portal.Authentication.Subject.t()) ::
-            {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
+            {:ok, Account.t()} | {:error, Ecto.Changeset.t() | :reauthentication_required}
     def update_account(%Ecto.Changeset{data: %Account{}} = changeset, subject) do
       changeset
       |> Safe.scoped(subject)

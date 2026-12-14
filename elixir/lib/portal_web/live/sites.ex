@@ -45,6 +45,9 @@ defmodule PortalWeb.Sites do
       |> assign(internet_site: nil)
       |> assign(unified_devices?: Portal.Account.unified_devices?(socket.assigns.subject.account))
       |> assign(site_state_reset_assigns())
+      |> Reauthentication.require_recent_sign_in(
+        events: ~w[deploy_gateway rotate_gateway_token confirm_rotate_gateway_token]
+      )
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     socket =
