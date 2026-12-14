@@ -838,7 +838,10 @@ fn encapsulate<'n>(
             tracing::debug!(%cid, "Connection is still establishing; dropping packet");
             Ok(None)
         }
-        Err(e) if e.any_is::<snownet::UnknownConnection>() => {
+        Err(e)
+            if e.any_is::<snownet::UnknownConnection>()
+                || e.any_is::<snownet::ConnectionFailed>() =>
+        {
             Err(e.context(UnroutablePacket::not_connected(packet)))
         }
         Err(e) => Err(e).context("Failed to encapsulate"),
