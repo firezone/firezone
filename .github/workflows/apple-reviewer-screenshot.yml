@@ -20,18 +20,18 @@ jobs:
     env:
       XCODE_VERSION: "26.2"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - run: sudo xcode-select --switch "$(find /Applications -maxdepth 1 -name "Xcode*${XCODE_VERSION}*.app" | sort -V | tail -n 1)"
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           install: false
-      - uses: ./.github/actions/setup-rust-stable
+      - uses: $/.github/actions/setup-rust-stable
         with:
           targets: aarch64-apple-darwin
-      - uses: ./.github/actions/setup-rust-sccache
+      - uses: $/.github/actions/setup-rust-sccache
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
-      - uses: ./.github/actions/restore-xcode-build
+      - uses: $/.github/actions/restore-xcode-build
         with:
           path: ${{ runner.temp }}/DerivedData
           key: macos
@@ -53,12 +53,12 @@ jobs:
           RESULT_BUNDLE_DIR: ${{ runner.temp }}
           ONLY_TESTING: FirezoneUITests/ReviewerScreenshotTests
         run: mise run //swift/apple:macos-ui-tests
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: reviewer-screenshot
           path: swift/apple/screenshots/macos/26/reviewer-sign-in-light.png
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:
           name: reviewer-screenshot-xcresult
@@ -71,18 +71,18 @@ jobs:
       contents: read
       security-events: write # trivy SARIF upload from setup-mise
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: reviewer-screenshot
           path: swift/apple/screenshots/macos/26
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Prepare the store images
         run: mise exec -- uv run scripts/prepare-store-screenshots.py
       # Opened with the app's token so that the pull request's CI runs.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@v3.4.0
         id: app-token
         with:
           client-id: ${{ vars.BOT_CLIENT_ID }}
