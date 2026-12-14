@@ -8,7 +8,6 @@ use socket_factory::{TcpSocket, UdpSocket};
 use std::{
     cmp,
     cmp::Ordering,
-    collections::BTreeSet,
     io,
     mem::MaybeUninit,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
