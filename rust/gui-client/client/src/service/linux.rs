@@ -48,6 +48,6 @@ pub(crate) async fn install_downloaded_update(_: &mut signals::Terminate) -> boo
 }
 
 #[expect(clippy::unused_async, reason = "Matches the Windows signature")]
-pub(crate) async fn check_for_updates() {}
+pub(crate) async fn check_for_updates(_: String) {}
 
 pub fn enable_debug_update_check() {}

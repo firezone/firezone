@@ -429,7 +429,7 @@ pub(crate) async fn install_downloaded_update(signals: &mut signals::Terminate) 
 }
 
 /// Downloads newer versions for [`install_downloaded_update`].
-pub(crate) async fn check_for_updates() {
+pub(crate) async fn check_for_updates(device_id: String) {
     let debug_update_check = DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed);
     let ours = match our_version() {
         Ok(ours) => ours,
@@ -451,7 +451,7 @@ pub(crate) async fn check_for_updates() {
     let mut notifier = if debug_update_check {
         updates::Notifier::debug(ours)
     } else {
-        updates::Notifier::daily(ours)
+        updates::Notifier::daily(ours, device_id)
     };
     if let Some(version) = downloaded {
         notifier.offer(version);

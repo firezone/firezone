@@ -206,7 +206,7 @@ async fn ipc_listen(
         return Ok(());
     }
 
-    tokio::spawn(platform::check_for_updates());
+    tokio::spawn(platform::check_for_updates(device_id.id.clone()));
 
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };

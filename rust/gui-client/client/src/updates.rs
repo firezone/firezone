@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use rand::RngExt as _;
 use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 use std::{str::FromStr, time::Duration};
 
 const BASE_URL: &str = "https://www.firezone.dev";
@@ -12,6 +13,9 @@ const BASE_URL: &str = "https://www.firezone.dev";
 #[derive(Debug, Deserialize)]
 struct ApiReleasesResponse {
     gui: Version,
+    /// Percentage of devices that should update to `gui`.
+    #[serde(default)]
+    gui_rollout: u8,
 }
 
 /// Checks the website for newer releases on a schedule.
@@ -23,22 +27,32 @@ pub(crate) struct Notifier {
 
 impl Notifier {
     /// Checks once a day, the first time after a random part of that day.
-    pub(crate) fn daily(current_version: Version) -> Self {
-        Self::new(current_version, 86_400, State::WaitRandom)
+    pub(crate) fn daily(current_version: Version, device_id: String) -> Self {
+        Self::new(
+            current_version,
+            Rollout::Device(device_id),
+            86_400,
+            State::WaitRandom,
+        )
     }
 
-    /// Checks right away and then every 30 seconds.
+    /// Checks right away and then every 30 seconds, ignoring the staged rollout.
     pub(crate) fn debug(current_version: Version) -> Self {
-        Self::new(current_version, 30, State::CheckNetwork)
+        Self::new(current_version, Rollout::All, 30, State::CheckNetwork)
     }
 
-    fn new(current_version: Version, interval_in_seconds: u64, first: State) -> Self {
+    fn new(
+        current_version: Version,
+        rollout: Rollout,
+        interval_in_seconds: u64,
+        first: State,
+    ) -> Self {
         let mut interval = tokio::time::interval(Duration::from_secs(interval_in_seconds));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         // Discard the first interval, which always elapses instantly
         interval.reset();
 
-        let mut fsm = Checker::new(current_version);
+        let mut fsm = Checker::new(current_version, rollout);
         fsm.state = first;
 
         Self {
@@ -55,7 +69,7 @@ impl Notifier {
                 Event::CheckNetwork => {
                     tracing::debug!("CheckNetwork");
                     match check().await {
-                        Ok(version) => self.fsm.handle_check(version),
+                        Ok(response) => self.fsm.handle_check(response.gui, response.gui_rollout),
                         Err(e) => tracing::debug!("Couldn't check website for update: {e:#}"),
                     }
                 }
@@ -78,9 +92,9 @@ impl Notifier {
         }
     }
 
-    /// Offers `version` as if a check had just found it.
+    /// Offers `version` as if a check had just found it, rolled out to all devices.
     pub(crate) fn offer(&mut self, version: Version) {
-        self.fsm.handle_check(version);
+        self.fsm.handle_check(version, 100);
     }
 
     /// Returns the last version again after the next check, even if it is unchanged.
@@ -91,6 +105,7 @@ impl Notifier {
 
 struct Checker {
     ours: Version,
+    rollout: Rollout,
     state: State,
     /// The last version we offered
     notification: Option<Version>,
@@ -110,6 +125,13 @@ enum Event {
     Notify(Option<Version>),
 }
 
+enum Rollout {
+    /// Offer a version once the rollout percentage covers this device ID.
+    Device(String),
+    /// Offer every version regardless of the rollout percentage.
+    All,
+}
+
 enum State {
     /// Need to check the network.
     CheckNetwork,
@@ -120,9 +142,10 @@ enum State {
 }
 
 impl Checker {
-    fn new(ours: Version) -> Self {
+    fn new(ours: Version, rollout: Rollout) -> Self {
         Self {
             ours,
+            rollout,
             state: State::WaitRandom,
             notification: None,
             notification_dirty: false,
@@ -130,13 +153,29 @@ impl Checker {
     }
 
     /// Call this when we just checked the network
-    fn handle_check(&mut self, version: Version) {
-        let desired = (version > self.ours).then_some(version);
+    fn handle_check(&mut self, version: Version, rollout_percent: u8) {
+        let desired = (version > self.ours && self.is_rolled_out(&version, rollout_percent))
+            .then_some(version);
 
         if desired != self.notification {
             self.notification = desired;
             self.notification_dirty = true;
         }
+    }
+
+    fn is_rolled_out(&self, version: &Version, rollout_percent: u8) -> bool {
+        let device_id = match &self.rollout {
+            Rollout::Device(device_id) => device_id,
+            Rollout::All => return true,
+        };
+        let bucket = rollout_bucket(device_id, version);
+
+        if bucket >= rollout_percent {
+            tracing::debug!(%version, %bucket, %rollout_percent, "Newer version is not rolled out to this device yet");
+            return false;
+        }
+
+        true
     }
 
     #[must_use]
@@ -162,8 +201,16 @@ impl Checker {
     }
 }
 
-/// Returns the latest version, even if ours is already newer
-async fn check() -> Result<Version> {
+/// Places a device in one of 100 buckets, independently for each version.
+fn rollout_bucket(device_id: &str, version: &Version) -> u8 {
+    let hash = Sha256::digest(format!("{device_id}/{version}"));
+    let bucket = u16::from_be_bytes([hash[0], hash[1]]) % 100;
+
+    bucket as u8
+}
+
+/// Returns the latest release, even if ours is already newer
+async fn check() -> Result<ApiReleasesResponse> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
@@ -191,10 +238,9 @@ async fn check() -> Result<Version> {
         .json()
         .await
         .context("Failed to parse JSON response from /api/releases")?;
-    let version = api_response.gui;
-    tracing::debug!(?version, "Latest GUI version from API");
+    tracing::debug!(version = %api_response.gui, rollout = %api_response.gui_rollout, "Latest GUI version from API");
 
-    Ok(version)
+    Ok(api_response)
 }
 
 pub(crate) fn download_url(version: &Version) -> Result<url::Url> {
@@ -217,7 +263,7 @@ mod tests {
 
     #[test]
     fn checker_happy_path() {
-        let mut fsm = Checker::new(Version::new(1, 0, 0));
+        let mut fsm = Checker::new(Version::new(1, 0, 0), Rollout::All);
         // After our initial random sleep we always check the network
         assert_eq!(fsm.poll(), Event::WaitRandom);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
@@ -231,65 +277,103 @@ mod tests {
         assert_eq!(fsm.poll(), Event::CheckNetwork);
 
         // We're on the latest version, so do nothing
-        fsm.handle_check(v(1, 0, 0));
+        fsm.handle_check(v(1, 0, 0), 100);
         assert_eq!(fsm.poll(), Event::WaitInterval);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
 
         // There's a new version, so tell the UI
-        fsm.handle_check(v(1, 0, 1));
+        fsm.handle_check(v(1, 0, 1), 100);
         assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 1))));
         assert_eq!(fsm.poll(), Event::WaitInterval);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
 
         // We already told the UI about this version, don't tell it again.
-        fsm.handle_check(v(1, 0, 1));
+        fsm.handle_check(v(1, 0, 1), 100);
         assert_eq!(fsm.poll(), Event::WaitInterval);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
 
         // There's an even newer version, so tell the UI
-        fsm.handle_check(v(1, 0, 2));
+        fsm.handle_check(v(1, 0, 2), 100);
         assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 2))));
     }
 
     #[test]
     fn checker_rollback() {
-        let mut fsm = Checker::new(Version::new(1, 0, 0));
+        let mut fsm = Checker::new(Version::new(1, 0, 0), Rollout::All);
         assert_eq!(fsm.poll(), Event::WaitRandom);
 
         // We first hear about 1.0.2 and notify for that
         assert_eq!(fsm.poll(), Event::CheckNetwork);
-        fsm.handle_check(v(1, 0, 2));
+        fsm.handle_check(v(1, 0, 2), 100);
         assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 2))));
         assert_eq!(fsm.poll(), Event::WaitInterval);
 
         // Then we hear it's actually just 1.0.1, we still notify
         assert_eq!(fsm.poll(), Event::CheckNetwork);
-        fsm.handle_check(v(1, 0, 1));
+        fsm.handle_check(v(1, 0, 1), 100);
         assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 1))));
         assert_eq!(fsm.poll(), Event::WaitInterval);
 
         // When we hear about 1.0.2 again, we notify again.
         assert_eq!(fsm.poll(), Event::CheckNetwork);
-        fsm.handle_check(v(1, 0, 2));
+        fsm.handle_check(v(1, 0, 2), 100);
         assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 2))));
         assert_eq!(fsm.poll(), Event::WaitInterval);
 
         // But if we hear about 1.0.0, our own version, we remove the notification
         assert_eq!(fsm.poll(), Event::CheckNetwork);
-        fsm.handle_check(v(1, 0, 0));
+        fsm.handle_check(v(1, 0, 0), 100);
         assert_eq!(fsm.poll(), Event::Notify(None));
         assert_eq!(fsm.poll(), Event::WaitInterval);
     }
 
     #[test]
     fn checker_ignores_older_release() {
-        let mut fsm = Checker::new(Version::new(1, 0, 1));
+        let mut fsm = Checker::new(Version::new(1, 0, 1), Rollout::All);
         assert_eq!(fsm.poll(), Event::WaitRandom);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
 
         // The website may advertise an older release than ours, e.g. right after we shipped a new one; don't notify.
-        fsm.handle_check(v(1, 0, 0));
+        fsm.handle_check(v(1, 0, 0), 100);
         assert_eq!(fsm.poll(), Event::WaitInterval);
+    }
+
+    #[test]
+    fn checker_offers_version_once_rollout_covers_device() {
+        let device_id = "device".to_owned();
+        let bucket = rollout_bucket(&device_id, &v(1, 0, 1));
+        let mut fsm = Checker::new(Version::new(1, 0, 0), Rollout::Device(device_id));
+        assert_eq!(fsm.poll(), Event::WaitRandom);
+        assert_eq!(fsm.poll(), Event::CheckNetwork);
+
+        fsm.handle_check(v(1, 0, 1), bucket);
+        assert_eq!(fsm.poll(), Event::WaitInterval);
+        assert_eq!(fsm.poll(), Event::CheckNetwork);
+
+        fsm.handle_check(v(1, 0, 1), bucket + 1);
+        assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 1))));
+    }
+
+    #[test]
+    fn rollout_bucket_is_deterministic_and_in_range() {
+        for i in 0..1000 {
+            let device_id = format!("device-{i}");
+            let bucket = rollout_bucket(&device_id, &v(1, 5, 9));
+
+            assert!(bucket < 100);
+            assert_eq!(bucket, rollout_bucket(&device_id, &v(1, 5, 9)));
+        }
+    }
+
+    #[test]
+    fn rollout_bucket_depends_on_version() {
+        let differs = (0..100).any(|i| {
+            let device_id = format!("device-{i}");
+
+            rollout_bucket(&device_id, &v(1, 5, 9)) != rollout_bucket(&device_id, &v(1, 5, 10))
+        });
+
+        assert!(differs);
     }
 
     fn v(major: u64, minor: u64, patch: u64) -> Version {
@@ -303,6 +387,15 @@ mod tests {
         let response: ApiReleasesResponse = serde_json::from_str(json_str).unwrap();
 
         assert_eq!(response.gui, Version::new(1, 5, 9));
+        assert_eq!(response.gui_rollout, 0);
+    }
+
+    #[test]
+    fn api_releases_response_rollout_parsing() {
+        let json_str = r#"{"gui":"1.5.9","gui_rollout":25}"#;
+        let response: ApiReleasesResponse = serde_json::from_str(json_str).unwrap();
+
+        assert_eq!(response.gui_rollout, 25);
     }
 
     #[test]
