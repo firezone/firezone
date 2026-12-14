@@ -202,7 +202,7 @@ jobs:
         relay,
         otel-ingest-proxy,
         integration-tests,
-        portal-tests,
+        slim-integration-tests,
         compatibility-tests,
         nix,
         commit-screenshots,
@@ -530,8 +530,8 @@ jobs:
       relay_image: ${{ needs.relay.outputs.relay_image || 'ghcr.io/firezone/debug/relay' }}
       relay_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
 
-  portal-tests:
-    uses: ./.github/workflows/_portal_tests.yml
+  slim-integration-tests:
+    uses: ./.github/workflows/_slim_integration_tests.yml
     needs: [planner, control-plane, gateway]
     # The Gateway build is skipped when the planner reuses the images of the
     # base commit.
