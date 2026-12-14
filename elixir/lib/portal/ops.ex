@@ -801,21 +801,34 @@ defmodule Portal.Ops do
 
     def active_account_ids([]), do: []
 
-    def active_account_ids(account_ids) do
-      from(a in Account, as: :accounts)
-      |> where([accounts: a], a.id in ^account_ids)
-      |> where(
-        [accounts: a],
-        exists(
-          from(sl in Portal.SessionLog,
-            where: sl.account_id == parent_as(:accounts).id,
-            select: 1
-          )
-        )
+    # session_logs holds tens of millions of rows across its daily partitions,
+    # so checking each account against it scans the whole table. Stepping from
+    # one account_id to the next through the partitions' primary key indexes
+    # reads one index entry per account instead.
+    @active_account_ids_sql """
+    WITH RECURSIVE active AS (
+      (SELECT account_id FROM session_logs ORDER BY account_id LIMIT 1)
+      UNION ALL
+      SELECT (
+        SELECT sl.account_id FROM session_logs sl
+        WHERE sl.account_id > active.account_id
+        ORDER BY sl.account_id
+        LIMIT 1
       )
-      |> select([accounts: a], a.id)
-      |> Safe.unscoped()
-      |> Safe.all()
+      FROM active
+      WHERE active.account_id IS NOT NULL
+    )
+    SELECT account_id FROM active WHERE account_id = ANY($1)
+    """
+
+    def active_account_ids(account_ids) do
+      params = [Enum.map(account_ids, &Ecto.UUID.dump!/1)]
+
+      {:ok, %{rows: rows}} =
+        Safe.unscoped()
+        |> Safe.query(@active_account_ids_sql, params, timeout: :timer.minutes(2))
+
+      Enum.map(rows, fn [account_id] -> Ecto.UUID.load!(account_id) end)
     end
 
     def list_account_slugs do
