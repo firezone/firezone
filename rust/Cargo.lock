@@ -2468,7 +2468,7 @@ dependencies = [
  "jiff 1.1.1",
  "l3-tcp",
  "logging",
- "rand 0.10.4",
+ "rand 0.10.5",
  "tokio",
  "tracing",
  "tun",
@@ -2518,7 +2518,7 @@ dependencies = [
  "hashbrown 0.17.0",
  "jiff 1.1.1",
  "octseq",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
 ]
 
@@ -3008,7 +3008,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "png 0.18.1",
  "portal-socket",
- "rand 0.10.4",
+ "rand 0.10.5",
  "reqwest",
  "rfd",
  "rustls",
@@ -3099,7 +3099,7 @@ dependencies = [
  "known-dirs",
  "logging",
  "portal-socket",
- "rand 0.10.4",
+ "rand 0.10.5",
  "reqwest",
  "rustls",
  "secrecy",
@@ -3184,7 +3184,7 @@ dependencies = [
  "otel-azure-export",
  "otel-instruments",
  "portal-socket",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-server-proto",
  "rustls",
  "secrecy",
@@ -4054,7 +4054,7 @@ dependencies = [
  "idna",
  "ipnet",
  "jni",
- "rand 0.10.4",
+ "rand 0.10.5",
  "thiserror 2.0.21",
  "tinyvec",
  "tokio",
@@ -4074,7 +4074,7 @@ dependencies = [
  "jni",
  "once_cell",
  "prefix-trie",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ring",
  "thiserror 2.0.21",
  "tinyvec",
@@ -4099,7 +4099,7 @@ dependencies = [
  "ndk-context",
  "once_cell",
  "parking_lot 0.12.5",
- "rand 0.10.4",
+ "rand 0.10.5",
  "resolv-conf",
  "smallvec",
  "system-configuration",
@@ -5076,7 +5076,7 @@ dependencies = [
  "dns-types",
  "ip-packet",
  "jiff 1.1.1",
- "rand 0.10.4",
+ "rand 0.10.5",
  "tracing",
 ]
 
@@ -6791,7 +6791,7 @@ dependencies = [
  "os_info",
  "otel-attributes",
  "otel-instruments",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rustls",
  "rustls-native-certs",
  "secrecy",
@@ -6965,7 +6965,7 @@ dependencies = [
  "chacha20",
  "core_detect",
  "num-traits",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_xorshift",
  "regex-syntax",
  "rusty-fork",
@@ -7104,9 +7104,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.2",
@@ -7398,7 +7398,7 @@ dependencies = [
  "logging",
  "otel-attributes",
  "otel-instruments",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ringbuffer",
  "smallvec",
  "strum",
@@ -7427,7 +7427,7 @@ dependencies = [
  "otel-attributes",
  "otel-instruments",
  "proptest",
- "rand 0.10.4",
+ "rand 0.10.5",
  "secrecy",
  "serde",
  "sha2 0.11.3",
@@ -7781,7 +7781,7 @@ dependencies = [
  "chacha20",
  "hmac 0.13.0",
  "jiff 1.1.1",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ring",
  "subtle",
  "tracing",
@@ -7914,7 +7914,7 @@ name = "seeded-rng"
 version = "0.1.0"
 dependencies = [
  "fastrand",
- "rand 0.10.4",
+ "rand 0.10.5",
 ]
 
 [[package]]
@@ -7979,7 +7979,7 @@ version = "0.49.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8367f7f31654b35453e20c8aca06e0ecf5a4d4793e33be139c1581e475a94e6a"
 dependencies = [
- "rand 0.10.4",
+ "rand 0.10.5",
  "sentry-types",
  "serde_json",
  "url",
@@ -8037,7 +8037,7 @@ checksum = "03da7c1f79d001b4f18e277f8207470efb262fb94c761baa195873d2ace8eb8a"
 dependencies = [
  "debugid",
  "hex",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -8299,7 +8299,7 @@ dependencies = [
  "itertools 0.15.0",
  "jiff 1.1.1",
  "l3-tcp",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-client-proto",
  "relay-server-proto",
  "secrecy",
@@ -8433,7 +8433,7 @@ dependencies = [
  "otel-attributes",
  "otel-instruments",
  "prefetch",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-client-proto",
  "ringbuffer",
  "sanstun",
@@ -9653,7 +9653,7 @@ dependencies = [
  "otel-instruments",
  "prefetch",
  "quinn-udp",
- "rand 0.10.4",
+ "rand 0.10.5",
  "smallvec",
  "snownet",
  "socket-factory",
@@ -9681,7 +9681,7 @@ dependencies = [
  "libc",
  "mimalloc",
  "otel-metrics-export",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-server-proto",
  "seeded-rng",
  "serde_json",
@@ -9740,7 +9740,7 @@ dependencies = [
  "otel-instruments",
  "packet-kind",
  "proptest",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rangemap",
  "ringbuffer",
  "sanstun",
