@@ -66,5 +66,5 @@ pub(crate) async fn delete_downloads() -> Result<()> {
 
 #[expect(clippy::unused_async, reason = "Signature must match Windows.")]
 pub(crate) async fn install_update(_: crate::updates::Release) -> Result<()> {
-    bail!("Installing updates is only supported on Windows")
+    bail!("Installing updates is not supported on Linux")
 }

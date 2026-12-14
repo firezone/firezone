@@ -12,11 +12,9 @@ pub(crate) fn notification_app_id() -> String {
 }
 
 pub(crate) fn copy_for_update_progress() -> anyhow::Result<std::path::PathBuf> {
-    anyhow::bail!("Installing updates is only supported on Windows")
+    anyhow::bail!("Installing updates is not supported on macOS")
 }
 
 pub(crate) fn show_update_progress(_: &std::path::Path, _: &semver::Version) -> anyhow::Result<()> {
-    anyhow::bail!("Installing updates is only supported on Windows")
+    anyhow::bail!("Installing updates is not supported on macOS")
 }
-
-pub(crate) fn delete_update_progress_copies() {}

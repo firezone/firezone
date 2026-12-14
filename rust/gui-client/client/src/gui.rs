@@ -326,7 +326,6 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
         SingleInstance::First { server, lock } => (server, lock),
         SingleInstance::SecondHandedOff => bail!(AlreadyRunning),
     };
-    os::delete_update_progress_copies();
 
     let general_settings = settings::load_general_settings().unwrap_or_default();
     let developer_settings = settings::load_developer_settings().unwrap_or_default();

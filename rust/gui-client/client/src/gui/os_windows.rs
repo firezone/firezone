@@ -56,19 +56,14 @@ pub(crate) fn notification_app_id() -> String {
     }
 }
 
-/// Prefix of the directories in `%TEMP%` that hold copies of `firezone-update-progress.exe`.
-const UPDATE_PROGRESS_DIR_PREFIX: &str = "firezone-update-";
-
-/// Copies `firezone-update-progress.exe` into a new directory in `%TEMP%`, out of the installer's way.
+/// Copies `firezone-update-progress.exe` into `%TEMP%`, out of the installer's way.
 pub(crate) fn copy_for_update_progress() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe()
         .context("Failed to get the current executable")?
         .with_file_name("firezone-update-progress.exe");
-    let dir = std::env::temp_dir().join(format!(
-        "{UPDATE_PROGRESS_DIR_PREFIX}{}",
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::create_dir(&dir).with_context(|| format!("Failed to create `{}`", dir.display()))?;
+    let dir = std::env::temp_dir().join("firezone-update");
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("Failed to create `{}`", dir.display()))?;
     let copy = dir.join("firezone-update-progress.exe");
     std::fs::copy(&exe, &copy)
         .with_context(|| format!("Failed to copy `{}` to `{}`", exe.display(), copy.display()))?;
@@ -89,24 +84,4 @@ pub(crate) fn show_update_progress(
         .with_context(|| format!("Failed to start `{}`", copy.display()))?;
 
     Ok(())
-}
-
-pub(crate) fn delete_update_progress_copies() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(UPDATE_PROGRESS_DIR_PREFIX)
-        {
-            continue;
-        }
-
-        if let Err(e) = std::fs::remove_dir_all(entry.path()) {
-            tracing::debug!(path = %entry.path().display(), "Failed to delete update progress copy: {e}");
-        }
-    }
 }

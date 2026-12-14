@@ -335,8 +335,8 @@ impl<I: GuiIntegration> Controller<I> {
         if let Some(response) = migration_response {
             let _ = controller.handle_service_ipc_msg(response).await?;
         }
-        if update_ready.is_some() {
-            controller.handle_update_notification(update_ready)?;
+        if let Some(release) = update_ready {
+            controller.handle_update_notification(Some(release))?;
         }
 
         controller.main_loop().await?;
@@ -1205,9 +1205,7 @@ impl<I: GuiIntegration> Controller<I> {
         self.update_progress_copy = self
             .integration
             .copy_for_update_progress()
-            .inspect_err(|e| {
-                tracing::debug!("Failed to copy executable for update progress: {e:#}")
-            })
+            .inspect_err(|e| tracing::warn!("Failed to copy executable for update progress: {e:#}"))
             .ok();
         self.send_ipc(&service::ClientMsg::InstallUpdate).await?;
 
