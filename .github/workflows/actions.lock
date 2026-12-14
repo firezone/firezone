@@ -28,7 +28,7 @@ workflows:
         - 'actions/create-github-app-token@v3.4.0'
         - 'chetan/git-restore-mtime-action@v2.3'
         - 'coverallsapp/github-action@v2.3.8'
-        - 'dorny/test-reporter@v3.2.0'
+        - 'dorny/test-reporter@v3.3.1'
         - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'oasdiff/oasdiff-action@v0.1.23'
@@ -366,9 +366,9 @@ dependencies:
         commit: 'sha1-99012661954931238ded8c8b007157a8430204e1'
         owner_id: 5429470
         repo_id: 288487894
-    'dorny/test-reporter@v3.2.0':
-        ref: 'v3.2.0'
-        commit: 'sha1-d1b5dff021aa968b288b02285a8bf47471c5928a'
+    'dorny/test-reporter@v3.3.1':
+        ref: 'v3.3.1'
+        commit: 'sha1-cfe4f467e06cc05e761e95598cef167f4cdde525'
         owner_id: 1588572
         repo_id: 300422142
     'firezone/actions@958a4363f2131ea1333f06a69c3f0641f40fa1a4':
