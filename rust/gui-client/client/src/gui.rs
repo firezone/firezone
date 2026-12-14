@@ -184,10 +184,6 @@ impl GuiIntegration for TauriIntegration {
         Ok(())
     }
 
-    fn is_installer_running(&self) -> bool {
-        os::is_installer_running()
-    }
-
     fn set_window_visible(&self, visible: bool) -> Result<()> {
         let win = self.main_window()?;
 

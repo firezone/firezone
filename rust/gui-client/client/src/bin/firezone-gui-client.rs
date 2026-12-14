@@ -208,10 +208,9 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
     match gui::run(rt, config, reloader) {
         Ok(()) => {}
         Err(anyhow) => {
-            if anyhow.any_is::<controller::StoppedForUpdate>()
-                || ((anyhow.any_is::<client_ipc::NotFound>()
-                    || anyhow.any_is::<controller::FailedToReceiveHello>())
-                    && gui::is_installer_running())
+            if (anyhow.any_is::<client_ipc::NotFound>()
+                || anyhow.any_is::<controller::FailedToReceiveHello>())
+                && gui::is_installer_running()
             {
                 rt.block_on(gui::notify_updating());
                 return Ok(());

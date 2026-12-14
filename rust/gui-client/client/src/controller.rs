@@ -104,8 +104,6 @@ pub trait GuiIntegration {
     fn close_tray_menu(&self) -> Result<()>;
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()>;
 
-    fn is_installer_running(&self) -> bool;
-
     fn save_general_settings(&self, settings: &GeneralSettings)
     -> impl Future<Output = Result<()>>;
     fn save_developer_settings(
@@ -212,10 +210,6 @@ enum GuiIpcReply {
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to receive hello: {0:#}")]
 pub struct FailedToReceiveHello(anyhow::Error);
-
-#[derive(Debug, thiserror::Error)]
-#[error("The Tunnel service stopped for Windows Installer")]
-pub struct StoppedForUpdate;
 
 impl<I: GuiIntegration> Controller<I> {
     pub(crate) async fn start(
@@ -880,11 +874,6 @@ impl<I: GuiIntegration> Controller<I> {
             }
             service::ServerMsg::TerminatingGracefully => {
                 tracing::info!("Tunnel service exited gracefully");
-
-                if self.integration.is_installer_running() {
-                    return Err(anyhow!(StoppedForUpdate));
-                }
-
                 self.integration
                     .set_tray_icon(system_tray::icon_terminating());
                 self.integration.show_notification(
@@ -3045,10 +3034,6 @@ mod tests {
             self.lock().notifications.push((title.into(), body.into()));
 
             Ok(())
-        }
-
-        fn is_installer_running(&self) -> bool {
-            false
         }
 
         fn set_window_visible(&self, visible: bool) -> Result<()> {
