@@ -57,16 +57,16 @@
 //! Raymond Chen also explains it on his blog: <https://devblogs.microsoft.com/oldnewthing/20191125-00/?p=103135>
 
 use crate::DnsControlMethod;
+use crate::TUNNEL_NAME;
+use crate::windows::{DefaultRoute, default_route};
 use anyhow::{Context as _, Result, anyhow};
 use futures::{Stream, StreamExt as _, stream};
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 use std::ffi::c_void;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Deref as _;
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU32, Ordering},
-};
 use std::thread;
+use std::time::Duration;
 use tokio::sync::{
     mpsc::{self, error::TrySendError},
     oneshot,
@@ -76,7 +76,7 @@ use windows::{
         Foundation::HANDLE,
         NetworkManagement::IpHelper::{
             CancelMibChangeNotify2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
-            MibAddInstance, MibDeleteInstance, NotifyUnicastIpAddressChange,
+            NotifyUnicastIpAddressChange,
         },
         Networking::NetworkListManager::{
             INetworkEvents, INetworkEvents_Impl, INetworkListManager, NLM_CONNECTIVITY,
@@ -100,16 +100,14 @@ pub async fn new_dns_notifier(
     Ok(worker_into_stream(worker))
 }
 
+/// How long notifications must stay quiet before we read the [`Egress`].
+const SETTLE_TIME: Duration = Duration::from_secs(1);
+
 pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + Default + Unpin> {
     let worker = Worker::new("fz-net-notify", move |tx, stopper_rx| {
         {
             let com = ComGuard::new()?;
             let listener = Listener::new(&com, tx.clone())?;
-            // The NLM `Listener` above only reports machine-level connectivity (internet
-            // up/down). It misses the case where the interface we egress on disappears while
-            // another interface keeps the machine online (e.g. unplugging Ethernet while on
-            // Wi-Fi). That event is exactly what invalidates our Windows source-IP cache, so we
-            // additionally listen for per-address changes here, feeding the same notification.
             let _address_listener = AddressChangeListener::new(tx)?;
             stopper_rx.blocking_recv().ok();
             listener.close()?;
@@ -117,30 +115,72 @@ pub async fn new_network_notifier() -> Result<impl Stream<Item = Result<()>> + D
         Ok(())
     })?;
 
-    Ok(NetworkNotifier(worker_into_stream(worker).boxed()))
+    Ok(NetworkNotifier(egress_changes(worker).boxed()))
 }
 
-/// The notifier starts before Wintun is created, so record its interface index when the
-/// adapter is created instead of trying to resolve its GUID during notifier registration.
-static TUNNEL_INTERFACE_INDEX: AtomicU32 = AtomicU32::new(0);
+/// Emits only when the [`Egress`] has changed, similar to the Apple clients.
+fn egress_changes(worker: Worker) -> impl Stream<Item = Result<()>> + Send + 'static {
+    stream::unfold(
+        (worker, Egress::current()),
+        |(mut worker, mut last)| async move {
+            loop {
+                worker.notified().await.ok();
+                while let Ok(Ok(())) = tokio::time::timeout(SETTLE_TIME, worker.notified()).await {}
 
-pub(crate) struct TunnelInterfaceIndexGuard(u32);
+                let current = Egress::current();
 
-impl TunnelInterfaceIndexGuard {
-    pub(crate) fn new(index: u32) -> Self {
-        TUNNEL_INTERFACE_INDEX.store(index, Ordering::Release);
-        Self(index)
+                if current == last {
+                    tracing::debug!(egress = ?current, "Ignoring network change; egress is unchanged");
+                    continue;
+                }
+
+                tracing::debug!(old = ?last, new = ?current, "Egress changed");
+                last = current;
+
+                return Some((Ok(()), (worker, last)));
+            }
+        },
+    )
+}
+
+/// The local addresses and default routes outside of our TUN interface.
+///
+/// Connlib picks the source IPs for its traffic from these, so it needs to reset when they change.
+#[derive(Debug, PartialEq, Eq)]
+struct Egress {
+    addresses: BTreeSet<IpAddr>,
+    ipv4: Option<DefaultRoute>,
+    ipv6: Option<DefaultRoute>,
+}
+
+impl Egress {
+    fn current() -> Self {
+        Self {
+            addresses: local_addresses(),
+            ipv4: default_route(Ipv4Addr::UNSPECIFIED.into()),
+            ipv6: default_route(Ipv6Addr::UNSPECIFIED.into()),
+        }
     }
 }
 
-impl Drop for TunnelInterfaceIndexGuard {
-    fn drop(&mut self) {
-        let _ =
-            TUNNEL_INTERFACE_INDEX.compare_exchange(self.0, 0, Ordering::AcqRel, Ordering::Relaxed);
-    }
+fn local_addresses() -> BTreeSet<IpAddr> {
+    let adapters = match ipconfig::get_adapters() {
+        Ok(adapters) => adapters,
+        Err(e) => {
+            tracing::debug!("Failed to list network adapters: {e:#}");
+            return BTreeSet::new();
+        }
+    };
+
+    adapters
+        .iter()
+        .filter(|adapter| adapter.oper_status() == ipconfig::OperStatus::IfOperStatusUp)
+        .filter(|adapter| adapter.friendly_name() != TUNNEL_NAME)
+        .flat_map(|adapter| adapter.ip_addresses().iter().copied())
+        .collect()
 }
 
-/// Notifies whenever a local unicast IP address is added or removed.
+/// Notifies whenever a local unicast IP address changes.
 ///
 /// Registered via [`NotifyUnicastIpAddressChange`], this fires on the system thread-pool
 /// whenever an interface gains or loses an address — covering interface up/down events that
@@ -199,22 +239,8 @@ extern "system" fn address_change_callback(
     row: *const MIB_UNICASTIPADDRESS_ROW,
     notification_type: MIB_NOTIFICATION_TYPE,
 ) {
-    // Only react to addresses being added or removed (i.e. an interface coming up or going
-    // away). Parameter-only changes (e.g. address-lifetime updates on a DHCP renew) don't
-    // change which source IP we should use.
-    if notification_type != MibAddInstance && notification_type != MibDeleteInstance {
-        return;
-    }
-
-    // Connlib configures the Wintun addresses after portal init. Those are not changes to
-    // our egress network; treating them as such would make our own tunnel updates reset it.
-    // SAFETY: Windows supplies `row` for this callback; a null pointer is handled below.
+    // SAFETY: Windows supplies `row` for this callback and `as_ref` handles a null pointer.
     if let Some(row) = unsafe { row.as_ref() } {
-        if row.InterfaceIndex == TUNNEL_INTERFACE_INDEX.load(Ordering::Acquire) {
-            tracing::debug!("Ignoring address change on Firezone tunnel interface");
-            return;
-        }
-
         tracing::debug!(
             interface_index = row.InterfaceIndex,
             ?notification_type,
@@ -402,8 +428,6 @@ struct Listener<'a> {
 #[windows_implement::implement(INetworkEvents)]
 struct Callback {
     tx: NotifySender,
-    ignored_networks: Vec<(GUID, String)>,
-    network_states: Mutex<HashMap<GUID, NLM_CONNECTIVITY>>,
 }
 
 impl Drop for Listener<'_> {
@@ -447,15 +471,7 @@ impl<'a> Listener<'a> {
             _com: com,
         };
 
-        let cb = Callback {
-            tx,
-            ignored_networks: get_ignored_networks()
-                .inspect_err(|e| {
-                    tracing::warn!("Failed to compute list of ignored network IDs: {e:#}")
-                })
-                .unwrap_or_default(),
-            network_states: Default::default(),
-        };
+        let cb = Callback { tx };
 
         let callbacks: INetworkEvents = cb.into();
 
@@ -493,51 +509,6 @@ impl<'a> Listener<'a> {
     }
 }
 
-fn get_ignored_networks() -> Result<Vec<(GUID, String)>> {
-    let profiles = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
-        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles")
-        .context("Failed to open registry key")?;
-
-    /// Types of networks we are interested in.
-    ///
-    /// Source: https://community.spiceworks.com/t/what-are-the-nametype-values-for-the-networklist-registry-keys/526112/6
-    const RELEVANT_NAME_TYPES: &[u32] = &[
-        6,   // Wired network
-        71,  // Wireless network
-        243, // Mobile broadband
-    ];
-
-    let mut ignored_networks = Vec::default();
-
-    for key in profiles.enum_keys() {
-        let guid = key.context("Failed to enumerate key")?;
-
-        let nametype = profiles
-            .open_subkey(&guid)
-            .with_context(|| format!("Failed to open key `{guid}`"))?
-            .get_value::<u32, _>("NameType")
-            .context("Failed to get name type")?;
-
-        let profile_name = profiles
-            .open_subkey(&guid)
-            .with_context(|| format!("Failed to open key `{guid}`"))?
-            .get_value::<String, _>("ProfileName")
-            .context("Failed to get profile name")?;
-
-        if !RELEVANT_NAME_TYPES.contains(&nametype) {
-            let uuid = guid.trim_start_matches("{").trim_end_matches("}");
-            let uuid = uuid
-                .parse::<uuid::Uuid>()
-                .context("Failed to parse key as UUID")?;
-            let uuid = GUID::from_u128(uuid.as_u128());
-
-            ignored_networks.push((uuid, profile_name));
-        }
-    }
-
-    Ok(ignored_networks)
-}
-
 // <https://github.com/microsoft/windows-rs/pull/3065>
 impl INetworkEvents_Impl for Callback_Impl {
     fn NetworkAdded(&self, _networkid: &GUID) -> WinResult<()> {
@@ -553,33 +524,6 @@ impl INetworkEvents_Impl for Callback_Impl {
         networkid: &GUID,
         newconnectivity: NLM_CONNECTIVITY,
     ) -> WinResult<()> {
-        for (id, name) in &self.ignored_networks {
-            if id == networkid {
-                tracing::debug!(
-                    ?networkid,
-                    %name,
-                    ?newconnectivity,
-                    "Ignoring network change from irrelevant network"
-                );
-                return Ok(());
-            }
-        }
-
-        let mut network_states = self
-            .network_states
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-
-        if network_states
-            .get(networkid)
-            .is_some_and(|state| *state == newconnectivity)
-        {
-            tracing::debug!(?networkid, "Ignoring duplicate network change");
-            return Ok(());
-        }
-
-        network_states.insert(*networkid, newconnectivity);
-
         tracing::debug!(?networkid, ?newconnectivity, "Network connectivity changed");
 
         // No reasonable way to translate this error into a Windows error

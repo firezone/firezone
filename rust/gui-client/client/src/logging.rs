@@ -127,6 +127,7 @@ pub fn setup_tunnel(
     )?;
     std::fs::create_dir_all(&log_path)
         .context("We should have permissions to create our log dir")?;
+    secure_log_dir(&log_path)?;
 
     let directives = get_log_filter();
 
@@ -223,6 +224,53 @@ fn system_layer() -> Result<tracing_journald::Layer> {
 #[expect(clippy::unnecessary_wraps, reason = "Linux signature needs `Result`")]
 fn system_layer() -> Result<tracing_subscriber::layer::Identity> {
     Ok(tracing_subscriber::layer::Identity::new())
+}
+
+/// Restricts writes to the Tunnel service's log dir to `LocalSystem` and
+/// `BUILTIN\Administrators`, while users can still read it to export logs.
+#[cfg(target_os = "windows")]
+fn secure_log_dir(dir: &Path) -> Result<()> {
+    // `logs` and its parents `data` and `dev.firezone.client`.
+    for path in dir.ancestors().take(3) {
+        bin_shared::windows::ensure_trusted_owner(path)?;
+    }
+    // Protected DACL: Full Access for `LocalSystem` and `BUILTIN\Administrators`,
+    // read for `BUILTIN\Users`, inherited by everything inside.
+    windows_security::SecurityDescriptor::from_sddl(
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)",
+    )?
+    .apply_to_path(dir)
+    .context("Failed to set permissions on the Tunnel service's log dir")?;
+
+    // Users could add entries before the DACL above was in place, some of
+    // them legitimate logs, so remove those instead of refusing the dir.
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if bin_shared::windows::ensure_trusted_owner(&path).is_ok() {
+            continue;
+        }
+        remove_untrusted(&path)
+            .with_context(|| format!("Failed to remove `{}`", path.display()))?;
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn remove_untrusted(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::FileTypeExt as _;
+
+    match fs::symlink_metadata(path)?.file_type() {
+        file_type if file_type.is_symlink_dir() => fs::remove_dir(path),
+        file_type if file_type.is_dir() => fs::remove_dir_all(path),
+        _ => fs::remove_file(path),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[expect(clippy::unnecessary_wraps, reason = "Windows signature needs `Result`")]
+fn secure_log_dir(_: &Path) -> Result<()> {
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -435,6 +483,31 @@ mod tests {
             std::fs::read_to_string(dir.path().join("not_a_logfile.tmp")).unwrap(),
             "something important"
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn secure_log_dir_removes_junctions() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("data").join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let target = tempfile::tempdir().unwrap();
+        std::fs::write(target.path().join("important.txt"), "").unwrap();
+        let link = logs.join("link");
+        let status = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(target.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        secure_log_dir(&logs).unwrap();
+
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert!(target.path().join("important.txt").exists());
     }
 
     #[tokio::test]
