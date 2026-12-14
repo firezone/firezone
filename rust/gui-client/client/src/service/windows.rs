@@ -385,14 +385,25 @@ impl StagedUpdate {
     pub(crate) fn install(self) -> Result<()> {
         tracing::info!(msi = %self.msi.display(), "Starting `msiexec`");
 
-        std::process::Command::new("msiexec.exe")
+        let mut msiexec = std::process::Command::new("msiexec.exe");
+        msiexec
             .arg("/i")
             .arg(&self.msi)
             .args(["/qn", "/norestart", "/l*v"])
-            .arg(update_dir()?.join("msiexec.log"))
+            .arg(update_dir()?.join("msiexec.log"));
+
+        // A job that does not allow breaking away denies it. `msiexec` only hands the
+        // installation to the Windows Installer service, so it may stay in our job.
+        match msiexec
             .creation_flags((DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB).0)
             .spawn()
-            .context("Failed to start `msiexec`")?;
+        {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => msiexec
+                .creation_flags(DETACHED_PROCESS.0)
+                .spawn()
+                .context("Failed to start `msiexec`")?,
+            result => result.context("Failed to start `msiexec`")?,
+        };
 
         Ok(())
     }

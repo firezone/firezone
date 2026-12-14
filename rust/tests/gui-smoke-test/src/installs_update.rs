@@ -58,6 +58,12 @@ pub(crate) fn run(app: &App) -> Result<()> {
     }
     tunnel.kill().context("Failed to kill tunnel service")?;
     let _ = tunnel.wait();
+    if let Some(error) = std::fs::read_to_string(&tunnel_log)?
+        .lines()
+        .find(|line| line.contains("Failed to install update"))
+    {
+        bail!("Tunnel service failed to start `msiexec`: {error}");
+    }
 
     let offered = offered_version(&std::fs::read_to_string(&gui_log)?)
         .with_context(|| format!("No `Installing update` line in `{}`", gui_log.display()))?;
