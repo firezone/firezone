@@ -25,10 +25,10 @@ runs:
         always-auth=true
         //registry.npmjs.org/:_authToken=${{ inputs.npmjs-token }}
         RC
-    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: pnpm/action-setup@v6.1.1
       with:
         version: 10.33.0
-    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+    - uses: actions/setup-node@v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
         cache: pnpm
