@@ -213,6 +213,31 @@ fn get_best_non_tunnel_route(dst: IpAddr) -> io::Result<Route> {
     Ok(route)
 }
 
+/// The interface, next hop and source address of a default route outside of our TUN interface.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DefaultRoute {
+    interface: u32,
+    next_hop: Option<IpAddr>,
+    source: IpAddr,
+}
+
+pub(crate) fn default_route(dst: IpAddr) -> Option<DefaultRoute> {
+    let route = match get_best_non_tunnel_route(dst) {
+        Ok(route) => route,
+        Err(e) => {
+            tracing::debug!(%dst, "No default route: {e:#}");
+            return None;
+        }
+    };
+
+    Some(DefaultRoute {
+        interface: route.original.InterfaceIndex,
+        // SAFETY: `NextHop` comes from a route that `GetBestRoute2` filled in.
+        next_hop: unsafe { to_ip_addr(route.original.NextHop, dst) },
+        source: route.addr,
+    })
+}
+
 struct Adapters {
     _buffer: Vec<u8>,
     next: *const IP_ADAPTER_ADDRESSES_LH,

@@ -50,6 +50,7 @@ dashmap = { workspace = true }
 hex-literal = { workspace = true }
 ipconfig = "0.3.4"
 itertools = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
 tun-windows = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 windows-core = { workspace = true }
