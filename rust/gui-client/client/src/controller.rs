@@ -54,9 +54,9 @@ pub struct Controller<I: GuiIntegration> {
     ipc_rx: ipc::ClientRead<service::ServerMsg>,
     integration: I,
     log_filter_reloader: FilterReloadHandle,
-    /// A release that's ready to download
+    /// The release the Tunnel service last offered.
     release: Option<updates::Release>,
-    /// The copy of our executable that shows the progress of installing `release`.
+    /// The copy of `firezone-update-progress.exe` that shows the progress of installing `release`.
     update_progress_copy: Option<PathBuf>,
     ctrl_rx: ReceiverStream<ControllerRequest>,
     status: Status,
