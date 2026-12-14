@@ -23,16 +23,16 @@ pub(crate) struct Notifier {
 
 impl Notifier {
     /// Checks once a day, the first time after a random part of that day.
-    pub(crate) fn new(current_version: Version) -> Self {
-        Self::with_interval(current_version, 86_400, State::WaitRandom)
+    pub(crate) fn daily(current_version: Version) -> Self {
+        Self::new(current_version, 86_400, State::WaitRandom)
     }
 
     /// Checks right away and then every 30 seconds.
     pub(crate) fn debug(current_version: Version) -> Self {
-        Self::with_interval(current_version, 30, State::CheckNetwork)
+        Self::new(current_version, 30, State::CheckNetwork)
     }
 
-    fn with_interval(current_version: Version, interval_in_seconds: u64, first: State) -> Self {
+    fn new(current_version: Version, interval_in_seconds: u64, first: State) -> Self {
         let mut interval = tokio::time::interval(Duration::from_secs(interval_in_seconds));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         // Discard the first interval, which always elapses instantly

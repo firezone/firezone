@@ -445,7 +445,7 @@ pub(crate) async fn check_for_updates() {
     let mut notifier = if debug_update_check {
         updates::Notifier::debug(ours)
     } else {
-        updates::Notifier::new(ours)
+        updates::Notifier::daily(ours)
     };
     if let Some(version) = downloaded {
         notifier.offer(version);
@@ -593,7 +593,10 @@ async fn download_update(version: &Version) -> Result<()> {
     download(&url, &partial)
         .await
         .with_context(|| format!("Failed to download `{url}`"))?;
-    verify(partial.clone()).await?;
+    if let Err(e) = verify(partial.clone()).await {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(e);
+    }
     tokio::fs::rename(&partial, &msi)
         .await
         .with_context(|| format!("Failed to rename `{}`", partial.display()))?;
