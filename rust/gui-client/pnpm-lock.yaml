@@ -21,8 +21,8 @@ importers:
         specifier: ^9.39.5
         version: 9.39.5
       '@fontsource-variable/roboto':
-        specifier: ^5.3.0
-        version: 5.3.0
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource-variable/roboto-mono':
         specifier: ^5.3.1
         version: 5.3.1
@@ -160,8 +160,8 @@ packages:
   '@fontsource-variable/roboto-mono@5.3.1':
     resolution: {integrity: sha512-i+PJzeOpP5jZz02xSLYSW/plI1G7AVal17ar4w4JIjVb7QupvZx4sU4UWThE+7JhvmVYlYfb25SJgKLyHuR7HA==}
 
-  '@fontsource-variable/roboto@5.3.0':
-    resolution: {integrity: sha512-BoaaZiQf8fgtxv07KXkTwx1bKz/EoqIlTXq2OOKKXINxp6qXWdnlChqV+hSaDANS49yyUASFl3OVBMMDTCIHFA==}
+  '@fontsource-variable/roboto@5.3.1':
+    resolution: {integrity: sha512-EwmnbMFAw4WSkTuo6P2UFdOxW5EEN/A2dVMWy1w22/NXbH2yo0opHgaN95lbdKYoGsWBv11LbTesm8oX42DijQ==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1801,7 +1801,7 @@ snapshots:
 
   '@fontsource-variable/roboto-mono@5.3.1': {}
 
-  '@fontsource-variable/roboto@5.3.0': {}
+  '@fontsource-variable/roboto@5.3.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:
