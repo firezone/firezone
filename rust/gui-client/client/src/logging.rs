@@ -233,7 +233,7 @@ fn system_layer() -> Result<tracing_subscriber::layer::Identity> {
 fn secure_log_dir(dir: &Path) -> Result<()> {
     // `logs` and its parents `data` and `dev.firezone.client`.
     for path in dir.ancestors().take(3) {
-        windows_security::ensure_trusted_owner(path)?;
+        bin_shared::windows::ensure_trusted_owner(path)?;
     }
     // Protected DACL: Full Access for `LocalSystem` and `BUILTIN\Administrators`,
     // read for `BUILTIN\Users`, inherited by everything inside.
@@ -247,7 +247,7 @@ fn secure_log_dir(dir: &Path) -> Result<()> {
     // them legitimate logs, so remove those instead of refusing the dir.
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        if windows_security::ensure_trusted_owner(&path).is_ok() {
+        if bin_shared::windows::ensure_trusted_owner(&path).is_ok() {
             continue;
         }
         remove_untrusted(&path)

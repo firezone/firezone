@@ -1,13 +1,13 @@
 //! Generate a persistent device ID, stores it to disk, and reads it back.
 
+#[cfg(target_os = "windows")]
+use crate::windows::ensure_trusted_owner;
 use anyhow::{Context as _, Result};
 use sha2::Digest;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-#[cfg(target_os = "windows")]
-use windows_security::ensure_trusted_owner;
 
 /// Randomly generated, hex-encoded 128bit identifier for Clients.
 ///

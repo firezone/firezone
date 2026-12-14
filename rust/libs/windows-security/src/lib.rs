@@ -260,31 +260,6 @@ pub fn owner_of(path: &Path) -> Result<Owner> {
     owner
 }
 
-/// Fails if the named file or directory is a link or owned by anyone other
-/// than `LocalSystem`, `BUILTIN\Administrators` or the current user.
-///
-/// Users can create files and directories in `C:\ProgramData`, so only trust
-/// ours if nobody else created them.
-pub fn ensure_trusted_owner(path: &Path) -> Result<()> {
-    let metadata = std::fs::symlink_metadata(path)
-        .with_context(|| format!("Failed to read metadata of `{}`", path.display()))?;
-    ensure!(
-        !metadata.file_type().is_symlink(),
-        "`{}` is a link; delete it and try again",
-        path.display()
-    );
-
-    match owner_of(path)? {
-        Owner::LocalSystem | Owner::BuiltinAdministrators | Owner::CurrentUser => Ok(()),
-        Owner::Other(sid) => {
-            anyhow::bail!(
-                "`{}` is owned by `{sid}`; delete it and try again",
-                path.display()
-            )
-        }
-    }
-}
-
 fn owner_from_sid(sid: PSID) -> Result<Owner> {
     ensure!(!sid.0.is_null(), "No owner is set");
 

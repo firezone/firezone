@@ -454,3 +454,31 @@ mod test {
         }
     }
 }
+
+/// Fails if the named file or directory is a link or owned by anyone other
+/// than `LocalSystem`, `BUILTIN\Administrators` or the current user.
+///
+/// Users can create files and directories in `C:\ProgramData`, so only trust
+/// ours if nobody else created them.
+pub fn ensure_trusted_owner(path: &std::path::Path) -> Result<()> {
+    use anyhow::Context as _;
+    use windows_security::Owner;
+
+    let metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("Failed to read metadata of `{}`", path.display()))?;
+    anyhow::ensure!(
+        !metadata.file_type().is_symlink(),
+        "`{}` is a link; delete it and try again",
+        path.display()
+    );
+
+    match windows_security::owner_of(path)? {
+        Owner::LocalSystem | Owner::BuiltinAdministrators | Owner::CurrentUser => Ok(()),
+        Owner::Other(sid) => {
+            anyhow::bail!(
+                "`{}` is owned by `{sid}`; delete it and try again",
+                path.display()
+            )
+        }
+    }
+}
