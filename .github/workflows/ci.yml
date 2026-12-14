@@ -202,6 +202,7 @@ jobs:
         relay,
         otel-ingest-proxy,
         integration-tests,
+        portal-tests,
         compatibility-tests,
         nix,
         commit-screenshots,
@@ -522,14 +523,28 @@ jobs:
       pull-requests: write # post test result comments
     with:
       id: integration
-      api_fuzz: true
-      gateway_scripts: true
       gateway_image: ${{ needs.gateway.outputs.gateway_image || 'ghcr.io/firezone/debug/gateway' }}
       gateway_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
       client_image: ${{ needs.headless-client.outputs.client_image || 'ghcr.io/firezone/debug/client' }}
       client_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
       relay_image: ${{ needs.relay.outputs.relay_image || 'ghcr.io/firezone/debug/relay' }}
       relay_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
+
+  portal-tests:
+    uses: ./.github/workflows/_portal_tests.yml
+    needs: [planner, control-plane, gateway]
+    # The Gateway build is skipped when the planner reuses the images of the
+    # base commit.
+    if: >-
+      !cancelled()
+      && needs.control-plane.result == 'success'
+      && (needs.planner.outputs.data_plane_sha != ''
+        || needs.gateway.result == 'success')
+    permissions:
+      contents: read
+    with:
+      gateway_image: ${{ needs.gateway.outputs.gateway_image || 'ghcr.io/firezone/debug/gateway' }}
+      gateway_tag: ${{ needs.planner.outputs.data_plane_sha || github.sha }}
 
   compatibility-tests:
     strategy:
