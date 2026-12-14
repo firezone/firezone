@@ -184,10 +184,6 @@ impl GuiIntegration for TauriIntegration {
         Ok(())
     }
 
-    fn show_update_progress(&self) -> Result<()> {
-        os::show_update_progress()
-    }
-
     fn is_installer_running(&self) -> bool {
         os::is_installer_running()
     }
@@ -577,20 +573,25 @@ fn handle_system_tray_event(app: &tauri::AppHandle, event: system_tray::Event) -
     Ok(())
 }
 
-/// Shows the progress of an update if an installer is running, e.g. while we cannot reach the Tunnel service.
-///
-/// Returns `true` if it did.
-pub fn show_update_progress_if_installing() -> bool {
-    if !os::is_installer_running() {
-        return false;
-    }
+/// Whether Windows Installer is running, e.g. while it updates Firezone.
+pub fn is_installer_running() -> bool {
+    os::is_installer_running()
+}
 
-    match os::show_update_progress() {
-        Ok(()) => true,
-        Err(e) => {
-            tracing::warn!("Failed to show update progress: {e:#}");
-            false
-        }
+/// Tells the user that Firezone is being updated.
+///
+/// Resolves once Windows has the toast, so we can exit right after.
+pub async fn notify_updating() {
+    match desktop_notifications::show(
+        &os::notification_app_id(),
+        "Updating Firezone",
+        "Firezone is being updated. Start it again in a minute.",
+        None,
+    )
+    .await
+    {
+        Ok(()) => tracing::debug!("Showed update notification"),
+        Err(e) => tracing::warn!("Failed to show update notification: {e:#}"),
     }
 }
 

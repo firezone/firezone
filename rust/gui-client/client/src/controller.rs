@@ -103,9 +103,6 @@ pub trait GuiIntegration {
     fn close_tray_menu(&self) -> Result<()>;
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()>;
 
-    /// Starts `firezone-update-progress.exe` to show the progress of an update.
-    fn show_update_progress(&self) -> Result<()>;
-
     fn is_installer_running(&self) -> bool;
 
     fn save_general_settings(&self, settings: &GeneralSettings)
@@ -214,6 +211,10 @@ enum GuiIpcReply {
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to receive hello: {0:#}")]
 pub struct FailedToReceiveHello(anyhow::Error);
+
+#[derive(Debug, thiserror::Error)]
+#[error("The Tunnel service stopped for Windows Installer")]
+pub struct StoppedForUpdate;
 
 impl<I: GuiIntegration> Controller<I> {
     pub(crate) async fn start(
@@ -881,11 +882,7 @@ impl<I: GuiIntegration> Controller<I> {
                 tracing::info!("Tunnel service exited gracefully");
 
                 if self.integration.is_installer_running() {
-                    if let Err(e) = self.integration.show_update_progress() {
-                        tracing::warn!("Failed to show update progress: {e:#}");
-                    }
-
-                    return Ok(ControlFlow::Break(()));
+                    return Err(anyhow!(StoppedForUpdate));
                 }
 
                 self.integration
@@ -3100,10 +3097,6 @@ mod tests {
         ) -> Result<()> {
             self.lock().notifications.push((title.into(), body.into()));
 
-            Ok(())
-        }
-
-        fn show_update_progress(&self) -> Result<()> {
             Ok(())
         }
 

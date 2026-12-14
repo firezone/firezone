@@ -56,25 +56,6 @@ pub(crate) fn notification_app_id() -> String {
     }
 }
 
-/// Starts a copy of `firezone-update-progress.exe` in `%TEMP%`, out of the installer's way,
-/// to show the progress of an update, after which it starts us again.
-pub(crate) fn show_update_progress() -> Result<()> {
-    let exe = std::env::current_exe().context("Failed to get the current executable")?;
-    let bin = exe.with_file_name("firezone-update-progress.exe");
-    let dir = std::env::temp_dir().join("firezone-update");
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("Failed to create `{}`", dir.display()))?;
-    let copy = dir.join("firezone-update-progress.exe");
-    std::fs::copy(&bin, &copy)
-        .with_context(|| format!("Failed to copy `{}` to `{}`", bin.display(), copy.display()))?;
-    std::process::Command::new(&copy)
-        .arg(exe)
-        .spawn()
-        .with_context(|| format!("Failed to start `{}`", copy.display()))?;
-
-    Ok(())
-}
-
 /// Whether Windows Installer is installing something, during which it holds the `_MSIExecute` mutex.
 pub(crate) fn is_installer_running() -> bool {
     use windows::{

@@ -208,6 +208,15 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
     match gui::run(rt, config, reloader) {
         Ok(()) => {}
         Err(anyhow) => {
+            if anyhow.any_is::<controller::StoppedForUpdate>()
+                || ((anyhow.any_is::<client_ipc::NotFound>()
+                    || anyhow.any_is::<controller::FailedToReceiveHello>())
+                    && gui::is_installer_running())
+            {
+                rt.block_on(gui::notify_updating());
+                return Ok(());
+            }
+
             if cli.no_error_dialog {
                 return Err(anyhow);
             }
@@ -254,13 +263,6 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
                     "Firezone is already running but not responding. Please force-stop it first.",
                 )?;
                 return Err(anyhow);
-            }
-
-            if (anyhow.any_is::<client_ipc::NotFound>()
-                || anyhow.any_is::<controller::FailedToReceiveHello>())
-                && gui::show_update_progress_if_installing()
-            {
-                return Ok(());
             }
 
             if anyhow.any_is::<client_ipc::NotFound>() {

@@ -35,10 +35,6 @@ pub(crate) fn notification_app_id() -> String {
     "Firezone".to_owned()
 }
 
-pub(crate) fn show_update_progress() -> anyhow::Result<()> {
-    anyhow::bail!("Installing updates is not supported on Linux")
-}
-
 pub(crate) fn is_installer_running() -> bool {
     false
 }

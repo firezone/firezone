@@ -49,7 +49,7 @@ if ($installed[0].DisplayVersion -ne $env:FIREZONE_GUI_VERSION) {
     exit 1
 }
 
-foreach ($file in "Firezone.exe", "firezone-client-tunnel.exe", "register-sparse.exe", "firezone-update-progress.exe", "firezone.msix", "cli\firezone.exe") {
+foreach ($file in "Firezone.exe", "firezone-client-tunnel.exe", "register-sparse.exe", "firezone.msix", "cli\firezone.exe") {
     if (-not (Test-Path -LiteralPath "C:\Program Files\Firezone\$file")) {
         Write-Error "$file is missing after the upgrade"
         exit 1

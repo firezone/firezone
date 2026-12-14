@@ -48,7 +48,6 @@ $installDir = "C:\Program Files\Firezone"
 Assert-ValidSignature "$installDir\Firezone.exe"
 Assert-ValidSignature "$installDir\firezone-client-tunnel.exe"
 Assert-ValidSignature "$installDir\register-sparse.exe"
-Assert-ValidSignature "$installDir\firezone-update-progress.exe"
 Assert-ValidSignature "$installDir\cli\firezone.exe"
 
 Write-Output "==> Checking the CLI directory is on the machine PATH..."
