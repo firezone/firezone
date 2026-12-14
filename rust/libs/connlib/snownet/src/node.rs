@@ -16,7 +16,7 @@ use crate::node::connection_state::{ConnectionState, PeerSocket};
 use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
 use ip_packet::{Ecn, IpPacket};
@@ -124,11 +124,6 @@ pub struct Node<TId, RId> {
 #[derive(thiserror::Error, Debug)]
 #[error("Connection is still establishing")]
 pub struct StillConnecting;
-
-/// The connection to the peer has failed and cannot send application packets.
-#[derive(thiserror::Error, Debug)]
-#[error("Connection {0} failed")]
-pub struct ConnectionFailed(String);
 
 #[derive(Debug, Clone, Copy)]
 pub struct IceConfig {
@@ -1726,7 +1721,7 @@ where
             ConnectionState::Connected { peer_socket, .. } => *peer_socket,
             ConnectionState::Idle { peer_socket } => *peer_socket,
             ConnectionState::Failed(_) => {
-                return Err(ConnectionFailed(cid.to_string()).into());
+                return Err(anyhow!("Connection {cid} failed"));
             }
         };
 
