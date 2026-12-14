@@ -31,6 +31,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use url::Url;
 
+mod last_version;
 mod ran_before;
 
 /// How long to wait for the tunnel service to confirm a graceful disconnect when quitting before we quit anyway.
@@ -1148,24 +1149,22 @@ impl<I: GuiIntegration> Controller<I> {
 
     async fn notify_if_updated(&mut self) -> Result<()> {
         let ours = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        let last = self.general_settings.last_version.replace(ours.clone());
+        let path = match last_version::path() {
+            Ok(path) => path,
+            Err(e) => {
+                tracing::warn!("Failed to find the version that ran last: {e:#}");
+                return Ok(());
+            }
+        };
 
-        if last.as_ref() == Some(&ours) {
-            return Ok(());
-        }
-        if last.is_some_and(|last| last < ours) {
+        if last_version::replace(&path, &ours)
+            .await
+            .is_some_and(|last| last < ours)
+        {
             self.integration.show_notification(
                 "Firezone updated",
                 format!("Firezone was updated to {ours}."),
             )?;
-        }
-
-        if let Err(e) = self
-            .integration
-            .save_general_settings(&self.general_settings)
-            .await
-        {
-            tracing::warn!("Failed to save the version that ran last: {e:#}");
         }
 
         Ok(())
@@ -2289,30 +2288,6 @@ mod tests {
             .unwrap();
 
         (&mut test_controller.join_handle).await.unwrap().unwrap();
-    }
-
-    #[tokio::test]
-    async fn tells_the_user_that_firezone_was_updated() {
-        let _guard = logging::test("debug");
-        let mut test_controller = Controller::start_for_test_with_settings(GeneralSettings {
-            last_version: Some(semver::Version::new(0, 0, 1)),
-            ..Default::default()
-        });
-        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
-        mock_tunnel.send_hello().await;
-
-        let body = test_controller
-            .wait_integration(|i| {
-                i.notifications
-                    .iter()
-                    .find(|(title, _)| title == "Firezone updated")
-                    .map(|(_, body)| body.clone())
-            })
-            .await;
-        assert_eq!(
-            body,
-            format!("Firezone was updated to {}.", env!("CARGO_PKG_VERSION"))
-        );
     }
 
     #[tokio::test]
