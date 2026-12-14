@@ -5,7 +5,7 @@ runs:
   steps:
     - name: Cache AFL++ tools and runtime
       id: cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache@v6.1.0
       with:
         path: ~/.local/share/afl.rs
         key: afl-v3-v5.03c-plugins-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/tests/fuzz/mise.toml') }}

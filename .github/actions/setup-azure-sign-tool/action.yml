@@ -12,7 +12,7 @@ runs:
   steps:
     - name: Azure login for code signing (OIDC)
       if: ${{ runner.os == 'Windows' }}
-      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      uses: azure/login@v3.1.0
       with:
         client-id: ${{ inputs.client-id }}
         tenant-id: ${{ inputs.tenant-id }}
@@ -26,7 +26,7 @@ runs:
         az account get-access-token
         --resource https://vault.azure.net
         --output none
-    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+    - uses: actions/setup-dotnet@v6.1.0
       if: ${{ runner.os == 'Windows' }}
       with:
         dotnet-version: "10.0.x"
