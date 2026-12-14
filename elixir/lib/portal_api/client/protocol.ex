@@ -1992,6 +1992,8 @@ Relays.render(relays, relay_owner(socket)),
         })
     }
 
+    payload = maybe_put_expires_at(payload, socket.assigns.subject.expires_at)
+
     Protocol.push(socket, "init", protocol_extension(socket, :extend_init, payload))
   end
 
