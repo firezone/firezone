@@ -6,6 +6,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+#[cfg(target_os = "windows")]
+use windows_security::ensure_trusted_owner;
 
 /// Randomly generated, hex-encoded 128bit identifier for Clients.
 ///
@@ -168,31 +170,6 @@ fn set_dir_permissions(dir: &Path) -> Result<()> {
 #[cfg(target_os = "windows")]
 fn set_dir_permissions(dir: &Path) -> Result<()> {
     windows_security::SecurityDescriptor::from_sddl(DIR_SDDL)?.apply_to_path(dir)
-}
-
-/// Users can create files and directories in `C:\ProgramData`, so only trust
-/// ours if nobody else created them.
-#[cfg(target_os = "windows")]
-fn ensure_trusted_owner(path: &Path) -> Result<()> {
-    use windows_security::Owner;
-
-    let metadata = fs::symlink_metadata(path)
-        .with_context(|| format!("Failed to read metadata of `{}`", path.display()))?;
-    anyhow::ensure!(
-        !metadata.file_type().is_symlink(),
-        "`{}` is a link; delete it and try again",
-        path.display()
-    );
-
-    match windows_security::owner_of(path)? {
-        Owner::LocalSystem | Owner::BuiltinAdministrators | Owner::CurrentUser => Ok(()),
-        Owner::Other(sid) => {
-            anyhow::bail!(
-                "`{}` is owned by `{sid}`; delete it and try again",
-                path.display()
-            )
-        }
-    }
 }
 
 #[cfg(not(target_os = "windows"))]
