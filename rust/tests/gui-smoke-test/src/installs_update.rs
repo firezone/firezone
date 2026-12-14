@@ -48,7 +48,7 @@ pub(crate) fn run() -> Result<()> {
 /// Waits until `msiexec` writes its log or exits, or fails to start.
 fn wait_for_msiexec(tunnel_log: &std::path::Path) -> Result<()> {
     let msiexec_log = std::path::PathBuf::from(std::env::var("ProgramData")?)
-        .join(r"dev.firezone.client\config\update\msiexec.log");
+        .join(r"dev.firezone.client\data\logs\msiexec.log");
 
     let started = Instant::now();
     loop {

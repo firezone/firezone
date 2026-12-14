@@ -504,7 +504,7 @@ fn install_update(msi: &std::path::Path) -> Result<std::process::Child> {
         .arg("/i")
         .arg(msi)
         .args(["/qn", "/norestart", "/l*v"])
-        .arg(update_dir()?.join(MSIEXEC_LOG))
+        .arg(msiexec_log()?)
         .creation_flags(DETACHED_PROCESS.0)
         .spawn()
         .context("Failed to start `msiexec`")
@@ -513,7 +513,13 @@ fn install_update(msi: &std::path::Path) -> Result<std::process::Child> {
 /// How long after booting Windows we install a downloaded update right away.
 const BOOT_INSTALL_WINDOW: Duration = Duration::from_secs(5 * 60);
 
-const MSIEXEC_LOG: &str = "msiexec.log";
+/// The Tunnel service's log dir only lets `LocalSystem` and Administrators write, and exporting logs includes it.
+fn msiexec_log() -> Result<PathBuf> {
+    let dir =
+        known_dirs::tunnel_service_logs().context("Failed to find the Tunnel service log dir")?;
+
+    Ok(dir.join("msiexec.log"))
+}
 
 /// Whether Windows booted within [`BOOT_INSTALL_WINDOW`] and `msiexec` did not run since.
 ///
@@ -527,8 +533,8 @@ fn is_boot_install_due() -> bool {
         return false;
     }
 
-    let ran_since_boot = update_dir()
-        .and_then(|dir| Ok(std::fs::metadata(dir.join(MSIEXEC_LOG))?.modified()?))
+    let ran_since_boot = msiexec_log()
+        .and_then(|log| Ok(std::fs::metadata(log)?.modified()?))
         .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age < uptime));
 
     !ran_since_boot
@@ -566,7 +572,7 @@ async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
             .to_str()
             .and_then(|name| name.strip_prefix("Firezone_")?.strip_suffix(".msi"))
         else {
-            continue; // E.g. the `msiexec` log or an unfinished download.
+            continue; // E.g. an unfinished download.
         };
 
         match version.parse::<Version>() {
