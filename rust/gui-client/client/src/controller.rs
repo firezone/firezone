@@ -108,8 +108,6 @@ pub trait GuiIntegration {
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()>;
 
     /// Shows a notification about a new release.
-    ///
-    /// Clicking it installs the release on Windows and opens its download URL on Linux.
     fn show_update_notification(&self, release: updates::Release) -> Result<()>;
 
     /// Copies `firezone-update-progress.exe` out of the way of the installer, so it can show the progress of an update.
