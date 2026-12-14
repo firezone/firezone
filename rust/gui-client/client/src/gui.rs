@@ -214,8 +214,12 @@ impl GuiIntegration for TauriIntegration {
         Ok(())
     }
 
-    fn show_update_progress(&self, version: &semver::Version) -> Result<()> {
+    fn show_update_progress(&self, version: Option<&semver::Version>) -> Result<()> {
         os::show_update_progress(version)
+    }
+
+    fn is_installer_running(&self) -> bool {
+        os::is_installer_running()
     }
 
     fn set_window_visible(&self, visible: bool) -> Result<()> {
@@ -587,6 +591,23 @@ fn handle_system_tray_event(app: &tauri::AppHandle, event: system_tray::Event) -
         .req_tx
         .try_send(ControllerRequest::SystemTrayMenu(event))?;
     Ok(())
+}
+
+/// Shows the progress of an update if an installer is running, e.g. while we cannot reach the Tunnel service.
+///
+/// Returns `true` if it did.
+pub fn show_update_progress_if_installing() -> bool {
+    if !os::is_installer_running() {
+        return false;
+    }
+
+    match os::show_update_progress(None) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("Failed to show update progress: {e:#}");
+            false
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

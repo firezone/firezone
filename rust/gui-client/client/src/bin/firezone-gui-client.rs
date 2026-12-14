@@ -256,6 +256,13 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
                 return Err(anyhow);
             }
 
+            if (anyhow.any_is::<client_ipc::NotFound>()
+                || anyhow.any_is::<controller::FailedToReceiveHello>())
+                && gui::show_update_progress_if_installing()
+            {
+                return Ok(());
+            }
+
             if anyhow.any_is::<client_ipc::NotFound>() {
                 dialog::error("Couldn't find Firezone Tunnel service. Is the service running?")?;
                 return Err(anyhow);

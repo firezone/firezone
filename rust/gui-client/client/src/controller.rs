@@ -109,7 +109,9 @@ pub trait GuiIntegration {
     fn show_update_notification(&self, release: updates::Release) -> Result<()>;
 
     /// Starts `firezone-update-progress.exe` to show the progress of installing `version`.
-    fn show_update_progress(&self, version: &semver::Version) -> Result<()>;
+    fn show_update_progress(&self, version: Option<&semver::Version>) -> Result<()>;
+
+    fn is_installer_running(&self) -> bool;
 
     fn save_general_settings(&self, settings: &GeneralSettings)
     -> impl Future<Output = Result<()>>;
@@ -338,6 +340,7 @@ impl<I: GuiIntegration> Controller<I> {
     }
 
     pub async fn main_loop(mut self) -> Result<()> {
+        self.notify_if_updated().await?;
         self.maybe_start_session().await?;
         self.update_telemetry_context().await?;
         self.notify_device_trust_changed()?;
@@ -741,7 +744,12 @@ impl<I: GuiIntegration> Controller<I> {
                 tracing::info!("User clicked Quit in the menu");
                 self.status = Status::Quitting;
                 self.quit_timeout = Some(Box::pin(tokio::time::sleep(QUIT_TIMEOUT)));
-                self.send_ipc(&service::ClientMsg::Disconnect).await?;
+                // Once the Tunnel service answers, we disconnect and quit.
+                if self.release.is_some() {
+                    self.install_update().await?;
+                } else {
+                    self.send_ipc(&service::ClientMsg::Disconnect).await?;
+                }
                 self.refresh_ui_state();
             }
             UpdateState => {
@@ -890,10 +898,19 @@ impl<I: GuiIntegration> Controller<I> {
                 self.update_disabled_resources().await?;
             }
             service::ServerMsg::InstallUpdateStaged => {
+                if let Status::Quitting = self.status {
+                    tracing::info!("Update is staged and installs once we quit");
+                    self.send_ipc(&service::ClientMsg::Disconnect).await?;
+
+                    return Ok(ControlFlow::Continue(()));
+                }
+
                 tracing::info!("Update is staged, quitting so that it installs");
 
                 if let Some(release) = &self.release
-                    && let Err(e) = self.integration.show_update_progress(&release.version)
+                    && let Err(e) = self
+                        .integration
+                        .show_update_progress(Some(&release.version))
                 {
                     tracing::warn!("Failed to show update progress: {e:#}");
                 }
@@ -902,6 +919,16 @@ impl<I: GuiIntegration> Controller<I> {
             }
             service::ServerMsg::TerminatingGracefully => {
                 tracing::info!("Tunnel service exited gracefully");
+
+                if self.integration.is_installer_running() {
+                    let version = self.release.as_ref().map(|release| &release.version);
+                    if let Err(e) = self.integration.show_update_progress(version) {
+                        tracing::warn!("Failed to show update progress: {e:#}");
+                    }
+
+                    return Ok(ControlFlow::Break(()));
+                }
+
                 self.integration
                     .set_tray_icon(system_tray::icon_terminating());
                 self.integration.show_notification(
@@ -935,6 +962,13 @@ impl<I: GuiIntegration> Controller<I> {
             }
             service::ServerMsg::UpdateReady(release) => self.handle_update_notification(release)?,
             service::ServerMsg::InstallUpdateFailed(error) => {
+                if let Status::Quitting = self.status {
+                    tracing::debug!("Failed to install update: {error}");
+                    self.send_ipc(&service::ClientMsg::Disconnect).await?;
+
+                    return Ok(ControlFlow::Continue(()));
+                }
+
                 self.integration
                     .show_notification("Failed to install update", error)?;
             }
@@ -1180,6 +1214,31 @@ impl<I: GuiIntegration> Controller<I> {
         self.refresh_ui_state();
 
         self.integration.show_update_notification(release)?;
+
+        Ok(())
+    }
+
+    async fn notify_if_updated(&mut self) -> Result<()> {
+        let ours = updates::current_version()?;
+        let last = self.general_settings.last_version.replace(ours.clone());
+
+        if last.as_ref() == Some(&ours) {
+            return Ok(());
+        }
+        if last.is_some_and(|last| last < ours) {
+            self.integration.show_notification(
+                "Firezone updated",
+                format!("Firezone was updated to {ours}."),
+            )?;
+        }
+
+        if let Err(e) = self
+            .integration
+            .save_general_settings(&self.general_settings)
+            .await
+        {
+            tracing::warn!("Failed to save the version that ran last: {e:#}");
+        }
 
         Ok(())
     }
@@ -2380,7 +2439,79 @@ mod tests {
         let version = test_controller
             .wait_integration(|i| i.update_progress.first().cloned())
             .await;
-        assert_eq!(version, semver::Version::new(1, 99, 0));
+        assert_eq!(version, Some(semver::Version::new(1, 99, 0)));
+    }
+
+    #[tokio::test]
+    async fn installs_the_pending_update_on_quit() {
+        let _guard = logging::test("debug");
+        let mut test_controller = Controller::start_for_test();
+        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
+        mock_tunnel.send_hello().await;
+        mock_tunnel
+            .tx
+            .send(&service::ServerMsg::UpdateReady(Some(updates::Release {
+                download_url: None,
+                version: semver::Version::new(1, 99, 0),
+            })))
+            .await
+            .unwrap();
+        test_controller
+            .wait_integration(|i| i.update_notifications.first().cloned())
+            .await;
+
+        test_controller
+            .ctrl_tx
+            .send(ControllerRequest::SystemTrayMenu(system_tray::Event::Quit))
+            .await
+            .unwrap();
+        let msg = mock_tunnel.next_msg().await;
+        assert!(
+            matches!(msg, service::ClientMsg::InstallUpdate),
+            "expected `InstallUpdate` but got {msg:?}"
+        );
+        mock_tunnel
+            .tx
+            .send(&service::ServerMsg::InstallUpdateStaged)
+            .await
+            .unwrap();
+        let msg = mock_tunnel.next_msg().await;
+        assert!(
+            matches!(msg, service::ClientMsg::Disconnect),
+            "expected `Disconnect` but got {msg:?}"
+        );
+        mock_tunnel
+            .tx
+            .send(&service::ServerMsg::DisconnectedGracefully)
+            .await
+            .unwrap();
+
+        (&mut test_controller.join_handle).await.unwrap().unwrap();
+        assert!(test_controller.integration().update_progress.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tells_the_user_that_firezone_was_updated() {
+        let _guard = logging::test("debug");
+        let mut test_controller = Controller::start_for_test_with_settings(GeneralSettings {
+            last_version: Some(semver::Version::new(0, 0, 1)),
+            ..Default::default()
+        });
+        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
+        mock_tunnel.send_hello().await;
+
+        let body = test_controller
+            .wait_integration(|i| {
+                i.notifications
+                    .iter()
+                    .find(|(title, _)| title == "Firezone updated")
+                    .map(|(_, body)| body.clone())
+            })
+            .await;
+        assert_eq!(
+            body,
+            format!("Firezone was updated to {}.", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[tokio::test]
@@ -3072,7 +3203,7 @@ mod tests {
         tray_states: Vec<system_tray::AppState>,
         notifications: Vec<(String, String)>,
         update_notifications: Vec<updates::Release>,
-        update_progress: Vec<semver::Version>,
+        update_progress: Vec<Option<semver::Version>>,
         window_visibilities: Vec<bool>,
         shown_overview_page: Vec<SessionViewModel>,
         shown_settings_page: Vec<(MdmSettings, GeneralSettings, AdvancedSettings)>,
@@ -3177,10 +3308,14 @@ mod tests {
             Ok(())
         }
 
-        fn show_update_progress(&self, version: &semver::Version) -> Result<()> {
-            self.lock().update_progress.push(version.clone());
+        fn show_update_progress(&self, version: Option<&semver::Version>) -> Result<()> {
+            self.lock().update_progress.push(version.cloned());
 
             Ok(())
+        }
+
+        fn is_installer_running(&self) -> bool {
+            false
         }
 
         fn set_window_visible(&self, visible: bool) -> Result<()> {

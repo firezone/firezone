@@ -10,10 +10,10 @@ mod imp;
 #[cfg(target_os = "windows")]
 #[derive(clap::Parser)]
 struct Cli {
-    /// The version being installed.
-    version: semver::Version,
     /// The `Firezone.exe` to start once the installer is done.
     exe: std::path::PathBuf,
+    /// The version being installed, if known.
+    version: Option<semver::Version>,
 }
 
 #[cfg(target_os = "windows")]
@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
-    imp::run(cli.version, cli.exe)
+    imp::run(cli.exe, cli.version)
 }
 
 #[cfg(not(target_os = "windows"))]

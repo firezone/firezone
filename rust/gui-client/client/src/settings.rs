@@ -105,6 +105,9 @@ pub struct GeneralSettings {
     /// The API URL last saved with [`ControlPlane::Custom`], to prefill the field when it is picked again.
     #[serde(default)]
     pub custom_api_url: Option<Url>,
+    /// The version that ran last, to tell the user that Firezone was updated.
+    #[serde(default)]
+    pub last_version: Option<semver::Version>,
 }
 
 /// The account slug and control-plane URLs captured when sign-in started.

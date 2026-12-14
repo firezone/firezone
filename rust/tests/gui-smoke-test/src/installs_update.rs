@@ -10,8 +10,10 @@ const OFFER_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const MSIEXEC_TIMEOUT: Duration = Duration::from_secs(30);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-pub(crate) fn run(app: &App) -> Result<()> {
+/// With `on_quit`, the GUI installs the update as it quits. Otherwise, it installs it on a click.
+pub(crate) fn run(app: &App, on_quit: bool) -> Result<()> {
     tracing::info!(
+        on_quit,
         "=== update test: the Tunnel service downloads and installs the latest release ==="
     );
 
@@ -25,37 +27,43 @@ pub(crate) fn run(app: &App) -> Result<()> {
         .stdout(std::fs::File::create(&tunnel_log)?)
         .start()?;
     let gui_log = std::env::temp_dir().join("firezone-installs-update-gui.log");
-    let gui = app
-        .gui_command(&[])
-        .stdout(std::fs::File::create(&gui_log)?)
-        .start()?;
 
-    // Clicking the notification before the update is downloaded does nothing,
-    // so click until the GUI quits for the installer.
-    let started = Instant::now();
-    let gui_exit = loop {
-        if let Some(status) = gui.wait_timeout(Duration::from_secs(10))? {
-            break status;
+    let gui_exit = if on_quit {
+        wait_for_log(&tunnel_log, "Downloaded update", OFFER_TIMEOUT)?;
+        let gui = app
+            .gui_command(&["--quit-after", "10"])
+            .stdout(std::fs::File::create(&gui_log)?)
+            .start()?;
+
+        gui.wait_timeout(OFFER_TIMEOUT)?
+            .with_context(|| format!("The GUI did not quit within {OFFER_TIMEOUT:?}"))?
+    } else {
+        let gui = app
+            .gui_command(&[])
+            .stdout(std::fs::File::create(&gui_log)?)
+            .start()?;
+
+        // Clicking the notification before the update is downloaded does nothing,
+        // so click until the GUI quits for the installer.
+        let started = Instant::now();
+        loop {
+            if let Some(status) = gui.wait_timeout(Duration::from_secs(10))? {
+                break status;
+            }
+            if started.elapsed() > OFFER_TIMEOUT {
+                bail!("The GUI did not start installing an update within {OFFER_TIMEOUT:?}");
+            }
+            let _ = app
+                .gui_command(&["open-deep-link", INSTALL_UPDATE_URL])
+                .join();
         }
-        if started.elapsed() > OFFER_TIMEOUT {
-            bail!("The GUI did not start installing an update within {OFFER_TIMEOUT:?}");
-        }
-        let _ = app
-            .gui_command(&["open-deep-link", INSTALL_UPDATE_URL])
-            .join();
     };
 
     gui_exit.fz_exit_ok().context("GUI process")?;
 
     // The Tunnel service starts `msiexec` once the GUI is gone. The installer
     // then starts the real Tunnel service, which needs the pipe.
-    let started = Instant::now();
-    while !std::fs::read_to_string(&tunnel_log)?.contains("Starting `msiexec`") {
-        if started.elapsed() > MSIEXEC_TIMEOUT {
-            bail!("Tunnel service did not start `msiexec` within {MSIEXEC_TIMEOUT:?}");
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    wait_for_log(&tunnel_log, "Starting `msiexec`", MSIEXEC_TIMEOUT)?;
     tunnel.kill().context("Failed to kill tunnel service")?;
     let _ = tunnel.wait();
     if let Some(error) = std::fs::read_to_string(&tunnel_log)?
@@ -78,6 +86,18 @@ pub(crate) fn run(app: &App) -> Result<()> {
     }
 
     tracing::info!("=== update test complete: Firezone {offered} is installed ===");
+
+    Ok(())
+}
+
+fn wait_for_log(log: &std::path::Path, line: &str, timeout: Duration) -> Result<()> {
+    let started = Instant::now();
+    while !std::fs::read_to_string(log)?.contains(line) {
+        if started.elapsed() > timeout {
+            bail!("`{}` has no `{line}` after {timeout:?}", log.display());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     Ok(())
 }

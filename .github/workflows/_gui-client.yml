@@ -160,10 +160,10 @@ jobs:
         run: dbus-run-session -- cargo run -p gui-smoke-test -- tray-screenshot --submenu "Lab hardware" --output gui-client/screenshots/gnome-tray-menu-device-pool-light.png
         timeout-minutes: 5
       # Last, because it leaves the latest release installed and its Tunnel service running.
-      - name: Tunnel service installs the latest release
+      - name: Tunnel service installs the latest release when the GUI quits
         if: runner.os == 'Windows'
         working-directory: ./rust
-        run: cargo run -p gui-smoke-test -- installs-update
+        run: cargo run -p gui-smoke-test -- installs-update --on-quit
         timeout-minutes: 15
       - name: Dump the update logs
         if: failure() && runner.os == 'Windows'

@@ -58,7 +58,7 @@ pub(crate) fn notification_app_id() -> String {
 
 /// Starts a copy of `firezone-update-progress.exe` in `%TEMP%`, out of the installer's way,
 /// to show the progress of installing `version`, after which it starts us again.
-pub(crate) fn show_update_progress(version: &semver::Version) -> Result<()> {
+pub(crate) fn show_update_progress(version: Option<&semver::Version>) -> Result<()> {
     let exe = std::env::current_exe().context("Failed to get the current executable")?;
     let bin = exe.with_file_name("firezone-update-progress.exe");
     let dir = std::env::temp_dir().join("firezone-update");
@@ -68,10 +68,37 @@ pub(crate) fn show_update_progress(version: &semver::Version) -> Result<()> {
     std::fs::copy(&bin, &copy)
         .with_context(|| format!("Failed to copy `{}` to `{}`", bin.display(), copy.display()))?;
     std::process::Command::new(&copy)
-        .arg(version.to_string())
         .arg(exe)
+        .args(version.map(ToString::to_string))
         .spawn()
         .with_context(|| format!("Failed to start `{}`", copy.display()))?;
 
     Ok(())
+}
+
+/// Whether Windows Installer is installing something, during which it holds the `_MSIExecute` mutex.
+pub(crate) fn is_installer_running() -> bool {
+    use windows::{
+        Win32::{
+            Foundation::ERROR_FILE_NOT_FOUND,
+            System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
+        },
+        core::{Owned, w},
+    };
+
+    // SAFETY: The name is a static, null-terminated string.
+    match unsafe {
+        OpenMutexW(
+            SYNCHRONIZATION_SYNCHRONIZE,
+            false,
+            w!("Global\\_MSIExecute"),
+        )
+    } {
+        // SAFETY: We own the handle `OpenMutexW` returned.
+        Ok(handle) => {
+            drop(unsafe { Owned::new(handle) });
+            true
+        }
+        Err(e) => e.code() != ERROR_FILE_NOT_FOUND.to_hresult(),
+    }
 }

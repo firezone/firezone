@@ -34,7 +34,9 @@ const TUNNEL_SERVICE_NAME: &str = "FirezoneClientTunnelService";
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// Shows the progress of installing `version` until the installer is done, then starts `exe`.
-pub fn run(version: Version, exe: PathBuf) -> Result<()> {
+///
+/// Without a `version`, the installer is done once the Tunnel service runs again.
+pub fn run(exe: PathBuf, version: Option<Version>) -> Result<()> {
     let mut progress = Progress {
         target: version,
         exe,
@@ -57,7 +59,7 @@ pub fn run(version: Version, exe: PathBuf) -> Result<()> {
 }
 
 struct Progress {
-    target: Version,
+    target: Option<Version>,
     exe: PathBuf,
     stage: Stage,
     started: Instant,
@@ -69,7 +71,7 @@ impl Progress {
         let stage = if self.started.elapsed() > TIMEOUT && !self.stage.is_done() {
             Stage::Failed
         } else {
-            self.stage.observe(observe(&self.exe), &self.target)
+            self.stage.observe(observe(&self.exe), self.target.as_ref())
         };
 
         if stage == self.stage {
@@ -101,14 +103,19 @@ enum Observation {
 }
 
 impl Stage {
-    fn observe(self, observation: Observation, target: &Version) -> Self {
+    fn observe(self, observation: Observation, target: Option<&Version>) -> Self {
         match (self, observation) {
             (Stage::Succeeded, _) => Stage::Succeeded,
             (Stage::Failed, _) => Stage::Failed,
-            (_, Observation::ServiceRunning { installed: Some(v) }) if v == *target => {
+            (_, Observation::ServiceRunning { installed: Some(v) }) if target == Some(&v) => {
                 Stage::Succeeded
             }
             (Stage::Preparing, Observation::ServiceStopped) => Stage::Installing,
+            (Stage::Installing, Observation::ServiceRunning { installed: Some(_) })
+                if target.is_none() =>
+            {
+                Stage::Succeeded
+            }
             (Stage::Installing, Observation::ServiceRunning { installed: Some(_) }) => {
                 Stage::Failed
             }
@@ -186,7 +193,10 @@ fn file_version(exe: &Path) -> Result<Version> {
 /// close the dialog.
 fn show_dialog(progress: &mut Progress) -> Result<()> {
     let title = HSTRING::from("Firezone");
-    let instruction = HSTRING::from(format!("Updating Firezone to {}", progress.target));
+    let instruction = HSTRING::from(match &progress.target {
+        Some(target) => format!("Updating Firezone to {target}"),
+        None => "Updating Firezone".to_owned(),
+    });
     let content = HSTRING::from("Waiting for the installer...");
 
     let config = TASKDIALOGCONFIG {
@@ -280,10 +290,10 @@ mod tests {
         let target = Version::new(1, 6, 1);
 
         let stage = Stage::Preparing
-            .observe(running(Some(Version::new(1, 6, 0))), &target)
-            .observe(Observation::ServiceStopped, &target)
-            .observe(running(None), &target)
-            .observe(running(Some(target.clone())), &target);
+            .observe(running(Some(Version::new(1, 6, 0))), Some(&target))
+            .observe(Observation::ServiceStopped, Some(&target))
+            .observe(running(None), Some(&target))
+            .observe(running(Some(target.clone())), Some(&target));
 
         assert_eq!(stage, Stage::Succeeded);
     }
@@ -293,10 +303,20 @@ mod tests {
         let target = Version::new(1, 6, 1);
 
         let stage = Stage::Preparing
-            .observe(Observation::ServiceStopped, &target)
-            .observe(running(Some(Version::new(1, 6, 0))), &target);
+            .observe(Observation::ServiceStopped, Some(&target))
+            .observe(running(Some(Version::new(1, 6, 0))), Some(&target));
 
         assert_eq!(stage, Stage::Failed);
+    }
+
+    #[test]
+    fn without_a_target_succeeds_once_the_service_runs_again() {
+        let stage = Stage::Preparing
+            .observe(running(Some(Version::new(1, 6, 0))), None)
+            .observe(Observation::ServiceStopped, None)
+            .observe(running(Some(Version::new(1, 6, 0))), None);
+
+        assert_eq!(stage, Stage::Succeeded);
     }
 
     fn running(installed: Option<Version>) -> Observation {
