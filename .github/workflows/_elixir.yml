@@ -23,16 +23,16 @@ jobs:
       POSTGRES_HOST: localhost
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - uses: chetan/git-restore-mtime-action@d186aca54f8760da4dec55313195e51ed3ebb0b3 # v2.3
-      - uses: ./.github/actions/checkout-portal-ops
+      - uses: chetan/git-restore-mtime-action@v2.3
+      - uses: $/.github/actions/checkout-portal-ops
         with:
           client-id: ${{ vars.BOT_CLIENT_ID }}
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-      - uses: ./.github/actions/setup-postgres
-      - uses: ./.github/actions/setup-elixir
+      - uses: $/.github/actions/setup-postgres
+      - uses: $/.github/actions/setup-elixir
         with:
           mix_env: ${{ env.MIX_ENV }}
 
@@ -52,13 +52,13 @@ jobs:
 
       - name: Test Report
         if: github.event.pull_request.head.repo.full_name == github.repository && (success() || failure())
-        uses: dorny/test-reporter@d1b5dff021aa968b288b02285a8bf47471c5928a # v3.2.0
+        uses: dorny/test-reporter@v3.2.0
         with:
           name: Elixir Unit Test Report
           path: elixir/_build/test/lib/*/test-junit-report.xml
           reporter: java-junit
 
-      - uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+      - uses: coverallsapp/github-action@v2.3.8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           file: elixir/cover/lcov.info
@@ -80,15 +80,15 @@ jobs:
       MIX_ENV: dev
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - uses: chetan/git-restore-mtime-action@d186aca54f8760da4dec55313195e51ed3ebb0b3 # v2.3
-      - uses: ./.github/actions/checkout-portal-ops
+      - uses: chetan/git-restore-mtime-action@v2.3
+      - uses: $/.github/actions/checkout-portal-ops
         with:
           client-id: ${{ vars.BOT_CLIENT_ID }}
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-      - uses: ./.github/actions/setup-elixir
+      - uses: $/.github/actions/setup-elixir
         with:
           mix_env: ${{ env.MIX_ENV }}
 
@@ -119,15 +119,15 @@ jobs:
         ports:
           - 8080:8080
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - uses: chetan/git-restore-mtime-action@d186aca54f8760da4dec55313195e51ed3ebb0b3 # v2.3
-      - uses: ./.github/actions/checkout-portal-ops
+      - uses: chetan/git-restore-mtime-action@v2.3
+      - uses: $/.github/actions/checkout-portal-ops
         with:
           client-id: ${{ vars.BOT_CLIENT_ID }}
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-      - uses: ./.github/actions/setup-elixir
+      - uses: $/.github/actions/setup-elixir
         with:
           mix_env: ${{ env.MIX_ENV }}
 
@@ -184,7 +184,7 @@ jobs:
       - name: Check for breaking OpenAPI changes
         id: oasdiff
         if: github.base_ref != '' && inputs.check_openapi_breaking_changes
-        uses: oasdiff/oasdiff-action/breaking@8a211b41745fcecdfa4a86531ffbf08934fb14f6 # v0.1.23
+        uses: oasdiff/oasdiff-action/breaking@v0.1.23
         with:
           base: base-openapi.json
           revision: elixir/priv/static/openapi.json
@@ -196,7 +196,7 @@ jobs:
       - name: Build the OpenAPI changelog
         id: changelog
         if: github.base_ref != '' && inputs.check_openapi_breaking_changes
-        uses: oasdiff/oasdiff-action/changelog@8a211b41745fcecdfa4a86531ffbf08934fb14f6 # v0.1.23
+        uses: oasdiff/oasdiff-action/changelog@v0.1.23
         with:
           base: base-openapi.json
           revision: elixir/priv/static/openapi.json

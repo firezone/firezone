@@ -31,8 +31,8 @@ jobs:
     # Android SDK tools hardware accel is available only on Linux runners
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-android
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-android
         with:
           sccache-azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       - name: Check formatting
@@ -46,8 +46,8 @@ jobs:
   unit-tests:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-android
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-android
         with:
           sccache-azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       # AGP 9 only creates unit test components for the tested build type (debug).
@@ -57,7 +57,7 @@ jobs:
       # the execution data is reported the same way as the emulator suites' instead.
       - name: Report coverage
         run: ./mise-tasks/coverage-report.sh app/build/jacoco-cli app/build/debug-classes app/build/outputs/unit_test_code_coverage
-      - uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+      - uses: coverallsapp/github-action@v2.3.8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           file: kotlin/android/coverage.xml
@@ -74,14 +74,14 @@ jobs:
     if: github.ref_name != 'main' && !startsWith(github.head_ref, 'chore/publish-')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-android
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-android
         with:
           sccache-azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       # Renders the app's screens to PNGs; nothing is compared against a reference.
       - name: Record screenshots
         run: ./gradlew recordRoborazziDebug -Pandroid.injected.build.abi=x86_64
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: android-screenshots
           path: kotlin/android/screenshots
@@ -115,16 +115,16 @@ jobs:
               --annotation dev.firezone.android.RequiresManagedDevice
     name: emulator-tests (${{ matrix.suite }})
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/free-disk-space
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/free-disk-space
       # Where a local build leaves them, so the tasks below find them the same way here.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: Android debug APK
           path: kotlin/android
-      - uses: ./.github/actions/enable-kvm
+      - uses: $/.github/actions/enable-kvm
       - name: Run the tests
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 34
           arch: x86_64
@@ -138,13 +138,13 @@ jobs:
           # `script` is not a `run:` step, so it does not pick up the workflow's
           # `working-directory` default and starts at the repository root.
           script: ${{ matrix.script }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: android-coverage-${{ matrix.suite }}
           path: kotlin/android/coverage.ec
       # System screens the tests photographed, such as the KeyChain chooser, which
       # `commit-screenshots` puts next to the rendered ones.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: ${{ !startsWith(github.head_ref, 'chore/publish-') }}
         with:
           name: android-emulator-screenshots-${{ matrix.suite }}
@@ -155,16 +155,16 @@ jobs:
     needs: emulator-tests
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: android-debug-classes
           path: kotlin/android/classes
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: android-jacoco-cli
           path: kotlin/android/jacoco-cli
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: android-coverage-*
           path: kotlin/android/execution-data
@@ -172,7 +172,7 @@ jobs:
       # can read it, so no version is named here.
       - name: Report on the execution data
         run: ./mise-tasks/coverage-report.sh jacoco-cli classes execution-data
-      - uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+      - uses: coverallsapp/github-action@v2.3.8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           file: kotlin/android/coverage.xml
@@ -197,14 +197,14 @@ jobs:
         id: release-metadata
         working-directory: .
         run: echo "version=${RELEASE_NAME#android-client-}" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
       - name: Check the release can be rebuilt
         if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && !inputs.force_rebuild
-        uses: ./.github/actions/check-release-review-lock
+        uses: $/.github/actions/check-release-review-lock
         with:
           release-name: ${{ env.RELEASE_NAME }}
-      - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+      - uses: release-drafter/release-drafter@v7.11.0
         if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
         id: update-release-draft
         with:
@@ -237,14 +237,14 @@ jobs:
             build-command: "./gradlew assembleRelease"
             output-path: app/build/outputs/apk/release/app-release.apk
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-tags: true # Otherwise we cannot embed the correct version into the build.
-      - uses: ./.github/actions/free-disk-space
-      - uses: ./.github/actions/setup-android
+      - uses: $/.github/actions/free-disk-space
+      - uses: $/.github/actions/setup-android
         with:
           sccache-azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           install_args: --cd kotlin/android
       - name: Build the release package
@@ -262,7 +262,7 @@ jobs:
           rm "$KEYSTORE_PATH"
       - name: Setup sentry CLI
         if: "${{ github.event_name == 'workflow_dispatch' }}"
-        uses: matbour/setup-sentry-cli@ff4fff773f5e628fa214ebd19e46fb7289454ee2 #v3.0.0
+        uses: matbour/setup-sentry-cli@v3.0.0
         with:
           token: ${{ secrets.SENTRY_AUTH_TOKEN }}
           organization: firezone-inc
@@ -271,7 +271,7 @@ jobs:
         run: |
           sentry-cli debug-files upload --log-level info --project android-client --include-sources ../../rust/target
       - name: Upload package artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Android ${{ matrix.package-type }}
           path: |
@@ -289,7 +289,7 @@ jobs:
       - name: Authenticate to Google Cloud (Firebase)
         if: ${{ matrix.package-type == 'aab' && github.event_name == 'workflow_dispatch' }}
         id: firebase-auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@v3.0.0
         with:
           workload_identity_provider: projects/215658742954/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: firebase-app-distributor@firezone-55040.iam.gserviceaccount.com
@@ -317,7 +317,7 @@ jobs:
       - name: Authenticate to Google Cloud (Play Store upload)
         if: ${{ matrix.package-type == 'aab' && github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}
         id: gcp-auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@v3.0.0
         with:
           workload_identity_provider: projects/215658742954/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: play-store-publisher@firezone-55040.iam.gserviceaccount.com
@@ -341,9 +341,9 @@ jobs:
     runs-on: ubuntu-24.04
     name: build-debug
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/free-disk-space
-      - uses: ./.github/actions/setup-android
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/free-disk-space
+      - uses: $/.github/actions/setup-android
         with:
           sccache-azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       # The instrumented tests run against these, so building them here is what spares every
@@ -352,7 +352,7 @@ jobs:
         run: |
           ./gradlew assembleDebug assembleDebugAndroidTest :dpc:assembleDebug copyJacocoCli collectDebugClasses
       - name: Upload debug APK
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Android debug APK
           # Two paths, so the artifact is rooted at kotlin/android rather than inside app/.
@@ -362,7 +362,7 @@ jobs:
       # Execution data records which probes ran, and says nothing about what they belong to, so
       # reporting on it later needs the classes these tests were built from.
       - name: Upload the compiled classes
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: android-debug-classes
           # The default is to warn and upload nothing, which only surfaces much later as a
@@ -372,7 +372,7 @@ jobs:
       # Kept apart from the classes: the report reads that directory as the code under test, and
       # would happily measure JaCoCo itself if the tool sat in it.
       - name: Upload the reporting tool
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: android-jacoco-cli
           path: ./kotlin/android/app/build/jacoco-cli
