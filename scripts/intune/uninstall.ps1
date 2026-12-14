@@ -10,10 +10,7 @@ function Get-ComProperty($Object, [string]$Name, [object[]]$Arguments) {
 }
 
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$products = Get-ComProperty $installer 'RelatedProducts' @($UpgradeCode)
-$productCodes = @(for ($i = 0; $i -lt (Get-ComProperty $products 'Count'); $i++) {
-    Get-ComProperty $products 'Item' @($i)
-})
+$productCodes = @(Get-ComProperty $installer 'RelatedProducts' @($UpgradeCode))
 
 $exitCode = 0
 foreach ($productCode in $productCodes) {

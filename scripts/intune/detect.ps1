@@ -13,9 +13,7 @@ function Get-ComProperty($Object, [string]$Name, [object[]]$Arguments) {
 }
 
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$products = Get-ComProperty $installer 'RelatedProducts' @($UpgradeCode)
-for ($i = 0; $i -lt (Get-ComProperty $products 'Count'); $i++) {
-    $productCode = Get-ComProperty $products 'Item' @($i)
+foreach ($productCode in @(Get-ComProperty $installer 'RelatedProducts' @($UpgradeCode))) {
     $version = Get-ComProperty $installer 'ProductInfo' @($productCode, 'VersionString')
     if ([version]$version -ge $MinimumVersion) {
         Write-Output "Firezone $version is installed"
