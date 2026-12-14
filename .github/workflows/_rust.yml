@@ -298,6 +298,7 @@ jobs:
               --branch main
               --thresholds-reset
               --threshold-measure instructions
+              --threshold-metric value
               --threshold-test percentage
               --threshold-max-sample-size 1
               --threshold-upper-boundary 0.01
