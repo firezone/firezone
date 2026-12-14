@@ -3219,7 +3219,7 @@ mod tests {
                 .send(&service::ServerMsg::ConnectedToPortal(ConnectedAs {
                     account_slug: account_slug.to_owned(),
                     actor_name: "Foo Bar".to_owned(),
-                    session_expires_at: None,
+                    session_expires_at: jiff::Timestamp::UNIX_EPOCH,
                 }))
                 .await
                 .unwrap();

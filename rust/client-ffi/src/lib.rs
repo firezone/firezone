@@ -248,7 +248,7 @@ pub enum Event {
     ConnectedToPortal {
         account_slug: String,
         actor_name: String,
-        session_expires_at: Option<SystemTime>,
+        session_expires_at: SystemTime,
     },
     AllGatewaysOffline {
         resource_id: String,
@@ -584,9 +584,8 @@ impl EventStream {
                 Some(Event::ConnectedToPortal {
                     account_slug: connected.account_slug,
                     actor_name: connected.actor_name,
-                    session_expires_at: connected
-                        .session_expires_at
-                        .and_then(|t| SystemTime::try_from(t).ok()),
+                    session_expires_at: SystemTime::try_from(connected.session_expires_at)
+                        .expect("a Unix `SystemTime` covers the whole range of `jiff::Timestamp`"),
                 })
             }
             client_shared::Event::AllGatewaysOffline { resource_id } => {

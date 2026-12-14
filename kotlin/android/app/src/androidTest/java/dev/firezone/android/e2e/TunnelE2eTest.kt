@@ -15,6 +15,7 @@ import dev.firezone.android.tunnel.FakeSession
 import dev.firezone.android.tunnel.FakeSessionFactory
 import dev.firezone.android.tunnel.MOCK_ACCOUNT_SLUG
 import dev.firezone.android.tunnel.MOCK_ACTOR_NAME
+import dev.firezone.android.tunnel.MOCK_SESSION_EXPIRES_AT
 import dev.firezone.android.tunnel.TestRestrictions
 import dev.firezone.android.tunnel.TunnelNotification
 import dev.firezone.android.tunnel.UNASSIGNABLE_IPV6
@@ -116,7 +117,13 @@ class TunnelE2eTest {
         runBlocking { repo.saveSettings(repo.getConfigSync().copy(accountSlug = CONFIGURED_SLUG)).first() }
         val session = signInAndConnect()
 
-        session.emit(Event.ConnectedToPortal(accountSlug = MOCK_ACCOUNT_SLUG, actorName = MOCK_ACTOR_NAME, sessionExpiresAt = null))
+        session.emit(
+            Event.ConnectedToPortal(
+                accountSlug = MOCK_ACCOUNT_SLUG,
+                actorName = MOCK_ACTOR_NAME,
+                sessionExpiresAt = MOCK_SESSION_EXPIRES_AT,
+            ),
+        )
         launchApp()
 
         // The top bar shows the initial; the name itself is behind the menu.
@@ -192,7 +199,13 @@ class TunnelE2eTest {
     @Test
     fun signingOutDiscardsToken() {
         val session = signInAndConnect()
-        session.emit(Event.ConnectedToPortal(accountSlug = MOCK_ACCOUNT_SLUG, actorName = MOCK_ACTOR_NAME, sessionExpiresAt = null))
+        session.emit(
+            Event.ConnectedToPortal(
+                accountSlug = MOCK_ACCOUNT_SLUG,
+                actorName = MOCK_ACTOR_NAME,
+                sessionExpiresAt = MOCK_SESSION_EXPIRES_AT,
+            ),
+        )
         launchApp()
 
         awaitText("J")

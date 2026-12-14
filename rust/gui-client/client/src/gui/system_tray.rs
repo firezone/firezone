@@ -167,7 +167,7 @@ pub enum ConnlibState {
 
 pub struct SignedIn {
     pub actor_name: String,
-    pub session_expires_at: Option<jiff::Timestamp>,
+    pub session_expires_at: jiff::Timestamp,
     pub favorite_resources: HashSet<ResourceId>,
     pub resources: Vec<ResourceView>,
     pub internet_resource_enabled: Option<bool>,
@@ -274,11 +274,14 @@ fn signed_in(signed_in: &SignedIn) -> Menu {
         .iter()
         .any(|res| favorite_resources.contains(&res.id()));
 
-    let mut menu = Menu::default().disabled(session_heading(actor_name));
-    if let Some(expires_at) = session_expires_at {
-        menu = menu.disabled(session_expiry(&jiff::ZonedDateTime::now(), *expires_at));
-    }
-    menu = menu.item(Event::SignOut, SIGN_OUT).separator();
+    let mut menu = Menu::default()
+        .disabled(session_heading(actor_name))
+        .disabled(session_expiry(
+            &jiff::ZonedDateTime::now(),
+            *session_expires_at,
+        ))
+        .item(Event::SignOut, SIGN_OUT)
+        .separator();
 
     tracing::debug!(
         resource_count = resources.len(),
@@ -481,6 +484,15 @@ mod tests {
         }
     }
 
+    const SESSION_EXPIRES_AT: &str = "2037-12-10T17:30:00Z";
+
+    fn session_expiry_line() -> String {
+        session_expiry(
+            &jiff::ZonedDateTime::now(),
+            SESSION_EXPIRES_AT.parse().unwrap(),
+        )
+    }
+
     fn signed_in(
         resources: Vec<ResourceView>,
         favorite_resources: HashSet<ResourceId>,
@@ -489,7 +501,7 @@ mod tests {
         AppState {
             connlib: ConnlibState::SignedIn(SignedIn {
                 actor_name: "Jane Doe".into(),
-                session_expires_at: None,
+                session_expires_at: SESSION_EXPIRES_AT.parse().unwrap(),
                 favorite_resources,
                 resources,
                 internet_resource_enabled,
@@ -612,6 +624,7 @@ mod tests {
 
         let expected = Menu::default()
             .disabled("Signed in as Jane Doe")
+            .disabled(session_expiry_line())
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(RESOURCES)
@@ -632,6 +645,7 @@ mod tests {
 
         let expected = Menu::default()
             .disabled("Signed in as Jane Doe")
+            .disabled(session_expiry_line())
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(RESOURCES)
@@ -651,6 +665,7 @@ mod tests {
 
         let expected = Menu::default()
             .disabled("Signed in as Jane Doe")
+            .disabled(session_expiry_line())
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(RESOURCES)
@@ -731,6 +746,7 @@ mod tests {
 
         let expected = Menu::default()
             .disabled("Signed in as Jane Doe")
+            .disabled(session_expiry_line())
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(FAVORITE_RESOURCES)
@@ -817,6 +833,7 @@ mod tests {
 
         let expected = Menu::default()
             .disabled("Signed in as Jane Doe")
+            .disabled(session_expiry_line())
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(RESOURCES)
@@ -916,6 +933,7 @@ mod tests {
 
         let expected = Menu::default()
             .disabled("Signed in as Jane Doe")
+            .disabled(session_expiry_line())
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(RESOURCES)
