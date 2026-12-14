@@ -57,6 +57,8 @@ pub struct AdvancedSettings {
     /// Set only through the CLI's `host-candidates`, so the settings page neither shows nor sends it.
     #[serde(default)]
     pub additional_host_candidates: Vec<IpAddr>,
+    #[serde(default = "install_updates_default")]
+    pub install_updates: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -64,6 +66,7 @@ pub struct AdvancedSettingsPatch {
     pub auth_url: Option<Url>,
     pub api_url: Option<Url>,
     pub log_filter: Option<String>,
+    pub install_updates: Option<bool>,
 }
 
 impl AdvancedSettingsPatch {
@@ -77,11 +80,17 @@ impl AdvancedSettingsPatch {
         if let Some(log_filter) = self.log_filter {
             settings.log_filter = log_filter;
         }
+        if let Some(install_updates) = self.install_updates {
+            settings.install_updates = install_updates;
+        }
         settings
     }
 
     pub fn is_empty(&self) -> bool {
-        self.auth_url.is_none() && self.api_url.is_none() && self.log_filter.is_none()
+        self.auth_url.is_none()
+            && self.api_url.is_none()
+            && self.log_filter.is_none()
+            && self.install_updates.is_none()
     }
 }
 
@@ -119,6 +128,10 @@ fn start_minimized_default() -> bool {
     true
 }
 
+fn install_updates_default() -> bool {
+    true
+}
+
 /// The hidden developer settings page, unlocked from the About page.
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub struct DeveloperSettings {
@@ -148,6 +161,9 @@ pub struct GeneralSettingsViewModel {
     pub auth_url_is_managed: bool,
     pub api_url: String,
     pub api_url_is_managed: bool,
+    /// [`None`] where the Client does not install updates itself.
+    pub install_updates: Option<bool>,
+    pub install_updates_is_managed: bool,
     /// What the auth URL field shows when [`ControlPlane::Custom`] is picked: the last saved custom URL, or else `auth_url`.
     pub custom_auth_url: String,
     /// What the API URL field shows when [`ControlPlane::Custom`] is picked: the last saved custom URL, or else `api_url`.
@@ -215,6 +231,12 @@ impl GeneralSettingsViewModel {
             auth_url_is_managed,
             api_url: api_url.to_string(),
             api_url_is_managed,
+            install_updates: cfg!(target_os = "windows").then(|| {
+                mdm_settings
+                    .check_for_updates
+                    .unwrap_or(advanced_settings.install_updates)
+            }),
+            install_updates_is_managed: mdm_settings.check_for_updates.is_some(),
             custom_auth_url,
             custom_api_url,
             signed_in_with: signed_in_with.map(|signed_in_with| SignInSettingsViewModel {
@@ -319,6 +341,7 @@ impl Default for AdvancedSettings {
             api_url: Url::parse(defaults::API_URL).expect("static URL is a valid URL"),
             log_filter: defaults::LOG_FILTER.to_string(),
             additional_host_candidates: Vec::default(),
+            install_updates: install_updates_default(),
         }
     }
 }
@@ -515,6 +538,16 @@ mod tests {
     }
 
     #[test]
+    fn install_updates_defaults_to_on_for_old_settings_files() {
+        let settings = serde_json::from_str::<AdvancedSettings>(
+            r#"{"auth_url":"https://app.firezone.dev","api_url":"wss://api.firezone.dev","log_filter":"info"}"#,
+        )
+        .unwrap();
+
+        assert!(settings.install_updates);
+    }
+
+    #[test]
     fn saved_us_urls_show_firezone_cloud_us() {
         let view_model = view_model(
             MdmSettings::default(),
@@ -674,6 +707,7 @@ mod tests {
             api_url: Url::parse(api_url).unwrap(),
             log_filter: "info".to_owned(),
             additional_host_candidates: Vec::default(),
+            install_updates: true,
         }
     }
 }

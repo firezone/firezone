@@ -63,9 +63,12 @@ impl Notifier {
     }
 
     /// Checks the website until the version to offer changes and returns it.
-    pub(crate) async fn next(&mut self) -> Option<Version> {
+    ///
+    /// Skips the checks for which `checks_allowed` returns `false`.
+    pub(crate) async fn next(&mut self, checks_allowed: impl Fn() -> bool) -> Option<Version> {
         loop {
             match self.fsm.poll() {
+                Event::CheckNetwork if !checks_allowed() => {}
                 Event::CheckNetwork => {
                     tracing::debug!("CheckNetwork");
                     match check().await {

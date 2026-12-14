@@ -1,4 +1,7 @@
-use crate::{settings::load_mdm_settings, updates};
+use crate::{
+    settings::{load_advanced_settings, load_mdm_settings},
+    updates,
+};
 use anyhow::{Context as _, Result};
 use bin_shared::{DnsControlMethod, signals};
 use futures::{
@@ -444,21 +447,19 @@ pub(crate) async fn check_for_updates(device_id: String) {
         .ok()
         .flatten();
 
-    if !are_update_checks_allowed() {
-        return;
-    }
-
     let mut notifier = if debug_update_check {
         updates::Notifier::debug(ours)
     } else {
         updates::Notifier::daily(ours, device_id)
     };
-    if let Some(version) = downloaded {
+    if let Some(version) = downloaded
+        && are_update_checks_allowed()
+    {
         notifier.offer(version);
     }
 
     loop {
-        match notifier.next().await {
+        match notifier.next(are_update_checks_allowed).await {
             Some(version) => {
                 if let Err(e) = download_update(&version).await {
                     tracing::debug!(%version, "Failed to download update: {e:#}");
@@ -486,11 +487,21 @@ fn are_update_checks_allowed() -> bool {
     match load_mdm_settings() {
         Ok(mdm_settings) if mdm_settings.check_for_updates == Some(false) => {
             tracing::debug!("Update checks are disabled by policy");
+            return false;
+        }
+        Ok(mdm_settings) if mdm_settings.check_for_updates == Some(true) => return true,
+        Ok(_) => {}
+        Err(e) => tracing::debug!("Failed to read MDM policy: {e:#}"),
+    }
+
+    match load_advanced_settings() {
+        Ok(settings) if !settings.install_updates => {
+            tracing::debug!("Automatic updates are turned off");
             false
         }
         Ok(_) => true,
         Err(e) => {
-            tracing::debug!("Failed to read MDM policy: {e:#}");
+            tracing::debug!("Failed to load advanced settings: {e:#}");
             true
         }
     }

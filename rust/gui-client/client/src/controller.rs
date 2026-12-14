@@ -523,7 +523,7 @@ impl<I: GuiIntegration> Controller<I> {
             AdvancedSettingsPatch {
                 auth_url: self.mdm_settings.auth_url.is_none().then_some(auth_url),
                 api_url: self.mdm_settings.api_url.is_none().then_some(api_url),
-                log_filter: None,
+                ..Default::default()
             }
         } else {
             AdvancedSettingsPatch::default()
@@ -575,6 +575,7 @@ impl<I: GuiIntegration> Controller<I> {
                         auth_url: Some(defaults.auth_url),
                         api_url: Some(defaults.api_url),
                         log_filter: None,
+                        install_updates: Some(defaults.install_updates),
                     },
                 )
                 .await?;
@@ -2833,6 +2834,7 @@ mod tests {
             api_url: Url::parse("wss://canned.api.example.com/").unwrap(),
             log_filter: "trace".to_owned(),
             additional_host_candidates: Vec::default(),
+            install_updates: true,
         }
     }
 
