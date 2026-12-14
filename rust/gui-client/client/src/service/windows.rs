@@ -837,4 +837,29 @@ mod tests {
         println!("Running as user: {username}")
     }
 
+    #[test]
+    fn rejects_unsigned_file() {
+        let unsigned = std::env::current_exe().unwrap();
+
+        let error = verify_signature(&unsigned).unwrap_err();
+
+        assert!(
+            error.to_string().contains("`WinVerifyTrust` failed"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn rejects_file_signed_by_someone_else() {
+        // Unlike most binaries in `System32`, which are signed through a catalog, Edge carries its own signature.
+        let edge = PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap())
+            .join(r"Microsoft\Edge\Application\msedge.exe");
+
+        let error = verify_signature(&edge).unwrap_err();
+
+        assert!(
+            error.to_string().contains("instead of Firezone"),
+            "{error:#}"
+        );
+    }
 }
