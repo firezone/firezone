@@ -165,6 +165,11 @@ defmodule PortalAPI.Client.ChannelTest do
     :sys.replace_state(socket.channel_pid, fn state -> put_in(state.assigns.protocol_version, 5) end)
   end
 
+  defp psk_key_pair do
+    {public, secret} = :crypto.generate_key(:ecdh, :x25519)
+    {secret, Base.encode64(public)}
+  end
+
   defp fire_authorization_creation_timeout(channel_pid, resource_id) do
     send(
       channel_pid,
@@ -7581,6 +7586,80 @@ defmodule PortalAPI.Client.ChannelTest do
       }
     end
 
+    test "an old initiator gets the preshared key a new target derives", %{
+      client: client,
+      subject: subject,
+      target_client: target_client,
+      target_subject: target_subject,
+      pool_resource: pool_resource
+    } do
+      initiating_socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+
+      target_socket = join_channel(target_client, target_subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+      derive_psk(target_socket)
+      target_public_key = :sys.get_state(target_socket.channel_pid).assigns.client.public_key
+
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => Portal.Types.INET.to_string(target_client.ipv4)
+      })
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, ref: signed_ref} = target_payload
+      refute Map.has_key?(target_payload, :preshared_key)
+      {target_secret, target_psk_public_key} = psk_key_pair()
+
+      {:ok, target_psk} =
+        Portal.Crypto.device_psk(
+          target_secret,
+          target_public_key,
+          target_payload.client_public_key,
+          target_payload.client_psk_public_key
+        )
+
+      push(target_socket, "client_device_authorization_created", %{
+        "ref" => signed_ref,
+        "psk_public_key" => target_psk_public_key
+      })
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlling, preshared_key: ^target_psk}
+    end
+
+    test "a new initiator derives the preshared key an old target gets", %{
+      client: client,
+      subject: subject,
+      target_client: target_client,
+      target_subject: target_subject,
+      pool_resource: pool_resource
+    } do
+      initiating_socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+      derive_psk(initiating_socket)
+      initiator_public_key = :sys.get_state(initiating_socket.channel_pid).assigns.client.public_key
+
+      join_channel(target_client, target_subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+      {initiator_secret, initiator_psk_public_key} = psk_key_pair()
+
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => Portal.Types.INET.to_string(target_client.ipv4),
+        "psk_public_key" => initiator_psk_public_key
+      })
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, preshared_key: target_psk}
+      assert_push "client_device_access_authorized", %{ice_role: :controlling} = initiator_payload
+      refute Map.has_key?(initiator_payload, :preshared_key)
+
+      assert Portal.Crypto.device_psk(
+               initiator_secret,
+               initiator_public_key,
+               initiator_payload.client_public_key,
+               initiator_payload.client_psk_public_key
+             ) == {:ok, target_psk}
+    end
+
     test "grants the first named pool that holds the device", %{
       account: account,
       group: group,
@@ -9300,6 +9379,56 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_push "authorization_created", %{resource_id: ^resource_id, gateway_id: ^gateway_id} = created
       refute Map.has_key?(created, :ipv4)
+    end
+
+    test "an old client gets the preshared key a new gateway derives", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+
+      push(socket, "request_access", %{"resource_ids" => [cidr_resource.id]})
+
+      assert_receive {:authorize, {channel_pid, ref}, request}
+      {gateway_secret, gateway_psk_public_key} = psk_key_pair()
+
+      {:ok, gateway_psk} =
+        Portal.Crypto.device_psk(gateway_secret, gateway.public_key, request.initiator.public_key, request.psk_public_key)
+
+      reply = gateway |> authorized_by(request) |> Map.delete(:preshared_key) |> Map.put(:psk_public_key, gateway_psk_public_key)
+      send(channel_pid, {:authorized, ref, reply})
+
+      assert_push "authorization_created", %{preshared_key: ^gateway_psk}
+    end
+
+    test "a new client derives the preshared key an old gateway gets", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource,
+      gateway: gateway,
+      gateway_token: gateway_token
+    } do
+      socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+      derive_psk(socket)
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+      {client_secret, client_psk_public_key} = psk_key_pair()
+
+      push(socket, "request_access", %{"resource_ids" => [cidr_resource.id], "psk_public_key" => client_psk_public_key})
+
+      assert_receive {:authorize, {channel_pid, ref}, request}
+      send(channel_pid, {:authorized, ref, authorized_by(gateway, request)})
+
+      assert_push "authorization_created", %{gateway_psk_public_key: stand_in} = created
+      refute Map.has_key?(created, :preshared_key)
+
+      assert Portal.Crypto.device_psk(client_secret, request.initiator.public_key, gateway.public_key, stand_in) ==
+               {:ok, request.preshared_key}
     end
 
     test "authorizes only the first named resource", %{
