@@ -34,9 +34,7 @@ use crate::dns::{
 use crate::filter_engine::FilterEngine;
 use crate::messages::IngestToken;
 use crate::messages::{
-    Filter, IceRole, Interface as InterfaceConfig, PeerSecrets, UnsupportedPskMode,
-    client::{ClientDeviceSecrets, FailReason},
-    portal_secrets,
+    Filter, IceCredentials, IceRole, Interface as InterfaceConfig, Key, client::FailReason,
 };
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::{Peer, PeerStore};
@@ -421,13 +419,13 @@ impl ClientState {
         self.drain_device_stub_resolver_events(now);
     }
 
-    pub fn public_key(&self) -> PublicKey {
-        self.node.public_key()
-    }
-
     /// Our public key for deriving preshared keys with peers.
     pub fn psk_public_key(&self) -> snownet::PskPublicKey {
         self.node.psk_public_key()
+    }
+
+    pub fn public_key(&self) -> PublicKey {
+        self.node.public_key()
     }
 
     pub fn set_flow_logs_enabled(&mut self, enabled: bool) {
@@ -1071,7 +1069,9 @@ impl ClientState {
         gateway_key: PublicKey,
         gateway_tun: IpConfig,
         site_id: SiteId,
-        secrets: PeerSecrets,
+        gateway_psk_public_key: Key,
+        client_ice: IceCredentials,
+        gateway_ice: IceCredentials,
         use_frostlink: bool,
         flow_logs_ingest_token: IngestToken,
         now: Timestamp,
@@ -1083,8 +1083,6 @@ impl ClientState {
             !matches!(resource, Resource::DevicePool(_)),
             "Device pool cannot be authorized through a gateway"
         );
-
-        let secrets = snownet::Secrets::try_from(secrets)?;
 
         let pending_authorizations = self
             .pending_authorizations
@@ -1099,14 +1097,16 @@ impl ClientState {
             .upsert_connection(
                 ClientOrGatewayId::Gateway(gid),
                 gateway_key,
-                secrets,
+                gateway_psk_public_key.into(),
+                client_ice.into(),
+                gateway_ice.into(),
                 snownet::IceRole::Controlling,
                 snownet::IceConfig::client_default(),
                 snownet::IceConfig::client_idle(),
                 use_frostlink,
                 now,
             )
-            .context("Rejected the gateway's PSK public key")?;
+            .context("Failed to derive the preshared key")?;
         self.outbound_authorizations
             .authorize_gateway(rid, gid, flow_logs_ingest_token);
         self.gateways_by_site
@@ -1186,9 +1186,12 @@ impl ClientState {
         cid: ClientId,
         client_key: PublicKey,
         client_tun: IpConfig,
-        secrets: ClientDeviceSecrets,
+        client_psk_public_key: Key,
+        local_client_ice: IceCredentials,
+        remote_client_ice: IceCredentials,
         ice_role: IceRole,
         use_frostlink: bool,
+        reference: Option<String>,
         client_name: String,
         client_slug: String,
         resource_id: Option<ResourceId>,
@@ -1204,28 +1207,6 @@ impl ClientState {
             return;
         };
 
-        let (secrets, acknowledgement) = match secrets {
-            ClientDeviceSecrets::Portal {
-                preshared_key,
-                local,
-                remote,
-            } => (portal_secrets(preshared_key, local, remote), None),
-            ClientDeviceSecrets::DeviceV1 {
-                peer_psk_public_key,
-                reference,
-            } => (
-                snownet::Secrets::DeviceV1 {
-                    peer_psk_public_key,
-                },
-                reference,
-            ),
-            ClientDeviceSecrets::Unsupported => {
-                tracing::warn!(%cid, "Ignoring device access authorization: {UnsupportedPskMode}");
-
-                return;
-            }
-        };
-
         if self
             .node
             .remote_public_key(&ClientOrGatewayId::Client(cid))
@@ -1239,16 +1220,26 @@ impl ClientState {
         if let Err(e) = self.node.upsert_connection(
             ClientOrGatewayId::Client(cid),
             client_key,
-            secrets,
+            client_psk_public_key.into(),
+            local_client_ice.into(),
+            remote_client_ice.into(),
             ice_role.into(),
             snownet::IceConfig::client_default(),
             snownet::IceConfig::client_default(),
             use_frostlink,
             now,
         ) {
-            tracing::warn!(%cid, "Rejected the other client's PSK public key: {e}");
+            tracing::warn!(%cid, "Failed to derive the preshared key: {e}");
 
             return;
+        }
+
+        if let Some(reference) = reference {
+            self.buffered_events
+                .push_back(ClientEvent::DeviceAuthorizationCreated {
+                    reference,
+                    psk_public_key: self.node.psk_public_key(),
+                });
         }
 
         let authorization =
@@ -1279,14 +1270,6 @@ impl ClientState {
                 flow_logs_ingest_token.clone(),
                 now,
             );
-        }
-
-        if let Some(reference) = acknowledgement {
-            self.buffered_events
-                .push_back(ClientEvent::DeviceAuthorizationCreated {
-                    reference,
-                    psk_public_key: self.node.psk_public_key(),
-                });
         }
 
         let mut buffered_packets = Vec::new();

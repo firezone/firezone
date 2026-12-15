@@ -903,7 +903,6 @@ mod tests {
             ),
             tunnel,
             preshared_key: sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
-            psk_mode: crate::psk::PskMode::Portal,
             remote_pub_key: sanstun::PublicKey::from(rand::random::<[u8; 32]>()),
             last_proactive_handshake_sent_at: None,
             relay,
@@ -918,7 +917,6 @@ mod tests {
             idle_ice_config: IceConfig::client_idle(),
             poll_timeout_cache: Default::default(),
             last_now: T0,
-            replaced: None,
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: otel_instruments::connection_setup_duration(),
         }

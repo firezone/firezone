@@ -4,7 +4,6 @@ defmodule PortalAPI.Client.Socket do
   alias Portal.{Authentication, Device, PG, SessionLog, Version}
   alias Portal.Repo.Batch
   alias PortalAPI.Client.DeviceTrust
-  alias PortalAPI.Protocol.DevicePsk
   alias PortalAPI.Sockets
   alias PortalAPI.Sockets.DeviceIdentity
   alias Portal.Types.LogId
@@ -86,7 +85,7 @@ defmodule PortalAPI.Client.Socket do
 
       socket =
         socket
-        |> assign_connect(attrs, subject, client, version, attested?, proof, identity)
+        |> assign_connect(subject, client, version, attested?, proof, identity)
         |> assign(:previous_public_key, previous_public_key)
 
       {:ok, socket}
@@ -348,7 +347,7 @@ defmodule PortalAPI.Client.Socket do
     OpenTelemetry.Tracer.set_attributes(attributes)
   end
 
-  defp assign_connect(socket, attrs, subject, client, version, attested?, proof, identity) do
+  defp assign_connect(socket, subject, client, version, attested?, proof, identity) do
     client = %{client | actor_id: subject.actor.id}
 
     socket
@@ -365,7 +364,6 @@ defmodule PortalAPI.Client.Socket do
     |> assign(:trust_anchor_certificate_ids, trust_anchor_certificate_ids(proof))
     |> assign(:session_ref, make_ref())
     |> assign(:client_version, version)
-    |> assign(:device_psk_versions, DevicePsk.parse_versions(attrs["device_psk"]))
     |> assign(:opentelemetry_span_ctx, OpenTelemetry.Tracer.current_span_ctx())
     |> assign(:opentelemetry_ctx, OpenTelemetry.Ctx.get_current())
   end

@@ -16,7 +16,7 @@ use crate::node::connection_state::{ConnectionState, PeerSocket};
 use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
-use crate::psk::{self, PskError, PskMode, PskPublicKey, Secrets};
+use crate::psk::{self, PskError, PskPublicKey};
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
@@ -309,7 +309,9 @@ where
         &mut self,
         cid: TId,
         remote: sanstun::PublicKey,
-        secrets: Secrets,
+        peer_psk_public_key: PskPublicKey,
+        local_creds: Credentials,
+        remote_creds: Credentials,
         ice_role: IceRole,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
@@ -318,102 +320,74 @@ where
     ) -> Result<(), PskError> {
         self.last_now = now;
 
-        let (preshared_key, psk_mode, local_creds, remote_creds) = match secrets {
-            Secrets::Portal {
-                preshared_key,
-                local,
-                remote,
-            } => (preshared_key, PskMode::Portal, local, remote),
-            Secrets::DeviceV1 {
-                peer_psk_public_key,
-            } => {
-                let derived = psk::derive(
-                    &self.psk_dh_secret,
-                    self.public_key(),
-                    remote,
-                    peer_psk_public_key,
-                )?;
+        let preshared_key = psk::derive(
+            &self.psk_dh_secret,
+            self.public_key(),
+            remote,
+            peer_psk_public_key,
+        )?;
 
-                (
-                    derived.preshared_key,
-                    PskMode::DeviceV1,
-                    derived.local,
-                    derived.remote,
-                )
-            }
-        };
         let local_creds = local_creds.into();
         let remote_creds = remote_creds.into();
 
         // Reuse only if every parameter that feeds the WireGuard
         // session matches, including the agent mode — a flag flip
         // forces a replace.
-        let replaced = match self.connections.get_mut(&cid, now) {
-            Ok(c) => match c.replace_reason(
-                remote,
-                &preshared_key,
-                psk_mode,
+        if let Ok(c) = self.connections.get_mut(&cid, now)
+            && c.agent.matches_existing_connection(
                 &local_creds,
                 &remote_creds,
                 ice_role,
                 use_frostlink,
-            ) {
-                Some(reason) => Some(reason),
-                None => {
-                    tracing::info!(local = ?local_creds, "Reusing existing connection");
+            )
+            && c.tunnel.remote_static_public() == remote
+            && c.preshared_key.as_bytes() == preshared_key.as_bytes()
+        {
+            tracing::info!(local = ?local_creds, "Reusing existing connection");
 
-                    c.state
-                        .on_upsert(cid, &mut c.agent, c.default_ice_config, now);
-                    if c.candidate_timeout.is_some() {
-                        c.candidate_timeout = Some(now + CANDIDATE_TIMEOUT);
-                    }
+            c.state
+                .on_upsert(cid, &mut c.agent, c.default_ice_config, now);
+            if c.candidate_timeout.is_some() {
+                c.candidate_timeout = Some(now + CANDIDATE_TIMEOUT);
+            }
 
-                    let frostlink = c.agent.is_frostlink();
+            let frostlink = c.agent.is_frostlink();
 
-                    // Take all current candidates.
-                    let current_candidates =
-                        c.agent.local_candidates().collect::<SmallVec<[_; 16]>>();
+            // Take all current candidates.
+            let current_candidates = c.agent.local_candidates().collect::<SmallVec<[_; 16]>>();
 
-                    // Re-seed connection with all candidates.
-                    let new_candidates = seed_agent_with_local_candidates(
-                        c.relay,
-                        &mut c.agent,
-                        &self.allocations,
-                        &self.additional_host_candidates,
-                        now,
-                    );
+            // Re-seed connection with all candidates.
+            let new_candidates = seed_agent_with_local_candidates(
+                c.relay,
+                &mut c.agent,
+                &self.allocations,
+                &self.additional_host_candidates,
+                now,
+            );
 
-                    // Tell the remote about all of them.
-                    self.pending_events.extend(
-                        std::iter::empty()
-                            .chain(current_candidates)
-                            .chain(new_candidates)
-                            .map(|candidate| new_ice_candidate_event(cid, candidate, frostlink)),
-                    );
+            // Tell the remote about all of them.
+            self.pending_events.extend(
+                std::iter::empty()
+                    .chain(current_candidates)
+                    .chain(new_candidates)
+                    .map(|candidate| new_ice_candidate_event(cid, candidate, frostlink)),
+            );
 
-                    // Initiate a new WG session.
-                    //
-                    // We can have up to 8 concurrent WireGuard sessions in sanstun before the oldest one gets overwritten.
-                    // Also, whilst we are handshaking a new session, we won't send another handshake.
-                    // Thus, even rapid successive connection upserts should be handled just fine.
-                    if c.agent.send_wg_handshake_after_nomination() {
-                        c.initiate_wg_session(
-                            &mut self.allocations,
-                            &mut self.buffered_transmits,
-                            now,
-                        );
-                    }
+            // Initiate a new WG session.
+            //
+            // We can have up to 8 concurrent WireGuard sessions in sanstun before the oldest one gets overwritten.
+            // Also, whilst we are handshaking a new session, we won't send another handshake.
+            // Thus, even rapid successive connection upserts should be handled just fine.
+            if c.agent.send_wg_handshake_after_nomination() {
+                c.initiate_wg_session(&mut self.allocations, &mut self.buffered_transmits, now);
+            }
 
-                    return Ok(());
-                }
-            },
-            Err(_) => None,
-        };
+            return Ok(());
+        }
 
         let existing = self.connections.remove_established(&cid, now);
 
-        if let Some(mut existing) = existing {
-            existing.replaced = replaced;
+        if let Some(existing) = existing {
             let current_local = existing.agent.local_ufrag();
             tracing::info!(?current_local, new_local = ?local_creds, remote = ?remote_creds, current_index = %existing.tunnel.id(), "Replacing existing connection");
         } else {
@@ -437,7 +411,6 @@ where
             agent,
             remote,
             preshared_key,
-            psk_mode,
             default_ice_config,
             idle_ice_config,
             now,
@@ -451,7 +424,6 @@ where
                     &[
                         otel_attributes::error_type(ConnectionFailure::InvalidPeerKey),
                         otel_attributes::connection_agent(agent_kind),
-                        otel_attributes::connection_psk_mode(psk_mode),
                     ],
                 );
                 self.pending_events.push_back(Event::ConnectionFailed(cid));
@@ -579,13 +551,13 @@ where
         self.handle_timeout(now);
     }
 
-    pub fn public_key(&self) -> sanstun::PublicKey {
-        self.interface.static_public()
-    }
-
     /// The public key this node sends to every peer for deriving preshared keys.
     pub fn psk_public_key(&self) -> PskPublicKey {
         PskPublicKey(x25519_dalek::PublicKey::from(&self.psk_dh_secret).to_bytes())
+    }
+
+    pub fn public_key(&self) -> sanstun::PublicKey {
+        self.interface.static_public()
     }
 
     pub fn connection_id(&self, key: sanstun::PublicKey, now: Timestamp) -> Option<TId> {
@@ -790,7 +762,6 @@ where
                 &[
                     otel_attributes::connection_socket(peer_socket.kind()),
                     otel_attributes::connection_agent(connection.agent.kind()),
-                    otel_attributes::connection_psk_mode(connection.psk_mode),
                 ],
             );
         }
@@ -1036,7 +1007,6 @@ where
         mut agent: Agent,
         remote: sanstun::PublicKey,
         preshared_key: sanstun::StaticSecret,
-        psk_mode: PskMode,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
         intent_sent_at: Timestamp,
@@ -1075,7 +1045,6 @@ where
             agent,
             tunnel,
             preshared_key,
-            psk_mode,
             intent_sent_at,
             remote_pub_key: remote,
             relay: None,
@@ -1090,7 +1059,6 @@ where
             poll_timeout_cache: Default::default(),
             candidate_timeout: Some(now + CANDIDATE_TIMEOUT),
             last_now: now,
-            replaced: None,
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: self.connection_setup_duration.clone(),
         };
@@ -1632,8 +1600,6 @@ struct Connection<RId> {
     tunnel: sanstun::Tunnel,
     #[debug(skip)]
     preshared_key: sanstun::StaticSecret,
-    /// How `preshared_key` and the ICE credentials were made.
-    psk_mode: PskMode,
     remote_pub_key: sanstun::PublicKey,
 
     last_proactive_handshake_sent_at: Option<Timestamp>,
@@ -1661,9 +1627,6 @@ struct Connection<RId> {
     /// Only updated on timeouts, failures and removal, so a connection dropped any other way
     /// (e.g. together with the [`Node`]) records an end time up to one timeout interval early.
     last_now: Timestamp,
-
-    /// Why [`Node::upsert_connection`] couldn't reuse this connection, if it was replaced.
-    replaced: Option<ReplaceReason>,
 
     #[debug(skip)]
     connection_duration: Histogram<f64>,
@@ -1694,51 +1657,24 @@ impl<RId> Connection<RId> {
 
         Some(disconnected_at + DISCONNECT_TIMEOUT)
     }
-
-    /// The first parameter that feeds the WireGuard session or the agent and doesn't match, or
-    /// `None` if the connection can be reused.
-    fn replace_reason(
-        &self,
-        remote: sanstun::PublicKey,
-        preshared_key: &sanstun::StaticSecret,
-        psk_mode: PskMode,
-        local_creds: &is::IceCreds,
-        remote_creds: &is::IceCreds,
-        ice_role: IceRole,
-        use_frostlink: bool,
-    ) -> Option<ReplaceReason> {
-        if self.tunnel.remote_static_public() != remote {
-            return Some(ReplaceReason::PublicKey);
-        }
-        if self.psk_mode != psk_mode {
-            return Some(ReplaceReason::PskMode);
-        }
-        if self.preshared_key.as_bytes() != preshared_key.as_bytes() {
-            return Some(ReplaceReason::PresharedKey);
-        }
-
-        self.agent
-            .mismatch(local_creds, remote_creds, ice_role, use_frostlink)
-    }
 }
 
 impl<RId> Drop for Connection<RId> {
     /// Records how an established connection ended, or why its setup failed.
     fn drop(&mut self) {
         let agent = otel_attributes::connection_agent(self.agent.kind());
-        let psk_mode = otel_attributes::connection_psk_mode(self.psk_mode);
 
         match (&self.state, self.first_handshake_completed_at) {
             (ConnectionState::Failed(reason), Some(established_at)) => {
                 self.connection_duration.record(
                     self.seconds_since(established_at),
-                    &[agent, psk_mode, otel_attributes::error_type(*reason)],
+                    &[agent, otel_attributes::error_type(*reason)],
                 );
             }
             (ConnectionState::Failed(reason), None) => {
                 self.connection_setup_duration.record(
                     self.seconds_since(self.intent_sent_at),
-                    &[agent, psk_mode, otel_attributes::error_type(*reason)],
+                    &[agent, otel_attributes::error_type(*reason)],
                 );
             }
             (
@@ -1747,31 +1683,15 @@ impl<RId> Drop for Connection<RId> {
                 | ConnectionState::Idle { .. },
                 Some(established_at),
             ) => {
-                let duration = self.seconds_since(established_at);
-
-                match self.replaced {
-                    Some(reason) => self.connection_duration.record(
-                        duration,
-                        &[agent, psk_mode, otel_attributes::error_type(reason)],
-                    ),
-                    None => self
-                        .connection_duration
-                        .record(duration, &[agent, psk_mode]),
-                }
+                self.connection_duration
+                    .record(self.seconds_since(established_at), &[agent]);
             }
             (
                 ConnectionState::Connecting { .. }
                 | ConnectionState::Connected { .. }
                 | ConnectionState::Idle { .. },
                 None,
-            ) => {
-                if let Some(reason) = self.replaced {
-                    self.connection_setup_duration.record(
-                        self.seconds_since(self.intent_sent_at),
-                        &[agent, psk_mode, otel_attributes::error_type(reason)],
-                    );
-                }
-            }
+            ) => {}
         }
     }
 }
@@ -1789,30 +1709,6 @@ enum ConnectionFailure {
 impl From<ConnectionFailure> for otel_attributes::Value {
     fn from(value: ConnectionFailure) -> Self {
         Self::from(<&'static str>::from(value))
-    }
-}
-
-/// Which parameter differed when [`Node::upsert_connection`] replaced a connection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReplaceReason {
-    PublicKey,
-    PskMode,
-    PresharedKey,
-    IceCredentials,
-    IceRole,
-    Agent,
-}
-
-impl From<ReplaceReason> for otel_attributes::Value {
-    fn from(value: ReplaceReason) -> Self {
-        Self::from(match value {
-            ReplaceReason::PublicKey => "ReplacedPublicKey",
-            ReplaceReason::PskMode => "ReplacedPskMode",
-            ReplaceReason::PresharedKey => "ReplacedPresharedKey",
-            ReplaceReason::IceCredentials => "ReplacedIceCredentials",
-            ReplaceReason::IceRole => "ReplacedIceRole",
-            ReplaceReason::Agent => "ReplacedAgent",
-        })
     }
 }
 
@@ -2890,7 +2786,9 @@ mod tests {
             node.upsert_connection(
                 1,
                 sanstun::PublicKey::from([1; 32]),
-                portal_secrets(sanstun::StaticSecret::from(Zeroizing::new([0; 32]))),
+                peer_psk_public_key(),
+                credentials(),
+                credentials(),
                 IceRole::Controlling,
                 IceConfig::client_default(),
                 IceConfig::client_idle(),
@@ -2909,122 +2807,19 @@ mod tests {
     }
 
     #[test]
-    fn replace_reason_names_the_first_mismatch() {
-        use PskMode::{DeviceV1, Portal};
-
-        let key = sanstun::PublicKey::from([1; 32]);
-        let psk = || sanstun::StaticSecret::from(Zeroizing::new([0; 32]));
-        let creds = is::IceCreds::from(credentials());
-        let other_creds = is::IceCreds::from(Credentials {
-            username: "other".to_owned(),
-            password: "other-password".to_owned(),
-        });
-
-        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
-        upsert(&mut node, key, portal_secrets(psk()));
-        let connection = node.connections.get_established(&1).unwrap();
-
-        let other_key = sanstun::PublicKey::from([2; 32]);
-        let other_psk = || sanstun::StaticSecret::from(Zeroizing::new([1; 32]));
-        let controlling = IceRole::Controlling;
-        let cases = [
-            (
-                other_key,
-                psk(),
-                Portal,
-                &creds,
-                controlling,
-                false,
-                Some(ReplaceReason::PublicKey),
-            ),
-            (
-                key,
-                psk(),
-                DeviceV1,
-                &creds,
-                controlling,
-                false,
-                Some(ReplaceReason::PskMode),
-            ),
-            (
-                key,
-                other_psk(),
-                Portal,
-                &creds,
-                controlling,
-                false,
-                Some(ReplaceReason::PresharedKey),
-            ),
-            (
-                key,
-                psk(),
-                Portal,
-                &other_creds,
-                controlling,
-                false,
-                Some(ReplaceReason::IceCredentials),
-            ),
-            (
-                key,
-                psk(),
-                Portal,
-                &creds,
-                IceRole::Controlled,
-                false,
-                Some(ReplaceReason::IceRole),
-            ),
-            (
-                key,
-                psk(),
-                Portal,
-                &creds,
-                controlling,
-                true,
-                Some(ReplaceReason::Agent),
-            ),
-            (key, psk(), Portal, &creds, controlling, false, None),
-        ];
-
-        for (remote, psk, psk_mode, local_creds, ice_role, use_frostlink, expected) in cases {
-            let reason = connection.replace_reason(
-                remote,
-                &psk,
-                psk_mode,
-                local_creds,
-                &creds,
-                ice_role,
-                use_frostlink,
-            );
-
-            assert_eq!(reason, expected);
-        }
-    }
-
-    #[test]
-    fn psk_mode_changes_replace_the_connection_in_both_directions() {
+    fn upsert_with_the_same_peer_psk_public_key_reuses_the_connection() {
         let peer = Node::<u32, u32>::new([1; 32], T0, crate::test_anchor());
-        let portal = || portal_secrets(sanstun::StaticSecret::from(Zeroizing::new([0; 32])));
-        let device = || Secrets::DeviceV1 {
-            peer_psk_public_key: peer.psk_public_key(),
-        };
+        let other = Node::<u32, u32>::new([2; 32], T0, crate::test_anchor());
         let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
 
-        upsert(&mut node, peer.public_key(), portal());
-        let portal_id = tunnel_id(&mut node);
+        upsert(&mut node, peer.public_key(), peer.psk_public_key());
+        let first = tunnel_id(&mut node);
 
-        upsert(&mut node, peer.public_key(), device());
-        let device_id = tunnel_id(&mut node);
-        assert_ne!(device_id, portal_id);
+        upsert(&mut node, peer.public_key(), peer.psk_public_key());
+        assert_eq!(tunnel_id(&mut node), first);
 
-        upsert(&mut node, peer.public_key(), device());
-        assert_eq!(tunnel_id(&mut node), device_id);
-
-        upsert(&mut node, peer.public_key(), portal());
-        let portal_again = tunnel_id(&mut node);
-        assert_ne!(portal_again, device_id);
-
-        upsert(&mut node, peer.public_key(), device());
-        assert_ne!(tunnel_id(&mut node), portal_again);
+        upsert(&mut node, peer.public_key(), other.psk_public_key());
+        assert_ne!(tunnel_id(&mut node), first);
     }
 
     #[test]
@@ -3036,36 +2831,15 @@ mod tests {
 
         assert_ne!(node.public_key(), before.0);
         assert_ne!(node.psk_public_key(), before.1);
-        assert_ne!(node.psk_public_key().0, *node.public_key().as_bytes());
     }
 
-    #[test]
-    fn psk_key_pair_survives_a_frostlink_soft_reset() {
-        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
-        node.upsert_connection(
-            1,
-            sanstun::PublicKey::from([1; 32]),
-            portal_secrets(sanstun::StaticSecret::from(Zeroizing::new([0; 32]))),
-            IceRole::Controlling,
-            IceConfig::client_default(),
-            IceConfig::client_idle(),
-            true,
-            T0,
-        )
-        .unwrap();
-        let before = (node.public_key(), node.psk_public_key());
-
-        node.reset(T0);
-
-        assert_eq!(node.public_key(), before.0);
-        assert_eq!(node.psk_public_key(), before.1);
-    }
-
-    fn upsert(node: &mut Node<u32, u32>, remote: sanstun::PublicKey, secrets: Secrets) {
+    fn upsert(node: &mut Node<u32, u32>, remote: sanstun::PublicKey, peer_psk: PskPublicKey) {
         node.upsert_connection(
             1,
             remote,
-            secrets,
+            peer_psk,
+            credentials(),
+            credentials(),
             IceRole::Controlling,
             IceConfig::client_default(),
             IceConfig::client_idle(),
@@ -3075,14 +2849,6 @@ mod tests {
         .unwrap();
     }
 
-    fn portal_secrets(preshared_key: sanstun::StaticSecret) -> Secrets {
-        Secrets::Portal {
-            preshared_key,
-            local: credentials(),
-            remote: credentials(),
-        }
-    }
-
     fn tunnel_id(node: &mut Node<u32, u32>) -> String {
         node.connections
             .get_mut(&1, T0)
@@ -3090,6 +2856,10 @@ mod tests {
             .tunnel
             .id()
             .to_string()
+    }
+
+    fn peer_psk_public_key() -> PskPublicKey {
+        Node::<u32, u32>::new([1; 32], T0, crate::test_anchor()).psk_public_key()
     }
 
     fn is_routing_loop(

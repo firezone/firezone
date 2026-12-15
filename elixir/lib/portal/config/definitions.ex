@@ -1241,51 +1241,6 @@ defmodule Portal.Config.Definitions do
   defconfig(:country_code_blocklist, {:array, ",", :string}, default: [])
 
   ##############################################
-  ## Device-derived preshared keys
-  ##############################################
-
-  @doc """
-  Turns device-derived WireGuard preshared keys off for every account.
-
-  The next authorization for every pair carries the portal's preshared key, and the devices
-  rebuild each device-mode connection once. For incidents only.
-  """
-  defconfig(:device_psk_disabled, :boolean, default: false)
-
-  @doc """
-  Turns device-derived WireGuard preshared keys on for every account, without the account's
-  `device_psk` feature.
-  """
-  defconfig(:device_psk_all_accounts, :boolean, default: false)
-
-  @doc """
-  Client and gateway versions that must not use device-derived WireGuard preshared keys.
-
-  A JSON object from component to a list of exact versions, for example
-  `{"apple": ["1.6.2"], "gateway": ["1.5.0"]}`. Components are `gateway`, `apple`, `android`,
-  `gui` and `headless`.
-  """
-  defconfig(:device_psk_blocked_versions, :map,
-    default: %{},
-    changeset: fn changeset, key ->
-      Ecto.Changeset.validate_change(changeset, key, fn key, value ->
-        components = ~w[gateway headless gui apple android]
-
-        valid? =
-          Enum.all?(value, fn {component, versions} ->
-            component in components and is_list(versions) and Enum.all?(versions, &is_binary/1)
-          end)
-
-        if valid? do
-          []
-        else
-          [{key, "must map gateway, apple, android, gui or headless to a list of versions"}]
-        end
-      end)
-    end
-  )
-
-  ##############################################
   ## Outbound Email Settings
   ##############################################
 

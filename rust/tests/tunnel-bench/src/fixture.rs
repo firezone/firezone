@@ -21,9 +21,7 @@ use snownet::{RelaySocket, Transmit};
 use socket_factory::{DatagramBatch, DatagramOut};
 use tun::PacketBatch;
 use tunnel::{ClientState, FakeTunnelEnds, GatewayState, Role, Tunnel};
-use tunnel_proto::messages::{
-    IceCredentials, IngestToken, Interface, Key, PeerSecrets, SecretKey, gateway,
-};
+use tunnel_proto::messages::{IceCredentials, IngestToken, Interface, gateway};
 use tunnel_proto::{ClientEvent, GatewayEvent, IpConfig};
 use uuid::Uuid;
 
@@ -681,7 +679,6 @@ impl Network {
         let client = self.clients[index].host.state_mut(now);
         let gateway = self.gateway.state_mut(now);
         let tun = client_tun(index);
-        let preshared_key = || SecretKey::init_with(|| Key([3; 32]));
         let client_ice = IceCredentials {
             username: format!("client-{index}"),
             password: format!("client-password-{index}"),
@@ -696,14 +693,12 @@ impl Network {
                 gateway::Client {
                     id: client_id(index),
                     public_key: client.public_key().into(),
+                    psk_public_key: client.psk_public_key().into(),
                     ipv4: tun.v4,
                     ipv6: tun.v6,
                 },
-                PeerSecrets::Portal {
-                    preshared_key: preshared_key(),
-                    local: gateway_ice.clone(),
-                    remote: client_ice.clone(),
-                },
+                client_ice.clone(),
+                gateway_ice.clone(),
                 None,
                 serde_json::from_value(self.resource.description()).unwrap(),
                 self.connectivity.frostlink(),
@@ -718,11 +713,9 @@ impl Network {
                 gateway.public_key(),
                 GATEWAY_TUN,
                 SITE,
-                PeerSecrets::Portal {
-                    preshared_key: preshared_key(),
-                    local: client_ice,
-                    remote: gateway_ice,
-                },
+                gateway.psk_public_key().into(),
+                client_ice,
+                gateway_ice,
                 self.connectivity.frostlink(),
                 ingest_token(),
                 now,

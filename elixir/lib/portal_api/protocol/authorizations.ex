@@ -6,40 +6,24 @@ defmodule PortalAPI.Protocol.Authorizations do
   alias PortalAPI.Protocol.Socket
 
   alias Portal.{Account, Cache, Device, Telemetry}
-  alias PortalAPI.Protocol.DevicePsk
   alias PortalAPI.Protocol.Durability
   alias PortalAPI.Protocol
 
-  @type mode :: %{use_iceless: boolean(), psk_mode: :device | :portal}
-
   @doc """
   Accepts an authorization on the receiver's connection: records the grant, caches the
-  authorization, and arms its durability timer. Returns how the pair connects:
-
-    * `use_iceless`: whether the flow skips ICE, which needs the account feature and both devices
-      to be capable.
-    * `psk_mode`: whether the devices derive the preshared key (`:device`) or use the portal's
-      (`:portal`). See `PortalAPI.Protocol.DevicePsk`.
-
-  Every device-mode input is read with a default, so a request built by a portal node that predates
-  them uses the portal's preshared key.
+  authorization, and arms its durability timer. Returns whether the flow skips ICE, which needs
+  the account feature and both devices to be capable.
   """
-  @spec accept(Socket.t(), Device.t(), Account.t(), map()) :: {mode(), Socket.t()}
+  @spec accept(Socket.t(), Device.t(), Account.t(), map()) :: {boolean(), Socket.t()}
   def accept(socket, %Device{} = receiver, %Account{} = account, %{initiator: %{id: initiator_id}} = request) do
     iceless_feature_enabled = Account.iceless_enabled?(account)
     initiator_capable = request.initiator_iceless_capable == true
     receiver_capable = socket.assigns.iceless_capable == true
 
-    psk_inputs = psk_inputs(socket, receiver, account, request)
-    psk_fallback_reason = DevicePsk.fallback_reason(psk_inputs)
-
     Telemetry.authorization_granted(receiver.type,
       iceless_feature_enabled: iceless_feature_enabled,
       initiator_iceless_capable: initiator_capable,
-      receiver_iceless_capable: receiver_capable,
-      psk_fallback_reason: psk_fallback_reason,
-      initiator_endpoint: Map.get(request, :initiator_endpoint),
-      receiver_endpoint: endpoint(socket)
+      receiver_iceless_capable: receiver_capable
     )
 
     socket =
@@ -47,43 +31,7 @@ defmodule PortalAPI.Protocol.Authorizations do
       |> assign(:authorizations_cache, put(socket.assigns.authorizations_cache, initiator_id, request))
       |> Durability.arm_authorization(request[:policy_authorization])
 
-    mode = %{
-      use_iceless: iceless_feature_enabled and initiator_capable and receiver_capable,
-      psk_mode: if(psk_fallback_reason, do: :portal, else: :device)
-    }
-
-    {mode, socket}
-  end
-
-  defp psk_inputs(socket, receiver, account, request) do
-    %{
-      disabled: DevicePsk.disabled?(),
-      account_enabled: Account.device_psk_enabled?(account) or DevicePsk.all_accounts?(),
-      initiator_capable: DevicePsk.capable?(Map.get(request, :initiator_device_psk_versions)),
-      receiver_capable: DevicePsk.capable?(Map.get(socket.assigns, :device_psk_versions)),
-      initiator_blocked:
-        DevicePsk.blocked?(Map.get(request, :initiator_component), Map.get(request, :initiator_version)),
-      receiver_blocked: DevicePsk.blocked?(DevicePsk.component(receiver), receiver.last_seen_version),
-      has_key: is_binary(Map.get(request, :psk_public_key))
-    }
-  end
-
-  @doc """
-  Names the endpoint a device is connected to, for telemetry: `device/v1`, or the kind of device,
-  its protocol version and whether it uses a plain WebSocket or a Phoenix channel, such as
-  `client/v4/websocket` or `gateway/v3/channel`.
-  """
-  @spec endpoint(Socket.t()) :: String.t()
-  def endpoint(socket) do
-    assigns = socket.assigns
-
-    if Map.get(assigns, :protocol_extension) == PortalAPI.Device.V1.Channel do
-      "device/v1"
-    else
-      kind = if Map.has_key?(assigns, :gateway), do: "gateway", else: "client"
-      transport = if is_struct(socket, Socket), do: "websocket", else: "channel"
-      "#{kind}/v#{Map.get(assigns, :protocol_version)}/#{transport}"
-    end
+    {iceless_feature_enabled and initiator_capable and receiver_capable, socket}
   end
 
   @doc """

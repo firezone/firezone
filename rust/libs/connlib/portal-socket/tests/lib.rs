@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use futures::future::Either;
 use futures::{SinkExt, StreamExt as _};
-use portal_socket::{ConnectParams, DeviceInfo, Error, Event, LoginUrl, PortalSocket};
+use portal_socket::{DeviceInfo, Error, Event, LoginUrl, PortalSocket, PublicKeyParam};
 use secrecy::SecretString;
 use test_case::test_case;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -401,7 +401,7 @@ async fn includes_ip_from_hostname() {
     let mut channel = make_test_channel("127.0.0.1", port, default_backoff);
 
     // Without any IPs, the channel has to resolve them from the URL's host itself.
-    channel.connect(vec![], Duration::ZERO, ConnectParams([0u8; 32]));
+    channel.connect(vec![], Duration::ZERO, PublicKeyParam([0u8; 32]));
     poll_until_connected(&mut channel).await;
 
     server.abort();
@@ -560,7 +560,7 @@ fn connect(channel: &mut TestChannel, backoff: Duration) {
     channel.connect(
         vec![IpAddr::from(Ipv4Addr::LOCALHOST)],
         backoff,
-        ConnectParams([0u8; 32]),
+        PublicKeyParam([0u8; 32]),
     );
 }
 
@@ -656,7 +656,7 @@ fn expect_error(event: Result<Event<InboundMsg>, Error>) -> Error {
     }
 }
 
-type TestChannel = PortalSocket<OutboundMsg, InboundMsg, ConnectParams>;
+type TestChannel = PortalSocket<OutboundMsg, InboundMsg, PublicKeyParam>;
 
 fn make_test_channel(
     host: &str,

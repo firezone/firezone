@@ -8,7 +8,6 @@ defmodule PortalAPI.Gateway.Protocol do
   alias PortalAPI.MetricsConfig
   alias PortalAPI.Protocol.Authorizations
   alias PortalAPI.Protocol.Durability
-  alias PortalAPI.Protocol.PskPublicKey
   alias PortalAPI.Protocol.Relays
   alias PortalAPI.Protocol.Session
   alias __MODULE__.Database
@@ -252,19 +251,32 @@ defmodule PortalAPI.Gateway.Protocol do
 
   # The initiator is told only once the gateway echoes the ref, after it has the authorization.
   def handle_info({:authorize, {channel_pid, ref}, request}, socket) do
-    {%{use_iceless: use_iceless, psk_mode: psk_mode}, socket} =
+    initiator = request.initiator
+
+    {use_iceless, socket} =
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, request)
 
-    payload = %{
+    ref_tuple =
+      {:authorize, channel_pid, ref, request.resource.id, request.preshared_key,
+       request.ice_credentials, use_iceless}
+
+    push(socket, create_authorization_event(socket), %{
+      ref: encode_ref(socket, ref_tuple),
       resource: Views.Resource.render(request.resource),
+      gateway_ice_credentials: request.ice_credentials.receiver,
+      client:
+        Views.Client.render(
+          struct(Device, initiator),
+          initiator.public_key,
+          request.preshared_key,
+          initiator.user_agent
+        ),
+      client_ice_credentials: request.ice_credentials.initiator,
       expires_at: DateTime.to_unix(request.expires_at, :second),
       subject: request.subject,
       use_iceless: use_iceless,
       flow_logs_ingest_token: request.responder_token
-    }
-
-    payload = put_secrets(socket, psk_mode, payload, {channel_pid, ref}, request)
-    push(socket, create_authorization_event(socket), payload)
+    })
 
     {:noreply, socket}
   end
@@ -416,41 +428,19 @@ defmodule PortalAPI.Gateway.Protocol do
   # Catch-all for messages we don't handle
   def handle_info(_message, socket), do: {:noreply, socket}
 
-  def handle_in("authorization_created", %{"ref" => signed_ref} = payload, socket) do
+  def handle_in("authorization_created", %{"ref" => signed_ref}, socket) do
     case decode_ref(socket, signed_ref) do
       {:ok,
        {:authorize, channel_pid, ref, rid_bytes, preshared_key, ice_credentials, use_iceless}} ->
         Authorizations.reply(channel_pid, ref, socket.assigns.gateway, %{
           resource_id: Ecto.UUID.load!(rid_bytes),
           site_id: socket.assigns.site.id,
-          psk_mode: :portal,
           preshared_key: preshared_key,
           ice_credentials: ice_credentials,
           use_iceless: use_iceless
         })
 
         {:reply, :ok, socket}
-
-      {:ok, {:authorize_device, channel_pid, ref, rid_bytes, use_iceless}} ->
-        resource_id = Ecto.UUID.load!(rid_bytes)
-        gateway = socket.assigns.gateway
-
-        case PskPublicKey.parse(payload["psk_public_key"]) do
-          {:ok, psk_public_key} when is_binary(psk_public_key) ->
-            Authorizations.reply(channel_pid, ref, gateway, %{
-              resource_id: resource_id,
-              site_id: socket.assigns.site.id,
-              psk_mode: :device,
-              psk_public_key: psk_public_key,
-              use_iceless: use_iceless
-            })
-
-            {:reply, :ok, socket}
-
-          _other ->
-            Logger.warning("Gateway acknowledged a device-mode authorization without a valid PSK public key")
-            {:reply, {:error, %{reason: :invalid_psk_public_key}}, socket}
-        end
 
       _other ->
         Logger.error("Gateway replied with an invalid ref")
@@ -530,7 +520,7 @@ defmodule PortalAPI.Gateway.Protocol do
   # `initiator_iceless_capable` is always false on the deprecated 1.4 paths:
   # those clients predate the capability handshake, so they can never go ICE-less.
   defp accept_legacy(socket, client_id, resource, attrs) do
-    {_mode, socket} =
+    {_use_iceless, socket} =
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, %{
         initiator: %{id: client_id},
         resource: resource,
@@ -581,46 +571,6 @@ defmodule PortalAPI.Gateway.Protocol do
 
   defp push_metrics_config(socket) do
     push(socket, "metrics_config", MetricsConfig.render(socket.assigns.account, socket.assigns.gateway))
-  end
-
-  # In device mode the gateway derives the preshared key and ICE credentials from the client's
-  # PSK public key, so the portal's never leave the portal, not even inside the ref.
-  defp put_secrets(socket, :device, payload, {channel_pid, ref}, request) do
-    initiator = request.initiator
-    ref_tuple = {:authorize_device, channel_pid, ref, request.resource.id, payload.use_iceless}
-
-    Map.merge(payload, %{
-      ref: encode_ref(socket, ref_tuple),
-      psk_mode: "device_v1",
-      client:
-        Views.Client.render(
-          struct(Device, initiator),
-          initiator.public_key,
-          {:psk_public_key, request.psk_public_key},
-          initiator.user_agent
-        )
-    })
-  end
-
-  defp put_secrets(socket, :portal, payload, {channel_pid, ref}, request) do
-    initiator = request.initiator
-
-    ref_tuple =
-      {:authorize, channel_pid, ref, request.resource.id, request.preshared_key,
-       request.ice_credentials, payload.use_iceless}
-
-    Map.merge(payload, %{
-      ref: encode_ref(socket, ref_tuple),
-      gateway_ice_credentials: request.ice_credentials.receiver,
-      client:
-        Views.Client.render(
-          struct(Device, initiator),
-          initiator.public_key,
-          request.preshared_key,
-          initiator.user_agent
-        ),
-      client_ice_credentials: request.ice_credentials.initiator
-    })
   end
 
   defp encode_ref(socket, tuple) do

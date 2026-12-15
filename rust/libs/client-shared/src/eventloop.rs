@@ -5,7 +5,7 @@ use clock::Clock;
 use connlib_model::{ClientOrGatewayId, PublicKey, ResourceId, ResourceView};
 use futures::FutureExt as _;
 use parking_lot::Mutex;
-use portal_socket::{ConnectParams, PortalSocket};
+use portal_socket::{PortalSocket, PublicKeyParam};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
 use std::pin::pin;
@@ -101,7 +101,7 @@ pub enum UserNotification {
 }
 
 enum PortalCommand {
-    Connect(ConnectParams),
+    Connect(PublicKeyParam),
     Send(EgressMessages),
     UpdateDnsServers(Vec<IpAddr>),
 }
@@ -171,7 +171,7 @@ impl Eventloop {
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::ExporterHandle,
-        portal: PortalSocket<EgressMessages, IngressMessages, ConnectParams>,
+        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
         tun_config_sender: watch::Sender<Option<TunConfig>>,
@@ -202,7 +202,7 @@ impl Eventloop {
         tunnel.set_additional_host_candidates(additional_host_candidates, clock.now());
         let resolver_bypass = tunnel_bypass_resolver::Bypass::with_servers(dns_servers.clone());
 
-        let public_key = ConnectParams(tunnel.public_key().to_bytes());
+        let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
                 portal,
@@ -422,7 +422,7 @@ impl Eventloop {
         tunnel_bypass_resolver::reset_sockets();
         telemetry::reset_ingest();
         self.portal_cmd_tx
-            .send(PortalCommand::Connect(ConnectParams(
+            .send(PortalCommand::Connect(PublicKeyParam(
                 tunnel.public_key().to_bytes(),
             )))
             .await
@@ -771,7 +771,9 @@ impl Eventloop {
                 gateway_public_key,
                 gateway_ipv4,
                 gateway_ipv6,
-                secrets,
+                gateway_psk_public_key,
+                client_ice_credentials,
+                gateway_ice_credentials,
                 use_frostlink,
                 flow_logs_ingest_token,
             }) => {
@@ -786,7 +788,9 @@ impl Eventloop {
                         v6: gateway_ipv6,
                     },
                     site_id,
-                    secrets,
+                    gateway_psk_public_key,
+                    client_ice_credentials,
+                    gateway_ice_credentials,
                     use_frostlink,
                     flow_logs_ingest_token,
                     now,
@@ -836,9 +840,12 @@ impl Eventloop {
                 client_public_key,
                 client_ipv4,
                 client_ipv6,
-                secrets,
+                client_psk_public_key,
+                local_ice_credentials,
+                remote_ice_credentials,
                 ice_role,
                 use_frostlink,
+                reference,
                 resource_id,
                 resource,
                 expires_at,
@@ -862,9 +869,12 @@ impl Eventloop {
                         v4: client_ipv4,
                         v6: client_ipv6,
                     },
-                    secrets,
+                    client_psk_public_key,
+                    local_ice_credentials,
+                    remote_ice_credentials,
                     ice_role,
                     use_frostlink,
+                    reference,
                     client_name,
                     client_slug,
                     resource_id,
@@ -1058,8 +1068,8 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<EgressMessages, IngressMessages, ConnectParams>,
-    mut public_key: ConnectParams,
+    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+    mut public_key: PublicKeyParam,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,

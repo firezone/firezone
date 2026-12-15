@@ -10,11 +10,6 @@ defmodule PortalAPI.Device.V1.Channel do
   initiating side gets `access_revoked`. `connection` says whether the pair skips ICE, or which
   ICE role a side has.
 
-  In device mode (`psk_mode: "device_v1"`), each side gets the other's `psk_public_key` in `peer`
-  instead of the portal's `preshared_key` and ICE credentials, and derives those itself. The
-  receiving side sends its own key with `peer_authorized`. Example messages for both modes are in `test/support/fixtures/device_v1/`; this
-  channel's tests check its messages against them.
-
   A device that connected with a Gateway token only serves: its channel builds no client
   state, its `init` holds no resources, and every message that would start a connection is
   refused. It still accepts one as a device pool target.
@@ -23,7 +18,7 @@ defmodule PortalAPI.Device.V1.Channel do
   """
   use PortalAPI, :channel
   alias PortalAPI.Protocol
-  alias PortalAPI.Protocol.{Authorizations, Durability, PskPublicKey, Relays, Session}
+  alias PortalAPI.Protocol.{Authorizations, Durability, Relays, Session}
   alias PortalAPI.Client
   alias PortalAPI.Gateway.Views
 
@@ -141,22 +136,18 @@ defmodule PortalAPI.Device.V1.Channel do
 
   # The initiator is told only once the device echoes the ref, after it installed the authorization.
   @impl true
-  def handle_in("peer_authorized", %{"ref" => signed_ref} = payload, socket) do
+  def handle_in("peer_authorized", %{"ref" => signed_ref}, socket) do
     case decode_ref(socket, signed_ref) do
       {:ok, {initiator_pid, ref, rid_bytes, site_id, preshared_key, ice_credentials, use_iceless}} ->
         Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
           resource_id: Ecto.UUID.load!(rid_bytes),
           site_id: site_id && Ecto.UUID.load!(site_id),
-          psk_mode: :portal,
           preshared_key: preshared_key,
           ice_credentials: ice_credentials,
           use_iceless: use_iceless
         })
 
         {:reply, :ok, socket}
-
-      {:ok, {:device, initiator_pid, ref, rid_bytes, site_id, use_iceless}} ->
-        peer_authorized_in_device_mode(socket, payload, {initiator_pid, ref}, rid_bytes, site_id, use_iceless)
 
       :error ->
         Logger.error("Device replied with an invalid ref")
@@ -185,17 +176,13 @@ defmodule PortalAPI.Device.V1.Channel do
     {:noreply, socket}
   end
 
-  # A device acknowledges an authorization with `peer_authorized`; this is the `/client` event.
-  def handle_in("client_device_authorization_created" = event, payload, socket),
-    do: Client.Protocol.unknown_message(event, payload, socket)
-
   def handle_in(event, payload, %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket),
     do: serve_only_in(event, payload, socket)
 
   def handle_in("request_access", payload, socket) when is_map(payload) do
     payload =
       payload
-      |> Map.take(["resource_ids", "psk_public_key"])
+      |> Map.take(["resource_ids"])
       |> Map.put("connected_gateway_ids", Map.get(payload, "connected_device_ids", []))
       |> Map.merge(device_ip(payload["device_ip"]))
 
@@ -229,6 +216,7 @@ defmodule PortalAPI.Device.V1.Channel do
          name: gateway.name,
          slug: gateway.slug,
          public_key: payload.gateway_public_key,
+         preshared_key: payload.preshared_key,
          ipv4: payload.gateway_ipv4,
          ipv6: payload.gateway_ipv6
        },
@@ -238,10 +226,11 @@ defmodule PortalAPI.Device.V1.Channel do
          resource_id: payload.resource_id,
          site_id: Map.get(payload, :site_id, payload[:gateway_group_id])
        },
+       local_ice_credentials: payload.client_ice_credentials,
+       remote_ice_credentials: payload.gateway_ice_credentials,
        connection: connection(payload.use_iceless, :controlling),
        flow_logs_ingest_token: payload.flow_logs_ingest_token
-     }
-     |> put_access_granted_secrets(payload)}
+     }}
   end
 
   # The receiving side is told through `authorize_peer`, so only the initiator gets this.
@@ -253,14 +242,16 @@ defmodule PortalAPI.Device.V1.Channel do
          name: payload.client_name,
          slug: payload.client_slug,
          public_key: payload.client_public_key,
+         preshared_key: payload.preshared_key,
          ipv4: payload.client_ipv4,
          ipv6: payload.client_ipv6
        },
        target: %{type: :device, pool_id: payload.resource_id},
+       local_ice_credentials: payload.local_ice_credentials,
+       remote_ice_credentials: payload.remote_ice_credentials,
        connection: connection(payload.use_iceless, payload.ice_role),
        flow_logs_ingest_token: payload.flow_logs_ingest_token
-     }
-     |> put_device_access_granted_secrets(payload)}
+     }}
   end
 
   def encode("authorization_creation_failed", payload, _context),
@@ -548,75 +539,37 @@ defmodule PortalAPI.Device.V1.Channel do
     initiator = request.initiator
     device = socket.assigns.client
 
-    {%{use_iceless: use_iceless, psk_mode: psk_mode}, socket} =
+    {use_iceless, socket} =
       Authorizations.accept(socket, device, socket.assigns.subject.account, request)
 
     site_id = request.resource.site && request.resource.site.id
 
+    ref_tuple =
+      {initiator_pid, ref, request.resource.id, site_id, request.preshared_key,
+       request.ice_credentials, use_iceless}
+
     payload = %{
+      ref: encode_ref(socket, ref_tuple),
       peer: %{
         id: initiator.id,
         name: initiator.name,
         slug: initiator.slug,
         public_key: initiator.public_key,
+        preshared_key: request.preshared_key,
         ipv4: initiator.ipv4,
         ipv6: initiator.ipv6
       },
       target: target(request.resource),
+      local_ice_credentials: request.ice_credentials.receiver,
+      remote_ice_credentials: request.ice_credentials.initiator,
       connection: connection(use_iceless, :controlled),
       expires_at: request.expires_at && DateTime.to_unix(request.expires_at, :second),
       flow_logs_ingest_token: request.responder_token
     }
 
-    payload = put_peer_secrets(socket, psk_mode, payload, {initiator_pid, ref}, site_id, use_iceless, request)
     push(socket, "authorize_peer", payload)
 
     {:noreply, socket}
-  end
-
-  # In device mode the device derives the preshared key and ICE credentials from the initiator's
-  # PSK public key, so the portal's never leave the portal, not even inside the ref.
-  defp put_peer_secrets(socket, :device, payload, {initiator_pid, ref}, site_id, use_iceless, request) do
-    ref_tuple = {:device, initiator_pid, ref, request.resource.id, site_id, use_iceless}
-
-    payload
-    |> Map.put(:ref, encode_ref(socket, ref_tuple))
-    |> Map.put(:psk_mode, "device_v1")
-    |> put_in([:peer, :psk_public_key], request.psk_public_key)
-  end
-
-  defp put_peer_secrets(socket, :portal, payload, {initiator_pid, ref}, site_id, use_iceless, request) do
-    ref_tuple =
-      {initiator_pid, ref, request.resource.id, site_id, request.preshared_key, request.ice_credentials,
-       use_iceless}
-
-    payload
-    |> Map.put(:ref, encode_ref(socket, ref_tuple))
-    |> Map.put(:local_ice_credentials, request.ice_credentials.receiver)
-    |> Map.put(:remote_ice_credentials, request.ice_credentials.initiator)
-    |> put_in([:peer, :preshared_key], request.preshared_key)
-  end
-
-  defp peer_authorized_in_device_mode(socket, payload, {initiator_pid, ref}, rid_bytes, site_id, use_iceless) do
-    resource_id = Ecto.UUID.load!(rid_bytes)
-    device = socket.assigns.client
-
-    case PskPublicKey.parse(payload["psk_public_key"]) do
-      {:ok, psk_public_key} when is_binary(psk_public_key) ->
-        Authorizations.reply(initiator_pid, ref, device, %{
-          resource_id: resource_id,
-          site_id: site_id && Ecto.UUID.load!(site_id),
-          psk_mode: :device,
-          psk_public_key: psk_public_key,
-          use_iceless: use_iceless
-        })
-
-        {:reply, :ok, socket}
-
-      _other ->
-        Logger.warning("Device acknowledged a device-mode authorization without a valid PSK public key")
-        {:reply, {:error, %{reason: :invalid_psk_public_key}}, socket}
-    end
   end
 
   # A changed address or type cannot be applied to a peer's authorization in place, so those
@@ -703,32 +656,6 @@ defmodule PortalAPI.Device.V1.Channel do
 
   defp target(%Cache.Cacheable.Resource{} = resource) do
     %{type: :resource, resource: Views.Resource.render(resource)}
-  end
-
-  defp put_access_granted_secrets(access_granted, %{psk_mode: "device_v1"} = payload) do
-    access_granted
-    |> Map.put(:psk_mode, "device_v1")
-    |> put_in([:peer, :psk_public_key], payload.gateway_psk_public_key)
-  end
-
-  defp put_access_granted_secrets(access_granted, payload) do
-    access_granted
-    |> Map.put(:local_ice_credentials, payload.client_ice_credentials)
-    |> Map.put(:remote_ice_credentials, payload.gateway_ice_credentials)
-    |> put_in([:peer, :preshared_key], payload.preshared_key)
-  end
-
-  defp put_device_access_granted_secrets(access_granted, %{psk_mode: "device_v1"} = payload) do
-    access_granted
-    |> Map.put(:psk_mode, "device_v1")
-    |> put_in([:peer, :psk_public_key], payload.psk_public_key)
-  end
-
-  defp put_device_access_granted_secrets(access_granted, payload) do
-    access_granted
-    |> Map.put(:local_ice_credentials, payload.local_ice_credentials)
-    |> Map.put(:remote_ice_credentials, payload.remote_ice_credentials)
-    |> put_in([:peer, :preshared_key], payload.preshared_key)
   end
 
   defp connection(true, _ice_role), do: %{type: :frostlink}

@@ -129,7 +129,6 @@ crc32fast = "1.5.0"
 criterion = { version = "0.8.2", default-features = false }
 cryptoki = "0.12.0"
 dashmap = "6.2.1"
-data-encoding = "2.9.0"
 dbus-secret-service-keyring-store = { version = "1.0.0", features = ["crypto-rust"] }
 deadline-map = { path = "libs/connlib/deadline-map" }
 derive_more = { version = "2.1.1", default-features = false }

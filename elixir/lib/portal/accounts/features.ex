@@ -11,7 +11,6 @@ defmodule Portal.Accounts.Features do
     field :log_sinks, :boolean
     field :device_posture, :boolean
     field :slug_changes, :boolean
-    field :device_psk, :boolean
   end
 
   def changeset(features \\ %__MODULE__{}, attrs) do
@@ -23,7 +22,6 @@ defmodule Portal.Accounts.Features do
       log_sinks
       device_posture
       slug_changes
-      device_psk
     ]a
 
     features

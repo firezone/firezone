@@ -70,9 +70,6 @@ pub struct FakePortal {
     /// and applied to every connection, modelling a portal-wide rollout toggle
     /// rather than a per-peer capability.
     frostlink: bool,
-    /// Whether the portal uses device-derived preshared keys. Sampled once per test case and
-    /// applied to every pair, as if every device were capable and every account enabled.
-    device_psk: bool,
 }
 
 /// Which clients a device pool admits.
@@ -206,7 +203,6 @@ impl FakePortal {
             upstream_do53,
             upstream_doh,
             frostlink: false,
-            device_psk: false,
         }
     }
 
@@ -352,17 +348,6 @@ impl FakePortal {
     /// Whether the portal hands out Frostlink flows for every connection.
     pub(crate) fn frostlink(&self) -> bool {
         self.frostlink
-    }
-
-    /// Toggles whether the portal uses device-derived preshared keys.
-    pub(crate) fn with_device_psk(mut self, device_psk: bool) -> Self {
-        self.device_psk = device_psk;
-        self
-    }
-
-    /// Whether the portal uses device-derived preshared keys for every pair.
-    pub(crate) fn device_psk(&self) -> bool {
-        self.device_psk
     }
 
     /// All device labels the portal knows about, in client order.

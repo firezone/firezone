@@ -6,11 +6,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use connlib_model::{ClientId, RelayId, ResourceId};
 use dns_types::{DoHUrl, DomainName};
 use ip_network::IpNetwork;
-use secrecy::{ExposeSecret as _, SecretString};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use std::ops::RangeInclusive;
-use zeroize::Zeroizing;
 
 pub mod client;
 pub mod gateway;
@@ -112,104 +111,6 @@ impl From<IceRole> for snownet::IceRole {
             IceRole::Controlling => snownet::IceRole::Controlling,
             IceRole::Controlled => snownet::IceRole::Controlled,
         }
-    }
-}
-
-/// How the portal made the secrets in an authorization message.
-///
-/// A missing `psk_mode` is [`PskMode::Portal`], so messages from before device-derived keys
-/// parse as they always have.
-#[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PskMode {
-    #[default]
-    #[serde(rename = "portal")]
-    Portal,
-    #[serde(rename = "device_v1")]
-    DeviceV1,
-    #[serde(other)]
-    Unknown,
-}
-
-/// The secrets for one connection, as an authorization message carries them.
-#[derive(Debug, Clone)]
-pub enum PeerSecrets {
-    Portal {
-        preshared_key: SecretKey,
-        local: IceCredentials,
-        remote: IceCredentials,
-    },
-    DeviceV1 {
-        peer_psk_public_key: snownet::PskPublicKey,
-    },
-    /// A `psk_mode` this binary doesn't implement.
-    Unsupported,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("Authorization uses a PSK mode this binary doesn't implement")]
-pub struct UnsupportedPskMode;
-
-impl PeerSecrets {
-    /// Picks the fields that `mode` uses; fields it doesn't use are ignored.
-    pub(crate) fn from_fields<E>(
-        mode: PskMode,
-        preshared_key: Option<SecretKey>,
-        local: Option<IceCredentials>,
-        remote: Option<IceCredentials>,
-        psk_public_key: Option<Key>,
-    ) -> Result<Self, E>
-    where
-        E: serde::de::Error,
-    {
-        let secrets = match mode {
-            PskMode::Portal => Self::Portal {
-                preshared_key: preshared_key.ok_or_else(|| E::missing_field("preshared_key"))?,
-                local: local.ok_or_else(|| E::custom("missing local ICE credentials"))?,
-                remote: remote.ok_or_else(|| E::custom("missing remote ICE credentials"))?,
-            },
-            PskMode::DeviceV1 => Self::DeviceV1 {
-                peer_psk_public_key: psk_public_key
-                    .ok_or_else(|| E::custom("missing PSK public key"))?
-                    .into(),
-            },
-            PskMode::Unknown => Self::Unsupported,
-        };
-
-        Ok(secrets)
-    }
-}
-
-impl TryFrom<PeerSecrets> for snownet::Secrets {
-    type Error = UnsupportedPskMode;
-
-    fn try_from(value: PeerSecrets) -> Result<Self, Self::Error> {
-        let secrets = match value {
-            PeerSecrets::Portal {
-                preshared_key,
-                local,
-                remote,
-            } => portal_secrets(preshared_key, local, remote),
-            PeerSecrets::DeviceV1 {
-                peer_psk_public_key,
-            } => Self::DeviceV1 {
-                peer_psk_public_key,
-            },
-            PeerSecrets::Unsupported => return Err(UnsupportedPskMode),
-        };
-
-        Ok(secrets)
-    }
-}
-
-pub(crate) fn portal_secrets(
-    preshared_key: SecretKey,
-    local: IceCredentials,
-    remote: IceCredentials,
-) -> snownet::Secrets {
-    snownet::Secrets::Portal {
-        preshared_key: sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
-        local: local.into(),
-        remote: remote.into(),
     }
 }
 

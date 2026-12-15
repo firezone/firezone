@@ -2,6 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::Digest as _;
 use std::{
+    iter,
     marker::PhantomData,
     net::{Ipv4Addr, Ipv6Addr},
     str::FromStr as _,
@@ -47,28 +48,15 @@ pub struct LoginUrl<TFinish> {
     phantom: PhantomData<TFinish>,
 }
 
-/// The versions of the device-derived preshared key derivation this binary implements, as a
-/// comma-separated list. Version 1 is `snownet::PskMode::DeviceV1`.
-///
-/// Advertising a version only makes the portal allow device mode; the portal decides per
-/// authorization whether to use it.
-const DEVICE_PSK_VERSIONS: &str = "1";
-
-/// The connect parameters of clients and gateways: their WireGuard public key and the
-/// device-derived PSK versions they implement.
 #[derive(Debug, Clone)]
-pub struct ConnectParams(pub [u8; 32]);
+pub struct PublicKeyParam(pub [u8; 32]);
 
-impl IntoIterator for ConnectParams {
+impl IntoIterator for PublicKeyParam {
     type Item = (&'static str, String);
-    type IntoIter = std::array::IntoIter<Self::Item, 2>;
+    type IntoIter = std::iter::Once<Self::Item>;
 
     fn into_iter(self) -> Self::IntoIter {
-        [
-            ("public_key", STANDARD.encode(self.0)),
-            ("device_psk", DEVICE_PSK_VERSIONS.to_owned()),
-        ]
-        .into_iter()
+        iter::once(("public_key", STANDARD.encode(self.0)))
     }
 }
 
@@ -84,7 +72,7 @@ impl IntoIterator for NoParams {
     }
 }
 
-impl LoginUrl<ConnectParams> {
+impl LoginUrl<PublicKeyParam> {
     pub fn client<E>(
         url: impl TryInto<Url, Error = E>,
         device_id: String,
@@ -120,7 +108,7 @@ impl LoginUrl<ConnectParams> {
         let url = get_websocket_path(
             url,
             "client",
-            Some("v5"),
+            Some("v6"),
             Some(external_id),
             Some(device_name),
             None,
@@ -155,7 +143,7 @@ impl LoginUrl<ConnectParams> {
         let url = get_websocket_path(
             url.try_into().map_err(LoginUrlError::InvalidUrl)?,
             "gateway",
-            Some("v4"),
+            Some("v5"),
             Some(external_id),
             None,
             None,
@@ -413,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn client_uses_v5_endpoint() {
+    fn client_uses_v6_endpoint() {
         let login_url = LoginUrl::client(
             "wss://api.firez.one",
             "some-id".to_owned(),
@@ -424,30 +412,9 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            login_url.to_url(ConnectParams([0; 32])).path(),
-            "/client/v5/websocket"
+            login_url.to_url(PublicKeyParam([0; 32])).path(),
+            "/client/v6/websocket"
         )
-    }
-
-    #[test]
-    fn client_advertises_device_psk_version_1() {
-        let login_url = LoginUrl::client(
-            "wss://api.firez.one",
-            "some-id".to_owned(),
-            Some("some-name".to_owned()),
-            DeviceInfo::default(),
-            None,
-        )
-        .unwrap();
-        let url = login_url.to_url(ConnectParams([0; 32]));
-
-        assert_eq!(
-            url.query_pairs()
-                .filter(|(key, _)| key == "device_psk")
-                .map(|(_, value)| value.into_owned())
-                .collect::<Vec<_>>(),
-            ["1"]
-        );
     }
 
     #[test]
@@ -579,9 +546,9 @@ mod tests {
             Some("uuid".to_owned()),
         )
         .unwrap();
-        let url = login_url.to_url(ConnectParams([0; 32]));
+        let url = login_url.to_url(PublicKeyParam([0; 32]));
 
-        assert_eq!(url.path(), "/gateway/v4/websocket");
+        assert_eq!(url.path(), "/gateway/v5/websocket");
         assert_eq!(
             url.query_pairs()
                 .collect::<std::collections::HashMap<_, _>>(),
@@ -593,7 +560,6 @@ mod tests {
                     Cow::Borrowed("public_key"),
                     Cow::Borrowed("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
                 ),
-                (Cow::Borrowed("device_psk"), Cow::Borrowed("1")),
             ])
         );
     }

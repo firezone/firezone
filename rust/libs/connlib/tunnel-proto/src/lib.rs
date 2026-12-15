@@ -80,10 +80,9 @@ pub enum ClientEvent {
         /// The target device's tunnel address when requesting access through device pools.
         ip: Option<IpAddr>,
         preferred_gateways: Vec<GatewayId>,
-        /// Our public key for deriving preshared keys, the same for every request.
         psk_public_key: snownet::PskPublicKey,
     },
-    /// The connection for a device-mode client-to-client authorization is set up.
+    /// The connection for a client-to-client authorization we received is set up.
     DeviceAuthorizationCreated {
         reference: String,
         psk_public_key: snownet::PskPublicKey,

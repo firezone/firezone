@@ -7889,7 +7889,6 @@ dependencies = [
  "bnum",
  "bufferpool",
  "clock",
- "data-encoding",
  "deadline-map",
  "derive_more",
  "fast-random-state",

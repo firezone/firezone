@@ -56,8 +56,7 @@ defmodule Portal.Telemetry do
     authorizations: %{
       handler_id: "portal-authorization-metrics",
       events: [
-        [:portal, :authorization, :granted],
-        [:portal, :authorization, :timed_out]
+        [:portal, :authorization, :granted]
       ]
     },
     ice_candidates: %{
@@ -357,10 +356,6 @@ defmodule Portal.Telemetry do
   an authorization that did not go ICE-less can be attributed to the account's
   feature flag rather than to a peer that never advertised the capability (or the
   other way around).
-
-  `psk_fallback_reason` is the first input that kept the pair from deriving its own
-  preshared key, or `nil` when it does. `initiator_endpoint` and `receiver_endpoint` name
-  the endpoints the two devices are connected to, so fallbacks can be broken down by them.
   """
   @spec authorization_granted(:client | :gateway, keyword()) :: :ok
   def authorization_granted(receiver, opts) when receiver in [:client, :gateway] do
@@ -368,24 +363,7 @@ defmodule Portal.Telemetry do
       receiver: receiver,
       iceless_feature_enabled: Keyword.fetch!(opts, :iceless_feature_enabled) == true,
       initiator_iceless_capable: Keyword.fetch!(opts, :initiator_iceless_capable) == true,
-      receiver_iceless_capable: Keyword.fetch!(opts, :receiver_iceless_capable) == true,
-      psk_fallback_reason: Keyword.fetch!(opts, :psk_fallback_reason),
-      initiator_endpoint: Keyword.fetch!(opts, :initiator_endpoint),
-      receiver_endpoint: Keyword.fetch!(opts, :receiver_endpoint)
-    })
-  end
-
-  @doc """
-  Records that a receiver never answered an authorization the portal granted, so the initiator was
-  told it is offline. `psk_public_key_sent` says whether the initiator sent a PSK public key: the
-  receiver decides the mode and, in device mode, answers only after it set up the connection.
-  """
-  @spec authorization_timed_out(:client | :gateway, boolean()) :: :ok
-  def authorization_timed_out(receiver, psk_public_key_sent)
-      when receiver in [:client, :gateway] and is_boolean(psk_public_key_sent) do
-    :telemetry.execute([:portal, :authorization, :timed_out], %{count: 1}, %{
-      receiver: receiver,
-      psk_public_key_sent: psk_public_key_sent
+      receiver_iceless_capable: Keyword.fetch!(opts, :receiver_iceless_capable) == true
     })
   end
 
@@ -717,15 +695,6 @@ defmodule Portal.Telemetry do
       }
     )
 
-    :otel_meter.create_counter(
-      meter,
-      :"portal.authorizations.timed_out",
-      %{
-        description: "Total policy authorizations a receiver never answered after the portal granted them",
-        unit: :"1"
-      }
-    )
-
     :otel_meter.create_histogram(
       meter,
       :"portal.ice_candidates.per_message",
@@ -1025,22 +994,15 @@ defmodule Portal.Telemetry do
       receiver: receiver,
       iceless_feature_enabled: feature_enabled,
       initiator_iceless_capable: initiator_capable,
-      receiver_iceless_capable: receiver_capable,
-      psk_fallback_reason: psk_fallback_reason,
-      initiator_endpoint: initiator_endpoint,
-      receiver_endpoint: receiver_endpoint
+      receiver_iceless_capable: receiver_capable
     } = metadata
 
     attrs = %{
       "authorization.receiver" => to_string(receiver),
-      "authorization.initiator_endpoint" => initiator_endpoint || "unknown",
-      "authorization.receiver_endpoint" => receiver_endpoint || "unknown",
       "iceless.used" => feature_enabled and initiator_capable and receiver_capable,
       "iceless.feature_enabled" => feature_enabled,
       "iceless.initiator_capable" => initiator_capable,
       "iceless.receiver_capable" => receiver_capable,
-      "psk.mode" => if(psk_fallback_reason, do: "portal", else: "device_v1"),
-      "psk.fallback_reason" => if(psk_fallback_reason, do: to_string(psk_fallback_reason), else: "none"),
       "node_name" => config.node_name
     }
 
@@ -1050,29 +1012,6 @@ defmodule Portal.Telemetry do
       :otel_ctx.get_current(),
       meter,
       :"portal.authorizations.granted",
-      measurements.count,
-      attrs
-    )
-
-    :ok
-  end
-
-  def handle_authorization_metric(
-        [:portal, :authorization, :timed_out],
-        measurements,
-        %{receiver: receiver, psk_public_key_sent: psk_public_key_sent},
-        config
-      ) do
-    attrs = %{
-      "authorization.receiver" => to_string(receiver),
-      "psk.public_key_sent" => psk_public_key_sent,
-      "node_name" => config.node_name
-    }
-
-    :otel_counter.add(
-      :otel_ctx.get_current(),
-      :opentelemetry_experimental.get_meter(),
-      :"portal.authorizations.timed_out",
       measurements.count,
       attrs
     )

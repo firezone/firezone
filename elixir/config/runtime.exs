@@ -275,11 +275,6 @@ if config_env() == :prod do
   config :portal, country_code_blocklist: env_var_to_config!(:country_code_blocklist)
 
   config :portal,
-    device_psk_disabled: env_var_to_config!(:device_psk_disabled),
-    device_psk_all_accounts: env_var_to_config!(:device_psk_all_accounts),
-    device_psk_blocked_versions: env_var_to_config!(:device_psk_blocked_versions)
-
-  config :portal,
     outbound_email_adapter_configured?: !!env_var_to_config!(:outbound_email_adapter)
 
   config :portal, web_external_url: env_var_to_config!(:web_external_url)

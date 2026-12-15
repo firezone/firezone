@@ -6,7 +6,6 @@ defmodule PortalAPI.Gateway.Connection do
   """
   alias Portal.Authentication
   alias Portal.{Device, Version}
-  alias PortalAPI.Protocol.DevicePsk
   alias PortalAPI.Sockets.DeviceIdentity
   alias __MODULE__.Database
   require Logger
@@ -68,7 +67,6 @@ defmodule PortalAPI.Gateway.Connection do
          site: site,
          gateway: gateway,
          previous_public_key: previous_public_key,
-         device_psk_versions: DevicePsk.parse_versions(attrs["device_psk"]),
          session_ref: make_ref(),
          opentelemetry_span_ctx: OpenTelemetry.Tracer.current_span_ctx(),
          opentelemetry_ctx: OpenTelemetry.Ctx.get_current()

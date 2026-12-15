@@ -13,7 +13,7 @@ use crate::gateway::client_on_gateway::{
     TooManyProxyIpsForDomain, TranslateOutboundResult,
 };
 use crate::messages::gateway::{Client, ResourceDescription};
-use crate::messages::{IngestToken, Key, PeerSecrets};
+use crate::messages::{IceCredentials, IngestToken, Key};
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
@@ -129,6 +129,11 @@ impl GatewayState {
             message,
             transport,
         })
+    }
+
+    /// Our public key for deriving preshared keys with clients.
+    pub fn psk_public_key(&self) -> snownet::PskPublicKey {
+        self.node.psk_public_key()
     }
 
     pub fn public_key(&self) -> sanstun::PublicKey {
@@ -385,31 +390,18 @@ impl GatewayState {
         }
     }
 
-    /// Sets up the connection to the client and authorizes its access to the resource.
-    ///
-    /// Returns the PSK public key to acknowledge the authorization with: this gateway's in device
-    /// mode, `None` in portal mode.
-    ///
-    /// # Errors
-    ///
-    /// Fails without installing anything if the secrets are unusable.
     #[tracing::instrument(level = "debug", skip_all, fields(cid = %client.id))]
     pub fn create_authorization(
         &mut self,
         client: Client,
-        secrets: PeerSecrets,
+        client_ice: IceCredentials,
+        gateway_ice: IceCredentials,
         expires_at: Option<Timestamp>,
         resource: ResourceDescription,
         use_frostlink: bool,
         now: Timestamp,
         flow_logs_ingest_token: IngestToken,
-    ) -> anyhow::Result<Option<snownet::PskPublicKey>> {
-        let secrets = snownet::Secrets::try_from(secrets)?;
-        let psk_public_key = match secrets {
-            snownet::Secrets::Portal { .. } => None,
-            snownet::Secrets::DeviceV1 { .. } => Some(self.node.psk_public_key()),
-        };
-
+    ) -> Result<(), snownet::PskError> {
         if self
             .peers
             .peer_by_id(&client.id)
@@ -420,23 +412,23 @@ impl GatewayState {
             self.peers.remove(&client.id);
         }
 
-        self.node
-            .upsert_connection(
-                client.id,
-                client.public_key.into(),
-                secrets,
-                IceRole::Controlled,
-                IceConfig::server_default(),
-                IceConfig::server_idle(),
-                use_frostlink,
-                now,
-            )
-            .context("Rejected the client's PSK public key")?;
+        self.node.upsert_connection(
+            client.id,
+            client.public_key.into(),
+            client.psk_public_key.into(),
+            gateway_ice.into(),
+            client_ice.into(),
+            IceRole::Controlled,
+            IceConfig::server_default(),
+            IceConfig::server_idle(),
+            use_frostlink,
+            now,
+        )?;
 
         let result = self.allow_access(&client, flow_logs_ingest_token, expires_at, resource, now);
         debug_assert!(result.is_ok(), "`allow_access` should never fail");
 
-        Ok(psk_public_key)
+        Ok(())
     }
 
     pub fn allow_access(
