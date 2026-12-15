@@ -259,10 +259,9 @@ jobs:
         if: ${{ runner.os == 'Windows' }}
         shell: pwsh
         run: |
-          # Fixed file names inside the package keep the install and uninstall commands the same across releases.
+          # A fixed file name inside the package keeps the install command the same across releases.
           $staging = New-Item -ItemType Directory "$env:RUNNER_TEMP\intune"
           Copy-Item "$env:BINARY_DEST_PATH.msi" "$staging\firezone.msi"
-          Copy-Item ../../scripts/intune/install.ps1, ../../scripts/intune/uninstall.ps1 $staging
           mise exec -- IntuneWinAppUtil -c $staging -s firezone.msi -o $env:RUNNER_TEMP -q
           if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
           Move-Item "$env:RUNNER_TEMP\firezone.intunewin" "$env:BINARY_DEST_PATH.intunewin"
@@ -479,9 +478,6 @@ jobs:
           ARCH: ${{ matrix.arch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ../../scripts/tests/gui-client-upgrade-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
-      - name: Test Intune scripts
-        shell: powershell
-        run: ../../scripts/tests/gui-client-intune-windows.ps1 "${{ env.FIREZONE_GUI_VERSION }}" "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
       - name: Dump MsiInstaller event log
         if: always()
         shell: pwsh
