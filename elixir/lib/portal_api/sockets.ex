@@ -20,7 +20,7 @@ defmodule PortalAPI.Sockets do
   }
 
   @doc """
-  Returns the protocol version of a client or gateway socket or channel module: the `N` of
+  Returns the protocol version of a socket or channel module: the `N` of
   its `VN` segment, or 1 for the unversioned module.
   """
   @spec protocol_version(module()) :: pos_integer()
