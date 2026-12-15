@@ -137,6 +137,10 @@ workflows:
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'reactivecircus/android-emulator-runner@v2.38.0'
         - 'swatinem/rust-cache@v2.9.3'
+    '.github/workflows/_slim_integration_tests.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/_static-analysis.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
