@@ -85,7 +85,6 @@ pub enum TlsSignatureScheme {
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum ResetReason {
     NetworkChanged,
-    ResumedFromSleep,
     RequestedByUser,
 }
 
@@ -93,7 +92,6 @@ impl From<ResetReason> for client_shared::ResetReason {
     fn from(reason: ResetReason) -> Self {
         match reason {
             ResetReason::NetworkChanged => Self::NetworkChanged,
-            ResetReason::ResumedFromSleep => Self::ResumedFromSleep,
             ResetReason::RequestedByUser => Self::RequestedByUser,
         }
     }

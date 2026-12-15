@@ -168,7 +168,7 @@ impl GatewayState {
         let (cid, peer) = self
             .peers
             .peer_by_ip_mut(dst)
-            .with_context(|| UnroutablePacket::no_peer_state(&packet))?;
+            .ok_or_else(|| UnroutablePacket::no_peer_state(&packet))?;
 
         flow_tracker::record_peer(cid, flow_tracker::Role::Responder);
 
