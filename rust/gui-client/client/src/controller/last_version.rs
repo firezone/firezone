@@ -1,21 +1,21 @@
-//! The version of Firezone that ran last, to tell the user that it was updated.
+//! The last version of Firezone that ran or that the user was told about, to tell them only once.
 
 use anyhow::{Context as _, Result};
 use semver::Version;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
-/// Stores `ours` as the version that ran last and returns the one it replaced.
+/// Stores `ours` as the last version and returns the one it replaced.
 ///
 /// Returns `None` if no version was stored or the stored one is unreadable.
 pub(crate) async fn replace(path: &Path, ours: &Version) -> Option<Version> {
     let last = match fs::read_to_string(path).await {
         Ok(last) => Version::parse(last.trim())
-            .inspect_err(|e| tracing::debug!("Failed to parse the version that ran last: {e}"))
+            .inspect_err(|e| tracing::debug!(path = %path.display(), "Failed to parse the last version: {e}"))
             .ok(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            tracing::debug!("Failed to read the version that ran last: {e}");
+            tracing::debug!(path = %path.display(), "Failed to read the last version: {e}");
             None
         }
     };
@@ -23,16 +23,16 @@ pub(crate) async fn replace(path: &Path, ours: &Version) -> Option<Version> {
     if last.as_ref() != Some(ours)
         && let Err(e) = write(path, ours).await
     {
-        tracing::warn!("Failed to save the version that ran last: {e:#}");
+        tracing::warn!(path = %path.display(), "Failed to save the last version: {e:#}");
     }
 
     last
 }
 
-pub(crate) fn path() -> Result<PathBuf> {
+pub(crate) fn path(file_name: &str) -> Result<PathBuf> {
     let session_dir = known_dirs::session().context("Couldn't find session dir")?;
 
-    Ok(session_dir.join("last_version.txt"))
+    Ok(session_dir.join(file_name))
 }
 
 async fn write(path: &Path, version: &Version) -> Result<()> {

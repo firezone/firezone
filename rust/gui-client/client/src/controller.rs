@@ -885,6 +885,9 @@ impl<I: GuiIntegration> Controller<I> {
                 return Ok(ControlFlow::Break(()));
             }
             service::ServerMsg::Hello { .. } => {}
+            service::ServerMsg::UpdateDownloaded(version) => {
+                self.notify_update_downloaded(version).await?;
+            }
             service::ServerMsg::AdvancedSettingsApplied(Ok(new)) => {
                 self.advanced_settings = new;
                 if let Err(e) = self
@@ -1138,7 +1141,7 @@ impl<I: GuiIntegration> Controller<I> {
 
     async fn notify_if_updated(&mut self) -> Result<()> {
         let ours = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        let path = match last_version::path() {
+        let path = match last_version::path("last_version.txt") {
             Ok(path) => path,
             Err(e) => {
                 tracing::warn!("Failed to find the version that ran last: {e:#}");
@@ -1155,6 +1158,28 @@ impl<I: GuiIntegration> Controller<I> {
                 format!("Firezone was updated to {ours}."),
             )?;
         }
+
+        Ok(())
+    }
+
+    async fn notify_update_downloaded(&mut self, version: semver::Version) -> Result<()> {
+        let path = match last_version::path("notified_update.txt") {
+            Ok(path) => path,
+            Err(e) => {
+                tracing::warn!("Failed to find the update the user was told about: {e:#}");
+                return Ok(());
+            }
+        };
+
+        if last_version::replace(&path, &version).await.as_ref() == Some(&version) {
+            tracing::debug!(%version, "Already told the user about this update");
+            return Ok(());
+        }
+
+        self.integration.show_notification(
+            "Firezone update ready",
+            format!("Firezone will be updated to {version} when you next restart your computer."),
+        )?;
 
         Ok(())
     }

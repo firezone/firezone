@@ -435,7 +435,12 @@ pub(crate) async fn install_downloaded_update(signals: &mut signals::Terminate) 
 }
 
 /// Downloads newer versions for [`install_downloaded_update`].
-pub(crate) async fn check_for_updates(device_id: String) {
+///
+/// Publishes the version of the verified download in `downloaded_tx`.
+pub(crate) async fn check_for_updates(
+    device_id: String,
+    downloaded_tx: tokio::sync::watch::Sender<Option<Version>>,
+) {
     let debug_update_check = DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed);
     let ours = match our_version() {
         Ok(ours) => ours,
@@ -458,18 +463,24 @@ pub(crate) async fn check_for_updates(device_id: String) {
     if let Some(version) = downloaded
         && are_update_checks_allowed()
     {
+        downloaded_tx.send_replace(Some(version.clone()));
         notifier.offer(version);
     }
 
     loop {
         match notifier.next(are_update_checks_allowed).await {
-            Some(version) => {
-                if let Err(e) = download_update(&version).await {
+            Some(version) => match download_update(&version).await {
+                Ok(()) => {
+                    downloaded_tx.send_replace(Some(version));
+                }
+                Err(e) => {
                     tracing::debug!(%version, "Failed to download update: {e:#}");
+                    downloaded_tx.send_replace(None);
                     notifier.retry();
                 }
-            }
+            },
             None => {
+                downloaded_tx.send_replace(None);
                 if let Err(e) = delete_downloads().await {
                     tracing::debug!("{e:#}");
                 }

@@ -137,6 +137,8 @@ pub enum ServerMsg {
     /// "Firezone is updating, please restart the GUI" instead of an error like,
     /// "IPC connection closed".
     TerminatingGracefully,
+    /// A verified update to this version is downloaded and installs when Windows next boots.
+    UpdateDownloaded(semver::Version),
 }
 
 impl ServerMsg {
@@ -206,7 +208,8 @@ async fn ipc_listen(
         return Ok(());
     }
 
-    tokio::spawn(platform::check_for_updates(device_id.id.clone()));
+    let (update_tx, update_rx) = tokio::sync::watch::channel(None);
+    tokio::spawn(platform::check_for_updates(device_id.id.clone(), update_tx));
 
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
@@ -217,6 +220,7 @@ async fn ipc_listen(
             &mut dns_controller,
             log_filter_reloader,
             &metrics_exporter,
+            update_rx.clone(),
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -291,6 +295,7 @@ struct Handler<'a> {
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
     resume_notifier: ResumeNotifier,
+    update_downloaded: BoxStream<'static, semver::Version>,
 }
 
 #[derive(Default, Debug)]
@@ -461,6 +466,7 @@ enum Event {
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
     Resumed(Result<()>),
+    UpdateDownloaded(semver::Version),
 }
 
 // Open to better names
@@ -478,6 +484,7 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
+        update_downloaded: tokio::sync::watch::Receiver<Option<semver::Version>>,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -570,6 +577,9 @@ impl<'a> Handler<'a> {
             dns_notifier,
             network_notifier,
             resume_notifier,
+            update_downloaded: tokio_stream::wrappers::WatchStream::new(update_downloaded)
+                .filter_map(std::future::ready)
+                .boxed(),
         })
     }
 
@@ -642,6 +652,11 @@ impl<'a> Handler<'a> {
                     self.reset_session(ResetReason::NetworkChanged).await
                 }
                 Event::Resumed(Ok(())) => self.reset_session(ResetReason::ResumedFromSleep).await,
+                Event::UpdateDownloaded(version) => {
+                    if let Err(e) = self.send_ipc(ServerMsg::UpdateDownloaded(version)).await {
+                        tracing::debug!("{e:#}");
+                    }
+                }
                 Event::DnsChanged(Ok(())) => {
                     let Session::Connected { connlib, .. } = &self.session else {
                         continue;
@@ -717,6 +732,10 @@ impl<'a> Handler<'a> {
 
         if let Poll::Ready(Some(result)) = self.resume_notifier.poll_next_unpin(cx) {
             return Poll::Ready(Event::Resumed(result));
+        }
+
+        if let Poll::Ready(Some(version)) = self.update_downloaded.poll_next_unpin(cx) {
+            return Poll::Ready(Event::UpdateDownloaded(version));
         }
 
         // `FramedRead::next` is cancel-safe.
@@ -1166,6 +1185,7 @@ pub fn run_smoke_test() -> Result<()> {
             &mut dns_controller,
             &log_filter_reloader,
             &metrics_exporter,
+            tokio::sync::watch::channel(None).1,
         )
         .await?
         .run(&mut signals)
