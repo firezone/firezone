@@ -769,11 +769,10 @@ defmodule PortalAPI.Client.Protocol do
   def handle_in("client_device_authorization_created", %{"ref" => signed_ref} = payload, socket)
       when is_binary(signed_ref) do
     case decode_client_device_ref(socket, signed_ref) do
-      {:ok, {initiator_pid, ref, rid_bytes, preshared_key, ice_credentials, use_iceless}} ->
+      {:ok, {initiator_pid, ref, rid_bytes, ice_credentials, use_iceless}} ->
         Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
           resource_id: Ecto.UUID.load!(rid_bytes),
           site_id: nil,
-          preshared_key: preshared_key,
           psk_public_key: psk_public_key(payload),
           ice_credentials: ice_credentials,
           use_iceless: use_iceless
@@ -1793,13 +1792,13 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  # Returns `{receiver_message, initiator_payload, receiver_stand_in_psk_public_key}`. The receiver_message goes
-  # to the target client via PG (delivered inside the Queue's dispatch
+  # Returns `{receiver_message, initiator_payload, receiver_stand_in_psk_public_key}`. The
+  # receiver_message goes to the target client via PG (delivered inside the Queue's dispatch
   # callback so it shares a sender pid with any later `:reject_access`). It
   # carries `{self(), ref}` so the target's channel can reply `:authorized` once
   # it has pushed the authorization onto the target's websocket; the
-  # initiator_payload is released to the originating client only after that. The stand-in key is
-  # the receiver's PSK public key for an initiator that derives if the receiver doesn't.
+  # initiator_payload is released to the originating client only after that. The stand-in key
+  # is the receiver's PSK public key for an initiator that derives if the receiver doesn't.
   defp build_device_access_messages(
          target_client_id,
          target_meta,
@@ -3040,7 +3039,7 @@ Relays.render(relays, relay_owner(socket)),
           }
           |> put_site_id(gateway.site_id, socket.assigns.client)
           |> Map.merge(address_fields(address))
-          |> Map.put(:preshared_key, gateway.preshared_key)
+          |> Map.put(:preshared_key, Map.get(gateway, :preshared_key))
           |> put_initiator_psk(socket, :gateway_psk_public_key, gateway, receiver_stand_in)
 
         Protocol.push(socket, authorization_created_event(socket), reply_payload, gateway)
@@ -3104,9 +3103,7 @@ Relays.render(relays, relay_owner(socket)),
   # the initiator is told only then.
   defp authorize_client_device(socket, payload, {initiator_pid, ref}, request) do
     if Authorizations.derives_psk?(socket) do
-      ref_tuple =
-        {initiator_pid, ref, request.resource.id, request.preshared_key, request.ice_credentials,
-         payload.use_iceless}
+      ref_tuple = {initiator_pid, ref, request.resource.id, request.ice_credentials, payload.use_iceless}
 
       payload =
         Map.merge(payload, %{

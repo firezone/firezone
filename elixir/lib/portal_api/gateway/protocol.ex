@@ -259,11 +259,13 @@ defmodule PortalAPI.Gateway.Protocol do
     # A gateway that derives preshared keys gets the client's PSK public key instead of the
     # preshared key, and acknowledges with its own.
     derives_psk? = Authorizations.derives_psk?(socket)
-    tag = if derives_psk?, do: :authorize_derive, else: :authorize
 
     ref_tuple =
-      {tag, channel_pid, ref, request.resource.id, request.preshared_key, request.ice_credentials,
-       use_iceless}
+      if derives_psk?,
+        do: {:authorize_derive, channel_pid, ref, request.resource.id, nil, request.ice_credentials, use_iceless},
+        else:
+          {:authorize, channel_pid, ref, request.resource.id, request.preshared_key, request.ice_credentials,
+           use_iceless}
 
     client =
       Views.Client.render(

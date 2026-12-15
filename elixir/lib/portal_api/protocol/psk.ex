@@ -58,7 +58,7 @@ defmodule PortalAPI.Protocol.Psk do
   The preshared key for an initiator that doesn't derive. `preshared_key` is the one for a receiver
   that doesn't derive either; `reply` carries the receiver's PSK public key if it does.
   """
-  @spec initiator_preshared_key(Device.t(), map(), String.t()) :: String.t()
+  @spec initiator_preshared_key(Device.t(), map(), String.t() | nil) :: String.t() | nil
   def initiator_preshared_key(%Device{} = initiator, reply, preshared_key) do
     case Map.get(reply, :psk_public_key) do
       nil ->
