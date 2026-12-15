@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -7,6 +8,7 @@ use ::sentry::transports::{RateLimiter, TokioTransportThread, TokioTransportThre
 use anyhow::Result;
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header};
+use parking_lot::Mutex;
 
 use crate::ingest;
 
@@ -16,6 +18,9 @@ pub(crate) use ::sentry::*;
 pub(crate) const INGEST_HOST: &str = "sentry.firezone.dev";
 
 static CLIENT: LazyLock<ingest::Client> = LazyLock::new(|| ingest::Client::new(INGEST_HOST));
+
+/// How many envelopes we hold on to while Sentry is unreachable, e.g. while the network is down.
+const MAX_PENDING_ENVELOPES: usize = 100;
 
 /// Drops the current connection so the next request reconnects.
 pub(crate) fn reset_client() {
@@ -83,6 +88,9 @@ impl TransportFactory for Factory {
 /// so the queueing, back-pressure and rate-limit handling are identical to the
 /// reqwest-based transport; only the HTTP send is swapped for our loop-free,
 /// self-healing [`ingest::Client`].
+///
+/// Envelopes that fail to send are kept, up to [`MAX_PENDING_ENVELOPES`], and sent
+/// in order ahead of the next envelope.
 struct SentryTransport {
     thread: TokioTransportThread,
 }
@@ -96,18 +104,52 @@ impl SentryTransport {
         let auth = dsn.to_auth(Some(&options.user_agent)).to_string();
         let url = dsn.envelope_api_url().to_string();
 
+        // Only accessed from the transport thread, one envelope at a time.
+        let pending = Arc::new(Mutex::new(VecDeque::<Bytes>::new()));
+
         let thread = TokioTransportThreadOptions::new(move |envelope, mut rate_limiter| {
-            // The request is built outside the async block so that `url` and `auth`
-            // can be borrowed from the reused closure.
-            let request = build_request(&url, &auth, &envelope);
+            let body = serialize(&envelope);
+            let url = url.clone();
+            let auth = auth.clone();
+            let pending = pending.clone();
 
             async move {
-                match request {
-                    Ok(request) => match CLIENT.send_request(request).await {
-                        Ok(response) => update_rate_limits(&mut rate_limiter, &response),
-                        Err(e) => tracing::debug!("Failed to send envelope to Sentry: {e:#}"),
-                    },
-                    Err(e) => tracing::debug!("Failed to build Sentry request: {e:#}"),
+                match body {
+                    Ok(body) => push_bounded(&mut pending.lock(), body),
+                    Err(e) => tracing::debug!("Failed to serialize Sentry envelope: {e:#}"),
+                }
+
+                loop {
+                    let Some(body) = pending.lock().front().cloned() else {
+                        break;
+                    };
+
+                    let request = match build_request(&url, &auth, body) {
+                        Ok(request) => request,
+                        Err(e) => {
+                            tracing::debug!("Failed to build Sentry request: {e:#}");
+                            pending.lock().pop_front();
+                            continue;
+                        }
+                    };
+
+                    match CLIENT.send_request(request).await {
+                        Ok(response) => {
+                            pending.lock().pop_front();
+                            update_rate_limits(&mut rate_limiter, &response);
+
+                            if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            tracing::debug!(
+                                pending = pending.lock().len(),
+                                "Failed to send envelope to Sentry: {e:#}"
+                            );
+                            break;
+                        }
+                    }
                 }
 
                 rate_limiter
@@ -133,17 +175,30 @@ impl Transport for SentryTransport {
     }
 }
 
-fn build_request(url: &str, auth: &str, envelope: &Envelope) -> Result<Request<Bytes>> {
+fn serialize(envelope: &Envelope) -> Result<Bytes> {
     let mut body = Vec::new();
     envelope.to_writer(&mut body)?;
 
+    Ok(Bytes::from(body))
+}
+
+fn build_request(url: &str, auth: &str, body: Bytes) -> Result<Request<Bytes>> {
     let request = Request::builder()
         .method(Method::POST)
         .uri(url)
         .header("X-Sentry-Auth", auth)
-        .body(Bytes::from(body))?;
+        .body(body)?;
 
     Ok(request)
+}
+
+/// Appends `body`, dropping the oldest envelopes beyond [`MAX_PENDING_ENVELOPES`].
+fn push_bounded(pending: &mut VecDeque<Bytes>, body: Bytes) {
+    pending.push_back(body);
+
+    while pending.len() > MAX_PENDING_ENVELOPES {
+        pending.pop_front();
+    }
 }
 
 fn update_rate_limits(rate_limiter: &mut RateLimiter, response: &Response<Bytes>) {
@@ -161,5 +216,26 @@ fn update_rate_limits(rate_limiter: &mut RateLimiter, response: &Response<Bytes>
         rate_limiter.update_from_retry_after(value);
     } else if response.status() == StatusCode::TOO_MANY_REQUESTS {
         rate_limiter.update_from_429();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_bounded_drops_oldest() {
+        let mut pending = VecDeque::new();
+
+        for i in 0..MAX_PENDING_ENVELOPES + 2 {
+            push_bounded(&mut pending, Bytes::from(i.to_string()));
+        }
+
+        assert_eq!(pending.len(), MAX_PENDING_ENVELOPES);
+        assert_eq!(pending.front().unwrap(), &Bytes::from("2"));
+        assert_eq!(
+            pending.back().unwrap(),
+            &Bytes::from((MAX_PENDING_ENVELOPES + 1).to_string())
+        );
     }
 }
