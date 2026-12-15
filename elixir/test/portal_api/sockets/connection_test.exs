@@ -225,6 +225,136 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     end
   end
 
+  describe "preshared keys" do
+    setup ctx do
+      resource = cidr_resource_fixture(account: ctx.account, site: ctx.site, address: "10.0.0.0/24")
+      policy_fixture(account: ctx.account, group: ctx.group, resource: resource)
+
+      %{resource: resource}
+    end
+
+    test "are derived by a client on /client/v6 and a gateway on /gateway/v5", ctx do
+      client = key_pairs()
+      gateway = key_pairs()
+
+      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v6", client}, {"/gateway/v5", gateway})
+
+      create_authorization = request_access(ctx, client_ws, gateway_ws, client)
+
+      assert create_authorization["client"]["psk_public_key"] == client.psk_public_key
+      refute Map.has_key?(create_authorization["client"], "preshared_key")
+      assert %{"username" => _, "password" => _} = create_authorization["client_ice_credentials"]
+      assert %{"username" => _, "password" => _} = create_authorization["gateway_ice_credentials"]
+
+      authorization_created = ack(gateway_ws, client_ws, create_authorization, gateway)
+
+      assert authorization_created["gateway_psk_public_key"] == gateway.psk_public_key
+      refute Map.has_key?(authorization_created, "preshared_key")
+      assert authorization_created["client_ice_credentials"] == create_authorization["client_ice_credentials"]
+      assert authorization_created["gateway_ice_credentials"] == create_authorization["gateway_ice_credentials"]
+    end
+
+    test "are derived by a client on /client/v6 with the stand-in of a gateway on /gateway/v4", ctx do
+      client = key_pairs()
+      gateway = key_pairs()
+
+      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v6", client}, {"/gateway/v4", gateway})
+
+      create_authorization = request_access(ctx, client_ws, gateway_ws, client)
+      refute Map.has_key?(create_authorization["client"], "psk_public_key")
+
+      authorization_created = ack(gateway_ws, client_ws, create_authorization, nil)
+      refute Map.has_key?(authorization_created, "preshared_key")
+
+      assert {:ok, create_authorization["client"]["preshared_key"]} ==
+               Portal.Crypto.device_psk(
+                 client.psk_secret,
+                 client.public_key,
+                 gateway.public_key,
+                 authorization_created["gateway_psk_public_key"]
+               )
+    end
+
+    test "are derived by a gateway on /gateway/v5 with the stand-in of a client on /client/v5", ctx do
+      client = key_pairs()
+      gateway = key_pairs()
+
+      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v5", client}, {"/gateway/v5", gateway})
+
+      create_authorization = request_access(ctx, client_ws, gateway_ws, nil)
+      refute Map.has_key?(create_authorization["client"], "preshared_key")
+
+      authorization_created = ack(gateway_ws, client_ws, create_authorization, gateway)
+      refute Map.has_key?(authorization_created, "gateway_psk_public_key")
+
+      assert {:ok, authorization_created["preshared_key"]} ==
+               Portal.Crypto.device_psk(
+                 gateway.psk_secret,
+                 gateway.public_key,
+                 client.public_key,
+                 create_authorization["client"]["psk_public_key"]
+               )
+    end
+
+    test "come from the portal for a client on /client/v5 and a gateway on /gateway/v4", ctx do
+      client = key_pairs()
+      gateway = key_pairs()
+
+      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v5", client}, {"/gateway/v4", gateway})
+
+      create_authorization = request_access(ctx, client_ws, gateway_ws, nil)
+      refute Map.has_key?(create_authorization["client"], "psk_public_key")
+
+      authorization_created = ack(gateway_ws, client_ws, create_authorization, nil)
+      refute Map.has_key?(authorization_created, "gateway_psk_public_key")
+
+      assert authorization_created["preshared_key"] == create_authorization["client"]["preshared_key"]
+    end
+
+    defp key_pairs do
+      {public_key, _secret} = :crypto.generate_key(:ecdh, :x25519)
+      {psk_public_key, psk_secret} = :crypto.generate_key(:ecdh, :x25519)
+
+      %{
+        public_key: Base.encode64(public_key),
+        psk_public_key: Base.encode64(psk_public_key),
+        psk_secret: psk_secret
+      }
+    end
+
+    defp connect_pair(ctx, {client_path, client}, {gateway_path, gateway}) do
+      gateway_token = gateway_token_fixture(account: ctx.account, site: ctx.site)
+      gateway_params = %{gateway_params() | "public_key" => gateway.public_key}
+      {:ok, gateway_ws} = connect_gateway(ctx, gateway_token, gateway_params, gateway_path)
+      {:ok, _init} = WebSocketClient.recv_message(gateway_ws, "init")
+
+      {client_ws, _firezone_id} = connect_client(ctx, client_path, client.public_key)
+      {:ok, _init} = WebSocketClient.recv_message(client_ws, "init")
+
+      {gateway_ws, client_ws}
+    end
+
+    defp request_access(ctx, client_ws, gateway_ws, client) do
+      payload = %{"resource_ids" => [ctx.resource.id], "connected_gateway_ids" => []}
+      payload = if client, do: Map.put(payload, "psk_public_key", client.psk_public_key), else: payload
+
+      :ok = WebSocketClient.send_message(client_ws, "request_access", payload)
+
+      {:ok, create_authorization} = WebSocketClient.recv_message(gateway_ws, "create_authorization")
+      create_authorization
+    end
+
+    defp ack(gateway_ws, client_ws, create_authorization, gateway) do
+      payload = %{"ref" => create_authorization["ref"]}
+      payload = if gateway, do: Map.put(payload, "psk_public_key", gateway.psk_public_key), else: payload
+
+      :ok = WebSocketClient.send_message(gateway_ws, "authorization_created", payload)
+
+      {:ok, authorization_created} = WebSocketClient.recv_message(client_ws, "authorization_created")
+      authorization_created
+    end
+  end
+
   describe "/relay/v2" do
     test "joins with the stamp secret from its header and tracks the relay's presence", ctx do
       stamp_secret = Ecto.UUID.generate()
@@ -269,12 +399,12 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     )
   end
 
-  defp connect_client(ctx) do
+  defp connect_client(ctx, path \\ "/client/v5", public_key \\ generate_public_key()) do
     token = client_token_fixture(account: ctx.account, actor: ctx.actor) |> encode_token()
-    params = client_params()
+    params = %{client_params() | "public_key" => public_key}
 
     {:ok, ws} =
-      WebSocketClient.connect(ctx.port, "/client/v5/websocket?" <> URI.encode_query(params), [
+      WebSocketClient.connect(ctx.port, path <> "/websocket?" <> URI.encode_query(params), [
         {"x-authorization", "Bearer #{token}"},
         {"user-agent", "Mac OS/15.0 connlib/1.5.0"}
       ])
@@ -282,8 +412,8 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     {ws, params["external_id"]}
   end
 
-  defp connect_gateway(ctx, gateway_token, params) do
-    WebSocketClient.connect(ctx.port, "/gateway/v4/websocket?" <> URI.encode_query(params), [
+  defp connect_gateway(ctx, gateway_token, params, path \\ "/gateway/v4") do
+    WebSocketClient.connect(ctx.port, path <> "/websocket?" <> URI.encode_query(params), [
       {"x-authorization", "Bearer #{encode_gateway_token(gateway_token)}"},
       {"user-agent", "Linux/6.8 connlib/1.5.0"}
     ])

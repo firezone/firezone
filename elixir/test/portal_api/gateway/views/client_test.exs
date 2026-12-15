@@ -13,26 +13,6 @@ defmodule PortalAPI.Gateway.Views.ClientTest do
   end
 
   describe "render/4" do
-    test "renders the portal's preshared key" do
-      view = PortalAPI.Gateway.Views.Client.render(client(), "public_key", "PSK", "Mac OS/15.4.1 apple-client/1.5.8")
-
-      assert view.preshared_key == "PSK"
-      refute Map.has_key?(view, :psk_public_key)
-    end
-
-    test "renders the client's PSK public key in device mode" do
-      view =
-        PortalAPI.Gateway.Views.Client.render(
-          client(),
-          "public_key",
-          {:psk_public_key, "KEY"},
-          "Mac OS/15.4.1 apple-client/1.5.8"
-        )
-
-      assert view.psk_public_key == "KEY"
-      refute Map.has_key?(view, :preshared_key)
-    end
-
     test "parses_linux_headless_user_agent" do
       user_agent = "Ubuntu/22.4.0 headless-client/1.5.4 (x86_64; 6.8.0-1036-azure)"
       view = PortalAPI.Gateway.Views.Client.render(client(), "public_key", "", user_agent)

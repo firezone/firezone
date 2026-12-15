@@ -43,7 +43,6 @@ defmodule PortalAPI.Gateway.ChannelTest do
         site: site,
         previous_public_key: Keyword.get(opts, :previous_public_key),
         session_ref: Keyword.get_lazy(opts, :session_ref, fn -> make_ref() end),
-        device_psk_versions: Keyword.get(opts, :device_psk_versions, MapSet.new()),
         opentelemetry_ctx: OpenTelemetry.Ctx.new(),
         opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
       })
@@ -3936,194 +3935,6 @@ assert site_ids == [site.id]
     end
   end
 
-  describe "device-derived preshared keys" do
-    @psk_public_key Base.encode64(:binary.copy(<<9>>, 32))
-    @gateway_psk_public_key Base.encode64(:binary.copy(<<10>>, 32))
-
-    setup %{account: account} do
-      %{account: update_account(account, %{features: %{device_psk: true}})}
-    end
-
-    test "sends the client's PSK public key instead of the portal's secrets", ctx do
-      socket = join_device_psk_channel(ctx)
-      ref = send_device_authorize(socket, ctx)
-
-      assert_push "authorize_flow", payload
-      assert payload.psk_mode == "device_v1"
-      assert payload.client.psk_public_key == @psk_public_key
-
-      refute Map.has_key?(payload.client, :preshared_key)
-      refute Map.has_key?(payload, :client_ice_credentials)
-      refute Map.has_key?(payload, :gateway_ice_credentials)
-
-      # Not even the ref carries the portal's secrets.
-      gateway_id = ctx.gateway.id
-      channel_pid = self()
-      resource_id = ctx.resource.id |> Ecto.UUID.dump!()
-
-      assert {^gateway_id, {:authorize_device, ^channel_pid, ^ref, ^resource_id, false}} =
-               decode_gateway_ref(payload.ref)
-    end
-
-    test "uses the same event name on every protocol version", ctx do
-      socket = join_device_psk_channel(ctx, channel: PortalAPI.Gateway.V3.Channel)
-      send_device_authorize(socket, ctx)
-
-      assert_push "create_authorization", %{psk_mode: "device_v1"}
-    end
-
-    test "passes the gateway's key on to the client", ctx do
-      socket = join_device_psk_channel(ctx)
-      ref = send_device_authorize(socket, ctx)
-      assert_push "authorize_flow", %{ref: signed_ref}
-
-      push_ref = push(socket, "flow_authorized", %{"ref" => signed_ref, "psk_public_key" => @gateway_psk_public_key})
-      assert_reply push_ref, :ok
-
-      assert_receive {:authorized, ^ref, reply}
-      assert reply.psk_mode == :device
-      assert reply.psk_public_key == @gateway_psk_public_key
-      assert reply.receiver_id == ctx.gateway.id
-      refute Map.has_key?(reply, :preshared_key)
-      refute Map.has_key?(reply, :ice_credentials)
-    end
-
-    test "ignores an acknowledgement without a valid key", ctx do
-      socket = join_device_psk_channel(ctx)
-      send_device_authorize(socket, ctx)
-      assert_push "authorize_flow", %{ref: signed_ref}
-
-      for payload <- [%{"ref" => signed_ref}, %{"ref" => signed_ref, "psk_public_key" => "not a key"}] do
-        push_ref = push(socket, "flow_authorized", payload)
-        assert_reply push_ref, :error, %{reason: :invalid_psk_public_key}
-      end
-
-      refute_received {:authorized, _, _}
-    end
-
-    test "falls back to the portal's secrets when anything rules out device mode", ctx do
-      fallbacks = [
-        {"the emergency switch", fn -> Portal.Config.put_env_override(:portal, :device_psk_disabled, true) end,
-         fn -> Portal.Config.put_env_override(:portal, :device_psk_disabled, false) end},
-        {"a blocked gateway version",
-         fn ->
-           Portal.Config.put_env_override(:portal, :device_psk_blocked_versions, %{
-             "gateway" => [ctx.gateway.last_seen_version]
-           })
-         end, fn -> Portal.Config.put_env_override(:portal, :device_psk_blocked_versions, %{}) end}
-      ]
-
-      socket = join_device_psk_channel(ctx)
-
-      for {name, turn_off, turn_on} <- fallbacks do
-        turn_off.()
-        send_device_authorize(socket, ctx)
-        assert_push "authorize_flow", payload
-        assert_portal_mode(payload, name)
-
-        # Switching back gives device mode on the next authorization.
-        turn_on.()
-        send_device_authorize(socket, ctx)
-        assert_push "authorize_flow", %{psk_mode: "device_v1"}
-      end
-    end
-
-    test "falls back to the portal's secrets with the account feature off", ctx do
-      update_account(ctx.account, %{features: %{device_psk: false}})
-      socket = join_device_psk_channel(ctx)
-      send_device_authorize(socket, ctx)
-
-      assert_push "authorize_flow", payload
-      assert_portal_mode(payload, "the account feature off")
-    end
-
-    test "falls back to the portal's secrets when the gateway lacks version 1", ctx do
-      socket = join_device_psk_channel(ctx, device_psk_versions: MapSet.new([2]))
-      send_device_authorize(socket, ctx)
-      assert_push "authorize_flow", payload
-      assert_portal_mode(payload, "a gateway without version 1")
-    end
-
-    test "falls back to the portal's secrets when the client lacks version 1", ctx do
-      socket = join_device_psk_channel(ctx)
-      send_device_authorize(socket, ctx, initiator_device_psk_versions: MapSet.new([2]))
-      assert_push "authorize_flow", payload
-      assert_portal_mode(payload, "a client without version 1")
-    end
-
-    test "falls back to the portal's secrets without the client's key", ctx do
-      socket = join_device_psk_channel(ctx)
-      send_device_authorize(socket, ctx, psk_public_key: nil)
-
-      assert_push "authorize_flow", payload
-      assert_portal_mode(payload, "no key")
-    end
-
-    test "a fallback acknowledgement still completes with the portal's secrets", ctx do
-      socket = join_device_psk_channel(ctx)
-      ref = send_device_authorize(socket, ctx, psk_public_key: nil)
-      assert_push "authorize_flow", %{ref: signed_ref}
-
-      push_ref = push(socket, "flow_authorized", %{"ref" => signed_ref, "psk_public_key" => @gateway_psk_public_key})
-      assert_reply push_ref, :ok
-
-      assert_receive {:authorized, ^ref, reply}
-      assert reply.psk_mode == :portal
-      assert reply.preshared_key == "PSK"
-    end
-
-    defp join_device_psk_channel(ctx, opts \\ []) do
-      opts = Keyword.put_new(opts, :device_psk_versions, MapSet.new([1]))
-      socket = join_channel(ctx.gateway, ctx.site, ctx.token, opts)
-      assert_push "init", _init
-      socket
-    end
-
-    defp send_device_authorize(socket, ctx, overrides \\ []) do
-      ref = make_ref()
-
-      request =
-        %{
-          initiator: initiator(ctx.client, Portal.DeviceFixtures.generate_public_key(), @test_user_agent),
-          subject: PortalAPI.Gateway.Views.Subject.render(ctx.subject),
-          resource: to_cache(ctx.resource),
-          policy_authorization_id: Ecto.UUID.generate(),
-          expires_at: DateTime.add(DateTime.utc_now(), 30, :second),
-          ice_credentials: %{
-            initiator: %{username: "A", password: "B"},
-            receiver: %{username: "C", password: "D"}
-          },
-          preshared_key: "PSK",
-          initiator_iceless_capable: false,
-          responder_token: nil,
-          initiator_device_psk_versions: MapSet.new([1]),
-          initiator_component: :apple,
-          initiator_version: "1.6.2",
-          initiator_endpoint: "client/v4/websocket",
-          psk_public_key: @psk_public_key
-        }
-        |> Map.merge(Map.new(overrides))
-
-      send(socket.channel_pid, {:authorize, {self(), ref}, request})
-      ref
-    end
-
-    defp assert_portal_mode(payload, name) do
-      refute Map.has_key?(payload, :psk_mode), "psk_mode sent with #{name}"
-      refute Map.has_key?(payload.client, :psk_public_key), "psk_public_key sent with #{name}"
-      assert payload.client.preshared_key == "PSK", "no preshared_key with #{name}"
-      assert payload.client_ice_credentials == %{username: "A", password: "B"}
-      assert payload.gateway_ice_credentials == %{username: "C", password: "D"}
-    end
-
-    defp decode_gateway_ref(signed_ref) do
-      key_base = PortalAPI.Endpoint.config(:secret_key_base)
-      {:ok, data} = Plug.Crypto.verify(key_base, "gateway_authorization_ref", signed_ref, max_age: 60)
-      {:ok, binary} = Base.url_decode64(data)
-      Plug.Crypto.non_executable_binary_to_term(binary, [:safe])
-    end
-  end
-
   describe "handle_in/3" do
     test "for unknown messages it doesn't crash", %{gateway: gateway, site: site, token: token} do
       socket = join_channel(gateway, site, token)
@@ -4698,16 +4509,11 @@ assert site_ids == [site.id]
       gateway_channel_pid = socket.channel_pid
       assert_receive {:authorization_granted, ^gateway_channel_pid, metadata}
 
-      # The request is built by hand without the device PSK fields, as an older portal node
-      # builds it, so the initiator's endpoint is unknown.
       assert metadata == %{
                receiver: :gateway,
                iceless_feature_enabled: false,
                initiator_iceless_capable: true,
-               receiver_iceless_capable: true,
-               psk_fallback_reason: :account_disabled,
-               initiator_endpoint: nil,
-               receiver_endpoint: "gateway/v1/channel"
+               receiver_iceless_capable: true
              }
     end
 

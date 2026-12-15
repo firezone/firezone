@@ -13,8 +13,6 @@ defmodule PortalAPI.Device.ChannelTest do
   import Portal.SiteFixtures
   import Portal.SubjectFixtures
 
-  @wire_fixtures Path.expand("../../support/fixtures/device_v1", __DIR__)
-
   setup do
     for queue <- [:client_session_queue, :policy_authorization_queue] do
       Portal.Config.put_env_override(queue,
@@ -111,12 +109,18 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
-      request = authorize_request(initiator, Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
+      request =
+        initiator
+        |> authorize_request(Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
+        |> Map.put(:psk_public_key, "INITIATOR_PSK_PUBLIC_KEY")
+
       ref = make_ref()
 
       send(socket.channel_pid, {:authorize, {self(), ref}, request})
 
       assert_push "authorize_peer", payload
+      assert payload.peer.psk_public_key == "INITIATOR_PSK_PUBLIC_KEY"
+      refute Map.has_key?(payload.peer, :preshared_key)
       assert %{type: :resource, resource: %{id: resource_id}} = payload.target
       assert resource_id == resource.id
       assert payload.peer.id == initiator.id
@@ -127,13 +131,16 @@ defmodule PortalAPI.Device.ChannelTest do
 
       refute_receive {:authorized, ^ref, _reply}
 
-      reply_ref = push(socket, "peer_authorized", %{"ref" => payload.ref})
+      reply_ref =
+        push(socket, "peer_authorized", %{"ref" => payload.ref, "psk_public_key" => "DEVICE_PSK_PUBLIC_KEY"})
+
       assert_reply reply_ref, :ok
 
       assert_receive {:authorized, ^ref, reply}
       assert reply.receiver_id == device.id
       assert reply.resource_id == resource.id
       assert reply.site_id == site.id
+      assert reply.psk_public_key == "DEVICE_PSK_PUBLIC_KEY"
     end
 
     test "pushes authorize_peer with the device itself as the target for a pool", %{
@@ -452,7 +459,7 @@ defmodule PortalAPI.Device.ChannelTest do
         gateway_public_key: "key",
         gateway_ipv4: "100.64.0.1",
         gateway_ipv6: "fd00::1",
-        preshared_key: "psk",
+        gateway_psk_public_key: "psk-public-key",
         resource_id: Ecto.UUID.generate(),
         gateway_group_id: site_id,
         client_ice_credentials: %{},
@@ -630,29 +637,6 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :offline}
     end
 
-    test "drops a request with a malformed PSK public key", %{
-      account: account,
-      actor: actor,
-      subject: subject,
-      resource: resource
-    } do
-      group = group_fixture(account: account)
-      membership_fixture(account: account, actor: actor, group: group)
-      policy_fixture(account: account, group: group, resource: resource)
-
-      initiator = client_fixture(account: account, actor: actor) |> fetch_device!()
-      socket = join_channel(initiator, subject)
-      assert_push "init", _
-
-      push(socket, "request_access", %{
-        "resource_ids" => [resource.id],
-        "connected_device_ids" => [],
-        "psk_public_key" => "short"
-      })
-
-      refute_push "access_denied", _, 100
-    end
-
     test "the initiator gets access_denied for an invalid resource id", %{account: account, subject: subject} do
       initiator = client_fixture(account: account) |> fetch_device!()
       socket = join_channel(initiator, subject)
@@ -680,344 +664,6 @@ defmodule PortalAPI.Device.ChannelTest do
       resource_id = resource.id
       assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: _}
     end
-  end
-
-  describe "device-derived preshared keys" do
-    @initiator_key Base.encode64(:binary.copy(<<1>>, 32))
-    @serving_key Base.encode64(:binary.copy(<<2>>, 32))
-
-    setup :device_psk_pair
-
-    test "each device gets the other's key instead of the portal's secrets", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
-      assert_push "init", _
-
-      request_access(initiator_socket, ctx.resource, @initiator_key)
-
-      assert_push "authorize_peer", authorize_peer
-      assert authorize_peer.psk_mode == "device_v1"
-      assert authorize_peer.peer.psk_public_key == @initiator_key
-      refute Map.has_key?(authorize_peer.peer, :preshared_key)
-      refute Map.has_key?(authorize_peer, :local_ice_credentials)
-      refute Map.has_key?(authorize_peer, :remote_ice_credentials)
-
-      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => authorize_peer.ref, "psk_public_key" => @serving_key})
-      assert_reply reply_ref, :ok
-
-      assert_push "access_granted", granted
-      assert granted.psk_mode == "device_v1"
-      assert granted.peer.id == ctx.device.id
-      assert granted.peer.psk_public_key == @serving_key
-      assert granted.target == %{type: :resource, resource_id: ctx.resource.id, site_id: ctx.site.id}
-      refute Map.has_key?(granted.peer, :preshared_key)
-      refute Map.has_key?(granted, :local_ice_credentials)
-      refute Map.has_key?(granted, :remote_ice_credentials)
-    end
-
-    test "the ref carries none of the portal's secrets", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
-      assert_push "init", _
-
-      request_access(initiator_socket, ctx.resource, @initiator_key)
-      assert_push "authorize_peer", %{ref: signed_ref}
-
-      key_base = PortalAPI.Endpoint.config(:secret_key_base)
-      {:ok, data} = Plug.Crypto.verify(key_base, "device_authorization_ref", signed_ref, max_age: 60)
-      {:ok, binary} = Base.url_decode64(data)
-      device_id = ctx.device.id
-
-      assert {^device_id, {:device, _initiator_pid, _ref, _resource_id, _site_id, false}} =
-               Plug.Crypto.non_executable_binary_to_term(binary, [:safe])
-    end
-
-    test "a /client initiator gets the serving device's key", ctx do
-      initiator_socket = join_client(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
-
-      push(initiator_socket, "request_access", %{
-        "resource_ids" => [ctx.resource.id],
-        "connected_gateway_ids" => [],
-        "psk_public_key" => @initiator_key
-      })
-
-      assert_push "authorize_peer", %{psk_mode: "device_v1", ref: signed_ref}
-      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => signed_ref, "psk_public_key" => @serving_key})
-      assert_reply reply_ref, :ok
-
-      device_id = ctx.device.id
-      assert_push "authorization_created", %{gateway_id: ^device_id} = created
-      assert created.psk_mode == "device_v1"
-      assert created.gateway_psk_public_key == @serving_key
-      refute Map.has_key?(created, :preshared_key)
-    end
-
-    test "the initiator is not told when the serving device acknowledges without a valid key", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
-      assert_push "init", _
-
-      request_access(initiator_socket, ctx.resource, @initiator_key)
-      assert_push "authorize_peer", %{ref: signed_ref}
-
-      for payload <- [%{"ref" => signed_ref}, %{"ref" => signed_ref, "psk_public_key" => "short"}] do
-        reply_ref = push(ctx.serving_socket, "peer_authorized", payload)
-        assert_reply reply_ref, :error, %{reason: :invalid_psk_public_key}
-      end
-
-      refute_push "access_denied", _, 100
-      refute_push "access_granted", _
-    end
-
-    test "falls back to the portal's secrets when the initiator lacks version 1", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject)
-      assert_push "init", _
-
-      request_access(initiator_socket, ctx.resource, @initiator_key)
-
-      assert_push "authorize_peer", authorize_peer
-      refute Map.has_key?(authorize_peer, :psk_mode)
-      refute Map.has_key?(authorize_peer.peer, :psk_public_key)
-      assert is_binary(authorize_peer.peer.preshared_key)
-
-      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => authorize_peer.ref, "psk_public_key" => @serving_key})
-      assert_reply reply_ref, :ok
-
-      assert_push "access_granted", granted
-      refute Map.has_key?(granted, :psk_mode)
-      refute Map.has_key?(granted.peer, :psk_public_key)
-      assert granted.peer.preshared_key == authorize_peer.peer.preshared_key
-      assert granted.local_ice_credentials == authorize_peer.remote_ice_credentials
-    end
-
-    defp request_access(socket, resource, psk_public_key) do
-      push(socket, "request_access", %{
-        "resource_ids" => [resource.id],
-        "connected_device_ids" => [],
-        "psk_public_key" => psk_public_key
-      })
-    end
-  end
-
-  describe "device-derived preshared keys through a device pool" do
-    @initiator_key Base.encode64(:binary.copy(<<1>>, 32))
-    @target_key Base.encode64(:binary.copy(<<2>>, 32))
-    @capable [device_psk_versions: MapSet.new([1])]
-
-    setup %{account: account, subject: subject, device: device} do
-      account = update_account(account, %{features: %{internet_resource: true, device_psk: true}})
-      subject = %{subject | account: account}
-
-      :ok = Presence.Relays.connect(relay_fixture(%{lat: 37.0, lon: -120.0}))
-
-      group = group_fixture(account: account)
-      initiator_actor = actor_fixture(account: account)
-      membership_fixture(account: account, actor: initiator_actor, group: group)
-
-      pool = device_pool_resource_fixture(account: account, devices: [device])
-      policy_fixture(account: account, group: group, resource: pool)
-
-      initiator_subject =
-        subject_fixture(
-          account: account,
-          actor: initiator_actor,
-          type: :client,
-          user_agent: "iOS/18.0 apple-client/1.5.16"
-        )
-
-      initiator_subject = %{initiator_subject | account: account}
-      initiator = client_fixture(account: account, actor: initiator_actor) |> fetch_device!()
-
-      %{subject: subject, pool: pool, initiator: initiator, initiator_subject: initiator_subject}
-    end
-
-    test "two devices on /device/v1 each get the other's key", ctx do
-      target_socket = join_channel(ctx.device, ctx.subject, @capable)
-      assert_push "init", _
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, @capable)
-      assert_push "init", _
-
-      request_pool_access(initiator_socket, ctx)
-
-      assert_push "authorize_peer", authorize_peer
-      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.device_v1_pool")
-      assert authorize_peer.peer.psk_public_key == @initiator_key
-
-      peer_authorized = fixture_payload("peer_authorized.device_v1") |> Map.merge(%{"ref" => authorize_peer.ref, "psk_public_key" => @target_key})
-      reply_ref = push(target_socket, "peer_authorized", peer_authorized)
-      assert_reply reply_ref, :ok
-
-      assert_push "access_granted", access_granted
-      assert_matches_fixture("access_granted", access_granted, "access_granted.device_v1_pool")
-      assert access_granted.peer.id == ctx.device.id
-      assert access_granted.peer.psk_public_key == @target_key
-      assert access_granted.target == %{type: :device, pool_id: ctx.pool.id}
-    end
-
-    test "two devices on /device/v1 use the portal's secrets when the initiator lacks version 1", ctx do
-      target_socket = join_channel(ctx.device, ctx.subject, @capable)
-      assert_push "init", _
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject)
-      assert_push "init", _
-
-      request_pool_access(initiator_socket, ctx)
-
-      assert_push "authorize_peer", authorize_peer
-      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.portal_pool")
-
-      peer_authorized = fixture_payload("peer_authorized.portal") |> Map.put("ref", authorize_peer.ref)
-      reply_ref = push(target_socket, "peer_authorized", peer_authorized)
-      assert_reply reply_ref, :ok
-
-      assert_push "access_granted", access_granted
-      assert_matches_fixture("access_granted", access_granted, "access_granted.portal_pool")
-      assert access_granted.peer.preshared_key == authorize_peer.peer.preshared_key
-    end
-
-    test "a /device/v1 initiator gets the key of a /client target", ctx do
-      target_socket = join_client(ctx.device, ctx.subject, @capable)
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, @capable)
-      assert_push "init", _
-
-      request_pool_access(initiator_socket, ctx)
-
-      assert_push "client_device_access_authorized", %{psk_mode: "device_v1", ref: signed_ref} = authorized
-      assert authorized.psk_public_key == @initiator_key
-
-      ack = push(target_socket, "client_device_authorization_created", %{"ref" => signed_ref, "psk_public_key" => @target_key})
-      assert_reply ack, :ok
-
-      assert_push "access_granted", access_granted
-      assert access_granted.psk_mode == "device_v1"
-      assert access_granted.peer.psk_public_key == @target_key
-      refute Map.has_key?(access_granted.peer, :preshared_key)
-      refute Map.has_key?(access_granted, :local_ice_credentials)
-    end
-
-    test "a /client initiator gets the key of a /device/v1 target", ctx do
-      target_socket = join_channel(ctx.device, ctx.subject, @capable)
-      assert_push "init", _
-      initiator_socket = join_client(ctx.initiator, ctx.initiator_subject, @capable)
-
-      push(initiator_socket, "request_access", %{
-        "resource_ids" => [ctx.pool.id],
-        "ipv4" => Portal.Types.INET.to_string(ctx.device.ipv4),
-        "psk_public_key" => @initiator_key
-      })
-
-      assert_push "authorize_peer", %{psk_mode: "device_v1", ref: signed_ref}
-      reply_ref = push(target_socket, "peer_authorized", %{"ref" => signed_ref, "psk_public_key" => @target_key})
-      assert_reply reply_ref, :ok
-
-      device_id = ctx.device.id
-      assert_push "client_device_access_authorized", %{client_id: ^device_id, ice_role: :controlling} = granted
-      assert granted.psk_mode == "device_v1"
-      assert granted.psk_public_key == @target_key
-      refute Map.has_key?(granted, :preshared_key)
-    end
-
-    test "refuses the /client acknowledgement event", ctx do
-      socket = join_channel(ctx.device, ctx.subject, @capable)
-      assert_push "init", _
-
-      ref = push(socket, "client_device_authorization_created", %{"ref" => "a-ref"})
-      assert_reply ref, :error, %{reason: :unknown_message}
-    end
-
-    defp request_pool_access(socket, ctx) do
-      push(socket, "request_access", %{
-        "resource_ids" => [ctx.pool.id],
-        "device_ip" => Portal.Types.INET.to_string(ctx.device.ipv4),
-        "psk_public_key" => @initiator_key
-      })
-    end
-  end
-
-  describe "wire fixtures in test/support/fixtures/device_v1" do
-    setup %{account: account, site: site} do
-      filters = [%{protocol: :tcp, ports: ["443"]}, %{protocol: :icmp}]
-      %{resource: cidr_resource_fixture(account: account, site: site, filters: filters)}
-    end
-
-    setup :device_psk_pair
-
-    test "device mode matches the device_v1 fixtures", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
-      assert_push "init", _
-
-      request = fixture_payload("request_access") |> Map.put("resource_ids", [ctx.resource.id])
-      push(initiator_socket, "request_access", request)
-
-      assert_push "authorize_peer", authorize_peer
-      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.device_v1")
-      assert authorize_peer.peer.psk_public_key == request["psk_public_key"]
-
-      peer_authorized = fixture_payload("peer_authorized.device_v1") |> Map.put("ref", authorize_peer.ref)
-      reply_ref = push(ctx.serving_socket, "peer_authorized", peer_authorized)
-      assert_reply reply_ref, :ok
-
-      assert_push "access_granted", access_granted
-      assert_matches_fixture("access_granted", access_granted, "access_granted.device_v1")
-      assert access_granted.peer.psk_public_key == peer_authorized["psk_public_key"]
-    end
-
-    test "portal mode matches the portal fixtures", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject)
-      assert_push "init", _
-
-      push(initiator_socket, "request_access", fixture_payload("request_access") |> Map.put("resource_ids", [ctx.resource.id]))
-
-      assert_push "authorize_peer", authorize_peer
-      assert_matches_fixture("authorize_peer", authorize_peer, "authorize_peer.portal")
-
-      peer_authorized = fixture_payload("peer_authorized.portal") |> Map.put("ref", authorize_peer.ref)
-      reply_ref = push(ctx.serving_socket, "peer_authorized", peer_authorized)
-      assert_reply reply_ref, :ok
-
-      assert_push "access_granted", access_granted
-      assert_matches_fixture("access_granted", access_granted, "access_granted.portal")
-      assert access_granted.peer.preshared_key == authorize_peer.peer.preshared_key
-    end
-
-    test "every fixture is a known event with a payload" do
-      for path <- Path.wildcard(Path.join(@wire_fixtures, "*.json")) do
-        name = Path.basename(path, ".json")
-        assert %{"event" => event, "payload" => payload} = read_fixture(name)
-        assert event == name |> String.split(".") |> hd()
-        assert is_map(payload)
-      end
-    end
-  end
-
-  defp device_psk_pair(%{account: account, actor: actor, subject: subject, device: device, site: site} = ctx) do
-    account = update_account(account, %{features: %{internet_resource: true, device_psk: true}})
-    subject = %{subject | account: account}
-
-    put_in_site(device, site)
-    serving_socket = join_channel(device, subject, device_psk_versions: MapSet.new([1]))
-    assert_push "init", _
-
-    :ok = Presence.Relays.connect(relay_fixture(%{lat: 37.0, lon: -120.0}))
-
-    group = group_fixture(account: account)
-    initiator_actor = actor_fixture(account: account)
-    membership_fixture(account: account, actor: initiator_actor, group: group)
-    policy_fixture(account: account, group: group, resource: ctx.resource)
-
-    initiator_subject =
-      subject_fixture(
-        account: account,
-        actor: initiator_actor,
-        type: :client,
-        user_agent: "iOS/18.0 apple-client/1.5.16"
-      )
-
-    initiator = client_fixture(account: account, actor: initiator_actor) |> fetch_device!()
-
-    %{
-      account: account,
-      actor: actor,
-      serving_socket: serving_socket,
-      initiator: initiator,
-      initiator_subject: initiator_subject
-    }
   end
 
   defp change(op, old_struct, struct) do
@@ -1065,7 +711,7 @@ defmodule PortalAPI.Device.ChannelTest do
     }
   end
 
-  defp join_client(client, subject, opts \\ []) do
+  defp join_client(client, subject) do
     client = %{
       client
       | token_id: subject.credential.id,
@@ -1082,8 +728,7 @@ defmodule PortalAPI.Device.ChannelTest do
         session_ref: make_ref(),
         subject: subject,
         client_version: "1.5.16",
-        trust_anchor_certificate_ids: [],
-        device_psk_versions: Keyword.get(opts, :device_psk_versions, MapSet.new())
+        trust_anchor_certificate_ids: []
       })
       |> subscribe_and_join(PortalAPI.Client.V3.Channel, "client")
 
@@ -1091,7 +736,7 @@ defmodule PortalAPI.Device.ChannelTest do
     socket
   end
 
-  defp join_channel(device, subject, opts \\ []) do
+  defp join_channel(device, subject) do
     device = %{
       device
       | token_id: subject.credential.id,
@@ -1109,52 +754,10 @@ defmodule PortalAPI.Device.ChannelTest do
         subject: subject,
         client_version: "1.5.16",
         proto_range: %{min: 3, max: 5},
-        trust_anchor_certificate_ids: [],
-        device_psk_versions: Keyword.get(opts, :device_psk_versions, MapSet.new())
+        trust_anchor_certificate_ids: []
       })
       |> subscribe_and_join(PortalAPI.Device.V1.Channel, "device")
 
     socket
   end
-
-  # The parts of a message whose values are part of the protocol, not only their type.
-  @literal_paths [["psk_mode"], ["connection"], ["target", "type"], ["type"], ["reason"]]
-
-  defp assert_matches_fixture(event, payload, name) do
-    fixture = read_fixture(name)
-    actual = payload |> JSON.encode!() |> JSON.decode!()
-
-    assert fixture["event"] == event
-
-    assert same_shape?(actual, fixture["payload"]),
-           "#{event} no longer has the fields of #{name}.json:\n#{JSON.encode!(actual)}"
-
-    for path <- @literal_paths do
-      assert get_in(actual, path) == get_in(fixture["payload"], path), "#{name}.json differs at #{inspect(path)}"
-    end
-  end
-
-  defp fixture_payload(name), do: read_fixture(name)["payload"]
-
-  defp read_fixture(name), do: Path.join(@wire_fixtures, name <> ".json") |> File.read!() |> JSON.decode!()
-
-  # Objects need the same keys; each element of a list needs the shape of some element in the
-  # fixture's list; anything else needs the same JSON type.
-  defp same_shape?(actual, expected) when is_map(expected) do
-    is_map(actual) and Enum.sort(Map.keys(actual)) == Enum.sort(Map.keys(expected)) and
-      Enum.all?(expected, fn {key, value} -> same_shape?(actual[key], value) end)
-  end
-
-  defp same_shape?(actual, expected) when is_list(expected) do
-    is_list(actual) and Enum.all?(actual, fn element -> Enum.any?(expected, &same_shape?(element, &1)) end)
-  end
-
-  defp same_shape?(actual, expected), do: json_type(actual) == json_type(expected)
-
-  defp json_type(value) when is_binary(value), do: :string
-  defp json_type(value) when is_number(value), do: :number
-  defp json_type(value) when is_boolean(value), do: :boolean
-  defp json_type(nil), do: :null
-  defp json_type(value) when is_map(value), do: :object
-  defp json_type(value) when is_list(value), do: :array
 end

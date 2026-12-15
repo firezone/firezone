@@ -256,21 +256,33 @@ defmodule PortalAPI.Gateway.Protocol do
     {use_iceless, socket} =
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, request)
 
+    # A gateway that derives preshared keys gets the client's PSK public key instead of the
+    # preshared key, and acknowledges with its own.
+    derives_psk? = Authorizations.derives_psk?(socket)
+    tag = if derives_psk?, do: :authorize_derive, else: :authorize
+
     ref_tuple =
-      {:authorize, channel_pid, ref, request.resource.id, request.preshared_key,
-       request.ice_credentials, use_iceless}
+      {tag, channel_pid, ref, request.resource.id, request.preshared_key, request.ice_credentials,
+       use_iceless}
+
+    client =
+      Views.Client.render(
+        struct(Device, initiator),
+        initiator.public_key,
+        request.preshared_key,
+        initiator.user_agent
+      )
+
+    client =
+      if derives_psk?,
+        do: client |> Map.delete(:preshared_key) |> Map.put(:psk_public_key, Map.get(request, :psk_public_key)),
+        else: client
 
     push(socket, create_authorization_event(socket), %{
       ref: encode_ref(socket, ref_tuple),
       resource: Views.Resource.render(request.resource),
       gateway_ice_credentials: request.ice_credentials.receiver,
-      client:
-        Views.Client.render(
-          struct(Device, initiator),
-          initiator.public_key,
-          request.preshared_key,
-          initiator.user_agent
-        ),
+      client: client,
       client_ice_credentials: request.ice_credentials.initiator,
       expires_at: DateTime.to_unix(request.expires_at, :second),
       subject: request.subject,
@@ -428,17 +440,23 @@ defmodule PortalAPI.Gateway.Protocol do
   # Catch-all for messages we don't handle
   def handle_info(_message, socket), do: {:noreply, socket}
 
-  def handle_in("authorization_created", %{"ref" => signed_ref}, socket) do
+  def handle_in("authorization_created", %{"ref" => signed_ref} = payload, socket) do
     case decode_ref(socket, signed_ref) do
-      {:ok,
-       {:authorize, channel_pid, ref, rid_bytes, preshared_key, ice_credentials, use_iceless}} ->
-        Authorizations.reply(channel_pid, ref, socket.assigns.gateway, %{
-          resource_id: Ecto.UUID.load!(rid_bytes),
-          site_id: socket.assigns.site.id,
-          preshared_key: preshared_key,
-          ice_credentials: ice_credentials,
-          use_iceless: use_iceless
-        })
+      {:ok, {tag, channel_pid, ref, rid_bytes, preshared_key, ice_credentials, use_iceless}}
+      when tag in [:authorize, :authorize_derive] ->
+        Authorizations.reply(
+          channel_pid,
+          ref,
+          socket.assigns.gateway,
+          %{
+            resource_id: Ecto.UUID.load!(rid_bytes),
+            site_id: socket.assigns.site.id,
+            preshared_key: preshared_key,
+            ice_credentials: ice_credentials,
+            use_iceless: use_iceless
+          }
+          |> put_psk_public_key(tag, payload)
+        )
 
         {:reply, :ok, socket}
 
@@ -572,6 +590,12 @@ defmodule PortalAPI.Gateway.Protocol do
   defp push_metrics_config(socket) do
     push(socket, "metrics_config", MetricsConfig.render(socket.assigns.account, socket.assigns.gateway))
   end
+
+  defp put_psk_public_key(reply, :authorize_derive, %{"psk_public_key" => psk_public_key})
+       when is_binary(psk_public_key),
+       do: Map.put(reply, :psk_public_key, psk_public_key)
+
+  defp put_psk_public_key(reply, _tag, _payload), do: reply
 
   defp encode_ref(socket, tuple) do
     ref =

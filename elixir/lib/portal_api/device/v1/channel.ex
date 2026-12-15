@@ -10,6 +10,9 @@ defmodule PortalAPI.Device.V1.Channel do
   initiating side gets `access_revoked`. `connection` says whether the pair skips ICE, or which
   ICE role a side has.
 
+  A device derives each preshared key from its peer's `psk_public_key`. It sends its own with
+  `request_access` and `peer_authorized`.
+
   A device that connected with a Gateway token only serves: its channel builds no client
   state, its `init` holds no resources, and every message that would start a connection is
   refused. It still accepts one as a device pool target.
@@ -136,13 +139,16 @@ defmodule PortalAPI.Device.V1.Channel do
 
   # The initiator is told only once the device echoes the ref, after it installed the authorization.
   @impl true
-  def handle_in("peer_authorized", %{"ref" => signed_ref}, socket) do
+  def handle_in("peer_authorized", %{"ref" => signed_ref} = payload, socket) do
     case decode_ref(socket, signed_ref) do
       {:ok, {initiator_pid, ref, rid_bytes, site_id, preshared_key, ice_credentials, use_iceless}} ->
+        psk_public_key = payload["psk_public_key"]
+
         Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
           resource_id: Ecto.UUID.load!(rid_bytes),
           site_id: site_id && Ecto.UUID.load!(site_id),
           preshared_key: preshared_key,
+          psk_public_key: if(is_binary(psk_public_key), do: psk_public_key),
           ice_credentials: ice_credentials,
           use_iceless: use_iceless
         })
@@ -182,7 +188,7 @@ defmodule PortalAPI.Device.V1.Channel do
   def handle_in("request_access", payload, socket) when is_map(payload) do
     payload =
       payload
-      |> Map.take(["resource_ids"])
+      |> Map.take(["resource_ids", "psk_public_key"])
       |> Map.put("connected_gateway_ids", Map.get(payload, "connected_device_ids", []))
       |> Map.merge(device_ip(payload["device_ip"]))
 
@@ -216,7 +222,7 @@ defmodule PortalAPI.Device.V1.Channel do
          name: gateway.name,
          slug: gateway.slug,
          public_key: payload.gateway_public_key,
-         preshared_key: payload.preshared_key,
+         psk_public_key: payload.gateway_psk_public_key,
          ipv4: payload.gateway_ipv4,
          ipv6: payload.gateway_ipv6
        },
@@ -242,7 +248,7 @@ defmodule PortalAPI.Device.V1.Channel do
          name: payload.client_name,
          slug: payload.client_slug,
          public_key: payload.client_public_key,
-         preshared_key: payload.preshared_key,
+         psk_public_key: payload.client_psk_public_key,
          ipv4: payload.client_ipv4,
          ipv6: payload.client_ipv6
        },
@@ -555,7 +561,7 @@ defmodule PortalAPI.Device.V1.Channel do
         name: initiator.name,
         slug: initiator.slug,
         public_key: initiator.public_key,
-        preshared_key: request.preshared_key,
+        psk_public_key: Map.get(request, :psk_public_key),
         ipv4: initiator.ipv4,
         ipv6: initiator.ipv6
       },

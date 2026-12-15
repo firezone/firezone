@@ -184,32 +184,6 @@ defmodule Portal.ConfigTest do
   end
 
   describe "env_var_to_config!/1" do
-    test "reads the device PSK switches" do
-      for key <- [:device_psk_disabled, :device_psk_all_accounts] do
-        refute env_var_to_config!(Portal.Config.Definitions, key, %{})
-        env = key |> Atom.to_string() |> String.upcase()
-        assert env_var_to_config!(Portal.Config.Definitions, key, %{env => "true"})
-      end
-    end
-
-    test "reads the device PSK blocked versions as JSON" do
-      assert env_var_to_config!(Portal.Config.Definitions, :device_psk_blocked_versions, %{}) == %{}
-
-      assert env_var_to_config!(Portal.Config.Definitions, :device_psk_blocked_versions, %{
-               "DEVICE_PSK_BLOCKED_VERSIONS" => ~s({"apple": ["1.6.2"], "gateway": ["1.5.0", "1.5.1"]})
-             }) == %{"apple" => ["1.6.2"], "gateway" => ["1.5.0", "1.5.1"]}
-    end
-
-    test "rejects device PSK blocked versions of the wrong shape" do
-      for json <- [~s({"ios": ["1.6.2"]}), ~s({"apple": "1.6.2"}), ~s({"apple": [162]})] do
-        assert_raise RuntimeError, ~r/DEVICE_PSK_BLOCKED_VERSIONS/, fn ->
-          env_var_to_config!(Portal.Config.Definitions, :device_psk_blocked_versions, %{
-            "DEVICE_PSK_BLOCKED_VERSIONS" => json
-          })
-        end
-      end
-    end
-
     test "returns nil for a missing or blank Sentry DSN" do
       assert env_var_to_config!(Portal.Config.Definitions, :sentry_dsn, %{}) == nil
 

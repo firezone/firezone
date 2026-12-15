@@ -1,7 +1,0 @@
-{
-  "event": "peer_authorized",
-  "payload": {
-    "ref": "SFMyNTY.g2gDbQAAAAlwbGFjZWhvbGRlcm4GAAAAAAAAAAFiAAFRgA.signature",
-    "psk_public_key": "etkBRWeqzk/JI0xIOXlY39zE7mDsHJH90g9nujL6dJ0="
-  }
-}
