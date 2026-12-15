@@ -237,7 +237,7 @@ jobs:
           # Only install what this job uses: the parent `mise.toml`s pull in many more
           # tools, and some have no ARM64 entries in the lockfiles, which fails
           # `MISE_LOCKED`. Each tool's `os` limits it to the platforms that need it.
-          MISE_ENABLE_TOOLS: github:getsentry/sentry-cli,cargo:cargo-deb,cargo:cargo-generate-rpm,github:wixtoolset/wix3,http:IntuneWinAppUtil
+          MISE_ENABLE_TOOLS: github:getsentry/sentry-cli,cargo:cargo-deb,cargo:cargo-generate-rpm,github:wixtoolset/wix3
       - name: Check sentry-cli runs
         shell: bash
         run: mise exec -- sentry-cli --version
@@ -255,16 +255,6 @@ jobs:
         run: mise run build --out ${{ env.BINARY_DEST_PATH }}
       - name: Ensure unmodified Git workspace
         run: git diff --exit-code
-      - name: Package MSI for Intune
-        if: ${{ runner.os == 'Windows' }}
-        shell: pwsh
-        run: |
-          # A fixed file name inside the package keeps the install command the same across releases.
-          $staging = New-Item -ItemType Directory "$env:RUNNER_TEMP\intune"
-          Copy-Item "$env:BINARY_DEST_PATH.msi" "$staging\firezone.msi"
-          mise exec -- IntuneWinAppUtil -c $staging -s firezone.msi -o $env:RUNNER_TEMP -q
-          if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
-          Move-Item "$env:RUNNER_TEMP\firezone.intunewin" "$env:BINARY_DEST_PATH.intunewin"
       - name: Upload deb / msi package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -302,7 +292,7 @@ jobs:
         shell: bash
         run: |
           # The asset names are tied to the update checker in `rust/gui-client/client/src/updates.rs`.
-          if [[ "$RUNNER_OS" == Linux ]]; then exts=(deb rpm); else exts=(msi intunewin); fi
+          if [[ "$RUNNER_OS" == Linux ]]; then exts=(deb rpm); else exts=(msi); fi
           for ext in "${exts[@]}"; do
               ARTIFACT_PATH="$BINARY_DEST_PATH.$ext" ../../scripts/upload/github-release.sh
           done
@@ -393,6 +383,66 @@ jobs:
             --file "${{ env.BINARY_DEST_PATH }}.rpm" \
             --overwrite true \
             --no-progress
+
+  # One package for both architectures, so Intune needs a single app per release.
+  package-intune:
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write # for attaching the package to the release
+      id-token: write # OIDC auth
+      security-events: write # for Trivy SARIF upload in setup-mise
+    env:
+      # mark:next-gui-version
+      FIREZONE_GUI_VERSION: 1.6.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}_*-msi
+          merge-multiple: true
+          path: ${{ runner.temp }}/msi
+      - uses: ./.github/actions/setup-mise
+        with:
+          install_args: --cd rust/gui-client
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MISE_ENABLE_TOOLS: http:IntuneWinAppUtil
+      - name: Stage package content
+        shell: pwsh
+        run: |
+          $staging = New-Item -ItemType Directory "$env:RUNNER_TEMP\intune"
+          $msi = "$env:RUNNER_TEMP\msi\firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION"
+          Copy-Item "${msi}_x86_64.msi" "$staging\firezone-x64.msi"
+          Copy-Item "${msi}_aarch64.msi" "$staging\firezone-arm64.msi"
+          Copy-Item intune\install.cmd, intune\uninstall.cmd $staging
+      # Intune runs the commands from a 32-bit process, so this does too.
+      - name: Test install.cmd and uninstall.cmd
+        shell: pwsh
+        run: |
+          $cmd = "$env:SystemRoot\SysWOW64\cmd.exe"
+          $exe = "$env:ProgramFiles\Firezone\Firezone.exe"
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd exited with $LASTEXITCODE" }
+          if (-not (Test-Path $exe)) { throw "$exe is missing after install.cmd" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\uninstall.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited with $LASTEXITCODE" }
+          if (Test-Path $exe) { throw "$exe is still present after uninstall.cmd" }
+      - name: Package for Intune
+        shell: pwsh
+        run: |
+          mise exec -- IntuneWinAppUtil -c "$env:RUNNER_TEMP\intune" -s install.cmd -o $env:RUNNER_TEMP -q
+          if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
+          Move-Item "$env:RUNNER_TEMP\install.intunewin" "firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION.intunewin"
+      - name: Upload Release Assets
+        if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_NAME: gui-client-${{ env.FIREZONE_GUI_VERSION }}
+          ARTIFACT_PATH: firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}.intunewin
+        shell: bash
+        run: ../../scripts/upload/github-release.sh
 
   install-windows:
     name: install-${{ matrix.runs-on }}
