@@ -402,6 +402,10 @@ pub(crate) async fn start_downloaded_update() -> Option<std::process::Child> {
         let Some(version) = delete_stale_downloads(&our_version()?).await? else {
             return Ok(None);
         };
+        if let Err(e) = verify(msi_path(&version)?, version.clone(), Revocation::Offline).await {
+            delete_downloads().await?;
+            return Err(e);
+        }
 
         anyhow::Ok(Some(install_update(&version)?))
     }
@@ -428,6 +432,13 @@ pub(crate) async fn check_for_updates(
             return;
         }
     };
+    if let Some(old_dir) = known_dirs::tunnel_service_config().map(|dir| dir.join("update")) {
+        match tokio::fs::remove_dir_all(&old_dir).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::debug!("Failed to delete `{}`: {e}", old_dir.display()),
+        }
+    }
     let downloaded = delete_stale_downloads(&ours)
         .await
         .inspect_err(|e| tracing::debug!("Failed to delete stale updates: {e:#}"))
@@ -596,14 +607,35 @@ fn is_msiexec_log(name: &std::ffi::OsStr) -> bool {
         .is_some_and(|name| name.starts_with("msiexec.") && name.ends_with(".log"))
 }
 
-/// Only `LocalSystem` and Administrators can write below the Tunnel service's config dir,
-/// so an MSI in here cannot be swapped between verifying and installing it.
 fn update_dir() -> Result<PathBuf> {
-    let dir = known_dirs::tunnel_service_config()
-        .context("Failed to find the Tunnel service config dir")?
-        .join("update");
+    known_dirs::platform::tunnel_service_updates().context("Failed to find the update dir")
+}
 
-    Ok(dir)
+/// Creates the update dir writable only by `LocalSystem` and Administrators,
+/// so an MSI in there cannot be swapped between verifying and installing it.
+fn create_update_dir(dir: &std::path::Path) -> Result<()> {
+    std::fs::create_dir(dir).with_context(|| format!("Failed to create `{}`", dir.display()))?;
+    ensure_trusted_update_dir(dir)?;
+    windows_security::SecurityDescriptor::from_sddl("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")?
+        .apply_to_path(dir)
+        .context("Failed to set permissions on the update dir")?;
+    // Users could add entries before the DACL above was in place.
+    anyhow::ensure!(
+        std::fs::read_dir(dir)?.next().is_none(),
+        "`{}` is not empty",
+        dir.display()
+    );
+
+    Ok(())
+}
+
+/// Fails if the update dir or `dev.firezone.client` is a link or was created by a user.
+fn ensure_trusted_update_dir(dir: &std::path::Path) -> Result<()> {
+    for path in dir.ancestors().take(2) {
+        bin_shared::windows::ensure_trusted_owner(path)?;
+    }
+
+    Ok(())
 }
 
 fn msi_path(version: &Version) -> Result<PathBuf> {
@@ -620,6 +652,7 @@ async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("Failed to read `{}`", dir.display())),
     };
+    ensure_trusted_update_dir(&dir)?;
 
     let mut newer = None;
     while let Some(entry) = entries.next_entry().await? {
@@ -642,7 +675,7 @@ async fn delete_stale_downloads(ours: &Version) -> Result<Option<Version>> {
 
 /// Downloads the MSI of `version` unless it is already there.
 ///
-/// Only a verified download gets the name of the MSI, so there is no need to verify it again.
+/// Only a verified download gets the name of the MSI.
 async fn download_update(version: &Version) -> Result<()> {
     let msi = msi_path(version)?;
     if matches!(tokio::fs::try_exists(&msi).await, Ok(true)) {
@@ -652,16 +685,16 @@ async fn download_update(version: &Version) -> Result<()> {
 
     delete_downloads().await?;
     let dir = update_dir()?;
-    tokio::fs::create_dir(&dir)
+    tokio::task::spawn_blocking(move || create_update_dir(&dir))
         .await
-        .with_context(|| format!("Failed to create `{}`", dir.display()))?;
+        .context("Failed to join task creating the update dir")??;
 
     let url = updates::download_url(version)?;
     let partial = msi.with_extension("msi.partial");
     download(&url, &partial)
         .await
         .with_context(|| format!("Failed to download `{url}`"))?;
-    if let Err(e) = verify(partial.clone(), version.clone()).await {
+    if let Err(e) = verify(partial.clone(), version.clone(), Revocation::Online).await {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(e);
     }
@@ -685,9 +718,16 @@ async fn delete_downloads() -> Result<()> {
     Ok(())
 }
 
-async fn verify(msi: PathBuf, version: Version) -> Result<()> {
+/// Whether checking the signature may fetch revocation lists from the network.
+#[derive(Clone, Copy)]
+enum Revocation {
+    Online,
+    Offline,
+}
+
+async fn verify(msi: PathBuf, version: Version, revocation: Revocation) -> Result<()> {
     tokio::task::spawn_blocking(move || {
-        verify_signature(&msi)
+        verify_signature(&msi, revocation)
             .with_context(|| format!("Failed to verify signature of `{}`", msi.display()))?;
         verify_msi_properties(&msi, &version)
             .with_context(|| format!("Failed to verify properties of `{}`", msi.display()))?;
@@ -723,7 +763,7 @@ async fn download(url: &url::Url, path: &std::path::Path) -> Result<()> {
 }
 
 /// Checks that the file has a valid Authenticode signature from Firezone's certificate.
-fn verify_signature(path: &std::path::Path) -> Result<()> {
+fn verify_signature(path: &std::path::Path, revocation: Revocation) -> Result<()> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows::{
         Win32::{
@@ -734,10 +774,11 @@ fn verify_signature(path: &std::path::Path) -> Result<()> {
                     CertNameToStrW, X509_ASN_ENCODING,
                 },
                 WinTrust::{
-                    WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE,
-                    WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, WTD_REVOKE_WHOLECHAIN,
-                    WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
-                    WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain,
+                    WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
+                    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE,
+                    WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, WTD_REVOKE_NONE,
+                    WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
+                    WTD_UI_NONE, WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain,
                     WTHelperProvDataFromStateData, WinVerifyTrust,
                 },
             },
@@ -758,13 +799,20 @@ fn verify_signature(path: &std::path::Path) -> Result<()> {
         pcwszFilePath: PCWSTR(path.as_ptr()),
         ..Default::default()
     };
+    let (revocation_checks, provider_flags) = match revocation {
+        Revocation::Online => (
+            WTD_REVOKE_WHOLECHAIN,
+            WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
+        ),
+        Revocation::Offline => (WTD_REVOKE_NONE, WTD_CACHE_ONLY_URL_RETRIEVAL),
+    };
     let mut data = WINTRUST_DATA {
         cbStruct: size_of::<WINTRUST_DATA>() as u32,
         dwUIChoice: WTD_UI_NONE,
-        fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
+        fdwRevocationChecks: revocation_checks,
         dwUnionChoice: WTD_CHOICE_FILE,
         dwStateAction: WTD_STATEACTION_VERIFY,
-        dwProvFlags: WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
+        dwProvFlags: provider_flags,
         Anonymous: WINTRUST_DATA_0 {
             pFile: &mut file_info,
         },
@@ -903,7 +951,7 @@ mod tests {
     fn rejects_unsigned_file() {
         let unsigned = std::env::current_exe().unwrap();
 
-        let error = verify_signature(&unsigned).unwrap_err();
+        let error = verify_signature(&unsigned, Revocation::Online).unwrap_err();
 
         assert!(
             error.to_string().contains("`WinVerifyTrust` failed"),
@@ -917,7 +965,7 @@ mod tests {
         let edge = PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap())
             .join(r"Microsoft\Edge\Application\msedge.exe");
 
-        let error = verify_signature(&edge).unwrap_err();
+        let error = verify_signature(&edge, Revocation::Online).unwrap_err();
 
         assert!(
             error.to_string().contains("instead of Firezone"),
