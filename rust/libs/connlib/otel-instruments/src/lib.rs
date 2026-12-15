@@ -259,7 +259,6 @@ pub fn uro_first_coalesced_duration() -> Histogram<f64> {
 #[strum(serialize_all = "snake_case")]
 pub enum ResetReason {
     NetworkChanged,
-    ResumedFromSleep,
     RequestedByUser,
     /// The event loop ran so late that the system was likely asleep without telling us.
     EventLoopLate {
@@ -273,7 +272,6 @@ impl fmt::Display for ResetReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NetworkChanged => write!(f, "network changed"),
-            Self::ResumedFromSleep => write!(f, "resumed from sleep"),
             Self::RequestedByUser => write!(f, "requested by user"),
             Self::EventLoopLate { late_by } => write!(f, "event loop ran {late_by:.0?} late"),
             Self::SocketTaken => write!(f, "socket is taken by another device"),

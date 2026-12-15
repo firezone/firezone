@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
-    DnsControlMethod, DnsController, ResumeNotifier, TunDeviceManager,
+    DnsControlMethod, DnsController, TunDeviceManager,
     device_id::{self, DeviceId},
     device_info,
     platform::{UdpSocketFactory, tcp_socket_factory},
@@ -294,7 +294,6 @@ struct Handler<'a> {
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
-    resume_notifier: ResumeNotifier,
     update_downloaded: BoxStream<'static, semver::Version>,
 }
 
@@ -465,7 +464,6 @@ enum Event {
     Terminate,
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
-    Resumed(Result<()>),
     UpdateDownloaded(semver::Version),
 }
 
@@ -514,11 +512,6 @@ impl<'a> Handler<'a> {
             .await
             .context("Failed to initialize network change monitor")?
             .boxed();
-        // Missing resumes only costs us a slower recovery, so don't fail the session over it.
-        let resume_notifier = bin_shared::new_resume_notifier()
-            .await
-            .inspect_err(|e| tracing::warn!("Failed to initialize resume monitor: {e:#}"))
-            .unwrap_or_default();
 
         let advanced_settings = load_advanced_settings()
             .inspect_err(|e| {
@@ -576,7 +569,6 @@ impl<'a> Handler<'a> {
             tun_device,
             dns_notifier,
             network_notifier,
-            resume_notifier,
             update_downloaded: tokio_stream::wrappers::WatchStream::new(update_downloaded)
                 .filter_map(std::future::ready)
                 .boxed(),
@@ -645,13 +637,9 @@ impl<'a> Handler<'a> {
                 Event::DnsChanged(Err(e)) => {
                     tracing::warn!("Error while listening for DNS change events: {e:#}")
                 }
-                Event::Resumed(Err(e)) => {
-                    tracing::warn!("Error while listening for resume events: {e:#}")
-                }
                 Event::NetworkChanged(Ok(())) => {
                     self.reset_session(ResetReason::NetworkChanged).await
                 }
-                Event::Resumed(Ok(())) => self.reset_session(ResetReason::ResumedFromSleep).await,
                 Event::UpdateDownloaded(version) => {
                     if let Err(e) = self.send_ipc(ServerMsg::UpdateDownloaded(version)).await {
                         tracing::debug!("{e:#}");
@@ -728,10 +716,6 @@ impl<'a> Handler<'a> {
 
         if let Poll::Ready(Some(result)) = self.dns_notifier.poll_next_unpin(cx) {
             return Poll::Ready(Event::DnsChanged(result));
-        }
-
-        if let Poll::Ready(Some(result)) = self.resume_notifier.poll_next_unpin(cx) {
-            return Poll::Ready(Event::Resumed(result));
         }
 
         if let Poll::Ready(Some(version)) = self.update_downloaded.poll_next_unpin(cx) {
