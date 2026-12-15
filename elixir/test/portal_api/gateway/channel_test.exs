@@ -3988,52 +3988,17 @@ assert site_ids == [site.id]
       refute Map.has_key?(reply, :ice_credentials)
     end
 
-    test "fails the client's request when the gateway rejected its key", ctx do
-      socket = join_device_psk_channel(ctx)
-      ref = send_device_authorize(socket, ctx)
-      assert_push "authorize_flow", %{ref: signed_ref}
-
-      push_ref = push(socket, "flow_authorized", %{"ref" => signed_ref})
-      assert_reply push_ref, :ok
-
-      assert_receive {:authorization_failed, ^ref, failure}
-      assert failure == %{receiver_id: ctx.gateway.id, resource_id: ctx.resource.id, reason: :psk_rejected}
-      refute_received {:authorized, _, _}
-    end
-
-    test "fails the client's request when the gateway's key is malformed", ctx do
-      socket = join_device_psk_channel(ctx)
-      ref = send_device_authorize(socket, ctx)
-      assert_push "authorize_flow", %{ref: signed_ref}
-
-      push_ref = push(socket, "flow_authorized", %{"ref" => signed_ref, "psk_public_key" => "not a key"})
-      assert_reply push_ref, :error, %{reason: :invalid_psk_public_key}
-
-      assert_receive {:authorization_failed, ^ref, %{reason: :psk_rejected}}
-      refute_received {:authorized, _, _}
-    end
-
-    test "counts the failures", ctx do
-      test_pid = self()
-      handler_id = "test-authorization-failed-#{System.unique_integer([:positive])}"
-
-      :telemetry.attach(
-        handler_id,
-        [:portal, :authorization, :failed],
-        fn _event, _measurements, metadata, _config -> send(test_pid, {:authorization_failed_event, self(), metadata}) end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach(handler_id) end)
-
+    test "ignores an acknowledgement without a valid key", ctx do
       socket = join_device_psk_channel(ctx)
       send_device_authorize(socket, ctx)
       assert_push "authorize_flow", %{ref: signed_ref}
-      push_ref = push(socket, "flow_authorized", %{"ref" => signed_ref})
-      assert_reply push_ref, :ok
 
-      channel_pid = socket.channel_pid
-      assert_receive {:authorization_failed_event, ^channel_pid, %{receiver: :gateway, reason: :psk_rejected}}
+      for payload <- [%{"ref" => signed_ref}, %{"ref" => signed_ref, "psk_public_key" => "not a key"}] do
+        push_ref = push(socket, "flow_authorized", payload)
+        assert_reply push_ref, :error, %{reason: :invalid_psk_public_key}
+      end
+
+      refute_received {:authorized, _, _}
     end
 
     test "falls back to the portal's secrets when anything rules out device mode", ctx do

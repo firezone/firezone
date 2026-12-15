@@ -112,19 +112,6 @@ defmodule PortalAPI.Protocol.AuthorizationsTest do
     end
   end
 
-  describe "fail/4" do
-    test "tells the initiator which receiver failed which resource, and why" do
-      ref = make_ref()
-      receiver = %Device{id: Ecto.UUID.generate(), type: :gateway}
-      resource_id = Ecto.UUID.generate()
-
-      assert :ok = Authorizations.fail(self(), ref, receiver, %{resource_id: resource_id, reason: :psk_rejected})
-
-      assert_received {:authorization_failed, ^ref, failure}
-      assert failure == %{receiver_id: receiver.id, resource_id: resource_id, reason: :psk_rejected}
-    end
-  end
-
   describe "endpoint/1" do
     test "names plain WebSocket and Phoenix channel connections" do
       assert Authorizations.endpoint(%Socket{assigns: %{protocol_version: 4}}) == "client/v4/websocket"

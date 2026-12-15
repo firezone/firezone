@@ -630,7 +630,7 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :offline}
     end
 
-    test "the initiator gets access_denied for a malformed PSK public key", %{
+    test "drops a request with a malformed PSK public key", %{
       account: account,
       actor: actor,
       subject: subject,
@@ -650,8 +650,7 @@ defmodule PortalAPI.Device.ChannelTest do
         "psk_public_key" => "short"
       })
 
-      resource_id = resource.id
-      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :invalid_psk_public_key}
+      refute_push "access_denied", _, 100
     end
 
     test "the initiator gets access_denied for an invalid resource id", %{account: account, subject: subject} do
@@ -751,33 +750,20 @@ defmodule PortalAPI.Device.ChannelTest do
       refute Map.has_key?(created, :preshared_key)
     end
 
-    test "the initiator gets access_denied when the serving device rejected its key", ctx do
+    test "the initiator is not told when the serving device acknowledges without a valid key", ctx do
       initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
       assert_push "init", _
 
       request_access(initiator_socket, ctx.resource, @initiator_key)
       assert_push "authorize_peer", %{ref: signed_ref}
 
-      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => signed_ref})
-      assert_reply reply_ref, :ok
+      for payload <- [%{"ref" => signed_ref}, %{"ref" => signed_ref, "psk_public_key" => "short"}] do
+        reply_ref = push(ctx.serving_socket, "peer_authorized", payload)
+        assert_reply reply_ref, :error, %{reason: :invalid_psk_public_key}
+      end
 
-      resource_id = ctx.resource.id
-      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :psk_rejected}
+      refute_push "access_denied", _, 100
       refute_push "access_granted", _
-    end
-
-    test "the initiator gets access_denied when the serving device's key is malformed", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
-      assert_push "init", _
-
-      request_access(initiator_socket, ctx.resource, @initiator_key)
-      assert_push "authorize_peer", %{ref: signed_ref}
-
-      reply_ref = push(ctx.serving_socket, "peer_authorized", %{"ref" => signed_ref, "psk_public_key" => "short"})
-      assert_reply reply_ref, :error, %{reason: :invalid_psk_public_key}
-
-      resource_id = ctx.resource.id
-      assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :psk_rejected}
     end
 
     test "falls back to the portal's secrets when the initiator lacks version 1", ctx do
@@ -970,22 +956,6 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "access_granted", access_granted
       assert_matches_fixture("access_granted", access_granted, "access_granted.device_v1")
       assert access_granted.peer.psk_public_key == peer_authorized["psk_public_key"]
-    end
-
-    test "a rejected key matches the psk_rejected fixture", ctx do
-      initiator_socket = join_channel(ctx.initiator, ctx.initiator_subject, device_psk_versions: MapSet.new([1]))
-      assert_push "init", _
-
-      push(initiator_socket, "request_access", fixture_payload("request_access") |> Map.put("resource_ids", [ctx.resource.id]))
-      assert_push "authorize_peer", %{ref: signed_ref}
-
-      rejected = fixture_payload("peer_authorized.device_v1_rejected") |> Map.put("ref", signed_ref)
-      reply_ref = push(ctx.serving_socket, "peer_authorized", rejected)
-      assert_reply reply_ref, :ok
-
-      assert_push "access_denied", access_denied
-      assert_matches_fixture("access_denied", access_denied, "access_denied.psk_rejected")
-      assert access_denied.resource_id == ctx.resource.id
     end
 
     test "portal mode matches the portal fixtures", ctx do
