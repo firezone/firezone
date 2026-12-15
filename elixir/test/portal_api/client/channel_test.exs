@@ -816,6 +816,24 @@ defmodule PortalAPI.Client.ChannelTest do
       assert claims["device_id"] == client.id
     end
 
+    test "labels every client of an account when an account-scoped rule asks to", %{
+      account: account,
+      actor: actor,
+      client: client,
+      subject: subject
+    } do
+      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      metrics_rule_fixture(match: %{"account_id" => account.id}, label_devices: true)
+      join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+
+      assert_push "init", _init_payload
+      assert_push "metrics_config", %{patterns: ["*"], token: token}
+
+      claims = JOSE.JWT.peek_payload(token).fields
+      assert claims["label_devices"] == true
+      assert claims["actor_id"] == actor.id
+    end
+
     test "pushes the metrics config when a rule that matched or matches the client changes", %{
       account: account,
       actor: actor,
