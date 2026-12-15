@@ -23,6 +23,20 @@ defmodule Portal.MetricsRuleTest do
                export_interval_secs: ["must be greater than or equal to 10"]
              }
     end
+
+    test "labels devices only for rules matching an account, actor or device" do
+      for match <- [%{}, %{"plan" => "team", "device_type" => "client"}] do
+        assert errors_on(rule_changeset(%{match: match, label_devices: true})) == %{
+                 label_devices: ["requires matching an account, actor or device"]
+               }
+      end
+
+      for attribute <- ["account_id", "actor_id", "device_id"] do
+        assert rule_changeset(%{match: %{attribute => Ecto.UUID.generate()}, label_devices: true}).valid?
+      end
+
+      assert rule_changeset(%{match: %{}, label_devices: false}).valid?
+    end
   end
 
   describe "list_matching/1" do
@@ -52,9 +66,10 @@ defmodule Portal.MetricsRuleTest do
     end
   end
 
-  test "labels_devices?/1 holds for rules targeting a single device or actor" do
+  test "labels_devices?/1 holds for rules targeting a single device or actor, or setting label_devices" do
     assert MetricsRule.labels_devices?(%MetricsRule{match: %{"device_id" => Ecto.UUID.generate()}})
     assert MetricsRule.labels_devices?(%MetricsRule{match: %{"actor_id" => Ecto.UUID.generate(), "plan" => "team"}})
+    assert MetricsRule.labels_devices?(%MetricsRule{match: %{"account_id" => Ecto.UUID.generate()}, label_devices: true})
     refute MetricsRule.labels_devices?(%MetricsRule{match: %{}})
     refute MetricsRule.labels_devices?(%MetricsRule{match: %{"plan" => "team", "device_type" => "client"}})
     refute MetricsRule.labels_devices?(%MetricsRule{match: %{"account_id" => Ecto.UUID.generate()}})
@@ -99,7 +114,7 @@ defmodule Portal.MetricsRuleTest do
 
   defp rule_changeset(attrs) do
     %MetricsRule{}
-    |> Ecto.Changeset.cast(Map.merge(%{patterns: ["*"]}, attrs), [:match, :patterns, :export_interval_secs])
+    |> Ecto.Changeset.cast(Map.merge(%{patterns: ["*"]}, attrs), [:match, :patterns, :export_interval_secs, :label_devices])
     |> MetricsRule.changeset()
   end
 end
