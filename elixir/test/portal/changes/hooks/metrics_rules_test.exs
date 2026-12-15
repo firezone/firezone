@@ -6,7 +6,8 @@ defmodule Portal.Changes.Hooks.MetricsRulesTest do
   @data %{
     "id" => "00000000-0000-0000-0000-000000000000",
     "match" => %{"account_id" => "00000000-0000-0000-0000-000000000001"},
-    "patterns" => ["a"]
+    "patterns" => ["a"],
+    "label_devices" => true
   }
 
   setup do
@@ -19,7 +20,11 @@ defmodule Portal.Changes.Hooks.MetricsRulesTest do
     assert_receive %Change{
       op: :insert,
       lsn: 0,
-      struct: %MetricsRule{match: %{"account_id" => "00000000-0000-0000-0000-000000000001"}, patterns: ["a"]}
+      struct: %MetricsRule{
+        match: %{"account_id" => "00000000-0000-0000-0000-000000000001"},
+        patterns: ["a"],
+        label_devices: true
+      }
     }
   end
 

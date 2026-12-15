@@ -3,7 +3,8 @@ defmodule Portal.MetricsRule do
   Metric name patterns that the Clients and Gateways whose attributes contain
   all of `match` export until `expires_at`. A device exports the union of the
   patterns of its rules, at the shortest export interval they set, and labelled
-  with the device if any of them targets a single device or actor.
+  with the device if any of them targets a single device or actor, or sets
+  `label_devices`.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -12,6 +13,9 @@ defmodule Portal.MetricsRule do
   @type t :: %__MODULE__{}
 
   @attributes ~w[plan account_id actor_id device_id device_type]
+
+  # Labelling rules stay within one account, so none labels the whole fleet.
+  @labelling_attributes ~w[account_id actor_id device_id]
 
   # The shortest interval Clients and Gateways accept.
   @min_export_interval_secs 10
@@ -24,6 +28,7 @@ defmodule Portal.MetricsRule do
     field :patterns, {:array, :string}
     field :export_interval_secs, :integer
     field :expires_at, :utc_datetime_usec
+    field :label_devices, :boolean, default: false
 
     timestamps()
   end
@@ -38,6 +43,17 @@ defmodule Portal.MetricsRule do
         do: [],
         else: [match: "may only map #{Enum.join(@attributes, ", ")} to strings"]
     end)
+    |> validate_labelling()
+  end
+
+  defp validate_labelling(changeset) do
+    match = get_field(changeset, :match) || %{}
+
+    if get_field(changeset, :label_devices) and not Enum.any?(@labelling_attributes, &Map.has_key?(match, &1)) do
+      add_error(changeset, :label_devices, "requires matching an account, actor or device")
+    else
+      changeset
+    end
   end
 
   defp valid_condition?({attribute, value}), do: attribute in @attributes and is_binary(value)
@@ -59,10 +75,12 @@ defmodule Portal.MetricsRule do
 
   @doc """
   Whether the devices `rule` matches export metrics labelled with the device.
-  Only rules targeting a single device or actor do, so labels stay few.
+  Rules targeting a single device or actor always do, and `label_devices`
+  extends that to rules targeting an account.
   """
   @spec labels_devices?(t()) :: boolean()
-  def labels_devices?(%__MODULE__{match: match}), do: Map.has_key?(match, "device_id") or Map.has_key?(match, "actor_id")
+  def labels_devices?(%__MODULE__{match: match, label_devices: label_devices}),
+    do: label_devices or Map.has_key?(match, "device_id") or Map.has_key?(match, "actor_id")
 
   @spec matches?(t(), %{String.t() => String.t()}) :: boolean()
   def matches?(%__MODULE__{match: match}, attributes) do

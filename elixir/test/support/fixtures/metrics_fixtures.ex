@@ -9,7 +9,8 @@ defmodule Portal.MetricsFixtures do
       :match,
       :patterns,
       :export_interval_secs,
-      :expires_at
+      :expires_at,
+      :label_devices
     ])
     |> Portal.MetricsRule.changeset()
     |> Portal.Repo.insert!()
