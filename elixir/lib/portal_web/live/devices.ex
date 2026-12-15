@@ -1055,7 +1055,7 @@ defmodule PortalWeb.Devices do
             {:ok, SiteDevice.t()} | {:error, term()}
     def put_device_in_site(%Device{} = device, site_id, subject) do
       Safe.transact(fn ->
-        with {:ok, device} <- fetch_device_v1(device, subject),
+        with {:ok, device} <- fetch_device_v3(device, subject),
              {:ok, site} <- fetch_site(site_id, subject) do
           %SiteDevice{account_id: device.account_id, site_id: site.id, device_id: device.id}
           |> change()
@@ -1558,13 +1558,13 @@ defmodule PortalWeb.Devices do
     defp provider_type_rank(:sophos), do: 5
 
     # Only a device from a 1.7 or later binary, which has no type, can serve a site.
-    defp fetch_device_v1(device, subject) do
+    defp fetch_device_v3(device, subject) do
       from(d in Device, as: :devices, where: d.id == ^device.id and is_nil(d.type), lock: "FOR UPDATE")
       |> Safe.scoped(subject)
       |> Safe.one()
       |> case do
         %Device{} = device -> {:ok, device}
-        nil -> {:error, :not_device_v1}
+        nil -> {:error, :not_device_v3}
         {:error, reason} -> {:error, reason}
       end
     end

@@ -381,7 +381,7 @@ defmodule PortalWeb.Devices.Components do
               account={@account}
               site={@site_assignment.site}
               sites={@site_assignment.sites}
-              device_v1?={is_nil(@device.type)}
+              device_v3?={is_nil(@device.type)}
             />
             <.device_section :if={@device.type != :gateway} account={@account} device={@device} />
             <.device_certificate_section
@@ -652,7 +652,7 @@ defmodule PortalWeb.Devices.Components do
   attr :account, :any, required: true
   attr :site, :any, default: nil
   attr :sites, :list, default: []
-  attr :device_v1?, :boolean, default: false
+  attr :device_v3?, :boolean, default: false
 
   def device_site_section(assigns) do
     assigns = assign(assigns, :form, to_form(%{"site_id" => ""}, as: :site_device))
@@ -676,10 +676,10 @@ defmodule PortalWeb.Devices.Components do
         </Form.button>
       </div>
       <div :if={is_nil(@site)}>
-        <p :if={@device_v1?} class="mb-2 text-xs text-subtle">
+        <p :if={@device_v3?} class="mb-2 text-xs text-subtle">
           This device serves the resources of the site you add it to.
         </p>
-        <p :if={not @device_v1?} class="mb-2 text-xs text-warning">
+        <p :if={not @device_v3?} class="mb-2 text-xs text-warning">
           Update to the latest Firezone client to route for a site.
         </p>
         <.form
@@ -693,9 +693,9 @@ defmodule PortalWeb.Devices.Components do
             type="select"
             prompt="Select a site"
             options={Enum.map(@sites, &{&1.name, &1.id})}
-            disabled={not @device_v1?}
+            disabled={not @device_v3?}
           />
-          <Form.button type="submit" size="sm" style="primary" disabled={not @device_v1?}>
+          <Form.button type="submit" size="sm" style="primary" disabled={not @device_v3?}>
             Add to site
           </Form.button>
         </.form>

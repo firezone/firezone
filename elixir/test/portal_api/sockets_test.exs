@@ -20,6 +20,13 @@ defmodule PortalAPI.SocketsTest do
       end
     end
 
+    test "is the version in the path of the device socket" do
+      assert {"/device/v3", PortalAPI.Device.Socket, _opts} =
+               List.keyfind(PortalAPI.Endpoint.__sockets__(), "/device/v3", 0)
+
+      assert Sockets.protocol_version(PortalAPI.Device.V3.Channel) == 3
+    end
+
     test "is 1 for an unversioned module" do
       assert Sockets.protocol_version(PortalAPI.Client.Channel) == 1
     end

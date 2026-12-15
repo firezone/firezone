@@ -1,6 +1,6 @@
-defmodule PortalAPI.Device.V1.Channel do
+defmodule PortalAPI.Device.V3.Channel do
   @moduledoc """
-  The `/device/v1` protocol: one message set for a device that reaches resources and serves
+  The `/device/v3` protocol: one message set for a device that reaches resources and serves
   the resources of the sites it is in.
 
   Peers are named by `device_id`, never by kind. The receiving side of a connection gets
@@ -56,7 +56,7 @@ defmodule PortalAPI.Device.V1.Channel do
 
     {:ok,
      assign(socket,
-       protocol_version: 3,
+       protocol_version: PortalAPI.Sockets.protocol_version(__MODULE__),
        protocol_extension: __MODULE__,
        served_site_ids: Database.served_site_ids(socket.assigns.client)
      )}
@@ -104,7 +104,7 @@ defmodule PortalAPI.Device.V1.Channel do
     {:noreply, socket}
   end
 
-  # Every `/device/v1` binary handles a peer's new key, whatever version it reports.
+  # Every `/device/v3` binary handles a peer's new key, whatever version it reports.
   def handle_info({:public_key_changed, type, device_id, public_key}, socket) do
     payload =
       case type do
@@ -278,7 +278,7 @@ defmodule PortalAPI.Device.V1.Channel do
   def encode(event, payload, _context), do: {event, payload}
 
   @doc false
-  def extend_presence_meta(_socket, meta), do: Map.put(meta, :device_v1, true)
+  def extend_presence_meta(_socket, meta), do: Map.put(meta, :device_v3, true)
 
   defp serve_only_after_join(socket) do
     device = socket.assigns.client
@@ -636,7 +636,7 @@ defmodule PortalAPI.Device.V1.Channel do
 
   defp checks_client_senders?(account_id, peer_id) do
     case Presence.Devices.Account.get(account_id, peer_id) do
-      %{metas: [meta | _]} -> meta.type == :gateway or Map.get(meta, :device_v1, false)
+      %{metas: [meta | _]} -> meta.type == :gateway or Map.get(meta, :device_v3, false)
       _ -> false
     end
   end

@@ -134,7 +134,7 @@ defmodule PortalAPI.Endpoint do
     ],
     longpoll: false
 
-  socket "/device/v1", PortalAPI.Device.Socket,
+  socket "/device/v3", PortalAPI.Device.Socket,
     websocket: [
       check_origin: :conn,
       serializer: @serializer,

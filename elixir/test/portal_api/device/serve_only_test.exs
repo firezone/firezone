@@ -76,7 +76,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       device_id = socket.assigns.client.id
       assert %{metas: [meta | _]} = Presence.Devices.Account.get(account.id, device_id)
       assert meta.type == :gateway
-      assert meta.device_v1
+      assert meta.device_v3
       assert meta.site_ids == [site.id]
       assert meta.capabilities == []
       assert {meta.proto_min, meta.proto_max} == {3, 5}
@@ -104,7 +104,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       {:ok, socket} = connect_gateway(token)
       Repo.update!(Ecto.Changeset.change(account, is_disabled: true))
 
-      assert {:shutdown, _} = catch_exit(subscribe_and_join(socket, PortalAPI.Device.V1.Channel, "device"))
+      assert {:shutdown, _} = catch_exit(subscribe_and_join(socket, PortalAPI.Device.V3.Channel, "device"))
 
       assert_push "disconnect", %{reason: "token_expired"}
       refute_push "init", _
@@ -363,7 +363,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
 
   defp join_gateway(token) do
     {:ok, socket} = connect_gateway(token)
-    {:ok, _reply, socket} = subscribe_and_join(socket, PortalAPI.Device.V1.Channel, "device")
+    {:ok, _reply, socket} = subscribe_and_join(socket, PortalAPI.Device.V3.Channel, "device")
     socket
   end
 
