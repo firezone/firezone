@@ -88,7 +88,9 @@ impl Gui {
                 return;
             }
 
-            ctx.launch_window(window_config());
+            if let Err(e) = ctx.launch_window(window_config()) {
+                tracing::error!("Failed to open window: {e}");
+            }
         });
     }
 
@@ -457,7 +459,12 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             let _ = ready_tx.send(proxy);
         });
 
-    launch(launch_config);
+    match try_launch(launch_config) {
+        Ok(()) => {}
+        Err(LaunchError::Panic(payload)) => std::panic::resume_unwind(payload),
+        // `LaunchError` is not `Send + Sync`, so it cannot be wrapped by `anyhow` directly.
+        Err(e) => return Err(anyhow::anyhow!("{e}").context("Failed to run GUI")),
+    }
 
     // Wait until the controller task finishes.
     rt.block_on(async move {
