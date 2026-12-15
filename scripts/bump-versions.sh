@@ -24,7 +24,7 @@ current_android_client_version="1.5.19"
 next_android_client_version="1.6.0"
 
 current_gui_client_version="1.5.22"
-next_gui_client_version="1.6.0"
+next_gui_client_version="1.5.23"
 
 current_headless_client_version="1.5.17"
 next_headless_client_version="1.6.0"
