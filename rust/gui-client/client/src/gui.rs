@@ -461,7 +461,15 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
 
     match try_launch(launch_config) {
         Ok(()) => {}
-        Err(LaunchError::Panic(payload)) => std::panic::resume_unwind(payload),
+        Err(LaunchError::Panic(payload)) => {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic payload");
+
+            return Err(anyhow::anyhow!("GUI panicked: {msg}").context("Failed to run GUI"));
+        }
         // `LaunchError` is not `Send + Sync`, so it cannot be wrapped by `anyhow` directly.
         Err(e) => return Err(anyhow::anyhow!("{e}").context("Failed to run GUI")),
     }
