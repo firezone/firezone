@@ -691,26 +691,26 @@ impl Network {
             password: format!("gateway-password-{index}"),
         };
 
-        gateway.create_authorization(
-            gateway::Client {
-                id: client_id(index),
-                public_key: client.public_key().into(),
-                preshared_key: None,
-                psk_public_key: None,
-                ipv4: tun.v4,
-                ipv6: tun.v6,
-            },
-            PeerSecrets::Portal {
-                preshared_key: preshared_key(),
-                local: gateway_ice.clone(),
-                remote: client_ice.clone(),
-            },
-            None,
-            serde_json::from_value(self.resource.description()).unwrap(),
-            self.connectivity.frostlink(),
-            now,
-            ingest_token(),
-        );
+        gateway
+            .create_authorization(
+                gateway::Client {
+                    id: client_id(index),
+                    public_key: client.public_key().into(),
+                    ipv4: tun.v4,
+                    ipv6: tun.v6,
+                },
+                PeerSecrets::Portal {
+                    preshared_key: preshared_key(),
+                    local: gateway_ice.clone(),
+                    remote: client_ice.clone(),
+                },
+                None,
+                serde_json::from_value(self.resource.description()).unwrap(),
+                self.connectivity.frostlink(),
+                now,
+                ingest_token(),
+            )
+            .unwrap();
         client
             .handle_resource_access_authorized(
                 self.resource.id(),

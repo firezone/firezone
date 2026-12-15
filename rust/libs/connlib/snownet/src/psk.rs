@@ -8,7 +8,7 @@
 //! This is version 1 of the derivation. Released binaries depend on it staying exactly as it is;
 //! a change needs a new version.
 
-use std::{cmp::Ordering, fmt, ops::Range};
+use std::{cmp::Ordering, ops::Range};
 
 use aws_lc_rs::hkdf;
 use zeroize::Zeroizing;
@@ -19,18 +19,24 @@ const PSK_SALT: &[u8] = b"firezone-wg-psk-dh-v1";
 const ICE_SALT: &[u8] = b"firezone-ice-v1";
 
 /// A device's public key for deriving preshared keys with its peers.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PskPublicKey(pub [u8; 32]);
 
-impl fmt::Debug for PskPublicKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("PskPublicKey(..)")
-    }
+/// The secrets for a connection to a peer.
+pub enum Secrets {
+    /// The preshared key and both ICE credentials, handed out by the portal.
+    Portal {
+        preshared_key: sanstun::StaticSecret,
+        local: Credentials,
+        remote: Credentials,
+    },
+    /// The peer's PSK public key, from which both sides derive the rest.
+    DeviceV1 { peer_psk_public_key: PskPublicKey },
 }
 
 /// How a connection's preshared key and ICE credentials were made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PskMode {
+pub(crate) enum PskMode {
     /// Handed out by the portal.
     Portal,
     /// Derived by both devices, with version 1 of the derivation.
@@ -52,17 +58,22 @@ pub enum PskError {
     NonContributory,
     #[error("both sides have the same WireGuard key")]
     SameKey,
-    #[error("failed to derive the key material")]
-    Derivation,
 }
 
-/// Derives the preshared key and the (local, remote) ICE credentials for a peer.
+/// The preshared key and ICE credentials derived for a connection to a peer.
+pub(crate) struct Derived {
+    pub(crate) preshared_key: sanstun::StaticSecret,
+    pub(crate) local: Credentials,
+    pub(crate) remote: Credentials,
+}
+
+/// Derives the preshared key and the ICE credentials for a peer.
 pub(crate) fn derive(
     own_secret: &x25519_dalek::StaticSecret,
     own_wg: sanstun::PublicKey,
     peer_wg: sanstun::PublicKey,
     peer_psk_public_key: PskPublicKey,
-) -> Result<(sanstun::StaticSecret, Credentials, Credentials), PskError> {
+) -> Result<Derived, PskError> {
     let own_is_lower = match own_wg.as_bytes().cmp(peer_wg.as_bytes()) {
         Ordering::Less => true,
         Ordering::Greater => false,
@@ -87,16 +98,16 @@ pub(crate) fn derive(
         PSK_SALT,
         shared.as_bytes(),
         &[lower_wg, higher_wg, lower_dh, higher_dh],
-    )?;
-    let ice = hkdf_sha256(ICE_SALT, &psk[..], &[lower_wg, higher_wg])?;
+    );
+    let ice = hkdf_sha256(ICE_SALT, &psk[..], &[lower_wg, higher_wg]);
     let text = Zeroizing::new(
         data_encoding::BASE32_NOPAD
             .encode(&ice[..])
             .to_ascii_lowercase(),
     );
 
-    let lower = credentials(&text, 0..4, 4..26)?;
-    let higher = credentials(&text, 26..30, 30..52)?;
+    let lower = credentials(&text, 0..4, 4..26);
+    let higher = credentials(&text, 26..30, 30..52);
 
     let (local, remote) = if own_is_lower {
         (lower, higher)
@@ -104,40 +115,38 @@ pub(crate) fn derive(
         (higher, lower)
     };
 
-    Ok((sanstun::StaticSecret::from(psk), local, remote))
+    Ok(Derived {
+        preshared_key: sanstun::StaticSecret::from(psk),
+        local,
+        remote,
+    })
 }
 
-fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[&[u8]]) -> Result<Zeroizing<[u8; 32]>, PskError> {
+fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[&[u8]]) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);
 
     hkdf::Salt::new(hkdf::HKDF_SHA256, salt)
         .extract(ikm)
         .expand(info, hkdf::HKDF_SHA256)
         .and_then(|okm| okm.fill(&mut out[..]))
-        .map_err(|_| PskError::Derivation)?;
+        .expect("32 bytes are within HKDF-SHA256's output limit");
 
-    Ok(out)
+    out
 }
 
-fn credentials(
-    text: &str,
-    username: Range<usize>,
-    password: Range<usize>,
-) -> Result<Credentials, PskError> {
-    let username = text.get(username).ok_or(PskError::Derivation)?;
-    let password = text.get(password).ok_or(PskError::Derivation)?;
-
-    Ok(Credentials {
-        username: username.to_owned(),
-        password: password.to_owned(),
-    })
+/// Slices the credentials out of the 52 characters of base32 that 32 bytes encode to.
+fn credentials(text: &str, username: Range<usize>, password: Range<usize>) -> Credentials {
+    Credentials {
+        username: text[username].to_owned(),
+        password: text[password].to_owned(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Section 4.4 of the implementation plan; computed with Erlang/OTP `:crypto`.
+    // Computed with Erlang/OTP `:crypto`.
     const A_WG_PUBLIC: &str = "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13";
     const B_WG_PUBLIC: &str = "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20";
     const A_DH_PUBLIC: &str = "7b0d47d93427f8311160781c7c733fd89f88970aef490d8aa0ee19a4cb8a1b14";
@@ -154,8 +163,16 @@ mod tests {
         assert_eq!(hex::encode(public(&a_dh).0), A_DH_PUBLIC);
         assert_eq!(hex::encode(public(&b_dh).0), B_DH_PUBLIC);
 
-        let (a_psk, a_local, a_remote) = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
-        let (b_psk, b_local, b_remote) = derive(&b_dh, b_wg, a_wg, public(&a_dh)).unwrap();
+        let Derived {
+            preshared_key: a_psk,
+            local: a_local,
+            remote: a_remote,
+        } = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
+        let Derived {
+            preshared_key: b_psk,
+            local: b_local,
+            remote: b_remote,
+        } = derive(&b_dh, b_wg, a_wg, public(&a_dh)).unwrap();
 
         assert_eq!(hex::encode(a_psk.as_bytes()), PSK);
         assert_eq!(hex::encode(b_psk.as_bytes()), PSK);
@@ -173,8 +190,16 @@ mod tests {
             let (a_wg, a_dh) = keys(i, i.wrapping_add(100));
             let (b_wg, b_dh) = keys(i.wrapping_add(50), i.wrapping_add(150));
 
-            let (a_psk, a_local, a_remote) = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
-            let (b_psk, b_local, b_remote) = derive(&b_dh, b_wg, a_wg, public(&a_dh)).unwrap();
+            let Derived {
+                preshared_key: a_psk,
+                local: a_local,
+                remote: a_remote,
+            } = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
+            let Derived {
+                preshared_key: b_psk,
+                local: b_local,
+                remote: b_remote,
+            } = derive(&b_dh, b_wg, a_wg, public(&a_dh)).unwrap();
 
             assert_eq!(a_psk.as_bytes(), b_psk.as_bytes());
             assert_eq!(creds(&a_local), creds(&b_remote));
@@ -188,7 +213,7 @@ mod tests {
         let (a_wg, a_dh) = keys(0x11, 0x33);
         let (b_wg, b_dh) = keys(0x22, 0x44);
 
-        let (_, local, remote) = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
+        let Derived { local, remote, .. } = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
 
         for c in [local, remote] {
             assert_eq!(c.username.len(), 4);
@@ -247,18 +272,15 @@ mod tests {
         let (b_wg, b_dh) = keys(0x22, 0x44);
         let (_, c_dh) = keys(0x55, 0x66);
 
-        let (ab, _, _) = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
+        let Derived {
+            preshared_key: ab, ..
+        } = derive(&a_dh, a_wg, b_wg, public(&b_dh)).unwrap();
         // C claims B's WireGuard key, but only has its own DH secret.
-        let (cb, _, _) = derive(&c_dh, b_wg, a_wg, public(&a_dh)).unwrap();
+        let Derived {
+            preshared_key: cb, ..
+        } = derive(&c_dh, b_wg, a_wg, public(&a_dh)).unwrap();
 
         assert_ne!(ab.as_bytes(), cb.as_bytes());
-    }
-
-    #[test]
-    fn debug_does_not_print_the_key() {
-        let (_, a_dh) = keys(0x11, 0x33);
-
-        assert_eq!(format!("{:?}", public(&a_dh)), "PskPublicKey(..)");
     }
 
     fn keys(wg: u8, dh: u8) -> (sanstun::PublicKey, x25519_dalek::StaticSecret) {

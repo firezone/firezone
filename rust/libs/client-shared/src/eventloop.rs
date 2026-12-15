@@ -5,7 +5,7 @@ use clock::Clock;
 use connlib_model::{ClientOrGatewayId, PublicKey, ResourceId, ResourceView};
 use futures::FutureExt as _;
 use parking_lot::Mutex;
-use portal_socket::{PortalSocket, PublicKeyParam};
+use portal_socket::{ConnectParams, PortalSocket};
 use socket_factory::{SocketFactory, TcpSocket, UdpSocket};
 use std::ops::ControlFlow;
 use std::pin::pin;
@@ -29,7 +29,7 @@ use tunnel::messages::client::{
     DeviceDomainResolved, EgressMessages, FailReason, GatewayIceCandidates, IngressMessages,
     InitClient, Peer, PublicKeyChanged, ResourceAuthorization, ResourceFiltersUpdated,
 };
-use tunnel::messages::{IngestToken, PeerSecrets, RelaysPresence, SnownetCapabilities};
+use tunnel::messages::{IngestToken, RelaysPresence, SnownetCapabilities};
 use tunnel::{ClientEvent, ClientTunnel, DnsResourceRecord, IpConfig, TunConfig, TunnelError};
 use tunnel::{DropReason, ResetReason};
 
@@ -101,7 +101,7 @@ pub enum UserNotification {
 }
 
 enum PortalCommand {
-    Connect(PublicKeyParam),
+    Connect(ConnectParams),
     Send(EgressMessages),
     UpdateDnsServers(Vec<IpAddr>),
 }
@@ -171,7 +171,7 @@ impl Eventloop {
         udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,
         config: SessionConfig,
         metrics_exporter: otel_metrics_export::ExporterHandle,
-        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, ConnectParams>,
         cmd_rx: mpsc::UnboundedReceiver<Command>,
         resource_list_sender: watch::Sender<Vec<ResourceView>>,
         tun_config_sender: watch::Sender<Option<TunConfig>>,
@@ -202,7 +202,7 @@ impl Eventloop {
         tunnel.set_additional_host_candidates(additional_host_candidates, clock.now());
         let resolver_bypass = tunnel_bypass_resolver::Bypass::with_servers(dns_servers.clone());
 
-        let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
+        let public_key = ConnectParams(tunnel.public_key().to_bytes());
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
                 portal,
@@ -422,7 +422,7 @@ impl Eventloop {
         tunnel_bypass_resolver::reset_sockets();
         telemetry::reset_ingest();
         self.portal_cmd_tx
-            .send(PortalCommand::Connect(PublicKeyParam(
+            .send(PortalCommand::Connect(ConnectParams(
                 tunnel.public_key().to_bytes(),
             )))
             .await
@@ -515,7 +515,7 @@ impl Eventloop {
                         ipv4,
                         ipv6,
                         preferred_gateways,
-                        psk_public_key: Some(psk_public_key.into()),
+                        psk_public_key: psk_public_key.into(),
                     }))
                     .await
                     .context("Failed to send message to portal")?;
@@ -528,7 +528,7 @@ impl Eventloop {
                     .send(PortalCommand::Send(
                         EgressMessages::ClientDeviceAuthorizationCreated {
                             reference,
-                            psk_public_key: psk_public_key.map(Into::into),
+                            psk_public_key: psk_public_key.into(),
                         },
                     ))
                     .await
@@ -771,30 +771,11 @@ impl Eventloop {
                 gateway_public_key,
                 gateway_ipv4,
                 gateway_ipv6,
-                psk_mode,
-                preshared_key,
-                client_ice_credentials,
-                gateway_ice_credentials,
-                gateway_psk_public_key,
+                secrets,
                 use_frostlink,
                 flow_logs_ingest_token,
             }) => {
                 persist_ingest_token(self.flow_logs_dir.as_deref(), &flow_logs_ingest_token);
-
-                let secrets = match PeerSecrets::from_message(
-                    psk_mode,
-                    preshared_key,
-                    client_ice_credentials,
-                    gateway_ice_credentials,
-                    gateway_psk_public_key,
-                ) {
-                    Ok(secrets) => secrets,
-                    Err(e) => {
-                        tracing::warn!(%resource_id, ?psk_mode, "{e}");
-
-                        return Ok(());
-                    }
-                };
 
                 match tunnel.state_mut().handle_resource_access_authorized(
                     resource_id,
@@ -845,8 +826,6 @@ impl Eventloop {
                     | FailReason::MissingAddress
                     | FailReason::InvalidAddress
                     | FailReason::NotADevice
-                    | FailReason::InvalidPskPublicKey
-                    | FailReason::PskRejected
                     | FailReason::Unknown => {}
                 }
             }
@@ -857,12 +836,7 @@ impl Eventloop {
                 client_public_key,
                 client_ipv4,
                 client_ipv6,
-                psk_mode,
-                preshared_key,
-                local_ice_credentials,
-                remote_ice_credentials,
-                psk_public_key,
-                reference,
+                secrets,
                 ice_role,
                 use_frostlink,
                 resource_id,
@@ -871,31 +845,6 @@ impl Eventloop {
                 flow_logs_ingest_token,
             }) => {
                 persist_ingest_token(self.flow_logs_dir.as_deref(), &flow_logs_ingest_token);
-
-                let secrets = match PeerSecrets::from_message(
-                    psk_mode,
-                    preshared_key,
-                    local_ice_credentials,
-                    remote_ice_credentials,
-                    psk_public_key,
-                ) {
-                    Ok(secrets) => secrets,
-                    Err(e) => {
-                        tracing::warn!(%client_id, ?psk_mode, "{e}");
-
-                        // Only the initiator has a request waiting for this; the receiver
-                        // sends no acknowledgement and the initiator times out.
-                        if reference.is_none() {
-                            tunnel.state_mut().handle_client_device_access_denied(
-                                Some(client_ipv4),
-                                Some(client_ipv6),
-                                FailReason::Unknown,
-                            );
-                        }
-
-                        return Ok(());
-                    }
-                };
 
                 // The portal only sends a resource to the target device; the
                 // initiating side receives `None` and relies on conntrack to
@@ -914,7 +863,6 @@ impl Eventloop {
                         v6: client_ipv6,
                     },
                     secrets,
-                    reference,
                     ice_role,
                     use_frostlink,
                     client_name,
@@ -977,8 +925,6 @@ impl Eventloop {
                     | FailReason::MissingAddress
                     | FailReason::InvalidAddress
                     | FailReason::NotADevice
-                    | FailReason::InvalidPskPublicKey
-                    | FailReason::PskRejected
                     | FailReason::Unknown => {}
                 }
             }
@@ -1112,8 +1058,8 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
-    mut public_key: PublicKeyParam,
+    mut portal: PortalSocket<EgressMessages, IngressMessages, ConnectParams>,
+    mut public_key: ConnectParams,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     udp_socket_factory: Arc<dyn SocketFactory<UdpSocket>>,

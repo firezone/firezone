@@ -287,15 +287,6 @@ impl From<ResetReason> for opentelemetry::Value {
     }
 }
 
-/// Number of peer PSK public keys rejected because the shared secret was all zeros.
-pub fn psk_peer_key_rejected() -> Counter<u64> {
-    connlib_meter()
-        .u64_counter("connlib.psk.peer_key_rejected")
-        .with_description("Peer PSK public keys rejected because the shared secret was all zeros.")
-        .with_unit("{key}")
-        .build()
-}
-
 /// How long a connection took to establish or fail, from its creation until it can send packets or fails.
 pub fn connection_setup_duration() -> Histogram<f64> {
     connlib_meter()

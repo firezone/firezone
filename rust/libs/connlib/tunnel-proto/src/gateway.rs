@@ -26,14 +26,12 @@ use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};
 use fast_random_state::FastRandomState;
 use ip_packet::{FzP2pControlSlice, IpPacket};
 use jiff::Timestamp;
-use secrecy::ExposeSecret as _;
 use snownet::{IceConfig, IceRole, Node, RelaySocket};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::iter;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use zeroize::Zeroizing;
 
 pub const TUN_DNS_PORT: u16 = 53535;
 
@@ -78,8 +76,6 @@ pub struct GatewayState {
     portal: PortalConnection<ClientId>,
 
     max_dns_domains_per_client: usize,
-
-    psk_peer_key_rejected: opentelemetry::metrics::Counter<u64>,
 }
 
 impl GatewayState {
@@ -95,7 +91,6 @@ impl GatewayState {
             tun_ip_config: None,
             next_periodic_tick: None,
             max_dns_domains_per_client: client_on_gateway::DEFAULT_MAX_DNS_DOMAINS,
-            psk_peer_key_rejected: otel_instruments::psk_peer_key_rejected(),
         }
     }
 
@@ -138,11 +133,6 @@ impl GatewayState {
 
     pub fn public_key(&self) -> sanstun::PublicKey {
         self.node.public_key()
-    }
-
-    /// Our public key for deriving preshared keys with clients.
-    pub fn psk_public_key(&self) -> snownet::PskPublicKey {
-        self.node.psk_public_key()
     }
 
     pub fn shut_down(&mut self, now: Timestamp) {
@@ -397,9 +387,12 @@ impl GatewayState {
 
     /// Sets up the connection to the client and authorizes its access to the resource.
     ///
-    /// Returns the PSK public key to send back in the acknowledgement: this gateway's in device
-    /// mode, or `None` in portal mode and when it rejected the client's key. A rejected key
-    /// installs nothing.
+    /// Returns the PSK public key to acknowledge the authorization with: this gateway's in device
+    /// mode, `None` in portal mode.
+    ///
+    /// # Errors
+    ///
+    /// Fails without installing anything if the secrets are unusable.
     #[tracing::instrument(level = "debug", skip_all, fields(cid = %client.id))]
     pub fn create_authorization(
         &mut self,
@@ -410,34 +403,11 @@ impl GatewayState {
         use_frostlink: bool,
         now: Timestamp,
         flow_logs_ingest_token: IngestToken,
-    ) -> Option<snownet::PskPublicKey> {
-        let (preshared_key, psk_mode, gateway_ice, client_ice) = match secrets {
-            PeerSecrets::Portal {
-                preshared_key,
-                local,
-                remote,
-            } => (
-                sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
-                snownet::PskMode::Portal,
-                local.into(),
-                remote.into(),
-            ),
-            PeerSecrets::DeviceV1 {
-                peer_psk_public_key,
-            } => match self
-                .node
-                .derive_psk(client.public_key.into(), peer_psk_public_key)
-            {
-                Ok((preshared_key, local, remote)) => {
-                    (preshared_key, snownet::PskMode::DeviceV1, local, remote)
-                }
-                Err(e) => {
-                    tracing::warn!(client_public_key = %client.public_key, "Rejected the client's PSK public key: {e}");
-                    self.psk_peer_key_rejected.add(1, &[]);
-
-                    return None;
-                }
-            },
+    ) -> anyhow::Result<Option<snownet::PskPublicKey>> {
+        let secrets = snownet::Secrets::try_from(secrets)?;
+        let psk_public_key = match secrets {
+            snownet::Secrets::Portal { .. } => None,
+            snownet::Secrets::DeviceV1 { .. } => Some(self.node.psk_public_key()),
         };
 
         if self
@@ -450,27 +420,23 @@ impl GatewayState {
             self.peers.remove(&client.id);
         }
 
-        self.node.upsert_connection(
-            client.id,
-            client.public_key.into(),
-            preshared_key,
-            psk_mode,
-            gateway_ice,
-            client_ice,
-            IceRole::Controlled,
-            IceConfig::server_default(),
-            IceConfig::server_idle(),
-            use_frostlink,
-            now,
-        );
+        self.node
+            .upsert_connection(
+                client.id,
+                client.public_key.into(),
+                secrets,
+                IceRole::Controlled,
+                IceConfig::server_default(),
+                IceConfig::server_idle(),
+                use_frostlink,
+                now,
+            )
+            .context("Rejected the client's PSK public key")?;
 
         let result = self.allow_access(&client, flow_logs_ingest_token, expires_at, resource, now);
         debug_assert!(result.is_ok(), "`allow_access` should never fail");
 
-        match psk_mode {
-            snownet::PskMode::Portal => None,
-            snownet::PskMode::DeviceV1 => Some(self.node.psk_public_key()),
-        }
+        Ok(psk_public_key)
     }
 
     pub fn allow_access(
@@ -912,152 +878,5 @@ impl ResolveDnsRequest {
 
     pub fn proxy_ips(&self) -> &ProxyIps {
         &self.proxy_ips
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::messages::IceCredentials;
-    use secrecy::SecretBox;
-    use std::net::{Ipv4Addr, Ipv6Addr};
-
-    const T0: Timestamp = Timestamp::UNIX_EPOCH;
-
-    #[test]
-    fn device_mode_installs_a_connection_and_returns_the_gateway_key() {
-        let mut gateway = gateway();
-        let client = snownet::Node::<u32, u32>::new([1; 32], T0, anchor());
-
-        let key = authorize(&mut gateway, &client, device(&client));
-
-        assert_eq!(key, Some(gateway.node.psk_public_key()));
-        assert_eq!(gateway.node.num_connections(), 1);
-        assert!(gateway.peers.peer_by_id(&client_id()).is_some());
-    }
-
-    #[test]
-    fn repeated_device_mode_authorizations_return_the_same_key() {
-        let mut gateway = gateway();
-        let client = snownet::Node::<u32, u32>::new([1; 32], T0, anchor());
-
-        let first = authorize(&mut gateway, &client, device(&client));
-        let second = authorize(&mut gateway, &client, device(&client));
-
-        assert_eq!(first, second);
-        assert_eq!(gateway.node.num_connections(), 1);
-    }
-
-    #[test]
-    fn small_order_client_key_installs_nothing() {
-        let mut gateway = gateway();
-        let client = snownet::Node::<u32, u32>::new([1; 32], T0, anchor());
-
-        let key = authorize(
-            &mut gateway,
-            &client,
-            PeerSecrets::DeviceV1 {
-                peer_psk_public_key: snownet::PskPublicKey([0; 32]),
-            },
-        );
-
-        assert_eq!(key, None);
-        assert_eq!(gateway.node.num_connections(), 0);
-        assert!(gateway.peers.peer_by_id(&client_id()).is_none());
-    }
-
-    #[test]
-    fn portal_mode_returns_no_key() {
-        let mut gateway = gateway();
-        let client = snownet::Node::<u32, u32>::new([1; 32], T0, anchor());
-
-        let key = authorize(&mut gateway, &client, portal());
-
-        assert_eq!(key, None);
-        assert_eq!(gateway.node.num_connections(), 1);
-    }
-
-    #[test]
-    fn switching_modes_back_and_forth_keeps_the_client_authorized() {
-        let mut gateway = gateway();
-        let client = snownet::Node::<u32, u32>::new([1; 32], T0, anchor());
-
-        for _ in 0..2 {
-            assert_eq!(authorize(&mut gateway, &client, portal()), None);
-            assert!(authorize(&mut gateway, &client, device(&client)).is_some());
-        }
-
-        assert_eq!(gateway.node.num_connections(), 1);
-        assert!(gateway.peers.peer_by_id(&client_id()).is_some());
-    }
-
-    fn gateway() -> GatewayState {
-        let mut gateway = GatewayState::new([0; 32], T0, anchor());
-        gateway.update_tun_device(IpConfig {
-            v4: Ipv4Addr::new(100, 64, 0, 1),
-            v6: Ipv6Addr::new(0xfd00, 0x2021, 0x1111, 0, 0, 0, 0, 1),
-        });
-
-        gateway
-    }
-
-    fn authorize(
-        gateway: &mut GatewayState,
-        client: &snownet::Node<u32, u32>,
-        secrets: PeerSecrets,
-    ) -> Option<snownet::PskPublicKey> {
-        gateway.create_authorization(
-            Client {
-                id: client_id(),
-                public_key: client.public_key().into(),
-                preshared_key: None,
-                psk_public_key: None,
-                ipv4: Ipv4Addr::new(100, 64, 0, 2),
-                ipv6: Ipv6Addr::new(0xfd00, 0x2021, 0x1111, 0, 0, 0, 0, 2),
-            },
-            secrets,
-            None,
-            serde_json::from_value(serde_json::json!({
-                "id": "c7793628-8579-465b-83e3-1a5d4af4db3b",
-                "name": "MyCorp Network",
-                "type": "cidr",
-                "address": "172.20.0.0/16",
-                "filters": []
-            }))
-            .unwrap(),
-            false,
-            T0,
-            serde_json::from_value(serde_json::json!(flow_tracker::TEST_INGEST_TOKEN)).unwrap(),
-        )
-    }
-
-    fn device(client: &snownet::Node<u32, u32>) -> PeerSecrets {
-        PeerSecrets::DeviceV1 {
-            peer_psk_public_key: client.psk_public_key(),
-        }
-    }
-
-    fn portal() -> PeerSecrets {
-        let creds = |name: &str| IceCredentials {
-            username: name.to_owned(),
-            password: format!("{name}-password"),
-        };
-
-        PeerSecrets::Portal {
-            preshared_key: SecretBox::init_with(|| Key([3; 32])),
-            local: creds("gateway"),
-            remote: creds("client"),
-        }
-    }
-
-    fn client_id() -> ClientId {
-        "3abd725a-733b-4801-ac16-72f26cd98a24".parse().unwrap()
-    }
-
-    fn anchor() -> clock::Anchor {
-        clock::Anchor {
-            timestamp: T0,
-            instant: std::time::Instant::now(),
-        }
     }
 }

@@ -17,7 +17,7 @@ pub use node::{
     ConnectionPath, Credentials, Event, IceConfig, IceRole, Node, RoutingLoop, StillConnecting,
     Transmit, UnknownConnection,
 };
-pub use psk::{PskError, PskMode, PskPublicKey};
+pub use psk::{PskError, PskPublicKey, Secrets};
 pub use relay_client_proto::RelaySocket;
 
 #[cfg(test)]

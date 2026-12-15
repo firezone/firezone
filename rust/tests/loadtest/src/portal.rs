@@ -11,7 +11,7 @@
 use anyhow::{Context as _, Result, anyhow, bail};
 use backoff::ExponentialBackoffBuilder;
 use portal_socket::{
-    DeviceInfo, Event, LoginUrl, PortalSocket, PublicKeyParam, get_user_agent, http_error_body,
+    ConnectParams, DeviceInfo, Event, LoginUrl, PortalSocket, get_user_agent, http_error_body,
 };
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -70,7 +70,7 @@ pub async fn fetch_relay(
 
     let socket_factory = Arc::new(socket_factory::tcp) as Arc<dyn SocketFactory<TcpSocket>>;
 
-    let mut channel = PortalSocket::<NoEgress, IngressMessages, PublicKeyParam>::disconnected(
+    let mut channel = PortalSocket::<NoEgress, IngressMessages, ConnectParams>::disconnected(
         url,
         token,
         // The portal only accepts connections from recognised clients, so we
@@ -85,7 +85,7 @@ pub async fn fetch_relay(
     channel.connect(
         resolve(&host).await?,
         Duration::ZERO,
-        PublicKeyParam(rand::random()),
+        ConnectParams(rand::random()),
     );
 
     tracing::info!(%host, "Connecting to portal to fetch relay credentials");
@@ -102,7 +102,7 @@ pub async fn fetch_relay(
 
 /// Drive the channel until the `init` message yields a TURN relay.
 async fn drive(
-    channel: &mut PortalSocket<NoEgress, IngressMessages, PublicKeyParam>,
+    channel: &mut PortalSocket<NoEgress, IngressMessages, ConnectParams>,
     prefer: Option<IpFamily>,
 ) -> Result<RelayCredentials> {
     loop {

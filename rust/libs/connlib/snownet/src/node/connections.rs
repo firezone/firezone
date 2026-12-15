@@ -903,7 +903,7 @@ mod tests {
             ),
             tunnel,
             preshared_key: sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
-            psk_mode: crate::PskMode::Portal,
+            psk_mode: crate::psk::PskMode::Portal,
             remote_pub_key: sanstun::PublicKey::from(rand::random::<[u8; 32]>()),
             last_proactive_handshake_sent_at: None,
             relay,

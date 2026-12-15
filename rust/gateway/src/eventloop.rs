@@ -9,7 +9,7 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
 use hickory_resolver::proto::rr::RecordType;
-use portal_socket::{PortalSocket, PublicKeyParam};
+use portal_socket::{ConnectParams, PortalSocket};
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
 use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -24,7 +24,7 @@ use tunnel::messages::gateway::{
     Authorization, ClientIceCandidates, ClientsIceCandidates, EgressMessages, IngressMessages,
     InitGateway, PublicKeyChanged, RejectAccess,
 };
-use tunnel::messages::{self, PeerSecrets, RelaysPresence, SnownetCapabilities};
+use tunnel::messages::{self, RelaysPresence, SnownetCapabilities};
 use tunnel::{
     GatewayEvent, GatewayTunnel, IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, ResolveDnsRequest, TunnelError,
 };
@@ -68,7 +68,7 @@ pub struct Eventloop {
 }
 
 enum PortalCommand {
-    Connect(PublicKeyParam),
+    Connect(ConnectParams),
     Send(EgressMessages),
     Close,
 }
@@ -86,7 +86,7 @@ impl Eventloop {
     pub(crate) fn new(
         clock: Clock,
         tunnel: GatewayTunnel,
-        portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
+        portal: PortalSocket<EgressMessages, IngressMessages, ConnectParams>,
         tun_device_manager: TunDeviceManager,
         flow_logs_dir: std::path::PathBuf,
         local_flow_logs: bool,
@@ -96,7 +96,7 @@ impl Eventloop {
         let (portal_event_tx, portal_event_rx) = mpsc::channel(128);
         let (portal_cmd_tx, portal_cmd_rx) = mpsc::channel(128);
 
-        let public_key = PublicKeyParam(tunnel.public_key().to_bytes());
+        let public_key = ConnectParams(tunnel.public_key().to_bytes());
         let portal_resolver = dns_resolver()?;
         let portal_thread = async_runtime::spawn_thread("fz-portal", move || {
             portal_socket_event_loop(
@@ -371,9 +371,7 @@ impl Eventloop {
 
                 if public_key != old_key {
                     self.portal_cmd_tx
-                        .send(PortalCommand::Connect(PublicKeyParam(
-                            public_key.to_bytes(),
-                        )))
+                        .send(PortalCommand::Connect(ConnectParams(public_key.to_bytes())))
                         .await
                         .context("Failed to connect portal-socket")?;
                 }
@@ -425,22 +423,7 @@ impl Eventloop {
             return Ok(());
         };
         match msg {
-            IngressMessages::CreateAuthorization(mut msg) => {
-                let secrets = match PeerSecrets::from_message(
-                    msg.psk_mode,
-                    msg.client.preshared_key.take(),
-                    msg.gateway_ice_credentials.take(),
-                    msg.client_ice_credentials.take(),
-                    msg.client.psk_public_key,
-                ) {
-                    Ok(secrets) => secrets,
-                    Err(e) => {
-                        tracing::warn!(client = %msg.client.id, psk_mode = ?msg.psk_mode, "{e}");
-
-                        return Ok(());
-                    }
-                };
-
+            IngressMessages::CreateAuthorization(msg) => {
                 let token = &msg.flow_logs_ingest_token;
 
                 if token.claims().uploads_enabled {
@@ -460,15 +443,23 @@ impl Eventloop {
                     }
                 }
 
-                let psk_public_key = tunnel.state_mut().create_authorization(
+                let client_id = msg.client.id;
+                let psk_public_key = match tunnel.state_mut().create_authorization(
                     msg.client,
-                    secrets,
+                    msg.secrets,
                     msg.expires_at,
                     msg.resource,
                     msg.use_frostlink,
                     now,
                     msg.flow_logs_ingest_token,
-                );
+                ) {
+                    Ok(psk_public_key) => psk_public_key,
+                    Err(e) => {
+                        tracing::warn!(%client_id, "Failed to create authorization: {e:#}");
+
+                        return Ok(());
+                    }
+                };
 
                 self.portal_cmd_tx
                     .send(PortalCommand::Send(EgressMessages::AuthorizationCreated {
@@ -709,8 +700,8 @@ fn dns_resolver() -> Result<TokioResolver> {
 }
 
 async fn portal_socket_event_loop(
-    mut portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
-    mut public_key: PublicKeyParam,
+    mut portal: PortalSocket<EgressMessages, IngressMessages, ConnectParams>,
+    mut public_key: ConnectParams,
     event_tx: mpsc::Sender<Result<PortalEvent, portal_socket::Error>>,
     mut cmd_rx: mpsc::Receiver<PortalCommand>,
     resolver: TokioResolver,

@@ -34,7 +34,7 @@ strum = { workspace = true, features = ["derive"] }
 stun_codec = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-x25519-dalek = { workspace = true }
+x25519-dalek = { workspace = true, features = ["static_secrets"] }
 zeroize = { workspace = true }
 
 [lints]

@@ -94,7 +94,7 @@ impl Agent {
         want_frostlink: bool,
     ) -> Option<ReplaceReason> {
         if self.is_frostlink() != want_frostlink {
-            return Some(ReplaceReason::Mode);
+            return Some(ReplaceReason::Agent);
         }
         match self {
             Self::Ice(a, _) => {

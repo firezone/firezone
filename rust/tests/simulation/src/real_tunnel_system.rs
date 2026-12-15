@@ -27,7 +27,7 @@ use std::{
 };
 use tracing::debug_span;
 use tunnel_proto::dns::is_subdomain;
-use tunnel_proto::messages::client::{FailReason, ResourceAuthorization};
+use tunnel_proto::messages::client::{ClientDeviceSecrets, FailReason, ResourceAuthorization};
 use tunnel_proto::messages::gateway::Client;
 use tunnel_proto::messages::{IceCredentials, Key, PeerSecrets, SecretKey};
 use tunnel_proto::{ClientEvent, GatewayEvent, messages::Interface};
@@ -1299,32 +1299,33 @@ impl RealTunnelSystem {
                 let device_psk = portal.device_psk();
 
                 let gateway_psk_public_key = gateway.exec_mut(|g| {
-                    let gateway_psk_public_key = g.state_mut().create_authorization(
-                        Client {
-                            id: src,
-                            public_key: client_key.into(),
-                            preshared_key: None,
-                            psk_public_key: None,
-                            ipv4: client_tun.v4,
-                            ipv6: client_tun.v6,
-                        },
-                        if device_psk {
-                            PeerSecrets::DeviceV1 {
-                                peer_psk_public_key: psk_public_key,
-                            }
-                        } else {
-                            PeerSecrets::Portal {
-                                preshared_key: preshared_key.clone(),
-                                local: gateway_ice.clone(),
-                                remote: client_ice.clone(),
-                            }
-                        },
-                        None,
-                        resource,
-                        use_frostlink,
-                        now,
-                        test_ingest_token(),
-                    );
+                    let gateway_psk_public_key = g
+                        .state_mut()
+                        .create_authorization(
+                            Client {
+                                id: src,
+                                public_key: client_key.into(),
+                                ipv4: client_tun.v4,
+                                ipv6: client_tun.v6,
+                            },
+                            if device_psk {
+                                PeerSecrets::DeviceV1 {
+                                    peer_psk_public_key: psk_public_key,
+                                }
+                            } else {
+                                PeerSecrets::Portal {
+                                    preshared_key: preshared_key.clone(),
+                                    local: gateway_ice.clone(),
+                                    remote: client_ice.clone(),
+                                }
+                            },
+                            None,
+                            resource,
+                            use_frostlink,
+                            now,
+                            test_ingest_token(),
+                        )
+                        .expect("honest portal sends usable secrets");
                     g.record_authorization(
                         src,
                         client_key,
@@ -1337,7 +1338,7 @@ impl RealTunnelSystem {
                 let client_secrets = if device_psk {
                     PeerSecrets::DeviceV1 {
                         peer_psk_public_key: gateway_psk_public_key
-                            .expect("honest gateway acknowledges with its key"),
+                            .expect("gateway acknowledges device mode with its key"),
                     }
                 } else {
                     PeerSecrets::Portal {
@@ -1446,17 +1447,17 @@ impl RealTunnelSystem {
                         src_key,
                         src_tun,
                         if device_psk {
-                            PeerSecrets::DeviceV1 {
+                            ClientDeviceSecrets::DeviceV1 {
                                 peer_psk_public_key: psk_public_key,
+                                reference: Some("ref".to_owned()),
                             }
                         } else {
-                            PeerSecrets::Portal {
+                            ClientDeviceSecrets::Portal {
                                 preshared_key: preshared_key.clone(),
                                 local: remote_client_ice.clone(),
                                 remote: local_client_ice.clone(),
                             }
                         },
-                        device_psk.then(|| "ref".to_owned()),
                         tunnel_proto::messages::IceRole::Controlled,
                         use_frostlink,
                         "initiating client".to_owned(),
@@ -1476,17 +1477,17 @@ impl RealTunnelSystem {
                         remote_key,
                         remote_tun,
                         if device_psk {
-                            PeerSecrets::DeviceV1 {
+                            ClientDeviceSecrets::DeviceV1 {
                                 peer_psk_public_key: remote_psk_public_key,
+                                reference: None,
                             }
                         } else {
-                            PeerSecrets::Portal {
+                            ClientDeviceSecrets::Portal {
                                 preshared_key,
                                 local: local_client_ice,
                                 remote: remote_client_ice,
                             }
                         },
-                        None,
                         tunnel_proto::messages::IceRole::Controlling,
                         use_frostlink,
                         "target client".to_owned(),
@@ -1498,14 +1499,8 @@ impl RealTunnelSystem {
                     );
                 });
             }
-            // The receiver installs its side before acknowledging, and the fake portal already
-            // completed the initiator's side straight after it.
-            ClientEvent::DeviceAuthorizationCreated { psk_public_key, .. } => {
-                assert!(
-                    psk_public_key.is_some(),
-                    "an honest receiver acknowledges with its key"
-                );
-            }
+            // The fake portal completes the initiator's side straight after the receiver's.
+            ClientEvent::DeviceAuthorizationCreated { .. } => {}
             ClientEvent::NoRelays { excluded_relay_ids } => {
                 let relays = portal.request_relays(
                     ClientOrGatewayId::Client(src),

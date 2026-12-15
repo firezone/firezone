@@ -1,8 +1,9 @@
 //! Gateway related messages that are needed within connlib
 
 use crate::messages::{
-    Filter, FlowLogsConfig, IceCredentials, IngestToken, Interface, Key, MetricsConfig, PskMode,
-    Relay, RelaysPresence, SecretKey, SnownetCapabilities, WarnOnInvalidFilter,
+    Filter, FlowLogsConfig, IceCredentials, IngestToken, Interface, Key, MetricsConfig,
+    PeerSecrets, PskMode, Relay, RelaysPresence, SecretKey, SnownetCapabilities,
+    WarnOnInvalidFilter,
 };
 use connlib_model::{ClientId, IceCandidate, RelayId, ResourceId};
 use ip_network::IpNetwork;
@@ -130,41 +131,73 @@ pub enum IngressMessages {
 pub struct Client {
     pub id: ClientId,
     pub public_key: Key,
-    /// Only in portal mode.
-    #[serde(default)]
-    pub preshared_key: Option<SecretKey>,
-    /// Only in device mode.
-    #[serde(default)]
-    pub psk_public_key: Option<Key>,
     pub ipv4: Ipv4Addr,
     pub ipv6: Ipv6Addr,
 }
 
-#[serde_as]
 #[derive(Debug, Deserialize, Clone)]
+#[serde(try_from = "CreateAuthorizationFields")]
 pub struct CreateAuthorization {
-    #[serde(rename = "ref")]
     pub reference: String,
-
     pub resource: ResourceDescription,
-    #[serde(default)]
-    pub psk_mode: PskMode,
-    /// Only in portal mode.
-    #[serde(default)]
-    pub gateway_ice_credentials: Option<IceCredentials>,
     pub client: Client,
-    /// Only in portal mode.
-    #[serde(default)]
-    pub client_ice_credentials: Option<IceCredentials>,
-
-    #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
+    pub secrets: PeerSecrets,
     pub expires_at: Option<jiff::Timestamp>,
-
-    #[serde(rename = "use_iceless")]
     pub use_frostlink: bool,
-
     /// The responder-side ingest token for this flow's logs.
     pub flow_logs_ingest_token: IngestToken,
+}
+
+/// The wire format of [`CreateAuthorization`], which spreads the secrets over the message and
+/// its `client`.
+#[serde_as]
+#[derive(Deserialize)]
+struct CreateAuthorizationFields {
+    #[serde(rename = "ref")]
+    reference: String,
+    resource: ResourceDescription,
+    #[serde(default)]
+    psk_mode: PskMode,
+    gateway_ice_credentials: Option<IceCredentials>,
+    client: ClientFields,
+    client_ice_credentials: Option<IceCredentials>,
+    #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
+    expires_at: Option<jiff::Timestamp>,
+    #[serde(rename = "use_iceless")]
+    use_frostlink: bool,
+    flow_logs_ingest_token: IngestToken,
+}
+
+#[derive(Deserialize)]
+struct ClientFields {
+    #[serde(flatten)]
+    client: Client,
+    preshared_key: Option<SecretKey>,
+    psk_public_key: Option<Key>,
+}
+
+impl TryFrom<CreateAuthorizationFields> for CreateAuthorization {
+    type Error = serde::de::value::Error;
+
+    fn try_from(fields: CreateAuthorizationFields) -> Result<Self, Self::Error> {
+        let secrets = PeerSecrets::from_fields(
+            fields.psk_mode,
+            fields.client.preshared_key,
+            fields.gateway_ice_credentials,
+            fields.client_ice_credentials,
+            fields.client.psk_public_key,
+        )?;
+
+        Ok(Self {
+            reference: fields.reference,
+            resource: fields.resource,
+            client: fields.client.client,
+            secrets,
+            expires_at: fields.expires_at,
+            use_frostlink: fields.use_frostlink,
+            flow_logs_ingest_token: fields.flow_logs_ingest_token,
+        })
+    }
 }
 
 /// A client's ice candidate message.
@@ -197,8 +230,7 @@ pub enum EgressMessages {
     AuthorizationCreated {
         #[serde(rename = "ref")]
         reference: String,
-        /// This gateway's PSK public key, in device mode only. `None` in device mode when the
-        /// gateway rejected the client's key.
+        /// This gateway's PSK public key, in device mode only.
         #[serde(skip_serializing_if = "Option::is_none")]
         psk_public_key: Option<Key>,
     },
@@ -423,24 +455,17 @@ mod tests {
             r#""flow_id""#,
             &format!(r#""use_iceless":false,"flow_logs_ingest_token":"{token}","flow_id""#),
         );
-        let IngressMessages::CreateAuthorization(mut authorization) =
+        let IngressMessages::CreateAuthorization(authorization) =
             serde_json::from_str::<IngressMessages>(&json).unwrap()
         else {
             panic!("expected CreateAuthorization");
         };
-        assert_eq!(authorization.psk_mode, PskMode::Portal);
 
-        let Ok(PeerSecrets::Portal {
+        let PeerSecrets::Portal {
             preshared_key,
             local,
             remote,
-        }) = PeerSecrets::from_message(
-            authorization.psk_mode,
-            authorization.client.preshared_key.take(),
-            authorization.gateway_ice_credentials,
-            authorization.client_ice_credentials,
-            authorization.client.psk_public_key,
-        )
+        } = authorization.secrets
         else {
             panic!("expected portal secrets");
         };
@@ -475,21 +500,15 @@ mod tests {
                 "flow_logs_ingest_token": token
             }
         });
-        let IngressMessages::CreateAuthorization(mut authorization) =
+        let IngressMessages::CreateAuthorization(authorization) =
             serde_json::from_value::<IngressMessages>(json).unwrap()
         else {
             panic!("expected CreateAuthorization");
         };
 
         assert!(matches!(
-            PeerSecrets::from_message(
-                authorization.psk_mode,
-                authorization.client.preshared_key.take(),
-                authorization.gateway_ice_credentials,
-                authorization.client_ice_credentials,
-                authorization.client.psk_public_key,
-            ),
-            Ok(PeerSecrets::DeviceV1 { .. })
+            authorization.secrets,
+            PeerSecrets::DeviceV1 { .. }
         ));
     }
 

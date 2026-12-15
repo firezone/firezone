@@ -16,7 +16,7 @@ use crate::node::connection_state::{ConnectionState, PeerSocket};
 use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
-use crate::psk::{self, PskError, PskMode, PskPublicKey};
+use crate::psk::{self, PskError, PskMode, PskPublicKey, Secrets};
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
@@ -299,31 +299,57 @@ where
     ///
     /// If we already have a connection with the same parameters, this does nothing.
     /// Otherwise, the existing connection is discarded and a new one will be created.
+    ///
+    /// # Errors
+    ///
+    /// Fails without touching any connection if the preshared key can't be derived from the
+    /// peer's PSK public key.
     #[tracing::instrument(level = "info", skip_all, fields(%cid))]
     pub fn upsert_connection(
         &mut self,
         cid: TId,
         remote: sanstun::PublicKey,
-        preshared_key: sanstun::StaticSecret,
-        psk_mode: PskMode,
-        local_creds: Credentials,
-        remote_creds: Credentials,
+        secrets: Secrets,
         ice_role: IceRole,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
         use_frostlink: bool,
         now: Timestamp,
-    ) {
+    ) -> Result<(), PskError> {
         self.last_now = now;
 
+        let (preshared_key, psk_mode, local_creds, remote_creds) = match secrets {
+            Secrets::Portal {
+                preshared_key,
+                local,
+                remote,
+            } => (preshared_key, PskMode::Portal, local, remote),
+            Secrets::DeviceV1 {
+                peer_psk_public_key,
+            } => {
+                let derived = psk::derive(
+                    &self.psk_dh_secret,
+                    self.public_key(),
+                    remote,
+                    peer_psk_public_key,
+                )?;
+
+                (
+                    derived.preshared_key,
+                    PskMode::DeviceV1,
+                    derived.local,
+                    derived.remote,
+                )
+            }
+        };
         let local_creds = local_creds.into();
         let remote_creds = remote_creds.into();
 
         // Reuse only if every parameter that feeds the WireGuard
         // session matches, including the agent mode — a flag flip
         // forces a replace.
-        if let Ok(c) = self.connections.get_mut(&cid, now)
-            && c.can_reuse(
+        let replaced = match self.connections.get_mut(&cid, now) {
+            Ok(c) => match c.replace_reason(
                 remote,
                 &preshared_key,
                 psk_mode,
@@ -331,53 +357,63 @@ where
                 &remote_creds,
                 ice_role,
                 use_frostlink,
-            )
-        {
-            tracing::info!(local = ?local_creds, "Reusing existing connection");
+            ) {
+                Some(reason) => Some(reason),
+                None => {
+                    tracing::info!(local = ?local_creds, "Reusing existing connection");
 
-            c.state
-                .on_upsert(cid, &mut c.agent, c.default_ice_config, now);
-            if c.candidate_timeout.is_some() {
-                c.candidate_timeout = Some(now + CANDIDATE_TIMEOUT);
-            }
+                    c.state
+                        .on_upsert(cid, &mut c.agent, c.default_ice_config, now);
+                    if c.candidate_timeout.is_some() {
+                        c.candidate_timeout = Some(now + CANDIDATE_TIMEOUT);
+                    }
 
-            let frostlink = c.agent.is_frostlink();
+                    let frostlink = c.agent.is_frostlink();
 
-            // Take all current candidates.
-            let current_candidates = c.agent.local_candidates().collect::<SmallVec<[_; 16]>>();
+                    // Take all current candidates.
+                    let current_candidates =
+                        c.agent.local_candidates().collect::<SmallVec<[_; 16]>>();
 
-            // Re-seed connection with all candidates.
-            let new_candidates = seed_agent_with_local_candidates(
-                c.relay,
-                &mut c.agent,
-                &self.allocations,
-                &self.additional_host_candidates,
-                now,
-            );
+                    // Re-seed connection with all candidates.
+                    let new_candidates = seed_agent_with_local_candidates(
+                        c.relay,
+                        &mut c.agent,
+                        &self.allocations,
+                        &self.additional_host_candidates,
+                        now,
+                    );
 
-            // Tell the remote about all of them.
-            self.pending_events.extend(
-                std::iter::empty()
-                    .chain(current_candidates)
-                    .chain(new_candidates)
-                    .map(|candidate| new_ice_candidate_event(cid, candidate, frostlink)),
-            );
+                    // Tell the remote about all of them.
+                    self.pending_events.extend(
+                        std::iter::empty()
+                            .chain(current_candidates)
+                            .chain(new_candidates)
+                            .map(|candidate| new_ice_candidate_event(cid, candidate, frostlink)),
+                    );
 
-            // Initiate a new WG session.
-            //
-            // We can have up to 8 concurrent WireGuard sessions in sanstun before the oldest one gets overwritten.
-            // Also, whilst we are handshaking a new session, we won't send another handshake.
-            // Thus, even rapid successive connection upserts should be handled just fine.
-            if c.agent.send_wg_handshake_after_nomination() {
-                c.initiate_wg_session(&mut self.allocations, &mut self.buffered_transmits, now);
-            }
+                    // Initiate a new WG session.
+                    //
+                    // We can have up to 8 concurrent WireGuard sessions in sanstun before the oldest one gets overwritten.
+                    // Also, whilst we are handshaking a new session, we won't send another handshake.
+                    // Thus, even rapid successive connection upserts should be handled just fine.
+                    if c.agent.send_wg_handshake_after_nomination() {
+                        c.initiate_wg_session(
+                            &mut self.allocations,
+                            &mut self.buffered_transmits,
+                            now,
+                        );
+                    }
 
-            return;
-        }
+                    return Ok(());
+                }
+            },
+            Err(_) => None,
+        };
 
         let existing = self.connections.remove_established(&cid, now);
 
-        if let Some(existing) = existing {
+        if let Some(mut existing) = existing {
+            existing.replaced = replaced;
             let current_local = existing.agent.local_ufrag();
             tracing::info!(?current_local, new_local = ?local_creds, remote = ?remote_creds, current_index = %existing.tunnel.id(), "Replacing existing connection");
         } else {
@@ -420,7 +456,7 @@ where
                 );
                 self.pending_events.push_back(Event::ConnectionFailed(cid));
 
-                return;
+                return Ok(());
             }
         };
         tracing::debug!(index = %connection.tunnel.id(), "Created WireGuard tunnel");
@@ -459,6 +495,8 @@ where
         for candidate in self.buffered_candidates.drain(&cid).collect::<Vec<_>>() {
             self.add_remote_candidate(cid, candidate, now);
         }
+
+        Ok(())
     }
 
     /// Removes a connection by just clearing its local memory.
@@ -548,20 +586,6 @@ where
     /// The public key this node sends to every peer for deriving preshared keys.
     pub fn psk_public_key(&self) -> PskPublicKey {
         PskPublicKey(x25519_dalek::PublicKey::from(&self.psk_dh_secret).to_bytes())
-    }
-
-    /// Derives the preshared key and the (local, remote) ICE credentials for a connection to a peer.
-    pub fn derive_psk(
-        &self,
-        peer: sanstun::PublicKey,
-        peer_psk_public_key: PskPublicKey,
-    ) -> Result<(sanstun::StaticSecret, Credentials, Credentials), PskError> {
-        psk::derive(
-            &self.psk_dh_secret,
-            self.public_key(),
-            peer,
-            peer_psk_public_key,
-        )
     }
 
     pub fn connection_id(&self, key: sanstun::PublicKey, now: Timestamp) -> Option<TId> {
@@ -1671,11 +1695,10 @@ impl<RId> Connection<RId> {
         Some(disconnected_at + DISCONNECT_TIMEOUT)
     }
 
-    /// Whether every parameter that feeds the WireGuard session and the agent matches.
-    ///
-    /// If not, remembers the first mismatch, so the connection records it when it's dropped.
-    fn can_reuse(
-        &mut self,
+    /// The first parameter that feeds the WireGuard session or the agent and doesn't match, or
+    /// `None` if the connection can be reused.
+    fn replace_reason(
+        &self,
         remote: sanstun::PublicKey,
         preshared_key: &sanstun::StaticSecret,
         psk_mode: PskMode,
@@ -1683,19 +1706,19 @@ impl<RId> Connection<RId> {
         remote_creds: &is::IceCreds,
         ice_role: IceRole,
         use_frostlink: bool,
-    ) -> bool {
-        self.replaced = if self.tunnel.remote_static_public() != remote {
-            Some(ReplaceReason::PublicKey)
-        } else if self.psk_mode != psk_mode {
-            Some(ReplaceReason::PskMode)
-        } else if self.preshared_key.as_bytes() != preshared_key.as_bytes() {
-            Some(ReplaceReason::PresharedKey)
-        } else {
-            self.agent
-                .mismatch(local_creds, remote_creds, ice_role, use_frostlink)
-        };
+    ) -> Option<ReplaceReason> {
+        if self.tunnel.remote_static_public() != remote {
+            return Some(ReplaceReason::PublicKey);
+        }
+        if self.psk_mode != psk_mode {
+            return Some(ReplaceReason::PskMode);
+        }
+        if self.preshared_key.as_bytes() != preshared_key.as_bytes() {
+            return Some(ReplaceReason::PresharedKey);
+        }
 
-        self.replaced.is_none()
+        self.agent
+            .mismatch(local_creds, remote_creds, ice_role, use_frostlink)
     }
 }
 
@@ -1777,7 +1800,7 @@ pub(crate) enum ReplaceReason {
     PresharedKey,
     IceCredentials,
     IceRole,
-    Mode,
+    Agent,
 }
 
 impl From<ReplaceReason> for otel_attributes::Value {
@@ -1788,7 +1811,7 @@ impl From<ReplaceReason> for otel_attributes::Value {
             ReplaceReason::PresharedKey => "ReplacedPresharedKey",
             ReplaceReason::IceCredentials => "ReplacedIceCredentials",
             ReplaceReason::IceRole => "ReplacedIceRole",
-            ReplaceReason::Mode => "ReplacedMode",
+            ReplaceReason::Agent => "ReplacedAgent",
         })
     }
 }
@@ -2867,16 +2890,14 @@ mod tests {
             node.upsert_connection(
                 1,
                 sanstun::PublicKey::from([1; 32]),
-                sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
-                PskMode::Portal,
-                credentials(),
-                credentials(),
+                portal_secrets(sanstun::StaticSecret::from(Zeroizing::new([0; 32]))),
                 IceRole::Controlling,
                 IceConfig::client_default(),
                 IceConfig::client_idle(),
                 use_frostlink,
                 T0,
-            );
+            )
+            .unwrap();
             let candidate = Candidate::host(peer, "udp").unwrap();
             node.add_remote_candidate(1, crate::candidate::encode(use_frostlink, &candidate), T0);
 
@@ -2888,7 +2909,7 @@ mod tests {
     }
 
     #[test]
-    fn upsert_remembers_why_a_connection_is_replaced() {
+    fn replace_reason_names_the_first_mismatch() {
         use PskMode::{DeviceV1, Portal};
 
         let key = sanstun::PublicKey::from([1; 32]);
@@ -2900,8 +2921,8 @@ mod tests {
         });
 
         let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
-        upsert(&mut node, key, psk(), Portal);
-        let connection = node.connections.get_mut(&1, T0).unwrap();
+        upsert(&mut node, key, portal_secrets(psk()));
+        let connection = node.connections.get_established(&1).unwrap();
 
         let other_key = sanstun::PublicKey::from([2; 32]);
         let other_psk = || sanstun::StaticSecret::from(Zeroizing::new([1; 32]));
@@ -2959,13 +2980,13 @@ mod tests {
                 &creds,
                 controlling,
                 true,
-                Some(ReplaceReason::Mode),
+                Some(ReplaceReason::Agent),
             ),
             (key, psk(), Portal, &creds, controlling, false, None),
         ];
 
         for (remote, psk, psk_mode, local_creds, ice_role, use_frostlink, expected) in cases {
-            let can_reuse = connection.can_reuse(
+            let reason = connection.replace_reason(
                 remote,
                 &psk,
                 psk_mode,
@@ -2975,48 +2996,35 @@ mod tests {
                 use_frostlink,
             );
 
-            assert_eq!(connection.replaced, expected);
-            assert_eq!(can_reuse, expected.is_none());
+            assert_eq!(reason, expected);
         }
     }
 
     #[test]
     fn psk_mode_changes_replace_the_connection_in_both_directions() {
-        let key = sanstun::PublicKey::from([1; 32]);
-        let psk = || sanstun::StaticSecret::from(Zeroizing::new([0; 32]));
+        let peer = Node::<u32, u32>::new([1; 32], T0, crate::test_anchor());
+        let portal = || portal_secrets(sanstun::StaticSecret::from(Zeroizing::new([0; 32])));
+        let device = || Secrets::DeviceV1 {
+            peer_psk_public_key: peer.psk_public_key(),
+        };
         let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
 
-        upsert(&mut node, key, psk(), PskMode::Portal);
-        let portal = tunnel_id(&mut node);
+        upsert(&mut node, peer.public_key(), portal());
+        let portal_id = tunnel_id(&mut node);
 
-        upsert(&mut node, key, psk(), PskMode::DeviceV1);
-        let device = tunnel_id(&mut node);
-        assert_ne!(device, portal);
+        upsert(&mut node, peer.public_key(), device());
+        let device_id = tunnel_id(&mut node);
+        assert_ne!(device_id, portal_id);
 
-        upsert(&mut node, key, psk(), PskMode::DeviceV1);
-        assert_eq!(tunnel_id(&mut node), device);
+        upsert(&mut node, peer.public_key(), device());
+        assert_eq!(tunnel_id(&mut node), device_id);
 
-        upsert(&mut node, key, psk(), PskMode::Portal);
+        upsert(&mut node, peer.public_key(), portal());
         let portal_again = tunnel_id(&mut node);
-        assert_ne!(portal_again, device);
+        assert_ne!(portal_again, device_id);
 
-        upsert(&mut node, key, psk(), PskMode::DeviceV1);
+        upsert(&mut node, peer.public_key(), device());
         assert_ne!(tunnel_id(&mut node), portal_again);
-    }
-
-    #[test]
-    fn two_nodes_derive_the_same_psk_and_swapped_credentials() {
-        let a = Node::<u32, u32>::new([1; 32], T0, crate::test_anchor());
-        let b = Node::<u32, u32>::new([2; 32], T0, crate::test_anchor());
-
-        let (a_psk, a_local, a_remote) = a.derive_psk(b.public_key(), b.psk_public_key()).unwrap();
-        let (b_psk, b_local, b_remote) = b.derive_psk(a.public_key(), a.psk_public_key()).unwrap();
-
-        assert_eq!(a_psk.as_bytes(), b_psk.as_bytes());
-        assert_eq!(a_local.username, b_remote.username);
-        assert_eq!(a_local.password, b_remote.password);
-        assert_eq!(a_remote.username, b_local.username);
-        assert_eq!(a_remote.password, b_local.password);
     }
 
     #[test]
@@ -3037,16 +3045,14 @@ mod tests {
         node.upsert_connection(
             1,
             sanstun::PublicKey::from([1; 32]),
-            sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
-            PskMode::Portal,
-            credentials(),
-            credentials(),
+            portal_secrets(sanstun::StaticSecret::from(Zeroizing::new([0; 32]))),
             IceRole::Controlling,
             IceConfig::client_default(),
             IceConfig::client_idle(),
             true,
             T0,
-        );
+        )
+        .unwrap();
         let before = (node.public_key(), node.psk_public_key());
 
         node.reset(T0);
@@ -3055,25 +3061,26 @@ mod tests {
         assert_eq!(node.psk_public_key(), before.1);
     }
 
-    fn upsert(
-        node: &mut Node<u32, u32>,
-        remote: sanstun::PublicKey,
-        psk: sanstun::StaticSecret,
-        psk_mode: PskMode,
-    ) {
+    fn upsert(node: &mut Node<u32, u32>, remote: sanstun::PublicKey, secrets: Secrets) {
         node.upsert_connection(
             1,
             remote,
-            psk,
-            psk_mode,
-            credentials(),
-            credentials(),
+            secrets,
             IceRole::Controlling,
             IceConfig::client_default(),
             IceConfig::client_idle(),
             false,
             T0,
-        );
+        )
+        .unwrap();
+    }
+
+    fn portal_secrets(preshared_key: sanstun::StaticSecret) -> Secrets {
+        Secrets::Portal {
+            preshared_key,
+            local: credentials(),
+            remote: credentials(),
+        }
     }
 
     fn tunnel_id(node: &mut Node<u32, u32>) -> String {

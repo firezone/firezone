@@ -57,9 +57,9 @@ const DEVICE_PSK_VERSIONS: &str = "1";
 /// The connect parameters of clients and gateways: their WireGuard public key and the
 /// device-derived PSK versions they implement.
 #[derive(Debug, Clone)]
-pub struct PublicKeyParam(pub [u8; 32]);
+pub struct ConnectParams(pub [u8; 32]);
 
-impl IntoIterator for PublicKeyParam {
+impl IntoIterator for ConnectParams {
     type Item = (&'static str, String);
     type IntoIter = std::array::IntoIter<Self::Item, 2>;
 
@@ -84,7 +84,7 @@ impl IntoIterator for NoParams {
     }
 }
 
-impl LoginUrl<PublicKeyParam> {
+impl LoginUrl<ConnectParams> {
     pub fn client<E>(
         url: impl TryInto<Url, Error = E>,
         device_id: String,
@@ -424,7 +424,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            login_url.to_url(PublicKeyParam([0; 32])).path(),
+            login_url.to_url(ConnectParams([0; 32])).path(),
             "/client/v5/websocket"
         )
     }
@@ -439,7 +439,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let url = login_url.to_url(PublicKeyParam([0; 32]));
+        let url = login_url.to_url(ConnectParams([0; 32]));
 
         assert_eq!(
             url.query_pairs()
@@ -579,7 +579,7 @@ mod tests {
             Some("uuid".to_owned()),
         )
         .unwrap();
-        let url = login_url.to_url(PublicKeyParam([0; 32]));
+        let url = login_url.to_url(ConnectParams([0; 32]));
 
         assert_eq!(url.path(), "/gateway/v4/websocket");
         assert_eq!(
