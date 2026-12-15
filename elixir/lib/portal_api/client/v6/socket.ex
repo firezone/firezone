@@ -1,7 +1,8 @@
 defmodule PortalAPI.Client.V6.Socket do
   @moduledoc """
-  The `/client/v6` socket: the v5 client protocol over a plain WebSocket. See
-  `PortalAPI.Sockets.Connection` for the framing.
+  The `/client/v6` socket: client protocol 5 over a plain WebSocket, in which the Client
+  derives each connection's preshared key itself. See `PortalAPI.Sockets.Connection` for the
+  framing.
   """
   @behaviour Phoenix.Socket.Transport
 

@@ -19,7 +19,7 @@ defmodule PortalAPI.Protocol.Psk do
     * `preshared_key`: for a receiver that doesn't derive.
     * `receiver_stand_in_psk_public_key`: for an initiator that derives, if the receiver doesn't.
   """
-  @spec request(Device.t(), String.t() | nil, Device.t(), String.t()) :: map()
+  @spec request(Device.t(), String.t() | nil, %Device{psk_base: binary()}, String.t()) :: map()
   def request(%Device{} = initiator, initiator_psk_public_key, %Device{} = receiver, receiver_public_key)
       when is_binary(initiator_psk_public_key) do
     {stand_in, stand_in_public} = Crypto.psk_stand_in_key_pair(receiver.psk_base, receiver_public_key)

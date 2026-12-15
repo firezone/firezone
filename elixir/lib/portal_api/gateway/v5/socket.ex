@@ -1,7 +1,8 @@
 defmodule PortalAPI.Gateway.V5.Socket do
   @moduledoc """
-  The `/gateway/v5` socket: the v4 gateway protocol over a plain WebSocket. See
-  `PortalAPI.Sockets.Connection` for the framing.
+  The `/gateway/v5` socket: gateway protocol 4 over a plain WebSocket, in which the Gateway
+  derives each connection's preshared key itself. See `PortalAPI.Sockets.Connection` for the
+  framing.
   """
   @behaviour Phoenix.Socket.Transport
 
