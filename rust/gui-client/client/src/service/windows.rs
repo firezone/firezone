@@ -432,13 +432,6 @@ pub(crate) async fn check_for_updates(
             return;
         }
     };
-    if let Some(old_dir) = known_dirs::tunnel_service_config().map(|dir| dir.join("update")) {
-        match tokio::fs::remove_dir_all(&old_dir).await {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => tracing::debug!("Failed to delete `{}`: {e}", old_dir.display()),
-        }
-    }
     let downloaded = delete_stale_downloads(&ours)
         .await
         .inspect_err(|e| tracing::debug!("Failed to delete stale updates: {e:#}"))
