@@ -16,7 +16,7 @@ defmodule PortalAPI.Client.V5.Socket do
       handler: __MODULE__,
       authenticate: PortalAPI.Client.Socket,
       protocol: PortalAPI.Client.Protocol,
-      assigns: fn _connect_info -> {:ok, %{protocol_version: 5}} end
+      assigns: fn _connect_info -> {:ok, %{protocol_version: PortalAPI.Sockets.protocol_version(__MODULE__)}} end
     )
   end
 

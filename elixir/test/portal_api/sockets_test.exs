@@ -5,6 +5,26 @@ defmodule PortalAPI.SocketsTest do
 
   alias PortalAPI.Sockets
 
+  describe "protocol_version/1" do
+    test "is the version in the path of every client and gateway socket" do
+      for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),
+          [kind | version] = String.split(path, "/"),
+          kind in ["client", "gateway"] do
+        expected =
+          case version do
+            [] -> 1
+            ["v" <> number] -> String.to_integer(number)
+          end
+
+        assert Sockets.protocol_version(socket) == expected, "/#{path}"
+      end
+    end
+
+    test "is 1 for an unversioned module" do
+      assert Sockets.protocol_version(PortalAPI.Client.Channel) == 1
+    end
+  end
+
   describe "extract_token/2" do
     test "returns token from x-authorization header with Bearer prefix" do
       params = %{}
