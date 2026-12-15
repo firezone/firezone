@@ -19,7 +19,7 @@ use client_shared::{ConnectedAs, ResetReason};
 use connlib_model::{ResourceId, ResourceView};
 use futures::{
     Future as _, FutureExt, SinkExt as _, Stream, StreamExt,
-    future::poll_fn,
+    future::{self, Either, poll_fn},
     stream::BoxStream,
     task::{Context, Poll},
 };
@@ -204,8 +204,15 @@ async fn ipc_listen(
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
     // Before the IPC server exists, so no GUI is connected while `msiexec` stops this service.
-    if platform::install_downloaded_update(signals).await {
-        return Ok(());
+    if let Some(mut msiexec) = platform::start_downloaded_update().await {
+        let exited = tokio::task::spawn_blocking(move || msiexec.wait());
+
+        match future::select(pin!(signals.recv()), exited).await {
+            Either::Left(((), _)) => return Ok(()),
+            Either::Right((status, _)) => {
+                tracing::warn!(?status, "`msiexec` exited without stopping us");
+            }
+        }
     }
 
     let (update_tx, update_rx) = tokio::sync::watch::channel(None);

@@ -1,5 +1,5 @@
 use anyhow::{Result, bail};
-use bin_shared::{DnsControlMethod, signals};
+use bin_shared::DnsControlMethod;
 use std::path::PathBuf;
 
 pub fn run(log_dir: Option<PathBuf>, _dns_control: DnsControlMethod) -> Result<()> {
@@ -19,8 +19,8 @@ pub fn install() -> Result<()> {
 }
 
 #[expect(clippy::unused_async, reason = "Matches the Windows signature")]
-pub(crate) async fn install_downloaded_update(_: &mut signals::Terminate) -> bool {
-    false
+pub(crate) async fn start_downloaded_update() -> Option<std::process::Child> {
+    None
 }
 
 #[expect(clippy::unused_async, reason = "Matches the Windows signature")]

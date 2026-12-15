@@ -43,8 +43,8 @@ pub fn install() -> Result<()> {
 }
 
 #[expect(clippy::unused_async, reason = "Matches the Windows signature")]
-pub(crate) async fn install_downloaded_update(_: &mut signals::Terminate) -> bool {
-    false
+pub(crate) async fn start_downloaded_update() -> Option<std::process::Child> {
+    None
 }
 
 #[expect(clippy::unused_async, reason = "Matches the Windows signature")]

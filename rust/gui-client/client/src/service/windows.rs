@@ -4,17 +4,13 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 use bin_shared::{DnsControlMethod, signals};
-use futures::{
-    channel::mpsc,
-    future::{self, Either},
-};
+use futures::channel::mpsc;
 use semver::Version;
 use std::path::PathBuf;
 use std::{
     ffi::{OsStr, OsString, c_void},
     mem::size_of,
     os::windows::process::CommandExt as _,
-    pin::pin,
     sync::LazyLock,
     time::Duration,
 };
@@ -388,53 +384,36 @@ fn run_service(arguments: Vec<OsString>) {
     rt.shutdown_timeout(Duration::from_secs(1)); // Ensure we don't block forever on a task in the blocking pool.
 }
 
-/// Installs a downloaded update if Windows just booted and returns whether we were told to terminate meanwhile.
+/// Starts installing a downloaded update if Windows just booted.
 ///
-/// `msiexec` stops this service during the upgrade. If it exits first, the upgrade did not happen.
-pub(crate) async fn install_downloaded_update(signals: &mut signals::Terminate) -> bool {
+/// `msiexec` stops this service during the upgrade.
+pub(crate) async fn start_downloaded_update() -> Option<std::process::Child> {
     LazyLock::force(&DOWNGRADED_FROM);
 
     let debug_update_check = DEBUG_UPDATE_CHECK.load(std::sync::atomic::Ordering::Relaxed);
     if !debug_update_check && !is_boot_install_due() {
-        return false;
+        return None;
     }
     if !are_update_checks_allowed() {
-        return false;
+        return None;
     }
 
     let result = async {
         let Some(version) = delete_stale_downloads(&our_version()?).await? else {
             return Ok(None);
         };
-        let msiexec = install_update(&version)?;
 
-        anyhow::Ok(Some(msiexec))
+        anyhow::Ok(Some(install_update(&version)?))
     }
     .await;
-    let mut msiexec = match result {
-        Ok(Some(msiexec)) => msiexec,
-        Ok(None) => return false,
-        Err(e) => {
-            tracing::warn!("Failed to install update: {e:#}");
-            return false;
-        }
-    };
 
-    let exited = tokio::task::spawn_blocking(move || msiexec.wait());
-    match future::select(pin!(signals.recv()), exited).await {
-        Either::Left(((), _)) => return true,
-        Either::Right((Ok(Ok(status)), _)) if status.success() => {
-            tracing::info!(%status, "`msiexec` exited")
-        }
-        Either::Right((Ok(Ok(status)), _)) => tracing::warn!(%status, "`msiexec` exited"),
-        Either::Right((Ok(Err(e)), _)) => tracing::warn!("Failed to wait for `msiexec`: {e}"),
-        Either::Right((Err(e), _)) => tracing::warn!("Failed to wait for `msiexec`: {e}"),
-    }
-
-    false
+    result
+        .inspect_err(|e| tracing::warn!("Failed to install update: {e:#}"))
+        .ok()
+        .flatten()
 }
 
-/// Downloads newer versions for [`install_downloaded_update`].
+/// Downloads newer versions for [`start_downloaded_update`].
 ///
 /// Publishes the version of the verified download in `downloaded_tx`.
 pub(crate) async fn check_for_updates(
