@@ -269,29 +269,6 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  # The receiver failed the authorization, so the initiator hears it before its request times
-  # out. A failure for a request that was already answered or timed out does nothing.
-  def handle_info({:authorization_failed, ref, %{receiver_id: receiver_id, resource_id: resource_id, reason: reason}}, socket) do
-    pending_authorizations = socket.assigns.pending_authorizations
-
-    case {Map.get(pending_authorizations, ref), Map.get(pending_authorizations, resource_id)} do
-      {%{target_client_id: ^receiver_id, timer_ref: timer_ref, deny_payload: deny_payload}, _resource_entry} ->
-        Process.cancel_timer(timer_ref)
-        Protocol.push(socket, "client_device_access_denied", %{deny_payload | reason: reason})
-        {:noreply, assign(socket, :pending_authorizations, Map.delete(pending_authorizations, ref))}
-
-      {nil, {^ref, timer_ref, _initiator_token, address, ^receiver_id}} ->
-        Process.cancel_timer(timer_ref)
-        push_authorization_creation_failed(socket, resource_id, reason, address)
-
-        {:noreply,
-         assign(socket, :pending_authorizations, Map.delete(socket.assigns.pending_authorizations, resource_id))}
-
-      _other ->
-        {:noreply, socket}
-    end
-  end
-
   # `generation` rejects a stale timeout whose entry was already replaced by a
   # newer request_authorization for the same resource_id (its message may already be queued).
   def handle_info({:authorization_creation_timeout, resource_id, generation}, socket) do
@@ -788,7 +765,7 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   # The receiving side of a device-mode client-to-client authorization acknowledges it with its own
-  # PSK public key, or with none when it rejected the initiator's.
+  # PSK public key.
   def handle_in("client_device_authorization_created", %{"ref" => signed_ref} = payload, socket)
       when is_binary(signed_ref) do
     case decode_client_device_ref(socket, signed_ref) do
@@ -1400,19 +1377,23 @@ defmodule PortalAPI.Client.Protocol do
     push_device_access_denied(socket, payload, :missing_resource_ids)
   end
 
-  # A malformed key fails the request: falling back would hide a client bug.
+  # A malformed key is a client bug: falling back would hide it, so the request is dropped and the
+  # client times out.
   # The parsed key travels in `payload` under an atom key, which a client's JSON cannot set.
   defp request_device_access(resource_ids, target, {:ok, psk_public_key}, payload, socket),
     do: handle_request_device_access(resource_ids, target, Map.put(payload, :psk_public_key, psk_public_key), socket)
 
-  defp request_device_access(_resource_ids, _target, {:error, reason}, payload, socket),
-    do: push_device_access_denied(socket, payload, reason)
+  defp request_device_access(_resource_ids, _target, {:error, reason}, _payload, socket),
+    do: drop_request_access(socket, reason)
 
   defp request_resource_access(resource_id, {:ok, psk_public_key}, payload, socket),
     do: handle_request_resource_access(resource_id, payload, psk_public_key, socket)
 
-  defp request_resource_access(resource_id, {:error, reason}, _payload, socket) do
-    push_authorization_creation_failed(socket, resource_id, reason, nil)
+  defp request_resource_access(_resource_id, {:error, reason}, _payload, socket),
+    do: drop_request_access(socket, reason)
+
+  defp drop_request_access(socket, reason) do
+    Logger.warning("Dropping request_access", reason: reason)
     {:noreply, socket}
   end
 
@@ -3153,14 +3134,9 @@ Relays.render(relays, relay_owner(socket)),
 
         {:reply, :ok, socket}
 
-      # The client rejected the initiator's key.
-      {:ok, nil} ->
-        Authorizations.fail(initiator_pid, ref, client, %{resource_id: resource_id, reason: :psk_rejected})
-        {:reply, :ok, socket}
-
-      {:error, reason} ->
-        Authorizations.fail(initiator_pid, ref, client, %{resource_id: resource_id, reason: :psk_rejected})
-        {:reply, {:error, %{reason: reason}}, socket}
+      _other ->
+        Logger.warning("Client acknowledged a device-mode authorization without a valid PSK public key")
+        {:reply, {:error, %{reason: :invalid_psk_public_key}}, socket}
     end
   end
 

@@ -57,7 +57,6 @@ defmodule Portal.Telemetry do
       handler_id: "portal-authorization-metrics",
       events: [
         [:portal, :authorization, :granted],
-        [:portal, :authorization, :failed],
         [:portal, :authorization, :timed_out]
       ]
     },
@@ -374,15 +373,6 @@ defmodule Portal.Telemetry do
       initiator_endpoint: Keyword.fetch!(opts, :initiator_endpoint),
       receiver_endpoint: Keyword.fetch!(opts, :receiver_endpoint)
     })
-  end
-
-  @doc """
-  Records that a receiver failed an authorization the portal granted, such as a receiver that
-  rejected the initiator's PSK public key (`:psk_rejected`).
-  """
-  @spec authorization_failed(:client | :gateway, atom()) :: :ok
-  def authorization_failed(receiver, reason) when receiver in [:client, :gateway] and is_atom(reason) do
-    :telemetry.execute([:portal, :authorization, :failed], %{count: 1}, %{receiver: receiver, reason: reason})
   end
 
   @doc """
@@ -729,15 +719,6 @@ defmodule Portal.Telemetry do
 
     :otel_meter.create_counter(
       meter,
-      :"portal.authorizations.failed",
-      %{
-        description: "Total policy authorizations a receiver failed after the portal granted them",
-        unit: :"1"
-      }
-    )
-
-    :otel_meter.create_counter(
-      meter,
       :"portal.authorizations.timed_out",
       %{
         description: "Total policy authorizations a receiver never answered after the portal granted them",
@@ -1069,29 +1050,6 @@ defmodule Portal.Telemetry do
       :otel_ctx.get_current(),
       meter,
       :"portal.authorizations.granted",
-      measurements.count,
-      attrs
-    )
-
-    :ok
-  end
-
-  def handle_authorization_metric(
-        [:portal, :authorization, :failed],
-        measurements,
-        %{receiver: receiver, reason: reason},
-        config
-      ) do
-    attrs = %{
-      "authorization.receiver" => to_string(receiver),
-      "authorization.failure_reason" => to_string(reason),
-      "node_name" => config.node_name
-    }
-
-    :otel_counter.add(
-      :otel_ctx.get_current(),
-      :opentelemetry_experimental.get_meter(),
-      :"portal.authorizations.failed",
       measurements.count,
       attrs
     )

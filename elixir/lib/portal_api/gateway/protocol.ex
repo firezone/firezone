@@ -447,14 +447,9 @@ defmodule PortalAPI.Gateway.Protocol do
 
             {:reply, :ok, socket}
 
-          # The gateway rejected the client's key.
-          {:ok, nil} ->
-            Authorizations.fail(channel_pid, ref, gateway, %{resource_id: resource_id, reason: :psk_rejected})
-            {:reply, :ok, socket}
-
-          {:error, reason} ->
-            Authorizations.fail(channel_pid, ref, gateway, %{resource_id: resource_id, reason: :psk_rejected})
-            {:reply, {:error, %{reason: reason}}, socket}
+          _other ->
+            Logger.warning("Gateway acknowledged a device-mode authorization without a valid PSK public key")
+            {:reply, {:error, %{reason: :invalid_psk_public_key}}, socket}
         end
 
       _other ->
