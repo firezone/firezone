@@ -3,7 +3,8 @@ defmodule Portal.MetricsRule do
   Metric name patterns that the Clients and Gateways whose attributes contain
   all of `match` export until `expires_at`. A device exports the union of the
   patterns of its rules, at the shortest export interval they set, and labelled
-  with the device if any of them sets `label_devices`.
+  with the device if any of them targets a single device or actor, or sets
+  `label_devices`.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -74,9 +75,12 @@ defmodule Portal.MetricsRule do
 
   @doc """
   Whether the devices `rule` matches export metrics labelled with the device.
+  Rules targeting a single device or actor always do, and `label_devices`
+  extends that to rules targeting an account.
   """
   @spec labels_devices?(t()) :: boolean()
-  def labels_devices?(%__MODULE__{label_devices: label_devices}), do: label_devices
+  def labels_devices?(%__MODULE__{match: match, label_devices: label_devices}),
+    do: label_devices or Map.has_key?(match, "device_id") or Map.has_key?(match, "actor_id")
 
   @spec matches?(t(), %{String.t() => String.t()}) :: boolean()
   def matches?(%__MODULE__{match: match}, attributes) do
