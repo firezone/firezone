@@ -63,7 +63,7 @@ pub struct Cli {
 
     /// Pretend to be version 1.0.0, check for updates right away and every 30 seconds,
     /// and install a downloaded update at startup regardless of uptime.
-    #[arg(long)]
+    #[arg(long, hide = true)]
     debug_update_check: bool,
 
     /// File logging directory. Should be a path that's writeable by the current user.
