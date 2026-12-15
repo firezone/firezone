@@ -147,7 +147,7 @@ defmodule Portal.Presence do
     def fetch_gateway(account_id, gateway_id, site_id) do
       with false <- is_nil(site_id),
            %{metas: [%{type: :gateway} = meta | _]} <- __MODULE__.Account.get(account_id, gateway_id),
-           false <- Map.get(meta, :device_v3, false),
+           false <- Map.get(meta, :unified_device, false),
            true <- site_id in meta.site_ids do
         {:ok, from_meta(gateway_id, account_id, meta)}
       else
@@ -260,7 +260,7 @@ defmodule Portal.Presence do
         end)
       end
 
-      defp pool_target?(meta), do: :tun in Devices.capabilities(meta) or Map.get(meta, :device_v3, false)
+      defp pool_target?(meta), do: :tun in Devices.capabilities(meta) or Map.get(meta, :unified_device, false)
     end
   end
 

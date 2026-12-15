@@ -76,7 +76,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       device_id = socket.assigns.client.id
       assert %{metas: [meta | _]} = Presence.Devices.Account.get(account.id, device_id)
       assert meta.type == :gateway
-      assert meta.device_v3
+      assert meta.unified_device
       assert meta.site_ids == [site.id]
       assert meta.capabilities == []
       assert {meta.proto_min, meta.proto_max} == {3, 5}

@@ -59,7 +59,7 @@ defmodule Portal.PresenceTest do
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
 
-      :ok = Presence.Devices.connect(gateway, Ecto.UUID.generate(), %{site_ids: [site.id], device_v3: true})
+      :ok = Presence.Devices.connect(gateway, Ecto.UUID.generate(), %{site_ids: [site.id], unified_device: true})
 
       assert Presence.Devices.fetch_gateway(account.id, gateway.id, site.id) == {:error, :offline}
       assert [_gateway] = Presence.Devices.connected_gateways_in_site(account.id, site.id)

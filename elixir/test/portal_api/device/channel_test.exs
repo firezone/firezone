@@ -97,7 +97,7 @@ defmodule PortalAPI.Device.ChannelTest do
 
       assert %{metas: [meta | _]} = Presence.Devices.Account.get(account.id, device.id)
       assert meta.site_ids == [site.id]
-      assert meta.device_v3
+      assert meta.unified_device
     end
   end
 
@@ -265,7 +265,7 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
-      :ok = Presence.Devices.connect(initiator, Ecto.UUID.generate(), %{device_v3: true})
+      :ok = Presence.Devices.connect(initiator, Ecto.UUID.generate(), %{unified_device: true})
       request = authorize_request(initiator, Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
       send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
       assert_push "authorize_peer", _

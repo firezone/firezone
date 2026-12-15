@@ -278,7 +278,7 @@ defmodule PortalAPI.Device.V3.Channel do
   def encode(event, payload, _context), do: {event, payload}
 
   @doc false
-  def extend_presence_meta(_socket, meta), do: Map.put(meta, :device_v3, true)
+  def extend_presence_meta(_socket, meta), do: Map.put(meta, :unified_device, true)
 
   defp serve_only_after_join(socket) do
     device = socket.assigns.client
@@ -636,7 +636,7 @@ defmodule PortalAPI.Device.V3.Channel do
 
   defp checks_client_senders?(account_id, peer_id) do
     case Presence.Devices.Account.get(account_id, peer_id) do
-      %{metas: [meta | _]} -> meta.type == :gateway or Map.get(meta, :device_v3, false)
+      %{metas: [meta | _]} -> meta.type == :gateway or Map.get(meta, :unified_device, false)
       _ -> false
     end
   end
