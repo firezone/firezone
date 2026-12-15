@@ -396,13 +396,13 @@ jobs:
       # mark:next-gui-version
       FIREZONE_GUI_VERSION: 1.6.0
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}_*-msi
           merge-multiple: true
           path: ${{ runner.temp }}/msi
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           install_args: --cd rust/gui-client
         env:
