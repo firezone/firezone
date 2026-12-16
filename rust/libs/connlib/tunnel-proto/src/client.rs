@@ -1971,7 +1971,7 @@ impl ClientState {
             .ok_or_else(|| UnroutablePacket::unhandled_dns_sentinel(packet))?;
 
         let message = dns_types::Query::parse(datagram.payload())
-            .context(UnroutablePacket::malformed_dns_query(packet))?;
+            .with_context(|| UnroutablePacket::malformed_dns_query(packet))?;
 
         let local = SocketAddr::new(packet.destination(), datagram.destination_port());
         let remote = SocketAddr::new(packet.source(), datagram.source_port());
