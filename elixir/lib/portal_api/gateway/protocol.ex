@@ -8,6 +8,7 @@ defmodule PortalAPI.Gateway.Protocol do
   alias PortalAPI.MetricsConfig
   alias PortalAPI.Protocol.Authorizations
   alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol.Psk
   alias PortalAPI.Protocol.Relays
   alias PortalAPI.Protocol.Session
   alias __MODULE__.Database
@@ -257,21 +258,27 @@ defmodule PortalAPI.Gateway.Protocol do
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, request)
 
     # A gateway that derives preshared keys gets the client's PSK public key instead of the
-    # preshared key, and acknowledges with its own.
+    # preshared key, and acknowledges with its own. For one that doesn't, the acknowledgement
+    # carries the PSK public key of its stand-in if the client derives.
     derives_psk? = Authorizations.derives_psk?(socket)
 
-    ref_tuple =
-      if derives_psk?,
-        do: {:authorize_derive, channel_pid, ref, request.resource.id, nil, request.ice_credentials, use_iceless},
-        else:
-          {:authorize, channel_pid, ref, request.resource.id, request.preshared_key, request.ice_credentials,
-           use_iceless}
+    {preshared_key, stand_in_psk_public_key} =
+      if derives_psk?, do: {nil, nil}, else: Psk.receiver_stand_in(socket.assigns.gateway, request)
+
+    {ref_tag, ref_key} =
+      cond do
+        derives_psk? -> {:authorize_derive, nil}
+        stand_in_psk_public_key -> {:authorize_stand_in, stand_in_psk_public_key}
+        true -> {:authorize, preshared_key}
+      end
+
+    ref_tuple = {ref_tag, channel_pid, ref, request.resource.id, ref_key, request.ice_credentials, use_iceless}
 
     client =
       Views.Client.render(
         struct(Device, initiator),
         initiator.public_key,
-        request.preshared_key,
+        preshared_key,
         initiator.user_agent
       )
 
@@ -444,20 +451,21 @@ defmodule PortalAPI.Gateway.Protocol do
 
   def handle_in("authorization_created", %{"ref" => signed_ref} = payload, socket) do
     case decode_ref(socket, signed_ref) do
-      {:ok, {tag, channel_pid, ref, rid_bytes, preshared_key, ice_credentials, use_iceless}}
-      when tag in [:authorize, :authorize_derive] ->
+      {:ok, {tag, channel_pid, ref, rid_bytes, key, ice_credentials, use_iceless}}
+      when tag in [:authorize, :authorize_derive, :authorize_stand_in] ->
         Authorizations.reply(
           channel_pid,
           ref,
           socket.assigns.gateway,
-          %{
-            resource_id: Ecto.UUID.load!(rid_bytes),
-            site_id: socket.assigns.site.id,
-            preshared_key: preshared_key,
-            ice_credentials: ice_credentials,
-            use_iceless: use_iceless
-          }
-          |> put_psk_public_key(tag, payload)
+          Map.merge(
+            %{
+              resource_id: Ecto.UUID.load!(rid_bytes),
+              site_id: socket.assigns.site.id,
+              ice_credentials: ice_credentials,
+              use_iceless: use_iceless
+            },
+            reply_psk(tag, key, payload)
+          )
         )
 
         {:reply, :ok, socket}
@@ -593,11 +601,17 @@ defmodule PortalAPI.Gateway.Protocol do
     push(socket, "metrics_config", MetricsConfig.render(socket.assigns.account, socket.assigns.gateway))
   end
 
-  defp put_psk_public_key(reply, :authorize_derive, %{"psk_public_key" => psk_public_key})
-       when is_binary(psk_public_key),
-       do: Map.put(reply, :psk_public_key, psk_public_key)
+  # The PSK fields of the reply to the initiator: the preshared key the gateway got, the PSK public
+  # key of its stand-in, or the one it acknowledged with.
+  defp reply_psk(:authorize, preshared_key, _payload), do: %{preshared_key: preshared_key}
 
-  defp put_psk_public_key(reply, _tag, _payload), do: reply
+  defp reply_psk(:authorize_stand_in, psk_public_key, _payload),
+    do: %{preshared_key: nil, psk_public_key: psk_public_key}
+
+  defp reply_psk(:authorize_derive, nil, %{"psk_public_key" => psk_public_key}) when is_binary(psk_public_key),
+    do: %{preshared_key: nil, psk_public_key: psk_public_key}
+
+  defp reply_psk(:authorize_derive, nil, _payload), do: %{preshared_key: nil}
 
   defp encode_ref(socket, tuple) do
     ref =

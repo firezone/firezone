@@ -154,7 +154,7 @@ defmodule PortalAPI.Client.ChannelTest do
   end
 
   defp gateway_authorization_generation(channel_pid, resource_id) do
-    {generation, _timer_ref, _initiator_token, _address, _gateway_id, _stand_in} =
+    {generation, _timer_ref, _initiator_token, _address, _gateway_id} =
       :sys.get_state(channel_pid).assigns.pending_authorizations |> Map.fetch!(resource_id)
 
     generation
@@ -5142,7 +5142,7 @@ defmodule PortalAPI.Client.ChannelTest do
       :sys.replace_state(socket.channel_pid, fn state ->
         put_in(
           state.assigns.pending_authorizations,
-          %{resource.id => {request_ref, timer_ref, "ingest-token", nil, gateway.id, nil}}
+          %{resource.id => {request_ref, timer_ref, "ingest-token", nil, gateway.id}}
         )
       end)
 
@@ -9424,7 +9424,7 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "authorization_created", %{preshared_key: ^gateway_psk}
     end
 
-    test "a new client derives the preshared key an old gateway gets", %{
+    test "a new client gets the PSK public key the gateway's connection replies with", %{
       client: client,
       subject: subject,
       cidr_resource: cidr_resource,
@@ -9435,18 +9435,18 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "init", _
       derive_psk(socket)
       :ok = connect_gateway_presence(gateway, gateway_token.id)
-      {client_secret, client_psk_public_key} = psk_key_pair()
+      {_client_secret, client_psk_public_key} = psk_key_pair()
 
       push(socket, "request_access", %{"resource_ids" => [cidr_resource.id], "psk_public_key" => client_psk_public_key})
 
       assert_receive {:authorize, {channel_pid, ref}, request}
-      send(channel_pid, {:authorized, ref, authorized_by(gateway, request)})
+      assert %{initiator_derives_psk: true, psk_public_key: ^client_psk_public_key, preshared_key: nil} = request
 
-      assert_push "authorization_created", %{gateway_psk_public_key: stand_in} = created
+      reply = gateway |> authorized_by(request) |> Map.put(:psk_public_key, "GATEWAY_PSK_PUBLIC_KEY")
+      send(channel_pid, {:authorized, ref, reply})
+
+      assert_push "authorization_created", %{gateway_psk_public_key: "GATEWAY_PSK_PUBLIC_KEY"} = created
       refute Map.has_key?(created, :preshared_key)
-
-      assert Portal.Crypto.device_psk(client_secret, request.initiator.public_key, gateway.public_key, stand_in) ==
-               {:ok, request.preshared_key}
     end
 
     test "authorizes only the first named resource", %{

@@ -275,6 +275,39 @@ defmodule PortalAPI.Sockets.ConnectionTest do
                )
     end
 
+    test "are bound to the key a gateway on /gateway/v4 connected with, not the one presence has", ctx do
+      client = key_pairs()
+      gateway = key_pairs()
+
+      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v6", client}, {"/gateway/v4", gateway})
+
+      # The presence of a gateway that reconnected with a new key can still hold its old one.
+      [gateway_pid] = PortalAPI.Gateway.V4.Socket.connections()
+      [gateway_id] = Presence.Devices.online_ids(ctx.account.id, :gateway)
+      stale_public_key = generate_public_key()
+
+      {:ok, _ref} =
+        Portal.Presence.update(
+          gateway_pid,
+          Presence.Devices.Account.topic(ctx.account.id),
+          gateway_id,
+          &%{&1 | public_key: stale_public_key}
+        )
+
+      create_authorization = request_access(ctx, client_ws, gateway_ws, client)
+      authorization_created = ack(gateway_ws, client_ws, create_authorization, nil)
+
+      assert authorization_created["gateway_public_key"] == gateway.public_key
+
+      assert {:ok, create_authorization["client"]["preshared_key"]} ==
+               Portal.Crypto.device_psk(
+                 client.psk_secret,
+                 client.public_key,
+                 authorization_created["gateway_public_key"],
+                 authorization_created["gateway_psk_public_key"]
+               )
+    end
+
     test "are derived by a gateway on /gateway/v5 with the stand-in of a client on /client/v5", ctx do
       client = key_pairs()
       gateway = key_pairs()

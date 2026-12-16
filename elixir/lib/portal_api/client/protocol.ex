@@ -272,7 +272,7 @@ defmodule PortalAPI.Client.Protocol do
   # newer request_authorization for the same resource_id (its message may already be queued).
   def handle_info({:authorization_creation_timeout, resource_id, generation}, socket) do
     case Map.get(socket.assigns.pending_authorizations, resource_id) do
-      {^generation, _timer_ref, _initiator_token, address, _gateway_id, _stand_in} ->
+      {^generation, _timer_ref, _initiator_token, address, _gateway_id} ->
         push_authorization_creation_failed(socket, resource_id, :offline, address)
 
         {:noreply,
@@ -1337,8 +1337,7 @@ defmodule PortalAPI.Client.Protocol do
                request_ref,
                gateway.id,
                secrets.initiator_token,
-               address,
-               secrets.receiver_stand_in_psk_public_key
+               address
              )}
 
           {:error, _reason} ->
@@ -1730,7 +1729,7 @@ defmodule PortalAPI.Client.Protocol do
     # ahead of it at the target's data plane.
     ref = make_ref()
 
-    {receiver_message, initiator_payload, receiver_stand_in_psk_public_key} =
+    {receiver_message, initiator_payload} =
       build_device_access_messages(
         target_client_id,
         target_meta,
@@ -1765,7 +1764,6 @@ defmodule PortalAPI.Client.Protocol do
           Map.put(socket.assigns.pending_authorizations, ref, %{
             timer_ref: timer_ref,
             initiator_payload: initiator_payload,
-            receiver_stand_in_psk_public_key: receiver_stand_in_psk_public_key,
             policy_authorization_id: policy_authorization_id,
             target_client_id: target_client_id,
             resource_id: resource_id,
@@ -1792,13 +1790,12 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  # Returns `{receiver_message, initiator_payload, receiver_stand_in_psk_public_key}`. The
-  # receiver_message goes to the target client via PG (delivered inside the Queue's dispatch
+  # Returns `{receiver_message, initiator_payload}`. The receiver_message
+  # goes to the target client via PG (delivered inside the Queue's dispatch
   # callback so it shares a sender pid with any later `:reject_access`). It
   # carries `{self(), ref}` so the target's channel can reply `:authorized` once
   # it has pushed the authorization onto the target's websocket; the
-  # initiator_payload is released to the originating client only after that. The stand-in key
-  # is the receiver's PSK public key for an initiator that derives if the receiver doesn't.
+  # initiator_payload is released to the originating client only after that.
   defp build_device_access_messages(
          target_client_id,
          target_meta,
@@ -1844,7 +1841,7 @@ defmodule PortalAPI.Client.Protocol do
       flow_logs_ingest_token: secrets.initiator_token
     }
 
-    {receiver_message, initiator_payload, secrets.receiver_stand_in_psk_public_key}
+    {receiver_message, initiator_payload}
   end
 
   # Each receiver renders the initiator and resource for its own protocol.
@@ -1875,6 +1872,7 @@ defmodule PortalAPI.Client.Protocol do
       expires_at: expires_at,
       preshared_key: secrets.preshared_key,
       psk_public_key: secrets.psk_public_key,
+      initiator_derives_psk: secrets.initiator_derives_psk,
       ice_credentials: secrets.ice_credentials,
       responder_token: secrets.responder_token,
       initiator_iceless_capable: socket.assigns.iceless_capable
@@ -2793,12 +2791,11 @@ Relays.render(relays, relay_owner(socket)),
          generation,
          gateway_id,
          initiator_token,
-         address,
-         receiver_stand_in_psk_public_key
+         address
        ) do
     # Cancel any timer a prior in-flight request_authorization armed under this key.
     case Map.get(socket.assigns.pending_authorizations, resource_id) do
-      {_old_generation, old_timer_ref, _old_initiator_token, _old_address, _old_gateway_id, _old_stand_in} ->
+      {_old_generation, old_timer_ref, _old_initiator_token, _old_address, _old_gateway_id} ->
         Process.cancel_timer(old_timer_ref)
 
       nil ->
@@ -2818,7 +2815,7 @@ Relays.render(relays, relay_owner(socket)),
       Map.put(
         socket.assigns.pending_authorizations,
         resource_id,
-        {generation, timer_ref, initiator_token, address, gateway_id, receiver_stand_in_psk_public_key}
+        {generation, timer_ref, initiator_token, address, gateway_id}
       )
     )
   end
@@ -3022,7 +3019,7 @@ Relays.render(relays, relay_owner(socket)),
     gateway_id = gateway.receiver_id
 
     case Map.get(socket.assigns.pending_authorizations, resource_id) do
-      {^request_ref, timer_ref, initiator_token, address, ^gateway_id, receiver_stand_in} ->
+      {^request_ref, timer_ref, initiator_token, address, ^gateway_id} ->
         Process.cancel_timer(timer_ref)
 
         reply_payload =
@@ -3040,7 +3037,7 @@ Relays.render(relays, relay_owner(socket)),
           |> put_site_id(gateway.site_id, socket.assigns.client)
           |> Map.merge(address_fields(address))
           |> Map.put(:preshared_key, Map.get(gateway, :preshared_key))
-          |> put_initiator_psk(socket, :gateway_psk_public_key, gateway, receiver_stand_in)
+          |> put_initiator_psk(socket, :gateway_psk_public_key, gateway)
 
         Protocol.push(socket, authorization_created_event(socket), reply_payload, gateway)
 
@@ -3069,12 +3066,7 @@ Relays.render(relays, relay_owner(socket)),
           |> Map.put(:use_iceless, reply.use_iceless)
           |> Map.put(:client_name, reply.name)
           |> Map.put(:client_slug, reply.slug)
-          |> put_initiator_psk(
-            socket,
-            :client_psk_public_key,
-            reply,
-            pending.receiver_stand_in_psk_public_key
-          )
+          |> put_initiator_psk(socket, :client_psk_public_key, reply)
 
         Protocol.push(socket, "client_device_access_authorized", initiator_payload)
 
@@ -3085,11 +3077,13 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  defp put_initiator_psk(payload, socket, psk_public_key_field, reply, receiver_stand_in) do
+  # An initiator that derives preshared keys gets the PSK public key the receiver's connection
+  # replied with: the receiver's own, or its stand-in's.
+  defp put_initiator_psk(payload, socket, psk_public_key_field, reply) do
     {preshared_key, payload} = Map.pop!(payload, :preshared_key)
 
     if Authorizations.derives_psk?(socket) do
-      Map.put(payload, psk_public_key_field, Psk.receiver_psk_public_key(reply, receiver_stand_in))
+      Map.put(payload, psk_public_key_field, Map.get(reply, :psk_public_key))
     else
       Map.put(
         payload,
@@ -3100,7 +3094,8 @@ Relays.render(relays, relay_owner(socket)),
   end
 
   # A client that derives preshared keys acknowledges the authorization with its PSK public key, so
-  # the initiator is told only then.
+  # the initiator is told only then. For one that doesn't, the reply carries the PSK public key of
+  # its stand-in if the initiator derives.
   defp authorize_client_device(socket, payload, {initiator_pid, ref}, request) do
     if Authorizations.derives_psk?(socket) do
       ref_tuple = {initiator_pid, ref, request.resource.id, request.ice_credentials, payload.use_iceless}
@@ -3113,10 +3108,12 @@ Relays.render(relays, relay_owner(socket)),
 
       Protocol.push(socket, "client_device_access_authorized", payload)
     else
+      {preshared_key, stand_in_psk_public_key} = Psk.receiver_stand_in(socket.assigns.client, request)
+
       Protocol.push(
         socket,
         "client_device_access_authorized",
-        Map.put(payload, :preshared_key, request.preshared_key)
+        Map.put(payload, :preshared_key, preshared_key)
       )
 
       # The initiator is told only after the push, so its ICE candidates, which come over this
@@ -3125,6 +3122,7 @@ Relays.render(relays, relay_owner(socket)),
         resource_id: Ecto.UUID.load!(request.resource.id),
         site_id: nil,
         preshared_key: request.preshared_key,
+        psk_public_key: stand_in_psk_public_key,
         ice_credentials: request.ice_credentials,
         use_iceless: payload.use_iceless
       })
