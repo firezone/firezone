@@ -29,5 +29,15 @@ tracing = { workspace = true }
 tunnel-bypass-resolver = { workspace = true }
 url = { workspace = true }
 
+mimalloc = { workspace = true, optional = true }
+
+[features]
+poc-mimalloc = ["dep:mimalloc"]
+
+[dev-dependencies]
+bin-shared = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "macros"] }
+tracing-subscriber = { workspace = true, features = ["fmt", "env-filter"] }
+
 [lints]
 workspace = true

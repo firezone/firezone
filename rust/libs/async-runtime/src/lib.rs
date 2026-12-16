@@ -79,10 +79,11 @@ impl<T> Future for ThreadOutput<T> {
 }
 
 fn build_runtime() -> io::Result<Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .thread_name("fz-blocking")
-        .enable_all()
-        .build()
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    if let Some(ms) = std::env::var("FZ_POC_KEEP_ALIVE_MS").ok().and_then(|s| s.parse().ok()) {
+        builder.thread_keep_alive(std::time::Duration::from_millis(ms));
+    }
+    builder.thread_name("fz-blocking").enable_all().build()
 }
 
 fn panic_message(panic: Box<dyn Any + Send>) -> String {

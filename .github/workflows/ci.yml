@@ -22,9 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
         alloc: [mimalloc, system]
-    runs-on: ${{ matrix.os }}
+        linker: [rust-lld, link.exe]
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.linker }}
     defaults:
       run:
         shell: bash
@@ -33,5 +35,27 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
       - run: cargo build --release ${{ matrix.alloc == 'mimalloc' && '--features mimalloc' || '' }}
-      - run: ./target/release/mimalloc-thread-poc thread 20000
-      - run: ./target/release/mimalloc-thread-poc tokio 10000
+      - run: ./target/release/mimalloc-thread-poc thread 20000 | sed 's/$/ linker=${{ matrix.linker }}/'
+      - run: ./target/release/mimalloc-thread-poc tokio 10000 | sed 's/$/ linker=${{ matrix.linker }}/'
+
+  otlp-retry-poc:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, alloc: mimalloc }
+          - { os: windows-latest, alloc: system }
+          - { os: ubuntu-latest, alloc: mimalloc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: rustup show
+      - run: cargo build --release -p otel-metrics-export --example retry_loop ${{ matrix.alloc == 'mimalloc' && '--features poc-mimalloc' || '' }}
+      - run: ./target/release/examples/retry_loop tls 20000 0 plain
+      - run: ./target/release/examples/retry_loop tls 5000 0 bin-shared
+      - run: ./target/release/examples/retry_loop refused 300 0 plain
+      - run: FZ_POC_KEEP_ALIVE_MS=5 ./target/release/examples/retry_loop tls 3000 20 plain
