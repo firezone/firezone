@@ -7,20 +7,8 @@ defmodule PortalAPI.ReleaseController do
   """
 
   use PortalAPI, :controller
-  use OpenApiSpex.ControllerSpecs
 
   alias Portal.ComponentVersions
-
-  tags ["Releases"]
-
-  # coveralls-ignore-start - OpenApiSpex operation specs are compile-time, not executable
-  operation :index,
-    summary: "List Releases",
-    description: "Returns the latest released version of each Firezone Client and the Gateway.",
-    security: [],
-    responses: [ok: {"Release Response", "application/json", PortalAPI.Schemas.Release.Response}]
-
-  # coveralls-ignore-stop
 
   @components ~w[apple android gui headless gateway]a
 

@@ -11571,45 +11571,6 @@
         "title": "Policy",
         "type": "object"
       },
-      "ReleaseResponse": {
-        "description": "Latest released version of each Firezone component",
-        "properties": {
-          "android": {
-            "description": "Android Client",
-            "example": "1.5.7",
-            "type": "string"
-          },
-          "apple": {
-            "description": "macOS and iOS Client",
-            "example": "1.5.10",
-            "type": "string"
-          },
-          "gateway": {
-            "description": "Gateway",
-            "example": "1.4.18",
-            "type": "string"
-          },
-          "gui": {
-            "description": "Windows and Linux GUI Client",
-            "example": "1.5.8",
-            "type": "string"
-          },
-          "headless": {
-            "description": "Headless Client",
-            "example": "1.5.4",
-            "type": "string"
-          }
-        },
-        "required": [
-          "apple",
-          "android",
-          "gui",
-          "headless",
-          "gateway"
-        ],
-        "title": "ReleaseResponse",
-        "type": "object"
-      },
       "AccountResponse": {
         "description": "Response schema for Account",
         "properties": {
@@ -14407,31 +14368,6 @@
         "summary": "List External Identities for an Actor",
         "tags": [
           "External Identities"
-        ]
-      }
-    },
-    "/releases": {
-      "get": {
-        "callbacks": {},
-        "description": "Returns the latest released version of each Firezone Client and the Gateway.",
-        "operationId": "PortalAPI.ReleaseController.index",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReleaseResponse"
-                }
-              }
-            },
-            "description": "Release Response"
-          }
-        },
-        "security": [],
-        "summary": "List Releases",
-        "tags": [
-          "Releases"
         ]
       }
     },

@@ -39,7 +39,8 @@ defmodule PortalAPI.ApiSpec do
   # REST and derives its tools from this very spec, so publishing it as an API
   # operation would be circular.
   # /device is where Clients and Gateways get their device certificates.
-  @excluded_prefixes ["/openapi", "/swaggerui", "/integrations", "/mcp", "/device"]
+  # /releases is a public feed of the latest versions, not part of the account API.
+  @excluded_prefixes ["/openapi", "/swaggerui", "/integrations", "/mcp", "/device", "/releases"]
 
   defp api_paths do
     Router
