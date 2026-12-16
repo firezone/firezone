@@ -1,5 +1,6 @@
 //! A stateful symmetric NAT table that performs conversion between a client's picked proxy ip and the actual resource's IP.
-use crate::DroppedPacket;
+use crate::DropReason;
+use crate::dropped_packet::dropped_packet;
 use anyhow::{Context, Result};
 use bimap::BiHashMap;
 use fast_random_state::FastRandomState;
@@ -116,7 +117,10 @@ impl NatTable {
         let inside = Inside(src, dst);
 
         if self.table.len() >= MAX_ENTRIES {
-            return Err(anyhow::Error::new(DroppedPacket::nat_table_full(packet)));
+            return Err(anyhow::Error::new(dropped_packet(
+                packet,
+                DropReason::NatTableFull,
+            )));
         }
 
         // Find the first available public port, starting from the port of the to-be-mapped packet.
@@ -125,7 +129,7 @@ impl NatTable {
             .chain(1..src.value())
             .map(|p| Outside(src.with_value(p), outside_dst))
             .find(|outside| !self.table.contains_right(outside))
-            .ok_or_else(|| DroppedPacket::nat_ports_exhausted(packet))?;
+            .ok_or_else(|| dropped_packet(packet, DropReason::NatPortsExhausted))?;
 
         self.table.insert(inside, outside);
         self.state_by_inside.insert(inside, EntryState::new(now));
@@ -370,7 +374,7 @@ pub enum TranslateIncomingResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DropReason;
+    use crate::DroppedPacket;
     use anyhow::ErrorExt as _;
     use ip_packet::{IpPacket, make::TcpFlags, proptest::*};
     use proptest::prelude::*;

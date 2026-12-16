@@ -10,7 +10,8 @@ use ip_network::IpNetwork;
 use ip_network_table::IpNetworkTable;
 use ip_packet::IpPacket;
 
-use crate::{DroppedPacket, IpConfig, NotAllowedResource, cache::Cache};
+use crate::dropped_packet::dropped_packet;
+use crate::{DropReason, IpConfig, NotAllowedResource, cache::Cache};
 
 const MAX_CACHED_SOURCES: NonZeroUsize = NonZeroUsize::new(1024).expect("1024 > 0");
 
@@ -93,7 +94,7 @@ impl GatewayOnClient {
 
         if !allowed {
             return Err(anyhow::Error::new(NotAllowedResource(src))
-                .context(DroppedPacket::not_allowed(packet)));
+                .context(dropped_packet(packet, DropReason::NotAllowed)));
         }
 
         Ok(())

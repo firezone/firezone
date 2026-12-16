@@ -17,7 +17,6 @@ use crate::authorization_rejections::AuthorizationRejections;
 use peer_batch::{Decision, PeerBatch};
 use resource::{DevicePoolResource, InternetResource, Resource};
 
-use crate::ResetReason;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::client::client_on_client::InboundResult;
 use crate::client::dns_cache::DnsCache;
@@ -32,7 +31,7 @@ use crate::dns::{
     DeviceStubResolver, DnsResourceRecord, ResourceStubResolver, device_stub_resolver,
     resource_stub_resolver,
 };
-use crate::dropped_packet::DroppedPacket;
+use crate::dropped_packet::dropped_packet;
 use crate::filter_engine::FilterEngine;
 use crate::messages::IngestToken;
 use crate::messages::{
@@ -43,6 +42,7 @@ use crate::peer_store::{Peer, PeerStore};
 use crate::portal_connection::PortalConnection;
 use crate::unique_packet_buffer::UniquePacketBuffer;
 use crate::{ClientEvent, FailedToDecapsulate, otel};
+use crate::{DropReason, DroppedPacket, ResetReason};
 use crate::{IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, TunConfig, dns, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{
@@ -567,11 +567,11 @@ impl ClientState {
 
         anyhow::ensure!(
             tun_config.ip.is_ip(packet.source()),
-            DroppedPacket::not_tunnel_source_ip(&packet)
+            dropped_packet(&packet, DropReason::NotTunnelSourceIp)
         );
         anyhow::ensure!(
             !tun_config.ip.is_ip(packet.destination()),
-            DroppedPacket::packet_to_self(&packet)
+            dropped_packet(&packet, DropReason::PacketToSelf)
         );
 
         // DNS packets to our sentinel resolvers never become flows.
@@ -638,7 +638,7 @@ impl ClientState {
                 return Ok(None);
             }
             (None, None, Ok(routes)) if routes.is_empty() => {
-                return Err(DroppedPacket::unknown_resource(&packet).into());
+                return Err(dropped_packet(&packet, DropReason::UnknownResource).into());
             }
             (Some(gid), _, _) => {
                 // A Gateway's TUN IP takes precedence over resource matches.
@@ -679,7 +679,7 @@ impl ClientState {
 
                 self.clients
                     .peer_by_id_mut(&cid)
-                    .with_context(|| DroppedPacket::no_peer_state(&packet))?
+                    .with_context(|| dropped_packet(&packet, DropReason::NoPeerState))?
                     .record_outbound_as_originator(&packet, now);
 
                 cid.into()
@@ -687,7 +687,7 @@ impl ClientState {
             (None, None, Ok(MatchedRoutes::Gateways(routes))) => {
                 // Traffic only takes the most-preferred route, even if a less-preferred one is authorized.
                 let Some(route) = routes.first() else {
-                    return Err(DroppedPacket::unknown_resource(&packet).into());
+                    return Err(dropped_packet(&packet, DropReason::UnknownResource).into());
                 };
                 let Some(authorization) = self.outbound_authorizations.gateway(route.resource_id)
                 else {
@@ -784,7 +784,9 @@ impl ClientState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
-            .with_context(|| DroppedPacket::decapsulation_failed(local, from))
+            .with_context(|| {
+                DroppedPacket::udp_datagram(from, local, DropReason::DecapsulationFailed)
+            })
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
@@ -1403,7 +1405,11 @@ impl ClientState {
         }
 
         let Some(upstream) = self.dns_config.mapping().upstream_by_sentinel(dst) else {
-            return ControlFlow::Break(Err(DroppedPacket::unhandled_dns_sentinel(&packet).into()));
+            return ControlFlow::Break(Err(dropped_packet(
+                &packet,
+                DropReason::UnhandledDnsSentinel,
+            )
+            .into()));
         };
 
         if self.tcp_dns_server.accepts(&packet) {
@@ -1966,10 +1972,10 @@ impl ClientState {
         let datagram = packet
             .as_udp()
             .filter(|datagram| datagram.destination_port() == DNS_PORT)
-            .ok_or_else(|| DroppedPacket::unhandled_dns_sentinel(packet))?;
+            .ok_or_else(|| dropped_packet(packet, DropReason::UnhandledDnsSentinel))?;
 
         let message = dns_types::Query::parse(datagram.payload())
-            .with_context(|| DroppedPacket::malformed_dns_query(packet))?;
+            .with_context(|| dropped_packet(packet, DropReason::MalformedDnsQuery))?;
 
         let local = SocketAddr::new(packet.destination(), datagram.destination_port());
         let remote = SocketAddr::new(packet.source(), datagram.source_port());
@@ -2928,10 +2934,10 @@ fn encapsulate_or_buffer<'n>(
                 .push(packet);
         }
         Err(e) if e.any_is::<snownet::UnknownConnection>() => {
-            return Err(e.context(DroppedPacket::not_connected(&packet)));
+            return Err(e.context(dropped_packet(&packet, DropReason::NotConnected)));
         }
         Err(e) if e.any_is::<snownet::RoutingLoop>() => {
-            return Err(e.context(DroppedPacket::routing_loop(&packet)));
+            return Err(e.context(dropped_packet(&packet, DropReason::RoutingLoop)));
         }
         Err(e) => return Err(e),
     };

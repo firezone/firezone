@@ -150,7 +150,7 @@ impl<TRoleState> Tunnel<TRoleState> {
                 udp,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new().with_drop_error::<DroppedPacket>(),
+            dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         };
@@ -360,7 +360,7 @@ impl ClientTunnel {
                 anchor,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new().with_drop_error::<DroppedPacket>(),
+            dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
@@ -651,7 +651,7 @@ impl GatewayTunnel {
             ),
             role_state: GatewayState::new(rand::random(), now, anchor),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new().with_drop_error::<DroppedPacket>(),
+            dropped_packets: DroppedPackets::new(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
@@ -969,9 +969,11 @@ fn with_decapsulation_drop_reason(
     local: SocketAddr,
     from: SocketAddr,
 ) -> anyhow::Error {
-    if e.any_is::<UnknownConnection>() {
-        e.context(DroppedPacket::unknown_connection(local, from))
+    let reason = if e.any_is::<UnknownConnection>() {
+        DropReason::UnknownConnection
     } else {
-        e.context(DroppedPacket::decapsulation_failed(local, from))
-    }
+        DropReason::DecapsulationFailed
+    };
+
+    e.context(DroppedPacket::udp_datagram(from, local, reason))
 }

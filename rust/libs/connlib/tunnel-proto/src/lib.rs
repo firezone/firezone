@@ -25,7 +25,7 @@ mod cache;
 mod client;
 mod conn_track;
 pub mod dns;
-pub mod dropped_packet;
+mod dropped_packet;
 mod expiring_map;
 mod filter_engine;
 mod gateway;
@@ -54,11 +54,10 @@ pub const IPV6_TUNNEL: Ipv6Network =
 pub use client::dns_config::DnsMapping;
 pub use client::{ClientState, DNS_SENTINELS_V4, DNS_SENTINELS_V6, IPV4_RESOURCES, IPV6_RESOURCES};
 pub use dns::DnsResourceRecord;
-pub use dropped_packet::DroppedPacket;
 pub use gateway::{GatewayState, ResolveDnsRequest, SiteDnsQuery};
 #[cfg(feature = "malicious-behaviour")]
 pub use malicious_behaviour::{Guard as MaliciousBehaviourGuard, MaliciousBehaviour};
-pub use otel_instruments::{DropReason, ResetReason};
+pub use otel_instruments::{DropReason, DroppedPacket, ResetReason};
 
 // TODO: Evaluate moving the data types shared by `tunnel-proto`, `tunnel`, and
 // their consumers into `connlib-model` so this crate can expose only the

@@ -1,4 +1,7 @@
-use std::{io, net::SocketAddr};
+use std::{
+    fmt, io,
+    net::{IpAddr, SocketAddr},
+};
 
 use anyhow::ErrorExt as _;
 use opentelemetry::{KeyValue, metrics::Counter};
@@ -22,10 +25,7 @@ pub enum Direction {
 /// Counts the packets that were dropped, by [`DropReason`].
 pub struct DroppedPackets {
     counter: Counter<u64>,
-    drop_errors: Vec<Downcast>,
 }
-
-type Downcast = for<'a> fn(&'a anyhow::Error) -> Option<&'a dyn DropError>;
 
 impl DroppedPackets {
     #[expect(clippy::new_without_default)]
@@ -36,18 +36,7 @@ impl DroppedPackets {
                 .with_description("Number of packets that were dropped or discarded")
                 .with_unit("{packet}")
                 .build(),
-            drop_errors: Vec::new(),
         }
-    }
-
-    /// Reads the [`DropError`] from errors of type `T` in an [`anyhow::Error`], including where `T` was added as context.
-    pub fn with_drop_error<T>(mut self) -> Self
-    where
-        T: DropError + std::error::Error + Send + Sync + 'static,
-    {
-        self.drop_errors.push(downcast::<T>);
-
-        self
     }
 
     #[cold]
@@ -101,7 +90,7 @@ impl DroppedPackets {
             reason,
             destination,
             error_code,
-        } = self.classify(error);
+        } = classify(error);
 
         let mut extra = SmallVec::<[KeyValue; 3]>::new();
 
@@ -120,29 +109,22 @@ impl DroppedPackets {
 
         self.record(interface, direction, reason, num_packets as u64, extra);
     }
-
-    fn classify(&self, error: &anyhow::Error) -> Classification {
-        let dropped = self.drop_errors.iter().find_map(|downcast| downcast(error));
-        let io_error = error.any_downcast_ref::<io::Error>();
-
-        let reason = dropped
-            .map(|e| e.drop_reason())
-            .or(io_error.map(io_drop_reason))
-            .unwrap_or(DropReason::Unclassified);
-
-        Classification {
-            reason,
-            destination: dropped.and_then(|e| e.destination()),
-            error_code: io_error.and_then(io::Error::raw_os_error),
-        }
-    }
 }
 
-fn downcast<T>(error: &anyhow::Error) -> Option<&dyn DropError>
-where
-    T: DropError + std::error::Error + Send + Sync + 'static,
-{
-    error.any_downcast_ref::<T>().map(|e| e as &dyn DropError)
+fn classify(error: &anyhow::Error) -> Classification {
+    let dropped = error.any_downcast_ref::<DroppedPacket>();
+    let io_error = error.any_downcast_ref::<io::Error>();
+
+    let reason = dropped
+        .map(|p| p.reason)
+        .or(io_error.map(io_drop_reason))
+        .unwrap_or(DropReason::Unclassified);
+
+    Classification {
+        reason,
+        destination: dropped.map(DroppedPacket::server),
+        error_code: io_error.and_then(io::Error::raw_os_error),
+    }
 }
 
 fn io_drop_reason(error: &io::Error) -> DropReason {
@@ -160,16 +142,86 @@ struct Classification {
     error_code: Option<i32>,
 }
 
-/// An error that says why packets were dropped.
-///
-/// Register types implementing it with [`DroppedPackets::with_drop_error`].
-pub trait DropError {
-    fn drop_reason(&self) -> DropReason;
+/// A packet that was dropped, recorded by [`DroppedPackets::record_error`] when found in an error's chain.
+#[derive(Debug, thiserror::Error)]
+#[error("Dropped packet: {reason}")]
+pub struct DroppedPacket {
+    src: Endpoint,
+    dst: Endpoint,
+    transport: Transport,
+    reason: DropReason,
+}
 
-    /// The L4 protocol and destination port of the dropped packet, if known.
-    fn destination(&self) -> Option<Destination> {
-        None
+impl DroppedPacket {
+    /// `ports` are the source and destination port, if the transport has them.
+    pub fn new(
+        transport: Transport,
+        src: IpAddr,
+        dst: IpAddr,
+        ports: Option<(u16, u16)>,
+        reason: DropReason,
+    ) -> Self {
+        let (src, dst) = match ports {
+            Some((src_port, dst_port)) => (
+                Endpoint::Socket(SocketAddr::new(src, src_port)),
+                Endpoint::Socket(SocketAddr::new(dst, dst_port)),
+            ),
+            None => (Endpoint::Ip(src), Endpoint::Ip(dst)),
+        };
+
+        Self {
+            src,
+            dst,
+            transport,
+            reason,
+        }
     }
+
+    /// A UDP datagram received from `from` on `local`.
+    pub fn udp_datagram(from: SocketAddr, local: SocketAddr, reason: DropReason) -> Self {
+        Self {
+            src: Endpoint::Socket(from),
+            dst: Endpoint::Socket(local),
+            transport: Transport::Udp,
+            reason,
+        }
+    }
+
+    pub fn reason(&self) -> DropReason {
+        self.reason
+    }
+
+    pub fn source(&self) -> impl fmt::Display {
+        self.src
+    }
+
+    pub fn destination(&self) -> impl fmt::Display {
+        self.dst
+    }
+
+    pub fn proto(&self) -> &'static str {
+        self.transport.into()
+    }
+
+    fn server(&self) -> Destination {
+        let port = match self.dst {
+            Endpoint::Socket(socket) => Some(socket.port()),
+            Endpoint::Ip(_) => None,
+        };
+
+        Destination {
+            transport: self.transport,
+            port,
+        }
+    }
+}
+
+#[derive(Debug, derive_more::Display, Clone, Copy)]
+enum Endpoint {
+    #[display("{_0}")]
+    Ip(IpAddr),
+    #[display("{_0}")]
+    Socket(SocketAddr),
 }
 
 /// Why a packet was dropped.
@@ -225,9 +277,9 @@ pub enum DropReason {
 
 /// The L4 protocol and destination port of a dropped packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Destination {
-    pub transport: Transport,
-    pub port: Option<u16>,
+struct Destination {
+    transport: Transport,
+    port: Option<u16>,
 }
 
 /// The port is chosen by the sender, so only well-known ones are recorded to bound the cardinality.
@@ -269,32 +321,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_reason_and_destination_of_registered_context() {
-        let dropped_packets = DroppedPackets::new().with_drop_error::<TestDrop>();
+    fn reads_reason_and_destination_of_dropped_packet() {
         let error = anyhow::anyhow!("boom")
-            .context(TestDrop)
+            .context(DroppedPacket::new(
+                Transport::Tcp,
+                IpAddr::from([100, 64, 0, 1]),
+                IpAddr::from([10, 0, 0, 1]),
+                Some((50000, 443)),
+                DropReason::NotAllowed,
+            ))
             .context("Failed to handle packet");
 
         assert_eq!(
-            dropped_packets.classify(&error),
+            classify(&error),
             Classification {
                 reason: DropReason::NotAllowed,
-                destination: Some(TEST_DESTINATION),
-                error_code: None,
-            }
-        );
-    }
-
-    #[test]
-    fn ignores_unregistered_context() {
-        let dropped_packets = DroppedPackets::new();
-        let error = anyhow::anyhow!("boom").context(TestDrop);
-
-        assert_eq!(
-            dropped_packets.classify(&error),
-            Classification {
-                reason: DropReason::Unclassified,
-                destination: None,
+                destination: Some(Destination {
+                    transport: Transport::Tcp,
+                    port: Some(443),
+                }),
                 error_code: None,
             }
         );
@@ -304,38 +349,13 @@ mod tests {
     fn reads_wrapped_io_error() {
         let error = anyhow::Error::from(io::Error::from(io::ErrorKind::StorageFull));
 
-        assert_eq!(
-            DroppedPackets::new().classify(&error).reason,
-            DropReason::QueueFull
-        );
+        assert_eq!(classify(&error).reason, DropReason::QueueFull);
     }
 
     #[test]
     fn untagged_is_unclassified() {
         let error = anyhow::anyhow!("boom").context("Failed to handle packet");
 
-        assert_eq!(
-            DroppedPackets::new().classify(&error).reason,
-            DropReason::Unclassified
-        );
-    }
-
-    const TEST_DESTINATION: Destination = Destination {
-        transport: Transport::Tcp,
-        port: Some(443),
-    };
-
-    #[derive(Debug, thiserror::Error)]
-    #[error("Test drop")]
-    struct TestDrop;
-
-    impl DropError for TestDrop {
-        fn drop_reason(&self) -> DropReason {
-            DropReason::NotAllowed
-        }
-
-        fn destination(&self) -> Option<Destination> {
-            Some(TEST_DESTINATION)
-        }
+        assert_eq!(classify(&error).reason, DropReason::Unclassified);
     }
 }
