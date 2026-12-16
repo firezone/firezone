@@ -48,20 +48,30 @@ defmodule PortalAPI.Sockets.Connection do
       request and gives the device's assigns, and whose `id/1` names the device's
       `"disconnect"` topic.
     * `:protocol` - the protocol module that handles the connection.
-    * `:assigns` - a function of the connect info that gives more assigns, or an error.
+    * `:assigns` - optional, a function of the connect info that gives more assigns, or an error.
+
+  The connection's `protocol_version` assign is the version of the `:handler` module, see
+  `PortalAPI.Sockets.protocol_version/1`.
   """
   def connect(%{endpoint: endpoint, params: params, connect_info: connect_info}, opts) do
     authenticate = Keyword.fetch!(opts, :authenticate)
+    handler = Keyword.fetch!(opts, :handler)
+    more_assigns = Keyword.get(opts, :assigns, fn _connect_info -> {:ok, %{}} end)
     socket = %Phoenix.Socket{endpoint: endpoint, handler: authenticate, transport: :websocket}
 
     with {:ok, socket} <- authenticate.connect(params, socket, connect_info),
-         {:ok, assigns} <- Keyword.fetch!(opts, :assigns).(connect_info) do
+         {:ok, assigns} <- more_assigns.(connect_info) do
       {:ok,
        %{
-         handler: Keyword.fetch!(opts, :handler),
+         handler: handler,
          protocol: Keyword.fetch!(opts, :protocol),
          id: authenticate.id(socket),
-         socket: %Socket{assigns: Map.merge(socket.assigns, assigns)},
+         socket: %Socket{
+           assigns:
+             socket.assigns
+             |> Map.merge(assigns)
+             |> Map.put(:protocol_version, PortalAPI.Sockets.protocol_version(handler))
+         },
          stop_reason: nil
        }}
     end

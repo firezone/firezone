@@ -334,19 +334,19 @@ where
                     }
                     Err(e) => {
                         record_write_retries(&write_retry_histogram, attempt);
-                        dropped_packets_counter.record_error(
-                            otel_instruments::Interface::Tun,
-                            otel_instruments::Direction::Transmit,
-                            &e,
-                            num_segments,
-                        );
-
                         if is_ring_full(&e) {
                             // The ring buffer is still full after all retries; dropping is by design, like for any congested network device.
                             tracing::debug!("Failed to write to WinTUN ring buffer: {e}");
                         } else {
                             tracing::warn!("Failed to allocate WinTUN packet: {e}");
                         }
+
+                        dropped_packets_counter.record_error(
+                            otel_instruments::Interface::Tun,
+                            otel_instruments::Direction::Transmit,
+                            &anyhow::Error::from(e),
+                            num_segments,
+                        );
 
                         continue 'next_packet;
                     }

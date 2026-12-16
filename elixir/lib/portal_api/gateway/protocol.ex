@@ -244,7 +244,7 @@ defmodule PortalAPI.Gateway.Protocol do
     {:noreply, socket}
   end
 
-  # Only a `/device/v1` connection of the same gateway can be a pool target. With no reply, the
+  # Only a `/device/v6` connection of the same gateway can be a pool target. With no reply, the
   # initiator times out as it would for an offline target.
   def handle_info({:authorize, _from, %{resource: %Cache.Cacheable.Resource{type: :device_pool}}}, socket),
     do: {:noreply, socket}
