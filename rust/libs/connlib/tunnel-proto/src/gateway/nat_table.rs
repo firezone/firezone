@@ -1,5 +1,5 @@
 //! A stateful symmetric NAT table that performs conversion between a client's picked proxy ip and the actual resource's IP.
-use crate::DropReason;
+use crate::DroppedPacket;
 use anyhow::{Context, Result};
 use bimap::BiHashMap;
 use fast_random_state::FastRandomState;
@@ -116,7 +116,7 @@ impl NatTable {
         let inside = Inside(src, dst);
 
         if self.table.len() >= MAX_ENTRIES {
-            return Err(anyhow::Error::new(DropReason::NatTableFull));
+            return Err(anyhow::Error::new(DroppedPacket::nat_table_full(packet)));
         }
 
         // Find the first available public port, starting from the port of the to-be-mapped packet.
@@ -125,7 +125,7 @@ impl NatTable {
             .chain(1..src.value())
             .map(|p| Outside(src.with_value(p), outside_dst))
             .find(|outside| !self.table.contains_right(outside))
-            .ok_or(DropReason::NatPortsExhausted)?;
+            .ok_or_else(|| DroppedPacket::nat_ports_exhausted(packet))?;
 
         self.table.insert(inside, outside);
         self.state_by_inside.insert(inside, EntryState::new(now));
@@ -370,6 +370,7 @@ pub enum TranslateIncomingResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DropReason;
     use anyhow::ErrorExt as _;
     use ip_packet::{IpPacket, make::TcpFlags, proptest::*};
     use proptest::prelude::*;
@@ -403,8 +404,8 @@ mod tests {
             .translate_outgoing(&udp_packet(MAX_ENTRIES + 1), outside_dst, now)
             .unwrap_err();
         assert_eq!(
-            err.any_downcast_ref::<DropReason>(),
-            Some(&DropReason::NatTableFull)
+            err.any_downcast_ref::<DroppedPacket>().unwrap().reason(),
+            DropReason::NatTableFull
         );
         assert!(
             table

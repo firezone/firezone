@@ -150,7 +150,7 @@ impl<TRoleState> Tunnel<TRoleState> {
                 udp,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new().with_drop_error::<UnroutablePacket>(),
+            dropped_packets: DroppedPackets::new().with_drop_error::<DroppedPacket>(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         };
@@ -360,7 +360,7 @@ impl ClientTunnel {
                 anchor,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new().with_drop_error::<UnroutablePacket>(),
+            dropped_packets: DroppedPackets::new().with_drop_error::<DroppedPacket>(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
@@ -534,7 +534,7 @@ impl ClientTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .map_err(with_decapsulation_drop_reason)
+                            .map_err(|e| with_decapsulation_drop_reason(e, local, from))
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -651,7 +651,7 @@ impl GatewayTunnel {
             ),
             role_state: GatewayState::new(rand::random(), now, anchor),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new().with_drop_error::<UnroutablePacket>(),
+            dropped_packets: DroppedPackets::new().with_drop_error::<DroppedPacket>(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
@@ -811,7 +811,7 @@ impl GatewayTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .map_err(with_decapsulation_drop_reason)
+                            .map_err(|e| with_decapsulation_drop_reason(e, local, from))
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -964,10 +964,14 @@ fn listen_sockets(ips: Vec<IpAddr>, port: u16) -> Vec<SocketAddr> {
         .collect()
 }
 
-fn with_decapsulation_drop_reason(e: anyhow::Error) -> anyhow::Error {
+fn with_decapsulation_drop_reason(
+    e: anyhow::Error,
+    local: SocketAddr,
+    from: SocketAddr,
+) -> anyhow::Error {
     if e.any_is::<UnknownConnection>() {
-        e.context(DropReason::UnknownConnection)
+        e.context(DroppedPacket::unknown_connection(local, from))
     } else {
-        e.context(DropReason::DecapsulationFailed)
+        e.context(DroppedPacket::decapsulation_failed(local, from))
     }
 }

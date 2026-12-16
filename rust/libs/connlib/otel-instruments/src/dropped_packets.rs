@@ -36,7 +36,7 @@ impl DroppedPackets {
                 .with_description("Number of packets that were dropped or discarded")
                 .with_unit("{packet}")
                 .build(),
-            drop_errors: vec![downcast::<DropReason>],
+            drop_errors: Vec::new(),
         }
     }
 
@@ -172,60 +172,54 @@ pub trait DropError {
     }
 }
 
-impl DropError for DropReason {
-    fn drop_reason(&self) -> DropReason {
-        *self
-    }
-}
-
 /// Why a packet was dropped.
 ///
 /// Recorded as the `error.type` of `connlib.network.packet.dropped`.
-#[derive(Debug, thiserror::Error, strum::IntoStaticStr, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, derive_more::Display, strum::IntoStaticStr, Clone, Copy, PartialEq, Eq)]
 pub enum DropReason {
-    #[error("Not allowed")]
+    #[display("Not allowed")]
     NotAllowed,
-    #[error("Expired NAT session")]
+    #[display("Expired NAT session")]
     ExpiredNatSession,
-    #[error("NAT table full")]
+    #[display("NAT table full")]
     NatTableFull,
-    #[error("NAT ports exhausted")]
+    #[display("NAT ports exhausted")]
     NatPortsExhausted,
-    #[error("Not a Firezone peer")]
+    #[display("Not a Firezone peer")]
     NotAPeer,
-    #[error("No peer state")]
+    #[display("No peer state")]
     NoPeerState,
-    #[error("No connection")]
+    #[display("No connection")]
     NotConnected,
-    #[error("OutboundIcmpError")]
+    #[display("OutboundIcmpError")]
     OutboundIcmpError,
-    #[error("Packet source IP does not match TUN device")]
+    #[display("Packet source IP does not match TUN device")]
     NotTunnelSourceIp,
-    #[error("Packet destination IP is TUN device")]
+    #[display("Packet destination IP is TUN device")]
     PacketToSelf,
-    #[error("Unknown resource")]
+    #[display("Unknown resource")]
     UnknownResource,
-    #[error("Unhandled packet to DNS sentinel")]
+    #[display("Unhandled packet to DNS sentinel")]
     UnhandledDnsSentinel,
-    #[error("Malformed DNS query")]
+    #[display("Malformed DNS query")]
     MalformedDnsQuery,
-    #[error("Routing loop")]
+    #[display("Routing loop")]
     RoutingLoop,
-    #[error("Not a client IP")]
+    #[display("Not a client IP")]
     NotClientIp,
-    #[error("Unknown connection")]
+    #[display("Unknown connection")]
     UnknownConnection,
-    #[error("Failed to decapsulate")]
+    #[display("Failed to decapsulate")]
     DecapsulationFailed,
-    #[error("Queue full")]
+    #[display("Queue full")]
     QueueFull,
-    #[error("Buffer full")]
+    #[display("Buffer full")]
     BufferFull,
-    #[error("I/O error")]
+    #[display("I/O error")]
     IoError,
-    #[error("Destination unreachable")]
+    #[display("Destination unreachable")]
     DestinationUnreachable,
-    #[error("Unclassified")]
+    #[display("Unclassified")]
     Unclassified,
 }
 
@@ -273,28 +267,6 @@ impl From<DropReason> for opentelemetry::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_tagged_reason() {
-        let error = anyhow::anyhow!("boom").context(DropReason::NotAllowed);
-
-        assert_eq!(
-            DroppedPackets::new().classify(&error).reason,
-            DropReason::NotAllowed
-        );
-    }
-
-    #[test]
-    fn reads_reason_below_further_context() {
-        let error = anyhow::anyhow!("boom")
-            .context(DropReason::QueueFull)
-            .context("Failed to handle packet");
-
-        assert_eq!(
-            DroppedPackets::new().classify(&error).reason,
-            DropReason::QueueFull
-        );
-    }
 
     #[test]
     fn reads_reason_and_destination_of_registered_context() {

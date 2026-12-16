@@ -9,13 +9,13 @@ use crate::DropReason;
 use otel_instruments::{Destination, DropError, Transport};
 
 #[derive(Debug, thiserror::Error)]
-#[error("Unroutable packet: {error}")]
-pub struct UnroutablePacket {
+#[error("Dropped packet: {error}")]
+pub struct DroppedPacket {
     five_tuple: FiveTuple,
     error: DropReason,
 }
 
-impl UnroutablePacket {
+impl DroppedPacket {
     pub fn not_allowed(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
@@ -93,6 +93,41 @@ impl UnroutablePacket {
         }
     }
 
+    pub fn not_client_ip(packet: &IpPacket) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_packet(packet),
+            error: DropReason::NotClientIp,
+        }
+    }
+
+    pub fn nat_table_full(packet: &IpPacket) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_packet(packet),
+            error: DropReason::NatTableFull,
+        }
+    }
+
+    pub fn nat_ports_exhausted(packet: &IpPacket) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_packet(packet),
+            error: DropReason::NatPortsExhausted,
+        }
+    }
+
+    pub fn unknown_connection(local: SocketAddr, from: SocketAddr) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_datagram(local, from),
+            error: DropReason::UnknownConnection,
+        }
+    }
+
+    pub fn decapsulation_failed(local: SocketAddr, from: SocketAddr) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_datagram(local, from),
+            error: DropReason::DecapsulationFailed,
+        }
+    }
+
     pub fn routing_loop(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
@@ -117,7 +152,7 @@ impl UnroutablePacket {
     }
 }
 
-impl DropError for UnroutablePacket {
+impl DropError for DroppedPacket {
     fn drop_reason(&self) -> DropReason {
         self.error
     }
@@ -154,6 +189,14 @@ struct FiveTuple {
 }
 
 impl FiveTuple {
+    fn for_datagram(local: SocketAddr, from: SocketAddr) -> Self {
+        Self {
+            src: IpOrSocket::Socket(from),
+            dst: IpOrSocket::Socket(local),
+            proto: IpNumber::UDP,
+        }
+    }
+
     fn for_packet(p: &IpPacket) -> Self {
         let src_ip = p.source();
         let dst_ip = p.destination();

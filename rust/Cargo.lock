@@ -5988,6 +5988,7 @@ name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
+ "derive_more",
  "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",

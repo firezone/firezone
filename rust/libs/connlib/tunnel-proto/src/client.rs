@@ -17,6 +17,7 @@ use crate::authorization_rejections::AuthorizationRejections;
 use peer_batch::{Decision, PeerBatch};
 use resource::{DevicePoolResource, InternetResource, Resource};
 
+use crate::ResetReason;
 use crate::batch::{BatchingKey, TunBatch};
 use crate::client::client_on_client::InboundResult;
 use crate::client::dns_cache::DnsCache;
@@ -31,6 +32,7 @@ use crate::dns::{
     DeviceStubResolver, DnsResourceRecord, ResourceStubResolver, device_stub_resolver,
     resource_stub_resolver,
 };
+use crate::dropped_packet::DroppedPacket;
 use crate::filter_engine::FilterEngine;
 use crate::messages::IngestToken;
 use crate::messages::{
@@ -40,9 +42,7 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::{Peer, PeerStore};
 use crate::portal_connection::PortalConnection;
 use crate::unique_packet_buffer::UniquePacketBuffer;
-use crate::unroutable_packet::UnroutablePacket;
 use crate::{ClientEvent, FailedToDecapsulate, otel};
-use crate::{DropReason, ResetReason};
 use crate::{IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, TunConfig, dns, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{
@@ -567,11 +567,11 @@ impl ClientState {
 
         anyhow::ensure!(
             tun_config.ip.is_ip(packet.source()),
-            UnroutablePacket::not_tunnel_source_ip(&packet)
+            DroppedPacket::not_tunnel_source_ip(&packet)
         );
         anyhow::ensure!(
             !tun_config.ip.is_ip(packet.destination()),
-            UnroutablePacket::packet_to_self(&packet)
+            DroppedPacket::packet_to_self(&packet)
         );
 
         // DNS packets to our sentinel resolvers never become flows.
@@ -638,7 +638,7 @@ impl ClientState {
                 return Ok(None);
             }
             (None, None, Ok(routes)) if routes.is_empty() => {
-                return Err(UnroutablePacket::unknown_resource(&packet).into());
+                return Err(DroppedPacket::unknown_resource(&packet).into());
             }
             (Some(gid), _, _) => {
                 // A Gateway's TUN IP takes precedence over resource matches.
@@ -679,7 +679,7 @@ impl ClientState {
 
                 self.clients
                     .peer_by_id_mut(&cid)
-                    .with_context(|| UnroutablePacket::no_peer_state(&packet))?
+                    .with_context(|| DroppedPacket::no_peer_state(&packet))?
                     .record_outbound_as_originator(&packet, now);
 
                 cid.into()
@@ -687,7 +687,7 @@ impl ClientState {
             (None, None, Ok(MatchedRoutes::Gateways(routes))) => {
                 // Traffic only takes the most-preferred route, even if a less-preferred one is authorized.
                 let Some(route) = routes.first() else {
-                    return Err(UnroutablePacket::unknown_resource(&packet).into());
+                    return Err(DroppedPacket::unknown_resource(&packet).into());
                 };
                 let Some(authorization) = self.outbound_authorizations.gateway(route.resource_id)
                 else {
@@ -784,7 +784,7 @@ impl ClientState {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
-            .context(DropReason::DecapsulationFailed)
+            .with_context(|| DroppedPacket::decapsulation_failed(local, from))
             .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
@@ -1403,9 +1403,7 @@ impl ClientState {
         }
 
         let Some(upstream) = self.dns_config.mapping().upstream_by_sentinel(dst) else {
-            return ControlFlow::Break(Err(
-                UnroutablePacket::unhandled_dns_sentinel(&packet).into()
-            ));
+            return ControlFlow::Break(Err(DroppedPacket::unhandled_dns_sentinel(&packet).into()));
         };
 
         if self.tcp_dns_server.accepts(&packet) {
@@ -1968,10 +1966,10 @@ impl ClientState {
         let datagram = packet
             .as_udp()
             .filter(|datagram| datagram.destination_port() == DNS_PORT)
-            .ok_or_else(|| UnroutablePacket::unhandled_dns_sentinel(packet))?;
+            .ok_or_else(|| DroppedPacket::unhandled_dns_sentinel(packet))?;
 
         let message = dns_types::Query::parse(datagram.payload())
-            .with_context(|| UnroutablePacket::malformed_dns_query(packet))?;
+            .with_context(|| DroppedPacket::malformed_dns_query(packet))?;
 
         let local = SocketAddr::new(packet.destination(), datagram.destination_port());
         let remote = SocketAddr::new(packet.source(), datagram.source_port());
@@ -2930,10 +2928,10 @@ fn encapsulate_or_buffer<'n>(
                 .push(packet);
         }
         Err(e) if e.any_is::<snownet::UnknownConnection>() => {
-            return Err(e.context(UnroutablePacket::not_connected(&packet)));
+            return Err(e.context(DroppedPacket::not_connected(&packet)));
         }
         Err(e) if e.any_is::<snownet::RoutingLoop>() => {
-            return Err(e.context(UnroutablePacket::routing_loop(&packet)));
+            return Err(e.context(DroppedPacket::routing_loop(&packet)));
         }
         Err(e) => return Err(e),
     };
@@ -3055,7 +3053,7 @@ mod tests {
                 "{:#}",
                 state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
             ),
-            "Unroutable packet: Packet destination IP is TUN device"
+            "Dropped packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);
     }
@@ -3073,7 +3071,7 @@ mod tests {
                 "{:#}",
                 state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
             ),
-            "Unroutable packet: Packet destination IP is TUN device"
+            "Dropped packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);
     }
