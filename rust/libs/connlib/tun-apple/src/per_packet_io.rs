@@ -70,7 +70,7 @@ where
                             }
                             Err(e) => {
                                 record_write_retries(&write_retry_histogram, attempt);
-                                dropped_packets_counter.record_io_error(
+                                dropped_packets_counter.record_error(
                                     otel_instruments::Interface::Tun,
                                     otel_instruments::Direction::Transmit,
                                     &e,

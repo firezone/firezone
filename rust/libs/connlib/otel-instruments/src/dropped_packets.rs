@@ -41,7 +41,7 @@ impl DroppedPackets {
     }
 
     /// Reads the [`DropError`] from errors of type `T` in an [`anyhow::Error`], including where `T` was added as context.
-    pub fn with_downcast<T>(mut self) -> Self
+    pub fn with_drop_error<T>(mut self) -> Self
     where
         T: DropError + std::error::Error + Send + Sync + 'static,
     {
@@ -90,29 +90,22 @@ impl DroppedPackets {
 
     #[cold]
     #[inline(never)]
-    pub fn record_error(
+    pub fn record_error<E>(
         &self,
         interface: Interface,
         direction: Direction,
-        error: &anyhow::Error,
+        error: &E,
         num_packets: usize,
-    ) {
-        self.record_classified(interface, direction, self.classify(error), num_packets);
-    }
-
-    #[cold]
-    #[inline(never)]
-    pub fn record_io_error(
-        &self,
-        interface: Interface,
-        direction: Direction,
-        error: &io::Error,
-        num_packets: usize,
-    ) {
-        let classification = Classification {
-            reason: io_drop_reason(error),
-            destination: None,
-            error_code: error.raw_os_error(),
+    ) where
+        E: RecordableError,
+    {
+        let classification = match error.as_error() {
+            sealed::ErrorRef::Anyhow(e) => self.classify(e),
+            sealed::ErrorRef::Io(e) => Classification {
+                reason: io_drop_reason(e),
+                destination: None,
+                error_code: e.raw_os_error(),
+            },
         };
 
         self.record_classified(interface, direction, classification, num_packets);
@@ -177,6 +170,35 @@ where
     error.any_downcast_ref::<T>().map(|e| e as &dyn DropError)
 }
 
+/// An error type that [`DroppedPackets::record_error`] can classify.
+pub trait RecordableError: sealed::Sealed {}
+
+impl RecordableError for anyhow::Error {}
+impl RecordableError for io::Error {}
+
+mod sealed {
+    pub enum ErrorRef<'a> {
+        Anyhow(&'a anyhow::Error),
+        Io(&'a std::io::Error),
+    }
+
+    pub trait Sealed {
+        fn as_error(&self) -> ErrorRef<'_>;
+    }
+
+    impl Sealed for anyhow::Error {
+        fn as_error(&self) -> ErrorRef<'_> {
+            ErrorRef::Anyhow(self)
+        }
+    }
+
+    impl Sealed for std::io::Error {
+        fn as_error(&self) -> ErrorRef<'_> {
+            ErrorRef::Io(self)
+        }
+    }
+}
+
 fn io_drop_reason(error: &io::Error) -> DropReason {
     if error.kind() == io::ErrorKind::StorageFull {
         DropReason::QueueFull
@@ -194,7 +216,7 @@ struct Classification {
 
 /// An error that says why packets were dropped.
 ///
-/// Register types implementing it with [`DroppedPackets::with_downcast`].
+/// Register types implementing it with [`DroppedPackets::with_drop_error`].
 pub trait DropError {
     fn drop_reason(&self) -> DropReason;
 
@@ -330,7 +352,7 @@ mod tests {
 
     #[test]
     fn reads_reason_and_destination_of_registered_context() {
-        let dropped_packets = DroppedPackets::new().with_downcast::<TestDrop>();
+        let dropped_packets = DroppedPackets::new().with_drop_error::<TestDrop>();
         let error = anyhow::anyhow!("boom")
             .context(TestDrop)
             .context("Failed to handle packet");

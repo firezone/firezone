@@ -271,7 +271,7 @@ where
                 }
             }
             Err(e) if num_segments > 1 && e.raw_os_error() == Some(libc::EINVAL) => {
-                dropped_packets_counter.record_io_error(
+                dropped_packets_counter.record_error(
                     otel_instruments::Interface::Tun,
                     otel_instruments::Direction::Transmit,
                     &e,
@@ -281,7 +281,7 @@ where
                 gso_failed = true;
             }
             Err(e) => {
-                dropped_packets_counter.record_io_error(
+                dropped_packets_counter.record_error(
                     otel_instruments::Interface::Tun,
                     otel_instruments::Direction::Transmit,
                     &e,

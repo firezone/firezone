@@ -8,7 +8,8 @@ mod dropped_packets;
 mod packet_count;
 
 pub use dropped_packets::{
-    Destination, Direction, DropError, DropReason, DroppedPackets, Interface, Transport,
+    Destination, Direction, DropError, DropReason, DroppedPackets, Interface, RecordableError,
+    Transport,
 };
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};

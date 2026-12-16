@@ -46,7 +46,7 @@ where
                     {
                         Ok(_) => transmitted.record_raw(packet.packet(), 1),
                         Err(e) => {
-                            dropped_packets_counter.record_io_error(
+                            dropped_packets_counter.record_error(
                                 otel_instruments::Interface::Tun,
                                 otel_instruments::Direction::Transmit,
                                 &e,
