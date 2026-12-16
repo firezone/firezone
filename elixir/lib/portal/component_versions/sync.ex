@@ -1,8 +1,11 @@
 defmodule Portal.ComponentVersions.Sync do
   @moduledoc """
-  Oban worker that refreshes `component_releases` from the releases endpoint of
-  the Firezone website, which lists one version per component. Every channel of
-  a component gets that version.
+  Oban worker that refreshes `component_releases` from the published GitHub
+  releases of firezone/firezone. Each component's newest release is stored on
+  every channel of that component.
+
+  Apple and Android releases are only published on GitHub once the stores have
+  approved them.
   """
 
   use Oban.Worker,
@@ -14,18 +17,28 @@ defmodule Portal.ComponentVersions.Sync do
 
   alias Portal.{ComponentRelease, ComponentVersions}
 
+  @releases_url "https://api.github.com/repos/firezone/firezone/releases?per_page=100"
+
+  @tag_prefixes %{
+    "apple-client-" => :apple,
+    "android-client-" => :android,
+    "gui-client-" => :gui,
+    "headless-client-" => :headless,
+    "gateway-" => :gateway
+  }
+
   @impl Oban.Worker
   def perform(_job) do
-    config = Portal.Config.fetch_env!(:portal, ComponentVersions)
-    url = Keyword.fetch!(config, :firezone_releases_url)
+    req_opts = Portal.Config.fetch_env!(:portal, ComponentVersions) |> Keyword.get(:req_opts, [])
 
-    case Req.get(url, Keyword.get(config, :req_opts, [])) do
-      {:ok, %Req.Response{status: 200, body: %{} = body}} ->
+    case Req.get(@releases_url, req_opts) do
+      {:ok, %Req.Response{status: 200, body: releases}} when is_list(releases) ->
         now = DateTime.utc_now()
+        latest = latest_versions(releases)
 
         rows =
           for {component, channels} <- ComponentRelease.channels(),
-              version = body[Atom.to_string(component)],
+              version = latest[component],
               is_binary(version),
               channel <- channels do
             %{
@@ -42,12 +55,35 @@ defmodule Portal.ComponentVersions.Sync do
         ComponentVersions.reload()
 
       {:ok, %Req.Response{status: status, body: body}} ->
-        Logger.error("Can't fetch Firezone versions", status: status, body: inspect(body))
+        Logger.error("Can't fetch Firezone releases", status: status, body: inspect(body))
 
       {:error, reason} ->
-        Logger.error("Can't fetch Firezone versions", reason: inspect(reason))
+        Logger.error("Can't fetch Firezone releases", reason: inspect(reason))
     end
 
     :ok
   end
+
+  defp latest_versions(releases) do
+    for(
+      %{"tag_name" => tag, "draft" => false, "prerelease" => false} <- releases,
+      {component, version} <- [component_and_version(tag)],
+      do: {component, version}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {component, versions} -> {component, Enum.max(versions, Version)} end)
+  end
+
+  defp component_and_version(tag) when is_binary(tag) do
+    Enum.find_value(@tag_prefixes, :error, fn {prefix, component} ->
+      with ^prefix <> version <- tag,
+           {:ok, _version} <- Version.parse(version) do
+        {component, version}
+      else
+        _other -> nil
+      end
+    end)
+  end
+
+  defp component_and_version(_tag), do: :error
 end

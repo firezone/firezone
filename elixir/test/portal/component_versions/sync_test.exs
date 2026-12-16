@@ -5,39 +5,72 @@ defmodule Portal.ComponentVersions.SyncTest do
   import ExUnit.CaptureLog
 
   alias Portal.ComponentVersions
-  alias Portal.Mocks.FirezoneWebsite
 
-  test "stores each component's version on all of its channels" do
-    FirezoneWebsite.mock_versions_endpoint(%{
-      "apple" => "1.5.10",
-      "android" => "1.5.7",
-      "gui" => "1.5.8",
-      "headless" => "1.5.4",
-      "gateway" => "1.4.18"
-    })
+  defp release(tag, opts \\ []) do
+    %{"tag_name" => tag, "draft" => opts[:draft] || false, "prerelease" => opts[:prerelease] || false}
+  end
 
-    assert :ok = perform_job(Portal.ComponentVersions.Sync, %{})
+  defp stub_releases(releases) do
+    Req.Test.stub(ComponentVersions, fn conn ->
+      assert conn.request_path == "/repos/firezone/firezone/releases"
+      Req.Test.json(conn, releases)
+    end)
+  end
 
-    versions = Map.new(ComponentVersions.Database.list(), &{&1.channel, {&1.component, &1.version}})
+  defp versions do
+    Map.new(ComponentVersions.Database.list(), &{&1.channel, {&1.component, &1.version}})
+  end
 
-    assert versions == %{
+  test "stores each component's newest published release on all of its channels" do
+    stub_releases([
+      release("apple-client-1.5.10"),
+      release("apple-client-1.5.9"),
+      release("apple-client-1.6.0", draft: true),
+      release("android-client-1.5.7"),
+      release("gui-client-1.5.8"),
+      release("gui-client-1.5.10"),
+      release("gui-client-1.6.0", prerelease: true),
+      release("headless-client-1.5.4"),
+      release("gateway-1.4.18"),
+      release("gateway-latest"),
+      release("macos-client-9.9.9")
+    ])
+
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+
+    assert versions() == %{
              apple_app_store: {:apple, "1.5.10"},
              macos_standalone: {:apple, "1.5.10"},
              android_play_store: {:android, "1.5.7"},
-             windows: {:gui, "1.5.8"},
-             linux_apt: {:gui, "1.5.8"},
-             linux_package: {:gui, "1.5.8"},
+             windows: {:gui, "1.5.10"},
+             linux_apt: {:gui, "1.5.10"},
+             linux_package: {:gui, "1.5.10"},
              headless: {:headless, "1.5.4"},
              gateway: {:gateway, "1.4.18"}
            }
   end
 
-  test "keeps the stored releases when the endpoint fails" do
-    Req.Test.stub(Portal.ComponentVersions, &Plug.Conn.send_resp(&1, 500, "boom"))
+  test "keeps the stored releases of a component without a published release" do
+    stub_releases([release("gateway-1.4.18")])
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
 
-    log = capture_log(fn -> assert :ok = perform_job(Portal.ComponentVersions.Sync, %{}) end)
+    stub_releases([release("gateway-1.4.19"), release("gui-client-1.5.8")])
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
 
-    assert log =~ "Can't fetch Firezone versions"
-    assert ComponentVersions.Database.list() == []
+    stub_releases([release("gui-client-1.5.9")])
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+
+    assert %{gateway: {:gateway, "1.4.19"}, windows: {:gui, "1.5.9"}} = versions()
+  end
+
+  test "keeps the stored releases when GitHub fails" do
+    stub_releases([release("gateway-1.4.18")])
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+
+    Req.Test.stub(ComponentVersions, &Plug.Conn.send_resp(&1, 403, "rate limited"))
+    log = capture_log(fn -> assert :ok = perform_job(ComponentVersions.Sync, %{}) end)
+
+    assert log =~ "Can't fetch Firezone releases"
+    assert %{gateway: {:gateway, "1.4.18"}} = versions()
   end
 end
