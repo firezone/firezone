@@ -36,12 +36,12 @@ defmodule Portal.ComponentVersionsTest do
       ComponentVersions.upsert([release(:gateway, :gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
       ComponentVersions.upsert([release(:gateway, :gateway, "1.0.0", ~U[2026-02-01 00:00:00.000000Z])])
 
-      assert [%{available_since: ~U[2026-01-01 00:00:00.000000Z]}] = ComponentVersions.Database.list()
+      assert [%{available_since: ~U[2026-01-01 00:00:00.000000Z]}] = all_releases()
 
       ComponentVersions.upsert([release(:gateway, :gateway, "1.1.0", ~U[2026-03-01 00:00:00.000000Z])])
 
       assert [%{version: "1.1.0", available_since: ~U[2026-03-01 00:00:00.000000Z]}] =
-               ComponentVersions.Database.list()
+               all_releases()
     end
   end
 
@@ -115,6 +115,8 @@ defmodule Portal.ComponentVersionsTest do
       assert get_component_type(client) == :gui
     end
   end
+
+  defp all_releases, do: Portal.ComponentRelease |> Portal.Safe.unscoped() |> Portal.Safe.all()
 
   defp release(channel, component, version, at \\ DateTime.utc_now()) do
     %{channel: channel, component: component, version: version, available_since: at, inserted_at: at, updated_at: at}
