@@ -54,7 +54,7 @@ use dns_resource_nat::DnsResourceNat;
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
 use ip_network::{IpNetwork, Ipv4Network, Ipv6Network};
-use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, Protocol};
+use ip_packet::{IpPacket, Layer4Protocol, MAX_UDP_PAYLOAD, Protocol};
 use itertools::Itertools;
 use jiff::{SignedDuration, Timestamp};
 use logging::{unwrap_or_debug, unwrap_or_warn};
@@ -809,14 +809,25 @@ impl ClientState {
 
         flow_tracker::record_decrypted_packet(&packet);
 
-        if matches!(pid, ClientOrGatewayId::Gateway(_)) && self.udp_dns_client.accepts(&packet) {
-            self.udp_dns_client.handle_inbound(packet);
-            return Ok(peer_batch::Outcome::Consumed);
-        }
+        if let ClientOrGatewayId::Gateway(gid) = pid {
+            let is_udp_dns = self.udp_dns_client.accepts(&packet);
+            let is_tcp_dns = !is_udp_dns && self.tcp_dns_client.accepts(&packet);
 
-        if matches!(pid, ClientOrGatewayId::Gateway(_)) && self.tcp_dns_client.accepts(&packet) {
-            self.tcp_dns_client.handle_inbound(packet);
-            return Ok(peer_batch::Outcome::Consumed);
+            if is_udp_dns || is_tcp_dns {
+                drop(flow);
+
+                if self.dns_upstream_gateway(&packet) != Some(gid) {
+                    return Err(dropped_ip_packet(&packet, DropReason::NotAllowed).into());
+                }
+
+                if is_udp_dns {
+                    self.udp_dns_client.handle_inbound(packet);
+                } else {
+                    self.tcp_dns_client.handle_inbound(packet);
+                }
+
+                return Ok(peer_batch::Outcome::Consumed);
+            }
         }
 
         if let Some(fz_p2p_control) = packet.as_fz_p2p_control() {
@@ -937,6 +948,42 @@ impl ClientState {
         });
 
         Ok(peer_batch::Outcome::Deliver(packet, decision))
+    }
+
+    /// Returns the Gateway that DNS traffic to the upstream of the given reply is routed to.
+    fn dns_upstream_gateway(&mut self, reply: &IpPacket) -> Option<GatewayId> {
+        let (upstream, protocol) = match reply.icmp_error() {
+            Ok(Some((failed_packet, _))) => {
+                let protocol = match failed_packet.layer4_protocol() {
+                    Layer4Protocol::Udp { dst, .. } => Protocol::Udp(dst),
+                    Layer4Protocol::Tcp { dst, .. } => Protocol::Tcp(dst),
+                    Layer4Protocol::Icmp { .. } => return None,
+                };
+
+                (failed_packet.dst(), protocol)
+            }
+            Ok(None) | Err(_) => (reply.source(), reply.source_protocol().ok()?),
+        };
+
+        if let Some((gid, _)) = self.gateways.peer_by_ip(upstream) {
+            return Some(gid);
+        }
+
+        let internet_resource = self.active_internet_resource().map(|resource| resource.id);
+        let MatchedRoutes::Gateways(routes) = self
+            .routing_tables
+            .resolve(upstream, protocol, internet_resource)
+            .ok()?
+        else {
+            return None;
+        };
+        let route = routes.first()?;
+
+        Some(
+            self.outbound_authorizations
+                .gateway(route.resource_id)?
+                .gateway_id,
+        )
     }
 
     pub fn handle_dns_response(&mut self, response: dns::RecursiveResponse, now: Timestamp) {
@@ -3176,6 +3223,73 @@ mod tests {
                 ClientEvent::RequestAccess { ip: Some(_), .. }
             )),
             "expected a new device access request"
+        );
+    }
+
+    #[test]
+    fn accepts_dns_reply_only_from_gateway_of_upstream() {
+        let mut state = ClientState::for_test();
+        state
+            .udp_dns_client
+            .set_source_interface(own_tun_ipv4(), own_tun_ipv6());
+        let gateway_a = GatewayId::from_u128(1);
+        let gateway_b = GatewayId::from_u128(2);
+        state.gateways.upsert(gateway_a, || {
+            GatewayOnClient::new(IpConfig {
+                v4: Ipv4Addr::new(100, 64, 0, 1),
+                v6: Ipv6Addr::LOCALHOST,
+            })
+        });
+        state.gateways.upsert(gateway_b, || {
+            GatewayOnClient::new(IpConfig {
+                v4: Ipv4Addr::new(100, 64, 0, 2),
+                v6: Ipv6Addr::UNSPECIFIED,
+            })
+        });
+
+        let server = state
+            .gateways
+            .peer_by_id(&gateway_a)
+            .unwrap()
+            .tun_dns_server_endpoint(IpAddr::V4(own_tun_ipv4()));
+        let query = dns_types::Query::new("example.com".parse().unwrap(), dns_types::RecordType::A);
+        state
+            .udp_dns_client
+            .send_query(server, query.clone(), T0)
+            .unwrap();
+        let sent = state.udp_dns_client.poll_outbound().unwrap();
+        let response =
+            dns_types::ResponseBuilder::for_query(&query, dns_types::ResponseCode::NOERROR)
+                .build()
+                .into_bytes(u16::MAX);
+        let reply = ip_packet::make::udp_packet(
+            server.ip(),
+            sent.source(),
+            server.port(),
+            sent.as_udp().unwrap().source_port(),
+            &response,
+        )
+        .unwrap();
+        let wg = SocketAddr::from(([192, 0, 2, 1], 51820));
+
+        assert!(
+            state
+                .handle_peer_message(gateway_b.into(), reply.clone(), wg, wg, T0)
+                .is_err()
+        );
+        assert!(state.udp_dns_client.poll_query_result().is_none());
+
+        assert!(matches!(
+            state.handle_peer_message(gateway_a.into(), reply, wg, wg, T0),
+            Ok(peer_batch::Outcome::Consumed)
+        ));
+        assert!(
+            state
+                .udp_dns_client
+                .poll_query_result()
+                .unwrap()
+                .result
+                .is_ok()
         );
     }
 
