@@ -1399,7 +1399,9 @@ impl ClientState {
         }
 
         let Some(upstream) = self.dns_config.mapping().upstream_by_sentinel(dst) else {
-            return ControlFlow::Break(Err(UnroutablePacket::dns_sentinel(&packet).into()));
+            return ControlFlow::Break(Err(
+                UnroutablePacket::unhandled_dns_sentinel(&packet).into()
+            ));
         };
 
         if self.tcp_dns_server.accepts(&packet) {
@@ -1961,7 +1963,7 @@ impl ClientState {
             .as_udp()
             .filter(|datagram| datagram.destination_port() == DNS_PORT)
         else {
-            return Err(UnroutablePacket::dns_sentinel(packet).into());
+            return Err(UnroutablePacket::unhandled_dns_sentinel(packet).into());
         };
 
         let message = match dns_types::Query::parse(datagram.payload()) {

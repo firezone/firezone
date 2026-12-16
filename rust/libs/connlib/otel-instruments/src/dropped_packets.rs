@@ -67,6 +67,12 @@ impl DroppedPackets {
             },
         ));
         attributes.push(KeyValue::new("error.type", reason));
+        if let DropReason::UnhandledDnsSentinel { transport, port } = reason {
+            attributes.push(KeyValue::new("network.transport", transport));
+            if let Some(port) = port {
+                attributes.push(KeyValue::new("server.port", i64::from(port)));
+            }
+        }
         attributes.extend(extra);
 
         self.0.add(num_packets, &attributes);
@@ -163,7 +169,10 @@ pub enum DropReason {
     #[error("Unknown resource")]
     UnknownResource,
     #[error("Unhandled packet to DNS sentinel")]
-    DnsSentinel,
+    UnhandledDnsSentinel {
+        transport: Transport,
+        port: Option<u16>,
+    },
     #[error("Routing loop")]
     RoutingLoop,
     #[error("Not a client IP")]
@@ -182,6 +191,22 @@ pub enum DropReason {
     DestinationUnreachable,
     #[error("Unclassified")]
     Unclassified,
+}
+
+/// The L4 protocol of a dropped packet.
+#[derive(Debug, strum::IntoStaticStr, Clone, Copy, PartialEq, Eq)]
+#[strum(serialize_all = "lowercase")]
+pub enum Transport {
+    Tcp,
+    Udp,
+    Icmp,
+    Other,
+}
+
+impl From<Transport> for opentelemetry::Value {
+    fn from(value: Transport) -> Self {
+        opentelemetry::Value::from(<&'static str>::from(value))
+    }
 }
 
 impl From<DropReason> for opentelemetry::Value {

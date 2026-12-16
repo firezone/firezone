@@ -6,6 +6,7 @@ use std::{
 use ip_packet::{IpNumber, IpPacket, Protocol};
 
 use crate::DropReason;
+use otel_instruments::Transport;
 
 #[derive(Debug, thiserror::Error)]
 #[error("Unroutable packet")]
@@ -79,10 +80,17 @@ impl UnroutablePacket {
         }
     }
 
-    pub fn dns_sentinel(packet: &IpPacket) -> Self {
+    pub fn unhandled_dns_sentinel(packet: &IpPacket) -> Self {
+        let (transport, port) = match packet.destination_protocol() {
+            Ok(Protocol::Tcp(port)) => (Transport::Tcp, Some(port)),
+            Ok(Protocol::Udp(port)) => (Transport::Udp, Some(port)),
+            Ok(Protocol::IcmpEcho(_)) => (Transport::Icmp, None),
+            Err(_) => (Transport::Other, None),
+        };
+
         Self {
             five_tuple: FiveTuple::for_packet(packet),
-            error: DropReason::DnsSentinel,
+            error: DropReason::UnhandledDnsSentinel { transport, port },
         }
     }
 
