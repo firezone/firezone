@@ -100,21 +100,15 @@ impl DroppedPackets {
     ) where
         E: DropError + 'static,
     {
-        let (reason, destination) = self.classify(error);
-        let io_error = error.io_error();
-        let reason = reason
-            .or(io_error.map(|e| {
-                if e.kind() == io::ErrorKind::StorageFull {
-                    DropReason::QueueFull
-                } else {
-                    DropReason::IoError
-                }
-            }))
-            .unwrap_or(DropReason::Unclassified);
+        let Classification {
+            reason,
+            destination,
+            error_code,
+        } = self.classify(error);
 
         let mut extra = SmallVec::<[KeyValue; 2]>::new();
 
-        if let Some(code) = io_error.and_then(io::Error::raw_os_error) {
+        if let Some(code) = error_code {
             extra.push(KeyValue::new("error.code", code as i64));
         }
 
@@ -130,19 +124,40 @@ impl DroppedPackets {
         self.record(interface, direction, reason, num_packets as u64, extra);
     }
 
-    fn classify<E>(&self, error: &E) -> (Option<DropReason>, Option<Destination>)
+    fn classify<E>(&self, error: &E) -> Classification
     where
         E: DropError + 'static,
     {
         let downcast = (error as &dyn Any)
             .downcast_ref::<anyhow::Error>()
             .and_then(|e| self.downcasts.iter().find_map(|downcast| downcast(e)));
+        let io_error = error.io_error();
 
-        match downcast {
-            Some(e) => (e.drop_reason().or(error.drop_reason()), e.destination()),
-            None => (error.drop_reason(), None),
+        let reason = downcast
+            .and_then(|e| e.drop_reason())
+            .or(error.drop_reason())
+            .or(io_error.map(|e| {
+                if e.kind() == io::ErrorKind::StorageFull {
+                    DropReason::QueueFull
+                } else {
+                    DropReason::IoError
+                }
+            }))
+            .unwrap_or(DropReason::Unclassified);
+
+        Classification {
+            reason,
+            destination: downcast.and_then(|e| e.destination()),
+            error_code: io_error.and_then(io::Error::raw_os_error),
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Classification {
+    reason: DropReason,
+    destination: Option<Destination>,
+    error_code: Option<i32>,
 }
 
 /// An error that caused packets to be dropped.
@@ -300,7 +315,11 @@ mod tests {
 
         assert_eq!(
             dropped_packets.classify(&error),
-            (Some(DropReason::NotAllowed), Some(TEST_DESTINATION))
+            Classification {
+                reason: DropReason::NotAllowed,
+                destination: Some(TEST_DESTINATION),
+                error_code: None,
+            }
         );
     }
 
@@ -309,7 +328,14 @@ mod tests {
         let dropped_packets = DroppedPackets::new();
         let error = anyhow::anyhow!("boom").context(TestDrop);
 
-        assert_eq!(dropped_packets.classify(&error), (None, None));
+        assert_eq!(
+            dropped_packets.classify(&error),
+            Classification {
+                reason: DropReason::Unclassified,
+                destination: None,
+                error_code: None,
+            }
+        );
     }
 
     #[test]
