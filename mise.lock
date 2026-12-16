@@ -1104,10 +1104,10 @@ checksum = "sha256:afc96009dc39fe23a835d65192049e6a995f342496b175585dc2beda7d42d
 url = "https://github.com/pnpm/pnpm/releases/download/v10.33.0/pnpm-win-x64.exe"
 
 [[tools.prettier]]
-version = "3.6.2"
-aube = { path = ".mise/locks/prettier/3.6.2", digest = "sha256:0b89746a30f01583c5a61188214359640173b1a970950f998712393f23f4252d" }
+version = "3.10.2"
+aube = { path = ".mise/locks/prettier/3.10.2", digest = "sha256:209c0e8400414cc9892572f8300eacebc8f0fb37c406e8e664dc523dc6c240b4" }
 backend = "npm:prettier"
-specifiers = ["3.6.2"]
+specifiers = ["3.10.2"]
 
 [[tools.python]]
 version = "3.11.18"
