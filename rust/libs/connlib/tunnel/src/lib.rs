@@ -534,7 +534,6 @@ impl ClientTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
                             Ok(None) => {
@@ -810,7 +809,6 @@ impl GatewayTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
                             Ok(None) => {
@@ -951,7 +949,7 @@ pub struct FakeTunnelEnds {
 
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to handle packet from network (src {from} dst {local})")]
-pub struct FailedToHandleNetworkPacket {
+struct FailedToHandleNetworkPacket {
     local: SocketAddr,
     from: SocketAddr,
 }
