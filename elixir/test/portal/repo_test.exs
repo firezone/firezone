@@ -8,6 +8,16 @@ defmodule Portal.RepoTest.ActorQuery do
   end
 end
 
+defmodule Portal.RepoTest.DescActorQuery do
+  import Ecto.Query
+
+  def all, do: from(a in Portal.Actor, as: :actors)
+
+  def cursor_fields do
+    [{:actors, :desc, :inserted_at}, {:actors, :desc, :id}]
+  end
+end
+
 defmodule Portal.RepoTest.AccountQuery do
   import Ecto.Query
   alias Portal.Repo.Filter
@@ -523,6 +533,60 @@ defmodule Portal.RepoTest do
       assert metadata4.limit == 4
       assert metadata4.next_page_cursor
       refute metadata4.previous_page_cursor
+    end
+
+    test "cursors page through ties with natural null ordering", %{account: account} do
+      query_module = Portal.RepoTest.DescActorQuery
+      queryable = query_module.all()
+      fixed_datetime = ~U[2000-01-01 00:00:00.000000Z]
+
+      actors =
+        for i <- 1..10 do
+          inserted_at = DateTime.add(fixed_datetime, div(i, 3), :second)
+
+          actor_fixture(account: account)
+          |> Portal.Fixture.update!(inserted_at: inserted_at)
+        end
+
+      ids =
+        actors
+        |> Enum.sort_by(&{&1.inserted_at, &1.id}, :desc)
+        |> Enum.map(& &1.id)
+
+      {first_page_ids, rest_ids} = Enum.split(ids, 4)
+      {second_page_ids, third_page_ids} = Enum.split(rest_ids, 4)
+      opts = [order_by_nulls: :natural]
+
+      assert {:ok, actors1, metadata1} = list(queryable, query_module, opts ++ [page: [limit: 4]])
+      assert Enum.map(actors1, & &1.id) == first_page_ids
+
+      assert {:ok, actors2, metadata2} =
+               list(
+                 queryable,
+                 query_module,
+                 opts ++ [page: [limit: 4, cursor: metadata1.next_page_cursor]]
+               )
+
+      assert Enum.map(actors2, & &1.id) == second_page_ids
+
+      assert {:ok, actors3, metadata3} =
+               list(
+                 queryable,
+                 query_module,
+                 opts ++ [page: [limit: 4, cursor: metadata2.next_page_cursor]]
+               )
+
+      assert Enum.map(actors3, & &1.id) == third_page_ids
+      refute metadata3.next_page_cursor
+
+      assert {:ok, actors4, _metadata4} =
+               list(
+                 queryable,
+                 query_module,
+                 opts ++ [page: [limit: 4, cursor: metadata3.previous_page_cursor]]
+               )
+
+      assert Enum.map(actors4, & &1.id) == second_page_ids
     end
 
     test "cursor paging works when all entries are returned on the first page", %{

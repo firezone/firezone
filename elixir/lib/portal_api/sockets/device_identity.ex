@@ -1,22 +1,23 @@
 defmodule PortalAPI.Sockets.DeviceIdentity do
   @moduledoc """
   The device identity that a Client or Gateway proves when it connects on the mTLS host with a
-  certificate from its account's device CA. The hash of the certificate's key finds the device
-  row, so the reported firezone_id never does.
+  certificate from its account's device CA. The certificate names the device row, and the row
+  must still have the certificate's key, so the reported firezone_id never finds it.
   """
   alias Portal.DeviceCA
 
   # Mirrors the trust anchor upload bound and caps synthetic peer data before decoding.
   @max_cert_bytes 16_384
 
-  @type t :: %{key_hash: binary(), not_after: DateTime.t()}
+  @type t :: %{device_id: Ecto.UUID.t(), key_hash: binary(), not_after: DateTime.t()}
 
   @doc """
   Returns the device identity of the connect, or nil when the connect is not on the mTLS host.
 
   `{:error, :not_device_ca_certificate}` means the certificate is from another CA, such as an
-  MDM CA. `{:error, :device_certificate_invalid}` means the account's CA did not sign it, or it
-  expired: the device gets a new certificate and connects again.
+  MDM CA. `{:error, :device_certificate_invalid}` means the account's CA did not sign it, it
+  expired, or it names no device of the account: the device gets a new certificate and connects
+  again.
   """
   @spec verify(map(), Ecto.UUID.t()) ::
           {:ok, t() | nil}

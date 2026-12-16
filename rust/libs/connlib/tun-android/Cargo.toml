@@ -9,7 +9,6 @@ anyhow = { workspace = true }
 futures = { workspace = true }
 ip-packet = { workspace = true }
 libc = { workspace = true }
-opentelemetry = { workspace = true, features = ["metrics"] }
 otel-instruments = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "sync"] }
 tracing = { workspace = true }

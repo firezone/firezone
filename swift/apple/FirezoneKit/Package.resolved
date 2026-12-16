@@ -1,13 +1,13 @@
 {
-  "originHash" : "05f623491c731b0cbc6fb3034b876a7138cfd554af08f627cd752446e86d483c",
+  "originHash" : "41d5827a8dd175df86cd29989a82219d214c5706f73ed4df6c68b6d84d8d076b",
   "pins" : [
     {
       "identity" : "sentry-cocoa",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/getsentry/sentry-cocoa",
       "state" : {
-        "revision" : "4bb2282661ee6ca2212aa01d19a1214394cd3c45",
-        "version" : "9.30.2"
+        "revision" : "344d969872e431ccb9c5b4fc1d02fe6933436e9f",
+        "version" : "9.36.1"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-system",
       "state" : {
-        "revision" : "869129b7bf4ecc57b97d0193ad29690ca2134750",
-        "version" : "1.8.1"
+        "revision" : "97add3185a407c9c2a8b5a09578c49bda2706dba",
+        "version" : "1.9.1"
       }
     }
   ],

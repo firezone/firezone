@@ -142,11 +142,6 @@ defmodule PortalWeb.SignUpControllerTest do
       assert event["user"]["emails_sha256"] == [Portal.Analytics.hash_email(email)]
       assert_follow_up_scheduled(account, admin)
 
-      x509_provider = Portal.Repo.get_by!(Portal.X509.AuthProvider, account_id: account.id)
-      assert x509_provider.name == "X.509"
-      assert x509_provider.context == :clients_only
-      assert x509_provider.is_disabled
-
       pool = Portal.Repo.get_by!(Portal.Resource, account_id: account.id, type: :device_pool)
       assert pool.name == "My devices"
       assert pool.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.own_devices()

@@ -65,14 +65,6 @@ impl Managed {
             .await
             .with_context(|| format!("Failed to send `{msg_name}`"))
     }
-
-    pub fn blocking_send_request(&self, msg: ControllerRequest) -> Result<()> {
-        let msg_name = msg.to_string();
-
-        self.req_tx
-            .blocking_send(msg)
-            .with_context(|| format!("Failed to send `{msg_name}`"))
-    }
 }
 
 pub(crate) struct TauriIntegration {
@@ -449,7 +441,6 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
 
             Ok(())
         })
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .build(tauri::generate_context!())
         .context("Failed to build Tauri app instance")?

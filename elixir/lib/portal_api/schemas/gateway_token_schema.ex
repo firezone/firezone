@@ -14,6 +14,7 @@ defmodule PortalAPI.Schemas.GatewayToken do
                :auth_provider_name,
                :auth_provider_type,
                :device_id,
+               :enrollment_limit,
                :expires_at,
                :inserted_at,
                :last_used_device,

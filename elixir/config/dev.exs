@@ -409,6 +409,8 @@ config :phoenix, :plug_init_mode, :runtime
 config :portal, Portal.Mailer, adapter: Swoosh.Adapters.Local
 config :portal, Portal.Mailer.Secondary, adapter: Swoosh.Adapters.Local
 
+config :portal, Portal.Mailer.InternalEmail, recipient: "feedback@localhost.local"
+
 config :sentry,
   environment_name: :dev
 

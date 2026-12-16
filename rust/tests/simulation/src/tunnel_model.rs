@@ -11,7 +11,8 @@ use connlib_model::{ClientId, GatewayId, RelayId, ResourceId, StaticSecret};
 use dns_types::{DomainName, RecordType, prelude::*};
 use ip_packet::Protocol;
 use itertools::Itertools;
-use std::time::{Duration, Instant};
+use jiff::{SignedDuration, Timestamp};
+use std::time::Duration;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -22,7 +23,7 @@ use tunnel_proto::dns::is_subdomain;
 use crate::resource as client;
 
 // TODO: Remove with classic ICE.
-const MIN_IDLE_FOR_REKEY_DROP: Duration = Duration::from_secs(180 - 10);
+const MIN_IDLE_FOR_REKEY_DROP: SignedDuration = SignedDuration::from_secs(180 - 10);
 
 /// How long after a relay frees up its ports until no node ignores it anymore: how long a node
 /// ignores a relay that failed its allocation, plus a margin.
@@ -43,7 +44,7 @@ pub struct TunnelModel {
     /// Relays that answer new allocations with `508 Insufficient Capacity`.
     pub(crate) exhausted_relays: BTreeSet<RelayId>,
     /// Relays that accept allocations again while nodes may still ignore them, and since when.
-    pub(crate) recovering_relays: BTreeMap<RelayId, Instant>,
+    pub(crate) recovering_relays: BTreeMap<RelayId, Timestamp>,
     /// Whether a node may have no relay left because every relay it tried rejected its allocation.
     pub(crate) node_may_lack_relays: bool,
 
@@ -127,7 +128,7 @@ impl TunnelModel {
     /// Applies the transition to the model.
     ///
     /// Here is where we implement the "expected" logic.
-    pub fn apply(mut self, transition: &Transition, portal: &FakePortal, now: Instant) -> Self {
+    pub fn apply(mut self, transition: &Transition, portal: &FakePortal, now: Timestamp) -> Self {
         match transition {
             Transition::AddResource(resource) => {
                 for client in self.clients.values_mut() {
@@ -817,7 +818,7 @@ impl TunnelModel {
         origin: ClientId,
         route: Route,
         request: ProbeRequest,
-        sent_at: Instant,
+        sent_at: Timestamp,
     ) -> ExpectedOutcome {
         let (outcome, authorization) = match route {
             Route::Resource { resource, gateway } => self.resource_verdict(
@@ -861,7 +862,7 @@ impl TunnelModel {
         id: ProbeId,
         origin: ClientId,
         request: ProbeRequest,
-        sent_at: Instant,
+        sent_at: Timestamp,
         outcome: ExpectedOutcome,
         authorization: Option<Authorization>,
     ) {
@@ -1232,7 +1233,7 @@ impl TunnelModel {
         portal: &FakePortal,
         origin: ClientId,
         outcome: ExpectedOutcome,
-        sent_at: Instant,
+        sent_at: Timestamp,
     ) -> TraceRequirement {
         if portal.frostlink() {
             return TraceRequirement::Exact;
@@ -1264,7 +1265,7 @@ impl TunnelModel {
     }
 
     // TODO: Remove with classic ICE.
-    fn can_drop_during_rekey(&self, origin: ClientId, remote: Remote, sent_at: Instant) -> bool {
+    fn can_drop_during_rekey(&self, origin: ClientId, remote: Remote, sent_at: Timestamp) -> bool {
         let client = self.clients[&origin].inner();
 
         match remote {
@@ -1289,7 +1290,7 @@ impl TunnelModel {
         src: IpAddr,
         dst: &Destination,
         identifier: Identifier,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<FlowId> {
         self.icmp_flows.iter().find_map(|(id, flow)| {
             (flow.client_id == client_id
@@ -1308,7 +1309,7 @@ impl TunnelModel {
         src: IpAddr,
         dst: &Destination,
         (sport, dport): (SPort, DPort),
-        now: Instant,
+        now: Timestamp,
     ) -> Option<FlowId> {
         self.udp_flows.iter().find_map(|(id, flow)| {
             (flow.client_id == client_id
@@ -1376,7 +1377,7 @@ impl TunnelModel {
     fn reboot_relays_while_partitioned(
         &mut self,
         new_relays: &BTreeMap<RelayId, Host<u64>>,
-        now: Instant,
+        now: Timestamp,
     ) {
         for relay in self.relays.values() {
             self.network.remove_host(relay);
@@ -1457,11 +1458,11 @@ fn gateway_tun_probe_outcome(gateway: GatewayId, protocol: Protocol) -> Expected
 }
 
 /// Whether the Gateway and the peers certainly still hold the state of a UDP or ICMP flow.
-pub(crate) fn is_held(last_round_trip: Instant, now: Instant) -> bool {
+pub(crate) fn is_held(last_round_trip: Timestamp, now: Timestamp) -> bool {
     now + FLOW_EXPIRY_MARGIN < last_round_trip + DNS_NAT_SESSION_TTL
 }
 
 /// Whether the Gateway and the peers certainly dropped the state of a UDP or ICMP flow.
-pub(crate) fn has_expired(last_round_trip: Instant, now: Instant) -> bool {
+pub(crate) fn has_expired(last_round_trip: Timestamp, now: Timestamp) -> bool {
     now >= last_round_trip + DNS_NAT_SESSION_TTL + FLOW_EXPIRY_MARGIN
 }

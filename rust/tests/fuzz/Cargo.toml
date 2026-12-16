@@ -11,10 +11,10 @@ arbitrary = { workspace = true, features = ["derive"] }
 clap = { workspace = true, features = ["derive"] }
 ip-packet = { workspace = true, features = ["arbitrary"] }
 libc = { workspace = true }
+managed-certificate-claims = { workspace = true }
 seeded-rng = { workspace = true }
 sha2 = { workspace = true }
 simulation = { workspace = true, features = ["ijon"] }
-x509-claims = { workspace = true }
 
 [target.'cfg(fuzzing)'.dependencies]
 afl = { workspace = true }

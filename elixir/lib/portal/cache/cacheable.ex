@@ -32,7 +32,8 @@ defimpl Portal.Cache.Cacheable, for: Portal.Resource do
       address_description: resource.address_description,
       ip_stack: resource.ip_stack,
       filters: Enum.map(resource.filters, &Map.from_struct/1),
-      site: site
+      site: site,
+      updated_at: resource.updated_at
     }
   end
 end
@@ -47,7 +48,9 @@ defimpl Portal.Cache.Cacheable, for: Portal.Policy do
       conditions: Enum.map(policy.conditions, &Map.from_struct/1),
       postures: policy.postures,
       flow_log_uploads_enabled: policy.flow_log_uploads_enabled,
-      device_trust: policy.device_trust
+      device_trust: policy.device_trust,
+      trust_anchor_ids: policy.trust_anchor_ids,
+      updated_at: policy.updated_at
     }
   end
 

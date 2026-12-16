@@ -16,7 +16,6 @@ use std::{
     task::{Context, Poll},
 };
 
-use std::any::Any;
 use std::pin::Pin;
 use tokio::io::Interest;
 
@@ -97,10 +96,7 @@ pub fn tcp(addr: SocketAddr) -> io::Result<TcpSocket> {
 
     socket.set_nodelay(true)?;
 
-    Ok(TcpSocket {
-        inner: socket,
-        backpack: None,
-    })
+    Ok(TcpSocket { inner: socket })
 }
 
 pub fn udp(std_addr: SocketAddr) -> io::Result<UdpSocket> {
@@ -192,36 +188,22 @@ fn prefer_stable_ipv6_source(_socket: &socket2::Socket) {}
 
 pub struct TcpSocket {
     inner: tokio::net::TcpSocket,
-    /// A location to store additional data with the [`TcpSocket`].
-    backpack: Option<Box<dyn Any + Send + Sync + Unpin + 'static>>,
 }
 
 impl TcpSocket {
     pub async fn connect(self, addr: SocketAddr) -> io::Result<TcpStream> {
         let tcp_stream = self.inner.connect(addr).await?;
 
-        Ok(TcpStream {
-            inner: tcp_stream,
-            _backpack: self.backpack,
-        })
+        Ok(TcpStream { inner: tcp_stream })
     }
 
     pub fn bind(&self, addr: SocketAddr) -> io::Result<()> {
         self.inner.bind(addr)
     }
-
-    /// Pack some custom data into the backpack of this [`TcpSocket`].
-    ///
-    /// The data will be carried around until the [`TcpSocket`] is dropped.
-    pub fn pack(&mut self, luggage: impl Any + Send + Sync + Unpin + 'static) {
-        self.backpack = Some(Box::new(luggage));
-    }
 }
 
 pub struct TcpStream {
     inner: tokio::net::TcpStream,
-    /// A location to store additional data with the [`TcpStream`].
-    _backpack: Option<Box<dyn Any + Send + Sync + Unpin + 'static>>,
 }
 
 impl tokio::io::AsyncWrite for TcpStream {
@@ -269,6 +251,13 @@ impl std::os::fd::AsFd for TcpSocket {
     }
 }
 
+#[cfg(windows)]
+impl std::os::windows::io::AsRawSocket for TcpSocket {
+    fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
+        self.inner.as_raw_socket()
+    }
+}
+
 pub struct UdpSocket {
     inner: tokio::net::UdpSocket,
     state: quinn_udp::UdpSocketState,
@@ -285,7 +274,7 @@ pub struct PerfUdpSocket {
     batch_histogram: opentelemetry::metrics::Histogram<u64>,
     send_retry_histogram: opentelemetry::metrics::Histogram<u64>,
     #[cfg(apple)]
-    dropped_packets: opentelemetry::metrics::Counter<u64>,
+    dropped_packets: otel_instruments::DroppedPackets,
     send_blocked_histogram: opentelemetry::metrics::Histogram<f64>,
     source_ip_resolver:
         Option<Box<dyn Fn(IpAddr) -> std::io::Result<IpAddr> + Send + Sync + 'static>>,
@@ -326,10 +315,10 @@ impl UdpSocket {
 
         PerfUdpSocket {
             pool: SocketPool::new(wildcard, recv_buf_size),
-            batch_histogram: otel_instruments::network_packets_batch_count(),
+            batch_histogram: otel_instruments::network_packet_batch_count(),
             send_retry_histogram: otel_instruments::network_retries(),
             #[cfg(apple)]
-            dropped_packets: otel_instruments::network_packet_dropped(),
+            dropped_packets: otel_instruments::DroppedPackets::new(),
             send_blocked_histogram: otel_instruments::network_send_blocked_duration(),
             source_ip_resolver: self.source_ip_resolver,
             port: self.port,
@@ -583,16 +572,12 @@ impl PerfUdpSocket {
                 #[cfg(apple)]
                 Err(e) if socket.connected && is_icmp_unreachable(&e) => {
                     self.record_send_retries(attempt);
-                    self.dropped_packets.add(
+                    self.dropped_packets.record(
+                        otel_instruments::Interface::Udp(dst),
+                        otel_instruments::Direction::Transmit,
+                        otel_instruments::DropReason::DestinationUnreachable,
                         chunk.datagram_count() as u64,
-                        &[
-                            KeyValue::new("network.transport", "udp"),
-                            KeyValue::new("network.io.direction", "transmit"),
-                            KeyValue::new(
-                                "error.code",
-                                e.raw_os_error().unwrap_or_default() as i64,
-                            ),
-                        ],
+                        otel_attributes::io_error_code(&e),
                     );
                     self.record_send_blocked_duration(
                         blocked_since.take(),

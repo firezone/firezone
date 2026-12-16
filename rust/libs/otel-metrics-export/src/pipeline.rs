@@ -189,7 +189,7 @@ mod tests {
         let allowed = patterns(&["connlib.*", "tunnel.error", "*.duration", "a*b*c"]);
 
         for name in [
-            "connlib.network.packets",
+            "connlib.network.packet.count",
             "connlib.",
             "tunnel.error",
             "dns.duration",

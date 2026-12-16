@@ -54,7 +54,7 @@ rec {
     ln -s ${craneVendorDir}/config.toml $out/.cargo/config.toml
   '';
 
-  # `system_certs` switches phoenix-channel to the platform TLS verifier
+  # `system_certs` switches portal-socket to the platform TLS verifier
   # (NixOS provides roots via security.pki). Frame pointers match the
   # official release builds (rust/.cargo/config.toml, which the derivations
   # delete because its per-target rustflags conflict with buildRustPackage).
@@ -115,6 +115,10 @@ rec {
         ];
 
         env = cargoEnv // (args.env or { });
+
+        # Link the C libraries the crates vendor, like the official release
+        # builds, instead of the nixpkgs ones `cargoSetupHook` forces.
+        dontCargoUseSystemLibs = true;
       }
       # Reading the vendored sources straight from the store (rather than from
       # a copy in the build tree, as `cargoDeps` would) bakes their paths into

@@ -30,7 +30,7 @@ defmodule PortalWeb.Resources.Components do
 
     {:ok, resources, metadata} =
       Database.list_resources(subject,
-        preload: [:site],
+        preload: [site: Database.account_sites(subject)],
         limit: 25,
         filter: filter
       )
@@ -2291,6 +2291,12 @@ defmodule PortalWeb.Resources.Components do
       |> where([resources: r], r.id == ^id)
       |> Safe.scoped(subject)
       |> Safe.one!()
+    end
+
+    # Sites are keyed by (account_id, id); preloading through this query looks them up by
+    # their primary key rather than by id alone.
+    def account_sites(subject) do
+      from(s in Portal.Site, where: s.account_id == ^subject.account.id)
     end
 
     def list_resources(subject, opts \\ []) do

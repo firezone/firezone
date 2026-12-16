@@ -17,3 +17,11 @@ pub use node::{
     Transmit, UnknownConnection,
 };
 pub use relay_client_proto::RelaySocket;
+
+#[cfg(test)]
+fn test_anchor() -> clock::Anchor {
+    clock::Anchor {
+        timestamp: jiff::Timestamp::UNIX_EPOCH,
+        instant: std::time::Instant::now(),
+    }
+}

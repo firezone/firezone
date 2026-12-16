@@ -1,6 +1,5 @@
 import React from "react";
 import home from "remixicon/icons/Buildings/home-line.svg";
-import palette from "remixicon/icons/Design/palette-line.svg";
 import database from "remixicon/icons/Device/database-2-line.svg";
 import certificate from "remixicon/icons/Document/certificate-line.svg";
 import code from "remixicon/icons/Development/code-s-slash-line.svg";
@@ -26,7 +25,6 @@ const icons = {
   home,
   information,
   lock,
-  palette,
   settings,
   "share-forward": shareForward,
 } as const;

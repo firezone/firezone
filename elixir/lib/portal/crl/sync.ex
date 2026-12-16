@@ -100,8 +100,8 @@ defmodule Portal.Crl.Sync do
   defp delta_error(_delta), do: nil
 
   defp replace(endpoint, crl, delta) do
-    {:ok, {count, newly_revoked}} = Database.replace_revocations(endpoint, crl, delta)
-    notify_revoked(endpoint, newly_revoked)
+    {:ok, {count, newly_revoked, revoked}} = Database.replace_revocations(endpoint, crl, delta)
+    notify_revoked(endpoint, revoked)
 
     Logger.info(
       "Refreshed certificate revocation list",
@@ -154,31 +154,16 @@ defmodule Portal.Crl.Sync do
   # connect. A device already holding a session would keep it until then, which
   # for a long-lived tunnel can be days, so the sessions are cut here instead.
   #
-  # Only serials that were not already cached are acted on: a device revoked in
-  # an earlier run cannot have reconnected attested, so re-notifying it every
-  # hour would deliver to nobody.
-  #
-  # The certificate is named in the message rather than acted on here, because
-  # the device columns record the last certificate a device ever presented, not
-  # the one the current session is riding on. Only the channel knows that, so it
-  # is left to decide whether the revocation is about it.
-  defp notify_revoked(endpoint, newly_revoked) do
-    if MapSet.size(newly_revoked) > 0 do
-      Enum.each(Database.devices_with_serials(endpoint, newly_revoked), fn device ->
-        notify(device, endpoint.issuer)
-      end)
-    end
-  end
-
-  # Delivered on the device id, which is what the channel registers under. The
-  # token would work today but not once a certificate can authenticate a user on
-  # its own, and it is written by the batched session flush so it can lag a
-  # reconnect by seconds.
-  defp notify(device, issuer) do
-    Portal.PG.deliver(
-      device.id,
-      {:certificate_revoked, issuer, device.last_attested_cert_serial}
-    )
+  # Every listed serial is sent on every refresh, so a run that stopped after
+  # its commit still has its sessions cut by the next one. A serial with no
+  # session riding on it has no group members and costs a lookup.
+  defp notify_revoked(endpoint, revoked) do
+    Enum.each(revoked, fn serial ->
+      Portal.PG.deliver(
+        Portal.PG.certificate_key(endpoint.account_id, endpoint.issuer, serial),
+        {:certificate_revoked, endpoint.issuer, serial}
+      )
+    end)
   end
 
   # The addresses are alternates for the same list, so a transport failure moves
@@ -442,10 +427,8 @@ defmodule Portal.Crl.Sync do
           |> Safe.all()
           |> MapSet.new()
 
-        newly_revoked =
-          rows
-          |> MapSet.new(& &1.serial)
-          |> MapSet.difference(already_revoked)
+        revoked = MapSet.new(rows, & &1.serial)
+        newly_revoked = MapSet.difference(revoked, already_revoked)
 
         endpoint
         |> partition_query()
@@ -463,21 +446,8 @@ defmodule Portal.Crl.Sync do
               delta_fields(delta, now) ++ Failure.success_fields(:crl)
         )
 
-        {:ok, {length(rows), newly_revoked}}
+        {:ok, {length(rows), newly_revoked, revoked}}
       end)
-    end
-
-    # Matched on the issuer as well as the serial: a serial only identifies a
-    # certificate together with whoever issued it, so a device holding the same
-    # serial from a different CA is a different certificate entirely.
-    def devices_with_serials(endpoint, serials) do
-      from(d in Portal.Device,
-        where: d.account_id == ^endpoint.account_id,
-        where: d.last_attested_cert_issuer == ^endpoint.issuer,
-        where: d.last_attested_cert_serial in ^MapSet.to_list(serials)
-      )
-      |> Safe.unscoped()
-      |> Safe.all()
     end
 
     # Only the delta fields move: the cached list itself is still the one we

@@ -311,9 +311,9 @@ defmodule PortalWeb.SitesTest do
       assert html =~ "Choose your deployment environment"
 
       # Currently defaults to Debian/Ubuntu instructions
-      assert html =~ "Add the Firezone APT repository"
-      assert html =~ "sudo firezone-gateway authenticate"
-      assert html =~ "Use this token when prompted"
+      assert html =~ "sudo apt install -y firezone-gateway"
+      assert html =~ "sudo firezone-gateway authenticate &amp;&amp; sudo firezone-gateway enable-service"
+      assert html =~ "paste this token when asked"
 
       html = render_click(lv, "deploy_tab_selected", %{"tab" => "systemd-instructions"})
       assert html =~ "Install via systemd"
@@ -325,6 +325,7 @@ defmodule PortalWeb.SitesTest do
 
       html = render_click(lv, "deploy_tab_selected", %{"tab" => "terraform-instructions"})
       assert html =~ "Terraform guides"
+      assert html =~ "firezone_tokens"
 
       html = render_click(lv, "deploy_tab_selected", %{"tab" => "custom-instructions"})
       assert html =~ "Download the latest binary"
@@ -1927,7 +1928,7 @@ defmodule PortalWeb.SitesTest do
   describe "site devices without the unified devices feature" do
     test "shows no devices tab or controls", %{conn: conn, account: account, actor: actor} do
       site = site_fixture(account: account)
-      client = device_v1_client_fixture(account, actor, "pick-ready")
+      client = unified_device_client_fixture(account, actor, "pick-ready")
 
       {:ok, lv, _html} =
         conn
@@ -1976,7 +1977,7 @@ defmodule PortalWeb.SitesTest do
     } do
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
-      client = device_v1_client_fixture(account, actor, "pick-in-site")
+      client = unified_device_client_fixture(account, actor, "pick-in-site")
       put_in_site!(site, client)
 
       {:ok, lv, _html} =
@@ -2009,9 +2010,9 @@ defmodule PortalWeb.SitesTest do
     } do
       site = site_fixture(account: account)
       three_days_ago = DateTime.add(DateTime.utc_now(), -3, :day)
-      in_site = device_v1_client_fixture(account, actor, "pick-in-site")
+      in_site = unified_device_client_fixture(account, actor, "pick-in-site")
       put_in_site!(site, in_site)
-      offline = device_v1_client_fixture(account, actor, "pick-offline")
+      offline = unified_device_client_fixture(account, actor, "pick-offline")
 
       Repo.update_all(from(d in Device, where: d.id in ^[in_site.id, offline.id]),
         set: [last_seen_at: three_days_ago]
@@ -2033,17 +2034,17 @@ defmodule PortalWeb.SitesTest do
       assert has_element?(lv, "#site-device-#{in_site.id}", note)
     end
 
-    test "offers devices last seen on /device/v1 and says why others cannot be picked", %{
+    test "offers devices last seen on /device/v6 and says why others cannot be picked", %{
       conn: conn,
       account: account,
       actor: actor
     } do
       site = site_fixture(account: account)
       other_site = site_fixture(account: account)
-      ready = device_v1_client_fixture(account, actor, "pick-ready")
+      ready = unified_device_client_fixture(account, actor, "pick-ready")
       legacy_client = client_fixture(account: account, actor: actor, name: "pick-legacy-client")
       legacy_gateway = gateway_fixture(account: account, site: other_site, name: "pick-legacy-gateway")
-      elsewhere = device_v1_client_fixture(account, actor, "pick-elsewhere")
+      elsewhere = unified_device_client_fixture(account, actor, "pick-elsewhere")
       put_in_site!(other_site, elsewhere)
 
       lv = open_add_devices(conn, actor, account, site)
@@ -2067,8 +2068,8 @@ defmodule PortalWeb.SitesTest do
 
     test "adds every picked device to the site", %{conn: conn, account: account, actor: actor} do
       site = site_fixture(account: account)
-      first = device_v1_client_fixture(account, actor, "pick-first")
-      second = device_v1_client_fixture(account, actor, "pick-second")
+      first = unified_device_client_fixture(account, actor, "pick-first")
+      second = unified_device_client_fixture(account, actor, "pick-second")
 
       lv = open_add_devices(conn, actor, account, site)
       search_devices(lv, "pick-")
@@ -2103,8 +2104,8 @@ defmodule PortalWeb.SitesTest do
       actor: actor
     } do
       site = site_fixture(account: account)
-      ready = device_v1_client_fixture(account, actor, "pick-ready")
-      downgraded = device_v1_client_fixture(account, actor, "pick-downgraded")
+      ready = unified_device_client_fixture(account, actor, "pick-ready")
+      downgraded = unified_device_client_fixture(account, actor, "pick-downgraded")
 
       lv = open_add_devices(conn, actor, account, site)
       render_hook(lv, "add_device", %{"device_id" => ready.id})
@@ -2125,7 +2126,7 @@ defmodule PortalWeb.SitesTest do
     } do
       site = site_fixture(account: account)
       other_site = site_fixture(account: account)
-      client = device_v1_client_fixture(account, actor, "pick-in-site")
+      client = unified_device_client_fixture(account, actor, "pick-in-site")
       put_in_site!(site, client)
 
       served =
@@ -2166,7 +2167,7 @@ defmodule PortalWeb.SitesTest do
       site = site_fixture(account: account)
       other_site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
-      elsewhere = device_v1_client_fixture(account, actor, "pick-elsewhere")
+      elsewhere = unified_device_client_fixture(account, actor, "pick-elsewhere")
       put_in_site!(other_site, elsewhere)
 
       {:ok, lv, _html} =
@@ -2185,7 +2186,7 @@ defmodule PortalWeb.SitesTest do
 
     test "adds devices to the Internet site", %{conn: conn, account: account, actor: actor} do
       site = internet_site_fixture(account: account)
-      client = device_v1_client_fixture(account, actor, "pick-internet")
+      client = unified_device_client_fixture(account, actor, "pick-internet")
 
       lv = open_add_devices(conn, actor, account, site)
       search_devices(lv, "pick-")
@@ -2204,7 +2205,7 @@ defmodule PortalWeb.SitesTest do
     } do
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
-      client = device_v1_client_fixture(account, actor, "pick-in-site")
+      client = unified_device_client_fixture(account, actor, "pick-in-site")
       put_in_site!(site, client)
 
       {:ok, lv, _html} =
@@ -2221,8 +2222,8 @@ defmodule PortalWeb.SitesTest do
 
     test "only admins can change the devices of a site", %{account: account, actor: actor} do
       site = site_fixture(account: account)
-      ready = device_v1_client_fixture(account, actor, "pick-ready")
-      in_site = device_v1_client_fixture(account, actor, "pick-in-site")
+      ready = unified_device_client_fixture(account, actor, "pick-ready")
+      in_site = unified_device_client_fixture(account, actor, "pick-in-site")
       put_in_site!(site, in_site)
       user = actor_fixture(account: account, type: :account_user)
       subject = subject_fixture(account: account, actor: user)
@@ -2233,7 +2234,7 @@ defmodule PortalWeb.SitesTest do
     end
   end
 
-  defp device_v1_client_fixture(account, actor, name) do
+  defp unified_device_client_fixture(account, actor, name) do
     client = client_fixture(account: account, actor: actor, name: name)
     Repo.update_all(from(d in Device, where: d.id == ^client.id), set: [type: nil])
     %{client | type: nil}

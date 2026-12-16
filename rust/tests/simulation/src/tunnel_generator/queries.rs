@@ -1,10 +1,10 @@
 //! What the generator asks the model to learn which transitions it can generate.
 
+use jiff::Timestamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::Instant,
 };
 
 use connlib_model::{ClientId, ResourceId};
@@ -77,7 +77,7 @@ impl TunnelModel {
     }
 
     /// The ICMP flows whose state the Gateway and the peers still hold.
-    pub(crate) fn icmp_flows(&self, now: Instant) -> Vec<(FlowId, Seq)> {
+    pub(crate) fn icmp_flows(&self, now: Timestamp) -> Vec<(FlowId, Seq)> {
         self.icmp_flows
             .iter()
             .filter(|(_, flow)| is_held(flow.last_round_trip, now))
@@ -86,7 +86,7 @@ impl TunnelModel {
     }
 
     /// The UDP flows whose state the Gateway and the peers still hold.
-    pub(crate) fn udp_flows(&self, now: Instant) -> Vec<FlowId> {
+    pub(crate) fn udp_flows(&self, now: Timestamp) -> Vec<FlowId> {
         self.udp_flows
             .iter()
             .filter(|(_, flow)| is_held(flow.last_round_trip, now))
@@ -95,7 +95,7 @@ impl TunnelModel {
     }
 
     /// The ICMP flows whose state the Gateway and the peers dropped, which a new flow can resume.
-    pub(crate) fn expired_icmp_flows(&self, now: Instant) -> Vec<&IcmpFlow> {
+    pub(crate) fn expired_icmp_flows(&self, now: Timestamp) -> Vec<&IcmpFlow> {
         self.icmp_flows
             .values()
             .filter(|flow| has_expired(flow.last_round_trip, now))
@@ -104,7 +104,7 @@ impl TunnelModel {
     }
 
     /// The UDP flows whose state the Gateway and the peers dropped, which a new flow can resume.
-    pub(crate) fn expired_udp_flows(&self, now: Instant) -> Vec<&UdpFlow> {
+    pub(crate) fn expired_udp_flows(&self, now: Timestamp) -> Vec<&UdpFlow> {
         self.udp_flows
             .values()
             .filter(|flow| has_expired(flow.last_round_trip, now))

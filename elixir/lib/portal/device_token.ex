@@ -29,6 +29,8 @@ defmodule Portal.DeviceToken do
     field :secret_hash, :string, redact: true
 
     field :expires_at, :utc_datetime_usec
+    # How many devices the token may enroll; nil is no limit.
+    field :enrollment_limit, :integer
     field :rotated_at, :utc_datetime_usec
 
     # Used only during creation
@@ -59,6 +61,8 @@ defmodule Portal.DeviceToken do
     |> assoc_constraint(:site)
     |> check_constraint(:site_id, name: :device_tokens_device_or_site)
     |> check_constraint(:expires_at, name: :device_tokens_unbound_expires)
+    |> validate_number(:enrollment_limit, greater_than: 0)
+    |> check_constraint(:enrollment_limit, name: :device_tokens_enrollment_limit_positive)
     |> unique_constraint(:device_id, name: :device_tokens_device_rotated_state_index)
   end
 

@@ -1,12 +1,10 @@
-use std::{
-    fmt,
-    net::SocketAddr,
-    time::{Duration, Instant},
-};
+use std::{fmt, net::SocketAddr, time::Duration};
 
 use ip_packet::IpPacket;
+use jiff::Timestamp;
 use ringbuffer::AllocRingBuffer;
 
+use super::ConnectionFailure;
 use crate::IceConfig;
 use crate::agent::Agent;
 
@@ -25,7 +23,7 @@ pub(crate) enum ConnectionState {
         /// Our nominated socket.
         peer_socket: PeerSocket,
 
-        last_activity: Instant,
+        last_activity: Timestamp,
     },
     /// We haven't seen application packets in a while.
     Idle {
@@ -33,11 +31,11 @@ pub(crate) enum ConnectionState {
         peer_socket: PeerSocket,
     },
     /// The connection failed in an unrecoverable way and will be GC'd.
-    Failed,
+    Failed(ConnectionFailure),
 }
 
 impl ConnectionState {
-    pub(crate) fn poll_timeout(&self, agent: &Agent) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self, agent: &Agent) -> Option<Timestamp> {
         if !agent.is_negotiation_complete() {
             return None;
         }
@@ -46,7 +44,7 @@ impl ConnectionState {
             ConnectionState::Connected { last_activity, .. } => Some(idle_at(*last_activity)),
             ConnectionState::Connecting { .. }
             | ConnectionState::Idle { .. }
-            | ConnectionState::Failed => None,
+            | ConnectionState::Failed(_) => None,
         }
     }
 
@@ -54,7 +52,7 @@ impl ConnectionState {
         &mut self,
         agent: &mut Agent,
         idle_ice_config: IceConfig,
-        now: Instant,
+        now: Timestamp,
     ) {
         let Self::Connected {
             last_activity,
@@ -82,7 +80,7 @@ impl ConnectionState {
         cid: TId,
         agent: &mut Agent,
         default_ice_config: IceConfig,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -92,7 +90,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(cid, peer_socket, agent, default_ice_config, "upsert", now);
@@ -103,7 +101,7 @@ impl ConnectionState {
         cid: TId,
         agent: &mut Agent,
         default_ice_config: IceConfig,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -113,7 +111,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(
@@ -132,7 +130,7 @@ impl ConnectionState {
         agent: &mut Agent,
         default_ice_config: IceConfig,
         packet: &IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -142,7 +140,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(
@@ -161,7 +159,7 @@ impl ConnectionState {
         agent: &mut Agent,
         default_ice_config: IceConfig,
         packet: &impl fmt::Debug,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -171,7 +169,7 @@ impl ConnectionState {
                 *last_activity = now;
                 return;
             }
-            Self::Failed | Self::Connecting { .. } => return,
+            Self::Failed(_) | Self::Connecting { .. } => return,
         };
 
         self.transition_to_connected(
@@ -202,7 +200,7 @@ impl ConnectionState {
         agent: &mut Agent,
         default_ice_config: IceConfig,
         trigger: impl tracing::Value,
-        now: Instant,
+        now: Timestamp,
     ) where
         TId: fmt::Display,
     {
@@ -222,7 +220,7 @@ impl ConnectionState {
     pub(crate) fn peer_socket(&self) -> Option<PeerSocket> {
         match self {
             Self::Connected { peer_socket, .. } | Self::Idle { peer_socket } => Some(*peer_socket),
-            Self::Connecting { .. } | Self::Failed => None,
+            Self::Connecting { .. } | Self::Failed(_) => None,
         }
     }
 }
@@ -235,12 +233,12 @@ impl fmt::Display for ConnectionState {
                 write!(f, "Connected({})", peer_socket.kind())
             }
             ConnectionState::Idle { peer_socket } => write!(f, "Idle({})", peer_socket.kind()),
-            ConnectionState::Failed => write!(f, "Failed"),
+            ConnectionState::Failed(_) => write!(f, "Failed"),
         }
     }
 }
 
-fn idle_at(last_activity: Instant) -> Instant {
+fn idle_at(last_activity: Timestamp) -> Timestamp {
     const MAX_IDLE: Duration = Duration::from_secs(20); // Must be longer than the ICE timeout otherwise we might not detect a failed connection early enough.
 
     last_activity + MAX_IDLE

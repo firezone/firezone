@@ -96,7 +96,7 @@ fn load_certified_key(cert_path: &Path, key_path: &Path) -> Result<CertifiedKey>
         .with_context(|| format!("Invalid certificate in {}", cert_path.display()))?;
     let key = PrivateKeyDer::from_pem_file(key_path)
         .with_context(|| format!("Failed to read private key from {}", key_path.display()))?;
-    let key = rustls::crypto::ring::sign::any_supported_type(&key)
+    let key = rustls::crypto::aws_lc_rs::sign::any_supported_type(&key)
         .context("Unsupported private key type")?;
 
     let certified_key = CertifiedKey::new(certs, key);

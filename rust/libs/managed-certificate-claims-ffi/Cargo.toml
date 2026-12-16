@@ -1,0 +1,16 @@
+[package]
+name = "managed-certificate-claims-ffi"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+
+[lib]
+name = "managedcertificateclaims"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+managed-certificate-claims = { workspace = true }
+uniffi = { workspace = true }
+
+[lints]
+workspace = true

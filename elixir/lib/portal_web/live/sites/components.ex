@@ -1433,49 +1433,30 @@ defmodule PortalWeb.Sites.Components do
     ~H"""
     <div class="p-5 space-y-4">
       <p class="text-xs text-body">
-        Step 1: Add the Firezone APT repository:
-      </p>
-      <Core.code_block
-        id="deploy-code-debian-repo"
-        class="w-full text-xs whitespace-pre-line"
-        phx-no-format
-        phx-update="ignore"
-      ><%= gateway_debian_apt_repository() %></Core.code_block>
-
-      <p class="text-xs text-body">
-        Step 2: Install the Firezone Gateway:
+        Step 1: Install the Gateway:
       </p>
       <Core.code_block
         id="deploy-code-debian-install"
         class="w-full text-xs whitespace-pre-line"
         phx-no-format
         phx-update="ignore"
-      ><%= gateway_debian_install(@deploy_env) %></Core.code_block>
+      ><%= gateway_debian_install_commands(@deploy_env) %></Core.code_block>
 
       <p class="text-xs text-body">
-        Step 3: Authenticate the Firezone Gateway:
+        Step 2: Connect it, and paste this token when asked:
       </p>
       <Core.code_block
-        id="deploy-code-debian-auth"
+        id="deploy-code-debian-connect"
         class="w-full text-xs whitespace-pre-line"
         phx-no-format
         phx-update="ignore"
-      ><%= gateway_debian_authenticate() %></Core.code_block>
-
-      <p class="text-xs text-body">
-        Step 4: Use this token when prompted:
-      </p>
+      ><%= gateway_debian_connect_command() %></Core.code_block>
       <Core.code_block
         id="deploy-code-debian-token"
         class="w-full text-xs whitespace-pre-line"
         phx-no-format
         phx-update="ignore"
       ><%= gateway_token(@deploy_env) %></Core.code_block>
-
-      <p class="text-xs text-body">
-        Step 5: You are now ready to manage the Gateway using the <code class="font-mono">firezone</code>
-        CLI.
-      </p>
     </div>
     """
   end
@@ -1546,7 +1527,7 @@ defmodule PortalWeb.Sites.Components do
     ~H"""
     <div class="p-5 space-y-4">
       <p class="text-xs text-body">
-        Use `FIREZONE_TOKEN` in your Terraform-managed gateway environment:
+        Add this token to the <code class="font-mono">firezone_tokens</code> input of the Firezone Gateway module:
       </p>
       <Core.code_block
         id="deploy-code-terraform"
@@ -1555,7 +1536,7 @@ defmodule PortalWeb.Sites.Components do
         phx-update="ignore"
       ><%= gateway_token(@deploy_env) %></Core.code_block>
       <p :if={gateway_api_url(@deploy_env)} class="text-xs text-body">
-        Set `FIREZONE_API_URL` to:
+        Set the module's <code class="font-mono">firezone_api_url</code> input to:
       </p>
       <Core.code_block
         :if={gateway_api_url(@deploy_env)}
@@ -2130,40 +2111,31 @@ defmodule PortalWeb.Sites.Components do
     """
   end
 
-  defp gateway_debian_apt_repository do
+  @doc """
+  The commands that add the Firezone APT repository and install the Gateway package,
+  as one block. The package's service reads its API URL from /etc/firezone/gateway-env.
+  """
+  @spec gateway_debian_install_commands([{String.t(), String.t()}]) :: String.t()
+  def gateway_debian_install_commands(env) do
     """
     sudo mkdir --parents /etc/apt/keyrings
     wget -qO- https://artifacts.firezone.dev/apt/key.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/firezone.gpg
     echo "deb [signed-by=/etc/apt/keyrings/firezone.gpg] https://artifacts.firezone.dev/apt/ stable main" | sudo tee /etc/apt/sources.list.d/firezone.list > /dev/null
-    """
-  end
-
-  defp gateway_debian_install(env) do
-    """
     sudo apt update
-    sudo apt install firezone-gateway
-    """ <> gateway_debian_api_url(gateway_api_url(env))
+    sudo apt install -y firezone-gateway
+    #{if url = gateway_api_url(env), do: ~s(echo "FIREZONE_API_URL=#{url}" | sudo tee -a /etc/firezone/gateway-env > /dev/null)}
+    """
+    |> String.trim_trailing()
   end
-
-  # The package's service reads its settings from /etc/firezone/gateway-env.
-  defp gateway_debian_api_url(nil), do: ""
-
-  defp gateway_debian_api_url(url),
-    do: ~s(echo "FIREZONE_API_URL=#{url}" | sudo tee -a /etc/firezone/gateway-env > /dev/null\n)
 
   @doc """
-  The commands that add the Firezone APT repository and install the Gateway package,
-  as one block.
+  The command that stores the Gateway token and starts the packaged service. It
+  prompts for the token, so it can't share a block with the install commands: the
+  lines pasted after it would be read as the token.
   """
-  @spec gateway_debian_install_commands([{String.t(), String.t()}]) :: String.t()
-  def gateway_debian_install_commands(env) do
-    gateway_debian_apt_repository() <> gateway_debian_install(env)
-  end
-
-  defp gateway_debian_authenticate do
-    """
-    sudo firezone-gateway authenticate
-    """
+  @spec gateway_debian_connect_command() :: String.t()
+  def gateway_debian_connect_command do
+    "sudo firezone-gateway authenticate && sudo firezone-gateway enable-service"
   end
 
   defp gateway_manual_env(env) do

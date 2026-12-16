@@ -1,4 +1,11 @@
 defmodule Portal.DeviceCA.KeyVaultTest do
+  defmodule OptionsAdapter do
+    def run(request) do
+      send(self(), {:allow_private_ips, request.options[:allow_private_ips]})
+      {request, Req.Response.new(status: 404)}
+    end
+  end
+
   use Portal.DataCase, async: true
   import ExUnit.CaptureLog
   import Plug.Conn
@@ -17,7 +24,7 @@ defmodule Portal.DeviceCA.KeyVaultTest do
     end)
 
     {:ECPrivateKey, _, _, parameters, point, _} =
-      private_key = :public_key.generate_key({:namedCurve, :secp256r1})
+      private_key = :public_key.generate_key({:namedCurve, :secp384r1})
 
     %{public_key: {{:ECPoint, point}, parameters}, private_key: private_key}
   end
@@ -53,11 +60,11 @@ defmodule Portal.DeviceCA.KeyVaultTest do
     create_path = "/keys/device-ca-#{account.id}/create"
     assert_received {"POST", ^create_path, create, ["Bearer vault-token"]}
     assert create["kty"] == "EC"
-    assert create["crv"] == "P-256"
+    assert create["crv"] == "P-384"
     assert create["attributes"] == %{"exportable" => false}
 
     sign_path = "/keys/device-ca-#{account.id}/v1/sign"
-    assert_received {"POST", ^sign_path, %{"alg" => "ES256"}, ["Bearer vault-token"]}
+    assert_received {"POST", ^sign_path, %{"alg" => "ES384"}, ["Bearer vault-token"]}
   end
 
   test "deletes the new key when the account is gone", %{public_key: public_key, private_key: private_key} do
@@ -91,7 +98,7 @@ defmodule Portal.DeviceCA.KeyVaultTest do
   test "refuses a signature that does not match the key", %{public_key: public_key} do
     account = account_fixture()
     key_id = "#{@vault_url}/keys/device-ca-#{account.id}/v1"
-    other_key = :public_key.generate_key({:namedCurve, :secp256r1})
+    other_key = :public_key.generate_key({:namedCurve, :secp384r1})
 
     Req.Test.stub(DeviceCA.KeyVault, fn conn ->
       {:ok, body, conn} = read_body(conn)
@@ -110,21 +117,16 @@ defmodule Portal.DeviceCA.KeyVaultTest do
 
   test "reports a throttled signature at once and without an error log" do
     test_pid = self()
-    Portal.Config.delete_env_override(:portal, DeviceCA.KeyVault, [:req_opts, :plug])
+    Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [retry: :transient])
 
-    Portal.Config.merge_env_override(DeviceCA.KeyVault,
-      req_opts: [
-        retry: :transient,
-        adapter: fn request ->
-          send(test_pid, :sign_request)
-          {request, Req.Response.new(status: 429)}
-        end
-      ]
-    )
+    Req.Test.stub(DeviceCA.KeyVault, fn conn ->
+      send(test_pid, :sign_request)
+      send_resp(conn, 429, "")
+    end)
 
     log =
       capture_log(fn ->
-        assert DeviceCA.KeyVault.sign(%{key_id: "#{@vault_url}/keys/a/1"}, :crypto.hash(:sha256, "")) ==
+        assert DeviceCA.KeyVault.sign(%{key_id: "#{@vault_url}/keys/a/1"}, :crypto.hash(:sha384, "")) ==
                  {:error, :throttled}
       end)
 
@@ -134,45 +136,31 @@ defmodule Portal.DeviceCA.KeyVaultTest do
   end
 
   test "signs again at once when the pooled connection was already closed" do
-    {:ECPrivateKey, _, _, _, _, _} = private_key = :public_key.generate_key({:namedCurve, :secp256r1})
-    digest = :crypto.hash(:sha256, "tbs")
+    {:ECPrivateKey, _, _, _, _, _} = private_key = :public_key.generate_key({:namedCurve, :secp384r1})
+    digest = :crypto.hash(:sha384, "tbs")
     test_pid = self()
-    Portal.Config.delete_env_override(:portal, DeviceCA.KeyVault, [:req_opts, :plug])
+    Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [retry: :transient])
 
-    Portal.Config.merge_env_override(DeviceCA.KeyVault,
-      req_opts: [
-        retry: :transient,
-        adapter: fn request ->
-          send(test_pid, :sign_request)
+    Req.Test.expect(DeviceCA.KeyVault, fn conn ->
+      send(test_pid, :sign_request)
+      Req.Test.transport_error(conn, :closed)
+    end)
 
-          if Req.Request.get_private(request, :req_retry_count, 0) == 0 do
-            {request, %Req.TransportError{reason: :closed}}
-          else
-            {request, Req.Response.new(status: 200, body: %{"value" => b64(raw_signature(digest, private_key))})}
-          end
-        end
-      ]
-    )
+    Req.Test.expect(DeviceCA.KeyVault, fn conn ->
+      send(test_pid, :sign_request)
+      Req.Test.json(conn, %{"value" => b64(raw_signature(digest, private_key))})
+    end)
 
     assert {:ok, signature} = DeviceCA.KeyVault.sign(%{key_id: "#{@vault_url}/keys/a/1"}, digest)
-    assert :public_key.verify({:digest, digest}, :sha256, signature, public_key_of(private_key))
+    assert :public_key.verify({:digest, digest}, :sha384, signature, public_key_of(private_key))
     assert_received :sign_request
     assert_received :sign_request
     refute_received :sign_request
   end
 
   test "reaches the vault at a private address" do
-    test_pid = self()
     Portal.Config.delete_env_override(:portal, DeviceCA.KeyVault, [:req_opts, :plug])
-
-    Portal.Config.merge_env_override(DeviceCA.KeyVault,
-      req_opts: [
-        adapter: fn request ->
-          send(test_pid, {:allow_private_ips, request.options[:allow_private_ips]})
-          {request, Req.Response.new(status: 404)}
-        end
-      ]
-    )
+    Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [adapter: __MODULE__.OptionsAdapter])
 
     assert DeviceCA.delete_key(Ecto.UUID.generate()) == :ok
     assert_received {:allow_private_ips, true}
@@ -181,7 +169,7 @@ defmodule Portal.DeviceCA.KeyVaultTest do
   test "never sends the token outside the vault" do
     Req.Test.stub(DeviceCA.KeyVault, fn _conn -> flunk("unexpected request") end)
 
-    assert DeviceCA.KeyVault.sign(%{key_id: "https://other.example.test/keys/a/1"}, :crypto.hash(:sha256, "")) ==
+    assert DeviceCA.KeyVault.sign(%{key_id: "https://other.example.test/keys/a/1"}, :crypto.hash(:sha384, "")) ==
              {:error, :key_outside_vault}
   end
 
@@ -212,14 +200,14 @@ defmodule Portal.DeviceCA.KeyVaultTest do
 
   defp public_key_of({:ECPrivateKey, _, _, parameters, point, _}), do: {{:ECPoint, point}, parameters}
 
-  defp jwk(key_id, {{:ECPoint, <<4, x::binary-size(32), y::binary-size(32)>>}, _parameters}),
-    do: %{"kid" => key_id, "kty" => "EC", "crv" => "P-256", "x" => b64(x), "y" => b64(y)}
+  defp jwk(key_id, {{:ECPoint, <<4, x::binary-size(48), y::binary-size(48)>>}, _parameters}),
+    do: %{"kid" => key_id, "kty" => "EC", "crv" => "P-384", "x" => b64(x), "y" => b64(y)}
 
   # The vault returns r and s side by side, not DER encoded.
   defp raw_signature(digest, private_key) do
     {:"ECDSA-Sig-Value", r, s} =
-      :public_key.der_decode(:"ECDSA-Sig-Value", :public_key.sign({:digest, digest}, :sha256, private_key))
+      :public_key.der_decode(:"ECDSA-Sig-Value", :public_key.sign({:digest, digest}, :sha384, private_key))
 
-    <<r::unsigned-size(256), s::unsigned-size(256)>>
+    <<r::unsigned-size(384), s::unsigned-size(384)>>
   end
 end

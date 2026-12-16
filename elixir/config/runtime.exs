@@ -157,9 +157,23 @@ if config_env() == :prod do
     replication_slot_name: env_var_to_config!(:database_changes_replication_slot_name),
     publication_name: env_var_to_config!(:database_changes_publication_name)
 
-  config :portal, Portal.Tokens,
-    key_base: env_var_to_config!(:tokens_key_base),
-    salt: env_var_to_config!(:tokens_salt)
+  tokens_key = {env_var_to_config!(:tokens_key_base), env_var_to_config!(:tokens_salt)}
+
+  # New tokens are signed with the first key; the others still verify existing tokens.
+  tokens_keys =
+    case {env_var_to_config!(:tokens_key_base_12_11_2026),
+          env_var_to_config!(:tokens_salt_12_11_2026)} do
+      {nil, nil} ->
+        [tokens_key]
+
+      {key_base, salt} when is_binary(key_base) and is_binary(salt) ->
+        [{key_base, salt}, tokens_key]
+
+      _partial ->
+        raise "TOKENS_KEY_BASE_12_11_2026 and TOKENS_SALT_12_11_2026 must be set together"
+    end
+
+  config :portal, Portal.Tokens, keys: tokens_keys
 
   config :portal, Portal.Google.APIClient,
     service_account_key: env_var_to_config!(:google_service_account_key),

@@ -33,6 +33,31 @@ use crate::{
 pub const DOH_CANARY_DOMAIN: DomainNameRef =
     unsafe { DomainNameRef::from_octets_unchecked(b"\x13use-application-dns\x03net\x00") };
 
+/// The canary domains used by iCloud Private Relay to check whether it may be used on a network.
+///
+/// Responding to queries for these domains with NXDOMAIN disables Private Relay,
+/// which would otherwise resolve names for Safari without going through us.
+/// See <https://developer.apple.com/support/prepare-your-network-for-icloud-private-relay>.
+///
+/// SAFETY: We have a unit-test for it.
+const PRIVATE_RELAY_CANARY_DOMAINS: [DomainNameRef; 2] = unsafe {
+    [
+        DomainNameRef::from_octets_unchecked(b"\x04mask\x06icloud\x03com\x00"),
+        DomainNameRef::from_octets_unchecked(b"\x07mask-h2\x06icloud\x03com\x00"),
+    ]
+};
+
+/// The zone used for Discovery of Designated Resolvers (DDR).
+///
+/// Forwarding `_dns.resolver.arpa` upstream lets the OS discover the upstream's
+/// encrypted resolvers and send queries straight to them, bypassing us.
+/// We have no designated resolvers, which is signalled by answering NODATA.
+/// See <https://www.rfc-editor.org/rfc/rfc9462#section-4>.
+///
+/// SAFETY: We have a unit-test for it.
+const DDR_ZONE: DomainNameRef =
+    unsafe { DomainNameRef::from_octets_unchecked(b"\x08resolver\x04arpa\x00") };
+
 const DNS_TTL: u32 = 1;
 const REVERSE_DNS_ADDRESS_END: &str = "arpa";
 const REVERSE_DNS_ADDRESS_V4: &str = "in-addr";
@@ -439,9 +464,17 @@ impl ResourceStubResolver {
 
         tracing::trace!("Parsed packet as DNS query: '{qtype} {domain}'");
 
-        if domain == DOH_CANARY_DOMAIN {
+        if domain == DOH_CANARY_DOMAIN || PRIVATE_RELAY_CANARY_DOMAINS.iter().any(|c| domain == *c)
+        {
             return ResolveStrategy::LocalResponse {
                 response: Response::nxdomain(query),
+                routes: Vec::new(),
+            };
+        }
+
+        if domain.ends_with(&DDR_ZONE) {
+            return ResolveStrategy::LocalResponse {
+                response: Response::no_error(query),
                 routes: Vec::new(),
             };
         }
@@ -723,6 +756,55 @@ mod tests {
         };
 
         assert_eq!(response.response_code(), ResponseCode::NXDOMAIN);
+        assert_eq!(response.records().count(), 0);
+    }
+
+    #[test]
+    fn private_relay_canary_domains_parse_correctly() {
+        assert_eq!(
+            PRIVATE_RELAY_CANARY_DOMAINS.map(|d| d.to_string()),
+            ["mask.icloud.com", "mask-h2.icloud.com"]
+        )
+    }
+
+    #[test]
+    fn query_for_private_relay_canary_domain_records_nx_domain() {
+        let mut resolver = ResourceStubResolver::default();
+
+        let query = Query::new(
+            "mask.icloud.com".parse::<dns_types::DomainName>().unwrap(),
+            RecordType::A,
+        );
+
+        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+            panic!("Unexpected result")
+        };
+
+        assert_eq!(response.response_code(), ResponseCode::NXDOMAIN);
+        assert_eq!(response.records().count(), 0);
+    }
+
+    #[test]
+    fn ddr_zone_parses_correctly() {
+        assert_eq!(DDR_ZONE.to_string(), "resolver.arpa")
+    }
+
+    #[test]
+    fn query_for_ddr_zone_yields_empty_set() {
+        let mut resolver = ResourceStubResolver::default();
+
+        let query = Query::new(
+            "_dns.resolver.arpa"
+                .parse::<dns_types::DomainName>()
+                .unwrap(),
+            RecordType::SVCB,
+        );
+
+        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+            panic!("Unexpected result")
+        };
+
+        assert_eq!(response.response_code(), ResponseCode::NOERROR);
         assert_eq!(response.records().count(), 0);
     }
 

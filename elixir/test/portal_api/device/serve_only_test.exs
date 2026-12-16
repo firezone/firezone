@@ -76,7 +76,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       device_id = socket.assigns.client.id
       assert %{metas: [meta | _]} = Presence.Devices.Account.get(account.id, device_id)
       assert meta.type == :gateway
-      assert meta.device_v1
+      assert meta.unified_device
       assert meta.site_ids == [site.id]
       assert meta.capabilities == []
       assert {meta.proto_min, meta.proto_max} == {3, 5}
@@ -104,7 +104,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       {:ok, socket} = connect_gateway(token)
       Repo.update!(Ecto.Changeset.change(account, is_disabled: true))
 
-      assert {:shutdown, _} = catch_exit(subscribe_and_join(socket, PortalAPI.Device.V1.Channel, "device"))
+      assert {:shutdown, _} = catch_exit(subscribe_and_join(socket, PortalAPI.Device.V6.Channel, "device"))
 
       assert_push "disconnect", %{reason: "token_expired"}
       refute_push "init", _
@@ -293,7 +293,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
   end
 
   describe "a second connection" do
-    test "is refused on /gateway while it is connected", %{token: token} do
+    test "is accepted on /gateway while it is connected", %{token: token} do
       socket = join_gateway(token)
       assert_push "init", _
 
@@ -303,9 +303,10 @@ defmodule PortalAPI.Device.ServeOnlyTest do
         "public_key" => generate_public_key()
       }
 
-      assert connect(PortalAPI.Gateway.Socket, attrs,
-               connect_info: build_connect_info(token: encode_gateway_token(token))
-             ) == {:error, :conflict}
+      assert {:ok, _socket} =
+               connect(PortalAPI.Gateway.Socket, attrs,
+                 connect_info: build_connect_info(token: encode_gateway_token(token))
+               )
     end
 
     test "that races past the check is told to close", %{token: token} do
@@ -362,7 +363,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
 
   defp join_gateway(token) do
     {:ok, socket} = connect_gateway(token)
-    {:ok, _reply, socket} = subscribe_and_join(socket, PortalAPI.Device.V1.Channel, "device")
+    {:ok, _reply, socket} = subscribe_and_join(socket, PortalAPI.Device.V6.Channel, "device")
     socket
   end
 

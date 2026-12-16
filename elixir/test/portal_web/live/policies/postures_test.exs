@@ -21,7 +21,8 @@ defmodule PortalWeb.Policies.PosturesTest do
     assert Postures.checks(state) == {:ok, []}
     assert Postures.hidden_value(state) == ""
     assert state.connected == []
-    assert state.trust_anchors?
+    assert state.device_trust == :off
+    assert state.trust_anchor_ids == []
   end
 
   test "a check saved before Sophos joined it is still recognised and upgraded on toggle" do
@@ -208,6 +209,29 @@ defmodule PortalWeb.Policies.PosturesTest do
 
       custom = saved(@custom) |> tab("simple")
       assert Postures.handle_event("postures_reset", %{}, custom).tab == :json
+    end
+  end
+
+  describe "device trust" do
+    test "selects a mode and toggles the account's anchors" do
+      anchor = %{id: Ecto.UUID.generate(), name: "Intune"}
+      state = Postures.new(:enabled, nil, trust_anchors: [anchor])
+
+      state = Postures.handle_event("postures_device_trust", %{"policy" => %{"device_trust" => "selected"}}, state)
+      assert state.device_trust == :selected
+
+      state = Postures.handle_event("postures_toggle_trust_anchor", %{"id" => anchor.id}, state)
+      assert state.trust_anchor_ids == [anchor.id]
+      assert Postures.put_device_trust(%{}, state) == %{"device_trust" => "selected", "trust_anchor_ids" => [anchor.id]}
+
+      state = Postures.handle_event("postures_toggle_trust_anchor", %{"id" => anchor.id}, state)
+      assert state.trust_anchor_ids == []
+    end
+
+    test "ignores unknown modes and anchors" do
+      state = Postures.new(:enabled)
+      assert Postures.handle_event("postures_device_trust", %{"policy" => %{"device_trust" => "organization"}}, state) == state
+      assert Postures.handle_event("postures_toggle_trust_anchor", %{"id" => Ecto.UUID.generate()}, state) == state
     end
   end
 end

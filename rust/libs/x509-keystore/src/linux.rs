@@ -14,10 +14,10 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
+use managed_certificate_claims::{ParsedCertificate, SigningAlgorithm, parse_certificate};
 use rustls::{SignatureScheme, pki_types::CertificateDer};
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
-use x509_claims::{ParsedCertificate, SigningAlgorithm, parse_certificate};
 use x509_credential::SigningError;
 
 use crate::{CandidateCertificate, Error, Identity, selected_certificate, sign};

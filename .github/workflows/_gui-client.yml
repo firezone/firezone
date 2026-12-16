@@ -27,9 +27,9 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # mark:next-gui-version
-      RELEASE_NAME: gui-client-1.5.22
+      RELEASE_NAME: gui-client-1.5.24
     steps:
-      - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+      - uses: release-drafter/release-drafter@v7.11.0
         if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
         id: update-release-draft
         with:
@@ -44,8 +44,8 @@ jobs:
   static-analysis:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-node
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-node
         with:
           npmjs-token: ${{ secrets.NPMJS_TOKEN }}
           lockfile-dir: ./rust/gui-client
@@ -58,15 +58,15 @@ jobs:
     if: github.ref_name != 'main' && !startsWith(github.head_ref, 'chore/publish-')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-node
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-node
         with:
           npmjs-token: ${{ secrets.NPMJS_TOKEN }}
           lockfile-dir: ./rust/gui-client
       - run: pnpm install
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec vitest run
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: gui-client-screenshots
           path: rust/gui-client/screenshots
@@ -93,22 +93,22 @@ jobs:
         working-directory: ./rust/gui-client
       # The Windows client ignores RUST_LOG because it uses a settings file instead
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-node
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-node
         with:
           npmjs-token: ${{ secrets.NPMJS_TOKEN }}
           lockfile-dir: ./rust/gui-client
-      - uses: ./.github/actions/setup-rust-stable
-      - uses: ./.github/actions/setup-rust-sccache
+      - uses: $/.github/actions/setup-rust-stable
+      - uses: $/.github/actions/setup-rust-sccache
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
-      - uses: ./.github/actions/setup-tauri-v2
+      - uses: $/.github/actions/setup-tauri-v2
         timeout-minutes: 15
         with:
           runtime: true
       - name: Install GNOME screenshot dependencies
         if: matrix.runs-on == 'ubuntu-24.04' && !startsWith(github.head_ref, 'chore/publish-')
-        uses: ./.github/actions/apt-install
+        uses: $/.github/actions/apt-install
         with:
           packages: gnome-shell gnome-shell-extension-appindicator yaru-theme-gnome-shell fonts-cantarell libgl1-mesa-dri
       - run: pnpm install
@@ -159,7 +159,7 @@ jobs:
         working-directory: ./rust
         run: dbus-run-session -- cargo run -p gui-smoke-test -- tray-screenshot --submenu "Lab hardware" --output gui-client/screenshots/gnome-tray-menu-device-pool-light.png
         timeout-minutes: 5
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: ${{ always() && (steps.windows-tray.outcome == 'success' || steps.windows-tray-device-pool.outcome == 'success' || steps.gnome-tray.outcome == 'success' || steps.gnome-tray-device-pool.outcome == 'success') }}
         with:
           name: gui-client-tray-screenshots-${{ matrix.runs-on }}
@@ -167,7 +167,7 @@ jobs:
             rust/gui-client/screenshots/${{ runner.os == 'Windows' && 'windows' || 'gnome' }}-tray-menu-light.png
             rust/gui-client/screenshots/${{ runner.os == 'Windows' && 'windows' || 'gnome' }}-tray-menu-device-pool-light.png
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: ${{ always() && matrix.runs-on == 'ubuntu-24.04' && !startsWith(github.head_ref, 'chore/publish-') }}
         with:
           name: gui-client-tray-diagnostics-gnome
@@ -204,32 +204,32 @@ jobs:
             pkg-extension: msi
     env:
       # mark:next-gui-version
-      ARTIFACT_SRC: ./rust/gui-client/firezone-client-gui-${{ matrix.os }}_1.5.22_${{ matrix.arch }}
+      ARTIFACT_SRC: ./rust/gui-client/firezone-client-gui-${{ matrix.os }}_1.5.24_${{ matrix.arch }}
       # mark:next-gui-version
-      ARTIFACT_DST: firezone-client-gui-${{ matrix.os }}_1.5.22_${{ matrix.arch }}
+      ARTIFACT_DST: firezone-client-gui-${{ matrix.os }}_1.5.24_${{ matrix.arch }}
       AZURE_KEY_VAULT_URI: ${{ vars.AZURE_CODESIGNING_KEY_VAULT_URI }}
       AZURE_CERT_NAME: ${{ vars.AZURE_CODESIGNING_CERTIFICATE_NAME }}
       # mark:next-gui-version
-      BINARY_DEST_PATH: firezone-client-gui-${{ matrix.os }}_1.5.22_${{ matrix.arch }}
+      BINARY_DEST_PATH: firezone-client-gui-${{ matrix.os }}_1.5.24_${{ matrix.arch }}
       # Seems like there's no way to de-dupe env vars that depend on each other
       # mark:next-gui-version
-      FIREZONE_GUI_VERSION: 1.5.22
+      FIREZONE_GUI_VERSION: 1.5.24
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-tags: true # Otherwise we cannot embed the correct version into the build.
-      - uses: ./.github/actions/setup-node
+      - uses: $/.github/actions/setup-node
         with:
           npmjs-token: ${{ secrets.NPMJS_TOKEN }}
           lockfile-dir: ./rust/gui-client
-      - uses: ./.github/actions/setup-rust-stable
-      - uses: ./.github/actions/setup-rust-sccache
+      - uses: $/.github/actions/setup-rust-stable
+      - uses: $/.github/actions/setup-rust-sccache
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
-      - uses: ./.github/actions/setup-tauri-v2
+      - uses: $/.github/actions/setup-tauri-v2
         # Installing new packages can take time
         timeout-minutes: 15
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           install_args: --cd rust/gui-client
         env:
@@ -241,7 +241,7 @@ jobs:
       - name: Check sentry-cli runs
         shell: bash
         run: mise exec -- sentry-cli --version
-      - uses: ./.github/actions/setup-azure-sign-tool
+      - uses: $/.github/actions/setup-azure-sign-tool
         if: ${{ runner.os == 'Windows' }}
         with:
           client-id: ${{ vars.AZURE_CODESIGNING_CLIENT_ID }}
@@ -256,14 +256,14 @@ jobs:
       - name: Ensure unmodified Git workspace
         run: git diff --exit-code
       - name: Upload deb / msi package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.ARTIFACT_DST }}-${{ matrix.pkg-extension }}
           path: ${{ env.ARTIFACT_SRC }}.${{ matrix.pkg-extension }}
           if-no-files-found: error
       - name: Upload debug info
         if: "${{ runner.os == 'Linux' }}"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.ARTIFACT_DST }}-debug
           path: rust/target/release/*.debug
@@ -271,59 +271,11 @@ jobs:
           retention-days: 1
       - name: Upload rpm package
         if: "${{ runner.os == 'Linux' }}"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.ARTIFACT_DST }}-rpm
           path: ${{ env.ARTIFACT_SRC }}.rpm
           if-no-files-found: error
-      - name: Test installation (Linux)
-        if: "${{ runner.os == 'Linux' }}"
-        shell: bash
-        run: ../../scripts/tests/gui-client-install-linux-deb.sh
-      - name: Test installation (Windows)
-        if: "${{ runner.os == 'Windows' }}"
-        shell: powershell
-        run: ../../scripts/tests/gui-client-install-windows-msi.ps1
-
-      - name: Dump install.log
-        # `always()` so the MSI's verbose log surfaces even when
-        # `Test installation` itself failed (and `set -e` killed
-        # the script before it could `cat` the log).
-        if: "${{ always() && runner.os == 'Windows' }}"
-        shell: bash
-        run: cat install.log || true
-
-      - name: Inspect MSI
-        # Authenticode signature status + size + SHA256. Pin-points
-        # the "MSI failed to open" failure mode: a tampered or
-        # unsigned MSI shows up here as `Status: HashMismatch` /
-        # `NotSigned`.
-        if: "${{ always() && runner.os == 'Windows' }}"
-        shell: pwsh
-        run: |
-          $msi = "$env:BINARY_DEST_PATH.msi"
-          Get-Item $msi | Select-Object Name, Length, LastWriteTimeUtc | Format-List
-          Get-FileHash -Algorithm SHA256 -Path $msi | Format-List
-          Get-AuthenticodeSignature -FilePath $msi | Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
-
-      - name: Dump MsiInstaller event log
-        # Pulls the last 50 events Windows itself recorded for
-        # `MsiInstaller`. These cover failure modes that
-        # `install.log` doesn't (AV quarantine, signature
-        # verification failure, ACL-blocked file copy, etc.).
-        if: "${{ always() && runner.os == 'Windows' }}"
-        shell: pwsh
-        run: |
-          Get-WinEvent -ProviderName 'MsiInstaller' -MaxEvents 50 -ErrorAction SilentlyContinue |
-            Sort-Object TimeCreated |
-            Select-Object TimeCreated, Id, LevelDisplayName, Message |
-            Format-List
-
-      - name: Dump register-sparse logs
-        if: "${{ always() && runner.os == 'Windows' }}"
-        shell: bash
-        run: cat 'C:/ProgramData/dev.firezone.client/data/logs/register-sparse.latest' || true
-
       - name: Upload debug symbols to Sentry
         if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
         env:
@@ -347,7 +299,7 @@ jobs:
 
       - name: Azure login (OIDC)
         if: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && runner.os == 'Linux' }}
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@v3.1.0
         with:
           client-id: ${{ secrets.AZURE_ARTIFACTS_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_ARTIFACTS_TENANT_ID }}
@@ -384,7 +336,7 @@ jobs:
 
       - name: Azure login (OIDC) for QA artifacts
         if: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@v3.1.0
         with:
           client-id: ${{ secrets.AZURE_QA_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_QA_TENANT_ID }}
@@ -432,6 +384,61 @@ jobs:
             --overwrite true \
             --no-progress
 
+  install-windows:
+    name: install-${{ matrix.runs-on }}
+    needs: build
+    runs-on: ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        include:
+          - runs-on: windows-2022
+            arch: x86_64
+          - runs-on: windows-11-arm
+            arch: aarch64
+    env:
+      # mark:next-gui-version
+      MSI_NAME: firezone-client-gui-windows_1.5.24_${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ env.MSI_NAME }}-msi
+          path: ${{ runner.temp }}/msi
+      - name: Inspect MSI
+        shell: pwsh
+        run: |
+          $msi = "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+          Get-Item $msi | Select-Object Name, Length, LastWriteTimeUtc | Format-List
+          Get-FileHash -Algorithm SHA256 -Path $msi | Format-List
+          Get-AuthenticodeSignature -FilePath $msi | Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
+      - name: Test installation
+        shell: powershell
+        run: ../../scripts/tests/gui-client-install-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+      - name: Test uninstall
+        shell: powershell
+        run: ../../scripts/tests/gui-client-uninstall-windows-msi.ps1 "${{ runner.temp }}/msi/${{ env.MSI_NAME }}.msi"
+      - name: Dump uninstall.log
+        if: always()
+        shell: bash
+        run: cat uninstall.log || true
+      - name: Dump install.log
+        if: always()
+        shell: bash
+        run: cat install.log || true
+      - name: Dump MsiInstaller event log
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -ProviderName 'MsiInstaller' -MaxEvents 50 -ErrorAction SilentlyContinue |
+            Sort-Object TimeCreated |
+            Select-Object TimeCreated, Id, LevelDisplayName, Message |
+            Format-List
+      - name: Dump register-sparse logs
+        if: always()
+        shell: bash
+        run: cat 'C:/ProgramData/dev.firezone.client/data/logs/register-sparse.latest' || true
+
   upgrade-windows:
     name: upgrade-${{ matrix.runs-on }}
     needs: build
@@ -446,12 +453,12 @@ jobs:
             arch: aarch64
     env:
       # mark:next-gui-version
-      MSI_NAME: firezone-client-gui-windows_1.5.22_${{ matrix.arch }}
+      MSI_NAME: firezone-client-gui-windows_1.5.24_${{ matrix.arch }}
       # mark:next-gui-version
-      FIREZONE_GUI_VERSION: 1.5.22
+      FIREZONE_GUI_VERSION: 1.5.24
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: ${{ env.MSI_NAME }}-msi
           path: ${{ runner.temp }}/msi
@@ -469,6 +476,61 @@ jobs:
             Sort-Object TimeCreated |
             Select-Object TimeCreated, Id, LevelDisplayName, Message |
             Format-List
+
+  install-linux:
+    name: install-${{ matrix.runs-on }}
+    needs: build
+    runs-on: ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        include:
+          - runs-on: ubuntu-22.04
+            arch: x86_64
+          - runs-on: ubuntu-22.04-arm
+            arch: aarch64
+    env:
+      # mark:next-gui-version
+      DEB_NAME: firezone-client-gui-linux_1.5.24_${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ env.DEB_NAME }}-deb
+          path: ${{ runner.temp }}/deb
+      - name: Test installation
+        run: ../../scripts/tests/gui-client-install-linux-deb.sh "${{ runner.temp }}/deb/${{ env.DEB_NAME }}.deb"
+      - name: Test removal
+        run: ../../scripts/tests/gui-client-uninstall-linux-deb.sh
+
+  upgrade-linux:
+    name: upgrade-${{ matrix.runs-on }}
+    needs: build
+    runs-on: ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        include:
+          - runs-on: ubuntu-22.04
+            arch: x86_64
+          - runs-on: ubuntu-22.04-arm
+            arch: aarch64
+    env:
+      # mark:next-gui-version
+      DEB_NAME: firezone-client-gui-linux_1.5.24_${{ matrix.arch }}
+      # mark:next-gui-version
+      FIREZONE_GUI_VERSION: 1.5.24
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ env.DEB_NAME }}-deb
+          path: ${{ runner.temp }}/deb
+      - name: Test upgrade from the latest release
+        env:
+          ARCH: ${{ matrix.arch }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ../../scripts/tests/gui-client-upgrade-linux-deb.sh "${{ runner.temp }}/deb/${{ env.DEB_NAME }}.deb"
 
   regenerate-apt-index:
     needs: build

@@ -4,10 +4,11 @@
 //! It only knows the transitions and the interference that were asked for, never what the
 //! client or the relay made of them.
 
+use jiff::Timestamp;
 use std::{
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use connlib_model::IpStack;
@@ -53,7 +54,7 @@ pub(crate) struct RelayModel {
     lost_transmissions: u8,
 
     /// When the credentials that the client holds expire.
-    pub(crate) credentials_expire_at: SystemTime,
+    pub(crate) credentials_expire_at: Timestamp,
 }
 
 /// A host with an address of each family, of which it uses those in `stack`.
@@ -73,7 +74,7 @@ impl RelayModel {
         client: ModelHost,
         foreign: ModelHost,
         credentials_lifetime: Duration,
-        now: SystemTime,
+        now: Timestamp,
     ) -> Self {
         Self {
             relay,
@@ -88,7 +89,7 @@ impl RelayModel {
 
     /// Whether relaying must work once the system has settled: whenever the client's
     /// credentials are valid and the client and the relay share an address family.
-    pub(crate) fn must_relay(&self, now: SystemTime) -> bool {
+    pub(crate) fn must_relay(&self, now: Timestamp) -> bool {
         let shares_family = (self.client.stack.supports_ipv4() && self.relay.stack.supports_ipv4())
             || (self.client.stack.supports_ipv6() && self.relay.stack.supports_ipv6());
 
@@ -97,7 +98,7 @@ impl RelayModel {
 
     /// Whether the relay can relay data between the client and `peer`: it needs an address of
     /// the peer's family to send from.
-    pub(crate) fn can_relay(&self, peer: SocketAddr, now: SystemTime) -> bool {
+    pub(crate) fn can_relay(&self, peer: SocketAddr, now: Timestamp) -> bool {
         let reaches_peer = match peer {
             SocketAddr::V4(_) => self.relay.stack.supports_ipv4(),
             SocketAddr::V6(_) => self.relay.stack.supports_ipv6(),
@@ -109,13 +110,13 @@ impl RelayModel {
     /// Whether the client's relay addresses may have changed since the system last settled.
     ///
     /// With expired credentials, they may change at any time.
-    pub(crate) fn disrupted(&self, now: SystemTime) -> bool {
+    pub(crate) fn disrupted(&self, now: Timestamp) -> bool {
         self.disrupted || self.credentials_expired(now)
     }
 
     /// Whether the credentials that the client holds expired: relaying keeps working until the
     /// client or the relay notices.
-    pub(crate) fn credentials_expired(&self, now: SystemTime) -> bool {
+    pub(crate) fn credentials_expired(&self, now: Timestamp) -> bool {
         self.credentials_expire_at < now
     }
 
@@ -123,7 +124,7 @@ impl RelayModel {
         &mut self,
         transition: &Transition,
         interference: &Interference,
-        now: SystemTime,
+        now: Timestamp,
     ) {
         let credentials_were_expired = self.credentials_expired(now);
 
@@ -178,7 +179,7 @@ impl RelayModel {
     }
 
     /// Records that the system settled and relays data for every connection it can.
-    pub(crate) fn settle(&mut self, now: SystemTime) {
+    pub(crate) fn settle(&mut self, now: Timestamp) {
         for peer in PEERS {
             let can_relay = self.can_relay(peer, now);
 
@@ -193,12 +194,9 @@ impl RelayModel {
 
 /// When credentials issued at `issued_at` for `lifetime` expire: their expiry has a resolution of
 /// whole seconds.
-fn expiry(issued_at: SystemTime, lifetime: Duration) -> SystemTime {
-    let expires_at = (issued_at + lifetime)
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .expect("the simulation starts at the Unix epoch");
-
-    SystemTime::UNIX_EPOCH + Duration::from_secs(expires_at.as_secs())
+fn expiry(issued_at: Timestamp, lifetime: Duration) -> Timestamp {
+    Timestamp::from_second((issued_at + lifetime).as_second())
+        .expect("the simulation stays within `Timestamp` range")
 }
 
 impl ModelHost {

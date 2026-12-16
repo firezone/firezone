@@ -8,14 +8,14 @@ use crate::{
 use anyhow::{Context as _, ErrorExt as _, Result, bail};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
-    DnsControlMethod, DnsController, ResumeNotifier, TunDeviceManager,
+    DnsControlMethod, DnsController, TunDeviceManager,
     device_id::{self, DeviceId},
     device_info,
     platform::{UdpSocketFactory, tcp_socket_factory},
     signals,
 };
 use client_ipc::{self as ipc, SocketId};
-use client_shared::ConnectedAs;
+use client_shared::{ConnectedAs, ResetReason};
 use connlib_model::{ResourceId, ResourceView};
 use futures::{
     Future as _, FutureExt, SinkExt as _, Stream, StreamExt,
@@ -25,7 +25,7 @@ use futures::{
 };
 use ip_network::IpNetwork;
 use logging::FilterReloadHandle;
-use phoenix_channel::{DeviceInfo, LoginUrl, PhoenixChannel, get_user_agent};
+use portal_socket::{DeviceInfo, LoginUrl, PortalSocket, get_user_agent};
 use secrecy::{ExposeSecret, SecretString};
 use std::{io, mem, net::IpAddr, panic::AssertUnwindSafe, pin::pin, sync::Arc, time::Duration};
 use telemetry::analytics;
@@ -183,7 +183,7 @@ async fn ipc_listen(
 
     otel_metrics_export::install_meter_provider(|builder| {
         builder.with_resource(telemetry::otel::default_resource_with([
-            otel_attributes::service_name!(),
+            otel_attributes::KeyValue::new("service.name", "firezone-client-tunnel"),
             otel_attributes::service_version!(),
         ]))
     });
@@ -199,6 +199,8 @@ async fn ipc_listen(
         flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));
     }
 
+    let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
+
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
     loop {
@@ -207,6 +209,7 @@ async fn ipc_listen(
             &mut server,
             &mut dns_controller,
             log_filter_reloader,
+            &metrics_exporter,
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -251,6 +254,14 @@ async fn ipc_listen(
             }
         }
     }
+
+    if tokio::time::timeout(Duration::from_secs(3), metrics_exporter)
+        .await
+        .is_err()
+    {
+        tracing::debug!("Final metrics export timed out");
+    }
+
     Ok(())
 }
 
@@ -263,6 +274,7 @@ struct Handler<'a> {
     ipc_rx: ipc::ServerRead<ClientMsg>,
     ipc_tx: ipc::ServerWrite<ServerMsg>,
     log_filter_reloader: &'a FilterReloadHandle,
+    metrics_exporter: &'a otel_metrics_export::Exporter,
     advanced_settings: AdvancedSettings,
     mdm_settings: MdmSettings,
     session: Session,
@@ -271,7 +283,6 @@ struct Handler<'a> {
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
-    resume_notifier: ResumeNotifier,
 }
 
 #[derive(Default, Debug)]
@@ -441,7 +452,6 @@ enum Event {
     Terminate,
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
-    Resumed(Result<()>),
 }
 
 // Open to better names
@@ -458,8 +468,9 @@ impl<'a> Handler<'a> {
         server: &mut ipc::Server,
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
+        metrics_exporter: &'a otel_metrics_export::Exporter,
     ) -> Result<Self> {
-        dns_controller.deactivate()?;
+        dns_controller.deactivate();
 
         tunnel_bypass_resolver::configure(
             Arc::new(tcp_socket_factory),
@@ -487,11 +498,6 @@ impl<'a> Handler<'a> {
             .await
             .context("Failed to initialize network change monitor")?
             .boxed();
-        // Missing resumes only costs us a slower recovery, so don't fail the session over it.
-        let resume_notifier = bin_shared::new_resume_notifier()
-            .await
-            .inspect_err(|e| tracing::warn!("Failed to initialize resume monitor: {e:#}"))
-            .unwrap_or_default();
 
         let advanced_settings = load_advanced_settings()
             .inspect_err(|e| {
@@ -540,6 +546,7 @@ impl<'a> Handler<'a> {
             ipc_rx,
             ipc_tx,
             log_filter_reloader,
+            metrics_exporter,
             advanced_settings,
             mdm_settings,
             session: Session::None,
@@ -548,7 +555,6 @@ impl<'a> Handler<'a> {
             tun_device,
             dns_notifier,
             network_notifier,
-            resume_notifier,
         })
     }
 
@@ -614,11 +620,9 @@ impl<'a> Handler<'a> {
                 Event::DnsChanged(Err(e)) => {
                     tracing::warn!("Error while listening for DNS change events: {e:#}")
                 }
-                Event::Resumed(Err(e)) => {
-                    tracing::warn!("Error while listening for resume events: {e:#}")
+                Event::NetworkChanged(Ok(())) => {
+                    self.reset_session(ResetReason::NetworkChanged).await
                 }
-                Event::NetworkChanged(Ok(())) => self.reset_session("network changed").await,
-                Event::Resumed(Ok(())) => self.reset_session("resumed from sleep").await,
                 Event::DnsChanged(Ok(())) => {
                     let Session::Connected { connlib, .. } = &self.session else {
                         continue;
@@ -638,13 +642,13 @@ impl<'a> Handler<'a> {
 
     /// Tells connlib that the network underneath it has changed, or retries the connection if we
     /// were waiting for a network in the first place.
-    async fn reset_session(&mut self, reason: &str) {
+    async fn reset_session(&mut self, reason: ResetReason) {
         match &self.session {
             Session::Creating { .. } => {
                 tracing::debug!(%reason, "Ignoring reset since we're still signing in");
             }
             Session::Connected { connlib, .. } => {
-                connlib.reset(reason.to_owned());
+                connlib.reset(reason);
             }
             Session::WaitingForNetwork {
                 token,
@@ -692,10 +696,6 @@ impl<'a> Handler<'a> {
             return Poll::Ready(Event::DnsChanged(result));
         }
 
-        if let Poll::Ready(Some(result)) = self.resume_notifier.poll_next_unpin(cx) {
-            return Poll::Ready(Event::Resumed(result));
-        }
-
         // `FramedRead::next` is cancel-safe.
         if let Poll::Ready(result) = pin!(&mut self.ipc_rx).poll_next(cx) {
             return Poll::Ready(match result {
@@ -722,7 +722,7 @@ impl<'a> Handler<'a> {
             client_shared::Event::Disconnected(error) => {
                 self.session = Session::None;
                 telemetry::set_account_slug(None);
-                self.dns_controller.deactivate()?;
+                self.dns_controller.deactivate();
                 self.send_ipc(ServerMsg::OnDisconnect {
                     user_msg: error.user_message(),
                     log_msg: error.log_message(),
@@ -826,7 +826,7 @@ impl<'a> Handler<'a> {
             ClientMsg::Disconnect => {
                 self.session = Session::None;
                 telemetry::set_account_slug(None);
-                self.dns_controller.deactivate()?;
+                self.dns_controller.deactivate();
 
                 // Always send `DisconnectedGracefully` even if we weren't connected,
                 // so this will be idempotent.
@@ -859,7 +859,7 @@ impl<'a> Handler<'a> {
 
                 connlib.set_internet_resource_state(state);
             }
-            ClientMsg::ManualReset => self.reset_session("requested by user").await,
+            ClientMsg::ManualReset => self.reset_session(ResetReason::RequestedByUser).await,
             ClientMsg::SetForceRelayedConnections(enabled) => {
                 self.force_relayed_connections = enabled;
 
@@ -975,12 +975,10 @@ impl<'a> Handler<'a> {
         )
         .context("Failed to create `LoginUrl`")?;
 
-        let portal = PhoenixChannel::disconnected(
+        let portal = PortalSocket::disconnected(
             url,
-            Some(token),
+            token,
             get_user_agent("gui-client", env!("CARGO_PKG_VERSION")),
-            "client",
-            (),
             || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(Some(Duration::from_secs(60 * 60 * 24 * 30)))
@@ -988,8 +986,6 @@ impl<'a> Handler<'a> {
             },
             Arc::new(tcp_socket_factory),
         );
-
-        let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
         // Read the resolvers before starting connlib, in case connlib's startup interferes.
         let dns = self.dns_controller.system_resolvers();
@@ -1005,7 +1001,7 @@ impl<'a> Handler<'a> {
             Arc::new(UdpSocketFactory::default()),
             portal,
             config,
-            metrics_exporter,
+            self.metrics_exporter.handle(),
         );
 
         if self.force_relayed_connections {
@@ -1132,7 +1128,7 @@ pub fn run_smoke_test() -> Result<()> {
     };
     // Deactivate Firezone DNS control in case the system or Tunnel service crashed
     // and we need to recover. <https://github.com/firezone/firezone/issues/4899>
-    dns_controller.deactivate()?;
+    dns_controller.deactivate();
     let mut signals = signals::Terminate::new()?;
 
     // Couldn't get the loop to work here yet, so SIGHUP is not implemented
@@ -1140,11 +1136,13 @@ pub fn run_smoke_test() -> Result<()> {
         let device_id =
             device_id::get_or_create_client().context("Failed to read / create device ID")?;
         let mut server = ipc::Server::new(SocketId::Tunnel)?;
+        let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
         let _ = Handler::new(
             device_id,
             &mut server,
             &mut dns_controller,
             &log_filter_reloader,
+            &metrics_exporter,
         )
         .await?
         .run(&mut signals)

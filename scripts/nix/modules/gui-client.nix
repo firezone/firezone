@@ -119,7 +119,10 @@ in
           "CAP_NET_ADMIN"
           "CAP_SYS_PTRACE"
         ];
-        DeviceAllow = [ "/dev/net/tun" ];
+        DeviceAllow = [
+          "/dev/net/tun"
+          "/dev/tpmrm0 rw"
+        ];
         LogsDirectory = "dev.firezone.client";
         # Allow anyone to read log files.
         LogsDirectoryMode = "0755";

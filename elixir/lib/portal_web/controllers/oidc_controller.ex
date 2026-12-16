@@ -449,10 +449,11 @@ defmodule PortalWeb.OIDCController do
 
   defp authorization_error_message(reason), do: discovery_error_message(reason)
 
-  # An OAuth grant is a step-up operation. Starting a new OIDC round trip is
-  # not enough by itself because an IdP session can otherwise complete it
-  # silently; prompt=login requires a fresh authentication ceremony.
-  defp authorization_opts(_provider, %{"as" => "oauth"}),
+  # An OAuth grant and signing in again before a sensitive change are step-up
+  # operations. Starting a new OIDC round trip is not enough by itself because
+  # an IdP session can otherwise complete it silently; prompt=login requires a
+  # fresh authentication ceremony.
+  defp authorization_opts(_provider, %{"as" => as}) when as in ["oauth", "reauth"],
     do: [additional_params: %{prompt: "login"}]
 
   defp authorization_opts(provider, _params) do
@@ -946,6 +947,16 @@ defmodule PortalWeb.OIDCController do
           expires_at
         )
 
+      :reauth ->
+        with :ok <- PortalWeb.Reauthentication.ensure_same_actor(conn, identity.actor) do
+          Portal.Authentication.create_portal_session(
+            identity.actor,
+            provider.id,
+            context,
+            expires_at
+          )
+        end
+
       :gui_client ->
         identity
         |> client_token_attrs(provider, expires_at)
@@ -974,7 +985,7 @@ defmodule PortalWeb.OIDCController do
     provider.client_session_lifetime_secs || schema.default_client_session_lifetime_secs()
   end
 
-  defp session_lifetime_secs(provider, schema, :portal) do
+  defp session_lifetime_secs(provider, schema, type) when type in [:portal, :reauth] do
     provider.portal_session_lifetime_secs || schema.default_portal_session_lifetime_secs()
   end
 
@@ -1000,6 +1011,12 @@ defmodule PortalWeb.OIDCController do
     |> Phoenix.Controller.redirect(
       to: Redirector.sanitize_redirect_to(account, params["redirect_to"], identity.actor)
     )
+  end
+
+  # Context: :reauth
+  # Replace the session with the new one, and go back to the change.
+  defp signed_in(conn, :reauth, account, identity, session, _provider, _tokens, params) do
+    PortalWeb.Reauthentication.signed_in(conn, account, identity.actor, session, params)
   end
 
   # Context: :gui_client
@@ -1028,6 +1045,7 @@ defmodule PortalWeb.OIDCController do
   end
 
   defp context_type(%{"as" => "oauth"}), do: :oauth
+  defp context_type(%{"as" => "reauth"}), do: :reauth
   defp context_type(%{"as" => "client"}), do: :gui_client
   defp context_type(%{"as" => "gui-client"}), do: :gui_client
   defp context_type(%{"as" => "headless-client"}), do: :headless_client
@@ -1060,6 +1078,10 @@ defmodule PortalWeb.OIDCController do
   defp handle_error(conn, {:error, :not_admin}) do
     error = "This action requires admin privileges."
     redirect_with_error_context(conn, error)
+  end
+
+  defp handle_error(conn, {:error, :reauthentication_actor_mismatch}) do
+    redirect_with_error_context(conn, PortalWeb.Reauthentication.actor_mismatch_message())
   end
 
   defp handle_error(conn, {:error, :actor_not_found}) do
@@ -2345,7 +2367,7 @@ defmodule PortalWeb.OIDCController do
       |> Safe.unscoped()
       |> Safe.update()
       |> case do
-        {:ok, identity} -> {:ok, Safe.preload(identity, [:actor, :account])}
+        {:ok, identity} -> {:ok, preload_actor_and_account(identity)}
         error -> error
       end
     end
@@ -2429,7 +2451,7 @@ defmodule PortalWeb.OIDCController do
       end)
       |> case do
         {:ok, {:verified, %ExternalIdentity{} = identity, pending_identity_ids}} ->
-          {:ok, Safe.preload(identity, [:actor, :account]), pending_identity_ids}
+          {:ok, preload_actor_and_account(identity), pending_identity_ids}
 
         {:ok, :invalid_code} ->
           {:error, :invalid_code}
@@ -2598,7 +2620,7 @@ defmodule PortalWeb.OIDCController do
           {:error, :actor_not_found}
 
         {_, [%ExternalIdentity{} = identity]} ->
-          {:ok, Safe.preload(identity, [:actor, :account])}
+          {:ok, preload_actor_and_account(identity)}
       end
     end
 
@@ -2781,6 +2803,15 @@ defmodule PortalWeb.OIDCController do
           _ ->
             reraise e, __STACKTRACE__
         end
+    end
+
+    # Actors are keyed by (account_id, id), so the preload is scoped to the account to look
+    # the actor up by its primary key.
+    defp preload_actor_and_account(%ExternalIdentity{account_id: account_id} = identity) do
+      Safe.preload(identity, [
+        :account,
+        actor: from(a in Portal.Actor, where: a.account_id == ^account_id)
+      ])
     end
 
     defp atomize_profile_attrs(attrs) do

@@ -17,7 +17,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     mem,
     net::{IpAddr, SocketAddr},
-    time::{Duration, Instant},
 };
 use tunnel_proto::{GatewayEvent, GatewayState};
 
@@ -46,7 +45,7 @@ pub(crate) struct RealGateway {
 
 #[derive(Debug, Clone)]
 pub(crate) struct DnsResolution {
-    pub(crate) at: Instant,
+    pub(crate) at: Timestamp,
     pub(crate) order: u64,
     pub(crate) dns_nat_generation: u64,
     pub(crate) proxy_ips: Vec<IpAddr>,
@@ -83,17 +82,13 @@ impl RealGateway {
     }
 
     /// Starts a new tunnel as if the Gateway's process died: nothing leaves the old tunnel.
-    pub(crate) fn crash(&mut self, key: PrivateKey, now: Instant, utc_now: Timestamp) {
+    pub(crate) fn crash(&mut self, key: PrivateKey, now: Timestamp, anchor: clock::Anchor) {
         let ip_config = self
             .state()
             .tunnel_ip_config()
             .expect("Gateway to have a tunnel IP configuration");
 
-        let mut state = GatewayState::new(
-            key.0,
-            now,
-            Duration::try_from(utc_now.as_duration()).unwrap(),
-        );
+        let mut state = GatewayState::new(key.0, now, anchor);
         state.update_tun_device(ip_config);
         state.set_flow_logs_enabled(true);
         if let Some(max) = self.max_dns_domains_per_client {
@@ -124,7 +119,7 @@ impl RealGateway {
     }
 
     /// Hands the packets the resources and DNS servers send to the Gateway's TUN device.
-    fn advance_resources(&mut self, global_dns_records: &DnsRecords, now: Instant) {
+    fn advance_resources(&mut self, global_dns_records: &DnsRecords, now: Timestamp) {
         let packets = self
             .dns_servers
             .poll_answers(&self.site_specific_dns_records, now)
@@ -158,7 +153,7 @@ impl RealGateway {
     }
 
     /// Process an IP packet received on the gateway.
-    fn on_received_packet(&mut self, packet: IpPacket, now: Instant) {
+    fn on_received_packet(&mut self, packet: IpPacket, now: Timestamp) {
         if let Some(server) = self.dns_servers.udp_server_for(&packet) {
             server.handle_input(packet);
             return;
@@ -188,14 +183,14 @@ impl RealGateway {
         &mut self,
         to_remove: impl Iterator<Item = RelayId>,
         to_add: impl Iterator<Item = (&'a RelayId, &'a Host<RealRelay>)> + 'a,
-        now: Instant,
+        now: Timestamp,
     ) {
         let to_add = map_explode(to_add, format!("gateway_{}", self.id)).collect();
         self.state_mut()
             .update_relays(to_remove.collect(), to_add, now)
     }
 
-    fn record_received_tcp_syn(&mut self, packet: &IpPacket, now: Instant) {
+    fn record_received_tcp_syn(&mut self, packet: &IpPacket, now: Timestamp) {
         let retransmitted = self.probe_observations.iter().any(|observation| {
             observation.as_received_request().is_some_and(|received| {
                 received.id.is_none() && tcp_tuple(&received.packet) == tcp_tuple(packet)
@@ -222,7 +217,7 @@ impl RealGateway {
         domain: DomainName,
         proxy_ips: Vec<IpAddr>,
         addresses: Vec<IpAddr>,
-        at: Instant,
+        at: Timestamp,
     ) {
         let proxies_were_reassigned = proxy_ips.iter().any(|proxy_ip| {
             self.dns_proxy_owners
@@ -257,7 +252,7 @@ impl RealGateway {
         &self,
         client: ClientId,
         domain: &DomainName,
-        at: Instant,
+        at: Timestamp,
         order: u64,
         dns_nat_generation: u64,
         proxy_ip: IpAddr,
@@ -305,7 +300,12 @@ impl RealGateway {
         self.clients_by_ip.extend(client_ips.map(|ip| (ip, client)));
     }
 
-    pub(crate) fn remove_access(&mut self, client: &ClientId, resource: &ResourceId, now: Instant) {
+    pub(crate) fn remove_access(
+        &mut self,
+        client: &ClientId,
+        resource: &ResourceId,
+        now: Timestamp,
+    ) {
         self.state_mut().remove_access(client, resource, now);
         self.record_resource_disabled(*client, *resource);
     }
@@ -364,7 +364,7 @@ impl RealGateway {
         self.state_mut().retain_authorizations(authorizations);
     }
 
-    fn record_received_request(&mut self, packet: IpPacket, at: Instant) {
+    fn record_received_request(&mut self, packet: IpPacket, at: Timestamp) {
         if packet.as_tcp().is_some() {
             self.record_received_tcp_syn(&packet, at);
             return;
@@ -383,7 +383,7 @@ impl RealGateway {
         self.push_received_request(Some(id), packet, at);
     }
 
-    fn push_received_request(&mut self, id: Option<ProbeId>, packet: IpPacket, at: Instant) {
+    fn push_received_request(&mut self, id: Option<ProbeId>, packet: IpPacket, at: Timestamp) {
         let gateway_order = Some(self.next_observation_order());
         let dns_nat_generation = self
             .clients_by_ip
@@ -464,7 +464,7 @@ impl Host<RealGateway> {
         &mut self,
         global_dns_records: &DnsRecords,
         transmits: &mut BufferedTransmits,
-        now: Instant,
+        now: Timestamp,
     ) -> (Option<GatewayEvent>, bool) {
         let arrived = std::iter::from_fn(|| self.poll_inbox(now)).collect::<Vec<_>>();
         let turn = self.exec_mut(|g| {

@@ -31,6 +31,7 @@ use crate::dns::{
     DeviceStubResolver, DnsResourceRecord, ResourceStubResolver, device_stub_resolver,
     resource_stub_resolver,
 };
+use crate::dropped_packet::{dropped_ip_packet, undecapsulated_datagram};
 use crate::filter_engine::FilterEngine;
 use crate::messages::IngestToken;
 use crate::messages::{
@@ -40,9 +41,8 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::{Peer, PeerStore};
 use crate::portal_connection::PortalConnection;
 use crate::unique_packet_buffer::UniquePacketBuffer;
-use crate::unix_ts::UnixTsClock;
-use crate::unroutable_packet::UnroutablePacket;
-use crate::{ClientEvent, FailedToDecapsulate, otel, packet_kind};
+use crate::{ClientEvent, otel};
+use crate::{DropReason, DroppedPacket, ResetReason};
 use crate::{IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, TunConfig, dns, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{
@@ -56,6 +56,7 @@ use fast_random_state::FastRandomState;
 use ip_network::{IpNetwork, Ipv4Network, Ipv6Network};
 use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, Protocol};
 use itertools::Itertools;
+use jiff::{SignedDuration, Timestamp};
 use logging::{unwrap_or_debug, unwrap_or_warn};
 use secrecy::ExposeSecret as _;
 use snownet::{Node, RelaySocket};
@@ -63,7 +64,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ops::ControlFlow;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{io, iter};
 use zeroize::Zeroizing;
 
@@ -102,12 +103,12 @@ pub const DNS_SENTINELS_V6: Ipv6Network = match Ipv6Network::new(
 const NUM_CONCURRENT_TCP_DNS_CLIENTS: usize = 10;
 
 /// How long after we reset a site status from "Offline" back to "Unknown".
-const OFFLINE_SITE_STATUS_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const OFFLINE_SITE_STATUS_TIMEOUT: SignedDuration = SignedDuration::from_secs(5 * 60);
 
 /// How long we track the DNS stream of a recursive query before we discard it.
 ///
 /// Our DNS clients time out queries much earlier, so this only ever triggers if one of them drops a query without a result.
-const DNS_STREAM_TIMEOUT: Duration = Duration::from_secs(60);
+const DNS_STREAM_TIMEOUT: SignedDuration = SignedDuration::from_secs(60);
 
 /// Identifies a recursive DNS query we issued to an upstream resolver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -165,7 +166,7 @@ pub struct ClientState {
     /// An entry in this data structure does _not_ mean that we are connected to the Gateway / site.
     gateways_by_site: HashMap<SiteId, HashSet<GatewayId>>,
     /// The online/offline status of a site, together with the timestamp when we set it.
-    sites_status: HashMap<SiteId, (ResourceStatus, Instant), FastRandomState>,
+    sites_status: HashMap<SiteId, (ResourceStatus, Timestamp), FastRandomState>,
 
     routing_tables: RoutingTables,
     is_internet_resource_active: bool,
@@ -191,7 +192,7 @@ pub struct ClientState {
     tcp_dns_client: dns_over_tcp::Client,
     tcp_dns_server: dns_over_tcp::Server,
     /// Tracks the UDP/TCP stream (i.e. socket-pair) on which we received a DNS query by the token of the recursive DNS query we issued.
-    dns_streams_by_upstream_query: HashMap<UpstreamQuery, (SocketAddr, SocketAddr, Instant)>,
+    dns_streams_by_upstream_query: HashMap<UpstreamQuery, (SocketAddr, SocketAddr, Timestamp)>,
 
     buffered_events: VecDeque<ClientEvent>,
     buffered_packets: VecDeque<IpPacket>,
@@ -200,7 +201,6 @@ pub struct ClientState {
     /// Our connection to the portal, holding back ICE candidates while it is down.
     portal: PortalConnection<ClientOrGatewayId>,
 
-    unix_ts_clock: UnixTsClock,
     buffered_dns_queries: VecDeque<dns::RecursiveQuery>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
 }
@@ -210,8 +210,8 @@ impl ClientState {
         seed: [u8; 32],
         records: BTreeSet<DnsResourceRecord>,
         is_internet_resource_active: bool,
-        now: Instant,
-        unix_ts: Duration,
+        now: Timestamp,
+        anchor: clock::Anchor,
     ) -> Self {
         Self {
             outbound_authorizations: Default::default(),
@@ -223,8 +223,8 @@ impl ClientState {
             buffered_events: Default::default(),
             tun_config: Default::default(),
             buffered_packets: Default::default(),
-            node: Node::new(seed, now, unix_ts),
-            flow_tracker: flow_tracker::Tracker::new(now, unix_ts),
+            node: Node::new(seed, now, anchor),
+            flow_tracker: flow_tracker::Tracker::default(),
             authorization_rejections: Default::default(),
             portal: Default::default(),
             sites_status: Default::default(),
@@ -244,7 +244,6 @@ impl ClientState {
             pending_peer_packets: Default::default(),
             dns_resource_nat: Default::default(),
             resource_list: Default::default(),
-            unix_ts_clock: UnixTsClock::new(now, unix_ts),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
         }
     }
@@ -336,7 +335,7 @@ impl ClientState {
         ResourceStatus::Unknown
     }
 
-    pub fn set_resource_offline(&mut self, id: ResourceId, now: Instant) {
+    pub fn set_resource_offline(&mut self, id: ResourceId, now: Timestamp) {
         let Some(resource) = self.resources_by_id.get(&id).cloned() else {
             return;
         };
@@ -379,7 +378,7 @@ impl ClientState {
     }
 
     /// Abandons the pending authorizations and any connection to an offline device.
-    pub fn set_device_offline(&mut self, cid: ClientId, now: Instant) {
+    pub fn set_device_offline(&mut self, cid: ClientId, now: Timestamp) {
         if let Some(peer) = self.clients.peer_by_id(&cid) {
             let tun = peer.remote_tun();
 
@@ -402,7 +401,7 @@ impl ClientState {
         &mut self,
         domain: DomainName,
         result: Result<(Ipv4Addr, Ipv6Addr), FailReason>,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.device_stub_resolver
             .handle_device_domain_resolved(domain, result);
@@ -415,7 +414,7 @@ impl ClientState {
         &mut self,
         domain: DomainName,
         result: Result<(Vec<DomainName>, u32, usize), FailReason>,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.device_stub_resolver
             .handle_device_domain_browsed(domain, result);
@@ -430,7 +429,7 @@ impl ClientState {
         self.flow_tracker.set_enabled(enabled);
     }
 
-    pub fn shut_down(&mut self, now: Instant) {
+    pub fn shut_down(&mut self, now: Timestamp) {
         tracing::info!("Initiating graceful shutdown");
 
         self.flow_tracker.close_all(now);
@@ -455,7 +454,7 @@ impl ClientState {
     /// The complexity of this function is O(N) with the number of resolved DNS resources.
     fn update_dns_resource_nat(
         &mut self,
-        now: Instant,
+        now: Timestamp,
         buffered_packets: impl Iterator<Item = IpPacket>,
     ) {
         // Organise all buffered packets by gateway + domain + resource.
@@ -551,7 +550,7 @@ impl ClientState {
     pub fn handle_tun_input(
         &mut self,
         packet: IpPacket,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<TunBatch<'_, ClientOrGatewayId>>> {
         if packet.is_fz_p2p_control() {
             tracing::warn!("Packet matches heuristics of FZ p2p control protocol");
@@ -568,17 +567,21 @@ impl ClientState {
 
         anyhow::ensure!(
             tun_config.ip.is_ip(packet.source()),
-            UnroutablePacket::not_tunnel_source_ip(&packet)
+            dropped_ip_packet(&packet, DropReason::NotTunnelSourceIp)
         );
         anyhow::ensure!(
             !tun_config.ip.is_ip(packet.destination()),
-            UnroutablePacket::packet_to_self(&packet)
+            dropped_ip_packet(&packet, DropReason::PacketToSelf)
         );
 
         // DNS packets to our sentinel resolvers never become flows.
         let mut packet = match self.try_handle_dns(packet, now) {
             ControlFlow::Continue(packet) => packet,
-            ControlFlow::Break(()) => return Ok(None),
+            ControlFlow::Break(result) => {
+                result?;
+
+                return Ok(None);
+            }
         };
 
         let internet_resource = self.active_internet_resource().map(|resource| resource.id);
@@ -635,7 +638,7 @@ impl ClientState {
                 return Ok(None);
             }
             (None, None, Ok(routes)) if routes.is_empty() => {
-                return Err(UnroutablePacket::unknown_resource(&packet).into());
+                return Err(dropped_ip_packet(&packet, DropReason::UnknownResource).into());
             }
             (Some(gid), _, _) => {
                 // A Gateway's TUN IP takes precedence over resource matches.
@@ -676,7 +679,7 @@ impl ClientState {
 
                 self.clients
                     .peer_by_id_mut(&cid)
-                    .with_context(|| UnroutablePacket::no_peer_state(&packet))?
+                    .with_context(|| dropped_ip_packet(&packet, DropReason::NoPeerState))?
                     .record_outbound_as_originator(&packet, now);
 
                 cid.into()
@@ -684,7 +687,7 @@ impl ClientState {
             (None, None, Ok(MatchedRoutes::Gateways(routes))) => {
                 // Traffic only takes the most-preferred route, even if a less-preferred one is authorized.
                 let Some(route) = routes.first() else {
-                    return Err(UnroutablePacket::unknown_resource(&packet).into());
+                    return Err(dropped_ip_packet(&packet, DropReason::UnknownResource).into());
                 };
                 let Some(authorization) = self.outbound_authorizations.gateway(route.resource_id)
                 else {
@@ -734,7 +737,7 @@ impl ClientState {
 
     /// Feed an internally-produced or previously-buffered IP packet through normal TUN routing
     /// and flow tracking, queueing the resulting datagram.
-    fn handle_out_of_band_ip_packet(&mut self, packet: IpPacket, now: Instant) -> Result<()> {
+    fn handle_out_of_band_ip_packet(&mut self, packet: IpPacket, now: Timestamp) -> Result<()> {
         let Some(batch) = self.handle_tun_input(packet, now)? else {
             return Ok(());
         };
@@ -757,12 +760,11 @@ impl ClientState {
         local: SocketAddr,
         from: SocketAddr,
         packet: &[u8],
-        now: Instant,
+        now: Timestamp,
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
-        match self.node.begin_decapsulate(local, from, packet, now) {
-            Ok(decapsulation) => Ok(decapsulation),
-            Err(e) => Err(e.context(FailedToDecapsulate(packet_kind::classify(packet)))),
-        }
+        self.node
+            .begin_decapsulate(local, from, packet, now)
+            .map_err(|e| undecapsulated_datagram(e, from, local, packet))
     }
 
     /// Handles the WireGuard data messages decrypted from one [`snownet::PendingDecapsulate`].
@@ -776,12 +778,19 @@ impl ClientState {
         decrypted: snownet::DecryptedBatch,
         local: SocketAddr,
         from: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<PeerBatch<'_>> {
         let packets = self
             .node
             .commit_decrypted(decrypted, now)
-            .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
+            .with_context(|| {
+                DroppedPacket::udp_datagram(
+                    from,
+                    local,
+                    packet_kind::Kind::Wireguard,
+                    DropReason::DecapsulationFailed,
+                )
+            })?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
     }
@@ -793,7 +802,7 @@ impl ClientState {
         packet: IpPacket,
         local: SocketAddr,
         from: SocketAddr,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<peer_batch::Outcome> {
         let key = BatchingKey::of(&packet);
         let flow = self.flow_tracker.begin_network_packet(local, from, now);
@@ -930,7 +939,7 @@ impl ClientState {
         Ok(peer_batch::Outcome::Deliver(packet, decision))
     }
 
-    pub fn handle_dns_response(&mut self, response: dns::RecursiveResponse, now: Instant) {
+    pub fn handle_dns_response(&mut self, response: dns::RecursiveResponse, now: Timestamp) {
         let mut attributes = vec![
             match response.recursion {
                 dns::Recursion::Local => otel::attr::dns_recursion_local(),
@@ -941,11 +950,10 @@ impl ClientState {
         ];
         match &response.message {
             Ok(message) => attributes.push(otel::attr::dns_response_code(message.response_code())),
-            Err(e) => attributes.extend(otel_attributes::error_layers(e)),
+            Err(e) => attributes.push(otel_attributes::first_io_error_as_error_type(e)),
         }
         self.dns_lookup_duration.record(
-            now.saturating_duration_since(response.started_at)
-                .as_secs_f64(),
+            now.duration_since(response.started_at).as_secs_f64(),
             &attributes,
         );
 
@@ -1011,7 +1019,7 @@ impl ClientState {
     }
 
     /// Flush all packets buffered for `pid` now that its connection is established.
-    fn flush_pending_packets(&mut self, pid: ClientOrGatewayId, now: Instant) {
+    fn flush_pending_packets(&mut self, pid: ClientOrGatewayId, now: Timestamp) {
         let routed_packets = self.pending_routed_packets.remove(&pid);
         let peer_packets = self.pending_peer_packets.remove(&pid);
 
@@ -1043,7 +1051,7 @@ impl ClientState {
         &mut self,
         conn_id: impl Into<ClientOrGatewayId>,
         ice_candidate: IceCandidate,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.node
             .add_remote_candidate(conn_id.into(), ice_candidate.into(), now);
@@ -1053,7 +1061,7 @@ impl ClientState {
         &mut self,
         conn_id: impl Into<ClientOrGatewayId>,
         ice_candidate: IceCandidate,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.node
             .remove_remote_candidate(conn_id.into(), ice_candidate.into(), now);
@@ -1072,7 +1080,7 @@ impl ClientState {
         gateway_ice: IceCredentials,
         use_frostlink: bool,
         flow_logs_ingest_token: IngestToken,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<()> {
         tracing::debug!(%gid, "New resource access authorized");
 
@@ -1192,7 +1200,7 @@ impl ClientState {
         resource_id: Option<ResourceId>,
         authorization: Option<crate::messages::client::ResourceAuthorization>,
         flow_logs_ingest_token: IngestToken,
-        now: Instant,
+        now: Timestamp,
     ) {
         tracing::debug!(%cid, "New device access authorized");
 
@@ -1225,12 +1233,8 @@ impl ClientState {
             now,
         );
 
-        let authorization = authorization.map(|auth| {
-            let expires_at = auth
-                .expires_at
-                .map(|d| self.unix_ts_clock.instant_at(d, now));
-            (auth.resource_id, auth.filters, expires_at)
-        });
+        let authorization =
+            authorization.map(|auth| (auth.resource_id, auth.filters, auth.expires_at));
 
         let peer = self.clients.upsert(cid, || {
             ClientOnClient::new(
@@ -1323,7 +1327,7 @@ impl ClientState {
         &mut self,
         peer: ClientOrGatewayId,
         public_key: PublicKey,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.node.handle_remote_key_changed(peer, public_key, now);
     }
@@ -1346,14 +1350,13 @@ impl ClientState {
         &mut self,
         cid: ClientId,
         resource_id: ResourceId,
-        expires_at: Duration,
-        now: Instant,
+        new_expiry: Timestamp,
+        now: Timestamp,
     ) {
         let Some(peer) = self.clients.peer_by_id_mut(&cid) else {
             return;
         };
 
-        let new_expiry = self.unix_ts_clock.instant_at(expires_at, now);
         peer.update_resource_expiry(resource_id, new_expiry, now);
     }
 
@@ -1388,12 +1391,16 @@ impl ClientState {
     }
 
     /// Handles UDP & TCP packets targeted at our stub resolver.
-    fn try_handle_dns(&mut self, packet: IpPacket, now: Instant) -> ControlFlow<(), IpPacket> {
+    fn try_handle_dns(
+        &mut self,
+        packet: IpPacket,
+        now: Timestamp,
+    ) -> ControlFlow<Result<()>, IpPacket> {
         let dst = packet.destination();
 
         if is_llmnr(dst) {
             self.handle_llmnr_dns_query(&packet, now);
-            return ControlFlow::Break(());
+            return ControlFlow::Break(Ok(()));
         }
 
         if !is_dns_sentinel(dst) {
@@ -1401,17 +1408,21 @@ impl ClientState {
         }
 
         let Some(upstream) = self.dns_config.mapping().upstream_by_sentinel(dst) else {
-            return ControlFlow::Break(());
+            return ControlFlow::Break(Err(dropped_ip_packet(
+                &packet,
+                DropReason::UnhandledDnsSentinel,
+            )
+            .into()));
         };
 
         if self.tcp_dns_server.accepts(&packet) {
             self.tcp_dns_server.handle_inbound(packet);
-            return ControlFlow::Break(());
+            return ControlFlow::Break(Ok(()));
         }
 
-        self.handle_udp_dns_query(upstream, &packet, now);
+        let result = self.handle_udp_dns_query(upstream, &packet, now);
 
-        ControlFlow::Break(())
+        ControlFlow::Break(result)
     }
 
     /// Requests fresh access for matching grants held by the peer reporting a missing authorization.
@@ -1419,7 +1430,7 @@ impl ClientState {
         &mut self,
         pid: ClientOrGatewayId,
         event: p2p_control::no_authorization::NoAuthorization,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<()> {
         #[cfg(any(test, feature = "malicious-behaviour"))]
         anyhow::ensure!(
@@ -1492,7 +1503,7 @@ impl ClientState {
         Ok(())
     }
 
-    pub fn on_resource_connection_failed(&mut self, resource: ResourceId, now: Instant) {
+    pub fn on_resource_connection_failed(&mut self, resource: ResourceId, now: Timestamp) {
         self.pending_authorizations
             .remove_resource_authorizations(resource);
 
@@ -1577,7 +1588,7 @@ impl ClientState {
     ///
     /// That list may be provided asynchronously to this call, which is why set it as active,
     /// regardless as to whether it is present or not.
-    pub fn set_internet_resource_state(&mut self, active: bool, now: Instant) {
+    pub fn set_internet_resource_state(&mut self, active: bool, now: Timestamp) {
         // Be idempotent.
         if self.is_internet_resource_active == active {
             return;
@@ -1601,7 +1612,7 @@ impl ClientState {
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(gateway = %disconnected_gateway))]
-    fn cleanup_connected_gateway(&mut self, disconnected_gateway: &GatewayId, now: Instant) {
+    fn cleanup_connected_gateway(&mut self, disconnected_gateway: &GatewayId, now: Timestamp) {
         self.pending_routed_packets
             .remove(&ClientOrGatewayId::Gateway(*disconnected_gateway));
         self.pending_peer_packets
@@ -1740,7 +1751,7 @@ impl ClientState {
             .or_else(|| self.tcp_dns_server.poll_outbound())
     }
 
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         iter::empty()
             .chain(self.authorization_rejections.poll_timeout())
             .chain(self.udp_dns_client.poll_timeout())
@@ -1767,7 +1778,7 @@ impl ClientState {
             .min()
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         self.node.handle_timeout(now);
         self.flow_tracker.handle_timeout(now);
         self.authorization_rejections.handle_timeout(now);
@@ -1792,7 +1803,7 @@ impl ClientState {
     ///
     /// Receiving something on a UDP/TCP server socket may trigger packets to be sent on the UDP/TCP client socket and vice versa.
     /// Therefore, we loop here until non of the `poll-X` functions return anything anymore.
-    fn advance_dns_clients_and_servers(&mut self, now: Instant) {
+    fn advance_dns_clients_and_servers(&mut self, now: Timestamp) {
         loop {
             self.tcp_dns_server.handle_timeout(now);
             self.tcp_dns_client.handle_timeout(now);
@@ -1903,18 +1914,18 @@ impl ClientState {
         }
     }
 
-    fn discard_stale_dns_streams(&mut self, now: Instant) {
+    fn discard_stale_dns_streams(&mut self, now: Timestamp) {
         for (query, (local, remote, _)) in
             self.dns_streams_by_upstream_query
                 .extract_if(|_, (_, _, started_at)| {
-                    now.saturating_duration_since(*started_at) >= DNS_STREAM_TIMEOUT
+                    now.duration_since(*started_at) >= DNS_STREAM_TIMEOUT
                 })
         {
             tracing::debug!(?query, %local, %remote, "Discarding stale DNS stream");
         }
     }
 
-    fn send_dns_resource_nat_packets(&mut self, now: Instant) {
+    fn send_dns_resource_nat_packets(&mut self, now: Timestamp) {
         while let Some((gid, domain, rid, packet)) = self.dns_resource_nat.poll_packet() {
             tracing::debug!(%gid, %domain, %rid, "Setting up DNS resource NAT");
 
@@ -1929,7 +1940,7 @@ impl ClientState {
         }
     }
 
-    fn reset_offline_site_status(&mut self, now: Instant) {
+    fn reset_offline_site_status(&mut self, now: Timestamp) {
         let mut any_reset = false;
 
         for (site, (status, set_at)) in self.sites_status.iter_mut() {
@@ -1955,28 +1966,19 @@ impl ClientState {
         }
     }
 
-    fn handle_udp_dns_query(&mut self, upstream: dns::Upstream, packet: &IpPacket, now: Instant) {
-        let Some(datagram) = packet.as_udp() else {
-            tracing::debug!(?packet, "Not a UDP packet");
+    fn handle_udp_dns_query(
+        &mut self,
+        upstream: dns::Upstream,
+        packet: &IpPacket,
+        now: Timestamp,
+    ) -> Result<()> {
+        let datagram = packet
+            .as_udp()
+            .filter(|datagram| datagram.destination_port() == DNS_PORT)
+            .ok_or_else(|| dropped_ip_packet(packet, DropReason::UnhandledDnsSentinel))?;
 
-            return;
-        };
-
-        if datagram.destination_port() != DNS_PORT {
-            tracing::debug!(
-                ?packet,
-                "UDP DNS queries are only supported on port {DNS_PORT}"
-            );
-            return;
-        }
-
-        let message = match dns_types::Query::parse(datagram.payload()) {
-            Ok(message) => message,
-            Err(e) => {
-                tracing::warn!(?packet, "Failed to parse DNS query: {e:#}");
-                return;
-            }
-        };
+        let message = dns_types::Query::parse(datagram.payload())
+            .with_context(|| dropped_ip_packet(packet, DropReason::MalformedDnsQuery))?;
 
         let local = SocketAddr::new(packet.destination(), datagram.destination_port());
         let remote = SocketAddr::new(packet.source(), datagram.source_port());
@@ -1987,9 +1989,11 @@ impl ClientState {
             self.buffered_packets
                 .extend(into_udp_dns_packet(local, remote, response));
         };
+
+        Ok(())
     }
 
-    fn handle_llmnr_dns_query(&mut self, packet: &IpPacket, now: Instant) {
+    fn handle_llmnr_dns_query(&mut self, packet: &IpPacket, now: Timestamp) {
         let Some(datagram) = packet.as_udp() else {
             tracing::debug!(?packet, "Not a UDP packet");
 
@@ -2056,7 +2060,7 @@ impl ClientState {
         remote: SocketAddr,
         upstream: dns::Upstream,
         transport: dns::Transport,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<dns_types::Response> {
         let query_id = message.id();
 
@@ -2147,7 +2151,7 @@ impl ClientState {
         server: SocketAddr,
         query: dns_types::Query,
         transport: dns::Transport,
-        now: Instant,
+        now: Timestamp,
     ) {
         let query_id = query.id();
 
@@ -2230,7 +2234,7 @@ impl ClientState {
         self.initialise_tcp_dns_server();
     }
 
-    fn drain_node_events(&mut self, now: Instant) {
+    fn drain_node_events(&mut self, now: Timestamp) {
         let mut added_ice_candidates =
             HashMap::<ClientOrGatewayId, BTreeSet<IceCandidate>, FastRandomState>::default();
         let mut removed_ice_candidates =
@@ -2353,7 +2357,7 @@ impl ClientState {
         }
     }
 
-    fn drain_device_stub_resolver_events(&mut self, now: Instant) {
+    fn drain_device_stub_resolver_events(&mut self, now: Timestamp) {
         while let Some(event) = self.device_stub_resolver.poll_event() {
             match event {
                 device_stub_resolver::Event::QueryDomain { domain } => {
@@ -2381,7 +2385,7 @@ impl ClientState {
         &mut self,
         gid: &GatewayId,
         status: ResourceStatus,
-        now: Instant,
+        now: Timestamp,
     ) {
         let Some((sid, _)) = self
             .gateways_by_site
@@ -2470,7 +2474,7 @@ impl ClientState {
         }
     }
 
-    pub fn reset(&mut self, now: Instant, reason: &str) {
+    pub fn reset(&mut self, now: Timestamp, reason: ResetReason) {
         tracing::info!("Resetting network state ({reason})");
 
         self.node.reset(now);
@@ -2495,7 +2499,7 @@ impl ClientState {
     pub fn set_resources(
         &mut self,
         new_resources: Vec<crate::messages::client::ResourceDescription>,
-        now: Instant,
+        now: Timestamp,
     ) {
         let new_resources = new_resources
             .into_iter()
@@ -2505,7 +2509,7 @@ impl ClientState {
         self.replace_resources(new_resources, now);
     }
 
-    fn replace_resources(&mut self, new_resources: Vec<Resource>, now: Instant) {
+    fn replace_resources(&mut self, new_resources: Vec<Resource>, now: Timestamp) {
         let current_resource_ids = self
             .resources_by_id
             .keys()
@@ -2532,7 +2536,7 @@ impl ClientState {
     pub fn add_resource(
         &mut self,
         new_resource: crate::messages::client::ResourceDescription,
-        now: Instant,
+        now: Timestamp,
     ) {
         let Some(new_resource) = Resource::from_description(new_resource) else {
             return;
@@ -2541,7 +2545,7 @@ impl ClientState {
         self.upsert_resource(new_resource, now);
     }
 
-    fn upsert_resource(&mut self, new_resource: Resource, now: Instant) {
+    fn upsert_resource(&mut self, new_resource: Resource, now: Timestamp) {
         if let Resource::DevicePool(new_pool) = new_resource {
             if self
                 .resources_by_id
@@ -2643,7 +2647,7 @@ impl ClientState {
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(?id))]
-    pub fn remove_resource(&mut self, id: ResourceId, now: Instant) {
+    pub fn remove_resource(&mut self, id: ResourceId, now: Timestamp) {
         self.disable_resource(id, now);
 
         self.resources_by_id.remove(&id);
@@ -2654,7 +2658,7 @@ impl ClientState {
         self.dns_cache.flush("Resource removed");
     }
 
-    fn disable_resource(&mut self, id: ResourceId, now: Instant) {
+    fn disable_resource(&mut self, id: ResourceId, now: Timestamp) {
         let Some(resource) = self.resources_by_id.get(&id) else {
             return;
         };
@@ -2715,7 +2719,7 @@ impl ClientState {
         &mut self,
         to_remove: BTreeSet<RelayId>,
         to_add: BTreeSet<(RelayId, RelaySocket, String, String, String)>,
-        now: Instant,
+        now: Timestamp,
     ) {
         self.node.update_relays(to_remove, &to_add, now);
         self.drain_node_events(now); // Ensure all state changes are fully-propagated.
@@ -2724,7 +2728,7 @@ impl ClientState {
     /// Sets the local sockets to advertise as host candidates in addition to the ones learned from relays.
     ///
     /// Sockets on IPs that route through the tunnel are rejected.
-    pub fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Instant) {
+    pub fn set_additional_host_candidates(&mut self, sockets: Vec<SocketAddr>, now: Timestamp) {
         self.node
             .set_additional_host_candidates(crate::additional_host_candidates(sockets), now);
         self.drain_node_events(now);
@@ -2878,7 +2882,7 @@ fn client_for_icmp_error(
 fn encapsulate_and_queue(
     packet: IpPacket,
     pid: ClientOrGatewayId,
-    now: Instant,
+    now: Timestamp,
     node: &mut Node<ClientOrGatewayId, RelayId>,
     buffered_transmits: &mut VecDeque<snownet::Transmit>,
     pending_peer_packets: &mut HashMap<ClientOrGatewayId, UniquePacketBuffer, FastRandomState>,
@@ -2903,7 +2907,7 @@ fn encapsulate_and_queue(
 fn encapsulate_or_buffer<'n>(
     packet: IpPacket,
     pid: ClientOrGatewayId,
-    now: Instant,
+    now: Timestamp,
     node: &'n mut Node<ClientOrGatewayId, RelayId>,
     pending_packets: &mut HashMap<ClientOrGatewayId, UniquePacketBuffer, FastRandomState>,
 ) -> Result<Option<(snownet::EncapsulateBatch<'n>, IpPacket)>> {
@@ -2933,10 +2937,10 @@ fn encapsulate_or_buffer<'n>(
                 .push(packet);
         }
         Err(e) if e.any_is::<snownet::UnknownConnection>() => {
-            return Err(e.context(UnroutablePacket::not_connected(&packet)));
+            return Err(e.context(dropped_ip_packet(&packet, DropReason::NotConnected)));
         }
         Err(e) if e.any_is::<snownet::RoutingLoop>() => {
-            return Err(e.context(UnroutablePacket::routing_loop(&packet)));
+            return Err(e.context(dropped_ip_packet(&packet, DropReason::RoutingLoop)));
         }
         Err(e) => return Err(e),
     };
@@ -3043,6 +3047,8 @@ mod tests {
     use super::*;
     use crate::messages::PortRange;
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test]
     fn does_not_queue_device_access_intent_for_packet_to_own_tun_ipv4() {
         let mut state = ClientState::for_test();
@@ -3052,11 +3058,11 @@ mod tests {
         let packet = ip_packet::make::udp_packet(tun_ipv4, tun_ipv4, 137, 137, &[1]).unwrap();
 
         assert_eq!(
-            state
-                .handle_out_of_band_ip_packet(packet, Instant::now())
-                .unwrap_err()
-                .to_string(),
-            "Unroutable packet: Packet destination IP is TUN device"
+            format!(
+                "{:#}",
+                state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
+            ),
+            "Dropped packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);
     }
@@ -3070,11 +3076,11 @@ mod tests {
         let packet = ip_packet::make::udp_packet(tun_ipv6, tun_ipv6, 137, 137, &[1]).unwrap();
 
         assert_eq!(
-            state
-                .handle_out_of_band_ip_packet(packet, Instant::now())
-                .unwrap_err()
-                .to_string(),
-            "Unroutable packet: Packet destination IP is TUN device"
+            format!(
+                "{:#}",
+                state.handle_out_of_band_ip_packet(packet, T0).unwrap_err()
+            ),
+            "Dropped packet: Packet destination IP is TUN device"
         );
         assert_no_device_connection_intent(&mut state);
     }
@@ -3082,19 +3088,18 @@ mod tests {
     #[test]
     fn packet_to_a_tunnel_address_asks_for_device_access_through_permitting_pools() {
         let mut state = ClientState::for_test();
-        let now = Instant::now();
         state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
-        state.upsert_resource(device_pool(1, vec![]), now);
-        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), now);
+        state.upsert_resource(device_pool(1, vec![]), T0);
+        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), T0);
         state.upsert_resource(
             device_pool(3, vec![Filter::Udp(PortRange::new(53, 53).unwrap())]),
-            now,
+            T0,
         );
         while state.poll_event().is_some() {}
 
         let packet =
             ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap();
-        state.handle_out_of_band_ip_packet(packet, now).unwrap();
+        state.handle_out_of_band_ip_packet(packet, T0).unwrap();
 
         let request = iter::from_fn(|| state.poll_event()).find_map(|event| {
             if let ClientEvent::RequestAccess {
@@ -3119,15 +3124,14 @@ mod tests {
     #[test]
     fn packet_to_a_tunnel_address_no_pool_permits_is_prohibited_locally() {
         let mut state = ClientState::for_test();
-        let now = Instant::now();
         state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
-        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), now);
+        state.upsert_resource(device_pool(2, vec![Filter::Icmp]), T0);
         while state.poll_event().is_some() {}
         while state.poll_packets().is_some() {}
 
         let packet =
             ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap();
-        state.handle_out_of_band_ip_packet(packet, now).unwrap();
+        state.handle_out_of_band_ip_packet(packet, T0).unwrap();
 
         assert_no_device_connection_intent(&mut state);
         assert!(
@@ -3139,9 +3143,8 @@ mod tests {
     #[test]
     fn denied_device_flow_is_answered_and_asked_again_on_the_next_packet() {
         let mut state = ClientState::for_test();
-        let now = Instant::now();
         state.update_interface_config(interface(own_tun_ipv4(), own_tun_ipv6()));
-        state.upsert_resource(device_pool(1, vec![]), now);
+        state.upsert_resource(device_pool(1, vec![]), T0);
         while state.poll_event().is_some() {}
         while state.poll_packets().is_some() {}
 
@@ -3149,7 +3152,7 @@ mod tests {
             ip_packet::make::udp_packet(own_tun_ipv4(), device_tun_ipv4(), 1234, 53, &[1]).unwrap()
         };
 
-        state.handle_out_of_band_ip_packet(packet(), now).unwrap();
+        state.handle_out_of_band_ip_packet(packet(), T0).unwrap();
         while state.poll_event().is_some() {}
 
         state.handle_client_device_access_denied(
@@ -3162,7 +3165,7 @@ mod tests {
             "expected an ICMP error for the buffered packet"
         );
 
-        state.handle_out_of_band_ip_packet(packet(), now).unwrap();
+        state.handle_out_of_band_ip_packet(packet(), T0).unwrap();
         assert!(
             state.poll_packets().is_none(),
             "expected the packet to be buffered for a new request"
@@ -3220,7 +3223,7 @@ mod tests {
             test_ingest_token(),
         );
 
-        state.reset(Instant::now(), "test");
+        state.reset(T0, ResetReason::NetworkChanged);
         let preferred_gateways = state.preferred_gateways(ResourceId::from_u128(100));
 
         assert_eq!(
@@ -3236,15 +3239,14 @@ mod tests {
 
     #[test]
     fn offline_site_status_resets_after_5_minutes() {
-        let now = Instant::now();
         let mut state = ClientState::for_test();
         let site = SiteId::from_u128(1);
 
         state
             .sites_status
-            .insert(site, (ResourceStatus::Offline, now));
+            .insert(site, (ResourceStatus::Offline, T0));
 
-        let expires_at = now + OFFLINE_SITE_STATUS_TIMEOUT;
+        let expires_at = T0 + OFFLINE_SITE_STATUS_TIMEOUT;
 
         assert_eq!(state.poll_timeout(), Some(expires_at));
 
@@ -3262,7 +3264,7 @@ mod tests {
 
     #[test]
     fn no_resource_list_update_if_site_status_does_not_change() {
-        let mut now = Instant::now();
+        let mut now = T0;
         let mut state = ClientState::for_test();
         let site = SiteId::from_u128(1);
 
@@ -3289,8 +3291,11 @@ mod tests {
                 rand::random(),
                 Default::default(),
                 false,
-                Instant::now(),
-                Duration::ZERO,
+                T0,
+                clock::Anchor {
+                    timestamp: T0,
+                    instant: std::time::Instant::now(),
+                },
             )
         }
     }
@@ -3306,7 +3311,6 @@ mod tests {
         InterfaceConfig {
             ipv4,
             ipv6,
-            upstream_dns: vec![],
             upstream_do53: vec![],
             upstream_doh: vec![],
             search_domain: None,
@@ -3354,6 +3358,8 @@ mod proptests {
     use proptest::prelude::*;
     use resource::{CidrResource, DnsResource};
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test_strategy::proptest]
     fn cidr_resources_are_turned_into_routes(
         #[strategy(cidr_resource())] resource1: CidrResource,
@@ -3361,8 +3367,8 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
 
-        client_state.upsert_resource(Resource::Cidr(resource1.clone()), Instant::now());
-        client_state.upsert_resource(Resource::Cidr(resource2.clone()), Instant::now());
+        client_state.upsert_resource(Resource::Cidr(resource1.clone()), T0);
+        client_state.upsert_resource(Resource::Cidr(resource2.clone()), T0);
 
         assert_eq!(
             hashset(client_state.routes()),
@@ -3378,8 +3384,8 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
 
-        client_state.upsert_resource(Resource::Cidr(resource1.clone()), Instant::now());
-        client_state.upsert_resource(Resource::Dns(resource2.clone()), Instant::now());
+        client_state.upsert_resource(Resource::Cidr(resource1.clone()), T0);
+        client_state.upsert_resource(Resource::Dns(resource2.clone()), T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3389,7 +3395,7 @@ mod proptests {
             ])
         );
 
-        client_state.upsert_resource(Resource::Cidr(resource3.clone()), Instant::now());
+        client_state.upsert_resource(Resource::Cidr(resource3.clone()), T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3407,14 +3413,14 @@ mod proptests {
         #[strategy(any_ip_network(8))] new_address: IpNetwork,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Cidr(resource.clone()), Instant::now());
+        client_state.upsert_resource(Resource::Cidr(resource.clone()), T0);
 
         let updated_resource = CidrResource {
             address: new_address,
             ..resource
         };
 
-        client_state.upsert_resource(Resource::Cidr(updated_resource.clone()), Instant::now());
+        client_state.upsert_resource(Resource::Cidr(updated_resource.clone()), T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3434,10 +3440,10 @@ mod proptests {
         #[strategy(cidr_resource())] cidr_resource: CidrResource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Dns(dns_resource.clone()), Instant::now());
-        client_state.upsert_resource(Resource::Cidr(cidr_resource.clone()), Instant::now());
+        client_state.upsert_resource(Resource::Dns(dns_resource.clone()), T0);
+        client_state.upsert_resource(Resource::Cidr(cidr_resource.clone()), T0);
 
-        client_state.remove_resource(dns_resource.id, Instant::now());
+        client_state.remove_resource(dns_resource.id, T0);
 
         assert_eq!(
             hashset(client_state.resources()),
@@ -3450,7 +3456,7 @@ mod proptests {
             expected_routes(vec![cidr_resource.address])
         );
 
-        client_state.remove_resource(cidr_resource.id, Instant::now());
+        client_state.remove_resource(cidr_resource.id, T0);
 
         assert_eq!(hashset(client_state.resources().iter()), hashset(&[]));
         assert_eq!(hashset(client_state.routes()), expected_routes(vec![]));
@@ -3464,15 +3470,15 @@ mod proptests {
         #[strategy(cidr_resource())] cidr_resource2: CidrResource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(Resource::Dns(dns_resource1), Instant::now());
-        client_state.upsert_resource(Resource::Cidr(cidr_resource1), Instant::now());
+        client_state.upsert_resource(Resource::Dns(dns_resource1), T0);
+        client_state.upsert_resource(Resource::Cidr(cidr_resource1), T0);
 
         client_state.replace_resources(
             vec![
                 Resource::Dns(dns_resource2.clone()),
                 Resource::Cidr(cidr_resource2.clone()),
             ],
-            Instant::now(),
+            T0,
         );
 
         assert_eq!(
@@ -3497,7 +3503,7 @@ mod proptests {
         let mut client_state = ClientState::for_test();
 
         for r in resources_online.iter().chain(resources_unknown.iter()) {
-            client_state.upsert_resource(r.clone(), Instant::now())
+            client_state.upsert_resource(r.clone(), T0)
         }
 
         let first_resource = resources_online.first().unwrap();
@@ -3511,11 +3517,7 @@ mod proptests {
             HashSet::from([gateway]),
         );
 
-        client_state.update_site_status_by_gateway(
-            &gateway,
-            ResourceStatus::Online,
-            Instant::now(),
-        );
+        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Online, T0);
 
         for resource in resources_online {
             assert_eq!(
@@ -3539,7 +3541,7 @@ mod proptests {
     ) {
         let mut client_state = ClientState::for_test();
         for r in &resources {
-            client_state.upsert_resource(r.clone(), Instant::now());
+            client_state.upsert_resource(r.clone(), T0);
         }
         let first_resources = resources.first().unwrap();
         client_state.outbound_authorizations.authorize_gateway(
@@ -3552,16 +3554,8 @@ mod proptests {
             HashSet::from([gateway]),
         );
 
-        client_state.update_site_status_by_gateway(
-            &gateway,
-            ResourceStatus::Online,
-            Instant::now(),
-        );
-        client_state.update_site_status_by_gateway(
-            &gateway,
-            ResourceStatus::Unknown,
-            Instant::now(),
-        );
+        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Online, T0);
+        client_state.update_site_status_by_gateway(&gateway, ResourceStatus::Unknown, T0);
 
         for resource in resources {
             assert_eq!(
@@ -3577,12 +3571,12 @@ mod proptests {
         #[strategy(resource())] single_site_resource: Resource,
     ) {
         let mut client_state = ClientState::for_test();
-        client_state.upsert_resource(single_site_resource.clone(), Instant::now());
+        client_state.upsert_resource(single_site_resource.clone(), T0);
         for r in &multi_site_resources {
-            client_state.upsert_resource(r.clone(), Instant::now());
+            client_state.upsert_resource(r.clone(), T0);
         }
 
-        client_state.set_resource_offline(single_site_resource.id(), Instant::now());
+        client_state.set_resource_offline(single_site_resource.id(), T0);
 
         assert_eq!(
             client_state.resource_status(&single_site_resource),

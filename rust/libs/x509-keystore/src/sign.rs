@@ -5,8 +5,8 @@
     reason = "only the keystore backends sign, and not every build compiles one"
 )]
 
+use managed_certificate_claims::SigningAlgorithm;
 use rustls::{SignatureAlgorithm, SignatureScheme};
-use x509_claims::SigningAlgorithm;
 use x509_credential::{PrivateKey, SigningError};
 
 /// Signs with the platform keystore's native call.

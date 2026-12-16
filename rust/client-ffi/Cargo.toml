@@ -20,10 +20,11 @@ ip_network = { workspace = true }
 itertools = { workspace = true }
 libc = { workspace = true }
 logging = { workspace = true, features = ["telemetry"] }
+managed-certificate-claims-ffi = { workspace = true }
 opentelemetry = { workspace = true }
 otel-metrics-export = { workspace = true }
 parking_lot = { workspace = true }
-phoenix-channel = { workspace = true }
+portal-socket = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }
 socket-factory = { workspace = true }
@@ -34,7 +35,6 @@ tracing = { workspace = true, features = ["std", "attributes"] }
 tracing-subscriber = { workspace = true }
 tunnel-bypass-resolver = { workspace = true }
 uniffi = { workspace = true }
-x509-claims-ffi = { workspace = true }
 x509-credential = { workspace = true }
 
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]

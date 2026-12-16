@@ -1,12 +1,13 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+use jiff::Timestamp;
 use std::{
     collections::{
         BTreeMap, VecDeque,
         btree_map::{Entry, OccupiedEntry},
     },
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -34,7 +35,7 @@ pub struct Client<const MIN_PORT: u16 = 49152, const MAX_PORT: u16 = 65535> {
 
 struct PendingQuery {
     message: dns_types::Query,
-    expires_at: Instant,
+    expires_at: Timestamp,
     server: SocketAddr,
     local: SocketAddr,
     token: QueryToken,
@@ -93,7 +94,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         &mut self,
         server: SocketAddr,
         message: dns_types::Query,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<QueryToken> {
         self.make_room_for_new_query()?;
 
@@ -263,7 +264,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         self.query_results.pop_front()
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         for pending in self.pending_queries_by_local_port.values_mut() {
             if pending.timed_out || now < pending.expires_at {
                 continue;
@@ -279,7 +280,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         }
     }
 
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn poll_timeout(&mut self) -> Option<Timestamp> {
         self.pending_queries_by_local_port
             .values()
             .filter(|p| !p.timed_out)
@@ -367,33 +368,30 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
 mod tests {
     use super::*;
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test]
     fn test_timeout_multiple_queries() {
         let mut client = create_test_client();
-        let now = Instant::now();
         let server1 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let server2 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), 53);
 
         // Send two queries at the same time
-        client
-            .send_query(server1, create_test_query(), now)
-            .unwrap();
-        client
-            .send_query(server2, create_test_query(), now)
-            .unwrap();
-        assert_eq!(client.poll_timeout(), Some(now + TIMEOUT));
+        client.send_query(server1, create_test_query(), T0).unwrap();
+        client.send_query(server2, create_test_query(), T0).unwrap();
+        assert_eq!(client.poll_timeout(), Some(T0 + TIMEOUT));
 
         // Send third query 10 seconds later
-        let later = now + Duration::from_secs(10);
+        let later = T0 + Duration::from_secs(10);
         client
             .send_query(server1, create_test_query(), later)
             .unwrap();
 
         // poll_timeout should return the earliest timeout
-        assert_eq!(client.poll_timeout(), Some(now + TIMEOUT));
+        assert_eq!(client.poll_timeout(), Some(T0 + TIMEOUT));
 
         // Advance to after first two timeouts but before third
-        client.handle_timeout(now + TIMEOUT + Duration::from_secs(1));
+        client.handle_timeout(T0 + TIMEOUT + Duration::from_secs(1));
 
         // First two queries should have timed out
         assert!(client.poll_query_result().unwrap().result.is_err());
@@ -412,15 +410,14 @@ mod tests {
     #[test]
     fn test_reset_times_out_all_pending_queries() {
         let mut client = create_test_client();
-        let now = Instant::now();
         let server1 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let server2 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), 53);
         let query1 = create_test_query();
         let query2 = create_test_query();
 
         // Send multiple queries
-        client.send_query(server1, query1, now).unwrap();
-        client.send_query(server2, query2, now).unwrap();
+        client.send_query(server1, query1, T0).unwrap();
+        client.send_query(server2, query2, T0).unwrap();
 
         // Reset should abort all pending queries
         client.reset();
@@ -442,11 +439,10 @@ mod tests {
     #[test]
     fn handles_icmp_error_for_pending_query() {
         let mut client = create_test_client();
-        let now = Instant::now();
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
-        let token = client.send_query(server, query.clone(), now).unwrap();
+        let token = client.send_query(server, query.clone(), T0).unwrap();
 
         let packet = client.poll_outbound().unwrap();
         let icmp_error_response = ip_packet::make::icmp_dest_unreachable_network(&packet).unwrap();
@@ -468,13 +464,12 @@ mod tests {
     #[test]
     fn late_response_to_timed_out_query_is_dropped() {
         let mut client = create_test_client();
-        let now = Instant::now();
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
         let query = create_test_query();
 
-        client.send_query(server, query.clone(), now).unwrap();
+        client.send_query(server, query.clone(), T0).unwrap();
         let local = local_socket(&client.poll_outbound().unwrap());
-        client.handle_timeout(now + TIMEOUT + Duration::from_secs(1));
+        client.handle_timeout(T0 + TIMEOUT + Duration::from_secs(1));
         assert!(client.poll_query_result().unwrap().result.is_err());
 
         // A late response to a query we already timed out is still recognised, but dropped.
@@ -487,10 +482,9 @@ mod tests {
     #[test]
     fn owns_outbound_matches_only_pending_queries() {
         let mut client = create_test_client();
-        let now = Instant::now();
         let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
 
-        client.send_query(server, create_test_query(), now).unwrap();
+        client.send_query(server, create_test_query(), T0).unwrap();
         let query_packet = client.poll_outbound().unwrap();
 
         let unrelated_packet = ip_packet::make::udp_packet(

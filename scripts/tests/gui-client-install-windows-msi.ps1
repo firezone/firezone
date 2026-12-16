@@ -10,6 +10,8 @@
 # package identity, while the same binary launched via
 # `Start-Process` does.
 
+param([Parameter(Mandatory)][string]$Msi)
+
 $ErrorActionPreference = "Stop"
 
 function Assert-ValidSignature {
@@ -26,12 +28,7 @@ function Assert-ValidSignature {
     }
 }
 
-if (-not $env:BINARY_DEST_PATH) {
-    Write-Error "BINARY_DEST_PATH not set"
-    exit 1
-}
-
-$msi = "$($env:BINARY_DEST_PATH).msi"
+$msi = (Resolve-Path $Msi).Path
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Write-Output "==> Verifying the MSI's Authenticode signature..."
@@ -39,7 +36,7 @@ Assert-ValidSignature $msi
 
 Write-Output "==> Installing $msi..."
 $msiproc = Start-Process -FilePath "msiexec.exe" `
-    -ArgumentList "/i", $msi, "/l*v!", "install.log", "/qn" `
+    -ArgumentList "/i", "`"$msi`"", "/l*v!", "install.log", "/qn" `
     -Wait -PassThru -NoNewWindow
 if ($msiproc.ExitCode -ne 0) {
     Write-Error "msiexec exited with $($msiproc.ExitCode)"
@@ -72,6 +69,18 @@ Write-Output "==> Checking the tunnel service is running..."
 $null = sc.exe query FirezoneClientTunnelService | Select-String "RUNNING"
 if ($LASTEXITCODE -ne 0) {
     Write-Error "FirezoneClientTunnelService is not running"
+    exit 1
+}
+
+Write-Output "==> Checking only SYSTEM and Administrators can write to the tunnel service's log dir..."
+$logDirAcl = Get-Acl "$env:ProgramData\dev.firezone.client\data\logs"
+$writeRights = [Security.AccessControl.FileSystemRights]"Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership"
+$otherWriters = $logDirAcl.Access | Where-Object {
+    ($_.FileSystemRights -band $writeRights) -and
+    $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin "S-1-5-18", "S-1-5-32-544"
+}
+if (-not $logDirAcl.AreAccessRulesProtected -or $otherWriters) {
+    Write-Error "Tunnel service log dir has an unexpected DACL: $($logDirAcl.Sddl)"
     exit 1
 }
 

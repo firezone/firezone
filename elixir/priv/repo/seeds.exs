@@ -37,8 +37,7 @@ defmodule Portal.Repo.Seeds do
     SessionLog,
     Sophos,
     Site,
-    Userpass,
-    X509
+    Userpass
   }
 
   alias Portal.Types.LogId
@@ -2621,14 +2620,6 @@ defmodule Portal.Repo.Seeds do
     # Ensure seeds are deterministic
     :rand.seed(:exsss, {1, 2, 3})
 
-    Repo.query!(
-      """
-      INSERT INTO features (feature, enabled)
-      VALUES ('x509_auth', true)
-      ON CONFLICT (feature) DO UPDATE SET enabled = true
-      """
-    )
-
     account =
       %Account{}
       |> cast(
@@ -2795,13 +2786,6 @@ defmodule Portal.Repo.Seeds do
     {:ok, _email_provider} =
       create_auth_provider(EmailOTP.AuthProvider, %{name: "Email OTP"}, system_subject)
 
-    {:ok, _x509_provider} =
-      create_auth_provider(
-        X509.AuthProvider,
-        %{name: "X.509", context: :clients_only, is_disabled: true},
-        system_subject
-      )
-
     {:ok, userpass_provider} =
       create_auth_provider(
         Userpass.AuthProvider,
@@ -2853,7 +2837,8 @@ defmodule Portal.Repo.Seeds do
       actor: %Actor{type: :system, id: Ecto.UUID.generate(), name: "System"},
       credential: %Authentication.Credential.PortalSession{
         id: Ecto.UUID.generate(),
-        auth_provider_id: Ecto.UUID.generate()
+        auth_provider_id: Ecto.UUID.generate(),
+        authenticated_at: DateTime.utc_now()
       },
       expires_at: DateTime.utc_now() |> DateTime.add(1, :hour),
       context: %Authentication.Context{
@@ -2865,13 +2850,6 @@ defmodule Portal.Repo.Seeds do
 
     {:ok, _other_email_provider} =
       create_auth_provider(EmailOTP.AuthProvider, %{name: "Email OTP"}, other_system_subject)
-
-    {:ok, _other_x509_provider} =
-      create_auth_provider(
-        X509.AuthProvider,
-        %{name: "X.509", context: :clients_only, is_disabled: true},
-        other_system_subject
-      )
 
     {:ok, _other_userpass_provider} =
       create_auth_provider(
@@ -3136,7 +3114,8 @@ defmodule Portal.Repo.Seeds do
       actor: admin_actor,
       credential: %Authentication.Credential.PortalSession{
         id: Ecto.UUID.generate(),
-        auth_provider_id: userpass_provider.id
+        auth_provider_id: userpass_provider.id,
+        authenticated_at: DateTime.utc_now()
       },
       expires_at: DateTime.utc_now() |> DateTime.add(1, :hour),
       context: %Authentication.Context{

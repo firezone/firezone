@@ -101,10 +101,10 @@ function present(value: string): Row {
   return { value };
 }
 
-// The rows in the order `x509_claims::ParsedCertificate::detail_fields` builds them.
+// The rows in the order `managed_certificate_claims::ParsedCertificate::detail_fields` builds them.
 function loadedCertificate(certificate: Certificate): X509Certificate {
-  // `x509_claims::ParsedCertificate::detail_fields` reads the rows with a problem first, so a
-  // mock that left them in place would draw a screen the client cannot produce.
+  // `detail_fields` puts rows with a problem first, so a mock that left them in
+  // place would draw a screen the client cannot produce.
   const fields = [
     row("Common Name", present(certificate.commonName)),
     row("Subject", present(certificate.subject)),

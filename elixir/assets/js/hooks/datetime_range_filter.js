@@ -4,7 +4,7 @@
 // no-offset-means-UTC convention) and displayed in the user-facing
 // `<input type="datetime-local">` shifted into whichever mode is active.
 //
-// The UTC/Local pill itself is a hidden radio group with styled labels,
+// The UTC/Local pill itself is a visually hidden radio group with styled labels,
 // so toggling it fires a native form change and goes through phx-change
 // without any JS dispatch. This hook only handles the display↔canonical
 // value conversion.

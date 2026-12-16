@@ -1,6 +1,6 @@
 defmodule PortalAPI.Device.Socket do
   @moduledoc """
-  The `/device/v1` socket, for the binary that both reaches and serves resources.
+  The `/device/v6` socket, for the binary that both reaches and serves resources.
 
   A device connects with the same credentials as on the client socket, or with a Gateway
   token. A Gateway token connects the same device row as on the gateway socket, which then
@@ -10,7 +10,7 @@ defmodule PortalAPI.Device.Socket do
   """
   use Phoenix.Socket
 
-  channel "device", PortalAPI.Device.V1.Channel
+  channel "device", PortalAPI.Device.V6.Channel
 
   @impl true
   def connect(attrs, socket, connect_info) do

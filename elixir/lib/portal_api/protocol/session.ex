@@ -39,6 +39,37 @@ defmodule PortalAPI.Protocol.Session do
   end
 
   @doc """
+  Tells `pids`, other connections of the same device, that this one replaces them. The claim
+  names when this connection registered, so that of two that register at once only one ends.
+  """
+  @spec supersede(Socket.t(), [pid()]) :: :ok
+  def supersede(socket, pids) do
+    claim = claim(socket)
+    for pid <- pids, pid != self(), do: send(pid, {:superseded, claim})
+    :ok
+  end
+
+  @doc """
+  Handles another connection's claim to replace this one. The older of the two ends: it tells
+  the device "replaced", and the device stops rather than reconnecting, which would take the
+  session back. When this one is the newer, it claims back, which ends the other.
+  """
+  @spec handle_superseded({integer(), pid()}, Socket.t()) ::
+          {:stop, :shutdown, Socket.t()} | {:noreply, Socket.t()}
+  def handle_superseded({_registered_at, pid} = other, socket) do
+    own = claim(socket)
+
+    if own < other do
+      Logger.info("Disconnecting replaced device connection")
+      :ok = Socket.disconnect(socket, "replaced")
+      close_transport(socket)
+    else
+      send(pid, {:superseded, own})
+      {:noreply, socket}
+    end
+  end
+
+  @doc """
   Stops the channel and its transport. Stopping the channel alone leaves the transport up, and
   a rejoin on it reuses the assigns from `Socket.connect/3` without checking them again.
   """
@@ -93,7 +124,14 @@ defmodule PortalAPI.Protocol.Session do
 
       new_pid ->
         Process.monitor(new_pid)
-        {:joined, assign(socket, :pg_scope_pid, new_pid), current_pid}
+        registered_at = socket.assigns[:registered_at] || System.os_time()
+
+        socket =
+          socket
+          |> assign(:pg_scope_pid, new_pid)
+          |> assign(:registered_at, registered_at)
+
+        {:joined, socket, current_pid}
     end
   end
 
@@ -167,4 +205,6 @@ defmodule PortalAPI.Protocol.Session do
   defp abnormal_exit?(:shutdown), do: false
   defp abnormal_exit?({:shutdown, _reason}), do: false
   defp abnormal_exit?(_reason), do: true
+
+  defp claim(socket), do: {socket.assigns.registered_at, self()}
 end
