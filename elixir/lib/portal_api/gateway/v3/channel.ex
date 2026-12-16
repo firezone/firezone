@@ -9,6 +9,7 @@ defmodule PortalAPI.Gateway.V3.Channel do
 
   @impl true
   def join("gateway", _payload, socket) do
+    :ok = PortalAPI.Sockets.Connection.register(socket.handler)
     {:ok, socket |> assign(:protocol_version, PortalAPI.Sockets.protocol_version(__MODULE__)) |> Protocol.start()}
   end
 

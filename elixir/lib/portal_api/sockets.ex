@@ -19,29 +19,12 @@ defmodule PortalAPI.Sockets do
     "relay" => "0.0.0"
   }
 
-  @connected_registry __MODULE__.Connected
-
-  def connected_registry_child_spec do
-    {Registry, keys: :duplicate, name: @connected_registry}
-  end
-
-  @doc """
-  Passes a `connect/3` result through, counting a successful connect under its
-  socket's type and version until the calling socket process exits.
-  """
-  def register_connected({:ok, %Phoenix.Socket{handler: handler}} = result) do
-    {:ok, _} = Registry.register(@connected_registry, Map.fetch!(socket_versions(), handler), nil)
-    result
-  end
-
-  def register_connected(result), do: result
-
   @doc """
   Returns the number of connected sockets for every known socket type and version.
   """
   def connected_counts do
-    for {_handler, {type, version} = key} <- socket_versions() do
-      {type, version, Registry.count_match(@connected_registry, key, :_)}
+    for {handler, {type, version}} <- socket_versions() do
+      {type, version, length(PortalAPI.Sockets.Connection.connections(handler))}
     end
   end
 

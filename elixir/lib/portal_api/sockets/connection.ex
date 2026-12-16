@@ -40,6 +40,12 @@ defmodule PortalAPI.Sockets.Connection do
     for {pid, _value} <- Registry.lookup(@registry, handler), do: pid
   end
 
+  @doc "Lists the calling process as an open connection of `handler` until it exits."
+  def register(handler) do
+    {:ok, _owner} = Registry.register(@registry, handler, nil)
+    :ok
+  end
+
   @doc """
   Authenticates the upgrade request. The options are:
 
@@ -78,7 +84,7 @@ defmodule PortalAPI.Sockets.Connection do
   end
 
   def init(state) do
-    {:ok, _owner} = Registry.register(@registry, state.handler, nil)
+    :ok = register(state.handler)
     :ok = Portal.PubSub.subscribe(state.id)
     schedule_ping()
     {:ok, %{state | socket: state.protocol.start(state.socket)}}

@@ -55,7 +55,6 @@ defmodule PortalAPI.Client.Socket do
         error ->
           error
       end
-      |> PortalAPI.Sockets.register_connected()
     end
   end
 

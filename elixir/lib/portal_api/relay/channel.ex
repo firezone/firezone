@@ -10,6 +10,7 @@ defmodule PortalAPI.Relay.Channel do
       |> assign(stamp_secret: stamp_secret, turn_account_validation: payload["turn_account_validation"] == true)
       |> Protocol.start()
 
+    :ok = PortalAPI.Sockets.Connection.register(socket.handler)
     {:ok, socket}
   end
 
