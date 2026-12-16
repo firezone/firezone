@@ -253,7 +253,7 @@ defmodule PortalAPI.Device.ChannelTest do
       refute_receive {:ice_candidates, %{type: :gateway}, _}
     end
 
-    test "sends candidates only as a gateway to a /device/v3 peer it serves", %{
+    test "sends candidates only as a gateway to a /device/v6 peer it serves", %{
       account: account,
       device: device,
       subject: subject,
@@ -460,7 +460,7 @@ defmodule PortalAPI.Device.ChannelTest do
       }
 
       assert {"access_granted", %{target: %{site_id: ^site_id}}} =
-               PortalAPI.Device.V3.Channel.encode("authorization_created", payload, %{name: "gw", slug: "gw"})
+               PortalAPI.Device.V6.Channel.encode("authorization_created", payload, %{name: "gw", slug: "gw"})
     end
   end
 
@@ -747,7 +747,7 @@ defmodule PortalAPI.Device.ChannelTest do
         proto_range: %{min: 3, max: 5},
         trust_anchor_certificate_ids: []
       })
-      |> subscribe_and_join(PortalAPI.Device.V3.Channel, "device")
+      |> subscribe_and_join(PortalAPI.Device.V6.Channel, "device")
 
     socket
   end

@@ -1,6 +1,6 @@
-defmodule PortalAPI.Device.V3.Channel do
+defmodule PortalAPI.Device.V6.Channel do
   @moduledoc """
-  The `/device/v3` protocol: one message set for a device that reaches resources and serves
+  The `/device/v6` protocol: one message set for a device that reaches resources and serves
   the resources of the sites it is in.
 
   Peers are named by `device_id`, never by kind. The receiving side of a connection gets
@@ -104,7 +104,7 @@ defmodule PortalAPI.Device.V3.Channel do
     {:noreply, socket}
   end
 
-  # Every `/device/v3` binary handles a peer's new key, whatever version it reports.
+  # Every `/device/v6` binary handles a peer's new key, whatever version it reports.
   def handle_info({:public_key_changed, type, device_id, public_key}, socket) do
     payload =
       case type do

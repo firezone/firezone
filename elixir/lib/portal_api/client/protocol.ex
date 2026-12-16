@@ -1071,7 +1071,7 @@ defmodule PortalAPI.Client.Protocol do
   #     stuck waiting), or
   #   - initiator and target are on different minor versions — snownet's wire
   #     format may change on a minor cadence, so cross-minor pairs are unsafe.
-  # A `/device/v3` target always handles `authorize_peer`, and a gateway's version is not a client's.
+  # A `/device/v6` target always handles `authorize_peer`, and a gateway's version is not a client's.
   defp check_peer_compatibility(target_meta, socket) do
     target_user_agent = Map.get(target_meta, :user_agent)
     target_version = Map.get(target_meta, :version)

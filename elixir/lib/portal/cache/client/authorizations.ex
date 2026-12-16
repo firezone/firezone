@@ -60,7 +60,7 @@ defmodule Portal.Cache.Client.Authorizations do
         as: :receiving_device
       )
       |> where([policy_authorizations: pa], pa.account_id == ^client.account_id)
-      # A gateway on `/device/v3` can be a pool target too.
+      # A gateway on `/device/v6` can be a pool target too.
       |> where(
         [policy_authorizations: pa, receiving_device: d],
         pa.receiving_device_id == ^client.id or

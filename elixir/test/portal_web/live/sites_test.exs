@@ -2034,7 +2034,7 @@ defmodule PortalWeb.SitesTest do
       assert has_element?(lv, "#site-device-#{in_site.id}", note)
     end
 
-    test "offers devices last seen on /device/v3 and says why others cannot be picked", %{
+    test "offers devices last seen on /device/v6 and says why others cannot be picked", %{
       conn: conn,
       account: account,
       actor: actor

@@ -142,7 +142,7 @@ defmodule Portal.Presence do
       |> Enum.any?(fn %{metas: metas} -> Enum.any?(metas, &(Map.get(&1, :actor_id) == actor_id)) end)
     end
 
-    # Only for the deprecated `reuse_connection`, which no `/device/v3` device handles, a gateway
+    # Only for the deprecated `reuse_connection`, which no `/device/v6` device handles, a gateway
     # token on it included.
     def fetch_gateway(account_id, gateway_id, site_id) do
       with false <- is_nil(site_id),
@@ -250,7 +250,7 @@ defmodule Portal.Presence do
 
       # Every device holds tunnel addresses, so the lookup asks for one that
       # can be a device pool target rather than trusting the address alone.
-      # A gateway on `/device/v3` tracks no capabilities but can be one too.
+      # A gateway on `/device/v6` tracks no capabilities but can be one too.
       defp find_by_address(account_id, key, address) do
         account_id
         |> list()
