@@ -27,6 +27,16 @@ defmodule PortalAPI.SocketsTest do
       assert Sockets.protocol_version(PortalAPI.Device.V6.Channel) == 6
     end
 
+    test "is above every client and gateway version for the unshipped device socket" do
+      versions =
+        for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),
+            [kind | _version] = String.split(path, "/"),
+            kind in ["client", "gateway"],
+            do: Sockets.protocol_version(socket)
+
+      assert Sockets.protocol_version(PortalAPI.Device.V6.Channel) > Enum.max(versions)
+    end
+
     test "is 1 for an unversioned module" do
       assert Sockets.protocol_version(PortalAPI.Client.Channel) == 1
     end
