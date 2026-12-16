@@ -305,7 +305,7 @@ config :portal, Portal.OSReleases.Sync,
   ]
 
 config :portal, Portal.ComponentVersions,
-  fetch_from_url: false,
+  reload_every: false,
   req_opts: [
     plug: {Req.Test, Portal.ComponentVersions},
     retry: false

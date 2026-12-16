@@ -1,49 +1,47 @@
 defmodule Portal.ComponentVersionsTest do
-  use ExUnit.Case, async: true
+  use Portal.DataCase, async: true
   import Portal.ComponentVersions
   alias Portal.ComponentVersions
-  alias Portal.Mocks.FirezoneWebsite
 
-  describe "fetch_versions/0" do
-    test "fetches versions from url" do
-      versions = %{
-        apple: "1.1.1",
-        android: "1.1.1",
-        gateway: "1.2.3",
-        gui: "1.1.1",
-        headless: "1.1.1"
-      }
-
-      FirezoneWebsite.mock_versions_endpoint(versions)
-
-      new_config =
-        Portal.Config.get_env(:portal, ComponentVersions)
-        |> Keyword.merge(
-          fetch_from_url: true,
-          firezone_releases_url: "https://www.firezone.dev/api/releases"
-        )
-
-      Portal.Config.put_env_override(ComponentVersions, new_config)
-
-      assert fetch_versions() == {:ok, Enum.into(versions, [])}
+  describe "component_version/2" do
+    setup do
+      table = :ets.new(:component_versions, [:set, :public])
+      on_exit(fn -> if :ets.info(table) != :undefined, do: :ets.delete(table) end)
+      %{table: table}
     end
 
-    test "fetches versions from config" do
-      versions = %{
-        apple: "2.1.1",
-        android: "2.1.1",
-        gateway: "2.2.3",
-        gui: "2.1.1",
-        headless: "2.1.1"
-      }
+    test "falls back to config while no releases are stored", %{table: table} do
+      :ok = ComponentVersions.refresh(table)
 
-      new_config =
-        Portal.Config.get_env(:portal, ComponentVersions)
-        |> Keyword.merge(versions: Enum.into(versions, []))
+      assert component_version(:gateway, table) == "1.0.0"
+    end
 
-      Portal.Config.put_env_override(ComponentVersions, new_config)
+    test "is the lowest version across the component's channels", %{table: table} do
+      ComponentVersions.upsert([
+        release(:apple_app_store, :apple, "1.5.10"),
+        release(:macos_standalone, :apple, "1.5.9"),
+        release(:gateway, :gateway, "1.4.18")
+      ])
 
-      assert fetch_versions() == {:ok, Enum.into(versions, [])}
+      :ok = ComponentVersions.refresh(table)
+
+      assert component_version(:apple, table) == "1.5.9"
+      assert component_version(:gateway, table) == "1.4.18"
+      assert component_version(:gui, table) == "1.0.0"
+    end
+  end
+
+  describe "upsert/1" do
+    test "keeps available_since while the version is unchanged" do
+      ComponentVersions.upsert([release(:gateway, :gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
+      ComponentVersions.upsert([release(:gateway, :gateway, "1.0.0", ~U[2026-02-01 00:00:00.000000Z])])
+
+      assert [%{available_since: ~U[2026-01-01 00:00:00.000000Z]}] = ComponentVersions.Database.list()
+
+      ComponentVersions.upsert([release(:gateway, :gateway, "1.1.0", ~U[2026-03-01 00:00:00.000000Z])])
+
+      assert [%{version: "1.1.0", available_since: ~U[2026-03-01 00:00:00.000000Z]}] =
+               ComponentVersions.Database.list()
     end
   end
 
@@ -116,5 +114,9 @@ defmodule Portal.ComponentVersionsTest do
 
       assert get_component_type(client) == :gui
     end
+  end
+
+  defp release(channel, component, version, at \\ DateTime.utc_now()) do
+    %{channel: channel, component: component, version: version, available_since: at, inserted_at: at, updated_at: at}
   end
 end

@@ -466,7 +466,6 @@ defmodule Portal.Policies.Postures.EvaluatorTest do
 
     test "@latest resolves to the headless release for a service account, whatever the user agent" do
       Portal.Config.put_env_override(:portal, Portal.ComponentVersions,
-        fetch_from_url: false,
         versions: [apple: "1.0.0", android: "1.0.0", gateway: "1.0.0", gui: "1.0.0", headless: "2.0.0"]
       )
 
@@ -481,7 +480,6 @@ defmodule Portal.Policies.Postures.EvaluatorTest do
 
     test "@latest resolves to the gateway release for a gateway" do
       Portal.Config.put_env_override(:portal, Portal.ComponentVersions,
-        fetch_from_url: false,
         versions: [apple: "1.0.0", android: "1.0.0", gateway: "2.0.0", gui: "1.0.0", headless: "1.0.0"]
       )
 
