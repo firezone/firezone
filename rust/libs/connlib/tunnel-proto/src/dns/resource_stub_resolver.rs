@@ -47,6 +47,17 @@ const PRIVATE_RELAY_CANARY_DOMAINS: [DomainNameRef; 2] = unsafe {
     ]
 };
 
+/// The zone used for Discovery of Designated Resolvers (DDR).
+///
+/// Forwarding `_dns.resolver.arpa` upstream lets the OS discover the upstream's
+/// encrypted resolvers and send queries straight to them, bypassing us.
+/// We have no designated resolvers, which is signalled by answering NODATA.
+/// See <https://www.rfc-editor.org/rfc/rfc9462#section-4>.
+///
+/// SAFETY: We have a unit-test for it.
+const DDR_ZONE: DomainNameRef =
+    unsafe { DomainNameRef::from_octets_unchecked(b"\x08resolver\x04arpa\x00") };
+
 const DNS_TTL: u32 = 1;
 const REVERSE_DNS_ADDRESS_END: &str = "arpa";
 const REVERSE_DNS_ADDRESS_V4: &str = "in-addr";
@@ -461,6 +472,13 @@ impl ResourceStubResolver {
             };
         }
 
+        if domain.ends_with(&DDR_ZONE) {
+            return ResolveStrategy::LocalResponse {
+                response: Response::no_error(query),
+                routes: Vec::new(),
+            };
+        }
+
         // `match_resource` is `O(N)` which we deem fine for DNS queries.
         let maybe_resource = self.match_resource_linear(&domain);
 
@@ -763,6 +781,30 @@ mod tests {
         };
 
         assert_eq!(response.response_code(), ResponseCode::NXDOMAIN);
+        assert_eq!(response.records().count(), 0);
+    }
+
+    #[test]
+    fn ddr_zone_parses_correctly() {
+        assert_eq!(DDR_ZONE.to_string(), "resolver.arpa")
+    }
+
+    #[test]
+    fn query_for_ddr_zone_yields_empty_set() {
+        let mut resolver = ResourceStubResolver::default();
+
+        let query = Query::new(
+            "_dns.resolver.arpa"
+                .parse::<dns_types::DomainName>()
+                .unwrap(),
+            RecordType::SVCB,
+        );
+
+        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+            panic!("Unexpected result")
+        };
+
+        assert_eq!(response.response_code(), ResponseCode::NOERROR);
         assert_eq!(response.records().count(), 0);
     }
 
