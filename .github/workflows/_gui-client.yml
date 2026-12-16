@@ -434,6 +434,12 @@ jobs:
           mise exec -- IntuneWinAppUtil -c "$env:RUNNER_TEMP\intune" -s install.cmd -o $env:RUNNER_TEMP -q
           if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
           Move-Item "$env:RUNNER_TEMP\install.intunewin" "firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION.intunewin"
+      - name: Upload Intune package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}-intunewin
+          path: rust/gui-client/firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}.intunewin
+          if-no-files-found: error
       - name: Upload Release Assets
         if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
         env:
