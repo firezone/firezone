@@ -401,7 +401,7 @@ impl GatewayState {
         use_frostlink: bool,
         now: Timestamp,
         flow_logs_ingest_token: IngestToken,
-    ) -> Result<(), snownet::PskError> {
+    ) -> Result<()> {
         if self
             .peers
             .peer_by_id(&client.id)

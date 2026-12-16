@@ -456,7 +456,7 @@ impl Eventloop {
                     now,
                     msg.flow_logs_ingest_token,
                 ) {
-                    tracing::warn!(%client_id, "Failed to derive the preshared key: {e}");
+                    tracing::warn!(%client_id, "Failed to create authorization: {e:#}");
 
                     return Ok(());
                 }

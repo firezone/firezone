@@ -1106,7 +1106,7 @@ impl ClientState {
                 use_frostlink,
                 now,
             )
-            .context("Failed to derive the preshared key")?;
+            .context("Failed to upsert connection")?;
         self.outbound_authorizations
             .authorize_gateway(rid, gid, flow_logs_ingest_token);
         self.gateways_by_site

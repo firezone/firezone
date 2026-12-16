@@ -20,30 +20,22 @@ const PSK_SALT: &[u8] = b"firezone-wg-psk-dh-v1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PskPublicKey(pub [u8; 32]);
 
-#[derive(Debug, thiserror::Error)]
-pub enum PskError {
-    #[error("the shared secret is all zeros")]
-    NonContributory,
-    #[error("both sides have the same WireGuard key")]
-    SameKey,
-}
-
 /// Derives the preshared key for a peer.
 pub(crate) fn derive(
     own_secret: &x25519_dalek::StaticSecret,
     own_wg: sanstun::PublicKey,
     peer_wg: sanstun::PublicKey,
     peer_psk_public_key: PskPublicKey,
-) -> Result<sanstun::StaticSecret, PskError> {
+) -> anyhow::Result<sanstun::StaticSecret> {
     let own_is_lower = match own_wg.as_bytes().cmp(peer_wg.as_bytes()) {
         Ordering::Less => true,
         Ordering::Greater => false,
-        Ordering::Equal => return Err(PskError::SameKey),
+        Ordering::Equal => anyhow::bail!("Both sides have the same WireGuard key"),
     };
 
     let shared = own_secret.diffie_hellman(&x25519_dalek::PublicKey::from(peer_psk_public_key.0));
     if !shared.was_contributory() {
-        return Err(PskError::NonContributory);
+        anyhow::bail!("Shared secret is all zeros");
     }
 
     let own_dh = x25519_dalek::PublicKey::from(own_secret).to_bytes();
@@ -151,13 +143,7 @@ mod tests {
         for point in small_order {
             let key = PskPublicKey(hex::decode(point).unwrap().try_into().unwrap());
 
-            assert!(
-                matches!(
-                    derive(&a_dh, a_wg, b_wg, key),
-                    Err(PskError::NonContributory)
-                ),
-                "{point}"
-            );
+            assert!(derive(&a_dh, a_wg, b_wg, key).is_err(), "{point}");
         }
     }
 
@@ -166,10 +152,7 @@ mod tests {
         let (a_wg, a_dh) = keys(0x11, 0x33);
         let (_, b_dh) = keys(0x22, 0x44);
 
-        assert!(matches!(
-            derive(&a_dh, a_wg, a_wg, public(&b_dh)),
-            Err(PskError::SameKey)
-        ));
+        assert!(derive(&a_dh, a_wg, a_wg, public(&b_dh)).is_err());
     }
 
     #[test]

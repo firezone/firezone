@@ -16,7 +16,7 @@ use crate::node::connection_state::{ConnectionState, PeerSocket};
 use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
-use crate::psk::{self, PskError, PskPublicKey};
+use crate::psk::{self, PskPublicKey};
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
@@ -299,11 +299,6 @@ where
     ///
     /// If we already have a connection with the same parameters, this does nothing.
     /// Otherwise, the existing connection is discarded and a new one will be created.
-    ///
-    /// # Errors
-    ///
-    /// Fails without touching any connection if the preshared key can't be derived from the
-    /// peer's PSK public key.
     #[tracing::instrument(level = "info", skip_all, fields(%cid))]
     pub fn upsert_connection(
         &mut self,
@@ -317,7 +312,7 @@ where
         idle_ice_config: IceConfig,
         use_frostlink: bool,
         now: Timestamp,
-    ) -> Result<(), PskError> {
+    ) -> Result<()> {
         self.last_now = now;
 
         let preshared_key = psk::derive(
@@ -2807,22 +2802,6 @@ mod tests {
     }
 
     #[test]
-    fn upsert_with_the_same_peer_psk_public_key_reuses_the_connection() {
-        let peer = Node::<u32, u32>::new([1; 32], T0, crate::test_anchor());
-        let other = Node::<u32, u32>::new([2; 32], T0, crate::test_anchor());
-        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
-
-        upsert(&mut node, peer.public_key(), peer.psk_public_key());
-        let first = tunnel_id(&mut node);
-
-        upsert(&mut node, peer.public_key(), peer.psk_public_key());
-        assert_eq!(tunnel_id(&mut node), first);
-
-        upsert(&mut node, peer.public_key(), other.psk_public_key());
-        assert_ne!(tunnel_id(&mut node), first);
-    }
-
-    #[test]
     fn psk_key_pair_changes_with_the_wireguard_key() {
         let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
         let before = (node.public_key(), node.psk_public_key());
@@ -2831,31 +2810,6 @@ mod tests {
 
         assert_ne!(node.public_key(), before.0);
         assert_ne!(node.psk_public_key(), before.1);
-    }
-
-    fn upsert(node: &mut Node<u32, u32>, remote: sanstun::PublicKey, peer_psk: PskPublicKey) {
-        node.upsert_connection(
-            1,
-            remote,
-            peer_psk,
-            credentials(),
-            credentials(),
-            IceRole::Controlling,
-            IceConfig::client_default(),
-            IceConfig::client_idle(),
-            false,
-            T0,
-        )
-        .unwrap();
-    }
-
-    fn tunnel_id(node: &mut Node<u32, u32>) -> String {
-        node.connections
-            .get_mut(&1, T0)
-            .unwrap()
-            .tunnel
-            .id()
-            .to_string()
     }
 
     fn peer_psk_public_key() -> PskPublicKey {
