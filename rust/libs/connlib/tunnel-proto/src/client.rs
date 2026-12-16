@@ -577,7 +577,11 @@ impl ClientState {
         // DNS packets to our sentinel resolvers never become flows.
         let mut packet = match self.try_handle_dns(packet, now) {
             ControlFlow::Continue(packet) => packet,
-            ControlFlow::Break(result) => return result.map(|()| None),
+            ControlFlow::Break(result) => {
+                result?;
+
+                return Ok(None);
+            }
         };
 
         let internet_resource = self.active_internet_resource().map(|resource| resource.id);
