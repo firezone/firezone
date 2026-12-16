@@ -1,6 +1,5 @@
 use std::{
     fmt::Display,
-    io,
     net::{IpAddr, SocketAddr},
 };
 
@@ -120,12 +119,8 @@ impl UnroutablePacket {
 }
 
 impl DropError for UnroutablePacket {
-    fn drop_reason(&self) -> Option<DropReason> {
-        Some(self.error)
-    }
-
-    fn io_error(&self) -> Option<&io::Error> {
-        None
+    fn drop_reason(&self) -> DropReason {
+        self.error
     }
 
     fn destination(&self) -> Option<Destination> {

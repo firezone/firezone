@@ -1,4 +1,4 @@
-use std::{any::Any, io, net::SocketAddr};
+use std::{io, net::SocketAddr};
 
 use anyhow::ErrorExt as _;
 use opentelemetry::{KeyValue, metrics::Counter};
@@ -45,8 +45,7 @@ impl DroppedPackets {
     where
         T: DropError + std::error::Error + Send + Sync + 'static,
     {
-        self.downcasts
-            .push(|error| error.any_downcast_ref::<T>().map(|e| e as &dyn DropError));
+        self.downcasts.push(downcast::<T>);
 
         self
     }
@@ -91,20 +90,46 @@ impl DroppedPackets {
 
     #[cold]
     #[inline(never)]
-    pub fn record_error<E>(
+    pub fn record_error(
         &self,
         interface: Interface,
         direction: Direction,
-        error: &E,
+        error: &anyhow::Error,
         num_packets: usize,
-    ) where
-        E: DropError + 'static,
-    {
+    ) {
+        self.record_classified(interface, direction, self.classify(error), num_packets);
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub fn record_io_error(
+        &self,
+        interface: Interface,
+        direction: Direction,
+        error: &io::Error,
+        num_packets: usize,
+    ) {
+        let classification = Classification {
+            reason: io_drop_reason(error),
+            destination: None,
+            error_code: error.raw_os_error(),
+        };
+
+        self.record_classified(interface, direction, classification, num_packets);
+    }
+
+    fn record_classified(
+        &self,
+        interface: Interface,
+        direction: Direction,
+        classification: Classification,
+        num_packets: usize,
+    ) {
         let Classification {
             reason,
             destination,
             error_code,
-        } = self.classify(error);
+        } = classification;
 
         let mut extra = SmallVec::<[KeyValue; 3]>::new();
 
@@ -124,32 +149,39 @@ impl DroppedPackets {
         self.record(interface, direction, reason, num_packets as u64, extra);
     }
 
-    fn classify<E>(&self, error: &E) -> Classification
-    where
-        E: DropError + 'static,
-    {
-        let downcast = (error as &dyn Any)
-            .downcast_ref::<anyhow::Error>()
-            .and_then(|e| self.downcasts.iter().find_map(|downcast| downcast(e)));
-        let io_error = error.io_error();
+    fn classify(&self, error: &anyhow::Error) -> Classification {
+        let dropped = self
+            .downcasts
+            .iter()
+            .find_map(|downcast| downcast(error))
+            .or_else(|| downcast::<DropReason>(error));
+        let io_error = error.any_downcast_ref::<io::Error>();
 
-        let reason = downcast
-            .and_then(|e| e.drop_reason())
-            .or(error.drop_reason())
-            .or(io_error.map(|e| {
-                if e.kind() == io::ErrorKind::StorageFull {
-                    DropReason::QueueFull
-                } else {
-                    DropReason::IoError
-                }
-            }))
+        let reason = dropped
+            .map(|e| e.drop_reason())
+            .or(io_error.map(io_drop_reason))
             .unwrap_or(DropReason::Unclassified);
 
         Classification {
             reason,
-            destination: downcast.and_then(|e| e.destination()),
+            destination: dropped.and_then(|e| e.destination()),
             error_code: io_error.and_then(io::Error::raw_os_error),
         }
+    }
+}
+
+fn downcast<T>(error: &anyhow::Error) -> Option<&dyn DropError>
+where
+    T: DropError + std::error::Error + Send + Sync + 'static,
+{
+    error.any_downcast_ref::<T>().map(|e| e as &dyn DropError)
+}
+
+fn io_drop_reason(error: &io::Error) -> DropReason {
+    if error.kind() == io::ErrorKind::StorageFull {
+        DropReason::QueueFull
+    } else {
+        DropReason::IoError
     }
 }
 
@@ -160,13 +192,11 @@ struct Classification {
     error_code: Option<i32>,
 }
 
-/// An error that caused packets to be dropped.
+/// An error that says why packets were dropped.
+///
+/// Register types implementing it with [`DroppedPackets::with_downcast`].
 pub trait DropError {
-    /// The [`DropReason`] attached to the error, if any.
-    fn drop_reason(&self) -> Option<DropReason>;
-
-    /// The first [`io::Error`] in the error's chain, if any.
-    fn io_error(&self) -> Option<&io::Error>;
+    fn drop_reason(&self) -> DropReason;
 
     /// The L4 protocol and destination port of the dropped packet, if known.
     fn destination(&self) -> Option<Destination> {
@@ -174,23 +204,9 @@ pub trait DropError {
     }
 }
 
-impl DropError for anyhow::Error {
-    fn drop_reason(&self) -> Option<DropReason> {
-        self.any_downcast_ref::<DropReason>().copied()
-    }
-
-    fn io_error(&self) -> Option<&io::Error> {
-        self.any_downcast_ref::<io::Error>()
-    }
-}
-
-impl DropError for io::Error {
-    fn drop_reason(&self) -> Option<DropReason> {
-        None
-    }
-
-    fn io_error(&self) -> Option<&io::Error> {
-        Some(self)
+impl DropError for DropReason {
+    fn drop_reason(&self) -> DropReason {
+        *self
     }
 }
 
@@ -294,7 +310,10 @@ mod tests {
     fn reads_tagged_reason() {
         let error = anyhow::anyhow!("boom").context(DropReason::NotAllowed);
 
-        assert_eq!(error.drop_reason(), Some(DropReason::NotAllowed));
+        assert_eq!(
+            DroppedPackets::new().classify(&error).reason,
+            DropReason::NotAllowed
+        );
     }
 
     #[test]
@@ -303,7 +322,10 @@ mod tests {
             .context(DropReason::QueueFull)
             .context("Failed to handle packet");
 
-        assert_eq!(error.drop_reason(), Some(DropReason::QueueFull));
+        assert_eq!(
+            DroppedPackets::new().classify(&error).reason,
+            DropReason::QueueFull
+        );
     }
 
     #[test]
@@ -342,7 +364,10 @@ mod tests {
     fn untagged_is_unclassified() {
         let error = anyhow::anyhow!("boom").context("Failed to handle packet");
 
-        assert_eq!(error.drop_reason(), None);
+        assert_eq!(
+            DroppedPackets::new().classify(&error).reason,
+            DropReason::Unclassified
+        );
     }
 
     const TEST_DESTINATION: Destination = Destination {
@@ -355,12 +380,8 @@ mod tests {
     struct TestDrop;
 
     impl DropError for TestDrop {
-        fn drop_reason(&self) -> Option<DropReason> {
-            Some(DropReason::NotAllowed)
-        }
-
-        fn io_error(&self) -> Option<&io::Error> {
-            None
+        fn drop_reason(&self) -> DropReason {
+            DropReason::NotAllowed
         }
 
         fn destination(&self) -> Option<Destination> {

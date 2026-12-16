@@ -153,7 +153,7 @@ where
                                 .iter()
                                 .map(CoalescedPacket::num_segments)
                                 .sum::<usize>();
-                            dropped_packets.record_error(
+                            dropped_packets.record_io_error(
                                 otel_instruments::Interface::Tun,
                                 otel_instruments::Direction::Transmit,
                                 &e,

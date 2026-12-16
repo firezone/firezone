@@ -370,8 +370,8 @@ pub enum TranslateIncomingResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::ErrorExt as _;
     use ip_packet::{IpPacket, make::TcpFlags, proptest::*};
-    use otel_instruments::DropError as _;
     use proptest::prelude::*;
 
     const T0: Timestamp = Timestamp::UNIX_EPOCH;
@@ -402,7 +402,10 @@ mod tests {
         let err = table
             .translate_outgoing(&udp_packet(MAX_ENTRIES + 1), outside_dst, now)
             .unwrap_err();
-        assert_eq!(err.drop_reason(), Some(DropReason::NatTableFull));
+        assert_eq!(
+            err.any_downcast_ref::<DropReason>(),
+            Some(&DropReason::NatTableFull)
+        );
         assert!(
             table
                 .translate_outgoing(&udp_packet(1), outside_dst, now)
