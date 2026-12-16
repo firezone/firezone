@@ -406,7 +406,7 @@ impl Eventloop {
                 return Err(e);
             }
 
-            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+            if let Some(u) = e.any_downcast_ref::<tunnel::DroppedPacket>() {
                 tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }

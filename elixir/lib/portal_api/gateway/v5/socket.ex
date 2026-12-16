@@ -1,6 +1,6 @@
 defmodule PortalAPI.Gateway.V5.Socket do
   @moduledoc """
-  The `/gateway/v5` socket: gateway protocol 4 over a plain WebSocket, in which the Gateway
+  The `/gateway/v5` socket: gateway protocol 5, which is protocol 4 in which the Gateway
   derives each connection's preshared key itself. See `PortalAPI.Sockets.Connection` for the
   framing.
   """
@@ -16,8 +16,7 @@ defmodule PortalAPI.Gateway.V5.Socket do
     Connection.connect(transport_info,
       handler: __MODULE__,
       authenticate: PortalAPI.Gateway.Socket,
-      protocol: PortalAPI.Gateway.Protocol,
-      assigns: fn _connect_info -> {:ok, %{protocol_version: 4}} end
+      protocol: PortalAPI.Gateway.Protocol
     )
   end
 

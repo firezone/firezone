@@ -1,6 +1,6 @@
 defmodule PortalAPI.Client.V6.Socket do
   @moduledoc """
-  The `/client/v6` socket: client protocol 5 over a plain WebSocket, in which the Client
+  The `/client/v6` socket: client protocol 6, which is protocol 5 in which the Client
   derives each connection's preshared key itself. See `PortalAPI.Sockets.Connection` for the
   framing.
   """
@@ -16,8 +16,7 @@ defmodule PortalAPI.Client.V6.Socket do
     Connection.connect(transport_info,
       handler: __MODULE__,
       authenticate: PortalAPI.Client.Socket,
-      protocol: PortalAPI.Client.Protocol,
-      assigns: fn _connect_info -> {:ok, %{protocol_version: 5}} end
+      protocol: PortalAPI.Client.Protocol
     )
   end
 

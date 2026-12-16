@@ -97,7 +97,7 @@ defmodule PortalAPI.Device.ChannelTest do
 
       assert %{metas: [meta | _]} = Presence.Devices.Account.get(account.id, device.id)
       assert meta.site_ids == [site.id]
-      assert meta.device_v1
+      assert meta.unified_device
     end
   end
 
@@ -262,7 +262,7 @@ defmodule PortalAPI.Device.ChannelTest do
       refute_receive {:ice_candidates, %{type: :gateway}, _}
     end
 
-    test "sends candidates only as a gateway to a /device/v1 peer it serves", %{
+    test "sends candidates only as a gateway to a /device/v7 peer it serves", %{
       account: account,
       device: device,
       subject: subject,
@@ -274,7 +274,7 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
-      :ok = Presence.Devices.connect(initiator, Ecto.UUID.generate(), %{device_v1: true})
+      :ok = Presence.Devices.connect(initiator, Ecto.UUID.generate(), %{unified_device: true})
       request = authorize_request(initiator, Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
       send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
       assert_push "authorize_peer", _
@@ -469,7 +469,7 @@ defmodule PortalAPI.Device.ChannelTest do
       }
 
       assert {"access_granted", %{target: %{site_id: ^site_id}}} =
-               PortalAPI.Device.V1.Channel.encode("authorization_created", payload, %{name: "gw", slug: "gw"})
+               PortalAPI.Device.V7.Channel.encode("authorization_created", payload, %{name: "gw", slug: "gw"})
     end
   end
 
@@ -756,7 +756,7 @@ defmodule PortalAPI.Device.ChannelTest do
         proto_range: %{min: 3, max: 5},
         trust_anchor_certificate_ids: []
       })
-      |> subscribe_and_join(PortalAPI.Device.V1.Channel, "device")
+      |> subscribe_and_join(PortalAPI.Device.V7.Channel, "device")
 
     socket
   end

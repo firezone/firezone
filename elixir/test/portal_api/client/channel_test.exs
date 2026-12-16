@@ -162,7 +162,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
   # Makes the channel speak the client protocol of `/client/v6`, where devices derive preshared keys.
   defp derive_psk(socket) do
-    :sys.replace_state(socket.channel_pid, fn state -> put_in(state.assigns.protocol_version, 5) end)
+    :sys.replace_state(socket.channel_pid, fn state -> put_in(state.assigns.protocol_version, 6) end)
   end
 
   defp psk_key_pair do
