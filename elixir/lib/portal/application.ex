@@ -87,7 +87,8 @@ defmodule Portal.Application do
       ] ++ ops_endpoint()
 
     # Child order is chosen to make reverse-order shutdown graceful:
-    # 1) Replication slot pollers stop while BEAM is still fully alive.
+    # 1) Replication slot pollers stop while BEAM is still fully alive. They start
+    #    after Portal.Cluster so that they can wait for peers before consuming.
     # 2) Endpoints drain and terminate channels while Presence/PubSub/Repo are alive.
     # 3) Portal{API,Web}.RateLimit stops after endpoint traffic has ceased.
     base_children ++
@@ -97,7 +98,7 @@ defmodule Portal.Application do
       policy_authorization_queue() ++
       revocation_endpoint_queue() ++
       rate_limit() ++
-      telemetry() ++ oban() ++ endpoint_children ++ replication() ++ [Portal.Cluster]
+      telemetry() ++ oban() ++ endpoint_children ++ [Portal.Cluster] ++ replication()
   end
 
   defp configure_logger do
