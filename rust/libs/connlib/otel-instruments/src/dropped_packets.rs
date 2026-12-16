@@ -22,7 +22,7 @@ pub enum Direction {
 /// Counts the packets that were dropped, by [`DropReason`].
 pub struct DroppedPackets {
     counter: Counter<u64>,
-    downcasts: Vec<Downcast>,
+    drop_errors: Vec<Downcast>,
 }
 
 type Downcast = for<'a> fn(&'a anyhow::Error) -> Option<&'a dyn DropError>;
@@ -36,7 +36,7 @@ impl DroppedPackets {
                 .with_description("Number of packets that were dropped or discarded")
                 .with_unit("{packet}")
                 .build(),
-            downcasts: Vec::new(),
+            drop_errors: vec![downcast::<DropReason>],
         }
     }
 
@@ -45,7 +45,7 @@ impl DroppedPackets {
     where
         T: DropError + std::error::Error + Send + Sync + 'static,
     {
-        self.downcasts.push(downcast::<T>);
+        self.drop_errors.push(downcast::<T>);
 
         self
     }
@@ -122,11 +122,7 @@ impl DroppedPackets {
     }
 
     fn classify(&self, error: &anyhow::Error) -> Classification {
-        let dropped = self
-            .downcasts
-            .iter()
-            .find_map(|downcast| downcast(error))
-            .or_else(|| downcast::<DropReason>(error));
+        let dropped = self.drop_errors.iter().find_map(|downcast| downcast(error));
         let io_error = error.any_downcast_ref::<io::Error>();
 
         let reason = dropped

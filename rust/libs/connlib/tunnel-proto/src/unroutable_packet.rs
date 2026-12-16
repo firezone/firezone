@@ -9,10 +9,9 @@ use crate::DropReason;
 use otel_instruments::{Destination, DropError, Transport};
 
 #[derive(Debug, thiserror::Error)]
-#[error("Unroutable packet")]
+#[error("Unroutable packet: {error}")]
 pub struct UnroutablePacket {
     five_tuple: FiveTuple,
-    #[source]
     error: DropReason,
 }
 
