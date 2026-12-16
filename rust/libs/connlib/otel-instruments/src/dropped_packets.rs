@@ -104,6 +104,30 @@ impl DroppedPackets {
             None => self.record(interface, direction, reason, num_packets as u64, []),
         }
     }
+
+    /// Records a packet read from the TUN device that was dropped, labelled with its destination if known.
+    #[cold]
+    #[inline(never)]
+    pub fn record_tun_input_error(&self, error: &impl DropError, destination: Option<Destination>) {
+        let Some(Destination { transport, port }) = destination else {
+            self.record_error(Interface::Tun, Direction::Receive, error, 1);
+            return;
+        };
+
+        let reason = error.drop_reason().unwrap_or(DropReason::Unclassified);
+        let transport = KeyValue::new("network.transport", transport);
+
+        match port {
+            Some(port) => self.record(
+                Interface::Tun,
+                Direction::Receive,
+                reason,
+                1,
+                [transport, KeyValue::new("server.port", server_port(port))],
+            ),
+            None => self.record(Interface::Tun, Direction::Receive, reason, 1, [transport]),
+        }
+    }
 }
 
 /// An error that caused packets to be dropped.
@@ -137,7 +161,7 @@ impl DropError for io::Error {
 
 /// Why a packet was dropped.
 ///
-/// Recorded as the `error.type` of `connlib.network.dropped`.
+/// Recorded as the `error.type` of `connlib.network.packet.dropped`.
 #[derive(Debug, thiserror::Error, strum::IntoStaticStr, Clone, Copy, PartialEq, Eq)]
 pub enum DropReason {
     #[error("Not allowed")]
@@ -162,6 +186,8 @@ pub enum DropReason {
     PacketToSelf,
     #[error("Unknown resource")]
     UnknownResource,
+    #[error("Unhandled packet to DNS sentinel")]
+    UnhandledDnsSentinel,
     #[error("Routing loop")]
     RoutingLoop,
     #[error("Not a client IP")]
@@ -180,6 +206,41 @@ pub enum DropReason {
     DestinationUnreachable,
     #[error("Unclassified")]
     Unclassified,
+}
+
+/// The L4 protocol and destination port of a dropped packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Destination {
+    pub transport: Transport,
+    pub port: Option<u16>,
+}
+
+/// The port is chosen by the sender, so only well-known ones are recorded to bound the cardinality.
+fn server_port(port: u16) -> &'static str {
+    match port {
+        22 => "22",
+        53 => "53",
+        80 => "80",
+        443 => "443",
+        853 => "853",
+        _ => "_OTHER",
+    }
+}
+
+/// The L4 protocol of a dropped packet.
+#[derive(Debug, strum::IntoStaticStr, Clone, Copy, PartialEq, Eq)]
+#[strum(serialize_all = "lowercase")]
+pub enum Transport {
+    Tcp,
+    Udp,
+    Icmp,
+    Other,
+}
+
+impl From<Transport> for opentelemetry::Value {
+    fn from(value: Transport) -> Self {
+        opentelemetry::Value::from(<&'static str>::from(value))
+    }
 }
 
 impl From<DropReason> for opentelemetry::Value {

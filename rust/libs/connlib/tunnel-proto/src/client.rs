@@ -577,7 +577,11 @@ impl ClientState {
         // DNS packets to our sentinel resolvers never become flows.
         let mut packet = match self.try_handle_dns(packet, now) {
             ControlFlow::Continue(packet) => packet,
-            ControlFlow::Break(()) => return Ok(None),
+            ControlFlow::Break(result) => {
+                result?;
+
+                return Ok(None);
+            }
         };
 
         let internet_resource = self.active_internet_resource().map(|resource| resource.id);
@@ -1382,12 +1386,16 @@ impl ClientState {
     }
 
     /// Handles UDP & TCP packets targeted at our stub resolver.
-    fn try_handle_dns(&mut self, packet: IpPacket, now: Timestamp) -> ControlFlow<(), IpPacket> {
+    fn try_handle_dns(
+        &mut self,
+        packet: IpPacket,
+        now: Timestamp,
+    ) -> ControlFlow<Result<()>, IpPacket> {
         let dst = packet.destination();
 
         if is_llmnr(dst) {
             self.handle_llmnr_dns_query(&packet, now);
-            return ControlFlow::Break(());
+            return ControlFlow::Break(Ok(()));
         }
 
         if !is_dns_sentinel(dst) {
@@ -1395,17 +1403,19 @@ impl ClientState {
         }
 
         let Some(upstream) = self.dns_config.mapping().upstream_by_sentinel(dst) else {
-            return ControlFlow::Break(());
+            return ControlFlow::Break(Err(
+                UnroutablePacket::unhandled_dns_sentinel(&packet).into()
+            ));
         };
 
         if self.tcp_dns_server.accepts(&packet) {
             self.tcp_dns_server.handle_inbound(packet);
-            return ControlFlow::Break(());
+            return ControlFlow::Break(Ok(()));
         }
 
-        self.handle_udp_dns_query(upstream, &packet, now);
+        let result = self.handle_udp_dns_query(upstream, &packet, now);
 
-        ControlFlow::Break(())
+        ControlFlow::Break(result)
     }
 
     /// Requests fresh access for matching grants held by the peer reporting a missing authorization.
@@ -1949,26 +1959,22 @@ impl ClientState {
         }
     }
 
-    fn handle_udp_dns_query(&mut self, upstream: dns::Upstream, packet: &IpPacket, now: Timestamp) {
-        let Some(datagram) = packet.as_udp() else {
-            tracing::debug!(?packet, "Not a UDP packet");
-
-            return;
-        };
-
-        if datagram.destination_port() != DNS_PORT {
-            tracing::debug!(
-                ?packet,
-                "UDP DNS queries are only supported on port {DNS_PORT}"
-            );
-            return;
-        }
+    fn handle_udp_dns_query(
+        &mut self,
+        upstream: dns::Upstream,
+        packet: &IpPacket,
+        now: Timestamp,
+    ) -> Result<()> {
+        let datagram = packet
+            .as_udp()
+            .filter(|datagram| datagram.destination_port() == DNS_PORT)
+            .ok_or_else(|| UnroutablePacket::unhandled_dns_sentinel(packet))?;
 
         let message = match dns_types::Query::parse(datagram.payload()) {
             Ok(message) => message,
             Err(e) => {
                 tracing::warn!(?packet, "Failed to parse DNS query: {e:#}");
-                return;
+                return Err(UnroutablePacket::unhandled_dns_sentinel(packet).into());
             }
         };
 
@@ -1981,6 +1987,8 @@ impl ClientState {
             self.buffered_packets
                 .extend(into_udp_dns_packet(local, remote, response));
         };
+
+        Ok(())
     }
 
     fn handle_llmnr_dns_query(&mut self, packet: &IpPacket, now: Timestamp) {

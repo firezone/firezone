@@ -6,6 +6,7 @@ use std::{
 use ip_packet::{IpNumber, IpPacket, Protocol};
 
 use crate::DropReason;
+use otel_instruments::{Destination, Transport};
 
 #[derive(Debug, thiserror::Error)]
 #[error("Unroutable packet")]
@@ -79,6 +80,13 @@ impl UnroutablePacket {
         }
     }
 
+    pub fn unhandled_dns_sentinel(packet: &IpPacket) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_packet(packet),
+            error: DropReason::UnhandledDnsSentinel,
+        }
+    }
+
     pub fn routing_loop(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
@@ -96,6 +104,21 @@ impl UnroutablePacket {
 
     pub fn destination(&self) -> impl Display {
         self.five_tuple.dst
+    }
+
+    pub fn l4_destination(&self) -> Destination {
+        let transport = match self.five_tuple.proto {
+            IpNumber::TCP => Transport::Tcp,
+            IpNumber::UDP => Transport::Udp,
+            IpNumber::ICMP | IpNumber::ICMP_V6 => Transport::Icmp,
+            _ => Transport::Other,
+        };
+        let port = match self.five_tuple.dst {
+            IpOrSocket::Socket(socket) => Some(socket.port()),
+            IpOrSocket::Ip(_) => None,
+        };
+
+        Destination { transport, port }
     }
 
     pub fn proto(&self) -> impl Display {

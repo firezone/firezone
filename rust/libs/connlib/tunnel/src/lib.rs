@@ -485,11 +485,10 @@ impl ClientTunnel {
                             Ok(Some(tun_batch)) => tun_batch,
                             Ok(None) => continue,
                             Err(e) => {
-                                self.dropped_packets.record_error(
-                                    Interface::Tun,
-                                    Direction::Receive,
+                                self.dropped_packets.record_tun_input_error(
                                     &e,
-                                    1,
+                                    e.any_downcast_ref::<UnroutablePacket>()
+                                        .map(UnroutablePacket::l4_destination),
                                 );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                                 continue;
