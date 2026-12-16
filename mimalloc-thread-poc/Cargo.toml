@@ -1,0 +1,17 @@
+[package]
+name = "mimalloc-thread-poc"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[features]
+mimalloc = ["dep:mimalloc"]
+
+[dependencies]
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.1", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
