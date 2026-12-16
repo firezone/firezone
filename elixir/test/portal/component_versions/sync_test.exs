@@ -22,10 +22,10 @@ defmodule Portal.ComponentVersions.SyncTest do
   end
 
   defp versions do
-    Map.new(ComponentVersions.Database.list(), &{&1.channel, {&1.component, &1.version}})
+    Map.new(ComponentVersions.Database.list(), &{&1.component, &1.version})
   end
 
-  test "stores each component's newest published release on all of its channels" do
+  test "stores each component's newest published release " do
     stub_releases([
       release("apple-client-1.5.10"),
       release("apple-client-1.5.9"),
@@ -43,14 +43,11 @@ defmodule Portal.ComponentVersions.SyncTest do
     assert :ok = perform_job(ComponentVersions.Sync, %{})
 
     assert versions() == %{
-             apple_app_store: {:apple, "1.5.10"},
-             macos_standalone: {:apple, "1.5.10"},
-             android_play_store: {:android, "1.5.7"},
-             windows: {:gui, "1.5.10"},
-             linux_apt: {:gui, "1.5.10"},
-             linux_package: {:gui, "1.5.10"},
-             headless: {:headless, "1.5.4"},
-             gateway: {:gateway, "1.4.18"}
+             apple: "1.5.10",
+             android: "1.5.7",
+             gui: "1.5.10",
+             headless: "1.5.4",
+             gateway: "1.4.18"
            }
   end
 
@@ -64,7 +61,7 @@ defmodule Portal.ComponentVersions.SyncTest do
     stub_releases([release("gui-client-1.5.9")])
     assert :ok = perform_job(ComponentVersions.Sync, %{})
 
-    assert %{gateway: {:gateway, "1.4.19"}, windows: {:gui, "1.5.9"}} = versions()
+    assert %{gateway: "1.4.19", gui: "1.5.9"} = versions()
   end
 
   test "keeps the stored releases when GitHub fails" do
@@ -75,7 +72,7 @@ defmodule Portal.ComponentVersions.SyncTest do
     log = capture_log(fn -> assert :ok = perform_job(ComponentVersions.Sync, %{}) end)
 
     assert log =~ "Can't fetch Firezone releases"
-    assert %{gateway: {:gateway, "1.4.18"}} = versions()
+    assert %{gateway: "1.4.18"} = versions()
   end
 
   test "sends the stored ETag and keeps the rows when GitHub answers 304" do

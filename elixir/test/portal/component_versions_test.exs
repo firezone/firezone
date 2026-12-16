@@ -16,16 +16,12 @@ defmodule Portal.ComponentVersionsTest do
       assert component_version(:gateway, table) == "1.0.0"
     end
 
-    test "is the lowest version across the component's channels", %{table: table} do
-      ComponentVersions.upsert([
-        release(:apple_app_store, :apple, "1.5.10"),
-        release(:macos_standalone, :apple, "1.5.9"),
-        release(:gateway, :gateway, "1.4.18")
-      ])
+    test "is the stored version of the component", %{table: table} do
+      ComponentVersions.upsert([release(:apple, "1.5.10"), release(:gateway, "1.4.18")])
 
       :ok = ComponentVersions.refresh(table)
 
-      assert component_version(:apple, table) == "1.5.9"
+      assert component_version(:apple, table) == "1.5.10"
       assert component_version(:gateway, table) == "1.4.18"
       assert component_version(:gui, table) == "1.0.0"
     end
@@ -33,12 +29,12 @@ defmodule Portal.ComponentVersionsTest do
 
   describe "upsert/1" do
     test "keeps available_since while the version is unchanged" do
-      ComponentVersions.upsert([release(:gateway, :gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
-      ComponentVersions.upsert([release(:gateway, :gateway, "1.0.0", ~U[2026-02-01 00:00:00.000000Z])])
+      ComponentVersions.upsert([release(:gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
+      ComponentVersions.upsert([release(:gateway, "1.0.0", ~U[2026-02-01 00:00:00.000000Z])])
 
       assert [%{available_since: ~U[2026-01-01 00:00:00.000000Z]}] = all_releases()
 
-      ComponentVersions.upsert([release(:gateway, :gateway, "1.1.0", ~U[2026-03-01 00:00:00.000000Z])])
+      ComponentVersions.upsert([release(:gateway, "1.1.0", ~U[2026-03-01 00:00:00.000000Z])])
 
       assert [%{version: "1.1.0", available_since: ~U[2026-03-01 00:00:00.000000Z]}] =
                all_releases()
@@ -118,7 +114,7 @@ defmodule Portal.ComponentVersionsTest do
 
   defp all_releases, do: Portal.ComponentRelease |> Portal.Safe.unscoped() |> Portal.Safe.all()
 
-  defp release(channel, component, version, at \\ DateTime.utc_now()) do
-    %{channel: channel, component: component, version: version, available_since: at, inserted_at: at, updated_at: at}
+  defp release(component, version, at \\ DateTime.utc_now()) do
+    %{component: component, version: version, available_since: at, inserted_at: at, updated_at: at}
   end
 end

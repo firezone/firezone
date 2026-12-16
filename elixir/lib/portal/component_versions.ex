@@ -2,18 +2,15 @@ defmodule Portal.ComponentVersions do
   @moduledoc """
   The current version of each Firezone component.
 
-  Releases are stored per distribution channel in `component_releases`,
-  refreshed by `Portal.ComponentVersions.Sync`, and mirrored into an ETS table
-  on every node. A component's version is the lowest across its channels, so
-  nothing requires a version that some channel does not offer yet. Until the
-  table has rows, the versions come from config.
+  Releases are stored in `component_releases`, refreshed by
+  `Portal.ComponentVersions.Sync`, and mirrored into an ETS table on every
+  node. Until the table has rows, the versions come from config.
   """
 
   use GenServer
 
   alias __MODULE__.Database
   alias Portal.Device
-  alias Portal.Policies.Postures
 
   @table __MODULE__.ETS
   @reload_every :timer.minutes(1)
@@ -58,19 +55,14 @@ defmodule Portal.ComponentVersions do
   @doc "Reloads the ETS mirror from the database, in the caller's process."
   @spec refresh(:ets.table()) :: :ok
   def refresh(table \\ @table) do
-    rows =
-      Database.list()
-      |> Enum.group_by(& &1.component, &Postures.parse_version(&1.version))
-      |> Enum.map(fn {component, versions} ->
-        {component, versions |> Enum.min(&(Postures.compare_versions(&1, &2) != :gt)) |> Enum.join(".")}
-      end)
+    rows = for release <- Database.list(), do: {release.component, release.version}
 
     :ets.delete_all_objects(table)
     :ets.insert(table, rows)
     :ok
   end
 
-  @doc "Stores the given channel releases, keeping `available_since` of a channel whose version is unchanged."
+  @doc "Stores the given releases, keeping `available_since` of a component whose version is unchanged."
   @spec upsert([map()]) :: {non_neg_integer(), nil}
   def upsert(rows), do: Database.upsert(rows)
 
@@ -149,7 +141,7 @@ defmodule Portal.ComponentVersions do
         )
 
       Safe.unscoped()
-      |> Safe.insert_all(ComponentRelease, rows, on_conflict: on_conflict, conflict_target: [:channel])
+      |> Safe.insert_all(ComponentRelease, rows, on_conflict: on_conflict, conflict_target: [:component])
     end
   end
 end

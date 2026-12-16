@@ -1,8 +1,7 @@
 defmodule Portal.ComponentVersions.Sync do
   @moduledoc """
   Oban worker that refreshes `component_releases` from the published GitHub
-  releases of firezone/firezone. Each component's newest release is stored on
-  every channel of that component.
+  releases of firezone/firezone, one row per component with its newest release.
 
   Apple and Android releases are only published on GitHub once the stores have
   approved them.
@@ -15,7 +14,7 @@ defmodule Portal.ComponentVersions.Sync do
 
   require Logger
 
-  alias Portal.{ComponentRelease, ComponentVersions}
+  alias Portal.ComponentVersions
 
   @releases_url "https://api.github.com/repos/firezone/firezone/releases?per_page=100"
 
@@ -44,12 +43,8 @@ defmodule Portal.ComponentVersions.Sync do
         latest = latest_versions(releases)
 
         rows =
-          for {component, channels} <- ComponentRelease.channels(),
-              version = latest[component],
-              is_binary(version),
-              channel <- channels do
+          for {component, version} <- latest do
             %{
-              channel: channel,
               component: component,
               version: version,
               available_since: now,
