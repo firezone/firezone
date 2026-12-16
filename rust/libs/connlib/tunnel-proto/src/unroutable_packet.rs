@@ -1,12 +1,13 @@
 use std::{
     fmt::Display,
+    io,
     net::{IpAddr, SocketAddr},
 };
 
 use ip_packet::{IpNumber, IpPacket, Protocol};
 
 use crate::DropReason;
-use otel_instruments::{Destination, Transport};
+use otel_instruments::{Destination, DropError, Transport};
 
 #[derive(Debug, thiserror::Error)]
 #[error("Unroutable packet")]
@@ -87,6 +88,13 @@ impl UnroutablePacket {
         }
     }
 
+    pub fn malformed_dns_query(packet: &IpPacket) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_packet(packet),
+            error: DropReason::MalformedDnsQuery,
+        }
+    }
+
     pub fn routing_loop(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
@@ -106,7 +114,21 @@ impl UnroutablePacket {
         self.five_tuple.dst
     }
 
-    pub fn l4_destination(&self) -> Destination {
+    pub fn proto(&self) -> impl Display {
+        ip_packet::ip_protocol_name(self.five_tuple.proto).unwrap_or("unknown")
+    }
+}
+
+impl DropError for UnroutablePacket {
+    fn drop_reason(&self) -> Option<DropReason> {
+        Some(self.error)
+    }
+
+    fn io_error(&self) -> Option<&io::Error> {
+        None
+    }
+
+    fn destination(&self) -> Option<Destination> {
         let transport = match self.five_tuple.proto {
             IpNumber::TCP => Transport::Tcp,
             IpNumber::UDP => Transport::Udp,
@@ -118,11 +140,7 @@ impl UnroutablePacket {
             IpOrSocket::Ip(_) => None,
         };
 
-        Destination { transport, port }
-    }
-
-    pub fn proto(&self) -> impl Display {
-        ip_packet::ip_protocol_name(self.five_tuple.proto).unwrap_or("unknown")
+        Some(Destination { transport, port })
     }
 }
 

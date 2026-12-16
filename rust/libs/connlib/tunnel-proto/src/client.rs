@@ -1970,13 +1970,8 @@ impl ClientState {
             .filter(|datagram| datagram.destination_port() == DNS_PORT)
             .ok_or_else(|| UnroutablePacket::unhandled_dns_sentinel(packet))?;
 
-        let message = match dns_types::Query::parse(datagram.payload()) {
-            Ok(message) => message,
-            Err(e) => {
-                tracing::warn!(?packet, "Failed to parse DNS query: {e:#}");
-                return Err(UnroutablePacket::unhandled_dns_sentinel(packet).into());
-            }
-        };
+        let message = dns_types::Query::parse(datagram.payload())
+            .context(UnroutablePacket::malformed_dns_query(packet))?;
 
         let local = SocketAddr::new(packet.destination(), datagram.destination_port());
         let remote = SocketAddr::new(packet.source(), datagram.source_port());

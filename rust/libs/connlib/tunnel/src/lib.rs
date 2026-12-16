@@ -150,7 +150,7 @@ impl<TRoleState> Tunnel<TRoleState> {
                 udp,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new(),
+            dropped_packets: DroppedPackets::new().with_downcast::<UnroutablePacket>(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         };
@@ -360,7 +360,7 @@ impl ClientTunnel {
                 anchor,
             ),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new(),
+            dropped_packets: DroppedPackets::new().with_downcast::<UnroutablePacket>(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
@@ -485,10 +485,11 @@ impl ClientTunnel {
                             Ok(Some(tun_batch)) => tun_batch,
                             Ok(None) => continue,
                             Err(e) => {
-                                self.dropped_packets.record_tun_input_error(
+                                self.dropped_packets.record_error(
+                                    Interface::Tun,
+                                    Direction::Receive,
                                     &e,
-                                    e.any_downcast_ref::<UnroutablePacket>()
-                                        .map(UnroutablePacket::l4_destination),
+                                    1,
                                 );
                                 error.push(e.context("Failed to handle packet from TUN device"));
                                 continue;
@@ -650,7 +651,7 @@ impl GatewayTunnel {
             ),
             role_state: GatewayState::new(rand::random(), now, anchor),
             packet_counter: otel_instruments::network_packet_count(),
-            dropped_packets: DroppedPackets::new(),
+            dropped_packets: DroppedPackets::new().with_downcast::<UnroutablePacket>(),
             additional_host_candidates: Vec::new(),
             needs_timeout: false,
         }
