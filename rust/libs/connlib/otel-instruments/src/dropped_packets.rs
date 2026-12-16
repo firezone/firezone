@@ -67,12 +67,6 @@ impl DroppedPackets {
             },
         ));
         attributes.push(KeyValue::new("error.type", reason));
-        if let DropReason::UnhandledDnsSentinel { transport, port } = reason {
-            attributes.push(KeyValue::new("network.transport", transport));
-            if let Some(port) = port {
-                attributes.push(KeyValue::new("server.port", dns_server_port(port)));
-            }
-        }
         attributes.extend(extra);
 
         self.0.add(num_packets, &attributes);
@@ -108,6 +102,30 @@ impl DroppedPackets {
                 [KeyValue::new("error.code", code as i64)],
             ),
             None => self.record(interface, direction, reason, num_packets as u64, []),
+        }
+    }
+
+    /// Records a packet read from the TUN device that was dropped, labelled with its destination if known.
+    #[cold]
+    #[inline(never)]
+    pub fn record_tun_input_error(&self, error: &impl DropError, destination: Option<Destination>) {
+        let Some(Destination { transport, port }) = destination else {
+            self.record_error(Interface::Tun, Direction::Receive, error, 1);
+            return;
+        };
+
+        let reason = error.drop_reason().unwrap_or(DropReason::Unclassified);
+        let transport = KeyValue::new("network.transport", transport);
+
+        match port {
+            Some(port) => self.record(
+                Interface::Tun,
+                Direction::Receive,
+                reason,
+                1,
+                [transport, KeyValue::new("server.port", server_port(port))],
+            ),
+            None => self.record(Interface::Tun, Direction::Receive, reason, 1, [transport]),
         }
     }
 }
@@ -169,10 +187,7 @@ pub enum DropReason {
     #[error("Unknown resource")]
     UnknownResource,
     #[error("Unhandled packet to DNS sentinel")]
-    UnhandledDnsSentinel {
-        transport: Transport,
-        port: Option<u16>,
-    },
+    UnhandledDnsSentinel,
     #[error("Routing loop")]
     RoutingLoop,
     #[error("Not a client IP")]
@@ -193,12 +208,19 @@ pub enum DropReason {
     Unclassified,
 }
 
-/// Ports a DNS resolver may be contacted on: DNS, DoH and DoT / DoQ.
-///
-/// The port is chosen by the sender, so all others share one value to bound the cardinality.
-fn dns_server_port(port: u16) -> &'static str {
+/// The L4 protocol and destination port of a dropped packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Destination {
+    pub transport: Transport,
+    pub port: Option<u16>,
+}
+
+/// The port is chosen by the sender, so only well-known ones are recorded to bound the cardinality.
+fn server_port(port: u16) -> &'static str {
     match port {
+        22 => "22",
         53 => "53",
+        80 => "80",
         443 => "443",
         853 => "853",
         _ => "_OTHER",
