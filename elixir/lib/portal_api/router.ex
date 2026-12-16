@@ -32,6 +32,12 @@ defmodule PortalAPI.Router do
     plug OpenApiSpex.Plug.PutApiSpec, module: PortalAPI.ApiSpec
   end
 
+  scope "/releases", PortalAPI do
+    pipe_through :public
+
+    get "/", ReleaseController, :index
+  end
+
   scope "/openapi" do
     pipe_through :public
 
