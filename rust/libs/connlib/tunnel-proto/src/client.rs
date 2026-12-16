@@ -1965,12 +1965,10 @@ impl ClientState {
         packet: &IpPacket,
         now: Timestamp,
     ) -> Result<()> {
-        let Some(datagram) = packet
+        let datagram = packet
             .as_udp()
             .filter(|datagram| datagram.destination_port() == DNS_PORT)
-        else {
-            return Err(UnroutablePacket::unhandled_dns_sentinel(packet).into());
-        };
+            .ok_or_else(|| UnroutablePacket::unhandled_dns_sentinel(packet))?;
 
         let message = match dns_types::Query::parse(datagram.payload()) {
             Ok(message) => message,
