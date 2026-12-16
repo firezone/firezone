@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-gateway"
-version = "1.6.7"
+version = "1.6.8"
 dependencies = [
  "anyhow-ext",
  "async-runtime",
