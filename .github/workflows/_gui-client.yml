@@ -428,6 +428,13 @@ jobs:
           & $cmd /c "$env:RUNNER_TEMP\intune\uninstall.cmd"
           if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited with $LASTEXITCODE" }
           if (Test-Path $exe) { throw "$exe is still present after uninstall.cmd" }
+          $policy = "HKLM:\Software\Policies\Firezone"
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /disableupdates
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd /disableupdates exited with $LASTEXITCODE" }
+          if ((Get-ItemProperty $policy).checkForUpdates -ne 0) { throw "checkForUpdates is not 0 after install.cmd /disableupdates" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\uninstall.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited with $LASTEXITCODE" }
+          if ($null -ne (Get-ItemProperty $policy -ErrorAction SilentlyContinue).checkForUpdates) { throw "checkForUpdates is still set after uninstall.cmd" }
       - name: Package for Intune
         shell: pwsh
         run: |

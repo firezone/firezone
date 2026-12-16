@@ -7,4 +7,5 @@ for /f %%p in ('powershell.exe -NoProfile -Command "$i = New-Object -ComObject W
     msiexec.exe /x %%p /qn /norestart
     if !ERRORLEVEL! neq 0 set code=!ERRORLEVEL!
 )
+reg.exe delete HKLM\Software\Policies\Firezone /v checkForUpdates /f /reg:64 >nul 2>&1
 exit /b %code%
