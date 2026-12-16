@@ -106,7 +106,7 @@ impl DroppedPackets {
             error_code,
         } = self.classify(error);
 
-        let mut extra = SmallVec::<[KeyValue; 2]>::new();
+        let mut extra = SmallVec::<[KeyValue; 3]>::new();
 
         if let Some(code) = error_code {
             extra.push(KeyValue::new("error.code", code as i64));
