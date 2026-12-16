@@ -70,7 +70,7 @@ impl DroppedPackets {
         if let DropReason::UnhandledDnsSentinel { transport, port } = reason {
             attributes.push(KeyValue::new("network.transport", transport));
             if let Some(port) = port {
-                attributes.push(KeyValue::new("server.port", i64::from(port)));
+                attributes.push(KeyValue::new("server.port", dns_server_port(port)));
             }
         }
         attributes.extend(extra);
@@ -191,6 +191,18 @@ pub enum DropReason {
     DestinationUnreachable,
     #[error("Unclassified")]
     Unclassified,
+}
+
+/// Ports a DNS resolver may be contacted on: DNS, DoH and DoT / DoQ.
+///
+/// The port is chosen by the sender, so all others share one value to bound the cardinality.
+fn dns_server_port(port: u16) -> &'static str {
+    match port {
+        53 => "53",
+        443 => "443",
+        853 => "853",
+        _ => "_OTHER",
+    }
 }
 
 /// The L4 protocol of a dropped packet.
