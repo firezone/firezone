@@ -19,6 +19,9 @@ defmodule Portal.ComponentVersions.Sync do
 
   @releases_url "https://api.github.com/repos/firezone/firezone/releases?per_page=100"
 
+  # Kept per node: a job that runs on a node without one makes a full request.
+  @etag_key {__MODULE__, :etag}
+
   @tag_prefixes %{
     "apple-client-" => :apple,
     "android-client-" => :android,
@@ -29,10 +32,14 @@ defmodule Portal.ComponentVersions.Sync do
 
   @impl Oban.Worker
   def perform(_job) do
-    req_opts = Portal.Config.fetch_env!(:portal, ComponentVersions) |> Keyword.get(:req_opts, [])
+    config = Portal.Config.fetch_env!(:portal, ComponentVersions)
+    req_opts = Keyword.merge(Keyword.get(config, :req_opts, []), headers: headers(config[:github_token]))
 
     case Req.get(@releases_url, req_opts) do
-      {:ok, %Req.Response{status: 200, body: releases}} when is_list(releases) ->
+      {:ok, %Req.Response{status: 304}} ->
+        :ok
+
+      {:ok, %Req.Response{status: 200, body: releases} = response} when is_list(releases) ->
         now = DateTime.utc_now()
         latest = latest_versions(releases)
 
@@ -54,6 +61,11 @@ defmodule Portal.ComponentVersions.Sync do
         ComponentVersions.upsert(rows)
         ComponentVersions.reload()
 
+        case Req.Response.get_header(response, "etag") do
+          [etag | _] -> :persistent_term.put(@etag_key, etag)
+          [] -> :ok
+        end
+
       {:ok, %Req.Response{status: status, body: body}} ->
         Logger.error("Can't fetch Firezone releases", status: status, body: inspect(body))
 
@@ -62,6 +74,13 @@ defmodule Portal.ComponentVersions.Sync do
     end
 
     :ok
+  end
+
+  defp headers(token) do
+    etag = :persistent_term.get(@etag_key, nil)
+
+    [authorization: token && "Bearer #{token}", if_none_match: etag]
+    |> Enum.reject(fn {_name, value} -> value in [nil, ""] end)
   end
 
   defp latest_versions(releases) do

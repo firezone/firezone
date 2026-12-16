@@ -6,6 +6,10 @@ defmodule Portal.ComponentVersions.SyncTest do
 
   alias Portal.ComponentVersions
 
+  setup do
+    on_exit(fn -> :persistent_term.erase({ComponentVersions.Sync, :etag}) end)
+  end
+
   defp release(tag, opts \\ []) do
     %{"tag_name" => tag, "draft" => opts[:draft] || false, "prerelease" => opts[:prerelease] || false}
   end
@@ -72,5 +76,45 @@ defmodule Portal.ComponentVersions.SyncTest do
 
     assert log =~ "Can't fetch Firezone releases"
     assert %{gateway: {:gateway, "1.4.18"}} = versions()
+  end
+
+  test "sends the stored ETag and keeps the rows when GitHub answers 304" do
+    test_pid = self()
+
+    Req.Test.stub(ComponentVersions, fn conn ->
+      conn
+      |> Plug.Conn.put_resp_header("etag", ~s(W/"abc"))
+      |> Req.Test.json([release("gateway-1.4.18")])
+    end)
+
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+    before = versions()
+
+    Req.Test.stub(ComponentVersions, fn conn ->
+      send(test_pid, {:if_none_match, Plug.Conn.get_req_header(conn, "if-none-match")})
+      Plug.Conn.send_resp(conn, 304, "")
+    end)
+
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+
+    assert_received {:if_none_match, [~s(W/"abc")]}
+    assert versions() == before
+  end
+
+  test "sends the GitHub token only when configured" do
+    test_pid = self()
+
+    Req.Test.stub(ComponentVersions, fn conn ->
+      send(test_pid, {:authorization, Plug.Conn.get_req_header(conn, "authorization")})
+      Req.Test.json(conn, [])
+    end)
+
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+    assert_received {:authorization, []}
+
+    Portal.Config.merge_env_override(:portal, ComponentVersions, github_token: "secret")
+
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+    assert_received {:authorization, ["Bearer secret"]}
   end
 end
