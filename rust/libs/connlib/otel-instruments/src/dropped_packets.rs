@@ -90,39 +90,18 @@ impl DroppedPackets {
 
     #[cold]
     #[inline(never)]
-    pub fn record_error<E>(
+    pub fn record_error(
         &self,
         interface: Interface,
         direction: Direction,
-        error: &E,
-        num_packets: usize,
-    ) where
-        E: RecordableError,
-    {
-        let classification = match error.as_error() {
-            sealed::ErrorRef::Anyhow(e) => self.classify(e),
-            sealed::ErrorRef::Io(e) => Classification {
-                reason: io_drop_reason(e),
-                destination: None,
-                error_code: e.raw_os_error(),
-            },
-        };
-
-        self.record_classified(interface, direction, classification, num_packets);
-    }
-
-    fn record_classified(
-        &self,
-        interface: Interface,
-        direction: Direction,
-        classification: Classification,
+        error: &anyhow::Error,
         num_packets: usize,
     ) {
         let Classification {
             reason,
             destination,
             error_code,
-        } = classification;
+        } = self.classify(error);
 
         let mut extra = SmallVec::<[KeyValue; 3]>::new();
 
@@ -168,35 +147,6 @@ where
     T: DropError + std::error::Error + Send + Sync + 'static,
 {
     error.any_downcast_ref::<T>().map(|e| e as &dyn DropError)
-}
-
-/// An error type that [`DroppedPackets::record_error`] can classify.
-pub trait RecordableError: sealed::Sealed {}
-
-impl RecordableError for anyhow::Error {}
-impl RecordableError for io::Error {}
-
-mod sealed {
-    pub enum ErrorRef<'a> {
-        Anyhow(&'a anyhow::Error),
-        Io(&'a std::io::Error),
-    }
-
-    pub trait Sealed {
-        fn as_error(&self) -> ErrorRef<'_>;
-    }
-
-    impl Sealed for anyhow::Error {
-        fn as_error(&self) -> ErrorRef<'_> {
-            ErrorRef::Anyhow(self)
-        }
-    }
-
-    impl Sealed for std::io::Error {
-        fn as_error(&self) -> ErrorRef<'_> {
-            ErrorRef::Io(self)
-        }
-    }
 }
 
 fn io_drop_reason(error: &io::Error) -> DropReason {
@@ -379,6 +329,16 @@ mod tests {
                 destination: None,
                 error_code: None,
             }
+        );
+    }
+
+    #[test]
+    fn reads_wrapped_io_error() {
+        let error = anyhow::Error::from(io::Error::from(io::ErrorKind::StorageFull));
+
+        assert_eq!(
+            DroppedPackets::new().classify(&error).reason,
+            DropReason::QueueFull
         );
     }
 
