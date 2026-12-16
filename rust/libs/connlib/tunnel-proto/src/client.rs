@@ -1970,7 +1970,7 @@ impl ClientState {
             Ok(message) => message,
             Err(e) => {
                 tracing::warn!(?packet, "Failed to parse DNS query: {e:#}");
-                return Ok(());
+                return Err(UnroutablePacket::unhandled_dns_sentinel(packet).into());
             }
         };
 
