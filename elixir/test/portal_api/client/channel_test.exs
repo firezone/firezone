@@ -7678,6 +7678,53 @@ defmodule PortalAPI.Client.ChannelTest do
              ) == {:ok, target_psk}
     end
 
+    test "a new initiator is told the public key an old target connected with, not the one presence has", %{
+      account: account,
+      client: client,
+      subject: subject,
+      target_client: target_client,
+      target_subject: target_subject,
+      pool_resource: pool_resource
+    } do
+      initiating_socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+      derive_psk(initiating_socket)
+      initiator_public_key = :sys.get_state(initiating_socket.channel_pid).assigns.client.public_key
+
+      target_socket = join_channel(target_client, target_subject, channel: PortalAPI.Client.V4.Channel)
+      assert_push "init", _
+      target_public_key = :sys.get_state(target_socket.channel_pid).assigns.client.public_key
+
+      # The presence of a target that reconnected with a new key can still hold its old one.
+      {:ok, _ref} =
+        Presence.update(
+          target_socket.channel_pid,
+          Presence.Devices.Account.topic(account.id),
+          target_client.id,
+          &%{&1 | public_key: generate_public_key()}
+        )
+
+      {initiator_secret, initiator_psk_public_key} = psk_key_pair()
+
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => Portal.Types.INET.to_string(target_client.ipv4),
+        "psk_public_key" => initiator_psk_public_key
+      })
+
+      assert_push "client_device_access_authorized", %{ice_role: :controlled, preshared_key: target_psk}
+      assert_push "client_device_access_authorized", %{ice_role: :controlling} = initiator_payload
+
+      assert initiator_payload.client_public_key == target_public_key
+
+      assert Portal.Crypto.device_psk(
+               initiator_secret,
+               initiator_public_key,
+               initiator_payload.client_public_key,
+               initiator_payload.client_psk_public_key
+             ) == {:ok, target_psk}
+    end
+
     test "grants the first named pool that holds the device", %{
       account: account,
       group: group,
@@ -8194,7 +8241,16 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client_name = target_client.name
       target_client_slug = target_client.slug
 
-      send(ack_to, {:authorized, ref, %{use_iceless: false, name: target_client_name, slug: target_client_slug}})
+      send(
+        ack_to,
+        {:authorized, ref,
+         %{
+           use_iceless: false,
+           name: target_client_name,
+           slug: target_client_slug,
+           public_key: session_meta.public_key
+         }}
+      )
 
       assert_push "client_device_access_authorized", %{
         client_id: ^target_client_id,
@@ -8421,6 +8477,7 @@ defmodule PortalAPI.Client.ChannelTest do
            use_iceless: false,
            name: target_client.name,
            slug: target_client.slug,
+           public_key: session_meta.public_key,
            psk_public_key: "TARGET_PSK_PUBLIC_KEY"
          }}
       )
@@ -8470,7 +8527,16 @@ defmodule PortalAPI.Client.ChannelTest do
 
       refute_receive {:ice_candidates, %{type: :client, id: _}, _}, 200
 
-      send(ack_to, {:authorized, ref, %{use_iceless: false, name: target_client.name, slug: target_client.slug}})
+      send(
+        ack_to,
+        {:authorized, ref,
+         %{
+           use_iceless: false,
+           name: target_client.name,
+           slug: target_client.slug,
+           public_key: session_meta.public_key
+         }}
+      )
       assert_push "client_device_access_authorized", %{client_id: ^target_client_id}
 
       push(initiating_socket, "new_client_ice_candidates", %{
@@ -8518,7 +8584,16 @@ defmodule PortalAPI.Client.ChannelTest do
       })
 
       assert_receive {:authorize, {ack_to, ref}, _payload}, 500
-      send(ack_to, {:authorized, ref, %{use_iceless: false, name: target_client.name, slug: target_client.slug}})
+      send(
+        ack_to,
+        {:authorized, ref,
+         %{
+           use_iceless: false,
+           name: target_client.name,
+           slug: target_client.slug,
+           public_key: session_meta.public_key
+         }}
+      )
       assert_push "client_device_access_authorized", %{client_id: ^target_client_id}
 
       push(initiating_socket, "new_client_ice_candidates", %{

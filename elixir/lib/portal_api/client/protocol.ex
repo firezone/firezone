@@ -1831,7 +1831,6 @@ defmodule PortalAPI.Client.Protocol do
     initiator_payload = %{
       client_id: target_client_id,
       resource_id: Ecto.UUID.load!(resource.id),
-      client_public_key: target_meta.public_key,
       client_ipv4: %Postgrex.INET{address: target_meta.ipv4},
       client_ipv6: %Postgrex.INET{address: target_meta.ipv6},
       preshared_key: secrets.preshared_key,
@@ -3066,6 +3065,7 @@ Relays.render(relays, relay_owner(socket)),
           |> Map.put(:use_iceless, reply.use_iceless)
           |> Map.put(:client_name, reply.name)
           |> Map.put(:client_slug, reply.slug)
+          |> Map.put(:client_public_key, reply.public_key)
           |> put_initiator_psk(socket, :client_psk_public_key, reply)
 
         Protocol.push(socket, "client_device_access_authorized", initiator_payload)
