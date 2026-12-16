@@ -137,7 +137,7 @@ impl DropError for io::Error {
 
 /// Why a packet was dropped.
 ///
-/// Recorded as the `error.type` of `connlib.network.dropped`.
+/// Recorded as the `error.type` of `connlib.network.packet.dropped`.
 #[derive(Debug, thiserror::Error, strum::IntoStaticStr, Clone, Copy, PartialEq, Eq)]
 pub enum DropReason {
     #[error("Not allowed")]
@@ -162,6 +162,8 @@ pub enum DropReason {
     PacketToSelf,
     #[error("Unknown resource")]
     UnknownResource,
+    #[error("Unhandled packet to DNS sentinel")]
+    DnsSentinel,
     #[error("Routing loop")]
     RoutingLoop,
     #[error("Not a client IP")]

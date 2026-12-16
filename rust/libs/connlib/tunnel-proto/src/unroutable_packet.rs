@@ -79,6 +79,13 @@ impl UnroutablePacket {
         }
     }
 
+    pub fn dns_sentinel(packet: &IpPacket) -> Self {
+        Self {
+            five_tuple: FiveTuple::for_packet(packet),
+            error: DropReason::DnsSentinel,
+        }
+    }
+
     pub fn routing_loop(packet: &IpPacket) -> Self {
         Self {
             five_tuple: FiveTuple::for_packet(packet),
