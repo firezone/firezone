@@ -13,7 +13,7 @@ use ip_packet::{IpPacket, Protocol, UnsupportedProtocol};
 
 use crate::DropReason;
 use crate::client::{IPV4_RESOURCES, IPV6_RESOURCES};
-use crate::dropped_packet::dropped_packet;
+use crate::dropped_packet::dropped_ip_packet;
 use crate::expiring_map;
 use crate::expiring_map::{ExpiringMap, NEVER_EXPIRES_TTL};
 use crate::filter_engine::FilterEngine;
@@ -476,7 +476,7 @@ impl ClientOnGateway {
         now: Timestamp,
     ) -> Result<TranslateOutboundResult> {
         if packet.icmp_error().is_ok_and(|e| e.is_some()) {
-            bail!(dropped_packet(&packet, DropReason::OutboundIcmpError))
+            bail!(dropped_ip_packet(&packet, DropReason::OutboundIcmpError))
         }
 
         if let Err(error) = self.ensure_allowed_outbound(&packet) {
@@ -524,9 +524,9 @@ impl ClientOnGateway {
         let rewrite = self.transform_tun_to_network(packet, now)?;
 
         self.ensure_client_ip(packet.destination())
-            .with_context(|| dropped_packet(packet, DropReason::NotClientIp))?;
+            .with_context(|| dropped_ip_packet(packet, DropReason::NotClientIp))?;
         ensure_not_peer_ip(packet.source())
-            .with_context(|| dropped_packet(packet, DropReason::NotAllowed))?;
+            .with_context(|| dropped_ip_packet(packet, DropReason::NotAllowed))?;
 
         // Always allow ICMP errors to pass through, even in the presence of filters that don't allow ICMP.
         if packet.icmp_error().is_ok_and(|e| e.is_some()) {
@@ -535,7 +535,7 @@ impl ClientOnGateway {
 
         let rid = self
             .classify_resource(packet.source(), packet.source_protocol())
-            .with_context(|| dropped_packet(packet, DropReason::NotAllowed))?;
+            .with_context(|| dropped_ip_packet(packet, DropReason::NotAllowed))?;
 
         flow_tracker::record_resource(rid);
 
@@ -630,7 +630,7 @@ impl ClientOnGateway {
                 return Ok(InboundRewrite::IcmpError);
             }
             TranslateIncomingResult::ExpiredNatSession => {
-                bail!(dropped_packet(packet, DropReason::ExpiredNatSession))
+                bail!(dropped_ip_packet(packet, DropReason::ExpiredNatSession))
             }
             TranslateIncomingResult::NoNatSession => {
                 // No NAT session means packet is likely for Internet Resource or a CIDR resource.

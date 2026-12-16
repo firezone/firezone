@@ -8,7 +8,7 @@ pub(crate) use crate::gateway::client_on_gateway::ClientOnGateway;
 
 use crate::authorization_rejections::AuthorizationRejections;
 use crate::batch::{BatchingKey, TunBatch};
-use crate::dropped_packet::dropped_packet;
+use crate::dropped_packet::dropped_ip_packet;
 use crate::gateway::client_on_gateway::{
     InboundRewrite, OutboundRewrite, ProxyIpAlreadyAssigned, TooManyDnsDomains,
     TooManyProxyIpsForDomain, TranslateOutboundResult,
@@ -165,13 +165,13 @@ impl GatewayState {
 
         anyhow::ensure!(
             crate::is_peer(dst),
-            dropped_packet(&packet, DropReason::NotAPeer)
+            dropped_ip_packet(&packet, DropReason::NotAPeer)
         );
 
         let (cid, peer) = self
             .peers
             .peer_by_ip_mut(dst)
-            .ok_or_else(|| dropped_packet(&packet, DropReason::NoPeerState))?;
+            .ok_or_else(|| dropped_ip_packet(&packet, DropReason::NoPeerState))?;
 
         flow_tracker::record_peer(cid, flow_tracker::Role::Responder);
 
@@ -229,8 +229,7 @@ impl GatewayState {
             .commit_decrypted(decrypted, now)
             .with_context(|| {
                 DroppedPacket::udp_datagram(from, local, DropReason::DecapsulationFailed)
-            })
-            .context(FailedToDecapsulate(packet_kind::Kind::Wireguard))?;
+            })?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
     }
@@ -844,7 +843,7 @@ fn encapsulate<'n>(
             Ok(None)
         }
         Err(e) if e.any_is::<snownet::UnknownConnection>() => {
-            Err(e.context(dropped_packet(packet, DropReason::NotConnected)))
+            Err(e.context(dropped_ip_packet(packet, DropReason::NotConnected)))
         }
         Err(e) => Err(e).context("Failed to encapsulate"),
     }

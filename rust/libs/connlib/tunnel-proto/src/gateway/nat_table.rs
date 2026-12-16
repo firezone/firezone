@@ -1,6 +1,6 @@
 //! A stateful symmetric NAT table that performs conversion between a client's picked proxy ip and the actual resource's IP.
 use crate::DropReason;
-use crate::dropped_packet::dropped_packet;
+use crate::dropped_packet::dropped_ip_packet;
 use anyhow::{Context, Result};
 use bimap::BiHashMap;
 use fast_random_state::FastRandomState;
@@ -117,7 +117,7 @@ impl NatTable {
         let inside = Inside(src, dst);
 
         if self.table.len() >= MAX_ENTRIES {
-            return Err(anyhow::Error::new(dropped_packet(
+            return Err(anyhow::Error::new(dropped_ip_packet(
                 packet,
                 DropReason::NatTableFull,
             )));
@@ -129,7 +129,7 @@ impl NatTable {
             .chain(1..src.value())
             .map(|p| Outside(src.with_value(p), outside_dst))
             .find(|outside| !self.table.contains_right(outside))
-            .ok_or_else(|| dropped_packet(packet, DropReason::NatPortsExhausted))?;
+            .ok_or_else(|| dropped_ip_packet(packet, DropReason::NatPortsExhausted))?;
 
         self.table.insert(inside, outside);
         self.state_by_inside.insert(inside, EntryState::new(now));

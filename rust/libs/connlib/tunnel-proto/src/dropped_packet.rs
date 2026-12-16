@@ -1,7 +1,7 @@
 use ip_packet::{IpNumber, IpPacket, Protocol};
 use otel_instruments::{DropReason, DroppedPacket, Transport};
 
-pub(crate) fn dropped_packet(packet: &IpPacket, reason: DropReason) -> DroppedPacket {
+pub(crate) fn dropped_ip_packet(packet: &IpPacket, reason: DropReason) -> DroppedPacket {
     let transport = match packet.next_header() {
         IpNumber::TCP => Transport::Tcp,
         IpNumber::UDP => Transport::Udp,
