@@ -1409,7 +1409,9 @@ impl ClientState {
             return ControlFlow::Break(Ok(()));
         }
 
-        ControlFlow::Break(self.handle_udp_dns_query(upstream, &packet, now))
+        let result = self.handle_udp_dns_query(upstream, &packet, now);
+
+        ControlFlow::Break(result)
     }
 
     /// Requests fresh access for matching grants held by the peer reporting a missing authorization.
