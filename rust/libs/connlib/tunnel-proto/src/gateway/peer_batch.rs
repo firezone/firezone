@@ -77,6 +77,7 @@ impl Iterator for PeerBatch<'_> {
                 return Some(Err(e.context(DroppedPacket::udp_datagram(
                     self.from,
                     self.local,
+                    packet_kind::Kind::Wireguard,
                     DropReason::DecapsulationFailed,
                 ))));
             }

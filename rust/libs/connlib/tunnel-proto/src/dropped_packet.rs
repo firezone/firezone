@@ -1,3 +1,6 @@
+use std::net::SocketAddr;
+
+use anyhow::ErrorExt as _;
 use ip_packet::{IpNumber, IpPacket, Protocol};
 use otel_instruments::{DropReason, DroppedPacket, Transport};
 
@@ -21,4 +24,24 @@ pub(crate) fn dropped_ip_packet(packet: &IpPacket, reason: DropReason) -> Droppe
         ports,
         reason,
     )
+}
+
+pub(crate) fn undecapsulated_datagram(
+    error: anyhow::Error,
+    from: SocketAddr,
+    local: SocketAddr,
+    datagram: &[u8],
+) -> anyhow::Error {
+    let reason = if error.any_is::<snownet::UnknownConnection>() {
+        DropReason::UnknownConnection
+    } else {
+        DropReason::DecapsulationFailed
+    };
+
+    error.context(DroppedPacket::udp_datagram(
+        from,
+        local,
+        packet_kind::classify(datagram),
+        reason,
+    ))
 }

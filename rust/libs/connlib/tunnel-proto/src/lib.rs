@@ -162,10 +162,6 @@ pub(crate) struct NotClientIp(IpAddr);
 #[error("Traffic to/from this resource IP is not allowed: {0}")]
 pub(crate) struct NotAllowedResource(IpAddr);
 
-#[derive(Debug, thiserror::Error)]
-#[error("Failed to decapsulate '{0}' packet")]
-pub struct FailedToDecapsulate(packet_kind::Kind);
-
 pub fn is_peer(dst: IpAddr) -> bool {
     match dst {
         IpAddr::V4(v4) => IPV4_TUNNEL.contains(v4),

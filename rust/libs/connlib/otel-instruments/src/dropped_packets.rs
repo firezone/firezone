@@ -143,12 +143,12 @@ struct Classification {
 }
 
 /// A packet that was dropped, recorded by [`DroppedPackets::record_error`] when found in an error's chain.
-#[derive(Debug, thiserror::Error)]
-#[error("Dropped packet: {reason}")]
+#[derive(Debug)]
 pub struct DroppedPacket {
     src: Endpoint,
     dst: Endpoint,
     transport: Transport,
+    kind: Option<packet_kind::Kind>,
     reason: DropReason,
 }
 
@@ -173,16 +173,23 @@ impl DroppedPacket {
             src,
             dst,
             transport,
+            kind: None,
             reason,
         }
     }
 
-    /// A UDP datagram received from `from` on `local`.
-    pub fn udp_datagram(from: SocketAddr, local: SocketAddr, reason: DropReason) -> Self {
+    /// A UDP datagram of `kind` received from `from` on `local`.
+    pub fn udp_datagram(
+        from: SocketAddr,
+        local: SocketAddr,
+        kind: packet_kind::Kind,
+        reason: DropReason,
+    ) -> Self {
         Self {
             src: Endpoint::Socket(from),
             dst: Endpoint::Socket(local),
             transport: Transport::Udp,
+            kind: Some(kind),
             reason,
         }
     }
@@ -215,6 +222,17 @@ impl DroppedPacket {
         }
     }
 }
+
+impl fmt::Display for DroppedPacket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.kind {
+            Some(kind) => write!(f, "Dropped {kind} packet: {}", self.reason),
+            None => write!(f, "Dropped packet: {}", self.reason),
+        }
+    }
+}
+
+impl std::error::Error for DroppedPacket {}
 
 #[derive(Debug, derive_more::Display, Clone, Copy)]
 enum Endpoint {

@@ -11,7 +11,7 @@
 #![cfg_attr(test, allow(clippy::print_stdout))]
 #![cfg_attr(test, allow(clippy::print_stderr))]
 
-use anyhow::{Context as _, ErrorExt as _, Result};
+use anyhow::{Context as _, Result};
 use connlib_model::PublicKey;
 use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
@@ -534,7 +534,6 @@ impl ClientTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .map_err(|e| with_decapsulation_drop_reason(e, local, from))
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -811,7 +810,6 @@ impl GatewayTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .map_err(|e| with_decapsulation_drop_reason(e, local, from))
                             .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
@@ -962,18 +960,4 @@ fn listen_sockets(ips: Vec<IpAddr>, port: u16) -> Vec<SocketAddr> {
     ips.into_iter()
         .map(|ip| SocketAddr::new(ip, port))
         .collect()
-}
-
-fn with_decapsulation_drop_reason(
-    e: anyhow::Error,
-    local: SocketAddr,
-    from: SocketAddr,
-) -> anyhow::Error {
-    let reason = if e.any_is::<UnknownConnection>() {
-        DropReason::UnknownConnection
-    } else {
-        DropReason::DecapsulationFailed
-    };
-
-    e.context(DroppedPacket::udp_datagram(from, local, reason))
 }

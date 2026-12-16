@@ -8,7 +8,7 @@ pub(crate) use crate::gateway::client_on_gateway::ClientOnGateway;
 
 use crate::authorization_rejections::AuthorizationRejections;
 use crate::batch::{BatchingKey, TunBatch};
-use crate::dropped_packet::dropped_ip_packet;
+use crate::dropped_packet::{dropped_ip_packet, undecapsulated_datagram};
 use crate::gateway::client_on_gateway::{
     InboundRewrite, OutboundRewrite, ProxyIpAlreadyAssigned, TooManyDnsDomains,
     TooManyProxyIpsForDomain, TranslateOutboundResult,
@@ -19,7 +19,7 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::PeerStore;
 use crate::portal_connection::PortalConnection;
 use crate::{DropReason, DroppedPacket, ResetReason};
-use crate::{FailedToDecapsulate, GatewayEvent, IpConfig, p2p_control};
+use crate::{GatewayEvent, IpConfig, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
 use connlib_model::{ClientId, IceCandidate, PublicKey, RelayId, ResourceId};
 use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};
@@ -205,10 +205,9 @@ impl GatewayState {
         packet: &[u8],
         now: Timestamp,
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
-        match self.node.begin_decapsulate(local, from, packet, now) {
-            Ok(decapsulation) => Ok(decapsulation),
-            Err(e) => Err(e.context(FailedToDecapsulate(packet_kind::classify(packet)))),
-        }
+        self.node
+            .begin_decapsulate(local, from, packet, now)
+            .map_err(|e| undecapsulated_datagram(e, from, local, packet))
     }
 
     /// Handles the WireGuard data messages decrypted from one [`snownet::PendingDecapsulate`].
@@ -228,7 +227,12 @@ impl GatewayState {
             .node
             .commit_decrypted(decrypted, now)
             .with_context(|| {
-                DroppedPacket::udp_datagram(from, local, DropReason::DecapsulationFailed)
+                DroppedPacket::udp_datagram(
+                    from,
+                    local,
+                    packet_kind::Kind::Wireguard,
+                    DropReason::DecapsulationFailed,
+                )
             })?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))

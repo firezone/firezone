@@ -31,7 +31,7 @@ use crate::dns::{
     DeviceStubResolver, DnsResourceRecord, ResourceStubResolver, device_stub_resolver,
     resource_stub_resolver,
 };
-use crate::dropped_packet::dropped_ip_packet;
+use crate::dropped_packet::{dropped_ip_packet, undecapsulated_datagram};
 use crate::filter_engine::FilterEngine;
 use crate::messages::IngestToken;
 use crate::messages::{
@@ -41,7 +41,7 @@ use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::{Peer, PeerStore};
 use crate::portal_connection::PortalConnection;
 use crate::unique_packet_buffer::UniquePacketBuffer;
-use crate::{ClientEvent, FailedToDecapsulate, otel};
+use crate::{ClientEvent, otel};
 use crate::{DropReason, DroppedPacket, ResetReason};
 use crate::{IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, TunConfig, dns, p2p_control};
 use anyhow::{Context, ErrorExt, Result};
@@ -762,10 +762,9 @@ impl ClientState {
         packet: &[u8],
         now: Timestamp,
     ) -> Result<Option<snownet::DecapsulateBatch<'_>>> {
-        match self.node.begin_decapsulate(local, from, packet, now) {
-            Ok(decapsulation) => Ok(decapsulation),
-            Err(e) => Err(e.context(FailedToDecapsulate(packet_kind::classify(packet)))),
-        }
+        self.node
+            .begin_decapsulate(local, from, packet, now)
+            .map_err(|e| undecapsulated_datagram(e, from, local, packet))
     }
 
     /// Handles the WireGuard data messages decrypted from one [`snownet::PendingDecapsulate`].
@@ -785,7 +784,12 @@ impl ClientState {
             .node
             .commit_decrypted(decrypted, now)
             .with_context(|| {
-                DroppedPacket::udp_datagram(from, local, DropReason::DecapsulationFailed)
+                DroppedPacket::udp_datagram(
+                    from,
+                    local,
+                    packet_kind::Kind::Wireguard,
+                    DropReason::DecapsulationFailed,
+                )
             })?;
 
         Ok(PeerBatch::new(self, packets, local, from, now))
