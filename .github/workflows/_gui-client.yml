@@ -394,7 +394,7 @@ jobs:
       security-events: write # for Trivy SARIF upload in setup-mise
     env:
       # mark:next-gui-version
-      FIREZONE_GUI_VERSION: 1.6.0
+      FIREZONE_GUI_VERSION: 1.5.23
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
