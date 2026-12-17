@@ -171,16 +171,9 @@ actor Adapter {
   /// Internet resource enabled state
   private var internetResourceEnabled: Bool
 
-  /// Keep track of resources for UI
-  private var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
-
-  /// The account and actor the portal named in `init`, reported up to the app process.
-  private var accountSlug: String?
-  private var actorName: String?
-
-  #if os(iOS)
-    private var pending = PendingTunnelUpdates()
-  #endif
+  private var service = TunnelService()
+  private(set) var resources: ResourceList = .loading
+  private(set) var tunnelStatus: TunnelStatus = .connecting
 
   /// Starting parameters
   private let apiURL: String
@@ -215,8 +208,8 @@ actor Adapter {
 
   func start() async throws {
     Log.log("Adapter.start: Starting session")
-    publish(.session(.connecting))
-    publish(.resources(.loading))
+    publish(.session(tunnelStatus))
+    publish(.resources(resources))
     publish(.logStreaming(Log.isStreamingActive))
 
     // Get device metadata - asynchronously get values from MainActor
@@ -377,13 +370,6 @@ actor Adapter {
     commandSender = nil
   }
 
-  /// Whether the portal has named this session yet.
-  func tunnelStatus() -> TunnelStatus {
-    guard accountSlug != nil || actorName != nil else { return .connecting }
-
-    return .connected(accountSlug: accountSlug, actorName: actorName)
-  }
-
   private func updateLogStreaming() {
     let active = isLogStreamingActive()
     guard active != Log.isStreamingActive else { return }
@@ -391,25 +377,13 @@ actor Adapter {
     publish(.logStreaming(active))
   }
 
-  func currentResources() -> ResourceList {
-    guard let resources else { return .loading }
-    return .loaded(resources.map(convertResource))
+  private func publish(_ update: TunnelUpdate) {
+    service.publish(update, from: self)
   }
 
-  #if os(macOS)
-    private func publish(_ update: TunnelUpdate) {
-      do { try TunnelService.shared.publish(update, from: self) } catch { Log.error(error) }
-    }
-  #else
-    private func publish(_ update: TunnelUpdate) {
-      pending.record(update)
-      TunnelChange.post()
-    }
-
-    func takeUpdates(includeCurrent: Bool) throws -> Data {
-      try pending.take(includeCurrent: includeCurrent)
-    }
-  #endif
+  func takeUpdates(includeCurrent: Bool) throws -> Data? {
+    try service.takeUpdates(includeCurrent: includeCurrent)
+  }
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
     sendCommand(.reset(reason))
@@ -422,13 +396,11 @@ actor Adapter {
   func setInternetResourceEnabled(_ enabled: Bool) async {
     internetResourceEnabled = enabled
 
-    #if os(iOS)
-      if !enabled {
-        for case .internet(let internet) in resources ?? [] {
-          pending.discardAlerts(for: internet.id)
-        }
+    if !enabled {
+      for resource in resources.asArray() where resource.isInternetResource() {
+        service.discardAlerts(for: resource.id)
       }
-    #endif
+    }
 
     sendCommand(.setInternetResourceState(enabled))
   }
@@ -532,9 +504,8 @@ actor Adapter {
     case .connectedToPortal(let accountSlug, let actorName):
       Log.log("Received ConnectedToPortal event")
 
-      self.accountSlug = accountSlug
-      self.actorName = actorName
-      publish(.session(tunnelStatus()))
+      tunnelStatus = .connected(accountSlug: accountSlug, actorName: actorName)
+      publish(.session(tunnelStatus))
       Telemetry.setUser(
         firezoneId: FirezoneId(uuid: deviceId).encoded,
         accountSlug: accountSlug
@@ -543,9 +514,8 @@ actor Adapter {
     case .resourcesUpdated(let resourceList):
       Log.log("Received ResourcesUpdated event with \(resourceList.count) resources")
 
-      // Store resource list (actor-isolated, no dispatch needed)
-      resources = resourceList
-      publish(.resources(currentResources()))
+      resources = .loaded(resourceList.map(convertResource))
+      publish(.resources(resources))
 
       // Update DNS resource addresses to trigger network settings apply when they change
       // This flushes the DNS cache so new DNS resources are immediately resolvable

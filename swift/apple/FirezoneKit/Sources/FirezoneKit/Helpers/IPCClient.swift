@@ -8,6 +8,7 @@ import Foundation
 @preconcurrency import NetworkExtension
 import SystemPackage
 
+@MainActor
 public enum IPCClient {
   enum Error: LocalizedError {
     case decodeIPCDataFailed
@@ -26,10 +27,6 @@ public enum IPCClient {
     }
   }
 
-  // Encoder used to send messages to the tunnel
-  private static let encoder = PropertyListEncoder()
-  private static let decoder = PropertyListDecoder()
-
   private static let runningStatuses: [NEVPNStatus] = [.connected, .connecting, .reasserting]
   private static let settlingStatuses: [NEVPNStatus] = runningStatuses + [.disconnecting]
   private static let stopTimeout: Duration = .seconds(5)
@@ -40,7 +37,6 @@ public enum IPCClient {
   // A `nil` token asks the provider to load the saved token. The identity reference
   // pins the optional device certificate the app displayed. New tokens carry their
   // sign-in settings; saved tokens retain the settings stored with them in Keychain.
-  @MainActor
   public static func start(
     session: any TunnelSessionProtocol,
     token: String?,
@@ -52,7 +48,7 @@ public enum IPCClient {
     if let token {
       options["token"] = token as NSObject
       if let signInSettings {
-        options["signInSettings"] = try encoder.encode(signInSettings) as NSObject
+        options["signInSettings"] = try PropertyListEncoder().encode(signInSettings) as NSObject
       }
     }
     if let identityReference {
@@ -64,7 +60,6 @@ public enum IPCClient {
 
   /// A start that states no intent, as the system's own starts do: the provider derives the
   /// credentials from the keychain and the profile.
-  @MainActor
   public static func start(session: any TunnelSessionProtocol) throws {
     try session.startTunnel(options: nil)
   }
@@ -74,7 +69,6 @@ public enum IPCClient {
   /// `stopTunnel` only asks. The provider is still up for a moment afterwards, so callers
   /// that need it gone rather than going have to wait for the status to follow. Reports
   /// whether there was a running tunnel, so the caller can put back what it took down.
-  @MainActor
   public static func stopIfRunning(session: any TunnelSessionProtocol) async -> Bool {
     let wasRunning = runningStatuses.contains(session.status)
 
@@ -91,99 +85,65 @@ public enum IPCClient {
     return wasRunning
   }
 
-  @MainActor
   public static func signOut(session: any TunnelSessionProtocol) async throws {
-    let message = ProviderMessage.signOut
-    _ = try await request(session: session, message: message)
+    try await request(.signOut, from: session)
 
     session.stopTunnel()
   }
 
-  @MainActor
   public static func stateUpdates(
     session: any TunnelSessionProtocol
   ) -> AsyncStream<TunnelUpdate> {
     session.transport.stateUpdates()
   }
 
-  @MainActor
   public static func resources(session: any TunnelSessionProtocol) async throws -> ResourceList {
-    guard let data = try await request(session: session, message: .getResources) else {
-      throw Error.noIPCData
-    }
-    return try decoder.decode(ResourceList.self, from: data)
+    try await decode(.getResources, from: session)
   }
 
-  @MainActor
   public static func status(session: any TunnelSessionProtocol) async throws -> TunnelStatus {
-    let answer = try await request(session: session, message: .getStatus)
-    guard let data = answer else {
-      throw Error.noIPCData
-    }
-
-    guard let status = try? decoder.decode(TunnelStatus.self, from: data) else {
-      throw Error.decodeIPCDataFailed
-    }
-
-    return status
+    try await decode(.getStatus, from: session)
   }
 
-  @MainActor
   public static func setInternetResourceEnabled(
     session: any TunnelSessionProtocol,
     _ enabled: Bool
   ) async throws {
-    let message = ProviderMessage.setInternetResourceEnabled(enabled)
-    _ = try await request(session: session, message: message)
+    try await request(.setInternetResourceEnabled(enabled), from: session)
   }
 
-  @MainActor
   static func setLogFilter(session: any TunnelSessionProtocol, _ logFilter: String) async throws {
-    let message = ProviderMessage.setLogFilter(logFilter)
-    _ = try await request(session: session, message: message)
+    try await request(.setLogFilter(logFilter), from: session)
   }
 
-  @MainActor
   public static func setAdditionalHostCandidates(
     session: any TunnelSessionProtocol,
     _ ips: [String]
   ) async throws {
-    let message = ProviderMessage.setAdditionalHostCandidates(ips)
-    _ = try await request(session: session, message: message)
+    try await request(.setAdditionalHostCandidates(ips), from: session)
   }
 
-  @MainActor
   static func manualReset(session: any TunnelSessionProtocol) async throws {
-    _ = try await request(session: session, message: .manualReset)
+    try await request(.manualReset, from: session)
   }
 
-  @MainActor
   static func setForceRelayedConnections(
     session: any TunnelSessionProtocol,
     _ enabled: Bool
   ) async throws {
-    let message = ProviderMessage.setForceRelayedConnections(enabled)
-    _ = try await request(session: session, message: message)
+    try await request(.setForceRelayedConnections(enabled), from: session)
   }
 
-  @MainActor
   static func drainFlowLogs(session: any TunnelSessionProtocol) async throws {
-    let message = ProviderMessage.drainFlowLogs
-    _ = try await request(session: session, message: message)
+    try await request(.drainFlowLogs, from: session)
   }
 
-  // MARK: - Low-level IPC operations
-
-  @MainActor
   static func clearLogs(session: any TunnelSessionProtocol) async throws {
-    let message = ProviderMessage.clearLogs
-    _ = try await request(session: session, message: message)
+    try await request(.clearLogs, from: session)
   }
 
-  @MainActor
   static func getLogFolderSize(session: any TunnelSessionProtocol) async throws -> Int64 {
-    let message = ProviderMessage.getLogFolderSize
-    guard let data = try await request(session: session, message: message)
+    guard let data = try await request(.getLogFolderSize, from: session)
     else {
       throw Error.noIPCData
     }
@@ -192,32 +152,32 @@ public enum IPCClient {
     return data.withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
   }
 
-  @MainActor
   static func fetchEncodedFirezoneId(session: any TunnelSessionProtocol) async throws -> String? {
-    guard let data = try await request(session: session, message: .getEncodedFirezoneId)
+    guard let data = try await request(.getEncodedFirezoneId, from: session)
     else { return nil }
     return String(data: data, encoding: .utf8)
   }
 
-  @MainActor
   static func exportLogs(session: any TunnelSessionProtocol, fd: FileDescriptor) async throws {
-    guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
-    let transport = session.transport
     while true {
-      guard let data = try await transport.send(.exportLogs) else { throw Error.noIPCData }
-      guard let chunk = try? decoder.decode(LogChunk.self, from: data) else {
-        throw Error.decodeIPCDataFailed
-      }
-
+      let chunk: LogChunk = try await decode(.exportLogs, from: session)
       try fd.writeAll(chunk.data)
-
-      if chunk.done { break }
+      if chunk.done { return }
     }
   }
 
-  @MainActor
+  private static func decode<Reply: Decodable>(
+    _ message: ProviderMessage, from session: any TunnelSessionProtocol
+  ) async throws -> Reply {
+    guard let data = try await request(message, from: session) else { throw Error.noIPCData }
+    do { return try PropertyListDecoder().decode(Reply.self, from: data) } catch {
+      throw Error.decodeIPCDataFailed
+    }
+  }
+
+  @discardableResult
   private static func request(
-    session: any TunnelSessionProtocol, message: ProviderMessage
+    _ message: ProviderMessage, from session: any TunnelSessionProtocol
   ) async throws -> Data? {
     guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
     return try await session.transport.send(message)

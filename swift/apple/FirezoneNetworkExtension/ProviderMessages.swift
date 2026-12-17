@@ -11,50 +11,68 @@ import os
 #if os(macOS)
   // The listener lives across sessions. A late stop from a previous session
   // must not detach its replacement, or keep the old adapter alive.
-  final class TunnelService: Sendable {
-    static let shared = TunnelService()
-
+  struct TunnelService {
     private struct Session: Sendable {
       weak var adapter: Adapter?
     }
-    private let session = OSAllocatedUnfairLock(initialState: Session())
+    private static let session = OSAllocatedUnfairLock(initialState: Session())
 
-    let updates = TunnelStatePublisher()
+    static let updates = TunnelStatePublisher()
 
-    var adapter: Adapter? { session.withLock { $0.adapter } }
+    static var adapter: Adapter? { session.withLock { $0.adapter } }
 
     static func attach(_ adapter: Adapter) {
-      shared.session.withLock {
-        shared.updates.reset()
+      session.withLock {
+        updates.reset()
         $0.adapter = adapter
       }
     }
 
     static func detach(_ adapter: Adapter) {
-      shared.session.withLock {
+      session.withLock {
         guard $0.adapter === adapter else { return }
         $0.adapter = nil
-        shared.updates.reset()
+        updates.reset()
       }
     }
 
-    func publish(_ update: TunnelUpdate, from adapter: Adapter) throws {
-      try session.withLock {
+    func publish(_ update: TunnelUpdate, from adapter: Adapter) {
+      Self.session.withLock {
         guard $0.adapter === adapter else { return }
-        try updates.publish(update)
+        do { try Self.updates.publish(update) } catch { Log.error(error) }
       }
     }
+
+    // XPC delivers updates immediately and has no pending notifications.
+    func takeUpdates(includeCurrent: Bool) throws -> Data? { nil }
+    func discardAlerts(for resourceId: String) {}
   }
 
   extension ProviderMessages: TunnelMessageHandler {
     func handle(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
-      handle(message, adapter: TunnelService.shared.adapter, completionHandler: reply)
+      handle(message, adapter: TunnelService.adapter, completionHandler: reply)
     }
   }
 #else
-  enum TunnelService {
+  struct TunnelService {
+    private var pending = PendingTunnelUpdates()
+
+    // NetworkExtension routes requests directly to the owning provider.
     static func attach(_ adapter: Adapter) {}
     static func detach(_ adapter: Adapter) {}
+
+    mutating func publish(_ update: TunnelUpdate, from adapter: Adapter) {
+      pending.record(update)
+      TunnelChange.post()
+    }
+
+    mutating func takeUpdates(includeCurrent: Bool) throws -> Data? {
+      try pending.take(includeCurrent: includeCurrent)
+    }
+
+    mutating func discardAlerts(for resourceId: String) {
+      pending.discardAlerts(for: resourceId)
+    }
   }
 #endif
 
@@ -101,16 +119,12 @@ final class ProviderMessages: Sendable {
     case .signOut:
       try Token.delete()
     case .getUpdates(let includeCurrent):
-      #if os(iOS)
-        return try await adapter?.takeUpdates(includeCurrent: includeCurrent)
-      #else
-        return nil
-      #endif
+      return try await adapter?.takeUpdates(includeCurrent: includeCurrent)
     case .getResources:
       guard let adapter else { return nil }
-      return try PropertyListEncoder().encode(await adapter.currentResources())
+      return try PropertyListEncoder().encode(await adapter.resources)
     case .getStatus:
-      return try PropertyListEncoder().encode(await adapter?.tunnelStatus() ?? .disconnected)
+      return try PropertyListEncoder().encode(await adapter?.tunnelStatus ?? .disconnected)
     case .getEncodedFirezoneId:
       guard let rawId = PacketTunnelProvider.firezoneId else {
         Log.error(PacketTunnelProviderError.firezoneIdIsInvalid)

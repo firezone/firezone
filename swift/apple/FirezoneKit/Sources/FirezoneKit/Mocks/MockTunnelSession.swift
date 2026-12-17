@@ -37,6 +37,8 @@
     /// The options of every tunnel start.
     private(set) var starts: [[String: Any]] = []
     private(set) var messages: [ProviderMessage] = []
+    private(set) var stops = 0
+    var simulateEmptyReply = false
     private var lastDisconnectError: (any Error)?
     private var statusObservers: [AsyncStream<NEVPNStatus>.Continuation] = []
 
@@ -72,6 +74,7 @@
     }
 
     func stopTunnel() {
+      stops += 1
       guard [.connected, .connecting, .reasserting].contains(status) else { return }
 
       transition(to: .disconnecting)
@@ -120,6 +123,7 @@
 
     func send(_ message: ProviderMessage) async throws -> Data? {
       messages.append(message)
+      if simulateEmptyReply { return nil }
 
       switch message {
       case .getUpdates:
