@@ -50,9 +50,31 @@
       try await waitUntil { server.activeUserID == nil }
     }
 
-    private func connect(to listener: NSXPCListener) -> NSXPCConnection {
+    @Test("The token comes from the agent on the console")
+    func activeToken() async throws {
+      let listener = NSXPCListener.anonymous()
+      let server = KeychainAgentServer(listener: listener)
+      defer { listener.invalidate() }
+
+      #expect(throws: KeychainAgentError.self) { try server.activeToken() }
+
+      let signedIn = connect(to: listener, token: Token("the-token"))
+      let signedOut = connect(to: listener)
+      try await setActive(true, on: signedOut)
+      #expect(try server.activeToken() == nil)
+
+      try await setActive(true, on: signedIn)
+      #expect(try server.activeToken()?.description == "the-token")
+
+      signedIn.invalidate()
+      signedOut.invalidate()
+    }
+
+    private func connect(to listener: NSXPCListener, token: Token? = nil) -> NSXPCConnection {
       let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
       connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentXPC.self)
+      connection.exportedInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
+      connection.exportedObject = FakeAgent(token: token)
       connection.resume()
       return connection
     }
@@ -69,5 +91,19 @@
     private func waitUntil(_ condition: () -> Bool) async throws {
       while !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }
+  }
+
+  private final class FakeAgent: NSObject, KeychainAgentTokenXPC, Sendable {
+    private let stored: Token?
+
+    init(token: Token?) { stored = token }
+
+    func token(reply: @escaping @Sendable (Data?) -> Void) {
+      reply(stored.flatMap { try? PropertyListEncoder().encode($0) })
+    }
+
+    func saveToken(_ token: Data, reply: @escaping @Sendable (Bool) -> Void) { reply(true) }
+
+    func deleteToken(reply: @escaping @Sendable (Bool) -> Void) { reply(true) }
   }
 #endif

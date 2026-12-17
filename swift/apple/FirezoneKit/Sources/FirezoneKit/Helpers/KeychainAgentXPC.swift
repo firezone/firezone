@@ -14,12 +14,26 @@
     func setActive(_ active: Bool, reply: @escaping @Sendable () -> Void)
   }
 
+  /// Exported by the keychain agent to the extension: the token in the keychain of the
+  /// agent's user, encoded as a property list.
+  @objc public protocol KeychainAgentTokenXPC {
+    func token(reply: @escaping @Sendable (Data?) -> Void)
+    func saveToken(_ token: Data, reply: @escaping @Sendable (Bool) -> Void)
+    func deleteToken(reply: @escaping @Sendable (Bool) -> Void)
+  }
+
+  public enum KeychainAgentError: Error {
+    case noActiveSession
+    case agentFailed
+  }
+
   /// The extension's side: tracks the connected keychain agents and which of them
   /// runs in the session on the console.
   public final class KeychainAgentServer: NSObject, NSXPCListenerDelegate, KeychainAgentXPC,
     @unchecked Sendable
   {
     private struct Agent {
+      let connection: NSXPCConnection
       let userID: uid_t
       var isActive = false
     }
@@ -50,6 +64,25 @@
       state.withLockUnchecked { state in state.active.flatMap { state.agents[$0]?.userID } }
     }
 
+    /// The token of the user on the console, `nil` if they have none.
+    public func activeToken() throws -> Token? {
+      let encoded = try callActiveAgent { $0.token(reply: $1) }
+      return try encoded.map { try PropertyListDecoder().decode(Token.self, from: $0) }
+    }
+
+    public func saveActiveToken(_ token: Token) throws {
+      let encoded = try PropertyListEncoder().encode(token)
+      guard try callActiveAgent({ $0.saveToken(encoded, reply: $1) }) else {
+        throw KeychainAgentError.agentFailed
+      }
+    }
+
+    public func deleteActiveToken() throws {
+      guard try callActiveAgent({ $0.deleteToken(reply: $1) }) else {
+        throw KeychainAgentError.agentFailed
+      }
+    }
+
     public func listener(
       _ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection
     ) -> Bool {
@@ -57,11 +90,12 @@
       let userID = connection.effectiveUserIdentifier
       connection.exportedInterface = NSXPCInterface(with: KeychainAgentXPC.self)
       connection.exportedObject = self
+      connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
       connection.invalidationHandler = { [weak self] in
         Log.info("Keychain agent of uid \(userID) disconnected")
         self?.update(id) { $0 = nil }
       }
-      state.withLockUnchecked { $0.agents[id] = Agent(userID: userID) }
+      state.withLockUnchecked { $0.agents[id] = Agent(connection: connection, userID: userID) }
       Log.info("Keychain agent of uid \(userID) connected")
       connection.resume()
       return true
@@ -94,14 +128,48 @@
       guard changed else { return }
       Log.info(userID.map { "Active login session: uid \($0)" } ?? "No active login session")
     }
+
+    /// Calls the agent on the console and waits for its reply. At login, the tunnel can
+    /// start before the agent has connected, so it gets a few seconds to do so.
+    private func callActiveAgent<Reply: Sendable>(
+      _ call: (any KeychainAgentTokenXPC, @escaping @Sendable (Reply) -> Void) -> Void
+    ) throws -> Reply {
+      let deadline = ContinuousClock.now + .seconds(5)
+      var connection = activeConnection()
+      while connection == nil, ContinuousClock.now < deadline {
+        Thread.sleep(forTimeInterval: 0.1)
+        connection = activeConnection()
+      }
+      guard let connection else { throw KeychainAgentError.noActiveSession }
+
+      let result = OSAllocatedUnfairLock<Result<Reply, any Error>?>(initialState: nil)
+      let proxy = connection.synchronousRemoteObjectProxyWithErrorHandler { error in
+        result.withLock { $0 = .failure(error) }
+      }
+      guard let agent = proxy as? any KeychainAgentTokenXPC else {
+        throw KeychainAgentError.agentFailed
+      }
+      call(agent) { reply in result.withLock { $0 = .success(reply) } }
+
+      guard let result = result.withLock({ $0 }) else { throw KeychainAgentError.agentFailed }
+      return try result.get()
+    }
+
+    private func activeConnection() -> NSXPCConnection? {
+      state.withLockUnchecked { state in state.active.flatMap { state.agents[$0]?.connection } }
+    }
   }
 
   /// The keychain agent's side: a connection to the extension, not yet resumed.
-  public func keychainAgentConnection() -> NSXPCConnection {
+  public func keychainAgentConnection(exporting tokens: any KeychainAgentTokenXPC)
+    -> NSXPCConnection
+  {
     let connection = NSXPCConnection(
       machServiceName: BundleHelper.appGroupId, options: .privileged)
     connection.setCodeSigningRequirement(Peer.tunnel.requirement)
     connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentXPC.self)
+    connection.exportedInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
+    connection.exportedObject = tokens
     return connection
   }
 

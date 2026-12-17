@@ -7,8 +7,8 @@
 import AppKit
 import FirezoneKit
 
-/// Keeps a connection to the extension and reports whether this login session is
-/// the one on the console.
+/// Keeps a connection to the extension, reports whether this login session is the one
+/// on the console, and hands the extension the token from this user's keychain.
 ///
 /// The extension can trust that report: it only accepts connections signed as this
 /// agent, it takes the user of a connection from the kernel rather than from the
@@ -19,6 +19,7 @@ import FirezoneKit
 final class KeychainAgent: NSObject, NSApplicationDelegate {
   private static let initialRetryDelay: Duration = .milliseconds(200)
 
+  private let token = UserToken()
   private var connection: NSXPCConnection?
   private var retryDelay = initialRetryDelay
   private var isActive = KeychainAgent.sessionIsOnConsole()
@@ -45,7 +46,7 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
   }
 
   private func connect() {
-    let connection = keychainAgentConnection()
+    let connection = keychainAgentConnection(exporting: token)
     let id = ObjectIdentifier(connection)
     // The extension may not be running yet, or may be replaced or restart. A new
     // connection reports the current state again.
@@ -86,6 +87,42 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
   nonisolated private static func sessionIsOnConsole() -> Bool {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
     return session[kCGSessionOnConsoleKey as String] as? Bool ?? false
+  }
+}
+
+/// The token in the keychain of the user this agent runs as.
+final class UserToken: NSObject, KeychainAgentTokenXPC {
+  func token(reply: @escaping @Sendable (Data?) -> Void) {
+    do {
+      let token = try Token.loadForUser()
+      Log.info("The tunnel asked for the token, " + (token == nil ? "there is none" : "found it"))
+      reply(try token.map { try PropertyListEncoder().encode($0) })
+    } catch {
+      Log.error(error)
+      reply(nil)
+    }
+  }
+
+  func saveToken(_ token: Data, reply: @escaping @Sendable (Bool) -> Void) {
+    do {
+      try PropertyListDecoder().decode(Token.self, from: token).saveForUser()
+      Log.info("Saved the token the tunnel handed over")
+      reply(true)
+    } catch {
+      Log.error(error)
+      reply(false)
+    }
+  }
+
+  func deleteToken(reply: @escaping @Sendable (Bool) -> Void) {
+    do {
+      try Token.deleteForUser()
+      Log.info("Deleted the token at the tunnel's request")
+      reply(true)
+    } catch {
+      Log.error(error)
+      reply(false)
+    }
   }
 }
 

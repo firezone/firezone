@@ -7,7 +7,7 @@
 
 import Foundation
 
-public struct Token: CustomStringConvertible, Sendable {
+public struct Token: Codable, CustomStringConvertible, Sendable {
   #if DEBUG
     private static let label = "Firezone token (debug)"
     private static let account = "1 (debug)"
@@ -105,3 +105,50 @@ public struct Token: CustomStringConvertible, Sendable {
     return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
   }
 }
+
+#if os(macOS)
+  /// On macOS, the token lives in the keychain of the macOS user who signed in, where the
+  /// app and the keychain agent share it through the app group. `save()`, `load()` and
+  /// `delete()` reach the machine-wide item older versions kept in the System keychain.
+  extension Token {
+    private static var userQuery: [CFString: Any] {
+      query.merging([
+        kSecClass: kSecClassGenericPassword,
+        kSecUseDataProtectionKeychain: true,
+        kSecAttrAccessGroup: BundleHelper.appGroupId,
+      ]) { (_, new) in new }
+    }
+
+    public func saveForUser() throws {
+      try Token.deleteForUser()
+
+      var query = Token.userQuery
+      query[kSecValueData] = data
+      query[kSecAttrGeneric] = try signInSettings.map { try PropertyListEncoder().encode($0) }
+      let status = SecItemAdd(query as CFDictionary, nil)
+      guard status == errSecSuccess else {
+        throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
+      }
+    }
+
+    public static func loadForUser() throws -> Token? {
+      var query = userQuery
+      query[kSecReturnData] = true
+      query[kSecReturnAttributes] = true
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+      if status == errSecItemNotFound { return nil }
+      guard status == errSecSuccess, let attributes = result as? [String: Any] else {
+        throw KeychainError.appleSecError(call: "SecItemCopyMatching", status: status)
+      }
+      return try Token(keychainAttributes: attributes)
+    }
+
+    public static func deleteForUser() throws {
+      let status = SecItemDelete(userQuery as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
+      }
+    }
+  }
+#endif
