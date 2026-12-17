@@ -423,10 +423,13 @@ jobs:
           $cmd = "$env:SystemRoot\SysWOW64\cmd.exe"
           $exe = "$env:ProgramFiles\Firezone\Firezone.exe"
           & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd"
-          if ($LASTEXITCODE -ne 0) { throw "install.cmd exited with $LASTEXITCODE" }
-          if (-not (Test-Path $exe)) { throw "$exe is missing after install.cmd" }
+          if ($LASTEXITCODE -ne 87) { throw "install.cmd without arguments exited with $LASTEXITCODE" }
+          if (Test-Path $exe) { throw "install.cmd without arguments installed $exe" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /enableupdates
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd /enableupdates exited with $LASTEXITCODE" }
+          if (-not (Test-Path $exe)) { throw "$exe is missing after install.cmd /enableupdates" }
           $policy = "HKLM:\Software\Policies\Firezone"
-          if ((Get-ItemProperty $policy).checkForUpdates -ne 1) { throw "checkForUpdates is not 1 after install.cmd" }
+          if ((Get-ItemProperty $policy).checkForUpdates -ne 1) { throw "checkForUpdates is not 1 after install.cmd /enableupdates" }
           & $cmd /c "$env:RUNNER_TEMP\intune\uninstall.cmd"
           if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited with $LASTEXITCODE" }
           if (Test-Path $exe) { throw "$exe is still present after uninstall.cmd" }
