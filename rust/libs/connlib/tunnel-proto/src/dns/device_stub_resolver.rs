@@ -62,7 +62,7 @@ pub(crate) enum Event {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
-        query: dns_types::Query,
+        max_len: dns_types::MaxUdpResponseLen,
         response: dns_types::Response,
     },
 }
@@ -261,7 +261,7 @@ impl DeviceStubResolver {
                 local: pending.local,
                 remote: pending.remote,
                 transport: pending.transport,
-                query: pending.query,
+                max_len: pending.query.max_udp_response_len(),
             });
         }
     }
@@ -575,7 +575,7 @@ mod tests {
         let [Event::SendResponse { response, .. }] = events.as_slice() else {
             panic!("unexpected events: {events:?}")
         };
-        let bytes = response.clone().into_bytes(u16::MAX);
+        let bytes = response.clone().into_tcp_bytes();
         let response = dns_types::Response::parse(&bytes).unwrap();
         let listed = response.records().count();
         assert!(!response.truncated());

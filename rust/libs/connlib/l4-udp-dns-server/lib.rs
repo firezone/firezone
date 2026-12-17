@@ -51,6 +51,7 @@ impl Server {
     pub fn send_response(
         &mut self,
         to: SocketAddr,
+        max_len: dns_types::MaxUdpResponseLen,
         response: dns_types::Response,
     ) -> io::Result<()> {
         let udp_socket = self
@@ -60,10 +61,7 @@ impl Server {
 
         self.sending_udp_responses.push(
             async move {
-                // TODO: Make this limit configurable.
-                // The current 1200 are conservative and should be safe for the public Internet and our WireGuard tunnel.
-                // Worst-case, the client will re-query over TCP.
-                let payload = response.into_bytes(1200);
+                let payload = response.into_udp_bytes(max_len);
 
                 udp_socket
                     .send_to(&payload, to)
@@ -197,7 +195,11 @@ mod tests {
                 let query = poll_fn(|cx| server.poll(cx)).await.unwrap();
 
                 server
-                    .send_response(query.remote, dns_types::Response::no_error(&query.message))
+                    .send_response(
+                        query.remote,
+                        query.message.max_udp_response_len(),
+                        dns_types::Response::no_error(&query.message),
+                    )
                     .unwrap();
             }
         });
@@ -233,7 +235,11 @@ mod tests {
                 let query = poll_fn(|cx| server.poll(cx)).await.unwrap();
 
                 server
-                    .send_response(query.remote, dns_types::Response::no_error(&query.message))
+                    .send_response(
+                        query.remote,
+                        query.message.max_udp_response_len(),
+                        dns_types::Response::no_error(&query.message),
+                    )
                     .unwrap();
             }
         });

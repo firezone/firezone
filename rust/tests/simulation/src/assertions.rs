@@ -1148,7 +1148,7 @@ fn assert_correct_src_and_dst_ips(
 
 fn assert_udp_dns_response_fits(client_sent_query: &IpPacket, client_received_response: &IpPacket) {
     let query = dns_types::Query::parse(client_sent_query.as_udp().unwrap().payload()).unwrap();
-    let max_len = usize::from(query.max_udp_response_len());
+    let max_len = usize::from(query.max_udp_response_len().get());
     let len = client_received_response.as_udp().unwrap().payload().len();
 
     if len > max_len {

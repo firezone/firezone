@@ -13,6 +13,7 @@ use domain::{
     dep::octseq::OctetsInto,
     rdata::AllRecordData,
 };
+use ip_packet::MAX_UDP_PAYLOAD;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -27,6 +28,21 @@ pub mod prelude {
 pub const MAX_NAME_LEN: usize = domain::base::Name::MAX_LEN;
 
 pub type RecordType = domain::base::iana::Rtype;
+
+/// The largest UDP response the sender of a query accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxUdpResponseLen(u16);
+
+impl MaxUdpResponseLen {
+    #[cfg(test)]
+    fn new(len: u16) -> Self {
+        Self(len)
+    }
+
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
 
 pub type DomainNameRef<'a> = domain::base::Name<&'a [u8]>;
 pub type Record<'a> =
@@ -146,12 +162,15 @@ impl Query {
     /// The largest UDP response the sender of this query accepts.
     ///
     /// That is 512 bytes without EDNS (RFC 1035) and the advertised UDP payload size, but at least 512 bytes, with it (RFC 6891).
-    pub fn max_udp_response_len(&self) -> u16 {
+    /// It is capped at [`MAX_UDP_PAYLOAD`], the most we can send through the tunnel.
+    pub fn max_udp_response_len(&self) -> MaxUdpResponseLen {
         const MIN: u16 = 512;
 
-        self.inner
-            .opt()
-            .map_or(MIN, |opt| opt.udp_payload_size().max(MIN))
+        let len = self.inner.opt().map_or(MIN, |opt| {
+            opt.udp_payload_size().clamp(MIN, MAX_UDP_PAYLOAD)
+        });
+
+        MaxUdpResponseLen(len)
     }
 
     pub fn is_standard_query(&self) -> bool {
@@ -329,11 +348,19 @@ impl Response {
         })
     }
 
-    /// Serializes this response into a byte slice.
+    /// Serializes this response for sending over UDP.
     ///
-    /// The `max_len` parameter specifies the maximum size of the payload.
     /// In case the payload is bigger than `max_len`, it will be truncated and the TC bit in the header will be set.
-    pub fn into_bytes(mut self, max_len: u16) -> Vec<u8> {
+    pub fn into_udp_bytes(self, max_len: MaxUdpResponseLen) -> Vec<u8> {
+        self.into_bytes(max_len.0)
+    }
+
+    /// Serializes this response for sending over TCP or HTTP, truncating it only above 64 KiB.
+    pub fn into_tcp_bytes(self) -> Vec<u8> {
+        self.into_bytes(u16::MAX)
+    }
+
+    fn into_bytes(mut self, max_len: u16) -> Vec<u8> {
         let qid = self.inner.header().id();
 
         let len = self.inner.as_slice().len();
@@ -682,7 +709,7 @@ mod tests {
             ))
             .build();
 
-        let bytes = response.into_bytes(1000);
+        let bytes = response.into_udp_bytes(MaxUdpResponseLen::new(1000));
 
         let parsed_response = Response::parse(&bytes).unwrap();
 
@@ -709,13 +736,12 @@ mod tests {
             Query::parse(builder.as_slice()).unwrap()
         };
 
-        assert_eq!(
-            Query::new(domain.clone(), RecordType::A).max_udp_response_len(),
-            512
-        );
-        assert_eq!(query_with_payload_size(0).max_udp_response_len(), 512);
-        assert_eq!(query_with_payload_size(1232).max_udp_response_len(), 1232);
-        assert_eq!(query_with_payload_size(4096).max_udp_response_len(), 4096);
+        let max_len = |query: Query| query.max_udp_response_len().get();
+
+        assert_eq!(max_len(Query::new(domain.clone(), RecordType::A)), 512);
+        assert_eq!(max_len(query_with_payload_size(0)), 512);
+        assert_eq!(max_len(query_with_payload_size(1000)), 1000);
+        assert_eq!(max_len(query_with_payload_size(4096)), MAX_UDP_PAYLOAD);
     }
 
     #[test]

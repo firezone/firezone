@@ -259,6 +259,6 @@ mod tests {
     }
 
     fn on_the_wire(response: Response) -> Response {
-        Response::parse(&response.into_bytes(u16::MAX)).unwrap()
+        Response::parse(&response.into_tcp_bytes()).unwrap()
     }
 }

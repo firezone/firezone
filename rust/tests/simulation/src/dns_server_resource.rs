@@ -6,7 +6,7 @@ use std::{
 
 use dns_types::ResponseCode;
 use dns_types::prelude::*;
-use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, UdpSlice};
+use ip_packet::{IpPacket, UdpSlice};
 use jiff::Timestamp;
 
 use super::dns_records::DnsRecords;
@@ -148,7 +148,7 @@ impl UdpDnsServerResource {
             let query = dns_types::Query::parse(udp.payload()).unwrap();
 
             let response = handle_dns_query(&query, global_dns_records);
-            let response_bytes = response.into_bytes(MAX_UDP_PAYLOAD);
+            let response_bytes = response.into_udp_bytes(query.max_udp_response_len());
 
             self.outbound_packets.push_back(
                 ip_packet::make::udp_packet(
