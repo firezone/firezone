@@ -801,16 +801,18 @@
 			);
 			inputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/FirezoneKeychainAgent.app",
+				"$(SRCROOT)/Firezone/LaunchAgents/dev.firezone.firezone.keychain-agent.plist.template",
 			);
 			name = "Bundle keychain agent";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LoginItems/FirezoneKeychainAgent.app",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/$(PRODUCT_BUNDLE_IDENTIFIER).keychain-agent.plist",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nif [ \"${PLATFORM_NAME}\" != \"macosx\" ]; then\n  exit 0\nfi\nagent_dir=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LoginItems\"\nagent_dst=\"${agent_dir}/FirezoneKeychainAgent.app\"\nmkdir -p \"${agent_dir}\"\nrm -rf \"${agent_dst}\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/FirezoneKeychainAgent.app\" \"${agent_dst}\"\n";
+			shellScript = "set -eu\nif [ \"${PLATFORM_NAME}\" != \"macosx\" ]; then\n  exit 0\nfi\nagent_dir=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LoginItems\"\nagent_dst=\"${agent_dir}/FirezoneKeychainAgent.app\"\nplist_template=\"${SRCROOT}/Firezone/LaunchAgents/dev.firezone.firezone.keychain-agent.plist.template\"\nplist_dir=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents\"\nplist_dst=\"${plist_dir}/${PRODUCT_BUNDLE_IDENTIFIER}.keychain-agent.plist\"\nmkdir -p \"${agent_dir}\" \"${plist_dir}\"\nrm -rf \"${agent_dst}\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/FirezoneKeychainAgent.app\" \"${agent_dst}\"\n/usr/bin/sed \"s#__PRODUCT_BUNDLE_IDENTIFIER__#${PRODUCT_BUNDLE_IDENTIFIER}#g\" \"${plist_template}\" > \"${plist_dst}\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
