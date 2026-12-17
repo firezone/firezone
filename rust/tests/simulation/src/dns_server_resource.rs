@@ -177,9 +177,9 @@ fn handle_dns_query(
     let domain = query.domain().to_vec();
 
     let records = global_dns_records
-        .domain_records_iter(&domain)
-        .filter(|r| r.rtype() == query.qtype())
-        .map(|rdata| (domain.clone(), TTL, rdata));
+        .answer(&domain, query.qtype())
+        .into_iter()
+        .map(|(owner, rdata)| (owner, TTL, rdata));
 
     dns_types::ResponseBuilder::for_query(query, ResponseCode::NOERROR)
         .with_records(records)
