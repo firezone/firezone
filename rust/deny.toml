@@ -89,8 +89,6 @@ feature-depth = 1
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-    "RUSTSEC-2024-0370", # `proc-macro-error` is unmaintained
-
     "RUSTSEC-2024-0436", # paste, See #8387
 
     # `ttf-parser` only draws the titlebar text of winit's Wayland window decorations, which Freya pulls in.
