@@ -425,10 +425,12 @@ jobs:
           & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd"
           if ($LASTEXITCODE -ne 0) { throw "install.cmd exited with $LASTEXITCODE" }
           if (-not (Test-Path $exe)) { throw "$exe is missing after install.cmd" }
+          $policy = "HKLM:\Software\Policies\Firezone"
+          if ((Get-ItemProperty $policy).checkForUpdates -ne 1) { throw "checkForUpdates is not 1 after install.cmd" }
           & $cmd /c "$env:RUNNER_TEMP\intune\uninstall.cmd"
           if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited with $LASTEXITCODE" }
           if (Test-Path $exe) { throw "$exe is still present after uninstall.cmd" }
-          $policy = "HKLM:\Software\Policies\Firezone"
+          if ($null -ne (Get-ItemProperty $policy -ErrorAction SilentlyContinue).checkForUpdates) { throw "checkForUpdates is still set after uninstall.cmd" }
           & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /disableupdates
           if ($LASTEXITCODE -ne 0) { throw "install.cmd /disableupdates exited with $LASTEXITCODE" }
           if ((Get-ItemProperty $policy).checkForUpdates -ne 0) { throw "checkForUpdates is not 0 after install.cmd /disableupdates" }
