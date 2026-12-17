@@ -36,7 +36,7 @@
 
     /// The options of every tunnel start.
     private(set) var starts: [[String: Any]] = []
-    private(set) var messages: [ProviderMessage] = []
+    private(set) var messages: [IPCMessage] = []
     private(set) var stops = 0
     var simulateEmptyReply = false
     private var lastDisconnectError: (any Error)?
@@ -128,7 +128,7 @@
       }
     #endif
 
-    func send(_ message: ProviderMessage) async throws -> Data? {
+    func send(_ message: IPCMessage) async throws -> Data? {
       messages.append(message)
       if simulateEmptyReply { return nil }
 

@@ -10,7 +10,7 @@ import Foundation
 /// The session selects XPC on macOS and NetworkExtension provider messages on iOS.
 @MainActor
 public protocol IPCTransport {
-  func send(_ message: ProviderMessage) async throws -> Data?
+  func send(_ message: IPCMessage) async throws -> Data?
 
   /// Delivers current values on subscription, then individual changes.
   func tunnelUpdates() -> AsyncStream<TunnelUpdate>
@@ -65,7 +65,7 @@ public protocol IPCTransport {
   struct ProviderMessageTransport: IPCTransport {
     let sendMessage: (Data, @escaping @Sendable (Data?) -> Void) throws -> Void
 
-    func send(_ message: ProviderMessage) async throws -> Data? {
+    func send(_ message: IPCMessage) async throws -> Data? {
       let data = try PropertyListEncoder().encode(message)
       return try await withCheckedThrowingContinuation { continuation in
         do {

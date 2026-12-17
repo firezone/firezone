@@ -18,7 +18,7 @@
         listener: listener,
         handle: { message, reply in
           guard
-            let request = try? PropertyListDecoder().decode(ProviderMessage.self, from: message)
+            let request = try? PropertyListDecoder().decode(IPCMessage.self, from: message)
           else { return reply(nil) }
           if case .signOut = request { return reply(nil) }
           reply(message)
@@ -41,7 +41,7 @@
       }
 
       let data = try #require(try await transport.send(.setLogFilter("trace")))
-      let request = try PropertyListDecoder().decode(ProviderMessage.self, from: data)
+      let request = try PropertyListDecoder().decode(IPCMessage.self, from: data)
       guard case .setLogFilter("trace") = request else {
         Issue.record("Unexpected message")
         return

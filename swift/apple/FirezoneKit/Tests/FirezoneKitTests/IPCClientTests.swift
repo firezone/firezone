@@ -39,9 +39,9 @@ struct IPCClientTests {
   #if os(iOS)
     @Test("The app reads from the provider on every signal")
     func providerStream() async throws {
-      var requests: [ProviderMessage] = []
+      var requests: [IPCMessage] = []
       let transport = ProviderMessageTransport { data, reply in
-        let message = try PropertyListDecoder().decode(ProviderMessage.self, from: data)
+        let message = try PropertyListDecoder().decode(IPCMessage.self, from: data)
         requests.append(message)
         reply(try PropertyListEncoder().encode([TunnelUpdate.logStreaming(true)]))
       }

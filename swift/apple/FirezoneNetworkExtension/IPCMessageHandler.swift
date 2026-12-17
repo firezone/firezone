@@ -1,5 +1,5 @@
 //
-//  ProviderMessageHandler.swift
+//  IPCMessageHandler.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
@@ -18,7 +18,7 @@ import os
     }
     private static let session = OSAllocatedUnfairLock(initialState: Session())
 
-    private static let handler = ProviderMessageHandler()
+    private static let handler = IPCMessageHandler()
 
     static let server = TunnelXPCServer(
       handle: { message, reply in
@@ -54,11 +54,11 @@ import os
 #endif
 
 /// Answers app and CLI requests on both platforms.
-final class ProviderMessageHandler: Sendable {
+final class IPCMessageHandler: Sendable {
   func handle(
     _ message: Data, adapter: Adapter?, completionHandler: @escaping @Sendable (Data?) -> Void
   ) {
-    guard let request = try? PropertyListDecoder().decode(ProviderMessage.self, from: message)
+    guard let request = try? PropertyListDecoder().decode(IPCMessage.self, from: message)
     else {
       Log.debug("Ignoring an unknown app message")
       return completionHandler(nil)
@@ -74,7 +74,7 @@ final class ProviderMessageHandler: Sendable {
     }
   }
 
-  private func reply(to request: ProviderMessage, adapter: Adapter?) async throws -> Data? {
+  private func reply(to request: IPCMessage, adapter: Adapter?) async throws -> Data? {
     switch request {
     case .setInternetResourceEnabled(let enabled):
       await adapter?.setInternetResourceEnabled(enabled)

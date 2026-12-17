@@ -17,7 +17,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private var logCleanupTask: CancellableTask?
 
   #if os(iOS)
-    private let messageHandler = ProviderMessageHandler()
+    private let messageHandler = IPCMessageHandler()
 
     override init() {
       Self.prepareProcess()

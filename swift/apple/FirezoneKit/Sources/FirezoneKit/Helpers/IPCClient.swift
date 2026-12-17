@@ -172,7 +172,7 @@ public enum IPCClient {
   #endif
 
   private static func decode<Reply: Decodable>(
-    _ message: ProviderMessage, from session: any TunnelSessionProtocol
+    _ message: IPCMessage, from session: any TunnelSessionProtocol
   ) async throws -> Reply {
     guard let data = try await request(message, from: session) else { throw Error.noIPCData }
     do { return try decoder.decode(Reply.self, from: data) } catch {
@@ -182,7 +182,7 @@ public enum IPCClient {
 
   @discardableResult
   private static func request(
-    _ message: ProviderMessage, from session: any TunnelSessionProtocol
+    _ message: IPCMessage, from session: any TunnelSessionProtocol
   ) async throws -> Data? {
     guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
     return try await session.transport.send(message)

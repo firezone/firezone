@@ -1051,28 +1051,28 @@ struct ConfigurationTests {
   }
 }
 
-// MARK: - ProviderMessage Codable Tests
+// MARK: - IPCMessage Codable Tests
 
-@Suite("ProviderMessage Codable Tests")
-struct ProviderMessageCodableTests {
+@Suite("IPCMessage Codable Tests")
+struct IPCMessageCodableTests {
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
   @Test(
     "Commands round-trip through JSON and the IPC property list",
     arguments: [
-      ProviderMessage.getUpdates,
+      IPCMessage.getUpdates,
       .setInternetResourceEnabled(true), .setForceRelayedConnections(true),
       .setLogFilter("debug,connlib=trace"),
       .setAdditionalHostCandidates(["192.0.2.1", "2001:db8::1"]),
       .signOut, .clearLogs, .getLogFolderSize, .getEncodedFirezoneId,
       .drainFlowLogs, .getResources, .getStatus, .manualReset,
     ])
-  func roundTrip(_ message: ProviderMessage) throws {
+  func roundTrip(_ message: IPCMessage) throws {
     let json = try encoder.encode(message)
-    #expect(try decoder.decode(ProviderMessage.self, from: json) == message)
+    #expect(try decoder.decode(IPCMessage.self, from: json) == message)
     let data = try PropertyListEncoder().encode(message)
-    #expect(try PropertyListDecoder().decode(ProviderMessage.self, from: data) == message)
+    #expect(try PropertyListDecoder().decode(IPCMessage.self, from: data) == message)
   }
 
   @Test("Unknown message type fails to decode")
@@ -1080,7 +1080,7 @@ struct ProviderMessageCodableTests {
     let data = try encoder.encode(["type": "getResourceList"])
 
     #expect(throws: DecodingError.self) {
-      try decoder.decode(ProviderMessage.self, from: data)
+      try decoder.decode(IPCMessage.self, from: data)
     }
   }
 }

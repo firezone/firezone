@@ -1,5 +1,5 @@
 //
-//  ProviderMessage.swift
+//  IPCMessage.swift
 //  (c) 2024 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
@@ -7,7 +7,7 @@
 import Foundation
 
 /// A request from the app or CLI to the tunnel extension.
-public enum ProviderMessage: Codable, Equatable, Sendable {
+public enum IPCMessage: Codable, Equatable, Sendable {
   /// iOS reads the current values and any unread resource failures after a signal.
   case getUpdates
   case setInternetResourceEnabled(Bool)

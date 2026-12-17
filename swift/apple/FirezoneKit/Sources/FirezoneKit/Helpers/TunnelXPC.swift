@@ -139,7 +139,7 @@
       self.connect = connect
     }
 
-    func send(_ message: ProviderMessage) async throws -> Data? {
+    func send(_ message: IPCMessage) async throws -> Data? {
       let data = try PropertyListEncoder().encode(message)
       return try await call { $0.send(data, reply: $1) }
     }
