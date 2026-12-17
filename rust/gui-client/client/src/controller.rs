@@ -575,7 +575,10 @@ impl<I: GuiIntegration> Controller<I> {
                         auth_url: Some(defaults.auth_url),
                         api_url: Some(defaults.api_url),
                         log_filter: None,
+                        #[cfg(target_os = "windows")]
                         install_updates: Some(defaults.install_updates),
+                        #[cfg(not(target_os = "windows"))]
+                        install_updates: None,
                     },
                 )
                 .await?;
@@ -2859,6 +2862,7 @@ mod tests {
             api_url: Url::parse("wss://canned.api.example.com/").unwrap(),
             log_filter: "trace".to_owned(),
             additional_host_candidates: Vec::default(),
+            #[cfg(target_os = "windows")]
             install_updates: true,
         }
     }
