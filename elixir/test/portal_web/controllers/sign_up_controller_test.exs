@@ -327,7 +327,7 @@ defmodule PortalWeb.SignUpControllerTest do
       email = "concurrent-#{System.unique_integer([:positive])}@example.com"
       test_pid = self()
       customer = Stripe.customer_object("cus_concurrent", "Identity Corp", email)
-      [{_, _, _, subscription}] = Stripe.mock_create_subscription_endpoint()
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_concurrent", 1)
 
       # A request reaching Stripe has already passed the "account exists?" check.
       # Hold each one there so the test controls when they proceed.
@@ -345,6 +345,9 @@ defmodule PortalWeb.SignUpControllerTest do
 
             ["v1", "subscriptions"] ->
               subscription
+
+            ["v1", "products", _id] ->
+              product
           end
 
         conn

@@ -9,6 +9,39 @@ defmodule Portal.Billing.EventHandlerTest do
   import ExUnit.CaptureLog
   import Portal.AccountFixtures
 
+  describe "subscription_attrs/1" do
+    test "builds the plan attributes the subscription's webhook applies" do
+      trial_end = System.os_time(:second) + 3600
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_attrs", 1)
+      subscription = %{subscription | "status" => "trialing", "trial_end" => trial_end}
+
+      Stripe.stub(Stripe.fetch_product_endpoint(product))
+
+      assert {:ok, attrs} = EventHandler.subscription_attrs(subscription)
+
+      assert attrs.metadata.stripe["subscription_id"] == subscription["id"]
+      assert attrs.metadata.stripe["subscription_status"] == "trialing"
+      assert attrs.metadata.stripe["product_name"] == "Starter"
+      assert attrs.metadata.stripe["trial_ends_at"] == DateTime.from_unix!(trial_end)
+      assert attrs.metadata.stripe["add_ons"] == []
+      assert attrs.limits["users_count"] == 6
+      assert attrs.limits["sites_count"] == 10
+      refute Map.has_key?(attrs.limits, "monthly_active_users_count")
+      refute Map.has_key?(attrs, :is_disabled)
+      refute Map.has_key?(attrs, :disabled_reason)
+    end
+
+    test "returns an error when the product cannot be fetched" do
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_attrs", 1)
+
+      Stripe.stub([{"GET", "/v1/products/#{product["id"]}", 500, %{"error" => "Server error"}}])
+
+      capture_log(fn ->
+        assert {:error, :retry_later} = EventHandler.subscription_attrs(subscription)
+      end)
+    end
+  end
+
   describe "handle_event/1 for invoice.finalized" do
     test "retries the event when the YC deal cap check fails" do
       Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
