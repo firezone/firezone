@@ -521,6 +521,10 @@ impl DoHUrl {
         }
     }
 
+    pub fn is_known_provider(&self) -> bool {
+        matches!(self.0, InnerUrl::KnownProvider(_))
+    }
+
     pub fn port(&self) -> u16 {
         match &self.0 {
             InnerUrl::KnownProvider(_) => 443,

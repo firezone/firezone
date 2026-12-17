@@ -947,10 +947,11 @@ impl ClientState {
             },
             otel::attr::dns_question_type(response.query.qtype()),
             otel::attr::network_transport(response.transport),
+            otel::attr::dns_upstream(&response.server),
         ];
         match &response.message {
             Ok(message) => attributes.push(otel::attr::dns_response_code(message.response_code())),
-            Err(e) => attributes.push(otel_attributes::first_io_error_as_error_type(e)),
+            Err(e) => attributes.push(otel::attr::dns_lookup_error_type(e)),
         }
         self.dns_lookup_duration.record(
             now.duration_since(response.started_at).as_secs_f64(),
