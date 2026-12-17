@@ -15,6 +15,7 @@ public protocol IPCTransport {
 }
 
 #if os(iOS)
+  import Darwin
   import UIKit
 
   /// A Darwin notification is an unauthenticated hint. Only the provider can supply data.
@@ -29,10 +30,11 @@ public protocol IPCTransport {
 
     @MainActor
     static func notifications() -> AsyncStream<TunnelChange> {
-      AsyncStream { stream in
+      AsyncStream(bufferingPolicy: .bufferingNewest(1)) { stream in
         var token: Int32 = 0
         let result = notify_register_dispatch(name, &token, .main) { _ in
-          stream.yield(.changed)
+          // A burst only needs one read. Never downgrade a pending foreground refresh.
+          if case .dropped(.refresh) = stream.yield(.changed) { stream.yield(.refresh) }
         }
         if result != NOTIFY_STATUS_OK { Log.warning("Failed to observe tunnel changes: \(result)") }
 
@@ -76,13 +78,17 @@ public protocol IPCTransport {
     func updates(on changes: AsyncStream<TunnelChange>) -> AsyncStream<TunnelUpdate> {
       AsyncStream { stream in
         let task = Task {
+          var needsRefresh = true
           for await change in changes {
             do {
-              let request = ProviderMessage.getUpdates(includeCurrent: change == .refresh)
-              guard let data = try await send(request) else { continue }
+              let request = ProviderMessage.getUpdates(
+                includeCurrent: needsRefresh || change == .refresh)
+              guard let data = try await send(request) else { throw IPCClient.Error.noIPCData }
               let updates = try PropertyListDecoder().decode([TunnelUpdate].self, from: data)
+              needsRefresh = false
               for update in updates { stream.yield(update) }
             } catch {
+              needsRefresh = true
               Log.error(error)
             }
           }

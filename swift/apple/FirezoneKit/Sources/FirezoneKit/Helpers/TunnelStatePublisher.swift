@@ -9,7 +9,9 @@ import Foundation
 #if os(macOS)
   import os
 
-  /// Registration, initial snapshot and subsequent sends are ordered together.
+  /// Sends each change to every subscribed XPC client. A new app or CLI gets
+  /// current values first, without replaying previous resource failures.
+  /// Registration, replay and subsequent sends are ordered together.
   /// Only one-way XPC sends run under the lock. No client reply is awaited.
   public final class TunnelStatePublisher: Sendable {
     private struct Client {
