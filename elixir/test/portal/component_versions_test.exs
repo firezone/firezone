@@ -3,7 +3,7 @@ defmodule Portal.ComponentVersionsTest do
   import Portal.ComponentVersions
   alias Portal.ComponentVersions
 
-  describe "component_version/2" do
+  describe "component_version/3" do
     setup do
       table = :ets.new(:component_versions, [:set, :public])
       on_exit(fn -> if :ets.info(table) != :undefined, do: :ets.delete(table) end)
@@ -13,31 +13,62 @@ defmodule Portal.ComponentVersionsTest do
     test "falls back to config while no releases are stored", %{table: table} do
       :ok = ComponentVersions.refresh(table)
 
-      assert component_version(:gateway, table) == "1.0.0"
+      assert component_version(:gateway, nil, table) == "1.0.0"
+      assert component_version(:gateway, DateTime.utc_now(), table) == "1.0.0"
     end
 
-    test "is the stored version of the component", %{table: table} do
-      ComponentVersions.upsert([release(:apple, "1.5.10"), release(:gateway, "1.4.18")])
+    test "is the newest stored version of the component", %{table: table} do
+      {:ok, _result} =
+        ComponentVersions.replace([
+          release(:apple, "1.5.10"),
+          release(:apple, "1.5.9"),
+          release(:gateway, "1.4.18")
+        ])
 
       :ok = ComponentVersions.refresh(table)
 
-      assert component_version(:apple, table) == "1.5.10"
-      assert component_version(:gateway, table) == "1.4.18"
-      assert component_version(:gui, table) == "1.0.0"
+      assert component_version(:apple, nil, table) == "1.5.10"
+      assert component_version(:gateway, nil, table) == "1.4.18"
+      assert component_version(:gui, nil, table) == "1.0.0"
+    end
+
+    test "is the newest version published at or before the given moment", %{table: table} do
+      {:ok, _result} =
+        ComponentVersions.replace([
+          release(:apple, "1.5.8", ~U[2026-01-01 00:00:00.000000Z]),
+          release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
+          release(:apple, "1.5.9", ~U[2026-01-05 00:00:00.000000Z]),
+          release(:apple, "1.5.11", ~U[2026-01-20 00:00:00.000000Z])
+        ])
+
+      :ok = ComponentVersions.refresh(table)
+
+      assert component_version(:apple, ~U[2026-01-12 00:00:00.000000Z], table) == "1.5.10"
+      assert component_version(:apple, ~U[2026-01-10 00:00:00.000000Z], table) == "1.5.10"
+      assert component_version(:apple, ~U[2026-01-09 23:59:59.000000Z], table) == "1.5.9"
+      assert component_version(:apple, ~U[2026-02-01 00:00:00.000000Z], table) == "1.5.11"
+    end
+
+    test "is the oldest stored version when every release is newer than the given moment", %{table: table} do
+      {:ok, _result} =
+        ComponentVersions.replace([
+          release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
+          release(:apple, "1.5.9", ~U[2026-01-05 00:00:00.000000Z])
+        ])
+
+      :ok = ComponentVersions.refresh(table)
+
+      assert component_version(:apple, ~U[2026-01-01 00:00:00.000000Z], table) == "1.5.9"
     end
   end
 
-  describe "upsert/1" do
-    test "keeps available_since while the version is unchanged" do
-      ComponentVersions.upsert([release(:gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
-      ComponentVersions.upsert([release(:gateway, "1.0.0", ~U[2026-02-01 00:00:00.000000Z])])
+  describe "replace/1" do
+    test "replaces the releases of the given components and keeps the others" do
+      {:ok, _result} = ComponentVersions.replace([release(:gateway, "1.0.0"), release(:gui, "1.5.0")])
+      {:ok, _result} = ComponentVersions.replace([release(:gateway, "1.1.0"), release(:gateway, "1.2.0")])
 
-      assert [%{available_since: ~U[2026-01-01 00:00:00.000000Z]}] = all_releases()
-
-      ComponentVersions.upsert([release(:gateway, "1.1.0", ~U[2026-03-01 00:00:00.000000Z])])
-
-      assert [%{version: "1.1.0", available_since: ~U[2026-03-01 00:00:00.000000Z]}] =
-               all_releases()
+      assert all_releases() |> Enum.map(&{&1.component, &1.version}) |> Enum.sort() ==
+               [{:gateway, "1.1.0"}, {:gateway, "1.2.0"}, {:gui, "1.5.0"}]
     end
   end
 

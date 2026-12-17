@@ -46,6 +46,7 @@ defmodule Portal.Policies.Postures do
   @max_regex_bytes 256
   @regex_match_limit 10_000
   @regex_flags "iu"
+  @max_grace_days 90
 
   @no_value_operators ~w[exists does_not_exist is_empty is_not_empty]a
   @list_operators ~w[is_in is_not_in contains_any_of contains_all_of is_in_cidr is_not_in_cidr]a
@@ -207,16 +208,41 @@ defmodule Portal.Policies.Postures do
   defp parse_node(_node, at, _depth), do: error(at, "must be an object")
 
   # `@latest` stands for the newest Firezone Client release for the device's
-  # platform and is resolved when the policy is evaluated.
-  defp parse_leaf_value(:firezone, :last_seen_version, :version, op, "@latest", _at)
-       when op not in @no_value_operators,
-       do: {:ok, :latest}
-
-  defp parse_leaf_value(_provider, _field, _type, _op, "@" <> _rest = macro, at) do
-    error(at, "unknown macro #{macro}, only @latest on firezone.last_seen_version is supported")
+  # platform, and `@latest-7d` for the newest one published at least 7 days
+  # ago, so devices have time to update. Both resolve when the policy is
+  # evaluated.
+  defp parse_leaf_value(:firezone, :last_seen_version, :version, op, "@latest" <> grace = macro, at)
+       when op not in @no_value_operators do
+    case parse_grace_days(grace) do
+      {:ok, days} -> {:ok, {:latest, days}}
+      :error -> unknown_macro(macro, at)
+    end
   end
 
+  defp parse_leaf_value(_provider, _field, _type, _op, "@" <> _rest = macro, at), do: unknown_macro(macro, at)
+
   defp parse_leaf_value(_provider, _field, type, op, value, at), do: parse_value(type, op, value, at)
+
+  defp parse_grace_days(""), do: {:ok, 0}
+
+  defp parse_grace_days("-" <> grace) do
+    with [_match, digits] <- Regex.run(~r/\A(\d{1,2})d\z/, grace),
+         days when days <= @max_grace_days <- String.to_integer(digits) do
+      {:ok, days}
+    else
+      _other -> :error
+    end
+  end
+
+  defp parse_grace_days(_grace), do: :error
+
+  defp unknown_macro(macro, at) do
+    error(
+      at,
+      "unknown macro #{macro}, only @latest or @latest-Nd with N from 0 to #{@max_grace_days} " <>
+        "on firezone.last_seen_version is supported"
+    )
+  end
 
   defp parse_nodes(nodes, at, depth) when is_list(nodes) and nodes != [] do
     nodes
