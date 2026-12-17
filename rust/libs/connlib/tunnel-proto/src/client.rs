@@ -2016,7 +2016,7 @@ impl ClientState {
             }
         };
 
-        match self.resource_stub_resolver.handle_query(&message) {
+        match self.resource_stub_resolver.handle_query(&message, now) {
             resource_stub_resolver::ResolveStrategy::LocalResponse { response, routes } => {
                 #[cfg(feature = "telemetry")]
                 if response.response_code() == dns_types::ResponseCode::NXDOMAIN
@@ -2083,7 +2083,7 @@ impl ClientState {
             }
         }
 
-        match self.resource_stub_resolver.handle_query(&message) {
+        match self.resource_stub_resolver.handle_query(&message, now) {
             resource_stub_resolver::ResolveStrategy::LocalResponse { response, routes } => {
                 self.update_dns_resource_routes(routes);
                 self.dns_resource_nat.recreate(message.domain());

@@ -4,7 +4,7 @@ defmodule PortalAPI.Gateway.V2.Channel do
 
   @impl true
   def join("gateway", _payload, socket) do
-    {:ok, socket |> assign(:protocol_version, 2) |> Protocol.start()}
+    {:ok, socket |> assign(:protocol_version, PortalAPI.Sockets.protocol_version(__MODULE__)) |> Protocol.start()}
   end
 
   @impl true

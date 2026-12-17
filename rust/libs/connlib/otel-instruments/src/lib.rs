@@ -324,6 +324,31 @@ pub fn dns_lookup_duration() -> Histogram<f64> {
         .build()
 }
 
+pub fn dns_resource_record_age() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.dns.resource.record.age")
+        .with_description("Age of the DNS Resource record used to answer a query locally.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.0, 1.0, 10.0, 60.0, 300.0, 1800.0, 3600.0, 21600.0, 86400.0, 604800.0,
+        ])
+        .build()
+}
+
+pub fn dns_resource_record_count() -> Histogram<u64> {
+    connlib_meter()
+        .u64_histogram("connlib.dns.resource.record.count")
+        .with_description(
+            "Number of records the matched DNS Resource has produced, recorded each time it answers a query locally.",
+        )
+        .with_unit("{record}")
+        .with_boundaries(vec![
+            1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0,
+            10000.0, 25000.0, 50000.0, 100000.0, 250000.0, 500000.0, 1000000.0,
+        ])
+        .build()
+}
+
 /// Duration of exporting a batch of metrics to the portal, one record per attempt.
 pub fn metrics_export_duration() -> Histogram<f64> {
     connlib_meter()

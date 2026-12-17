@@ -491,6 +491,34 @@ defmodule Portal.Replication.SlotPollerTest do
     assert_receive {:write, _, :insert, ^table, nil, %{"id" => "4", "val" => "while-down"}}, 5000
   end
 
+  test "a node with a cluster adapter and no peers waits for the grace period before consuming", %{
+    aux: aux,
+    table: table
+  } do
+    Portal.Config.put_env_override(Portal.Cluster, adapter: Portal.Cluster.PostgresStrategy)
+
+    Portal.Config.put_env_override(TestConsumer,
+      repo: TestRepo,
+      replication_slot_name: Portal.Config.fetch_env!(:portal, TestConsumer)[:replication_slot_name],
+      publication_name: Portal.Config.fetch_env!(:portal, TestConsumer)[:publication_name],
+      table_subscriptions: [table],
+      region: Portal.Config.fetch_env!(:portal, TestConsumer)[:region],
+      poll_interval: 25,
+      setup_retry_interval: 25,
+      batch_size: 500,
+      warning_threshold: :timer.minutes(5),
+      error_threshold: :timer.minutes(10),
+      cluster_join_grace: 400
+    )
+
+    Postgrex.query!(aux, "INSERT INTO #{table} (id, val) VALUES (7, 'grace')", [])
+
+    start_poller!(:grace_poller)
+
+    refute_receive {:write, _, :insert, ^table, nil, %{"id" => "7"}}, 250
+    assert_receive {:write, _, :insert, ^table, nil, %{"id" => "7", "val" => "grace"}}, 5000
+  end
+
   defp start_poller!(id \\ :poller_1) do
     pid =
       start_supervised!(
