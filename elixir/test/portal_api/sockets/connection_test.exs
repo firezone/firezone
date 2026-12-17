@@ -282,8 +282,8 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v6", client}, {"/gateway/v4", gateway})
 
       # The presence of a gateway that reconnected with a new key can still hold its old one.
-      [gateway_pid] = PortalAPI.Gateway.V4.Socket.connections()
       [gateway_id] = Presence.Devices.online_ids(ctx.account.id, :gateway)
+      [gateway_pid] = PG.members(gateway_id)
       stale_public_key = generate_public_key()
 
       {:ok, _ref} =
