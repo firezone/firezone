@@ -7,7 +7,7 @@ use std::{
 
 use crate::codec;
 use anyhow::{Context as _, Result, anyhow, bail};
-use ip_packet::{IpPacket, Layer4Protocol};
+use ip_packet::{FailedPacket, IpPacket, Layer4Protocol};
 use jiff::Timestamp;
 use l3_tcp::{
     InMemoryDevice, Interface, PollResult, SocketSet, create_interface, create_tcp_socket,
@@ -199,10 +199,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         }
 
         if let Ok(Some((failed_packet, _))) = packet.icmp_error()
-            && let Layer4Protocol::Tcp { dst, .. } = failed_packet.layer4_protocol()
-            && self
-                .sockets_by_remote
-                .contains_key(&SocketAddr::new(failed_packet.dst(), dst))
+            && self.server_for_failed_packet(&failed_packet).is_some()
         {
             return true;
         }
@@ -263,8 +260,7 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
         debug_assert!(self.accepts(&packet));
 
         if let Ok(Some((failed_packet, icmp_error))) = packet.icmp_error()
-            && let Layer4Protocol::Tcp { dst, .. } = failed_packet.layer4_protocol()
-            && let server = SocketAddr::new(failed_packet.dst(), dst)
+            && let Some(server) = self.server_for_failed_packet(&failed_packet)
             && let Some(maybe_socket) = self.sockets_by_remote.get(&server)
             && let Some((ipv4_source, ipv6_source)) = self.source_ips
         {
@@ -544,6 +540,20 @@ impl<const MIN_PORT: u16, const MAX_PORT: u16> Client<MIN_PORT, MAX_PORT> {
             }
         }
     }
+
+    fn server_for_failed_packet(&self, failed_packet: &FailedPacket) -> Option<SocketAddr> {
+        let Layer4Protocol::Tcp { src, dst } = failed_packet.layer4_protocol() else {
+            return None;
+        };
+        let server = SocketAddr::new(failed_packet.dst(), dst);
+
+        match self.sockets_by_remote.get(&server)? {
+            Some(handle) => {
+                (self.local_ports_by_socket.get(handle) == Some(&src)).then_some(server)
+            }
+            None => Some(server),
+        }
+    }
 }
 
 fn local_endpoint(
@@ -706,6 +716,38 @@ mod tests {
             query_result.result.unwrap_err().to_string(),
             "Received ICMP error for DNS query: Destination is unreachable (code: 0)"
         );
+    }
+
+    #[test]
+    fn ignores_icmp_error_for_other_local_port() {
+        let _guard = logging::test("trace");
+
+        let mut client = create_test_client(T0);
+        let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53);
+
+        client.send_query(server, create_test_query()).unwrap();
+        client.handle_timeout(T0);
+        client.handle_timeout(T0);
+
+        let packet = client.poll_outbound().unwrap();
+        let local = local_socket(&packet);
+        let other_port = ip_packet::make::tcp_packet(
+            local.ip(),
+            server.ip(),
+            local.port().wrapping_add(1),
+            server.port(),
+            ip_packet::make::TcpFlags {
+                syn: true,
+                ack: false,
+                rst: false,
+            },
+            &[],
+        )
+        .unwrap();
+        let icmp_error_response =
+            ip_packet::make::icmp_dest_unreachable_network(&other_port).unwrap();
+
+        assert!(!client.accepts(&icmp_error_response));
     }
 
     #[test]
