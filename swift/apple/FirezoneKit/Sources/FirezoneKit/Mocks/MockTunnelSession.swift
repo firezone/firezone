@@ -121,6 +121,13 @@
       notifications.removeAll()
     }
 
+    #if os(macOS)
+      func exportLogs(to file: FileHandle) async throws {
+        if simulateEmptyReply { throw IPCClient.Error.noIPCData }
+        try file.write(contentsOf: Self.exportedTunnelLogs)
+      }
+    #endif
+
     func send(_ message: ProviderMessage) async throws -> Data? {
       messages.append(message)
       if simulateEmptyReply { return nil }
@@ -138,8 +145,6 @@
       case .clearLogs:
         providerLogFolderSize = 0
         return nil
-      case .exportLogs:
-        return try PropertyListEncoder().encode(LogChunk(done: true, data: Self.exportedTunnelLogs))
       case .setInternetResourceEnabled, .setLogFilter, .setAdditionalHostCandidates, .manualReset,
         .setForceRelayedConnections, .signOut, .getEncodedFirezoneId, .drainFlowLogs:
         return nil

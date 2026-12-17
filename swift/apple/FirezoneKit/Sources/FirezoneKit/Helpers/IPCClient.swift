@@ -160,13 +160,12 @@ public enum IPCClient {
     return String(data: data, encoding: .utf8)
   }
 
-  static func exportLogs(session: any TunnelSessionProtocol, fd: FileDescriptor) async throws {
-    while true {
-      let chunk: LogChunk = try await decode(.exportLogs, from: session)
-      try fd.writeAll(chunk.data)
-      if chunk.done { return }
+  #if os(macOS)
+    static func exportLogs(session: any TunnelSessionProtocol, fd: FileDescriptor) async throws {
+      guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
+      try await session.transport.exportLogs(to: FileHandle(fileDescriptor: fd.rawValue))
     }
-  }
+  #endif
 
   private static func decode<Reply: Decodable>(
     _ message: ProviderMessage, from session: any TunnelSessionProtocol

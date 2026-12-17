@@ -18,13 +18,14 @@ import os
     }
     private static let session = OSAllocatedUnfairLock(initialState: Session())
 
-    static let server = TunnelXPCServer {
-      let handler = ProviderMessageHandler()
-      return { message, reply in
+    private static let handler = ProviderMessageHandler()
+
+    static let server = TunnelXPCServer(
+      handle: { message, reply in
         let adapter = session.withLock { $0.adapter }
         handler.handle(message, adapter: adapter, completionHandler: reply)
-      }
-    }
+      },
+      writeLogs: { try TunnelLogArchive.write(to: $0) })
 
     static func attach(_ adapter: Adapter) {
       session.withLock {
@@ -50,11 +51,8 @@ import os
   }
 #endif
 
-/// Answers app and CLI requests on both platforms. Each XPC connection or iOS
-/// provider gets its own handler so concurrent log exports have separate cursors.
+/// Answers app and CLI requests on both platforms.
 final class ProviderMessageHandler: Sendable {
-  private let archive = OSAllocatedUnfairLock<TunnelLogArchive?>(uncheckedState: nil)
-
   func handle(
     _ message: Data, adapter: Adapter?, completionHandler: @escaping @Sendable (Data?) -> Void
   ) {
@@ -113,25 +111,11 @@ final class ProviderMessageHandler: Sendable {
       guard let folder = SharedAccess.logFolderURL else { return nil }
       let size = await Log.size(of: folder)
       return withUnsafeBytes(of: size) { Data($0) }
-    case .exportLogs:
-      return try nextLogChunk()
     case .drainFlowLogs:
       if let folder = SharedAccess.flowLogsFolderURL?.path {
         await Task.detached(priority: .utility) { drainFlowLogs(spoolDir: folder) }.value
       }
     }
     return nil
-  }
-
-  private func nextLogChunk() throws -> Data? {
-    try archive.withLockUnchecked { current in
-      guard let folder = SharedAccess.logFolderURL else { return nil }
-      let archive = try current ?? TunnelLogArchive(source: folder)
-      current = nil
-      let chunk = try archive.readChunk()
-      let data = try PropertyListEncoder().encode(chunk)
-      if !chunk.done { current = archive }
-      return data
-    }
   }
 }

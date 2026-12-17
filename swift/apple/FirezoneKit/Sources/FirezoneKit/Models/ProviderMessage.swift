@@ -18,7 +18,6 @@ public enum ProviderMessage: Codable, Equatable, Sendable {
   case signOut
   case clearLogs
   case getLogFolderSize
-  case exportLogs
   case getEncodedFirezoneId
   case drainFlowLogs
   case getResources
@@ -39,7 +38,6 @@ public enum ProviderMessage: Codable, Equatable, Sendable {
     case signOut
     case clearLogs
     case getLogFolderSize
-    case exportLogs
     case getEncodedFirezoneId
     case drainFlowLogs
     case getResources
@@ -72,8 +70,6 @@ public enum ProviderMessage: Codable, Equatable, Sendable {
       self = .clearLogs
     case .getLogFolderSize:
       self = .getLogFolderSize
-    case .exportLogs:
-      self = .exportLogs
     case .getEncodedFirezoneId:
       self = .getEncodedFirezoneId
     case .drainFlowLogs:
@@ -110,8 +106,6 @@ public enum ProviderMessage: Codable, Equatable, Sendable {
       try container.encode(MessageType.clearLogs, forKey: .type)
     case .getLogFolderSize:
       try container.encode(MessageType.getLogFolderSize, forKey: .type)
-    case .exportLogs:
-      try container.encode(MessageType.exportLogs, forKey: .type)
     case .getEncodedFirezoneId:
       try container.encode(MessageType.getEncodedFirezoneId, forKey: .type)
     case .drainFlowLogs:

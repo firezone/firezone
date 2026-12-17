@@ -14,6 +14,12 @@ public protocol IPCTransport {
 
   /// Delivers current values on subscription, then individual changes.
   func tunnelUpdates() -> AsyncStream<TunnelUpdate>
+
+  #if os(macOS)
+    /// The sandboxed app cannot read the system extension's log directory.
+    /// The extension writes an archive of its logs into `file`.
+    func exportLogs(to file: FileHandle) async throws
+  #endif
 }
 
 #if os(iOS)

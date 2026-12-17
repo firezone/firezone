@@ -14,15 +14,16 @@
   @Suite("Tunnel XPC", .timeLimit(.minutes(1)))
   struct XPCTransportTests {
     private func echoServer(_ listener: NSXPCListener) -> TunnelXPCServer {
-      TunnelXPCServer(listener: listener) {
-        { message, reply in
+      TunnelXPCServer(
+        listener: listener,
+        handle: { message, reply in
           guard
             let request = try? PropertyListDecoder().decode(ProviderMessage.self, from: message)
           else { return reply(nil) }
           if case .signOut = request { return reply(nil) }
           reply(message)
-        }
-      }
+        },
+        writeLogs: { try $0.write(contentsOf: Data("logs".utf8)) })
     }
 
     @Test("Requests share a connection and preserve the provider payload and nil replies")
@@ -113,6 +114,21 @@
       let restored = await stream.next()
       #expect(restored == .resources(.loaded([])))
       #expect(connections.count == 2)
+    }
+
+    @Test("The extension writes its logs into the file the app passes")
+    func exportLogs() async throws {
+      let listener = NSXPCListener.anonymous()
+      let service = echoServer(listener)
+      defer { withExtendedLifetime(service) { listener.invalidate() } }
+      let transport = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
+
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).zip")
+      #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
+      defer { try? FileManager.default.removeItem(at: url) }
+      try await transport.exportLogs(to: FileHandle(forWritingTo: url))
+
+      #expect(try Data(contentsOf: url) == Data("logs".utf8))
     }
 
     @Test("An unavailable service throws instead of hanging or reporting an empty reply")

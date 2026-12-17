@@ -18,6 +18,8 @@
   @objc protocol TunnelXPC {
     func subscribe()
     func send(_ message: Data, reply: @escaping @Sendable (Data?) -> Void)
+    /// Writes an archive of the extension's logs into `file` and reports whether that worked.
+    func exportLogs(to file: FileHandle, reply: @escaping @Sendable (Bool) -> Void)
   }
 
   // Both processes use the team-prefixed macOS app group as the service name.
@@ -41,7 +43,9 @@
 
   /// The extension's XPC service. It accepts signed app and CLI connections for
   /// the lifetime of the system extension and sends them tunnel updates.
-  public final class TunnelXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+  public final class TunnelXPCServer: NSObject, NSXPCListenerDelegate, TunnelXPC,
+    @unchecked Sendable
+  {
     public typealias RequestHandler =
       @Sendable (_ message: Data, _ reply: @escaping @Sendable (Data?) -> Void) -> Void
 
@@ -51,21 +55,28 @@
     }
 
     private let listener: NSXPCListener
-    private let makeHandler: @Sendable () -> RequestHandler
+    private let handle: RequestHandler
+    private let writeLogs: @Sendable (FileHandle) throws -> Void
     // Subscribing, replaying the current values and publishing are ordered by this lock.
     // Only one-way XPC sends run under it.
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
-    /// `makeHandler` is called once per connection.
-    public convenience init(makeHandler: @escaping @Sendable () -> RequestHandler) {
+    public convenience init(
+      handle: @escaping RequestHandler,
+      writeLogs: @escaping @Sendable (FileHandle) throws -> Void
+    ) {
       let listener = NSXPCListener(machServiceName: BundleHelper.appGroupId)
       listener.setConnectionCodeSigningRequirement(Peer.app.requirement)
-      self.init(listener: listener, makeHandler: makeHandler)
+      self.init(listener: listener, handle: handle, writeLogs: writeLogs)
     }
 
-    init(listener: NSXPCListener, makeHandler: @escaping @Sendable () -> RequestHandler) {
+    init(
+      listener: NSXPCListener, handle: @escaping RequestHandler,
+      writeLogs: @escaping @Sendable (FileHandle) throws -> Void
+    ) {
       self.listener = listener
-      self.makeHandler = makeHandler
+      self.handle = handle
+      self.writeLogs = writeLogs
       super.init()
       listener.delegate = self
       listener.resume()
@@ -77,7 +88,7 @@
       let id = ObjectIdentifier(connection)
       connection.exportedInterface = NSXPCInterface(with: TunnelXPC.self)
       connection.remoteObjectInterface = NSXPCInterface(with: AppXPC.self)
-      connection.exportedObject = Endpoint(server: self, handle: makeHandler())
+      connection.exportedObject = self
       connection.invalidationHandler = { [weak self] in
         self?.state.withLockUnchecked { $0.subscribers[id] = nil }
       }
@@ -101,7 +112,8 @@
       state.withLockUnchecked { $0.current = [] }
     }
 
-    private func subscribe(_ connection: NSXPCConnection) {
+    func subscribe() {
+      guard let connection = NSXPCConnection.current() else { return }
       state.withLockUnchecked { state in
         state.subscribers[ObjectIdentifier(connection)] = connection
         for update in state.current { TunnelXPCServer.send(update, to: connection) }
@@ -112,22 +124,17 @@
       (connection.remoteObjectProxy as? any AppXPC)?.tunnelUpdated(update)
     }
 
-    private final class Endpoint: NSObject, TunnelXPC {
-      let server: TunnelXPCServer
-      let handle: RequestHandler
+    func send(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
+      handle(message, reply)
+    }
 
-      init(server: TunnelXPCServer, handle: @escaping RequestHandler) {
-        self.server = server
-        self.handle = handle
-      }
-
-      func subscribe() {
-        guard let connection = NSXPCConnection.current() else { return }
-        server.subscribe(connection)
-      }
-
-      func send(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
-        handle(message, reply)
+    func exportLogs(to file: FileHandle, reply: @escaping @Sendable (Bool) -> Void) {
+      do {
+        try writeLogs(file)
+        reply(true)
+      } catch {
+        Log.error(error)
+        reply(false)
       }
     }
   }
@@ -152,6 +159,17 @@
 
     func send(_ message: ProviderMessage) async throws -> Data? {
       let data = try PropertyListEncoder().encode(message)
+      return try await call { $0.send(data, reply: $1) }
+    }
+
+    func exportLogs(to file: FileHandle) async throws {
+      let written = try await call { $0.exportLogs(to: file, reply: $1) }
+      if !written { throw IPCClient.Error.noIPCData }
+    }
+
+    private func call<Reply: Sendable>(
+      _ request: (any TunnelXPC, @escaping @Sendable (Reply) -> Void) -> Void
+    ) async throws -> Reply {
       let connection = requests ?? openRequests()
       do {
         return try await withCheckedThrowingContinuation { continuation in
@@ -163,7 +181,7 @@
             return
           }
           // NSXPCConnection calls exactly one of the reply and error handlers.
-          tunnel.send(data) { continuation.resume(returning: $0) }
+          request(tunnel) { continuation.resume(returning: $0) }
         }
       } catch {
         closeRequests(ObjectIdentifier(connection))

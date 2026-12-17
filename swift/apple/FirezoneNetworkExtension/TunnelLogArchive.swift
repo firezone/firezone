@@ -7,23 +7,20 @@
 import FirezoneKit
 import Foundation
 
-/// The sandboxed app cannot read the system extension's log directory.
-/// Each connection reads its own archive one chunk at a time.
-final class TunnelLogArchive {
-  private let file: FileHandle
+#if os(macOS)
+  /// The sandboxed app cannot read the system extension's log directory, so it
+  /// passes a file for the extension to write the archive into.
+  enum TunnelLogArchive {
+    static func write(to file: FileHandle) throws {
+      guard let source = SharedAccess.logFolderURL else { throw CocoaError(.fileNoSuchFile) }
+      let archive = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).zip")
+      defer { try? FileManager.default.removeItem(at: archive) }
+      try ZipService.createZip(source: source, to: archive)
 
-  init(source: URL) throws {
-    let archive = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).zip")
-    // The open descriptor keeps the contents alive until the connection drops its cursor.
-    defer { try? FileManager.default.removeItem(at: archive) }
-    try ZipService.createZip(source: source, to: archive)
-    file = try FileHandle(forReadingFrom: archive)
+      let reader = try FileHandle(forReadingFrom: archive)
+      while let data = try reader.read(upToCount: 1024 * 1024), !data.isEmpty {
+        try file.write(contentsOf: data)
+      }
+    }
   }
-
-  func readChunk() throws -> LogChunk {
-    let size = 1024 * 1024
-    // An exact multiple of the chunk size ends with an empty final reply.
-    let data = try file.read(upToCount: size) ?? Data()
-    return LogChunk(done: data.count < size, data: data)
-  }
-}
+#endif

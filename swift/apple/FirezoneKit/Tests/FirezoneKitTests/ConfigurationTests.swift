@@ -1065,7 +1065,7 @@ struct ProviderMessageCodableTests {
       .setInternetResourceEnabled(true), .setForceRelayedConnections(true),
       .setLogFilter("debug,connlib=trace"),
       .setAdditionalHostCandidates(["192.0.2.1", "2001:db8::1"]),
-      .signOut, .clearLogs, .getLogFolderSize, .exportLogs, .getEncodedFirezoneId,
+      .signOut, .clearLogs, .getLogFolderSize, .getEncodedFirezoneId,
       .drainFlowLogs, .getResources, .getStatus, .manualReset,
     ])
   func roundTrip(_ message: ProviderMessage) throws {
