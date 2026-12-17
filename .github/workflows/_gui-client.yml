@@ -425,6 +425,9 @@ jobs:
           & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd"
           if ($LASTEXITCODE -ne 87) { throw "install.cmd without arguments exited with $LASTEXITCODE" }
           if (Test-Path $exe) { throw "install.cmd without arguments installed $exe" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /autoupdates /managedupdates
+          if ($LASTEXITCODE -ne 87) { throw "install.cmd with both switches exited with $LASTEXITCODE" }
+          if (Test-Path $exe) { throw "install.cmd with both switches installed $exe" }
           & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /autoupdates
           if ($LASTEXITCODE -ne 0) { throw "install.cmd /autoupdates exited with $LASTEXITCODE" }
           if (-not (Test-Path $exe)) { throw "$exe is missing after install.cmd /autoupdates" }
