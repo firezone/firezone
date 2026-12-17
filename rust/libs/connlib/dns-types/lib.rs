@@ -686,12 +686,12 @@ mod tests {
     #[test]
     fn compresses_names_in_response() {
         let chain = [
-            "ipap1650.sharepoint.com",
-            "1650-ipv4e.clump.dprodmgd104.aa-rt.sharepoint.com",
-            "187170-ipv4e.farm.dprodmgd104.aa-rt.sharepoint.com",
-            "187170-ipv4e.farm.dprodmgd104.sharepointonline.com.akadns.net",
-            "187170-ipv4.farm.dprodmgd104.aa-rt.sharepoint.com.spo-0004.spo-msedge.net",
-            "spo-0004.spo-msedge.net",
+            "portal.example.com",
+            "tenant-1.edge.region-1.cdn.example.com",
+            "node-1.farm.region-1.cdn.example.com",
+            "node-1.farm.region-1.example-cdn.net",
+            "node-1.farm.region-1.cdn.example.com.lb-0001.example-cdn.net",
+            "lb-0001.example-cdn.net",
         ]
         .map(|n| DomainName::vec_from_str(n).unwrap());
         let mut records = chain
@@ -705,10 +705,7 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        for ip in [
-            Ipv4Addr::new(13, 107, 136, 10),
-            Ipv4Addr::new(13, 107, 138, 10),
-        ] {
+        for ip in [Ipv4Addr::new(192, 0, 2, 1), Ipv4Addr::new(192, 0, 2, 2)] {
             records.push(OwnedRecord::new(
                 chain[5].clone(),
                 domain::base::iana::Class::IN,
@@ -731,8 +728,8 @@ mod tests {
             .build()
             .into_bytes(u16::MAX);
 
-        assert_eq!(uncompressed_len, 701);
-        assert_eq!(bytes.len(), 327);
+        assert_eq!(uncompressed_len, 565);
+        assert_eq!(bytes.len(), 258);
 
         let parsed = Response::parse(&bytes).unwrap();
         let parsed_records = parsed
