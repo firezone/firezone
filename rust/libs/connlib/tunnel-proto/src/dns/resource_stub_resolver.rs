@@ -204,12 +204,12 @@ pub(crate) struct DnsResourceRoute {
 
 impl Default for ResourceStubResolver {
     fn default() -> Self {
-        ResourceStubResolver::new(Default::default(), Timestamp::UNIX_EPOCH)
+        ResourceStubResolver::new(Default::default())
     }
 }
 
 impl ResourceStubResolver {
-    pub(crate) fn new(records: BTreeSet<DnsResourceRecord>, now: Timestamp) -> Self {
+    pub(crate) fn new(records: BTreeSet<DnsResourceRecord>) -> Self {
         let mut ips_to_fqdn = HashMap::default();
         let mut fqdn_to_ips = HashMap::default();
         let mut assignment_counts = HashMap::<_, u64>::default();
@@ -240,7 +240,10 @@ impl ResourceStubResolver {
                     *assignment_counts.entry(assignment.clone()).or_default() += 1;
                 }
 
-                fqdn_to_ips.insert(record.domain, (domain, ips, record.resources, now));
+                fqdn_to_ips.insert(
+                    record.domain,
+                    (domain, ips, record.resources, record.created_at),
+                );
             }
         }
 
@@ -621,11 +624,14 @@ impl ResourceStubResolver {
     fn records(&self) -> BTreeSet<DnsResourceRecord> {
         self.fqdn_to_ips
             .iter()
-            .map(|(name, (_, ips, resources, _))| DnsResourceRecord {
-                domain: name.clone(),
-                resources: resources.clone(),
-                ips: *ips,
-            })
+            .map(
+                |(name, (_, ips, resources, created_at))| DnsResourceRecord {
+                    domain: name.clone(),
+                    resources: resources.clone(),
+                    ips: *ips,
+                    created_at: *created_at,
+                },
+            )
             .collect()
     }
 }
@@ -640,6 +646,7 @@ pub struct DnsResourceRecord {
     pub domain: DomainName,
     pub resources: BTreeSet<(Pattern, ResourceId)>,
     pub ips: ProxyIps,
+    pub created_at: Timestamp,
 }
 
 pub(crate) fn reverse_dns_addr(name: &str) -> Option<IpAddr> {
@@ -972,17 +979,15 @@ mod tests {
 
     #[test]
     fn ip_stack_is_honored_from_cached_records() {
-        let mut resolver = ResourceStubResolver::new(
-            BTreeSet::from([DnsResourceRecord {
-                domain: "example.com".parse().unwrap(),
-                resources: BTreeSet::from([(
-                    Pattern::new("example.com").unwrap(),
-                    ResourceId::from_u128(1),
-                )]),
-                ips: ProxyIps::for_test(),
-            }]),
-            Timestamp::UNIX_EPOCH,
-        );
+        let mut resolver = ResourceStubResolver::new(BTreeSet::from([DnsResourceRecord {
+            domain: "example.com".parse().unwrap(),
+            resources: BTreeSet::from([(
+                Pattern::new("example.com").unwrap(),
+                ResourceId::from_u128(1),
+            )]),
+            ips: ProxyIps::for_test(),
+            created_at: Timestamp::UNIX_EPOCH,
+        }]));
 
         resolver.add_resource(
             ResourceId::from_u128(1),
@@ -1009,14 +1014,12 @@ mod tests {
     fn reconciles_stale_cached_assignment_with_current_resource_address() {
         let domain = "db.example.com".parse::<DomainName>().unwrap();
         let resource_id = ResourceId::from_u128(1);
-        let mut resolver = ResourceStubResolver::new(
-            BTreeSet::from([DnsResourceRecord {
-                domain: domain.clone(),
-                resources: BTreeSet::from([(Pattern::new("db.example.com").unwrap(), resource_id)]),
-                ips: ProxyIps::for_test(),
-            }]),
-            Timestamp::UNIX_EPOCH,
-        );
+        let mut resolver = ResourceStubResolver::new(BTreeSet::from([DnsResourceRecord {
+            domain: domain.clone(),
+            resources: BTreeSet::from([(Pattern::new("db.example.com").unwrap(), resource_id)]),
+            ips: ProxyIps::for_test(),
+            created_at: Timestamp::UNIX_EPOCH,
+        }]));
 
         resolver.add_resource(resource_id, "other.example.com".to_owned(), IpStack::Dual);
 
@@ -1027,6 +1030,7 @@ mod tests {
                 domain,
                 resources: BTreeSet::new(),
                 ips: ProxyIps::for_test(),
+                created_at: Timestamp::UNIX_EPOCH,
             }])
         );
     }
@@ -1061,7 +1065,8 @@ mod tests {
                     Pattern::new("example.com").unwrap(),
                     ResourceId::from_u128(1),
                 )]),
-                ips: ProxyIps::for_test()
+                ips: ProxyIps::for_test(),
+                created_at: Timestamp::UNIX_EPOCH,
             }])
         )
     }

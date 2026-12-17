@@ -231,7 +231,7 @@ impl ClientState {
             portal: Default::default(),
             sites_status: Default::default(),
             gateways_by_site: Default::default(),
-            resource_stub_resolver: ResourceStubResolver::new(records, now),
+            resource_stub_resolver: ResourceStubResolver::new(records),
             device_stub_resolver: Default::default(),
             dns_cache: Default::default(),
             buffered_transmits: Default::default(),
