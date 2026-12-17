@@ -442,7 +442,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
           $package = "$PWD\firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION.intunewin"
           Move-Item "$env:RUNNER_TEMP\install.intunewin" $package
-          # Intune prefills the app's name and description from this, which defaults to the setup file's name.
+          # Intune prefills the app information from this; its name defaults to the setup file's name.
           Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
           $zip = [System.IO.Compression.ZipFile]::Open($package, 'Update')
           try {
@@ -453,6 +453,12 @@ jobs:
             $reader.Close()
             if ($xml.ApplicationInfo.Name -ne 'install.cmd') { throw "Unexpected name in Detection.xml: $($xml.ApplicationInfo.Name)" }
             $xml.ApplicationInfo.Name = 'Firezone'
+            $description = $xml.ApplicationInfo.SelectSingleNode('Description')
+            if (-not $description) {
+              $description = $xml.CreateElement('Description', $xml.ApplicationInfo.NamespaceURI)
+              $xml.ApplicationInfo.InsertAfter($description, $xml.ApplicationInfo.SelectSingleNode('Name')) | Out-Null
+            }
+            $description.InnerText = 'Firezone GUI Client for Windows'
             $entry.Delete()
             $writer = $zip.CreateEntry($path).Open()
             $xml.Save($writer)
