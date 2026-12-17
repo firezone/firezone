@@ -16,14 +16,6 @@ import System
 /// The way we overcome this is IPC. This gets tricky with exporting logs, however. We can't
 /// simply read the tunnel log directory into a giant buffer as this could be too large to send over the IPC
 /// channel. Instead, we write the tunnel log archive to a temp file and then chunk it over with IPC.
-///
-/// Since the IPC channel is unidirectional from app -> tunnel, we use a simple data format to pass chunks
-/// of this archive file from the tunnel back to the app, including a boolean `done` to indicate when the
-/// archive is sent and the app should close its associated file.
-///
-/// Currently this limit is set to 1 MB (chosen somewhat arbitrarily based on limited information found on the
-/// web), but can be easily enlarged in the future to reduce the number of IPC calls required to consume
-/// the entire archive.
 class TunnelLogArchive {
   enum ArchiveError: Error {
     case unableToWriteArchive
@@ -35,7 +27,7 @@ class TunnelLogArchive {
   let archiveURL = FileManager
     .default
     .temporaryDirectory
-    .appendingPathComponent("logs.zip")
+    .appendingPathComponent("\(UUID().uuidString).zip")
 
   var offset: UInt64 = 0
   var fileHandle: FileHandle?

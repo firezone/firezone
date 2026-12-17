@@ -8,7 +8,8 @@ import FirezoneKit
 import Foundation
 import NetworkExtension
 
-//  Entrypoint for the macOS app
+let tunnelListener = TunnelXPCListener { ProviderMessages() }
+
 autoreleasepool {
   NEProvider.startSystemExtensionMode()
 }
