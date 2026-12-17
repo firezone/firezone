@@ -27,6 +27,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     deinit {
       stopTelemetry()
     }
+
+    override func handleAppMessage(
+      _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
+    ) {
+      messages.handle(message, adapter: adapter) { completionHandler?($0) }
+    }
   #endif
 
   // The macOS service can handle requests before the first VPN session exists.
@@ -176,9 +182,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // Store adapter reference so it's accessible to stopTunnel()
     self.adapter = adapter
-    #if os(macOS)
-      ActiveTunnel.attach(adapter)
-    #endif
+    tunnelService?.attach(adapter)
 
     // Start command consumer loop
     let handler = PacketTunnelProviderActorBridge(self)
@@ -199,9 +203,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         if needsTokenSave { PacketTunnelProvider.handleTokenSave(token) }
         completionHandler(nil)
       } catch {
-        #if os(macOS)
-          ActiveTunnel.detach(adapter)
-        #endif
+        tunnelService?.detach(adapter)
         Log.error(error)
         completionHandler(error)
       }
@@ -253,9 +255,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // handles both connlib-initiated and user-initiated stops
     let adapter = self.adapter
-    #if os(macOS)
-      if let adapter { ActiveTunnel.detach(adapter) }
-    #endif
+    if let adapter { tunnelService?.detach(adapter) }
     Task { @Sendable in
       await adapter?.stop()
       completionHandler()
@@ -292,15 +292,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     return "\(name) (\(reason.rawValue))"
   }
-
-  #if os(iOS)
-    override func handleAppMessage(
-      _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
-    ) {
-      messages.handle(message, adapter: adapter) { completionHandler?($0) }
-    }
-
-  #endif
 
   func startLogCleanupTask() {
     let maxSizeMb = logCleanupDefaultMaxSizeMb()

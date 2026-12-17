@@ -200,9 +200,7 @@ public final class VPNConfigurationManager {
   // each start attempt in order to reactivate our configuration.
   //
   // Saving is skipped when it would change nothing. Writing the VPN preferences
-  // invalidates every other process's copy of them, and the app has no way to notice
-  // that happened, so a needless save from the headless client leaves the app talking
-  // to a configuration the system has already replaced.
+  // invalidates every other process's copy, forcing them to reload the configuration.
   public func enable() async throws {
     guard !manager.isEnabled else { return }
 

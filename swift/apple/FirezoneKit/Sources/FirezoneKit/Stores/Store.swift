@@ -41,11 +41,6 @@ public final class Store: ObservableObject {
   // Encapsulate Tunnel status here to make it easier for other components to observe
   @Published public private(set) var vpnStatus: NEVPNStatus?
 
-  #if os(iOS)
-    private static let statePollingInterval: Duration = .seconds(1)
-    private var tunnelStateHash = Data()
-  #endif
-
   // User notifications
   @Published private(set) var decision: UNAuthorizationStatus?
 
@@ -174,17 +169,15 @@ public final class Store: ObservableObject {
       do { try await WebAuthSession.signIn(store: self) } catch { Log.error(error) }
     }
 
-    #if os(macOS)
-      // The CLI can replace the VPN profile, including the session that sends status changes.
-      NotificationCenter.default.publisher(for: .NEVPNConfigurationChange)
-        .sink { [weak self] _ in
-          Task { @MainActor in
-            guard let self, self.vpnStatusTask != nil else { return }
-            do { try await self.reloadVPNConfiguration() } catch { Log.error(error) }
-          }
+    // Another process can replace the VPN profile, including the session that sends status changes.
+    NotificationCenter.default.publisher(for: .NEVPNConfigurationChange)
+      .sink { [weak self] _ in
+        Task { @MainActor in
+          guard let self, self.vpnStatusTask != nil else { return }
+          do { try await self.reloadVPNConfiguration() } catch { Log.error(error) }
         }
-        .store(in: &cancellables)
-    #endif
+      }
+      .store(in: &cancellables)
 
     // We monitor for configuration changes and persist them to the VPN provider configuration.
     self.configuration.objectWillChange
@@ -602,6 +595,9 @@ public final class Store: ObservableObject {
     guard let manager = try await VPNConfigurationManager.load(using: tunnelManagerFactory)
     else { return }
 
+    if manager.session() !== vpnConfigurationManager?.session() {
+      stateUpdateTask = nil
+    }
     self.vpnConfigurationManager = manager
 
     // Releasing it cancels it, and clearing it lets the observers be set up again.
@@ -880,68 +876,19 @@ public final class Store: ObservableObject {
   private func beginUpdatingState() {
     guard stateUpdateTask == nil else { return }
 
-    #if os(macOS)
-      guard let session = try? manager().session() else { return }
-      let updates = IPCClient.stateUpdates(session: session)
-      stateUpdateTask = CancellableTask { @MainActor [weak self] in
-        for await response in updates {
-          guard !Task.isCancelled, let self else { return }
-          do { try await self.apply(response) } catch { Log.error(error) }
-        }
+    guard let session = try? manager().session() else { return }
+    let updates = IPCClient.stateUpdates(session: session)
+    stateUpdateTask = CancellableTask { @MainActor [weak self] in
+      for await response in updates {
+        guard !Task.isCancelled, let self else { return }
+        await self.apply(response)
       }
-    #else
-      stateUpdateTask = CancellableTask { @MainActor [weak self] in
-        // Reloading is worth one attempt per run of failures: the tunnel not being up
-        // yet reports the same error, and that resolves on its own.
-        var didReload = false
-
-        while !Task.isCancelled {
-          do {
-            try await self?.pollUpdatesOnce()
-            didReload = false
-          } catch is CancellationError {
-            break
-          } catch IPCClient.Error.noIPCData {
-            // The extension can go away underneath a connected session, and it answers
-            // nothing while it does. The status change that follows stops the poller, so
-            // there is nothing to act on here.
-            Log.debug("Tunnel did not answer the state poll")
-          } catch let error as NSError {
-            // https://developer.apple.com/documentation/networkextension/nevpnerror-swift.struct/code
-            if error.domain == "NEVPNErrorDomain" && error.code == 1 {
-              // Either the tunnel isn't up yet, or the configuration we hold was replaced
-              // and every later poll would fail the same way, leaving resources loading
-              // forever. Reloading costs a preferences read and settles both.
-              if !didReload {
-                didReload = true
-                do { try await self?.reloadVPNConfiguration() } catch { Log.error(error) }
-              }
-            } else {
-              Log.error(error)
-            }
-          } catch {
-            Log.error(error)
-          }
-
-          do {
-            try await Task.sleep(for: Self.statePollingInterval)
-          } catch is CancellationError {
-            break
-          } catch {
-            Log.error(error)
-            break
-          }
-        }
-      }
-    #endif
+    }
   }
 
   private func endUpdatingState() {
     stateUpdateTask = nil
     resourceList = ResourceList.loading
-    #if os(iOS)
-      tunnelStateHash = Data()
-    #endif
     actorName = nil
     Log.setStreamingActive(false)
   }
@@ -977,31 +924,10 @@ public final class Store: ObservableObject {
     }
   #endif
 
-  #if os(iOS)
-    private func pollUpdatesOnce() async throws {
-      guard let session = try self.manager().session() else { return }
-      let response = try await IPCClient.pollUpdates(
-        session: session,
-        currentHash: tunnelStateHash
-      )
-
-      try await apply(response)
-    }
-  #endif
-
-  private func apply(_ response: StatePollResponse) async throws {
-    try Task.checkCancellation()
-
+  private func apply(_ response: StatePollResponse) async {
     guard vpnStatus == .connected else { return }
 
     if let state = response.state {
-      #if os(iOS)
-        guard let stateHash = response.stateHash else {
-          throw IPCClient.Error.decodeIPCDataFailed
-        }
-
-        tunnelStateHash = stateHash
-      #endif
       Log.setStreamingActive(state.isLogStreamingActive)
 
       resourceList = state.resources.map(ResourceList.loaded) ?? .loading

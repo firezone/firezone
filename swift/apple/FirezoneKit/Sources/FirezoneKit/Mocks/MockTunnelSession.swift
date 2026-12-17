@@ -15,7 +15,7 @@
   ///
   /// The app drives tunnel sessions from the main actor.
   @MainActor
-  final class MockTunnelSession: @preconcurrency TunnelSessionProtocol {
+  final class MockTunnelSession: @preconcurrency TunnelSessionProtocol, IPCTransport {
     private(set) var status: NEVPNStatus
 
     // A nil resource list means the portal has not sent `init`.
@@ -88,44 +88,23 @@
       completionHandler(lastDisconnectError)
     }
 
-    #if os(macOS)
-      private var updates: AsyncStream<StatePollResponse>.Continuation?
-      var transport: any IPCTransport { self }
+    private var updates: AsyncStream<StatePollResponse>.Continuation?
+    var transport: any IPCTransport { self }
 
-      func stateUpdates() -> AsyncStream<StatePollResponse> {
-        let (stream, continuation) = AsyncStream.makeStream(of: StatePollResponse.self)
-        updates?.finish()
-        updates = continuation
-        pushState()
-        return stream
-      }
-
-      func send(_ message: ProviderMessage) async throws -> Data? {
-        try response(to: message)
-      }
-    #else
-      func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
-        let message: ProviderMessage
-        do {
-          message = try PropertyListDecoder().decode(ProviderMessage.self, from: messageData)
-        } catch {
-          Log.warning("MockTunnelSession: ignoring undecodable ProviderMessage: \(error)")
-          responseHandler?(nil)
-          return
-        }
-
-        responseHandler?(try response(to: message))
-      }
-    #endif
-
-    private func pushState() {
-      #if os(macOS)
-        guard let updates, let response = try? snapshot(since: Data()) else { return }
-        if case .enqueued = updates.yield(response) { notifications.removeAll() }
-      #endif
+    func stateUpdates() -> AsyncStream<StatePollResponse> {
+      let (stream, continuation) = AsyncStream.makeStream(of: StatePollResponse.self)
+      updates?.finish()
+      updates = continuation
+      pushState()
+      return stream
     }
 
-    private func snapshot(since hash: Data) throws -> StatePollResponse {
+    private func pushState() {
+      guard let updates, let response = try? makeSnapshot(since: Data()) else { return }
+      if case .enqueued = updates.yield(response) { notifications.removeAll() }
+    }
+
+    private func makeSnapshot(since hash: Data) throws -> StatePollResponse {
       let stateChange = try ConnlibState.makeIfChanged(
         resources: resources,
         isLogStreamingActive: false,
@@ -136,12 +115,12 @@
       return StatePollResponse(stateChange: stateChange, notifications: notifications)
     }
 
-    private func response(to message: ProviderMessage) throws -> Data? {
+    func send(_ message: ProviderMessage) async throws -> Data? {
       messages.append(message)
 
       switch message {
       case .pollUpdates(let request):
-        let encoded = try PropertyListEncoder().encode(snapshot(since: request.stateHash))
+        let encoded = try PropertyListEncoder().encode(makeSnapshot(since: request.stateHash))
         notifications.removeAll()
         return encoded
       case .getStatus:
@@ -182,10 +161,6 @@
       [0x50, 0x4B, 0x05, 0x06] + [UInt8](repeating: 0, count: 18)
     )
   }
-
-  #if os(macOS)
-    extension MockTunnelSession: IPCTransport {}
-  #endif
 
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {

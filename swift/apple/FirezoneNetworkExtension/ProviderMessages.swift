@@ -8,27 +8,39 @@ import FirezoneKit
 import Foundation
 import os
 
+/// A process-wide service can push state independently of the provider's lifetime.
+/// App extensions handle incoming requests through the provider itself.
+protocol TunnelService: Sendable {
+  func attach(_ adapter: Adapter)
+  func detach(_ adapter: Adapter)
+  func publish(_ response: StatePollResponse, from adapter: Adapter) throws
+}
+
 #if os(macOS)
+  let tunnelService: (any TunnelService)? = XPCTunnelService.shared
+
   // The listener lives across sessions. A late stop from a previous session
   // must not detach its replacement, or keep the old adapter alive.
-  enum ActiveTunnel {
+  final class XPCTunnelService: TunnelService {
+    static let shared = XPCTunnelService()
+
     private struct Session: Sendable {
       weak var adapter: Adapter?
     }
-    private static let session = OSAllocatedUnfairLock(initialState: Session())
+    private let session = OSAllocatedUnfairLock(initialState: Session())
 
-    static let updates = TunnelStatePublisher()
+    let updates = TunnelStatePublisher()
 
-    static var adapter: Adapter? { session.withLock { $0.adapter } }
+    var adapter: Adapter? { session.withLock { $0.adapter } }
 
-    static func attach(_ adapter: Adapter) {
+    func attach(_ adapter: Adapter) {
       session.withLock {
         updates.reset()
         $0.adapter = adapter
       }
     }
 
-    static func detach(_ adapter: Adapter) {
+    func detach(_ adapter: Adapter) {
       session.withLock {
         guard $0.adapter === adapter else { return }
         $0.adapter = nil
@@ -36,19 +48,22 @@ import os
       }
     }
 
-    static func publish(_ data: Data, from adapter: Adapter, snapshot: Bool) {
+    func publish(_ response: StatePollResponse, from adapter: Adapter) throws {
+      let data = try PropertyListEncoder().encode(response)
       session.withLock {
         guard $0.adapter === adapter else { return }
-        updates.publish(data, snapshot: snapshot)
+        updates.publish(data, snapshot: response.state != nil)
       }
     }
   }
 
   extension ProviderMessages: TunnelMessageHandler {
     func handle(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
-      handle(message, adapter: ActiveTunnel.adapter, completionHandler: reply)
+      handle(message, adapter: XPCTunnelService.shared.adapter, completionHandler: reply)
     }
   }
+#else
+  let tunnelService: (any TunnelService)? = nil
 #endif
 
 /// Each XPC connection or VPN provider owns its own archive cursor.
@@ -116,27 +131,21 @@ final class ProviderMessages: Sendable {
       case .signOut:
         do { try Token.delete() } catch { Log.error(error) }
         completionHandler(nil)
-      #if os(macOS)
-        case .pollUpdates:
-          // The CLI reads the latest snapshot once without subscribing to updates.
-          completionHandler(ActiveTunnel.updates.snapshot)
-      #else
-        case .pollUpdates(let request):
-          guard let adapter else {
-            // The system reports us as connected from the moment `startTunnel` returns, so
-            // the app can poll before there is anything to poll. Answer "nothing changed"
-            // rather than nothing at all, which the app can only read as a broken tunnel.
-            Log.warning("Adapter is nil")
-            let empty = StatePollResponse(stateChange: nil, notifications: [])
-            completionHandler(try PropertyListEncoder().encode(empty))
-            return
-          }
+      case .pollUpdates(let request):
+        guard let adapter else {
+          // The system reports us as connected from the moment `startTunnel` returns, so
+          // the app can poll before there is anything to poll. Answer "nothing changed"
+          // rather than nothing at all, which the app can only read as a broken tunnel.
+          Log.warning("Adapter is nil")
+          let empty = StatePollResponse(stateChange: nil, notifications: [])
+          completionHandler(try PropertyListEncoder().encode(empty))
+          return
+        }
 
-          Task { @Sendable in
-            let updates = await adapter.pollUpdates(request)
-            completionHandler(updates)
-          }
-      #endif
+        Task { @Sendable in
+          let updates = await adapter.pollUpdates(request)
+          completionHandler(updates)
+        }
       case .getStatus:
         Task { @Sendable in
           let status = await adapter?.tunnelStatus() ?? .disconnected

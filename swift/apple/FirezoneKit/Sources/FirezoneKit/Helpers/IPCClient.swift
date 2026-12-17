@@ -99,46 +99,21 @@ public enum IPCClient {
     session.stopTunnel()
   }
 
-  #if os(macOS)
-    @MainActor
-    public static func stateUpdates(session: any TunnelSessionProtocol) -> AsyncStream<
-      StatePollResponse
-    > {
-      session.transport.stateUpdates()
-    }
-  #endif
-
-  /// iOS polls for changes. The CLI requests a single snapshot with an empty hash.
   @MainActor
-  public static func pollUpdates(
-    session: any TunnelSessionProtocol, currentHash: Data
-  ) async throws -> StatePollResponse {
-    let message = ProviderMessage.pollUpdates(StatePollRequest(stateHash: currentHash))
+  public static func stateUpdates(
+    session: any TunnelSessionProtocol
+  ) -> AsyncStream<StatePollResponse> {
+    session.transport.stateUpdates()
+  }
 
-    guard let data = try await session.transport.send(message) else {
-      throw Error.noIPCData
-    }
-
-    guard let response = try? decoder.decode(StatePollResponse.self, from: data) else {
-      throw Error.decodeIPCDataFailed
-    }
-
-    return response
+  @MainActor
+  public static func snapshot(session: any TunnelSessionProtocol) async throws -> ConnlibState? {
+    try await session.transport.snapshot(since: Data()).state
   }
 
   @MainActor
   public static func status(session: any TunnelSessionProtocol) async throws -> TunnelStatus {
-    #if os(iOS)
-      var answer = try await request(session: session, message: .getStatus)
-      // A newly started provider can briefly return empty replies.
-      for _ in 1..<5 where answer == nil {
-        try await Task.sleep(for: .milliseconds(200))
-        answer = try await session.transport.send(.getStatus)
-      }
-    #else
-      let answer = try await request(session: session, message: .getStatus)
-    #endif
-
+    let answer = try await request(session: session, message: .getStatus)
     guard let data = answer else {
       throw Error.noIPCData
     }

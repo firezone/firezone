@@ -46,10 +46,6 @@
       }
     }
 
-    public var snapshot: Data? {
-      state.withLockUnchecked { $0.snapshot }
-    }
-
     public func reset() {
       state.withLockUnchecked { $0.snapshot = nil }
     }

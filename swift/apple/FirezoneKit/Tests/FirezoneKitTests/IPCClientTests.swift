@@ -43,32 +43,23 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
     status = .disconnected
   }
 
-  #if os(macOS)
-    @MainActor func stateUpdates() -> AsyncStream<StatePollResponse> {
-      AsyncStream { $0.finish() }
-    }
+  @MainActor func stateUpdates() -> AsyncStream<StatePollResponse> {
+    AsyncStream { $0.finish() }
+  }
 
-    @MainActor var transport: any IPCTransport { self }
+  @MainActor var transport: any IPCTransport { self }
 
-    @MainActor func send(_ message: ProviderMessage) async throws -> Data? {
-      sentMessages.append(message)
-      return responseData
-    }
-  #else
-    func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
-      sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: messageData))
-      responseHandler?(responseData)
-    }
-  #endif
+  @MainActor func send(_ message: ProviderMessage) async throws -> Data? {
+    sentMessages.append(message)
+    return responseData
+  }
 
   func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
     completionHandler(nil)
   }
 }
 
-#if os(macOS)
-  extension RecordingTunnelSession: IPCTransport {}
-#endif
+extension RecordingTunnelSession: IPCTransport {}
 
 @Suite("IPCClient")
 @MainActor
@@ -109,24 +100,51 @@ struct IPCClientTests {
       stateChange: stateChange,
       notifications: [UnreachableResource(resourceId: "resource-1", reason: .offline)]
     )
-    let session = RecordingTunnelSession(
-      status: .connected,
-      responseData: try PropertyListEncoder().encode(response)
-    )
-
-    let decoded = try await IPCClient.pollUpdates(
-      session: session,
-      currentHash: previousHash
-    )
+    var sentMessages: [ProviderMessage] = []
+    let transport = ProviderMessageTransport { data, reply in
+      sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: data))
+      reply(try PropertyListEncoder().encode(response))
+    }
+    let decoded = try await transport.snapshot(since: previousHash)
 
     #expect(decoded.stateHash == stateChange.hash)
     #expect(decoded.notifications == response.notifications)
-    #expect(session.sentMessages.count == 1)
-    guard case .pollUpdates(let request) = session.sentMessages[0] else {
+    #expect(sentMessages.count == 1)
+    guard case .pollUpdates(let request) = sentMessages[0] else {
       Issue.record("Expected a pollUpdates message")
       return
     }
     #expect(request.stateHash == previousHash)
+  }
+
+  @Test(
+    "The provider stream polls with the last hash and delivers notification-only updates",
+    .timeLimit(.minutes(1)))
+  func providerStream() async throws {
+    let change = try #require(
+      try ConnlibState.makeIfChanged(
+        resources: [], isLogStreamingActive: false, actorName: "Jane", comparedTo: Data()))
+    let alert = UnreachableResource(resourceId: "resource", reason: .offline)
+    var hashes: [Data] = []
+    let transport = ProviderMessageTransport { data, reply in
+      let message = try PropertyListDecoder().decode(ProviderMessage.self, from: data)
+      guard case .pollUpdates(let request) = message else {
+        Issue.record("Expected a state request")
+        return reply(nil)
+      }
+      hashes.append(request.stateHash)
+      let response =
+        hashes.count == 1
+        ? StatePollResponse(stateChange: change, notifications: [])
+        : StatePollResponse(stateChange: nil, notifications: [alert])
+      reply(try PropertyListEncoder().encode(response))
+    }
+    var stream = transport.stateUpdates().makeAsyncIterator()
+    let initial = await stream.next()
+    let update = await stream.next()
+    #expect(initial?.state?.actorName == "Jane")
+    #expect(update?.notifications == [alert])
+    #expect(hashes == [Data(), change.hash])
   }
 
   @Test("status returns what the extension said")
@@ -187,12 +205,12 @@ struct IPCClientTests {
     }
   }
 
-  @Test("Polling never starts a stopped tunnel")
-  func pollUpdatesLeavesTunnelDown() async {
+  @Test("Reading the snapshot leaves the tunnel down")
+  func snapshotLeavesTunnelDown() async {
     for status in [NEVPNStatus.disconnected, .disconnecting, .invalid] {
       let session = RecordingTunnelSession(status: status)
 
-      _ = try? await IPCClient.pollUpdates(session: session, currentHash: Data())
+      _ = try? await IPCClient.snapshot(session: session)
 
       #expect(session.startTunnelCallCount == 0)
       #expect(session.stopTunnelCallCount == 0)
@@ -223,25 +241,23 @@ struct IPCClientTests {
     #expect(session.startTunnelCallCount == 0)
   }
 
-  #if os(macOS)
-    @Test("An empty XPC status reply fails immediately")
-    func statusDoesNotRetry() async {
-      let session = RecordingTunnelSession(status: .disconnected)
-      await #expect(throws: IPCClient.Error.self) {
-        _ = try await IPCClient.status(session: session)
-      }
-      #expect(session.sentMessages.count == 1)
+  @Test("The client leaves status retries to the transport")
+  func statusDoesNotRetry() async {
+    let session = RecordingTunnelSession(status: .disconnected)
+    await #expect(throws: IPCClient.Error.self) {
+      _ = try await IPCClient.status(session: session)
     }
+    #expect(session.sentMessages.count == 1)
+  }
 
-    @Test("Draining flow logs leaves a stopped tunnel down")
-    func drainLeavesStoppedTunnelDown() async throws {
-      let session = RecordingTunnelSession(status: .disconnected)
+  @Test("Draining flow logs leaves a stopped tunnel down")
+  func drainLeavesStoppedTunnelDown() async throws {
+    let session = RecordingTunnelSession(status: .disconnected)
 
-      try await IPCClient.drainFlowLogs(session: session)
+    try await IPCClient.drainFlowLogs(session: session)
 
-      #expect(session.sentMessages.count == 1)
-      #expect(session.startTunnelCallCount == 0)
-      #expect(session.stopTunnelCallCount == 0)
-    }
-  #endif
+    #expect(session.sentMessages.count == 1)
+    #expect(session.startTunnelCallCount == 0)
+    #expect(session.stopTunnelCallCount == 0)
+  }
 }

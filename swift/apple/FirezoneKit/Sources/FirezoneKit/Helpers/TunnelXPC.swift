@@ -127,7 +127,9 @@
       connection.exportedObject = Receiver { [weak self] data, token in
         // Preserve the order of callbacks from the connection's serial queue.
         DispatchQueue.main.async {
-          guard let self, self.generation == id, self.subscription?.token == token else { return }
+          guard let self, self.connection != nil, self.generation == id,
+            self.subscription?.token == token
+          else { return }
           self.retryDelay = .milliseconds(200)
           guard let update = try? PropertyListDecoder().decode(StatePollResponse.self, from: data)
           else {

@@ -97,9 +97,9 @@ enum VPNProfile {
   @MainActor
   static func state(from session: any TunnelSessionProtocol) async -> ConnlibState? {
     do {
-      return try await IPCClient.pollUpdates(session: session, currentHash: Data()).state
+      return try await IPCClient.snapshot(session: session)
     } catch {
-      Log.debug("Tunnel did not answer the state poll: \(error)")
+      Log.debug("Tunnel did not answer the snapshot request: \(error)")
 
       return nil
     }

@@ -90,13 +90,10 @@ extension X509SignatureScheme {
 
 // Loosely inspired from WireGuardAdapter from WireGuardKit
 actor Adapter {
-  #if os(iOS)
-    private struct PendingUnreachableResource {
-      let resource: UnreachableResource
-      let receivedAt: ContinuousClock.Instant
-    }
-
-  #endif
+  private struct PendingUnreachableResource {
+    let resource: UnreachableResource
+    let receivedAt: ContinuousClock.Instant
+  }
 
   /// Command sender for sending commands to the session
   private var commandSender: Sender<SessionCommand>?
@@ -186,13 +183,10 @@ actor Adapter {
   private var accountSlug: String?
   private var actorName: String?
 
-  #if os(iOS)
-    private static let resourceNotificationTTL: Duration = .seconds(15)
-    private var pendingUnreachableResources: [PendingUnreachableResource] = []
-    private let notificationClock = ContinuousClock()
-  #else
-    private var publishedHash = Data()
-  #endif
+  private static let resourceNotificationTTL: Duration = .seconds(15)
+  private var pendingUnreachableResources: [PendingUnreachableResource] = []
+  private let notificationClock = ContinuousClock()
+  private var publishedHash = Data()
 
   /// Starting parameters
   private let apiURL: String
@@ -386,9 +380,7 @@ actor Adapter {
     // Closing the command channel drops the session, so only do it once connlib has shut down.
     commandSender = nil
 
-    #if os(iOS)
-      pendingUnreachableResources.removeAll()
-    #endif
+    pendingUnreachableResources.removeAll()
   }
 
   /// Whether the portal has named this session yet.
@@ -416,62 +408,56 @@ actor Adapter {
   }
 
   private func publishState() {
-    #if os(macOS)
-      do {
-        guard let change = try stateChange(since: publishedHash) else { return }
-        let response = StatePollResponse(stateChange: change, notifications: [])
-        let data = try PropertyListEncoder().encode(response)
-        ActiveTunnel.publish(data, from: self, snapshot: true)
-        if let hash = response.stateHash { publishedHash = hash }
-      } catch {
-        Log.error(error)
-      }
-    #endif
+    guard let tunnelService else { return }
+    do {
+      guard let change = try stateChange(since: publishedHash) else { return }
+      let response = StatePollResponse(stateChange: change, notifications: [])
+      try tunnelService.publish(response, from: self)
+      if let hash = response.stateHash { publishedHash = hash }
+    } catch {
+      Log.error(error)
+    }
   }
 
   private func notify(_ resource: UnreachableResource) {
-    #if os(macOS)
-      do {
-        let response = StatePollResponse(stateChange: nil, notifications: [resource])
-        let data = try PropertyListEncoder().encode(response)
-        ActiveTunnel.publish(data, from: self, snapshot: false)
-      } catch {
-        Log.error(error)
-      }
-    #else
+    guard let tunnelService else {
       pendingUnreachableResources.append(
         PendingUnreachableResource(resource: resource, receivedAt: notificationClock.now))
-    #endif
+      return
+    }
+    do {
+      let response = StatePollResponse(stateChange: nil, notifications: [resource])
+      try tunnelService.publish(response, from: self)
+    } catch {
+      Log.error(error)
+    }
   }
 
-  #if os(iOS)
-    /// Returns state changes and consumes fresh notifications in one UI polling operation.
-    func pollUpdates(_ request: StatePollRequest) -> Data? {
-      do {
-        let stateChange = try stateChange(since: request.stateHash)
-        let now = notificationClock.now
-        let notifications = pendingUnreachableResources.compactMap { pending in
-          let age = pending.receivedAt.duration(to: now)
-          return age < Self.resourceNotificationTTL ? pending.resource : nil
-        }
-
-        let response = StatePollResponse(
-          stateChange: stateChange,
-          notifications: notifications
-        )
-        let encodedResponse = try PropertyListEncoder().encode(response)
-
-        // Only consume the mailbox after the complete response has been encoded successfully.
-        pendingUnreachableResources.removeAll()
-
-        return encodedResponse
-      } catch {
-        Log.log("Failed to encode state updates as PropertyList: \(error)")
-        return nil
+  /// Returns state changes and consumes fresh notifications in one UI polling operation.
+  func pollUpdates(_ request: StatePollRequest) -> Data? {
+    do {
+      let stateChange = try stateChange(since: request.stateHash)
+      let now = notificationClock.now
+      let notifications = pendingUnreachableResources.compactMap { pending in
+        let age = pending.receivedAt.duration(to: now)
+        return age < Self.resourceNotificationTTL ? pending.resource : nil
       }
-    }
 
-  #endif
+      let response = StatePollResponse(
+        stateChange: stateChange,
+        notifications: notifications
+      )
+      let encodedResponse = try PropertyListEncoder().encode(response)
+
+      // Only consume the mailbox after the complete response has been encoded successfully.
+      pendingUnreachableResources.removeAll()
+
+      return encodedResponse
+    } catch {
+      Log.log("Failed to encode state updates as PropertyList: \(error)")
+      return nil
+    }
+  }
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
     sendCommand(.reset(reason))
@@ -484,19 +470,17 @@ actor Adapter {
   func setInternetResourceEnabled(_ enabled: Bool) async {
     internetResourceEnabled = enabled
 
-    #if os(iOS)
-      if !enabled {
-        let internetResourceIds = Set(
-          (resources ?? []).compactMap { resource -> String? in
-            guard case .internet(let internetResource) = resource else { return nil }
-            return internetResource.id
-          })
-        pendingUnreachableResources.removeAll { pending in
-          internetResourceIds.contains(pending.resource.resourceId)
-        }
+    if !enabled, !pendingUnreachableResources.isEmpty {
+      let internetResourceIds = Set(
+        (resources ?? []).compactMap { resource -> String? in
+          guard case .internet(let internetResource) = resource else { return nil }
+          return internetResource.id
+        })
+      pendingUnreachableResources.removeAll { pending in
+        internetResourceIds.contains(pending.resource.resourceId)
       }
+    }
 
-    #endif
     sendCommand(.setInternetResourceState(enabled))
   }
 
