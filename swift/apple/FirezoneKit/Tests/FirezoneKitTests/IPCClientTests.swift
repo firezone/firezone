@@ -43,7 +43,7 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
     status = .disconnected
   }
 
-  @MainActor func stateUpdates() -> AsyncStream<StatePollResponse> {
+  @MainActor func stateUpdates() -> AsyncStream<TunnelUpdate> {
     AsyncStream { $0.finish() }
   }
 
@@ -140,10 +140,14 @@ struct IPCClientTests {
       reply(try PropertyListEncoder().encode(response))
     }
     var stream = transport.stateUpdates().makeAsyncIterator()
-    let initial = await stream.next()
-    let update = await stream.next()
-    #expect(initial?.state?.actorName == "Jane")
-    #expect(update?.notifications == [alert])
+    let session = await stream.next()
+    let resources = await stream.next()
+    let streaming = await stream.next()
+    let notification = await stream.next()
+    #expect(session == .session(.connected(accountSlug: nil, actorName: "Jane")))
+    #expect(resources == .resources(.loaded([])))
+    #expect(streaming == .logStreaming(false))
+    #expect(notification == .unreachable(alert))
     #expect(hashes == [Data(), change.hash])
   }
 
@@ -205,12 +209,26 @@ struct IPCClientTests {
     }
   }
 
-  @Test("Reading the snapshot leaves the tunnel down")
-  func snapshotLeavesTunnelDown() async {
+  @Test("The CLI requests just the resource list")
+  func resourcesOnly() async throws {
+    let session = RecordingTunnelSession(
+      status: .connected,
+      responseData: try PropertyListEncoder().encode(ResourceList.loading))
+    let resources = try await IPCClient.resources(session: session)
+    #expect(resources == .loading)
+    #expect(session.sentMessages.count == 1)
+    guard case .getResources? = session.sentMessages.first else {
+      Issue.record("Expected a getResources message")
+      return
+    }
+  }
+
+  @Test("Reading resources leaves the tunnel down")
+  func resourcesLeaveTunnelDown() async {
     for status in [NEVPNStatus.disconnected, .disconnecting, .invalid] {
       let session = RecordingTunnelSession(status: status)
 
-      _ = try? await IPCClient.snapshot(session: session)
+      _ = try? await IPCClient.resources(session: session)
 
       #expect(session.startTunnelCallCount == 0)
       #expect(session.stopTunnelCallCount == 0)

@@ -102,9 +102,8 @@ struct TunnelWatcher {
     let (outcomes, emit) = AsyncStream.makeStream(of: Bool.self)
     let updates = IPCClient.stateUpdates(session: session)
     let states = Task {
-      for await response in updates {
-        guard let state = response.state else { continue }
-        if state.accountSlug != nil || state.actorName != nil {
+      for await update in updates {
+        if case .session(.connected) = update {
           emit.yield(true)
           return
         }

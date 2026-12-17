@@ -20,6 +20,7 @@ public enum ProviderMessage: Codable {
   case exportLogs
   case getEncodedFirezoneId
   case drainFlowLogs
+  case getResources
   case getStatus
 
   enum CodingKeys: String, CodingKey {
@@ -40,6 +41,7 @@ public enum ProviderMessage: Codable {
     case exportLogs
     case getEncodedFirezoneId
     case drainFlowLogs
+    case getResources
     case getStatus
   }
 
@@ -76,6 +78,8 @@ public enum ProviderMessage: Codable {
       self = .getEncodedFirezoneId
     case .drainFlowLogs:
       self = .drainFlowLogs
+    case .getResources:
+      self = .getResources
     case .getStatus:
       self = .getStatus
     }
@@ -113,6 +117,8 @@ public enum ProviderMessage: Codable {
       try container.encode(MessageType.getEncodedFirezoneId, forKey: .type)
     case .drainFlowLogs:
       try container.encode(MessageType.drainFlowLogs, forKey: .type)
+    case .getResources:
+      try container.encode(MessageType.getResources, forKey: .type)
     case .getStatus:
       try container.encode(MessageType.getStatus, forKey: .type)
     }

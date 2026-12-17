@@ -32,15 +32,13 @@ extension FirezoneCLI {
         let vpnManager = try await VPNProfile.load()
         let session = try VPNProfile.session(for: vpnManager)
 
-        guard let state = await VPNProfile.state(from: session) else {
+        guard let resources = try? await IPCClient.resources(session: session) else {
           throw CLIError("Not connected.")
         }
 
         var rows: [(String, String, String)] = [("NAME", "ADDRESS", "STATUS")]
 
-        // A `nil` list is the portal not having sent one yet, which has nothing to
-        // print either way.
-        rows += (state.resources ?? []).map { ($0.name, $0.address ?? "", $0.status.rawValue) }
+        rows += resources.asArray().map { ($0.name, $0.address ?? "", $0.status.rawValue) }
 
         let nameWidth = rows.map { $0.0.count }.max() ?? 0
         let addressWidth = rows.map { $0.1.count }.max() ?? 0

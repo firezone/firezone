@@ -46,14 +46,7 @@
       #expect(opens == 1)
     }
 
-    private func snapshot(_ name: String) throws -> Data {
-      let change = try ConnlibState.makeIfChanged(
-        resources: [], isLogStreamingActive: false, actorName: name, comparedTo: Data())
-      return try PropertyListEncoder().encode(
-        StatePollResponse(stateChange: change, notifications: []))
-    }
-
-    @Test("Each app receives the current snapshot, then live updates without replaying alerts")
+    @Test("Clients get each current value and then only the changes, without replaying alerts")
     func multipleClients() async throws {
       let listener = NSXPCListener.anonymous()
       let updates = TunnelStatePublisher()
@@ -62,31 +55,38 @@
 
       let first = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
       let second = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
-      updates.publish(try snapshot("Jane"), snapshot: true)
+      let session = TunnelUpdate.session(.connected(accountSlug: "acme", actorName: "Jane"))
+      try updates.publish(session)
+      try updates.publish(.resources(.loading))
+      try updates.publish(.logStreaming(false))
       var app = first.stateUpdates().makeAsyncIterator()
-      let initial = await app.next()
-      #expect(initial?.state?.actorName == "Jane")
+      for expected in [session, .resources(.loading), .logStreaming(false)] {
+        let event = await app.next()
+        #expect(event == expected)
+      }
 
       let alert = UnreachableResource(resourceId: "resource", reason: .offline)
-      let notification = StatePollResponse(stateChange: nil, notifications: [alert])
-      updates.publish(try PropertyListEncoder().encode(notification), snapshot: false)
-      let event = await app.next()
-      #expect(event?.notifications == [alert])
+      try updates.publish(.resources(.loaded([])))
+      try updates.publish(.unreachable(alert))
+      let resources = await app.next()
+      let notification = await app.next()
+      #expect(resources == .resources(.loaded([])))
+      #expect(notification == .unreachable(alert))
 
       var cli = second.stateUpdates().makeAsyncIterator()
-      let current = await cli.next()
-      #expect(current?.state?.actorName == "Jane")
-      #expect(current?.notifications.isEmpty == true)
+      for expected in [session, .resources(.loaded([])), .logStreaming(false)] {
+        let event = await cli.next()
+        #expect(event == expected)
+      }
 
-      updates.publish(Data([0xFF]), snapshot: false)
-      updates.publish(try snapshot("Alex"), snapshot: true)
+      try updates.publish(.logStreaming(true))
       let appUpdate = await app.next()
       let cliUpdate = await cli.next()
-      #expect(appUpdate?.state?.actorName == "Alex")
-      #expect(cliUpdate?.stateHash == appUpdate?.stateHash)
+      #expect(appUpdate == .logStreaming(true))
+      #expect(cliUpdate == appUpdate)
     }
 
-    @Test("An invalidated connection resubscribes and gets a fresh snapshot")
+    @Test("An invalidated connection resubscribes and gets the current values")
     func reconnect() async throws {
       let listener = NSXPCListener.anonymous()
       let updates = TunnelStatePublisher()
@@ -99,15 +99,15 @@
         connections.append(connection)
         return connection
       }
-      updates.publish(try snapshot("Jane"), snapshot: true)
+      try updates.publish(.resources(.loaded([])))
       var stream = transport.stateUpdates().makeAsyncIterator()
       let initial = await stream.next()
-      #expect(initial?.state?.actorName == "Jane")
+      #expect(initial == .resources(.loaded([])))
 
       let connection = try #require(connections.first)
       connection.invalidate()
       let restored = await stream.next()
-      #expect(restored?.state?.actorName == "Jane")
+      #expect(restored == .resources(.loaded([])))
       #expect(connections.count == 2)
     }
 

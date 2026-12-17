@@ -108,7 +108,7 @@
     private let connect: () -> NSXPCConnection
     private var connection: NSXPCConnection?
     private var generation = UUID()
-    private var subscription: (token: String, stream: AsyncStream<StatePollResponse>.Continuation)?
+    private var subscription: (token: String, stream: AsyncStream<TunnelUpdate>.Continuation)?
     private var reconnect: Task<Void, Never>?
     private var retryDelay: Duration = .milliseconds(200)
 
@@ -131,7 +131,7 @@
             self.subscription?.token == token
           else { return }
           self.retryDelay = .milliseconds(200)
-          guard let update = try? PropertyListDecoder().decode(StatePollResponse.self, from: data)
+          guard let update = try? PropertyListDecoder().decode(TunnelUpdate.self, from: data)
           else {
             Log.debug("Ignoring an unknown tunnel state update")
             return
@@ -165,9 +165,9 @@
       }
     }
 
-    func stateUpdates() -> AsyncStream<StatePollResponse> {
+    func stateUpdates() -> AsyncStream<TunnelUpdate> {
       let token = UUID().uuidString
-      let (updates, stream) = AsyncStream.makeStream(of: StatePollResponse.self)
+      let (updates, stream) = AsyncStream.makeStream(of: TunnelUpdate.self)
       stream.onTermination = { [weak self] _ in
         Task { @MainActor in
           guard let self, self.subscription?.token == token else { return }

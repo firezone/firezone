@@ -13,7 +13,7 @@ import os
 protocol TunnelService: Sendable {
   func attach(_ adapter: Adapter)
   func detach(_ adapter: Adapter)
-  func publish(_ response: StatePollResponse, from adapter: Adapter) throws
+  func publish(_ update: TunnelUpdate, from adapter: Adapter) throws
 }
 
 #if os(macOS)
@@ -48,11 +48,10 @@ protocol TunnelService: Sendable {
       }
     }
 
-    func publish(_ response: StatePollResponse, from adapter: Adapter) throws {
-      let data = try PropertyListEncoder().encode(response)
-      session.withLock {
+    func publish(_ update: TunnelUpdate, from adapter: Adapter) throws {
+      try session.withLock {
         guard $0.adapter === adapter else { return }
-        updates.publish(data, snapshot: response.state != nil)
+        try updates.publish(update)
       }
     }
   }
@@ -145,6 +144,12 @@ final class ProviderMessages: Sendable {
         Task { @Sendable in
           let updates = await adapter.pollUpdates(request)
           completionHandler(updates)
+        }
+      case .getResources:
+        Task { @Sendable in
+          guard let adapter else { return completionHandler(nil) }
+          let resources = await adapter.currentResources()
+          completionHandler(try? PropertyListEncoder().encode(resources))
         }
       case .getStatus:
         Task { @Sendable in

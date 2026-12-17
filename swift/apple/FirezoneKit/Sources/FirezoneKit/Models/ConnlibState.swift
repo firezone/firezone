@@ -7,6 +7,7 @@
 import CryptoKit
 import Foundation
 
+/// The iOS provider answers a single poll with everything that changed.
 public struct ConnlibState: Encodable, Decodable, Sendable {
   // swiftlint:disable:next discouraged_optional_collection
   public let resources: [FirezoneKit.Resource]?
@@ -14,6 +15,11 @@ public struct ConnlibState: Encodable, Decodable, Sendable {
   /// The account and actor the portal named in `init`, `nil` until it arrives.
   public let accountSlug: String?
   public let actorName: String?
+
+  var session: TunnelStatus {
+    guard accountSlug != nil || actorName != nil else { return .connecting }
+    return .connected(accountSlug: accountSlug, actorName: actorName)
+  }
 
   private enum CodingKeys: String, CodingKey {
     case resources

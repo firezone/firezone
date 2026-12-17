@@ -10,20 +10,8 @@ import Foundation
 public protocol IPCTransport {
   func send(_ message: ProviderMessage) async throws -> Data?
 
-  /// One subscription per app or CLI process, beginning with a full snapshot.
-  func stateUpdates() -> AsyncStream<StatePollResponse>
-}
-
-extension IPCTransport {
-  func snapshot(since hash: Data) async throws -> StatePollResponse {
-    guard let data = try await send(.pollUpdates(StatePollRequest(stateHash: hash))) else {
-      throw IPCClient.Error.noIPCData
-    }
-    guard let response = try? PropertyListDecoder().decode(StatePollResponse.self, from: data),
-      response.state == nil || response.stateHash != nil
-    else { throw IPCClient.Error.decodeIPCDataFailed }
-    return response
-  }
+  /// Delivers current values on subscription, then individual changes.
+  func stateUpdates() -> AsyncStream<TunnelUpdate>
 }
 
 /// The iOS app extension can only reply to a message from the app.
@@ -53,7 +41,17 @@ struct ProviderMessageTransport: IPCTransport {
     }
   }
 
-  func stateUpdates() -> AsyncStream<StatePollResponse> {
+  func snapshot(since hash: Data) async throws -> StatePollResponse {
+    guard let data = try await send(.pollUpdates(StatePollRequest(stateHash: hash))) else {
+      throw IPCClient.Error.noIPCData
+    }
+    guard let response = try? PropertyListDecoder().decode(StatePollResponse.self, from: data),
+      response.state == nil || response.stateHash != nil
+    else { throw IPCClient.Error.decodeIPCDataFailed }
+    return response
+  }
+
+  func stateUpdates() -> AsyncStream<TunnelUpdate> {
     AsyncStream { stream in
       let task = Task {
         var hash = Data()
@@ -61,8 +59,13 @@ struct ProviderMessageTransport: IPCTransport {
           do {
             let update = try await snapshot(since: hash)
             if let next = update.stateHash { hash = next }
-            if update.state != nil || !update.notifications.isEmpty {
-              stream.yield(update)
+            if let state = update.state {
+              stream.yield(.session(state.session))
+              stream.yield(.resources(state.resources.map(ResourceList.loaded) ?? .loading))
+              stream.yield(.logStreaming(state.isLogStreamingActive))
+            }
+            for resource in Set(update.notifications) {
+              stream.yield(.unreachable(resource))
             }
           } catch is CancellationError {
             break

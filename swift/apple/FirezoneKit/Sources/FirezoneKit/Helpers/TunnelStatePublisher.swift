@@ -25,7 +25,9 @@
 
     private struct State {
       var clients: [UUID: Client] = [:]
-      var snapshot: Data?
+      var session: Data?
+      var resources: Data?
+      var logStreaming: Data?
     }
 
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
@@ -42,17 +44,30 @@
     func subscribe(_ id: UUID, token: String?) {
       state.withLockUnchecked { state in
         state.clients[id]?.subscription = token
-        if let snapshot = state.snapshot { state.clients[id]?.send(snapshot) }
+        guard token != nil, let client = state.clients[id] else { return }
+        if let session = state.session { client.send(session) }
+        if let resources = state.resources { client.send(resources) }
+        if let logStreaming = state.logStreaming { client.send(logStreaming) }
       }
     }
 
     public func reset() {
-      state.withLockUnchecked { $0.snapshot = nil }
+      state.withLockUnchecked { state in
+        state.session = nil
+        state.resources = nil
+        state.logStreaming = nil
+      }
     }
 
-    public func publish(_ data: Data, snapshot: Bool) {
+    public func publish(_ update: TunnelUpdate) throws {
+      let data = try PropertyListEncoder().encode(update)
       state.withLockUnchecked { state in
-        if snapshot { state.snapshot = data }
+        switch update {
+        case .session: state.session = data
+        case .resources: state.resources = data
+        case .logStreaming: state.logStreaming = data
+        case .unreachable: break
+        }
         for client in state.clients.values { client.send(data) }
       }
     }

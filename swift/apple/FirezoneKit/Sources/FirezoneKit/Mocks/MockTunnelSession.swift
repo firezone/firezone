@@ -20,11 +20,11 @@
 
     // A nil resource list means the portal has not sent `init`.
     // swiftlint:disable:next discouraged_optional_collection
-    var resources: [Resource]? { didSet { pushState() } }
-    var actorName: String? { didSet { pushState() } }
-    var accountSlug: String? { didSet { pushState() } }
+    var resources: [Resource]? { didSet { updates?.yield(.resources(resourceList)) } }
+    var actorName: String? { didSet { updates?.yield(.session(tunnelStatus)) } }
+    var accountSlug: String? { didSet { updates?.yield(.session(tunnelStatus)) } }
     var notifications: [UnreachableResource] = [] {
-      didSet { if !notifications.isEmpty { pushState() } }
+      didSet { if !notifications.isEmpty { sendNotifications() } }
     }
     /// Drops to zero when a clear is acknowledged, so the settings screen shows the size
     /// a real provider would report afterwards.
@@ -88,51 +88,47 @@
       completionHandler(lastDisconnectError)
     }
 
-    private var updates: AsyncStream<StatePollResponse>.Continuation?
+    private var updates: AsyncStream<TunnelUpdate>.Continuation?
     var transport: any IPCTransport { self }
 
-    func stateUpdates() -> AsyncStream<StatePollResponse> {
-      let (stream, continuation) = AsyncStream.makeStream(of: StatePollResponse.self)
+    private var resourceList: ResourceList {
+      resources.map(ResourceList.loaded) ?? .loading
+    }
+
+    private var tunnelStatus: TunnelStatus {
+      if status == .disconnected { return .disconnected }
+      guard accountSlug != nil || actorName != nil else { return .connecting }
+      return .connected(accountSlug: accountSlug, actorName: actorName)
+    }
+
+    func stateUpdates() -> AsyncStream<TunnelUpdate> {
+      let (stream, continuation) = AsyncStream.makeStream(of: TunnelUpdate.self)
       updates?.finish()
       updates = continuation
-      pushState()
+      continuation.yield(.session(tunnelStatus))
+      continuation.yield(.resources(resourceList))
+      continuation.yield(.logStreaming(false))
+      sendNotifications()
       return stream
     }
 
-    private func pushState() {
-      guard let updates, let response = try? makeSnapshot(since: Data()) else { return }
-      if case .enqueued = updates.yield(response) { notifications.removeAll() }
-    }
-
-    private func makeSnapshot(since hash: Data) throws -> StatePollResponse {
-      let stateChange = try ConnlibState.makeIfChanged(
-        resources: resources,
-        isLogStreamingActive: false,
-        accountSlug: accountSlug,
-        actorName: actorName,
-        comparedTo: hash
-      )
-      return StatePollResponse(stateChange: stateChange, notifications: notifications)
+    private func sendNotifications() {
+      guard let updates else { return }
+      for resource in notifications { updates.yield(.unreachable(resource)) }
+      notifications.removeAll()
     }
 
     func send(_ message: ProviderMessage) async throws -> Data? {
       messages.append(message)
 
       switch message {
-      case .pollUpdates(let request):
-        let encoded = try PropertyListEncoder().encode(makeSnapshot(since: request.stateHash))
-        notifications.removeAll()
-        return encoded
+      case .pollUpdates:
+        // The mock delivers changes directly through stateUpdates().
+        return nil
+      case .getResources:
+        return try PropertyListEncoder().encode(resourceList)
       case .getStatus:
-        let status: TunnelStatus
-        if self.status == .disconnected {
-          status = .disconnected
-        } else if accountSlug != nil || actorName != nil {
-          status = .connected(accountSlug: accountSlug, actorName: actorName)
-        } else {
-          status = .connecting
-        }
-        return try PropertyListEncoder().encode(status)
+        return try PropertyListEncoder().encode(tunnelStatus)
       case .getLogFolderSize:
         return withUnsafeBytes(of: providerLogFolderSize) { Data($0) }
       case .clearLogs:

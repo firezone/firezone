@@ -102,13 +102,16 @@ public enum IPCClient {
   @MainActor
   public static func stateUpdates(
     session: any TunnelSessionProtocol
-  ) -> AsyncStream<StatePollResponse> {
+  ) -> AsyncStream<TunnelUpdate> {
     session.transport.stateUpdates()
   }
 
   @MainActor
-  public static func snapshot(session: any TunnelSessionProtocol) async throws -> ConnlibState? {
-    try await session.transport.snapshot(since: Data()).state
+  public static func resources(session: any TunnelSessionProtocol) async throws -> ResourceList {
+    guard let data = try await request(session: session, message: .getResources) else {
+      throw Error.noIPCData
+    }
+    return try decoder.decode(ResourceList.self, from: data)
   }
 
   @MainActor

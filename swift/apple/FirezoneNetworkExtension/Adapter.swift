@@ -186,7 +186,6 @@ actor Adapter {
   private static let resourceNotificationTTL: Duration = .seconds(15)
   private var pendingUnreachableResources: [PendingUnreachableResource] = []
   private let notificationClock = ContinuousClock()
-  private var publishedHash = Data()
 
   /// Starting parameters
   private let apiURL: String
@@ -221,7 +220,9 @@ actor Adapter {
 
   func start() async throws {
     Log.log("Adapter.start: Starting session")
-    publishState()
+    publish(.session(.connecting))
+    publish(.resources(.loading))
+    publish(.logStreaming(Log.isStreamingActive))
 
     // Get device metadata - asynchronously get values from MainActor
     let deviceName: String
@@ -394,49 +395,39 @@ actor Adapter {
     let active = isLogStreamingActive()
     guard active != Log.isStreamingActive else { return }
     Log.setStreamingActive(active)
-    publishState()
+    publish(.logStreaming(active))
   }
 
-  private func stateChange(since hash: Data) throws -> ConnlibState.Change? {
-    try ConnlibState.makeIfChanged(
-      resources: resources?.map { convertResource($0) },
-      isLogStreamingActive: Log.isStreamingActive,
-      accountSlug: accountSlug,
-      actorName: actorName,
-      comparedTo: hash
-    )
+  func currentResources() -> ResourceList {
+    guard let resources else { return .loading }
+    return .loaded(resources.map(convertResource))
   }
 
-  private func publishState() {
-    guard let tunnelService else { return }
-    do {
-      guard let change = try stateChange(since: publishedHash) else { return }
-      let response = StatePollResponse(stateChange: change, notifications: [])
-      try tunnelService.publish(response, from: self)
-      if let hash = response.stateHash { publishedHash = hash }
-    } catch {
-      Log.error(error)
-    }
+  /// Only the push transport needs the converted payload when an event arrives.
+  private func publish(_ update: @autoclosure () -> TunnelUpdate) {
+    do { try tunnelService?.publish(update(), from: self) } catch { Log.error(error) }
   }
 
   private func notify(_ resource: UnreachableResource) {
-    guard let tunnelService else {
+    if tunnelService == nil {
       pendingUnreachableResources.append(
         PendingUnreachableResource(resource: resource, receivedAt: notificationClock.now))
-      return
-    }
-    do {
-      let response = StatePollResponse(stateChange: nil, notifications: [resource])
-      try tunnelService.publish(response, from: self)
-    } catch {
-      Log.error(error)
+    } else {
+      publish(.unreachable(resource))
     }
   }
 
   /// Returns state changes and consumes fresh notifications in one UI polling operation.
   func pollUpdates(_ request: StatePollRequest) -> Data? {
     do {
-      let stateChange = try stateChange(since: request.stateHash)
+      let stateChange = try ConnlibState.makeIfChanged(
+        resources: resources?.map(convertResource),
+        isLogStreamingActive: Log.isStreamingActive,
+        accountSlug: accountSlug,
+        actorName: actorName,
+        comparedTo: request.stateHash
+      )
+
       let now = notificationClock.now
       let notifications = pendingUnreachableResources.compactMap { pending in
         let age = pending.receivedAt.duration(to: now)
@@ -585,7 +576,7 @@ actor Adapter {
 
       self.accountSlug = accountSlug
       self.actorName = actorName
-      publishState()
+      publish(.session(tunnelStatus()))
       Telemetry.setUser(
         firezoneId: FirezoneId(uuid: deviceId).encoded,
         accountSlug: accountSlug
@@ -596,7 +587,7 @@ actor Adapter {
 
       // Store resource list (actor-isolated, no dispatch needed)
       resources = resourceList
-      publishState()
+      publish(.resources(currentResources()))
 
       // Update DNS resource addresses to trigger network settings apply when they change
       // This flushes the DNS cache so new DNS resources are immediately resolvable

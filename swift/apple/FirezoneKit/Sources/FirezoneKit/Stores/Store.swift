@@ -879,9 +879,9 @@ public final class Store: ObservableObject {
     guard let session = try? manager().session() else { return }
     let updates = IPCClient.stateUpdates(session: session)
     stateUpdateTask = CancellableTask { @MainActor [weak self] in
-      for await response in updates {
+      for await update in updates {
         guard !Task.isCancelled, let self else { return }
-        await self.apply(response)
+        await self.apply(update)
       }
     }
   }
@@ -924,59 +924,53 @@ public final class Store: ObservableObject {
     }
   #endif
 
-  private func apply(_ response: StatePollResponse) async {
+  private func apply(_ update: TunnelUpdate) async {
     guard vpnStatus == .connected else { return }
 
-    if let state = response.state {
-      Log.setStreamingActive(state.isLogStreamingActive)
-
-      resourceList = state.resources.map(ResourceList.loaded) ?? .loading
-
-      if state.actorName == nil, actorName != nil {
+    switch update {
+    case .session(.connected(_, let name)):
+      if name == nil, actorName != nil {
         Log.warning("Portal did not name the actor on `init`")
       }
-
-      actorName = state.actorName
+      actorName = name
+    case .session:
+      actorName = nil
+    case .resources(let resources):
+      resourceList = resources
+    case .logStreaming(let active):
+      Log.setStreamingActive(active)
+    case .unreachable(let unreachableResource):
+      await showNotification(for: unreachableResource)
     }
-
-    await showNotificationsForUnreachableResources(
-      unreachableResources: Set(response.notifications),
-      resources: resourceList.asArray()
-    )
   }
 
-  private func showNotificationsForUnreachableResources(
-    unreachableResources: Set<UnreachableResource>,
-    resources: [FirezoneKit.Resource]
-  ) async {
-    for unreachableResource in unreachableResources {
-      guard !Task.isCancelled, vpnStatus == .connected else { return }
-
-      // Find the resource and site to get names for the notification
-      guard let resource = resources.first(where: { $0.id == unreachableResource.resourceId }),
-        let site = resource.sites.first
-      else {
-        Log.debug("Unknown resource: \(unreachableResource.resourceId)")
-        continue
-      }
-
-      // Show notification based on reason
-      let title: String
-      let body: String
-
-      switch unreachableResource.reason {
-      case .offline:
-        title = "Failed to connect to '\(resource.name)'"
-        body =
-          "All Gateways in the site '\(site.name)' are offline. Contact your administrator to resolve this issue."
-      case .versionMismatch:
-        title = "Failed to connect to '\(resource.name)'"
-        body =
-          "Your Firezone Client is incompatible with all Gateways in the site '\(site.name)'. Please update your Client to the latest version and contact your administrator if the issue persists."
-      }
-
-      await sessionNotification.showResourceNotification(title: title, body: body)
+  private func showNotification(for unreachableResource: UnreachableResource) async {
+    // Find the resource and site to get names for the notification
+    guard
+      let resource = resourceList.asArray().first(where: { $0.id == unreachableResource.resourceId }
+      ),
+      let site = resource.sites.first
+    else {
+      Log.debug("Unknown resource: \(unreachableResource.resourceId)")
+      return
     }
+
+    // Show notification based on reason
+    let title: String
+    let body: String
+
+    switch unreachableResource.reason {
+    case .offline:
+      title = "Failed to connect to '\(resource.name)'"
+      body =
+        "All Gateways in the site '\(site.name)' are offline. Contact your administrator to resolve this issue."
+    case .versionMismatch:
+      title = "Failed to connect to '\(resource.name)'"
+      body =
+        "Your Firezone Client is incompatible with all Gateways in the site '\(site.name)'. Please update your Client to the latest version and contact your administrator if the issue persists."
+    }
+
+    await sessionNotification.showResourceNotification(title: title, body: body)
   }
 
 }
