@@ -7,9 +7,9 @@ use ip_packet::{IpPacket, TcpFlags};
 use jiff::{SignedDuration, Timestamp};
 use opentelemetry::{KeyValue, metrics::Histogram};
 
-/// Records how long TCP handshakes take, from forwarding the initiator's SYN until the responder's SYN-ACK, RST or a timeout.
+/// Records how long the TCP handshakes of forwarded flows take, from forwarding the initiator's SYN until the responder's SYN-ACK, RST or a timeout.
 ///
-/// Successful handshakes carry no `error.type`; those answered with an RST carry `error.type=reset`,
+/// Handshakes carry `network.transport=tcp`. Successful handshakes carry no `error.type`; those answered with an RST carry `error.type=reset`,
 /// those without an answer before the timeout carry `error.type=timeout` and record the timeout itself.
 pub struct TcpHandshakes {
     histogram: Histogram<f64>,
@@ -24,9 +24,9 @@ impl TcpHandshakes {
     pub fn new() -> Self {
         Self {
             histogram: crate::connlib_meter()
-                .f64_histogram("connlib.tcp.handshake.duration")
+                .f64_histogram("connlib.network.flow.handshake.duration")
                 .with_description(
-                    "Time from forwarding a TCP SYN until the matching SYN-ACK, RST or timeout.",
+                    "Time from forwarding the first packet of a flow's handshake until the responder answers or a timeout.",
                 )
                 .with_unit("s")
                 .with_boundaries(vec![
@@ -61,14 +61,19 @@ impl TcpHandshakes {
 }
 
 fn record(histogram: &Histogram<f64>, handshake: Handshake) {
+    let network_transport = KeyValue::new("network.transport", "tcp");
     let network_type = KeyValue::new("network.type", handshake.network_type);
     let seconds = handshake.duration.as_secs_f64().max(0.0);
 
     match handshake.error_type {
-        None => histogram.record(seconds, &[network_type]),
+        None => histogram.record(seconds, &[network_transport, network_type]),
         Some(error_type) => histogram.record(
             seconds,
-            &[network_type, KeyValue::new("error.type", error_type)],
+            &[
+                network_transport,
+                network_type,
+                KeyValue::new("error.type", error_type),
+            ],
         ),
     }
 }
