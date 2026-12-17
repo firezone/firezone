@@ -2806,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-headless-client"
-version = "1.6.0"
+version = "1.5.18"
 dependencies = [
  "anyhow-ext",
  "async-runtime",

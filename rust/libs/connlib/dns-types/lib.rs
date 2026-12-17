@@ -7,7 +7,9 @@ use bytes::Bytes;
 use domain::{
     base::{
         HeaderCounts, Message, MessageBuilder, ParsedName, Question, RecordSection,
-        iana::ExtendedErrorCode, message_builder::AnswerBuilder, name::FlattenInto,
+        iana::ExtendedErrorCode,
+        message_builder::{AnswerBuilder, TreeCompressor},
+        name::FlattenInto,
         opt::exterr::ExtendedError,
     },
     dep::octseq::OctetsInto,
@@ -401,14 +403,15 @@ impl Response {
 }
 
 pub struct ResponseBuilder {
-    inner: AnswerBuilder<Vec<u8>>,
+    inner: AnswerBuilder<TreeCompressor<Vec<u8>>>,
     edns: bool,
     note: Option<String>,
 }
 
 impl ResponseBuilder {
     pub fn for_query(query: &Query, code: ResponseCode) -> Self {
-        let inner = MessageBuilder::new_vec()
+        let inner = MessageBuilder::from_target(TreeCompressor::new(Vec::new()))
+            .expect("Vec-backed message builder never fails")
             .start_answer(&query.inner, code)
             .expect("Vec-backed message builder never fails");
 
@@ -732,6 +735,39 @@ mod tests {
         assert_eq!(max_len(query.clone().with_edns(0)), 512);
         assert_eq!(max_len(query.clone().with_edns(1000)), 1000);
         assert_eq!(max_len(query.with_edns(4096)), MAX_UDP_PAYLOAD);
+    }
+
+    #[test]
+    fn long_cname_chain_fits_in_512_bytes() {
+        let hop = |i: usize| DomainName::vec_from_str(&format!("hop-{i}.cdn.example.com")).unwrap();
+        let records = (0..10)
+            .map(|i| {
+                let cname = OwnedRecordData::Cname(domain::rdata::Cname::new(hop(i + 1)));
+
+                OwnedRecord::from((hop(i), 60, cname))
+            })
+            .chain([OwnedRecord::from((
+                hop(10),
+                60,
+                records::a(Ipv4Addr::new(192, 0, 2, 1)),
+            ))])
+            .collect::<Vec<_>>();
+
+        let bytes =
+            ResponseBuilder::for_query(&Query::new(hop(0), RecordType::A), ResponseCode::NOERROR)
+                .with_records(records.clone())
+                .build()
+                .into_udp_bytes(MaxUdpResponseLen::new(512));
+
+        let parsed = Response::parse(&bytes).unwrap();
+        assert!(!parsed.truncated());
+        assert_eq!(
+            parsed
+                .records()
+                .map(|r| r.flatten_into())
+                .collect::<Vec<OwnedRecord>>(),
+            records
+        );
     }
 
     #[test]
