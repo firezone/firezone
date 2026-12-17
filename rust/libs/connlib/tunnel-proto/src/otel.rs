@@ -62,12 +62,11 @@ pub mod attr {
         const KEY: &str = "server.address";
 
         match upstream {
-            crate::dns::Upstream::DoH { server } if server.is_known_provider() => {
-                KeyValue::new(KEY, server.host())
-            }
-            crate::dns::Upstream::DoH { .. } | crate::dns::Upstream::Do53 { .. } => {
-                KeyValue::new(KEY, "_OTHER")
-            }
+            crate::dns::Upstream::DoH { server } => match server.host() {
+                std::borrow::Cow::Borrowed(host) => KeyValue::new(KEY, host),
+                std::borrow::Cow::Owned(_) => KeyValue::new(KEY, "_OTHER"),
+            },
+            crate::dns::Upstream::Do53 { .. } => KeyValue::new(KEY, "_OTHER"),
         }
     }
 
