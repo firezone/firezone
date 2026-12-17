@@ -11,7 +11,12 @@ defmodule Portal.ComponentVersions.SyncTest do
   end
 
   defp release(tag, opts \\ []) do
-    %{"tag_name" => tag, "draft" => opts[:draft] || false, "prerelease" => opts[:prerelease] || false}
+    %{
+      "tag_name" => tag,
+      "draft" => opts[:draft] || false,
+      "prerelease" => opts[:prerelease] || false,
+      "published_at" => opts[:published_at] || "2026-12-01T10:00:00Z"
+    }
   end
 
   defp stub_releases(releases) do
@@ -22,10 +27,12 @@ defmodule Portal.ComponentVersions.SyncTest do
   end
 
   defp versions do
-    Map.new(ComponentVersions.Database.list(), &{&1.component, &1.version})
+    ComponentVersions.Database.list()
+    |> Enum.group_by(& &1.component, & &1.version)
+    |> Map.new(fn {component, versions} -> {component, Enum.sort(versions)} end)
   end
 
-  test "stores each component's newest published release " do
+  test "stores every published release" do
     stub_releases([
       release("apple-client-1.5.10"),
       release("apple-client-1.5.9"),
@@ -43,11 +50,25 @@ defmodule Portal.ComponentVersions.SyncTest do
     assert :ok = perform_job(ComponentVersions.Sync, %{})
 
     assert versions() == %{
-             apple: "1.5.10",
-             android: "1.5.7",
-             gui: "1.5.10",
-             headless: "1.5.4",
-             gateway: "1.4.18"
+             apple: ["1.5.10", "1.5.9"],
+             android: ["1.5.7"],
+             gui: ["1.5.10", "1.5.8"],
+             headless: ["1.5.4"],
+             gateway: ["1.4.18"]
+           }
+  end
+
+  test "stores the time GitHub published each release" do
+    stub_releases([
+      release("gateway-1.4.18", published_at: "2026-12-01T10:00:00Z"),
+      release("gateway-1.4.19", published_at: "2026-12-08T12:30:00Z")
+    ])
+
+    assert :ok = perform_job(ComponentVersions.Sync, %{})
+
+    assert ComponentVersions.Database.list() |> Map.new(&{&1.version, &1.available_since}) == %{
+             "1.4.18" => ~U[2026-12-01 10:00:00.000000Z],
+             "1.4.19" => ~U[2026-12-08 12:30:00.000000Z]
            }
   end
 
@@ -61,7 +82,7 @@ defmodule Portal.ComponentVersions.SyncTest do
     stub_releases([release("gui-client-1.5.9")])
     assert :ok = perform_job(ComponentVersions.Sync, %{})
 
-    assert %{gateway: "1.4.19", gui: "1.5.9"} = versions()
+    assert %{gateway: ["1.4.19"], gui: ["1.5.9"]} = versions()
   end
 
   test "keeps the stored releases when GitHub fails" do
@@ -72,7 +93,7 @@ defmodule Portal.ComponentVersions.SyncTest do
     log = capture_log(fn -> assert :ok = perform_job(ComponentVersions.Sync, %{}) end)
 
     assert log =~ "Can't fetch Firezone releases"
-    assert %{gateway: "1.4.18"} = versions()
+    assert %{gateway: ["1.4.18"]} = versions()
   end
 
   test "sends the stored ETag and keeps the rows when GitHub answers 304" do

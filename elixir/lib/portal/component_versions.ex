@@ -1,10 +1,10 @@
 defmodule Portal.ComponentVersions do
   @moduledoc """
-  The current version of each Firezone component.
+  The published releases of each Firezone component.
 
   Releases are stored in `component_releases`, refreshed by
   `Portal.ComponentVersions.Sync`, and mirrored into an ETS table on every
-  node. Until the table has rows, the versions come from config.
+  node. Until the table has rows for a component, its version comes from config.
   """
 
   use GenServer
@@ -55,31 +55,49 @@ defmodule Portal.ComponentVersions do
   @doc "Reloads the ETS mirror from the database, in the caller's process."
   @spec refresh(:ets.table()) :: :ok
   def refresh(table \\ @table) do
-    rows = for release <- Database.list(), do: {release.component, release.version}
+    rows =
+      Database.list()
+      |> Enum.group_by(& &1.component, &{&1.version, &1.available_since})
+      |> Enum.to_list()
 
     :ets.delete_all_objects(table)
     :ets.insert(table, rows)
     :ok
   end
 
-  @doc "Stores the given releases, keeping `available_since` of a component whose version is unchanged."
-  @spec upsert([map()]) :: {non_neg_integer(), nil}
-  def upsert(rows), do: Database.upsert(rows)
+  @doc "Replaces the stored releases of every component that has one in `rows`."
+  @spec replace([map()]) :: {:ok, {non_neg_integer(), nil}} | {:error, term()}
+  def replace(rows), do: Database.replace(rows)
 
   def gateway_version do
     component_version(:gateway)
   end
 
-  def client_version(%Device{type: type} = client) when type != :gateway do
+  @doc """
+  The newest release for the client's platform, or with `released_before`,
+  the newest one published at or before that moment.
+  """
+  def client_version(%Device{type: type} = client, released_before \\ nil) when type != :gateway do
     client
     |> get_component_type()
-    |> component_version()
+    |> component_version(released_before)
   end
 
-  def component_version(component, table \\ @table) do
+  # A component whose stored releases are all newer than `released_before`
+  # resolves to its oldest one.
+  def component_version(component, released_before \\ nil, table \\ @table) do
     case :ets.lookup(table, component) do
-      [{_component, version}] -> version
+      [{_component, releases}] -> newest(releases, released_before)
       [] -> configured_version(component)
+    end
+  end
+
+  defp newest(releases, nil), do: releases |> Enum.map(&elem(&1, 0)) |> Enum.max(Version)
+
+  defp newest(releases, %DateTime{} = released_before) do
+    case Enum.filter(releases, fn {_version, at} -> DateTime.compare(at, released_before) != :gt end) do
+      [] -> releases |> Enum.map(&elem(&1, 0)) |> Enum.min(Version)
+      released -> newest(released, nil)
     end
   end
 
@@ -126,22 +144,16 @@ defmodule Portal.ComponentVersions do
       |> Safe.all()
     end
 
-    def upsert(rows) do
-      on_conflict =
-        from(r in ComponentRelease,
-          where: r.version != fragment("EXCLUDED.version"),
-          update: [
-            set: [
-              component: fragment("EXCLUDED.component"),
-              version: fragment("EXCLUDED.version"),
-              available_since: fragment("EXCLUDED.available_since"),
-              updated_at: fragment("EXCLUDED.updated_at")
-            ]
-          ]
-        )
+    def replace(rows) do
+      components = rows |> Enum.map(& &1.component) |> Enum.uniq()
 
-      Safe.unscoped()
-      |> Safe.insert_all(ComponentRelease, rows, on_conflict: on_conflict, conflict_target: [:component])
+      Safe.transaction(Safe.unscoped(), fn ->
+        from(r in ComponentRelease, where: r.component in ^components)
+        |> Safe.unscoped()
+        |> Safe.delete_all()
+
+        {:ok, Safe.unscoped() |> Safe.insert_all(ComponentRelease, rows)}
+      end)
     end
   end
 end

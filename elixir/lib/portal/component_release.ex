@@ -1,6 +1,6 @@
 defmodule Portal.ComponentRelease do
   @moduledoc """
-  The current release of a Firezone component.
+  A published release of a Firezone component.
   """
 
   use Ecto.Schema
@@ -18,7 +18,7 @@ defmodule Portal.ComponentRelease do
 
   schema "component_releases" do
     field :component, Ecto.Enum, values: ~w[apple android gui headless gateway]a, primary_key: true
-    field :version, :string
+    field :version, :string, primary_key: true
     field :available_since, :utc_datetime_usec
 
     timestamps()

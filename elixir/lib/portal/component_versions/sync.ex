@@ -1,7 +1,8 @@
 defmodule Portal.ComponentVersions.Sync do
   @moduledoc """
   Oban worker that refreshes `component_releases` from the published GitHub
-  releases of firezone/firezone, one row per component with its newest release.
+  releases of firezone/firezone, one row per release with the time GitHub
+  published it.
 
   Apple and Android releases are only published on GitHub once the stores have
   approved them.
@@ -40,20 +41,19 @@ defmodule Portal.ComponentVersions.Sync do
 
       {:ok, %Req.Response{status: 200, body: releases} = response} when is_list(releases) ->
         now = DateTime.utc_now()
-        latest = latest_versions(releases)
 
         rows =
-          for {component, version} <- latest do
+          for {component, version, published_at} <- published_releases(releases) do
             %{
               component: component,
               version: version,
-              available_since: now,
+              available_since: published_at || now,
               inserted_at: now,
               updated_at: now
             }
           end
 
-        ComponentVersions.upsert(rows)
+        {:ok, _result} = ComponentVersions.replace(rows)
         ComponentVersions.reload()
 
         case Req.Response.get_header(response, "etag") do
@@ -78,15 +78,23 @@ defmodule Portal.ComponentVersions.Sync do
     |> Enum.reject(fn {_name, value} -> value in [nil, ""] end)
   end
 
-  defp latest_versions(releases) do
-    for(
-      %{"tag_name" => tag, "draft" => false, "prerelease" => false} <- releases,
-      {component, version} <- [component_and_version(tag)],
-      do: {component, version}
-    )
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {component, versions} -> {component, Enum.max(versions, Version)} end)
+  defp published_releases(releases) do
+    for %{"tag_name" => tag, "draft" => false, "prerelease" => false} = release <- releases,
+        {component, version} <- [component_and_version(tag)],
+        do: {component, version, published_at(release)}
   end
+
+  defp published_at(%{"published_at" => published_at}) when is_binary(published_at) do
+    case DateTime.from_iso8601(published_at) do
+      {:ok, %DateTime{microsecond: {microsecond, _precision}} = datetime, _offset} ->
+        %{datetime | microsecond: {microsecond, 6}}
+
+      {:error, _reason} ->
+        nil
+    end
+  end
+
+  defp published_at(_release), do: nil
 
   defp component_and_version(tag) when is_binary(tag) do
     Enum.find_value(@tag_prefixes, :error, fn {prefix, component} ->
