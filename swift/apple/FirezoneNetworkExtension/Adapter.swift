@@ -383,7 +383,7 @@ actor Adapter {
 
   private func publish(_ update: TunnelUpdate) {
     #if os(macOS)
-      TunnelXPCSession.publish(update, current: currentUpdates, from: self)
+      TunnelXPCSession.publish(update, currentValues: currentUpdates, from: self)
     #else
       if case .unreachable(let resource) = update {
         unreadFailures[resource] = ContinuousClock.now + .seconds(15)

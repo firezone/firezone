@@ -62,7 +62,7 @@
       let second = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
       let session = TunnelUpdate.session(.connected(accountSlug: "acme", actorName: "Jane"))
       try service.publish(
-        .logStreaming(false), current: [session, .resources(.loading), .logStreaming(false)])
+        .logStreaming(false), currentValues: [session, .resources(.loading), .logStreaming(false)])
       var app = first.tunnelUpdates().makeAsyncIterator()
       for expected in [session, .resources(.loading), .logStreaming(false)] {
         let event = await app.next()
@@ -71,8 +71,8 @@
 
       let failure = UnreachableResource(resourceId: "resource", reason: .offline)
       let loaded: [TunnelUpdate] = [session, .resources(.loaded([])), .logStreaming(false)]
-      try service.publish(.resources(.loaded([])), current: loaded)
-      try service.publish(.unreachable(failure), current: loaded)
+      try service.publish(.resources(.loaded([])), currentValues: loaded)
+      try service.publish(.unreachable(failure), currentValues: loaded)
       let resources = await app.next()
       let notification = await app.next()
       #expect(resources == .resources(.loaded([])))
@@ -85,7 +85,7 @@
       }
 
       try service.publish(
-        .logStreaming(true), current: [session, .resources(.loaded([])), .logStreaming(true)])
+        .logStreaming(true), currentValues: [session, .resources(.loaded([])), .logStreaming(true)])
       let appUpdate = await app.next()
       let cliUpdate = await cli.next()
       #expect(appUpdate == .logStreaming(true))
@@ -104,7 +104,7 @@
         connections.append(connection)
         return connection
       }
-      try service.publish(.resources(.loaded([])), current: [.resources(.loaded([]))])
+      try service.publish(.resources(.loaded([])), currentValues: [.resources(.loaded([]))])
       var stream = transport.tunnelUpdates().makeAsyncIterator()
       let initial = await stream.next()
       #expect(initial == .resources(.loaded([])))

@@ -29,7 +29,7 @@ import os
 
     static func attach(_ adapter: Adapter) {
       session.withLock {
-        server.clearCurrent()
+        server.clearCurrentValues()
         $0.adapter = adapter
       }
     }
@@ -38,14 +38,16 @@ import os
       session.withLock {
         guard $0.adapter === adapter else { return }
         $0.adapter = nil
-        server.clearCurrent()
+        server.clearCurrentValues()
       }
     }
 
-    static func publish(_ update: TunnelUpdate, current: [TunnelUpdate], from adapter: Adapter) {
+    static func publish(
+      _ update: TunnelUpdate, currentValues: [TunnelUpdate], from adapter: Adapter
+    ) {
       session.withLock {
         guard $0.adapter === adapter else { return }
-        do { try server.publish(update, current: current) } catch { Log.error(error) }
+        do { try server.publish(update, currentValues: currentValues) } catch { Log.error(error) }
       }
     }
   }
