@@ -43,15 +43,28 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
     status = .disconnected
   }
 
-  func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
-    sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: messageData))
-    responseHandler?(responseData)
-  }
+  #if os(macOS)
+    @MainActor var transport: any IPCTransport { self }
+
+    @MainActor func send(_ message: ProviderMessage) async throws -> Data? {
+      sentMessages.append(message)
+      return responseData
+    }
+  #else
+    func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
+      sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: messageData))
+      responseHandler?(responseData)
+    }
+  #endif
 
   func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
     completionHandler(nil)
   }
 }
+
+#if os(macOS)
+  extension RecordingTunnelSession: IPCTransport {}
+#endif
 
 @Suite("IPCClient")
 @MainActor

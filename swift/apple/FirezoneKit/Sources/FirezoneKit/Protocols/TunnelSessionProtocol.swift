@@ -17,7 +17,9 @@ public protocol TunnelSessionProtocol: AnyObject, Sendable {
   // swiftlint:disable:next discouraged_optional_collection
   func startTunnel(options: [String: Any]?) throws
   func stopTunnel()
-  func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws
+  #if os(iOS)
+    func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws
+  #endif
   func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void)
 }
 
@@ -42,6 +44,12 @@ extension NETunnelProviderSession: TunnelSessionProtocol {
   }
 }
 
-extension TunnelSessionProtocol {
-  @MainActor public var transport: any IPCTransport { ProviderMessageTransport(session: self) }
-}
+#if os(macOS)
+  extension NETunnelProviderSession {
+    @MainActor public var transport: any IPCTransport { XPCTransport.shared }
+  }
+#else
+  extension TunnelSessionProtocol {
+    @MainActor public var transport: any IPCTransport { ProviderMessageTransport(session: self) }
+  }
+#endif

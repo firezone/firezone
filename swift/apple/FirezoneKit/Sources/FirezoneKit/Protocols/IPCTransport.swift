@@ -11,19 +11,21 @@ public protocol IPCTransport {
   func send(_ message: ProviderMessage) async throws -> Data?
 }
 
-struct ProviderMessageTransport: IPCTransport {
-  let session: any TunnelSessionProtocol
+#if os(iOS)
+  struct ProviderMessageTransport: IPCTransport {
+    let session: any TunnelSessionProtocol
 
-  func send(_ message: ProviderMessage) async throws -> Data? {
-    let data = try PropertyListEncoder().encode(message)
-    return try await withCheckedThrowingContinuation { continuation in
-      do {
-        try session.sendProviderMessage(data) { reply in
-          continuation.resume(returning: reply)
+    func send(_ message: ProviderMessage) async throws -> Data? {
+      let data = try PropertyListEncoder().encode(message)
+      return try await withCheckedThrowingContinuation { continuation in
+        do {
+          try session.sendProviderMessage(data) { reply in
+            continuation.resume(returning: reply)
+          }
+        } catch {
+          continuation.resume(throwing: error)
         }
-      } catch {
-        continuation.resume(throwing: error)
       }
     }
   }
-}
+#endif

@@ -139,12 +139,20 @@ public enum IPCClient {
       if isCycleStart { session.stopTunnel() }
     }
 
-    var answer = try await session.transport.send(.getStatus)
-
-    // The extension answers empty for a moment after it has started or been replaced.
-    for _ in 1..<statusAttempts where answer == nil {
-      try await Task.sleep(for: statusRetryInterval)
-      answer = try await session.transport.send(.getStatus)
+    // Only retry this read. A replacement extension can briefly be unreachable.
+    var answer: Data?
+    for attempt in 1...statusAttempts {
+      do {
+        answer = try await session.transport.send(.getStatus)
+        if answer != nil { break }
+      } catch {
+        #if os(macOS)
+          guard attempt < statusAttempts, !(error is CancellationError) else { throw error }
+        #else
+          throw error
+        #endif
+      }
+      if attempt < statusAttempts { try await Task.sleep(for: statusRetryInterval) }
     }
 
     guard let data = answer else {
@@ -218,9 +226,8 @@ public enum IPCClient {
       throw Error.noIPCData
     }
 
-    return data.withUnsafeBytes { rawBuffer in
-      rawBuffer.load(as: Int64.self)
-    }
+    guard data.count == MemoryLayout<Int64>.size else { throw Error.decodeIPCDataFailed }
+    return data.withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
   }
 
   @MainActor

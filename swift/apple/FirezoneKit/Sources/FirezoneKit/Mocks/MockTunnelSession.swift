@@ -86,75 +86,59 @@
       completionHandler(lastDisconnectError)
     }
 
-    func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
-      let message: ProviderMessage
-      do {
-        message = try PropertyListDecoder().decode(ProviderMessage.self, from: messageData)
-      } catch {
-        Log.warning("MockTunnelSession: ignoring undecodable ProviderMessage: \(error)")
-        responseHandler?(nil)
-        return
-      }
+    #if os(macOS)
+      var transport: any IPCTransport { self }
 
+      func send(_ message: ProviderMessage) async throws -> Data? {
+        try response(to: message)
+      }
+    #else
+      func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
+        let message: ProviderMessage
+        do {
+          message = try PropertyListDecoder().decode(ProviderMessage.self, from: messageData)
+        } catch {
+          Log.warning("MockTunnelSession: ignoring undecodable ProviderMessage: \(error)")
+          responseHandler?(nil)
+          return
+        }
+
+        responseHandler?(try response(to: message))
+      }
+    #endif
+
+    private func response(to message: ProviderMessage) throws -> Data? {
       messages.append(message)
 
-      guard let responseHandler else { return }
-
-      // Listed exhaustively (no `default`) so adding a `ProviderMessage` variant
-      // fails to compile here and forces a decision about the mock's response.
       switch message {
       case .pollUpdates(let request):
-        do {
-          let stateChange = try ConnlibState.makeIfChanged(
-            resources: resources,
-            isLogStreamingActive: false,
-            accountSlug: accountSlug,
-            actorName: actorName,
-            comparedTo: request.stateHash
-          )
-          let response = StatePollResponse(stateChange: stateChange, notifications: notifications)
-          let encoded = try PropertyListEncoder().encode(response)
-
-          notifications.removeAll()
-          responseHandler(encoded)
-        } catch {
-          Log.warning("MockTunnelSession: failed to encode state updates: \(error)")
-          responseHandler(nil)
-        }
+        let stateChange = try ConnlibState.makeIfChanged(
+          resources: resources,
+          isLogStreamingActive: false,
+          accountSlug: accountSlug,
+          actorName: actorName,
+          comparedTo: request.stateHash
+        )
+        let response = StatePollResponse(stateChange: stateChange, notifications: notifications)
+        let encoded = try PropertyListEncoder().encode(response)
+        notifications.removeAll()
+        return encoded
       case .getStatus:
-        // Named by the portal, or up and waiting on it, like the provider. A mock
-        // session is never asked while stopped, so that answer does not arise.
         let status: TunnelStatus =
           accountSlug != nil || actorName != nil
           ? .connected(accountSlug: accountSlug, actorName: actorName)
           : .connecting
-        do {
-          responseHandler(try PropertyListEncoder().encode(status))
-        } catch {
-          Log.warning("MockTunnelSession: failed to encode the status: \(error)")
-          responseHandler(nil)
-        }
+        return try PropertyListEncoder().encode(status)
       case .getLogFolderSize:
-        // The provider answers with the raw bytes of an `Int64`.
-        responseHandler(withUnsafeBytes(of: providerLogFolderSize) { Data($0) })
+        return withUnsafeBytes(of: providerLogFolderSize) { Data($0) }
       case .clearLogs:
-        // The provider answers a successful clear with an empty response.
         providerLogFolderSize = 0
-        responseHandler(nil)
+        return nil
       case .exportLogs:
-        // The provider streams plist-encoded `LogChunk`s; everything fits in one
-        // final chunk here.
-        do {
-          responseHandler(
-            try PropertyListEncoder().encode(LogChunk(done: true, data: Self.exportedTunnelLogs))
-          )
-        } catch {
-          Log.warning("MockTunnelSession: failed to encode the log chunk: \(error)")
-          responseHandler(nil)
-        }
+        return try PropertyListEncoder().encode(LogChunk(done: true, data: Self.exportedTunnelLogs))
       case .setInternetResourceEnabled, .setLogFilter, .setAdditionalHostCandidates, .manualReset,
         .setForceRelayedConnections, .signOut, .getEncodedFirezoneId, .drainFlowLogs:
-        responseHandler(nil)
+        return nil
       }
     }
 
@@ -173,6 +157,10 @@
       [0x50, 0x4B, 0x05, 0x06] + [UInt8](repeating: 0, count: 18)
     )
   }
+
+  #if os(macOS)
+    extension MockTunnelSession: IPCTransport {}
+  #endif
 
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {
