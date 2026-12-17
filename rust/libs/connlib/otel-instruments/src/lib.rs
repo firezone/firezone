@@ -325,6 +325,8 @@ pub fn dns_lookup_duration() -> Histogram<f64> {
 }
 
 /// Time between two answers the DNS cache served for the same name and type, as a fraction of the entry's TTL.
+///
+/// A re-query burst suggests that whatever answer we sent back to the caller was not accepted.
 pub fn dns_cache_requery_interval() -> Histogram<f64> {
     connlib_meter()
         .f64_histogram("connlib.dns.cache.requery.interval")
