@@ -15,10 +15,12 @@ use fast_random_state::FastRandomState;
 use itertools::Itertools as _;
 use jiff::{SignedDuration, Timestamp};
 use logging::err_with_src;
+use opentelemetry::metrics::Histogram;
 
 use crate::{
     client::IpProvider,
     dns::pattern::{Candidate, MatchKind, Pattern},
+    otel,
     p2p_control::dns_resource_nat::ProxyIps,
 };
 
@@ -86,6 +88,9 @@ pub struct ResourceStubResolver {
     search_domain: Option<DomainName>,
 
     events: VecDeque<Event>,
+
+    record_age: Histogram<f64>,
+    record_count: Histogram<u64>,
 }
 
 /// A domain that the [`ResourceStubResolver`] has resolved for a DNS resource.
@@ -164,7 +169,6 @@ pub(crate) enum ResolveStrategy {
     LocalResponse {
         response: Response,
         routes: Vec<DnsResourceRoute>,
-        record: Option<RecordStats>,
     },
     /// The query is for a non-Resource, forward it locally to an upstream or system resolver.
     RecurseLocal,
@@ -174,11 +178,11 @@ pub(crate) enum ResolveStrategy {
 
 /// Describes the record used to answer a query for a DNS resource.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RecordStats {
-    pub age: SignedDuration,
+struct RecordStats {
+    age: SignedDuration,
     /// How many records are assigned to the matched resource.
-    pub count: u64,
-    pub match_kind: MatchKind,
+    count: u64,
+    match_kind: MatchKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -256,6 +260,8 @@ impl ResourceStubResolver {
             dns_resources: Default::default(),
             search_domain: Default::default(),
             events: Default::default(),
+            record_age: otel_instruments::dns_resource_record_age(),
+            record_count: otel_instruments::dns_resource_record_count(),
         }
     }
 
@@ -514,7 +520,6 @@ impl ResourceStubResolver {
             return ResolveStrategy::LocalResponse {
                 response: Response::nxdomain(query),
                 routes: Vec::new(),
-                record: None,
             };
         }
 
@@ -522,7 +527,6 @@ impl ResourceStubResolver {
             return ResolveStrategy::LocalResponse {
                 response: Response::no_error(query),
                 routes: Vec::new(),
-                record: None,
             };
         }
 
@@ -565,10 +569,11 @@ impl ResourceStubResolver {
                 // We must intercept queries for the HTTPS record type to force the client to issue an A / AAAA query instead.
                 // Otherwise, the client won't use the IPs we issue for a particular domain and the traffic cannot be tunneled.
 
+                self.record_metrics(qtype, &domain, matched, now);
+
                 return ResolveStrategy::LocalResponse {
                     response: Response::no_error(query),
                     routes: Vec::new(),
-                    record: self.record_stats(&domain, matched, now),
                 };
             }
             _ => return ResolveStrategy::RecurseLocal,
@@ -580,11 +585,29 @@ impl ResourceStubResolver {
             .with_records(records.into_iter().map(|r| (domain.clone(), DNS_TTL, r)))
             .build();
 
-        ResolveStrategy::LocalResponse {
-            response,
-            routes,
-            record: self.record_stats(&domain, matched, now),
-        }
+        self.record_metrics(qtype, &domain, matched, now);
+
+        ResolveStrategy::LocalResponse { response, routes }
+    }
+
+    fn record_metrics(
+        &self,
+        qtype: RecordType,
+        domain: &DomainName,
+        matched: Option<(Pattern, ResourceId)>,
+        now: Timestamp,
+    ) {
+        let Some(stats) = self.record_stats(domain, matched, now) else {
+            return;
+        };
+
+        let attributes = [
+            otel::attr::dns_question_type(qtype),
+            otel::attr::dns_resource_match(stats.match_kind),
+        ];
+
+        self.record_age.record(stats.age.as_secs_f64(), &attributes);
+        self.record_count.record(stats.count, &attributes);
     }
 
     fn record_stats(
@@ -1078,18 +1101,27 @@ mod tests {
         let start = Timestamp::UNIX_EPOCH;
         let later = start + SignedDuration::from_secs(10);
         let query = |name: &str| Query::new(name.parse::<DomainName>().unwrap(), RecordType::A);
-        let stats = |strategy| match strategy {
-            ResolveStrategy::LocalResponse { record, .. } => record.unwrap(),
-            ResolveStrategy::RecurseLocal | ResolveStrategy::RecurseSite(_) => {
+        let stats = |resolver: &mut ResourceStubResolver, name: &str, now| {
+            let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(&query(name), now)
+            else {
                 panic!("Unexpected result")
-            }
+            };
+
+            let domain = name.parse::<DomainName>().unwrap();
+            let matched = resolver
+                .match_resource_linear(&domain)
+                .into_iter()
+                .min_by(|r1, r2| r1.pattern.cmp(&r2.pattern).then_with(|| r2.id.cmp(&r1.id)))
+                .map(|r| (r.pattern, r.id));
+
+            resolver.record_stats(&domain, matched, now).unwrap()
         };
 
         resolver.add_resource(rid, "*.example.com".to_owned(), IpStack::Dual);
 
-        let a = stats(resolver.handle_query(&query("a.example.com"), start));
-        let b = stats(resolver.handle_query(&query("b.example.com"), later));
-        let a_again = stats(resolver.handle_query(&query("a.example.com"), later));
+        let a = stats(&mut resolver, "a.example.com", start);
+        let b = stats(&mut resolver, "b.example.com", later);
+        let a_again = stats(&mut resolver, "a.example.com", later);
 
         assert_eq!(a.age, SignedDuration::ZERO);
         assert_eq!(a.count, 1);
@@ -1101,7 +1133,7 @@ mod tests {
 
         resolver.add_resource(rid, "a.example.com".to_owned(), IpStack::Dual);
 
-        let a_exact = stats(resolver.handle_query(&query("a.example.com"), later));
+        let a_exact = stats(&mut resolver, "a.example.com", later);
 
         assert_eq!(a_exact.age, SignedDuration::from_secs(10));
         assert_eq!(a_exact.count, 1);

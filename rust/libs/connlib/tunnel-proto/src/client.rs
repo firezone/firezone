@@ -203,8 +203,6 @@ pub struct ClientState {
 
     buffered_dns_queries: VecDeque<dns::RecursiveQuery>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
-    dns_resource_record_age: opentelemetry::metrics::Histogram<f64>,
-    dns_resource_record_count: opentelemetry::metrics::Histogram<u64>,
 }
 
 impl ClientState {
@@ -247,8 +245,6 @@ impl ClientState {
             dns_resource_nat: Default::default(),
             resource_list: Default::default(),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
-            dns_resource_record_age: otel_instruments::dns_resource_record_age(),
-            dns_resource_record_count: otel_instruments::dns_resource_record_count(),
         }
     }
 
@@ -1997,26 +1993,6 @@ impl ClientState {
         Ok(())
     }
 
-    fn record_dns_resource_record_stats(
-        &self,
-        qtype: dns_types::RecordType,
-        record: Option<resource_stub_resolver::RecordStats>,
-    ) {
-        let Some(record) = record else {
-            return;
-        };
-
-        let attributes = [
-            otel::attr::dns_question_type(qtype),
-            otel::attr::dns_resource_match(record.match_kind),
-        ];
-
-        self.dns_resource_record_age
-            .record(record.age.as_secs_f64(), &attributes);
-        self.dns_resource_record_count
-            .record(record.count, &attributes);
-    }
-
     fn handle_llmnr_dns_query(&mut self, packet: &IpPacket, now: Timestamp) {
         let Some(datagram) = packet.as_udp() else {
             tracing::debug!(?packet, "Not a UDP packet");
@@ -2041,13 +2017,7 @@ impl ClientState {
         };
 
         match self.resource_stub_resolver.handle_query(&message, now) {
-            resource_stub_resolver::ResolveStrategy::LocalResponse {
-                response,
-                routes,
-                record,
-            } => {
-                self.record_dns_resource_record_stats(message.qtype(), record);
-
+            resource_stub_resolver::ResolveStrategy::LocalResponse { response, routes } => {
                 #[cfg(feature = "telemetry")]
                 if response.response_code() == dns_types::ResponseCode::NXDOMAIN
                     && telemetry::feature_flags::drop_llmnr_nxdomain_responses()
@@ -2114,13 +2084,7 @@ impl ClientState {
         }
 
         match self.resource_stub_resolver.handle_query(&message, now) {
-            resource_stub_resolver::ResolveStrategy::LocalResponse {
-                response,
-                routes,
-                record,
-            } => {
-                self.record_dns_resource_record_stats(message.qtype(), record);
-
+            resource_stub_resolver::ResolveStrategy::LocalResponse { response, routes } => {
                 self.update_dns_resource_routes(routes);
                 self.dns_resource_nat.recreate(message.domain());
                 self.update_dns_resource_nat(now, iter::empty());
