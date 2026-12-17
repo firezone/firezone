@@ -9,6 +9,8 @@ import Foundation
 import NetworkExtension
 
 //  Entrypoint for the macOS app
+let keychainAgents = KeychainAgentServer()
+
 autoreleasepool {
   NEProvider.startSystemExtensionMode()
 }
