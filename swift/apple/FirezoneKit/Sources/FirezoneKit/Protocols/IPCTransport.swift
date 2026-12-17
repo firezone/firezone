@@ -17,44 +17,40 @@ public protocol IPCTransport {
 }
 
 #if os(iOS)
-  import Darwin
   import UIKit
+  import notify
 
-  /// Tells the iOS app when to request updates. A Darwin notification carries no
-  /// tunnel data and has no authenticated sender. Only the provider supplies values.
-  public enum ProviderReadTrigger: Sendable {
-    case refresh, changesAvailable
-
+  /// The iOS extension can only answer the app, so it posts a Darwin notification
+  /// when something changed. The notification carries no data and has no
+  /// authenticated sender. The app reads the values from the provider.
+  public enum TunnelChangeSignal {
     private static var name: String { BundleHelper.appGroupId + ".tunnel-changed" }
 
-    public static func signalChangesAvailable() {
+    public static func post() {
       notify_post(name)
     }
 
+    /// Yields when the app should read: at once, on every signal and whenever the
+    /// app becomes active, because iOS can drop signals while the app is suspended.
     @MainActor
-    static func observe() -> AsyncStream<ProviderReadTrigger> {
+    static func observe() -> AsyncStream<Void> {
       AsyncStream(bufferingPolicy: .bufferingNewest(1)) { stream in
         var token: Int32 = 0
-        let result = notify_register_dispatch(name, &token, .main) { _ in
-          // A burst only needs one read. Never downgrade a pending foreground refresh.
-          if case .dropped(.refresh) = stream.yield(.changesAvailable) { stream.yield(.refresh) }
-        }
+        let result = notify_register_dispatch(name, &token, .main) { _ in stream.yield() }
         if result != NOTIFY_STATUS_OK { Log.warning("Failed to observe tunnel changes: \(result)") }
 
-        // iOS can coalesce notifications or suspend the app. Read current values
-        // after registering and whenever the app returns to the foreground.
         let foreground = Task {
           for await _ in NotificationCenter.default.notifications(
             named: UIApplication.didBecomeActiveNotification)
           {
-            stream.yield(.refresh)
+            stream.yield()
           }
         }
         stream.onTermination = { [token] _ in
           foreground.cancel()
           if result == NOTIFY_STATUS_OK { notify_cancel(token) }
         }
-        stream.yield(.refresh)
+        stream.yield()
       }
     }
   }
@@ -75,23 +71,18 @@ public protocol IPCTransport {
     }
 
     func tunnelUpdates() -> AsyncStream<TunnelUpdate> {
-      updates(on: ProviderReadTrigger.observe())
+      updates(on: TunnelChangeSignal.observe())
     }
 
-    func updates(on triggers: AsyncStream<ProviderReadTrigger>) -> AsyncStream<TunnelUpdate> {
+    func updates(on signals: AsyncStream<Void>) -> AsyncStream<TunnelUpdate> {
       AsyncStream { stream in
         let task = Task {
-          var needsRefresh = true
-          for await trigger in triggers {
+          for await _ in signals {
             do {
-              let request = ProviderMessage.getUpdates(
-                includeCurrent: needsRefresh || trigger == .refresh)
-              guard let data = try await send(request) else { throw IPCClient.Error.noIPCData }
+              guard let data = try await send(.getUpdates) else { throw IPCClient.Error.noIPCData }
               let updates = try PropertyListDecoder().decode([TunnelUpdate].self, from: data)
-              needsRefresh = false
               for update in updates { stream.yield(update) }
             } catch {
-              needsRefresh = true
               Log.error(error)
             }
           }

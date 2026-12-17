@@ -9,10 +9,10 @@ import Foundation
 import os
 
 #if os(macOS)
-  /// Routes updates from the active VPN adapter to the process-wide XPC server.
-  /// The server outlives individual VPN sessions. Only the attached adapter can
-  /// publish or answer requests, even if an earlier session finishes stopping late.
-  struct TunnelUpdateDelivery {
+  /// Connects the process-wide XPC server to the adapter of the current VPN session.
+  /// The server outlives individual sessions. Only the attached adapter can publish
+  /// or answer requests, even if an earlier session finishes stopping late.
+  enum TunnelXPCSession {
     private struct Session: Sendable {
       weak var adapter: Adapter?
     }
@@ -41,37 +41,11 @@ import os
       }
     }
 
-    func publish(_ update: TunnelUpdate, current: [TunnelUpdate], from adapter: Adapter) {
-      Self.session.withLock {
+    static func publish(_ update: TunnelUpdate, current: [TunnelUpdate], from adapter: Adapter) {
+      session.withLock {
         guard $0.adapter === adapter else { return }
-        do { try Self.server.publish(update, current: current) } catch { Log.error(error) }
+        do { try server.publish(update, current: current) } catch { Log.error(error) }
       }
-    }
-
-    // XPC delivers updates immediately and has no pending notifications.
-    func drainPendingUpdates(includeCurrent: Bool) throws -> Data? { nil }
-    func discardResourceFailures(for resourceId: String) {}
-  }
-#else
-  /// Each iOS adapter buffers its own updates and signals the app to read them.
-  struct TunnelUpdateDelivery {
-    private var pending = PendingTunnelUpdates()
-
-    // NetworkExtension routes requests directly to the owning provider.
-    static func attach(_ adapter: Adapter) {}
-    static func detach(_ adapter: Adapter) {}
-
-    mutating func publish(_ update: TunnelUpdate, current: [TunnelUpdate], from adapter: Adapter) {
-      pending.record(update)
-      ProviderReadTrigger.signalChangesAvailable()
-    }
-
-    mutating func drainPendingUpdates(includeCurrent: Bool) throws -> Data? {
-      try pending.drain(includeCurrent: includeCurrent)
-    }
-
-    mutating func discardResourceFailures(for resourceId: String) {
-      pending.discardResourceFailures(for: resourceId)
     }
   }
 #endif
@@ -119,8 +93,9 @@ final class ProviderMessageHandler: Sendable {
       await adapter?.setForceRelayedConnections(enabled)
     case .signOut:
       try Token.delete()
-    case .getUpdates(let includeCurrent):
-      return try await adapter?.drainPendingUpdates(includeCurrent: includeCurrent)
+    case .getUpdates:
+      guard let adapter else { return nil }
+      return try PropertyListEncoder().encode(await adapter.readUpdates())
     case .getResources:
       guard let adapter else { return nil }
       return try PropertyListEncoder().encode(await adapter.resources)

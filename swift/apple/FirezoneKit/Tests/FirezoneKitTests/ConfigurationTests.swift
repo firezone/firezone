@@ -1061,7 +1061,7 @@ struct ProviderMessageCodableTests {
   @Test(
     "Commands round-trip through JSON and the IPC property list",
     arguments: [
-      ProviderMessage.getUpdates(includeCurrent: true), .getUpdates(includeCurrent: false),
+      ProviderMessage.getUpdates,
       .setInternetResourceEnabled(true), .setForceRelayedConnections(true),
       .setLogFilter("debug,connlib=trace"),
       .setAdditionalHostCandidates(["192.0.2.1", "2001:db8::1"]),

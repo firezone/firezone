@@ -37,7 +37,7 @@ struct IPCClientTests {
   }
 
   #if os(iOS)
-    @Test("The app reads changes on demand and refreshes current values on resume")
+    @Test("The app reads from the provider on every signal")
     func providerStream() async throws {
       var requests: [ProviderMessage] = []
       let transport = ProviderMessageTransport { data, reply in
@@ -45,20 +45,15 @@ struct IPCClientTests {
         requests.append(message)
         reply(try PropertyListEncoder().encode([TunnelUpdate.logStreaming(true)]))
       }
-      let triggers = AsyncStream<ProviderReadTrigger> { stream in
-        stream.yield(.refresh)
-        stream.yield(.changesAvailable)
-        stream.yield(.refresh)
+      let signals = AsyncStream<Void> { stream in
+        stream.yield()
+        stream.yield()
         stream.finish()
       }
       var events: [TunnelUpdate] = []
-      for await event in transport.updates(on: triggers) { events.append(event) }
-      #expect(events == Array(repeating: .logStreaming(true), count: 3))
-      #expect(
-        requests == [
-          .getUpdates(includeCurrent: true), .getUpdates(includeCurrent: false),
-          .getUpdates(includeCurrent: true),
-        ])
+      for await event in transport.updates(on: signals) { events.append(event) }
+      #expect(events == [.logStreaming(true), .logStreaming(true)])
+      #expect(requests == [.getUpdates, .getUpdates])
     }
   #endif
 

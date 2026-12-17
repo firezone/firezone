@@ -171,7 +171,8 @@ actor Adapter {
   /// Internet resource enabled state
   private var internetResourceEnabled: Bool
 
-  private var updateDelivery = TunnelUpdateDelivery()
+  /// Resource failures the iOS app has not read yet, with the time they expire.
+  private var unreadFailures: [UnreachableResource: ContinuousClock.Instant] = [:]
   private(set) var resources: ResourceList = .loading
   private(set) var tunnelStatus: TunnelStatus = .connecting
 
@@ -375,17 +376,28 @@ actor Adapter {
     publish(.logStreaming(active))
   }
 
-  /// What a new subscriber starts with.
+  /// What a new subscriber or a read starts with.
   private var currentUpdates: [TunnelUpdate] {
     [.session(tunnelStatus), .resources(resources), .logStreaming(Log.isStreamingActive)]
   }
 
   private func publish(_ update: TunnelUpdate) {
-    updateDelivery.publish(update, current: currentUpdates, from: self)
+    #if os(macOS)
+      TunnelXPCSession.publish(update, current: currentUpdates, from: self)
+    #else
+      if case .unreachable(let resource) = update {
+        unreadFailures[resource] = ContinuousClock.now + .seconds(15)
+      }
+      TunnelChangeSignal.post()
+    #endif
   }
 
-  func drainPendingUpdates(includeCurrent: Bool) throws -> Data? {
-    try updateDelivery.drainPendingUpdates(includeCurrent: includeCurrent)
+  /// The current values, followed by each unread resource failure once.
+  func readUpdates() -> [TunnelUpdate] {
+    let now = ContinuousClock.now
+    let failures = unreadFailures.filter { $0.value > now }.keys.map(TunnelUpdate.unreachable)
+    unreadFailures.removeAll()
+    return currentUpdates + failures
   }
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
@@ -401,7 +413,7 @@ actor Adapter {
 
     if !enabled {
       for resource in resources.asArray() where resource.isInternetResource() {
-        updateDelivery.discardResourceFailures(for: resource.id)
+        unreadFailures = unreadFailures.filter { $0.key.resourceId != resource.id }
       }
     }
 

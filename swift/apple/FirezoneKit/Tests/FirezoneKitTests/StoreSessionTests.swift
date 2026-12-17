@@ -119,8 +119,7 @@
       try await waitUntil { app.store.actorName == "Alex" }
       #expect(app.store.resourceList.asArray() == [Self.engineeringWiki])
 
-      #expect(!app.tunnel.messages.contains(.getUpdates(includeCurrent: true)))
-      #expect(!app.tunnel.messages.contains(.getUpdates(includeCurrent: false)))
+      #expect(!app.tunnel.messages.contains(.getUpdates))
     }
 
     @Test("enabling the Internet Resource reaches the tunnel")
