@@ -32,8 +32,6 @@ extension FirezoneCLI {
       switch try await IPCClient.status(session: session) {
       case .disconnected:
         print("Not connected.")
-      case .waitingForCredential:
-        print("Waiting for a signed-in user's app to send a token...")
       case .connecting:
         print("Connecting...")
       case .connected(let accountSlug, let actorName):

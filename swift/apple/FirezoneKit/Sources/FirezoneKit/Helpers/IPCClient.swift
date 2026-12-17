@@ -66,8 +66,16 @@ public enum IPCClient {
   @MainActor
   static func provideCredential(
     session: any TunnelSessionProtocol, _ credential: TunnelCredential
-  ) async throws {
-    _ = try await send(.credential(credential), to: session)
+  ) async throws -> CredentialReply {
+    guard let data = try await send(.credential(credential), to: session) else {
+      throw Error.noIPCData
+    }
+
+    guard let reply = try? decoder.decode(CredentialReply.self, from: data) else {
+      throw Error.decodeIPCDataFailed
+    }
+
+    return reply
   }
 
   /// Stops the tunnel if it is running, and waits for the provider to go away.

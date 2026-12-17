@@ -122,8 +122,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       // Starts from System Settings or on demand carry no options, and only the users'
       // apps hold tokens, so the tunnel comes up idle and asks them for one.
       guard let passedCredential, let token = Token(passedCredential) else {
-        waitForCredential(identityReference: identityReference)
         completionHandler(nil)
+        waitForCredential(identityReference: identityReference)
         return
       }
 
@@ -155,6 +155,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   #if os(macOS)
+    /// Waits for an app to send a credential, reasserting until one arrives.
+    ///
+    /// Nothing else reasserts a tunnel without a session, so `.reasserting` is how the
+    /// users' apps learn that it waits for them.
     private func waitForCredential(identityReference: Data?) {
       Log.info("Started without a credential, waiting for an app to send one")
 
@@ -162,13 +166,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       let timeout = DispatchWorkItem { bridge.credentialTimedOut() }
       credentialRequest = CredentialRequest(
         identityReference: identityReference, timeout: timeout)
+      bridge.handle(.setReasserting(true))
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.credentialTimeout, execute: timeout)
     }
 
-    private func receive(_ credential: TunnelCredential) {
+    private func receive(_ credential: TunnelCredential) -> CredentialReply {
       guard let request = credentialRequest, let token = Token(credential) else {
         Log.debug("Ignoring a credential the tunnel is not waiting for")
-        return
+        return .alreadyHasSession
       }
 
       request.timeout.cancel()
@@ -177,10 +182,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
       let bridge = PacketTunnelProviderActorBridge(self)
       connect(token: token, identityReference: request.identityReference) { error in
-        guard let error else { return }
+        guard let error else {
+          bridge.handle(.setReasserting(false))
+          return
+        }
 
         bridge.cancelTunnel(with: error)
       }
+
+      return .accepted
     }
 
     fileprivate func credentialTimedOut() {
@@ -458,11 +468,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler?(nil)
       #if os(macOS)
         case .credential(let credential):
-          receive(credential)
-          completionHandler?(nil)
+          completionHandler?(try PropertyListEncoder().encode(receive(credential)))
       #else
         case .credential:
-          completionHandler?(nil)
+          completionHandler?(try PropertyListEncoder().encode(CredentialReply.alreadyHasSession))
       #endif
       case .pollUpdates(let request):
         guard let adapter else {
@@ -480,17 +489,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
           completionHandler?(updates)
         }
       case .getStatus:
-        #if os(macOS)
-          if credentialRequest != nil {
-            completionHandler?(try PropertyListEncoder().encode(TunnelStatus.waitingForCredential))
-            return
-          }
-        #endif
         let adapter = self.adapter
+        #if os(macOS)
+          let withoutSession: TunnelStatus = credentialRequest != nil ? .connecting : .disconnected
+        #else
+          let withoutSession: TunnelStatus = .disconnected
+        #endif
         Task { @Sendable in
           // A cycle start never sets `adapter`, and a real start sets it before it
-          // reports anything, so its absence means no tunnel rather than a young one.
-          let status = await adapter?.tunnelStatus() ?? .disconnected
+          // reports anything, so its absence means no tunnel rather than a young one,
+          // unless the tunnel waits for a credential.
+          let status = await adapter?.tunnelStatus() ?? withoutSession
           do {
             completionHandler?(try PropertyListEncoder().encode(status))
           } catch {

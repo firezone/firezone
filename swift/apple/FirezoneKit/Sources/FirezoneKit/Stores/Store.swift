@@ -230,7 +230,9 @@ public final class Store: ObservableObject {
           guard let self else { return }
           Task { @MainActor in
             self.sessionIsActive = true
-            await self.answerCredentialRequest()
+            if self.vpnStatus == .reasserting {
+              await self.answerCredentialRequest()
+            }
           }
         }
         .store(in: &cancellables)
@@ -367,6 +369,7 @@ public final class Store: ObservableObject {
       switch newVPNStatus {
       case .connected:
         confirmToken()
+      case .reasserting:
         Task { await answerCredentialRequest() }
       case .disconnected, .invalid:
         unconfirmedToken = nil
@@ -816,21 +819,22 @@ public final class Store: ObservableObject {
       do { try tokenStore.save(token) } catch { Log.error(error) }
     }
 
-    /// Sends this user's token to a tunnel that started without one.
+    /// Sends this user's token to a reasserting tunnel, which may be one that started
+    /// without a credential and waits for the app of the user at the screen.
     private func answerCredentialRequest() async {
-      guard sessionIsActive, let session = try? manager().session(), session.status == .connected
+      guard sessionIsActive, let session = try? manager().session(),
+        session.status == .reasserting
       else { return }
 
       do {
-        let status = try await IPCClient.status(session: session, wakeIfStopped: false)
-        guard status == .waitingForCredential else { return }
-
         guard let token = try tokenStore.load() else {
-          Log.info("The tunnel asked for a credential, but this user is not signed in")
+          Log.info("Not signed in, so not answering the reasserting tunnel")
           return
         }
 
-        try await IPCClient.provideCredential(session: session, TunnelCredential(token))
+        let credential = TunnelCredential(token)
+        let reply = try await IPCClient.provideCredential(session: session, credential)
+        Log.debug("The tunnel answered the credential with \(reply)")
       } catch {
         Log.error(error)
       }

@@ -21,8 +21,7 @@ public struct TunnelCredential: Codable, Sendable {
   }
 
   /// Reads the credential from a tunnel's start options, `nil` when they carry none.
-  // swiftlint:disable:next discouraged_optional_collection - Apple API signature
-  public init?(startOptions options: [String: NSObject]?) throws {
+  public init?(startOptions options: [String: NSObject]?) throws {  // swiftlint:disable:this discouraged_optional_collection
     guard let token = options?["token"] as? String else { return nil }
 
     let signInSettings = try (options?["signInSettings"] as? Data).map {
@@ -41,4 +40,12 @@ public struct TunnelCredential: Codable, Sendable {
 
     return options
   }
+}
+
+/// How the tunnel answers a credential sent in a message.
+public enum CredentialReply: String, Codable, Sendable {
+  /// The tunnel was waiting for one and connects with it.
+  case accepted
+  /// The tunnel already has a session, or another credential got there first.
+  case alreadyHasSession
 }
