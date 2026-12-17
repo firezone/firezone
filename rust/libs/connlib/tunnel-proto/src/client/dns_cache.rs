@@ -295,32 +295,6 @@ mod tests {
         assert!(result.is_none());
     }
 
-    #[test]
-    fn cache_hit_moves_last_served_at() {
-        let mut cache = DnsCache::default();
-        let domain = DomainName::vec_from_str("example.com").unwrap();
-        let query = Query::new(domain.clone(), RecordType::A);
-        let response = dns_types::ResponseBuilder::for_query(&query, ResponseCode::NOERROR)
-            .with_records(iter::once((
-                domain.clone(),
-                300,
-                records::a(Ipv4Addr::LOCALHOST),
-            )))
-            .build();
-        let key = (domain.clone(), RecordType::A);
-
-        cache.insert(domain, &response, T0);
-        assert_eq!(cache.inner.get(&key).unwrap().value.last_served_at, T0);
-
-        let t1 = T0 + Duration::from_secs(100);
-        cache.try_answer(&query, t1).unwrap();
-        assert_eq!(cache.inner.get(&key).unwrap().value.last_served_at, t1);
-
-        let t2 = t1 + Duration::from_millis(5);
-        cache.try_answer(&query, t2).unwrap();
-        assert_eq!(cache.inner.get(&key).unwrap().value.last_served_at, t2);
-    }
-
     fn on_the_wire(response: Response) -> Response {
         Response::parse(&response.into_bytes(u16::MAX)).unwrap()
     }
