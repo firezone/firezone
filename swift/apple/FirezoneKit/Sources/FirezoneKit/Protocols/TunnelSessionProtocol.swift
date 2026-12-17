@@ -11,8 +11,9 @@ import Foundation
 /// mock session can drive `Store` without a real Network Extension.
 ///
 /// The methods mirror Apple's API exactly, which lets `NETunnelProviderSession`
-/// conform without a wrapper to keep in sync. The one addition is the status
-/// stream, which Apple only offers as a notification.
+/// conform without a wrapper to keep in sync. The additions are the status stream,
+/// which Apple only offers as a notification, and on macOS the token, which reaches
+/// the tunnel through the keychain of the signed-in user rather than the start options.
 public protocol TunnelSessionProtocol: AnyObject, Sendable {
   var status: NEVPNStatus { get }
   /// Every status the session takes on from now, in order.
@@ -22,6 +23,10 @@ public protocol TunnelSessionProtocol: AnyObject, Sendable {
   func stopTunnel()
   func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws
   func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void)
+  #if os(macOS)
+    func saveToken(_ token: Token) throws
+    func deleteToken() throws
+  #endif
 }
 
 extension NETunnelProviderSession: TunnelSessionProtocol {
@@ -43,4 +48,9 @@ extension NETunnelProviderSession: TunnelSessionProtocol {
       continuation.onTermination = { _ in task.cancel() }
     }
   }
+
+  #if os(macOS)
+    public func saveToken(_ token: Token) throws { try token.saveForUser() }
+    public func deleteToken() throws { try Token.deleteForUser() }
+  #endif
 }

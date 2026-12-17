@@ -44,6 +44,8 @@ public enum IPCClient {
   // A `nil` token asks the provider to load the saved token. The identity reference
   // pins the optional device certificate the app displayed. New tokens carry their
   // sign-in settings; saved tokens retain the settings stored with them in Keychain.
+  // On macOS, a new token goes into the keychain of the user who signed in, where the
+  // provider asks for it through the keychain agent.
   @MainActor
   public static func start(
     session: any TunnelSessionProtocol,
@@ -54,10 +56,17 @@ public enum IPCClient {
     var options: [String: NSObject] = ["authentication": "tokenAndCertificate" as NSObject]
 
     if let token {
-      options["token"] = token as NSObject
-      if let signInSettings {
-        options["signInSettings"] = try encoder.encode(signInSettings) as NSObject
-      }
+      #if os(macOS)
+        if var token = Token(token) {
+          token.signInSettings = signInSettings
+          try session.saveToken(token)
+        }
+      #else
+        options["token"] = token as NSObject
+        if let signInSettings {
+          options["signInSettings"] = try encoder.encode(signInSettings) as NSObject
+        }
+      #endif
     }
     if let identityReference {
       options["identityReference"] = identityReference as NSObject
@@ -97,6 +106,9 @@ public enum IPCClient {
 
   @MainActor
   public static func signOut(session: any TunnelSessionProtocol) async throws {
+    #if os(macOS)
+      try session.deleteToken()
+    #endif
     let message = ProviderMessage.signOut
     _ = try await sendProviderMessage(session: session, message: message)
 
