@@ -9,6 +9,12 @@ import FirezoneKit
 
 /// Keeps a connection to the extension and reports whether this login session is
 /// the one on the console.
+///
+/// The extension can trust that report: it only accepts connections signed as this
+/// agent, it takes the user of a connection from the kernel rather than from the
+/// agent, and the agent reads the console state of its own session from macOS. So
+/// an agent can only speak for the session it runs in. A local administrator can
+/// still run anything as any user.
 @MainActor
 final class KeychainAgent: NSObject, NSApplicationDelegate {
   private static let initialRetryDelay: Duration = .milliseconds(200)
