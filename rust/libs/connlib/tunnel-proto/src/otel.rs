@@ -1,16 +1,6 @@
 pub mod attr {
     pub use otel_attributes::*;
 
-    pub fn dns_resource_match(kind: crate::dns::pattern::MatchKind) -> KeyValue {
-        const KEY: &str = "connlib.dns.resource.match";
-
-        match kind {
-            crate::dns::pattern::MatchKind::Exact => KeyValue::new(KEY, "exact"),
-            crate::dns::pattern::MatchKind::Wildcard => KeyValue::new(KEY, "wildcard"),
-            crate::dns::pattern::MatchKind::DoubleWildcard => KeyValue::new(KEY, "double_wildcard"),
-        }
-    }
-
     /// The transport a DNS query was received / forwarded on.
     pub fn network_transport(transport: crate::dns::Transport) -> KeyValue {
         const KEY: &str = "network.transport";

@@ -19,7 +19,7 @@ use opentelemetry::metrics::Histogram;
 
 use crate::{
     client::IpProvider,
-    dns::pattern::{Candidate, MatchKind, Pattern},
+    dns::pattern::{Candidate, Pattern},
     otel,
     p2p_control::dns_resource_nat::ProxyIps,
 };
@@ -182,7 +182,6 @@ struct RecordStats {
     age: SignedDuration,
     /// How many records are assigned to the matched resource.
     count: u64,
-    match_kind: MatchKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -588,10 +587,7 @@ impl ResourceStubResolver {
             return;
         };
 
-        let attributes = [
-            otel::attr::dns_question_type(qtype),
-            otel::attr::dns_resource_match(stats.match_kind),
-        ];
+        let attributes = [otel::attr::dns_question_type(qtype)];
 
         self.record_age.record(stats.age.as_secs_f64(), &attributes);
         self.record_count.record(stats.count, &attributes);
@@ -599,12 +595,11 @@ impl ResourceStubResolver {
 
     fn record_stats(&self, domain: &DomainName, now: Timestamp) -> Option<RecordStats> {
         let (_, _, resources, created_at) = self.fqdn_to_ips.get(domain)?;
-        let (pattern, rid) = resources.first()?;
+        let (_, rid) = resources.first()?;
 
         Some(RecordStats {
             age: now.duration_since(*created_at),
             count: self.num_domains.get(rid).copied().unwrap_or(0),
-            match_kind: pattern.match_kind(),
         })
     }
 
@@ -1098,7 +1093,6 @@ mod tests {
 
         assert_eq!(a.age, SignedDuration::ZERO);
         assert_eq!(a.count, 1);
-        assert_eq!(a.match_kind, MatchKind::Wildcard);
         assert_eq!(b.age, SignedDuration::ZERO);
         assert_eq!(b.count, 2);
         assert_eq!(a_again.age, SignedDuration::from_secs(10));
@@ -1110,7 +1104,6 @@ mod tests {
 
         assert_eq!(a_exact.age, SignedDuration::from_secs(10));
         assert_eq!(a_exact.count, 1);
-        assert_eq!(a_exact.match_kind, MatchKind::Exact);
     }
 
     #[test]

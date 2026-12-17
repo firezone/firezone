@@ -78,24 +78,7 @@ impl Ord for Pattern {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MatchKind {
-    Exact,
-    Wildcard,
-    DoubleWildcard,
-}
-
 impl Pattern {
-    pub fn match_kind(&self) -> MatchKind {
-        if self.original.contains("**") {
-            MatchKind::DoubleWildcard
-        } else if self.original.contains(['*', '?']) {
-            MatchKind::Wildcard
-        } else {
-            MatchKind::Exact
-        }
-    }
-
     pub fn new(p: &str) -> Result<Self, glob::PatternError> {
         Ok(Self {
             inner: glob::Pattern::new(&p.replace('.', "/"))?,
