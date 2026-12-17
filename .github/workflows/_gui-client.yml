@@ -440,7 +440,26 @@ jobs:
         run: |
           mise exec -- IntuneWinAppUtil -c "$env:RUNNER_TEMP\intune" -s install.cmd -o $env:RUNNER_TEMP -q
           if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
-          Move-Item "$env:RUNNER_TEMP\install.intunewin" "firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION.intunewin"
+          $package = "$PWD\firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION.intunewin"
+          Move-Item "$env:RUNNER_TEMP\install.intunewin" $package
+          # Intune prefills the app's name and description from this, which defaults to the setup file's name.
+          Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::Open($package, 'Update')
+          try {
+            $path = 'IntuneWinPackage/Metadata/Detection.xml'
+            $entry = $zip.GetEntry($path)
+            $reader = [System.IO.StreamReader]::new($entry.Open())
+            $xml = [xml]$reader.ReadToEnd()
+            $reader.Close()
+            if ($xml.ApplicationInfo.Name -ne 'install.cmd') { throw "Unexpected name in Detection.xml: $($xml.ApplicationInfo.Name)" }
+            $xml.ApplicationInfo.Name = 'Firezone'
+            $entry.Delete()
+            $writer = $zip.CreateEntry($path).Open()
+            $xml.Save($writer)
+            $writer.Close()
+          } finally {
+            $zip.Dispose()
+          }
       - name: Upload Intune package
         uses: actions/upload-artifact@v7.0.2
         with:
