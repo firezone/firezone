@@ -13,7 +13,7 @@ use dns_types::{
 };
 use fast_random_state::FastRandomState;
 use itertools::Itertools as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use logging::err_with_src;
 use opentelemetry::metrics::Histogram;
 
@@ -173,14 +173,6 @@ pub(crate) enum ResolveStrategy {
     RecurseLocal,
     /// The query is for a DNS resource but for a type that we don't intercept (i.e. SRV, TXT, ...), forward it to the site that hosts the DNS resource and resolve it there.
     RecurseSite(Vec<ResourceId>),
-}
-
-/// Describes the record used to answer a query for a DNS resource.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct RecordStats {
-    age: SignedDuration,
-    /// How many records are assigned to the matched resource.
-    count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -582,22 +574,17 @@ impl ResourceStubResolver {
     }
 
     fn record_metrics(&self, domain: &DomainName, now: Timestamp) {
-        let Some(stats) = self.record_stats(domain, now) else {
+        let Some((_, _, resources, created_at)) = self.fqdn_to_ips.get(domain) else {
+            return;
+        };
+        let Some((_, rid)) = resources.first() else {
             return;
         };
 
-        self.record_age.record(stats.age.as_secs_f64(), &[]);
-        self.record_count.record(stats.count, &[]);
-    }
-
-    fn record_stats(&self, domain: &DomainName, now: Timestamp) -> Option<RecordStats> {
-        let (_, _, resources, created_at) = self.fqdn_to_ips.get(domain)?;
-        let (_, rid) = resources.first()?;
-
-        Some(RecordStats {
-            age: now.duration_since(*created_at),
-            count: self.num_domains.get(rid).copied().unwrap_or(0),
-        })
+        self.record_age
+            .record(now.duration_since(*created_at).as_secs_f64(), &[]);
+        self.record_count
+            .record(self.num_domains.get(rid).copied().unwrap_or(0), &[]);
     }
 
     pub(crate) fn set_search_domain(&mut self, new_search_domain: Option<DomainName>) {
@@ -692,6 +679,7 @@ fn get_v6(ip: IpAddr) -> Option<Ipv6Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::SignedDuration;
     use std::str::FromStr as _;
     use test_case::test_case;
 
@@ -1071,36 +1059,25 @@ mod tests {
         let start = Timestamp::UNIX_EPOCH;
         let later = start + SignedDuration::from_secs(10);
         let query = |name: &str| Query::new(name.parse::<DomainName>().unwrap(), RecordType::A);
-        let stats = |resolver: &mut ResourceStubResolver, name: &str, now| {
-            let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(&query(name), now)
-            else {
-                panic!("Unexpected result")
-            };
-
-            resolver
-                .record_stats(&name.parse::<DomainName>().unwrap(), now)
-                .unwrap()
+        let created_at = |resolver: &ResourceStubResolver, name: &str| {
+            resolver.fqdn_to_ips[&name.parse::<DomainName>().unwrap()].3
         };
 
         resolver.add_resource(rid, "*.example.com".to_owned(), IpStack::Dual);
 
-        let a = stats(&mut resolver, "a.example.com", start);
-        let b = stats(&mut resolver, "b.example.com", later);
-        let a_again = stats(&mut resolver, "a.example.com", later);
+        resolver.handle_query(&query("a.example.com"), start);
+        assert_eq!(resolver.num_domains[&rid], 1);
 
-        assert_eq!(a.age, SignedDuration::ZERO);
-        assert_eq!(a.count, 1);
-        assert_eq!(b.age, SignedDuration::ZERO);
-        assert_eq!(b.count, 2);
-        assert_eq!(a_again.age, SignedDuration::from_secs(10));
-        assert_eq!(a_again.count, 2);
+        resolver.handle_query(&query("b.example.com"), later);
+        resolver.handle_query(&query("a.example.com"), later);
+        assert_eq!(resolver.num_domains[&rid], 2);
+        assert_eq!(created_at(&resolver, "a.example.com"), start);
+        assert_eq!(created_at(&resolver, "b.example.com"), later);
 
         resolver.add_resource(rid, "a.example.com".to_owned(), IpStack::Dual);
-
-        let a_exact = stats(&mut resolver, "a.example.com", later);
-
-        assert_eq!(a_exact.age, SignedDuration::from_secs(10));
-        assert_eq!(a_exact.count, 1);
+        resolver.handle_query(&query("a.example.com"), later);
+        assert_eq!(resolver.num_domains[&rid], 1);
+        assert_eq!(created_at(&resolver, "a.example.com"), start);
     }
 
     #[test]
