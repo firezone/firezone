@@ -268,12 +268,12 @@ subprocess = "1.1.0"
 subtle = "2.5.0"
 supports-color = "3.0.2"
 syn = "3.0.0"
-tauri = "2.12.0"
-tauri-build = { version = "2.7.0", default-features = false }
-tauri-plugin-opener = "2.7.0"
-tauri-runtime = "2.12.0"
+tauri = "2.13.0"
+tauri-build = { version = "2.8.0", default-features = false }
+tauri-plugin-opener = "2.7.3"
+tauri-runtime = "2.13.0"
 tauri-specta = "=2.0.0-rc.21"
-tauri-utils = { version = "2.10.0", default-features = false }
+tauri-utils = { version = "2.11.0", default-features = false }
 telemetry = { path = "libs/telemetry" }
 tempfile = "3.26.0"
 test-case = "3.3.1"
