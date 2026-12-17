@@ -610,7 +610,7 @@ impl Serialize for DoHUrl {
 pub mod records {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    use domain::rdata::{A, Aaaa, Ptr, Srv, Txt, rfc1035::TxtError};
+    use domain::rdata::{A, Aaaa, Cname, Ptr, Srv, Txt, rfc1035::TxtError};
 
     use super::*;
 
@@ -635,6 +635,10 @@ pub mod records {
 
     pub fn txt(content: Vec<u8>) -> Result<OwnedRecordData, TxtError> {
         Ok(OwnedRecordData::Txt(Txt::from_octets(content)?))
+    }
+
+    pub fn cname(target: DomainName) -> OwnedRecordData {
+        OwnedRecordData::Cname(Cname::new(target))
     }
 
     pub fn srv(priority: u16, weight: u16, port: u16, target: DomainName) -> OwnedRecordData {

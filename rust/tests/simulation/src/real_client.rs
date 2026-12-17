@@ -375,9 +375,9 @@ impl RealClient {
         let response = dns_types::ResponseBuilder::for_query(&message, ResponseCode::NOERROR)
             .with_records(
                 global_dns_records
-                    .domain_records_iter(&domain)
-                    .filter(|record| qtype == record.rtype())
-                    .map(|rdata| (domain.clone(), TTL, rdata)),
+                    .answer(&domain, qtype)
+                    .into_iter()
+                    .map(|(owner, rdata)| (owner, TTL, rdata)),
             )
             .build();
 
@@ -626,6 +626,9 @@ impl RealClient {
             let ip = match record.data() {
                 RecordData::A(a) => IpAddr::from(a.addr()),
                 RecordData::Aaaa(aaaa) => IpAddr::from(aaaa.addr()),
+                RecordData::Cname(_) => {
+                    continue;
+                }
                 RecordData::Ptr(_) => {
                     continue;
                 }
