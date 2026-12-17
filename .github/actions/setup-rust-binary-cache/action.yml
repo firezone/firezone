@@ -31,7 +31,7 @@ runs:
     # also exhausts the Actions cache API rate limit, which made the saves on
     # `main` fail too.
     - name: Restore & save binary (main)
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache@v6.1.0
       id: read-write
       if: github.ref == 'refs/heads/main'
       with:
@@ -39,7 +39,7 @@ runs:
         key: ${{ steps.key.outputs.value }}
 
     - name: Restore binary
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@v6.1.0
       id: read-only
       if: github.ref != 'refs/heads/main'
       with:

@@ -9,11 +9,12 @@ use anyhow::{Context as _, Result, anyhow};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
     DnsControlMethod, DnsController, TOKEN_ENV_KEY, TunDeviceManager, device_id, device_info,
-    new_dns_notifier, new_network_notifier, new_resume_notifier,
+    new_dns_notifier, new_network_notifier,
     platform::{UdpSocketFactory, tcp_socket_factory},
     signals,
 };
 use clap::Parser;
+use client_shared::ResetReason;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
@@ -444,10 +445,6 @@ fn try_main() -> Result<()> {
             .await
             .inspect_err(|e| tracing::info!("Failed to initialize network change monitor: {e:#}"))
             .unwrap_or_default();
-        let mut resume_notifier = new_resume_notifier()
-            .await
-            .inspect_err(|e| tracing::info!("Failed to initialize resume monitor: {e:#}"))
-            .unwrap_or_default();
         drop(tokio_handle);
 
         let tun = tun_device.make_tun()?;
@@ -460,7 +457,7 @@ fn try_main() -> Result<()> {
                     break Ok(());
                 },
                 () = hangup.recv() => {
-                    session.reset("SIGHUP".to_owned());
+                    session.reset(ResetReason::RequestedByUser);
                     continue;
                 },
                 result = dns_notifier.next() => {
@@ -473,12 +470,7 @@ fn try_main() -> Result<()> {
                 },
                 result = network_notifier.next() => {
                     result.context("Network notifier stream ended")??;
-                    session.reset("network changed".to_owned());
-                    continue;
-                },
-                result = resume_notifier.next() => {
-                    result.context("Resume notifier stream ended")??;
-                    session.reset("resumed from sleep".to_owned());
+                    session.reset(ResetReason::NetworkChanged);
                     continue;
                 },
                 event = event_stream.next() => event.context("event stream unexpectedly ran empty")?,

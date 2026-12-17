@@ -213,7 +213,7 @@ dependencies = [
  "objc2-foundation",
  "parking_lot 0.12.5",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "x11rb",
 ]
 
@@ -741,9 +741,9 @@ dependencies = [
 
 [[package]]
 name = "backon"
-version = "1.6.0"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cffb0e931875b666fc4fcb20fee52e9bbd1ef836fd9e9e04ec21555f9f85f7ef"
+checksum = "aa51bf3329e243b4ceebb25fddaa797b3e2d225c733b215548ffd1fa99294d5d"
 dependencies = [
  "fastrand",
 ]
@@ -823,7 +823,7 @@ dependencies = [
  "ip_network",
  "ipconfig",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "known-dirs",
  "libc",
  "logging",
@@ -1499,7 +1499,7 @@ dependencies = [
  "flow-log-upload",
  "flow-log-writer",
  "futures",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "logging",
  "opentelemetry",
  "otel-attributes",
@@ -1532,7 +1532,7 @@ dependencies = [
 name = "clock"
 version = "0.1.0"
 dependencies = [
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "tokio",
  "windows",
@@ -2016,7 +2016,7 @@ name = "deadline-map"
 version = "0.1.0"
 dependencies = [
  "fast-random-state",
- "jiff 1.0.3",
+ "jiff 1.1.1",
 ]
 
 [[package]]
@@ -2276,10 +2276,10 @@ dependencies = [
  "dns-types",
  "ip-packet",
  "ip_network",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l3-tcp",
  "logging",
- "rand 0.10.4",
+ "rand 0.10.5",
  "tokio",
  "tracing",
  "tun",
@@ -2342,9 +2342,9 @@ dependencies = [
  "bytes",
  "domain-new",
  "hashbrown 0.17.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "octseq",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
 ]
 
@@ -2538,7 +2538,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2653,7 +2653,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-cli"
-version = "1.6.0"
+version = "1.5.24"
 dependencies = [
  "anyhow-ext",
  "clap",
@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-gateway"
-version = "1.6.7"
+version = "1.6.8"
 dependencies = [
  "anyhow-ext",
  "async-runtime",
@@ -2719,7 +2719,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-gui-client"
-version = "1.6.0"
+version = "1.5.24"
 dependencies = [
  "admx-macro",
  "anyhow-ext",
@@ -2744,7 +2744,7 @@ dependencies = [
  "hex",
  "ip-packet",
  "ip_network",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "keyring-core",
  "known-dirs",
  "ksni",
@@ -2758,7 +2758,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "png 0.18.1",
  "portal-socket",
- "rand 0.10.4",
+ "rand 0.10.5",
  "reqwest",
  "rfd",
  "rustls",
@@ -2856,7 +2856,7 @@ dependencies = [
  "known-dirs",
  "logging",
  "portal-socket",
- "rand 0.10.4",
+ "rand 0.10.5",
  "reqwest",
  "rustls",
  "secrecy",
@@ -2941,7 +2941,7 @@ dependencies = [
  "otel-azure-export",
  "otel-instruments",
  "portal-socket",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-server-proto",
  "rustls",
  "secrecy",
@@ -2990,7 +2990,7 @@ dependencies = [
  "flow-log-spool",
  "http",
  "http-client",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "serde_with",
@@ -3011,7 +3011,7 @@ dependencies = [
  "atomicfs",
  "base64 0.23.1",
  "flow-log-spool",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "nix",
  "serde",
  "serde_json",
@@ -3034,7 +3034,7 @@ dependencies = [
  "flow-log-spool",
  "flow-log-writer",
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "jsonschema",
  "serde",
  "serde_json",
@@ -3116,21 +3116,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8866fac38f53fc87fa3ae1b09ddd723e0482f8fa74323518b4c59df2c55a00a"
 
 [[package]]
-name = "fraction"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e246562084dde8ebbcc943b261c406ce4f68e5032ec28029a251a47d6a295500"
-dependencies = [
- "num",
- "num-bigint",
-]
-
-[[package]]
 name = "frostlink"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "sanstun",
  "tracing",
  "zeroize",
@@ -3822,7 +3812,7 @@ dependencies = [
  "idna",
  "ipnet",
  "jni 0.22.4",
- "rand 0.10.4",
+ "rand 0.10.5",
  "thiserror 2.0.21",
  "tinyvec",
  "tokio",
@@ -3842,7 +3832,7 @@ dependencies = [
  "jni 0.22.4",
  "once_cell",
  "prefix-trie",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ring",
  "thiserror 2.0.21",
  "tinyvec",
@@ -3867,7 +3857,7 @@ dependencies = [
  "ndk-context",
  "once_cell",
  "parking_lot 0.12.5",
- "rand 0.10.4",
+ "rand 0.10.5",
  "resolv-conf",
  "smallvec",
  "system-configuration",
@@ -4013,9 +4003,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.13.0"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -4065,9 +4055,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-util"
-version = "0.1.21"
+version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
+checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -4082,6 +4072,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "socket2",
+ "sync_wrapper",
  "tokio",
  "tower-service",
  "tracing",
@@ -4542,17 +4533,17 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
 name = "jiff"
-version = "1.0.3"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core",
- "jiff-static 1.0.3",
+ "jiff-static 1.1.1",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -4563,9 +4554,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.0.2"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
@@ -4583,9 +4574,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.0.3"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
  "jiff-core",
  "proc-macro2",
@@ -4738,21 +4729,22 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0802aebc749a4ef12e76aee083622b100249be0dc6d2103d84bbb2f7936a1ae"
+checksum = "c6721332ada72b7f5856796590e1b2f99983663135c59dd8e151989f4d7ecdb3"
 dependencies = [
  "ahash",
  "bytecount",
  "data-encoding",
  "email_address",
  "fancy-regex",
- "fraction",
  "getrandom 0.3.4",
  "itoa",
  "jsonschema-regex",
  "jsonschema-value",
+ "num-bigint",
  "num-cmp",
+ "num-integer",
  "num-traits",
  "percent-encoding",
  "referencing",
@@ -4766,22 +4758,21 @@ dependencies = [
 
 [[package]]
 name = "jsonschema-regex"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba1527289dfcb1400df61b5c591218e8e30031376671f611faecb5b9a1ff4987"
+checksum = "8d513bd86526493cd60c1ff718e3d648289fb4f95e47f897bbecb1cae42d4ff2"
 dependencies = [
  "regex-syntax",
 ]
 
 [[package]]
 name = "jsonschema-value"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a95285ab129d630f01cf2f1345c28662116340fac1a35eb0795e5dbbf0ef990d"
+checksum = "74afb691bf8e8dbd9b4aba7734be50012862ac330497c0d77df58509d48963db"
 dependencies = [
  "ahash",
  "bytecount",
- "fraction",
  "getrandom 0.3.4",
  "memchr",
  "num-cmp",
@@ -4852,7 +4843,7 @@ name = "l3-tcp"
 version = "0.1.0"
 dependencies = [
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "smoltcp",
  "tracing",
 ]
@@ -4864,8 +4855,8 @@ dependencies = [
  "anyhow-ext",
  "dns-types",
  "ip-packet",
- "jiff 1.0.3",
- "rand 0.10.4",
+ "jiff 1.1.1",
+ "rand 0.10.5",
  "tracing",
 ]
 
@@ -5072,9 +5063,9 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "mach2"
-version = "0.7.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0d28e293f2b8c9d2b2d1c0193bd3c1cbdc0d2cf396888dc01162f7cf9d6c3f3"
+checksum = "173eb56ebc9c6be115dcacdefc557bd5f7d3692ea44e98dcfc0bd257c6292ab9"
 
 [[package]]
 name = "managed"
@@ -5136,9 +5127,9 @@ checksum = "490cc448043f947bae3cbee9c203358d62dbee0db12107a74be5c30ccfd09771"
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memoffset"
@@ -5997,7 +5988,8 @@ name = "otel-instruments"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
- "jiff 1.0.3",
+ "derive_more",
+ "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",
  "smallvec",
@@ -6020,7 +6012,7 @@ dependencies = [
  "futures",
  "http",
  "http-client",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "opentelemetry",
  "opentelemetry-proto",
  "opentelemetry_sdk",
@@ -6367,14 +6359,14 @@ dependencies = [
  "hex",
  "hostname",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "logging",
  "opentelemetry",
  "os_info",
  "otel-attributes",
  "otel-instruments",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rustls",
  "rustls-native-certs",
  "secrecy",
@@ -6562,7 +6554,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "libc",
- "mach2 0.7.0",
+ "mach2 0.8.1",
  "windows",
 ]
 
@@ -6578,7 +6570,7 @@ dependencies = [
  "chacha20",
  "core_detect",
  "num-traits",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_xorshift",
  "regex-syntax",
  "rusty-fork",
@@ -6642,7 +6634,7 @@ dependencies = [
  "libc",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6678,9 +6670,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.2",
@@ -6744,9 +6736,9 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rcgen"
-version = "0.14.11"
+version = "0.14.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83cc7c8e8367375810f3aaec74e67c1eeecbd2a32efabeaaa7fd210dc61f0ceb"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "aws-lc-rs",
  "pem",
@@ -6807,9 +6799,9 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "858eb92e3a3c1d120695a04d5c6e8861915ee4394b8f77c90adbf686d6ddbf6e"
+checksum = "eaa17476671ba3b2a03813bd53e8bc71bfa749a617abf5ab6f7fbdbbd6bbae63"
 dependencies = [
  "ahash",
  "fluent-uri",
@@ -6869,11 +6861,11 @@ dependencies = [
  "hex",
  "hex-display",
  "is",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "logging",
  "otel-attributes",
  "otel-instruments",
- "rand 0.10.4",
+ "rand 0.10.5",
  "ringbuffer",
  "smallvec",
  "strum",
@@ -6896,13 +6888,13 @@ dependencies = [
  "git-sha",
  "hex",
  "hmac 0.13.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "logging",
  "once_cell",
  "otel-attributes",
  "otel-instruments",
  "proptest",
- "rand 0.10.4",
+ "rand 0.10.5",
  "secrecy",
  "serde",
  "sha2 0.11.3",
@@ -7095,7 +7087,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7153,7 +7145,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7224,8 +7216,8 @@ dependencies = [
  "blake2",
  "chacha20",
  "hmac 0.13.0",
- "jiff 1.0.3",
- "rand 0.10.4",
+ "jiff 1.1.1",
+ "rand 0.10.5",
  "ring",
  "subtle",
  "tracing",
@@ -7366,7 +7358,7 @@ name = "seeded-rng"
 version = "0.1.0"
 dependencies = [
  "fastrand",
- "rand 0.10.4",
+ "rand 0.10.5",
 ]
 
 [[package]]
@@ -7450,7 +7442,7 @@ version = "0.49.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8367f7f31654b35453e20c8aca06e0ecf5a4d4793e33be139c1581e475a94e6a"
 dependencies = [
- "rand 0.10.4",
+ "rand 0.10.5",
  "sentry-types",
  "serde_json",
  "url",
@@ -7508,7 +7500,7 @@ checksum = "03da7c1f79d001b4f18e277f8207470efb262fb94c761baa195873d2ace8eb8a"
 dependencies = [
  "debugid",
  "hex",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -7519,9 +7511,9 @@ dependencies = [
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -7540,18 +7532,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7645,7 +7637,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.0",
  "jiff 0.2.24",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "schemars 0.9.0",
  "schemars 1.0.4",
  "serde_core",
@@ -7809,9 +7801,9 @@ dependencies = [
  "ip_network_table",
  "is",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l3-tcp",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-client-proto",
  "relay-server-proto",
  "secrecy",
@@ -7905,12 +7897,12 @@ dependencies = [
  "ip-packet",
  "is",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "opentelemetry",
  "otel-attributes",
  "otel-instruments",
  "prefetch",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-client-proto",
  "ringbuffer",
  "sanstun",
@@ -7941,6 +7933,7 @@ dependencies = [
  "quinn-udp",
  "smallvec",
  "socket2",
+ "strum",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8683,10 +8676,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -9241,7 +9234,7 @@ dependencies = [
 [[package]]
 name = "tracing-macros"
 version = "0.1.0"
-source = "git+https://github.com/tokio-rs/tracing?branch=main#8d4d4d6ceaba222a1fcf94d98f030d2970a26611"
+source = "git+https://github.com/tokio-rs/tracing?branch=main#501518429e224776e5b1d93f00f857d2ffd581a4"
 dependencies = [
  "tracing",
 ]
@@ -9459,7 +9452,7 @@ dependencies = [
  "http-client",
  "ip-packet",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l4-tcp-dns-server",
  "l4-udp-dns-server",
  "logging",
@@ -9467,7 +9460,7 @@ dependencies = [
  "otel-instruments",
  "prefetch",
  "quinn-udp",
- "rand 0.10.4",
+ "rand 0.10.5",
  "smallvec",
  "snownet",
  "socket-factory",
@@ -9491,11 +9484,11 @@ dependencies = [
  "flow-tracker",
  "gungraun",
  "ip-packet",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "mimalloc",
  "otel-metrics-export",
- "rand 0.10.4",
+ "rand 0.10.5",
  "relay-server-proto",
  "seeded-rng",
  "serde_json",
@@ -9545,7 +9538,7 @@ dependencies = [
  "ip_network",
  "ip_network_table",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "l3-udp-dns-client",
  "logging",
  "lru",
@@ -9554,7 +9547,7 @@ dependencies = [
  "otel-instruments",
  "packet-kind",
  "proptest",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rangemap",
  "ringbuffer",
  "sanstun",
@@ -10309,7 +10302,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
