@@ -7,7 +7,6 @@ mod agent;
 mod candidate;
 mod crypto;
 mod node;
-mod psk;
 
 pub use crypto::{
     CommittedBatch, DecapsulateBatch, DecryptedBatch, EncapsulateBatch, PendingDecapsulate,
@@ -17,7 +16,6 @@ pub use node::{
     ConnectionPath, Credentials, Event, IceConfig, IceRole, Node, RoutingLoop, StillConnecting,
     Transmit, UnknownConnection,
 };
-pub use psk::PskPublicKey;
 pub use relay_client_proto::RelaySocket;
 
 #[cfg(test)]

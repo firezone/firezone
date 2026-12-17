@@ -35,7 +35,7 @@ use crate::dropped_packet::{dropped_ip_packet, undecapsulated_datagram};
 use crate::filter_engine::FilterEngine;
 use crate::messages::IngestToken;
 use crate::messages::{
-    Filter, IceCredentials, IceRole, Interface as InterfaceConfig, Key, client::FailReason,
+    Filter, IceCredentials, IceRole, Interface as InterfaceConfig, SecretKey, client::FailReason,
 };
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::peer_store::{Peer, PeerStore};
@@ -58,6 +58,7 @@ use ip_packet::{IpPacket, MAX_UDP_PAYLOAD, Protocol};
 use itertools::Itertools;
 use jiff::{SignedDuration, Timestamp};
 use logging::{unwrap_or_debug, unwrap_or_warn};
+use secrecy::ExposeSecret as _;
 use snownet::{Node, RelaySocket};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -65,6 +66,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ops::ControlFlow;
 use std::time::Duration;
 use std::{io, iter};
+use zeroize::Zeroizing;
 
 pub const IPV4_RESOURCES: Ipv4Network = match Ipv4Network::new(Ipv4Addr::new(100, 96, 0, 0), 11) {
     Ok(n) => n,
@@ -417,11 +419,6 @@ impl ClientState {
         self.device_stub_resolver
             .handle_device_domain_browsed(domain, result);
         self.drain_device_stub_resolver_events(now);
-    }
-
-    /// Our public key for deriving preshared keys with peers.
-    pub fn psk_public_key(&self) -> snownet::PskPublicKey {
-        self.node.psk_public_key()
     }
 
     pub fn public_key(&self) -> PublicKey {
@@ -1078,7 +1075,7 @@ impl ClientState {
         gateway_key: PublicKey,
         gateway_tun: IpConfig,
         site_id: SiteId,
-        gateway_psk_public_key: Key,
+        preshared_key: SecretKey,
         client_ice: IceCredentials,
         gateway_ice: IceCredentials,
         use_frostlink: bool,
@@ -1102,20 +1099,18 @@ impl ClientState {
             return Ok(());
         }
 
-        self.node
-            .upsert_connection(
-                ClientOrGatewayId::Gateway(gid),
-                gateway_key,
-                gateway_psk_public_key.into(),
-                client_ice.into(),
-                gateway_ice.into(),
-                snownet::IceRole::Controlling,
-                snownet::IceConfig::client_default(),
-                snownet::IceConfig::client_idle(),
-                use_frostlink,
-                now,
-            )
-            .context("Failed to upsert connection")?;
+        self.node.upsert_connection(
+            ClientOrGatewayId::Gateway(gid),
+            gateway_key,
+            sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
+            client_ice.into(),
+            gateway_ice.into(),
+            snownet::IceRole::Controlling,
+            snownet::IceConfig::client_default(),
+            snownet::IceConfig::client_idle(),
+            use_frostlink,
+            now,
+        );
         self.outbound_authorizations
             .authorize_gateway(rid, gid, flow_logs_ingest_token);
         self.gateways_by_site
@@ -1195,12 +1190,11 @@ impl ClientState {
         cid: ClientId,
         client_key: PublicKey,
         client_tun: IpConfig,
-        client_psk_public_key: Key,
+        preshared_key: SecretKey,
         local_client_ice: IceCredentials,
         remote_client_ice: IceCredentials,
         ice_role: IceRole,
         use_frostlink: bool,
-        reference: Option<String>,
         client_name: String,
         client_slug: String,
         resource_id: Option<ResourceId>,
@@ -1226,10 +1220,10 @@ impl ClientState {
             self.cleanup_connected_client(&cid);
         }
 
-        if let Err(e) = self.node.upsert_connection(
+        self.node.upsert_connection(
             ClientOrGatewayId::Client(cid),
             client_key,
-            client_psk_public_key.into(),
+            sanstun::StaticSecret::from(Zeroizing::new(preshared_key.expose_secret().0)),
             local_client_ice.into(),
             remote_client_ice.into(),
             ice_role.into(),
@@ -1237,19 +1231,7 @@ impl ClientState {
             snownet::IceConfig::client_default(),
             use_frostlink,
             now,
-        ) {
-            tracing::warn!(%cid, "Failed to derive the preshared key: {e}");
-
-            return;
-        }
-
-        if let Some(reference) = reference {
-            self.buffered_events
-                .push_back(ClientEvent::DeviceAuthorizationCreated {
-                    reference,
-                    psk_public_key: self.node.psk_public_key(),
-                });
-        }
+        );
 
         let authorization =
             authorization.map(|auth| (auth.resource_id, auth.filters, auth.expires_at));
@@ -2441,13 +2423,11 @@ impl ClientState {
                         .collect(),
                     resource_ids: resources,
                     ip: None,
-                    psk_public_key: self.node.psk_public_key(),
                 },
                 AuthorizationRequest::Device { addr, pools } => ClientEvent::RequestAccess {
                     resource_ids: pools,
                     ip: Some(addr),
                     preferred_gateways: Vec::new(),
-                    psk_public_key: self.node.psk_public_key(),
                 },
             });
         }

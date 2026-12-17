@@ -501,7 +501,6 @@ impl Eventloop {
                 resource_ids,
                 ip,
                 preferred_gateways,
-                psk_public_key,
             }) => {
                 let (ipv4, ipv6) = match ip {
                     Some(IpAddr::V4(v4)) => (Some(v4), None),
@@ -515,22 +514,7 @@ impl Eventloop {
                         ipv4,
                         ipv6,
                         preferred_gateways,
-                        psk_public_key: psk_public_key.into(),
                     }))
-                    .await
-                    .context("Failed to send message to portal")?;
-            }
-            Ok(ClientEvent::DeviceAuthorizationCreated {
-                reference,
-                psk_public_key,
-            }) => {
-                self.portal_cmd_tx
-                    .send(PortalCommand::Send(
-                        EgressMessages::ClientDeviceAuthorizationCreated {
-                            reference,
-                            psk_public_key: psk_public_key.into(),
-                        },
-                    ))
                     .await
                     .context("Failed to send message to portal")?;
             }
@@ -771,7 +755,7 @@ impl Eventloop {
                 gateway_public_key,
                 gateway_ipv4,
                 gateway_ipv6,
-                gateway_psk_public_key,
+                preshared_key,
                 client_ice_credentials,
                 gateway_ice_credentials,
                 use_frostlink,
@@ -788,7 +772,7 @@ impl Eventloop {
                         v6: gateway_ipv6,
                     },
                     site_id,
-                    gateway_psk_public_key,
+                    preshared_key,
                     client_ice_credentials,
                     gateway_ice_credentials,
                     use_frostlink,
@@ -840,12 +824,11 @@ impl Eventloop {
                 client_public_key,
                 client_ipv4,
                 client_ipv6,
-                client_psk_public_key,
+                preshared_key,
                 local_ice_credentials,
                 remote_ice_credentials,
                 ice_role,
                 use_frostlink,
-                reference,
                 resource_id,
                 resource,
                 expires_at,
@@ -869,12 +852,11 @@ impl Eventloop {
                         v4: client_ipv4,
                         v6: client_ipv6,
                     },
-                    client_psk_public_key,
+                    preshared_key,
                     local_ice_credentials,
                     remote_ice_credentials,
                     ice_role,
                     use_frostlink,
-                    reference,
                     client_name,
                     client_slug,
                     resource_id,

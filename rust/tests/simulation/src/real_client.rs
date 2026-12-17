@@ -828,7 +828,6 @@ impl RealClient {
             event @ (ClientEvent::AddedIceCandidates { .. }
             | ClientEvent::RemovedIceCandidates { .. }
             | ClientEvent::RequestAccess { .. }
-            | ClientEvent::DeviceAuthorizationCreated { .. }
             | ClientEvent::DeviceDomainQueried { .. }
             | ClientEvent::DeviceDomainBrowsed { .. }
             | ClientEvent::NoRelays { .. }

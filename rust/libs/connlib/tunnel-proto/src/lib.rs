@@ -79,12 +79,6 @@ pub enum ClientEvent {
         /// The target device's tunnel address when requesting access through device pools.
         ip: Option<IpAddr>,
         preferred_gateways: Vec<GatewayId>,
-        psk_public_key: snownet::PskPublicKey,
-    },
-    /// The connection for a client-to-client authorization we received is set up.
-    DeviceAuthorizationCreated {
-        reference: String,
-        psk_public_key: snownet::PskPublicKey,
     },
     /// A DNS query for a device name asks the portal to resolve it.
     DeviceDomainQueried {

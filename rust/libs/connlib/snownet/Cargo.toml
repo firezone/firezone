@@ -6,7 +6,6 @@ license = { workspace = true }
 
 [dependencies]
 anyhow = { workspace = true }
-aws-lc-rs = { workspace = true }
 bnum = { workspace = true }
 bufferpool = { workspace = true }
 clock = { workspace = true }
@@ -33,7 +32,6 @@ strum = { workspace = true, features = ["derive"] }
 stun_codec = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-x25519-dalek = { workspace = true, features = ["static_secrets"] }
 zeroize = { workspace = true }
 
 [lints]

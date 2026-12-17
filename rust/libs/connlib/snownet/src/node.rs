@@ -16,7 +16,6 @@ use crate::node::connection_state::{ConnectionState, PeerSocket};
 use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
-use crate::psk::{self, PskPublicKey};
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
@@ -93,8 +92,6 @@ const CONNECTION_COUNT_INTERVAL: Duration = Duration::from_secs(10);
 /// We favor these generic parameters over having our own IDs to avoid mapping back and forth in upper layers.
 pub struct Node<TId, RId> {
     interface: sanstun::Interface,
-    /// The secret half of [`Node::psk_public_key`]. Replaced together with the WireGuard key.
-    psk_dh_secret: x25519_dalek::StaticSecret,
     anchor: clock::Anchor,
 
     buffered_transmits: VecDeque<Transmit>,
@@ -190,12 +187,11 @@ where
     pub fn new(seed: [u8; 32], now: Timestamp, anchor: clock::Anchor) -> Self {
         let mut rng = StdRng::from_seed(seed);
         let allocations = Allocations::new(&mut rng);
-        let (interface, psk_dh_secret) = new_interface(&mut rng, now);
+        let interface = new_interface(&mut rng, now);
 
         Self {
             rng,
             interface,
-            psk_dh_secret,
             anchor,
             buffered_transmits: VecDeque::default(),
             pending_events: VecDeque::default(),
@@ -265,7 +261,7 @@ where
 
         self.connections.clear();
 
-        (self.interface, self.psk_dh_secret) = new_interface(&mut self.rng, now);
+        self.interface = new_interface(&mut self.rng, now);
 
         tracing::debug!(%num_connections, "Closed all connections as part of reconnecting");
     }
@@ -304,7 +300,7 @@ where
         &mut self,
         cid: TId,
         remote: sanstun::PublicKey,
-        peer_psk_public_key: PskPublicKey,
+        preshared_key: sanstun::StaticSecret,
         local_creds: Credentials,
         remote_creds: Credentials,
         ice_role: IceRole,
@@ -312,15 +308,8 @@ where
         idle_ice_config: IceConfig,
         use_frostlink: bool,
         now: Timestamp,
-    ) -> Result<()> {
+    ) {
         self.last_now = now;
-
-        let preshared_key = psk::derive(
-            &self.psk_dh_secret,
-            self.public_key(),
-            remote,
-            peer_psk_public_key,
-        )?;
 
         let local_creds = local_creds.into();
         let remote_creds = remote_creds.into();
@@ -377,7 +366,7 @@ where
                 c.initiate_wg_session(&mut self.allocations, &mut self.buffered_transmits, now);
             }
 
-            return Ok(());
+            return;
         }
 
         let existing = self.connections.remove_established(&cid, now);
@@ -423,7 +412,7 @@ where
                 );
                 self.pending_events.push_back(Event::ConnectionFailed(cid));
 
-                return Ok(());
+                return;
             }
         };
         tracing::debug!(index = %connection.tunnel.id(), "Created WireGuard tunnel");
@@ -462,8 +451,6 @@ where
         for candidate in self.buffered_candidates.drain(&cid).collect::<Vec<_>>() {
             self.add_remote_candidate(cid, candidate, now);
         }
-
-        Ok(())
     }
 
     /// Removes a connection by just clearing its local memory.
@@ -544,11 +531,6 @@ where
 
         // Callers shut down right after this, so no later timeout would send the goodbyes.
         self.handle_timeout(now);
-    }
-
-    /// The public key this node sends to every peer for deriving preshared keys.
-    pub fn psk_public_key(&self) -> PskPublicKey {
-        PskPublicKey(x25519_dalek::PublicKey::from(&self.psk_dh_secret).to_bytes())
     }
 
     pub fn public_key(&self) -> sanstun::PublicKey {
@@ -2552,19 +2534,11 @@ where
     }
 }
 
-/// Creates the WireGuard interface and the key pair for deriving preshared keys, which always change together.
-fn new_interface(
-    rng: &mut impl Rng,
-    now: Timestamp,
-) -> (sanstun::Interface, x25519_dalek::StaticSecret) {
+fn new_interface(rng: &mut impl Rng, now: Timestamp) -> sanstun::Interface {
     let mut seed = Zeroizing::new([0u8; 32]);
     rng.fill_bytes(&mut seed[..]);
-    let interface = sanstun::Interface::new(seed, now).with_handshake_limit(HANDSHAKE_RATE_LIMIT);
 
-    let mut psk_seed = Zeroizing::new([0u8; 32]);
-    rng.fill_bytes(&mut psk_seed[..]);
-
-    (interface, x25519_dalek::StaticSecret::from(*psk_seed))
+    sanstun::Interface::new(seed, now).with_handshake_limit(HANDSHAKE_RATE_LIMIT)
 }
 
 #[must_use]
@@ -2781,7 +2755,7 @@ mod tests {
             node.upsert_connection(
                 1,
                 sanstun::PublicKey::from([1; 32]),
-                peer_psk_public_key(),
+                sanstun::StaticSecret::from(Zeroizing::new([0; 32])),
                 credentials(),
                 credentials(),
                 IceRole::Controlling,
@@ -2789,8 +2763,7 @@ mod tests {
                 IceConfig::client_idle(),
                 use_frostlink,
                 T0,
-            )
-            .unwrap();
+            );
             let candidate = Candidate::host(peer, "udp").unwrap();
             node.add_remote_candidate(1, crate::candidate::encode(use_frostlink, &candidate), T0);
 
@@ -2799,21 +2772,6 @@ mod tests {
             assert!(!is_routing_loop(&mut node, host.port(), unknown, T0));
             assert!(!is_routing_loop(&mut node, host.port() + 1, relay, T0));
         }
-    }
-
-    #[test]
-    fn psk_key_pair_changes_with_the_wireguard_key() {
-        let mut node = Node::<u32, u32>::new([0; 32], T0, crate::test_anchor());
-        let before = (node.public_key(), node.psk_public_key());
-
-        node.reset(T0);
-
-        assert_ne!(node.public_key(), before.0);
-        assert_ne!(node.psk_public_key(), before.1);
-    }
-
-    fn peer_psk_public_key() -> PskPublicKey {
-        Node::<u32, u32>::new([1; 32], T0, crate::test_anchor()).psk_public_key()
     }
 
     fn is_routing_loop(
