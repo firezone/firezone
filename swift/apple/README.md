@@ -112,10 +112,12 @@ setting, not for the developer mode itself.
 
 ### How the app talks to the tunnel
 
-The app and CLI use [IPCClient](FirezoneKit/Sources/FirezoneKit/Helpers/IPCClient.swift).
-NetworkExtension starts and stops the VPN and reports its connection status.
-The session selects an [IPCTransport](FirezoneKit/Sources/FirezoneKit/Protocols/IPCTransport.swift)
-for two kinds of messages.
+The app and CLI use
+[IPCClient](FirezoneKit/Sources/FirezoneKit/Helpers/IPCClient.swift).
+NetworkExtension starts and stops the VPN and reports its connection status. The
+session selects an
+[IPCTransport](FirezoneKit/Sources/FirezoneKit/Protocols/IPCTransport.swift) for
+two kinds of messages.
 
 - **Requests go to the extension.** For example, `firezone resources list` sends
   `ProviderMessage.getResources`. The extension's
@@ -123,11 +125,11 @@ for two kinds of messages.
   replies with the current resource list.
 - **Updates go to the app or CLI.** When the portal sends a new list, the
   adapter publishes `TunnelUpdate.resources`. The app receives it through
-  `IPCClient.tunnelUpdates(session:)`. Session details and log-streaming
-  changes travel independently.
+  `IPCClient.tunnelUpdates(session:)`. Session details and log-streaming changes
+  travel independently.
 
-On macOS, the system extension outlives VPN sessions and serves the app of
-every logged-in user as well as the CLI. Its
+On macOS, the system extension outlives VPN sessions and serves the app of every
+logged-in user as well as the CLI. Its
 [TunnelXPCServer](FirezoneKit/Sources/FirezoneKit/Helpers/TunnelXPC.swift)
 accepts a connection from each of those processes. A connection that subscribes
 gets the adapter's current values first, then live changes. A resource
@@ -236,12 +238,11 @@ stops it on exit, which is what a launchd service wants. `disconnect` takes the
 tunnel down again, and `sign-out` also drops the stored token. `status`, which
 is what plain `firezone` runs, asks the extension over XPC without starting the
 tunnel. It reports whether the client is disconnected, connecting, or signed in.
-An unanswered request is an error. Only a sign-in attempt can establish
-whether a stored token still works. `resources list`, which is what plain
-`resources` runs, prints what the running tunnel can reach.
-`internet-resource enable` and `internet-resource disable` switch the Internet
-Resource, writing the choice to the shared VPN profile the way the app's own
-toggle does.
+An unanswered request is an error. Only a sign-in attempt can establish whether
+a stored token still works. `resources list`, which is what plain `resources`
+runs, prints what the running tunnel can reach. `internet-resource enable` and
+`internet-resource disable` switch the Internet Resource, writing the choice to
+the shared VPN profile the way the app's own toggle does.
 
 It talks to the same system extension as the GUI and will not start without it.
 `extension status` reports whether that extension is installed and matches the
