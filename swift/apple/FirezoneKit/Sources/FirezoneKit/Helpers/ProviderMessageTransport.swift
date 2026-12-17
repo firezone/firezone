@@ -1,26 +1,10 @@
 //
-//  IPCTransport.swift
+//  ProviderMessageTransport.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
 
 import Foundation
-
-/// Carries requests to the extension and returns a stream of tunnel updates.
-/// The session selects XPC on macOS and NetworkExtension provider messages on iOS.
-@MainActor
-public protocol IPCTransport {
-  func send(_ message: IPCMessage) async throws -> Data?
-
-  /// Delivers current values on subscription, then individual changes.
-  func tunnelUpdates() -> AsyncStream<TunnelUpdate>
-
-  #if os(macOS)
-    /// The sandboxed app cannot read the system extension's log directory.
-    /// The extension writes an archive of its logs into `file`.
-    func exportLogs(to file: FileHandle) async throws
-  #endif
-}
 
 #if os(iOS)
   import UIKit
@@ -62,7 +46,8 @@ public protocol IPCTransport {
   }
 
   /// The iOS app extension can only reply to a message from the app.
-  struct ProviderMessageTransport: IPCTransport {
+  @MainActor
+  struct ProviderMessageTransport {
     let sendMessage: (Data, @escaping @Sendable (Data?) -> Void) throws -> Void
 
     func send(_ message: IPCMessage) async throws -> Data? {

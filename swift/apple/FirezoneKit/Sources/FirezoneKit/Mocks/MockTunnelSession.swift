@@ -15,7 +15,7 @@
   ///
   /// The app drives tunnel sessions from the main actor.
   @MainActor
-  final class MockTunnelSession: @preconcurrency TunnelSessionProtocol, IPCTransport {
+  final class MockTunnelSession: @preconcurrency TunnelSessionProtocol {
     private(set) var status: NEVPNStatus
 
     // A nil resource list means the portal has not sent `init`.
@@ -92,7 +92,6 @@
     }
 
     private var updates: AsyncStream<TunnelUpdate>.Continuation?
-    var transport: any IPCTransport { self }
 
     private var resourceList: ResourceList {
       resources.map(ResourceList.loaded) ?? .loading

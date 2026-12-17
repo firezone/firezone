@@ -9,7 +9,7 @@ import Foundation
 import SystemPackage
 
 /// The app and CLI use this interface for tunnel commands and updates.
-/// NetworkExtension owns the VPN lifecycle. The session's transport carries messages.
+/// NetworkExtension owns the VPN lifecycle. The session carries the messages.
 @MainActor
 public enum IPCClient {
   enum Error: LocalizedError {
@@ -100,7 +100,7 @@ public enum IPCClient {
   public static func tunnelUpdates(
     session: any TunnelSessionProtocol
   ) -> AsyncStream<TunnelUpdate> {
-    session.transport.tunnelUpdates()
+    session.tunnelUpdates()
   }
 
   public static func resources(session: any TunnelSessionProtocol) async throws -> ResourceList {
@@ -167,7 +167,7 @@ public enum IPCClient {
   #if os(macOS)
     static func exportLogs(session: any TunnelSessionProtocol, fd: FileDescriptor) async throws {
       guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
-      try await session.transport.exportLogs(to: FileHandle(fileDescriptor: fd.rawValue))
+      try await session.exportLogs(to: FileHandle(fileDescriptor: fd.rawValue))
     }
   #endif
 
@@ -185,6 +185,6 @@ public enum IPCClient {
     _ message: IPCMessage, from session: any TunnelSessionProtocol
   ) async throws -> Data? {
     guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
-    return try await session.transport.send(message)
+    return try await session.send(message)
   }
 }

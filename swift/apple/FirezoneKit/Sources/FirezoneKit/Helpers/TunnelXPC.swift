@@ -124,7 +124,7 @@
   /// The app's or CLI's side. Requests share one connection that is opened on
   /// first use. Every update stream has a connection of its own.
   @MainActor
-  final class XPCTransport: IPCTransport {
+  final class XPCTransport {
     static let shared = XPCTransport {
       let connection = NSXPCConnection(
         machServiceName: BundleHelper.appGroupId, options: .privileged)
