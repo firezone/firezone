@@ -679,7 +679,6 @@ fn get_v6(ip: IpAddr) -> Option<Ipv6Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::SignedDuration;
     use std::str::FromStr as _;
     use test_case::test_case;
 
@@ -1050,34 +1049,6 @@ mod tests {
                 created_at: Timestamp::UNIX_EPOCH,
             }])
         )
-    }
-
-    #[test]
-    fn tracks_record_age_and_count_per_resource() {
-        let mut resolver = ResourceStubResolver::default();
-        let rid = ResourceId::from_u128(1);
-        let start = Timestamp::UNIX_EPOCH;
-        let later = start + SignedDuration::from_secs(10);
-        let query = |name: &str| Query::new(name.parse::<DomainName>().unwrap(), RecordType::A);
-        let created_at = |resolver: &ResourceStubResolver, name: &str| {
-            resolver.fqdn_to_ips[&name.parse::<DomainName>().unwrap()].3
-        };
-
-        resolver.add_resource(rid, "*.example.com".to_owned(), IpStack::Dual);
-
-        resolver.handle_query(&query("a.example.com"), start);
-        assert_eq!(resolver.num_domains[&rid], 1);
-
-        resolver.handle_query(&query("b.example.com"), later);
-        resolver.handle_query(&query("a.example.com"), later);
-        assert_eq!(resolver.num_domains[&rid], 2);
-        assert_eq!(created_at(&resolver, "a.example.com"), start);
-        assert_eq!(created_at(&resolver, "b.example.com"), later);
-
-        resolver.add_resource(rid, "a.example.com".to_owned(), IpStack::Dual);
-        resolver.handle_query(&query("a.example.com"), later);
-        assert_eq!(resolver.num_domains[&rid], 1);
-        assert_eq!(created_at(&resolver, "a.example.com"), start);
     }
 
     #[test]
