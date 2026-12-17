@@ -9496,6 +9496,7 @@ dependencies = [
  "fast-random-state",
  "flow-tracker",
  "glob",
+ "http",
  "ip-packet",
  "ip_network",
  "ip_network_table",
