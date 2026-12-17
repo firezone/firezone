@@ -8,6 +8,7 @@ import FirezoneKit
 import Foundation
 import NetworkExtension
 
+PacketTunnelProvider.prepareProcess()
 let tunnelListener = TunnelXPCListener(updates: ActiveTunnel.updates) { ProviderMessages() }
 
 autoreleasepool {

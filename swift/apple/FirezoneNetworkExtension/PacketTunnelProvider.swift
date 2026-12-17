@@ -14,13 +14,23 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   /// Task for consuming commands from Adapter. Uses CancellableTask for RAII cleanup.
   private var commandConsumerTask: CancellableTask?
 
-  private let messages = ProviderMessages()
   private var logCleanupTask: CancellableTask?
 
-  // swiftlint:disable:next no_userdefaults_standard - NetworkExtension DI entry point uses shared UserDefaults store
-  private let defaults = UserDefaults.standard
+  #if os(iOS)
+    private let messages = ProviderMessages()
 
-  override init() {
+    override init() {
+      Self.prepareProcess()
+      super.init()
+    }
+
+    deinit {
+      stopTelemetry()
+    }
+  #endif
+
+  // The macOS service can handle requests before the first VPN session exists.
+  static func prepareProcess() {
     // Initialize Telemetry as early as possible.
     // Disable app hang tracking because Network Extensions legitimately block
     // on mach_msg when idle, causing false positive reports.
@@ -28,8 +38,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     startTelemetry()
 
-    // A cycle start wakes this process only to drain flow logs, so it never
-    // reaches `connect`. Configure the logger here so that work is not silent.
     do {
       try configureLogger(
         logDir: SharedAccess.connlibLogFolderURL?.path ?? "/tmp/firezone",
@@ -39,8 +47,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     } catch {
       Log.error(error)
     }
-
-    super.init()
 
     // Log version information immediately on startup
     let version =
@@ -53,22 +59,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     migrateFirezoneId()
   }
 
-  deinit {
-    stopTelemetry()
-  }
-
   override func startTunnel(
     // swiftlint:disable:next discouraged_optional_collection - Apple API signature
     options: [String: NSObject]?,
     completionHandler: @escaping @Sendable (Error?) -> Void
   ) {
-    // Dummy start to attach a utun for cleanup later
-    if options?["cycleStart"] as? Bool == true {
-      Log.info("Cycle start requested - extension awakened and temporarily starting tunnel")
-      completionHandler(nil)
-      return
-    }
-
     // Log version on actual tunnel start
     let version =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
@@ -101,7 +96,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     let needsTokenSave = passedToken != nil || token.signInSettings == nil
 
     // The firezone id should be initialized by now
-    guard let rawId = defaults.string(forKey: "firezoneId")
+    guard let rawId = Self.firezoneId
     else {
       completionHandler(PacketTunnelProviderError.firezoneIdIsInvalid)
       return
@@ -298,12 +293,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     return "\(name) (\(reason.rawValue))"
   }
 
-  // iOS and macOS apps from before the XPC transition use the VPN framework.
-  override func handleAppMessage(
-    _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
-  ) {
-    messages.handle(message, adapter: adapter) { completionHandler?($0) }
-  }
+  #if os(iOS)
+    override func handleAppMessage(
+      _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
+    ) {
+      messages.handle(message, adapter: adapter) { completionHandler?($0) }
+    }
+
+  #endif
 
   func startLogCleanupTask() {
     let maxSizeMb = logCleanupDefaultMaxSizeMb()
@@ -336,8 +333,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
   }
 
+  static var firezoneId: String? {
+    // swiftlint:disable:next no_userdefaults_standard - Extension process defaults
+    UserDefaults.standard.string(forKey: "firezoneId")
+  }
+
   // Firezone ID migration. Can be removed once most clients migrate past 1.4.15.
-  private func migrateFirezoneId() {
+  private static func migrateFirezoneId() {
+    // swiftlint:disable:next no_userdefaults_standard - Extension process defaults
+    let defaults = UserDefaults.standard
     let filename = "firezone-id"
     let key = "firezoneId"
 

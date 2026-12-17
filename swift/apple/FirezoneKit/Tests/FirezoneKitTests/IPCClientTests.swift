@@ -148,8 +148,8 @@ struct IPCClientTests {
     #expect(session.startTunnelCallCount == 0)
   }
 
-  @Test("status wakes a stopped tunnel for its answer and stops it again")
-  func statusCycleStartsAStoppedTunnel() async throws {
+  @Test("status leaves a stopped tunnel down")
+  func statusLeavesStoppedTunnelDown() async throws {
     let session = RecordingTunnelSession(
       status: .disconnected,
       responseData: try PropertyListEncoder().encode(TunnelStatus.disconnected)
@@ -158,9 +158,9 @@ struct IPCClientTests {
     let status = try await IPCClient.status(session: session)
 
     #expect(status == .disconnected)
-    #expect(session.startTunnelCallCount == 1)
-    #expect(session.startTunnelOptions?["cycleStart"] as? Bool == true)
-    #expect(session.stopTunnelCallCount == 1)
+    #expect(session.sentMessages.count == 1)
+    #expect(session.startTunnelCallCount == 0)
+    #expect(session.stopTunnelCallCount == 0)
   }
 
   @Test("A running tunnel is stopped and reported")
@@ -188,7 +188,7 @@ struct IPCClientTests {
   }
 
   @Test("Polling never starts a stopped tunnel")
-  func pollUpdatesDoesNotCycleStart() async {
+  func pollUpdatesLeavesTunnelDown() async {
     for status in [NEVPNStatus.disconnected, .disconnecting, .invalid] {
       let session = RecordingTunnelSession(status: status)
 
@@ -200,7 +200,7 @@ struct IPCClientTests {
   }
 
   @Test("A running tunnel is left alone")
-  func drainDoesNotCycleRunningTunnel() async throws {
+  func drainLeavesTunnelRunning() async throws {
     for status in [NEVPNStatus.connected, .connecting, .reasserting] {
       let session = RecordingTunnelSession(status: status)
 
@@ -224,15 +224,24 @@ struct IPCClientTests {
   }
 
   #if os(macOS)
-    @Test("A stopped tunnel is cycle-started and stopped again")
-    func drainCycleStartsStoppedTunnel() async throws {
+    @Test("An empty XPC status reply fails immediately")
+    func statusDoesNotRetry() async {
+      let session = RecordingTunnelSession(status: .disconnected)
+      await #expect(throws: IPCClient.Error.self) {
+        _ = try await IPCClient.status(session: session)
+      }
+      #expect(session.sentMessages.count == 1)
+    }
+
+    @Test("Draining flow logs leaves a stopped tunnel down")
+    func drainLeavesStoppedTunnelDown() async throws {
       let session = RecordingTunnelSession(status: .disconnected)
 
       try await IPCClient.drainFlowLogs(session: session)
 
       #expect(session.sentMessages.count == 1)
-      #expect(session.startTunnelCallCount == 1)
-      #expect(session.stopTunnelCallCount == 1)
+      #expect(session.startTunnelCallCount == 0)
+      #expect(session.stopTunnelCallCount == 0)
     }
   #endif
 }

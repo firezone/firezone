@@ -34,8 +34,6 @@ public enum IPCClient {
   private static let settlingStatuses: [NEVPNStatus] = runningStatuses + [.disconnecting]
   private static let stopTimeout: Duration = .seconds(5)
   private static let stopPollInterval: Duration = .milliseconds(100)
-  private static let statusAttempts = 5
-  private static let statusRetryInterval: Duration = .milliseconds(200)
 
   // The GUI must save providerConfiguration before calling this so any MDM forced
   // overrides are available to the provider.
@@ -117,13 +115,7 @@ public enum IPCClient {
   ) async throws -> StatePollResponse {
     let message = ProviderMessage.pollUpdates(StatePollRequest(stateHash: currentHash))
 
-    guard
-      let data = try await request(
-        session: session,
-        message: message,
-        cycleStartIfStopped: false
-      )
-    else {
+    guard let data = try await session.transport.send(message) else {
       throw Error.noIPCData
     }
 
@@ -134,36 +126,18 @@ public enum IPCClient {
     return response
   }
 
-  /// Asks the extension what it knows about the session.
-  ///
-  /// By default a stopped tunnel is woken for the answer and stopped again, so the
-  /// caller gets a statement from the extension either way rather than guessing from
-  /// its silence. A caller that only wants to hear from a running tunnel opts out.
   @MainActor
-  public static func status(
-    session: any TunnelSessionProtocol, wakeIfStopped: Bool = true
-  ) async throws -> TunnelStatus {
-    let isCycleStart = wakeIfStopped ? try await maybeCycleStart(session) : false
-
-    defer {
-      if isCycleStart { session.stopTunnel() }
-    }
-
-    // Only retry this read. A replacement extension can briefly be unreachable.
-    var answer: Data?
-    for attempt in 1...statusAttempts {
-      do {
+  public static func status(session: any TunnelSessionProtocol) async throws -> TunnelStatus {
+    #if os(iOS)
+      var answer = try await request(session: session, message: .getStatus)
+      // A newly started provider can briefly return empty replies.
+      for _ in 1..<5 where answer == nil {
+        try await Task.sleep(for: .milliseconds(200))
         answer = try await session.transport.send(.getStatus)
-        if answer != nil { break }
-      } catch {
-        #if os(macOS)
-          guard attempt < statusAttempts, !(error is CancellationError) else { throw error }
-        #else
-          throw error
-        #endif
       }
-      if attempt < statusAttempts { try await Task.sleep(for: statusRetryInterval) }
-    }
+    #else
+      let answer = try await request(session: session, message: .getStatus)
+    #endif
 
     guard let data = answer else {
       throw Error.noIPCData
@@ -249,11 +223,7 @@ public enum IPCClient {
 
   @MainActor
   static func exportLogs(session: any TunnelSessionProtocol, fd: FileDescriptor) async throws {
-    let isCycleStart = try await maybeCycleStart(session)
-    defer {
-      if isCycleStart { session.stopTunnel() }
-    }
-
+    guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
     let transport = session.transport
     while true {
       guard let data = try await transport.send(.exportLogs) else { throw Error.noIPCData }
@@ -267,50 +237,11 @@ public enum IPCClient {
     }
   }
 
-  /// Sends `message` to the provider, waking a stopped tunnel first if asked to.
-  ///
-  /// Polling opts out: cycle-starting from the poll loop would wake the extension
-  /// without a tunnel behind it, and the stop that follows churns the VPN status,
-  /// which starts the loop over again.
   @MainActor
   private static func request(
-    session: any TunnelSessionProtocol,
-    message: ProviderMessage,
-    cycleStartIfStopped: Bool = true
+    session: any TunnelSessionProtocol, message: ProviderMessage
   ) async throws -> Data? {
-    let isCycleStart = cycleStartIfStopped ? try await maybeCycleStart(session) : false
-
-    defer {
-      if isCycleStart { session.stopTunnel() }
-    }
-
+    guard session.status != .invalid else { throw Error.invalidStatus(.invalid) }
     return try await session.transport.send(message)
-  }
-
-  /// On macOS, the tunnel needs to be in a connected, connecting, or reasserting state for the utun to be removed
-  /// upon stopTunnel. We do this by ensuring the tunnel is "started" prior to any IPC call. If so, we return true
-  /// so that the caller may stop the tunnel afterwards.
-  @MainActor
-  private static func maybeCycleStart(_ session: any TunnelSessionProtocol) async throws -> Bool {
-    if session.status == .invalid {
-      throw Error.invalidStatus(session.status)
-    }
-
-    #if os(macOS)
-      if [.disconnected, .disconnecting].contains(session.status) {
-        let options: [String: NSObject] = [
-          "cycleStart": true as NSObject
-        ]
-
-        try session.startTunnel(options: options)
-
-        // Give the system some time to start the tunnel (100ms)
-        try await Task.sleep(nanoseconds: 100_000_000)
-
-        return true
-      }
-    #endif
-
-    return false
   }
 }

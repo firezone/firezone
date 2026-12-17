@@ -116,25 +116,29 @@ final class ProviderMessages: Sendable {
       case .signOut:
         do { try Token.delete() } catch { Log.error(error) }
         completionHandler(nil)
-      case .pollUpdates(let request):
-        guard let adapter else {
-          // The system reports us as connected from the moment `startTunnel` returns, so
-          // the app can poll before there is anything to poll. Answer "nothing changed"
-          // rather than nothing at all, which the app can only read as a broken tunnel.
-          Log.warning("Adapter is nil")
-          let empty = StatePollResponse(stateChange: nil, notifications: [])
-          completionHandler(try PropertyListEncoder().encode(empty))
-          return
-        }
+      #if os(macOS)
+        case .pollUpdates:
+          // The CLI reads the latest snapshot once without subscribing to updates.
+          completionHandler(ActiveTunnel.updates.snapshot)
+      #else
+        case .pollUpdates(let request):
+          guard let adapter else {
+            // The system reports us as connected from the moment `startTunnel` returns, so
+            // the app can poll before there is anything to poll. Answer "nothing changed"
+            // rather than nothing at all, which the app can only read as a broken tunnel.
+            Log.warning("Adapter is nil")
+            let empty = StatePollResponse(stateChange: nil, notifications: [])
+            completionHandler(try PropertyListEncoder().encode(empty))
+            return
+          }
 
-        Task { @Sendable in
-          let updates = await adapter.pollUpdates(request)
-          completionHandler(updates)
-        }
+          Task { @Sendable in
+            let updates = await adapter.pollUpdates(request)
+            completionHandler(updates)
+          }
+      #endif
       case .getStatus:
         Task { @Sendable in
-          // A cycle start never sets `adapter`, and a real start sets it before it
-          // reports anything, so its absence means no tunnel rather than a young one.
           let status = await adapter?.tunnelStatus() ?? .disconnected
           do {
             completionHandler(try PropertyListEncoder().encode(status))
@@ -145,8 +149,7 @@ final class ProviderMessages: Sendable {
           }
         }
       case .getEncodedFirezoneId:
-        // swiftlint:disable:next no_userdefaults_standard - Extension process defaults
-        guard let rawId = UserDefaults.standard.string(forKey: "firezoneId") else {
+        guard let rawId = PacketTunnelProvider.firezoneId else {
           Log.error(PacketTunnelProviderError.firezoneIdIsInvalid)
           completionHandler(nil)
           return
@@ -160,7 +163,7 @@ final class ProviderMessages: Sendable {
       case .exportLogs:
         completionHandler(try nextLogChunk())
       case .drainFlowLogs:
-        // Ack after the drain: the app stops the tunnel on the response, reaping us.
+        // Acknowledge only once the upload pass has finished.
         Task.detached(priority: .utility) { @Sendable in
           if let spoolDir = SharedAccess.flowLogsFolderURL?.path {
             drainFlowLogs(spoolDir: spoolDir)

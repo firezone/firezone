@@ -967,7 +967,6 @@ public final class Store: ObservableObject {
   }
 
   #if os(macOS)
-    // `vpnStatus == nil` means no Sign In button yet, so the cycle start can't race one.
     private func drainFlowLogsOnLaunch() async {
       guard vpnStatus == nil,
         let session = try? manager().session(),

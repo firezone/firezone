@@ -34,7 +34,7 @@
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
 
-    /// The options of every start, cycle starts included.
+    /// The options of every tunnel start.
     private(set) var starts: [[String: Any]] = []
     private(set) var messages: [ProviderMessage] = []
     private var lastDisconnectError: (any Error)?
@@ -145,10 +145,14 @@
         notifications.removeAll()
         return encoded
       case .getStatus:
-        let status: TunnelStatus =
-          accountSlug != nil || actorName != nil
-          ? .connected(accountSlug: accountSlug, actorName: actorName)
-          : .connecting
+        let status: TunnelStatus
+        if self.status == .disconnected {
+          status = .disconnected
+        } else if accountSlug != nil || actorName != nil {
+          status = .connected(accountSlug: accountSlug, actorName: actorName)
+        } else {
+          status = .connecting
+        }
         return try PropertyListEncoder().encode(status)
       case .getLogFolderSize:
         return withUnsafeBytes(of: providerLogFolderSize) { Data($0) }
