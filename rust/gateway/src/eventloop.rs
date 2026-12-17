@@ -445,7 +445,8 @@ impl Eventloop {
                     }
                 }
 
-                tunnel.state_mut().create_authorization(
+                let client_id = msg.client.id;
+                if let Err(e) = tunnel.state_mut().create_authorization(
                     msg.client,
                     msg.client_ice_credentials,
                     msg.gateway_ice_credentials,
@@ -454,11 +455,16 @@ impl Eventloop {
                     msg.use_frostlink,
                     now,
                     msg.flow_logs_ingest_token,
-                );
+                ) {
+                    tracing::warn!(%client_id, "Failed to create authorization: {e:#}");
+
+                    return Ok(());
+                }
 
                 self.portal_cmd_tx
                     .send(PortalCommand::Send(EgressMessages::AuthorizationCreated {
                         reference: msg.reference,
+                        psk_public_key: tunnel.state().psk_public_key().into(),
                     }))
                     .await?;
             }
