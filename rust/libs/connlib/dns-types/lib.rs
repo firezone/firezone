@@ -39,11 +39,6 @@ impl MaxUdpResponseLen {
     /// The limit for queries without EDNS (RFC 1035).
     pub const MIN: Self = Self(512);
 
-    #[cfg(test)]
-    fn new(len: u16) -> Self {
-        Self(len)
-    }
-
     pub fn get(self) -> u16 {
         self.0
     }
@@ -719,7 +714,7 @@ mod tests {
             ))
             .build();
 
-        let bytes = response.into_udp_bytes(MaxUdpResponseLen::new(1000));
+        let bytes = response.into_udp_bytes(MaxUdpResponseLen::MIN);
 
         let parsed_response = Response::parse(&bytes).unwrap();
 
