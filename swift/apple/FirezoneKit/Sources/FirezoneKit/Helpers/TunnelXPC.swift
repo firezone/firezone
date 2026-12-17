@@ -6,21 +6,18 @@
 
 #if os(macOS)
   import Foundation
+  import os
 
-  /// Exported by the app or CLI so the extension can deliver individual updates.
+  /// Exported by the app or CLI to receive one encoded `TunnelUpdate` per call.
   @objc protocol AppXPC {
-    func stateChanged(_ data: Data, subscription: String)
+    func tunnelUpdated(_ update: Data)
   }
 
-  /// Exported by the extension. A nil subscription token stops delivery on this connection.
+  /// Exported by the extension. A connection that subscribes receives the
+  /// current values and then every update until it closes.
   @objc protocol TunnelXPC {
-    func subscribe(_ token: String?)
+    func subscribe()
     func send(_ message: Data, reply: @escaping @Sendable (Data?) -> Void)
-  }
-
-  /// The extension supplies one handler per connection to answer encoded provider requests.
-  public protocol XPCRequestHandler: Sendable {
-    func handle(_ message: Data, reply: @escaping @Sendable (Data?) -> Void)
   }
 
   // Both processes use the team-prefixed macOS app group as the service name.
@@ -42,26 +39,31 @@
     }
   }
 
-  /// Accepts signed app and CLI connections for the lifetime of the system extension.
-  public final class TunnelXPCListener: NSObject, NSXPCListenerDelegate {
-    private let listener: NSXPCListener
-    private let broadcaster: XPCUpdateBroadcaster
-    private let makeHandler: @Sendable () -> any XPCRequestHandler
+  /// The extension's XPC service. It accepts signed app and CLI connections for
+  /// the lifetime of the system extension and sends them tunnel updates.
+  public final class TunnelXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+    public typealias RequestHandler =
+      @Sendable (_ message: Data, _ reply: @escaping @Sendable (Data?) -> Void) -> Void
 
-    public convenience init(
-      broadcaster: XPCUpdateBroadcaster,
-      makeHandler: @escaping @Sendable () -> any XPCRequestHandler
-    ) {
-      let listener = NSXPCListener(machServiceName: BundleHelper.appGroupId)
-      listener.setConnectionCodeSigningRequirement(Peer.app.requirement)
-      self.init(listener: listener, broadcaster: broadcaster, makeHandler: makeHandler)
+    private struct State {
+      var subscribers: [ObjectIdentifier: NSXPCConnection] = [:]
+      var current: [Data] = []
     }
 
-    init(
-      listener: NSXPCListener, broadcaster: XPCUpdateBroadcaster = XPCUpdateBroadcaster(),
-      makeHandler: @escaping @Sendable () -> any XPCRequestHandler
-    ) {
-      self.broadcaster = broadcaster
+    private let listener: NSXPCListener
+    private let makeHandler: @Sendable () -> RequestHandler
+    // Subscribing, replaying the current values and publishing are ordered by this lock.
+    // Only one-way XPC sends run under it.
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    /// `makeHandler` is called once per connection.
+    public convenience init(makeHandler: @escaping @Sendable () -> RequestHandler) {
+      let listener = NSXPCListener(machServiceName: BundleHelper.appGroupId)
+      listener.setConnectionCodeSigningRequirement(Peer.app.requirement)
+      self.init(listener: listener, makeHandler: makeHandler)
+    }
+
+    init(listener: NSXPCListener, makeHandler: @escaping @Sendable () -> RequestHandler) {
       self.listener = listener
       self.makeHandler = makeHandler
       super.init()
@@ -72,37 +74,66 @@
     public func listener(
       _ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection
     ) -> Bool {
+      let id = ObjectIdentifier(connection)
       connection.exportedInterface = NSXPCInterface(with: TunnelXPC.self)
       connection.remoteObjectInterface = NSXPCInterface(with: AppXPC.self)
-      let endpoint = TunnelEndpoint(requestHandler: makeHandler(), broadcaster: broadcaster)
-      connection.exportedObject = endpoint
-      broadcaster.register(connection, id: endpoint.id)
+      connection.exportedObject = Endpoint(server: self, handle: makeHandler())
+      connection.invalidationHandler = { [weak self] in
+        self?.state.withLockUnchecked { $0.subscribers[id] = nil }
+      }
       connection.resume()
       return true
     }
 
-    private final class TunnelEndpoint: NSObject, TunnelXPC {
-      let id = UUID()
-      let broadcaster: XPCUpdateBroadcaster
-      let requestHandler: any XPCRequestHandler
+    /// Sends `update` to every subscriber. A later subscriber starts with `current`.
+    public func publish(_ update: TunnelUpdate, current: [TunnelUpdate]) throws {
+      let encoder = PropertyListEncoder()
+      let data = try encoder.encode(update)
+      let current = try current.map { try encoder.encode($0) }
+      state.withLockUnchecked { state in
+        state.current = current
+        for subscriber in state.subscribers.values { TunnelXPCServer.send(data, to: subscriber) }
+      }
+    }
 
-      init(requestHandler: any XPCRequestHandler, broadcaster: XPCUpdateBroadcaster) {
-        self.broadcaster = broadcaster
-        self.requestHandler = requestHandler
+    /// A VPN session can end while the app and CLI remain connected.
+    public func clearCurrent() {
+      state.withLockUnchecked { $0.current = [] }
+    }
+
+    private func subscribe(_ connection: NSXPCConnection) {
+      state.withLockUnchecked { state in
+        state.subscribers[ObjectIdentifier(connection)] = connection
+        for update in state.current { TunnelXPCServer.send(update, to: connection) }
+      }
+    }
+
+    private static func send(_ update: Data, to connection: NSXPCConnection) {
+      (connection.remoteObjectProxy as? any AppXPC)?.tunnelUpdated(update)
+    }
+
+    private final class Endpoint: NSObject, TunnelXPC {
+      let server: TunnelXPCServer
+      let handle: RequestHandler
+
+      init(server: TunnelXPCServer, handle: @escaping RequestHandler) {
+        self.server = server
+        self.handle = handle
       }
 
-      func subscribe(_ token: String?) {
-        broadcaster.subscribe(id, token: token)
+      func subscribe() {
+        guard let connection = NSXPCConnection.current() else { return }
+        server.subscribe(connection)
       }
 
       func send(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
-        requestHandler.handle(message, reply: reply)
+        handle(message, reply)
       }
     }
   }
 
-  /// The app or CLI shares one connection for requests and a single update stream.
-  /// A replacement connection resubscribes to receive the current values again.
+  /// The app's or CLI's side. Requests share one connection that is opened on
+  /// first use. Every update stream has a connection of its own.
   @MainActor
   final class XPCTransport: IPCTransport {
     static let shared = XPCTransport {
@@ -113,110 +144,15 @@
     }
 
     private let connect: () -> NSXPCConnection
-    private var connection: NSXPCConnection?
-    // A connection can outlive a subscription. Check both IDs to ignore stale callbacks.
-    private var connectionID = UUID()
-    private var subscription: (token: String, stream: AsyncStream<TunnelUpdate>.Continuation)?
-    private var reconnect: Task<Void, Never>?
-    private var retryDelay: Duration = .milliseconds(200)
+    private var requests: NSXPCConnection?
 
     init(connect: @escaping () -> NSXPCConnection) {
       self.connect = connect
     }
 
-    private func open() -> NSXPCConnection {
-      if let connection { return connection }
-
-      let connection = connect()
-      let id = UUID()
-      connectionID = id
-      connection.remoteObjectInterface = NSXPCInterface(with: TunnelXPC.self)
-      connection.exportedInterface = NSXPCInterface(with: AppXPC.self)
-      connection.exportedObject = UpdateReceiver { [weak self] data, token in
-        // Preserve the order of callbacks from the connection's serial queue.
-        DispatchQueue.main.async {
-          guard let self, self.connection != nil, self.connectionID == id,
-            self.subscription?.token == token
-          else { return }
-          self.retryDelay = .milliseconds(200)
-          guard let update = try? PropertyListDecoder().decode(TunnelUpdate.self, from: data)
-          else {
-            Log.debug("Ignoring an unknown tunnel state update")
-            return
-          }
-          self.subscription?.stream.yield(update)
-        }
-      }
-      let disconnected: @Sendable () -> Void = { [weak self] in
-        Task { @MainActor in self?.disconnect(id) }
-      }
-      connection.interruptionHandler = disconnected
-      connection.invalidationHandler = disconnected
-      self.connection = connection
-      connection.resume()
-      return connection
-    }
-
-    private func disconnect(_ id: UUID) {
-      guard connectionID == id, let connection else { return }
-      self.connection = nil
-      connection.invalidate()
-      guard subscription != nil else { return }
-
-      // A system extension replacement can outlast the first reconnection.
-      reconnect?.cancel()
-      reconnect = Task { [weak self, retryDelay] in
-        do { try await Task.sleep(for: retryDelay) } catch { return }
-        guard let self, let subscription = self.subscription else { return }
-        self.retryDelay = min(retryDelay * 2, .seconds(5))
-        self.subscribe(subscription.token)
-      }
-    }
-
-    func tunnelUpdates() -> AsyncStream<TunnelUpdate> {
-      let token = UUID().uuidString
-      let (updates, stream) = AsyncStream.makeStream(of: TunnelUpdate.self)
-      stream.onTermination = { [weak self] _ in
-        Task { @MainActor in
-          guard let self, self.subscription?.token == token else { return }
-          self.subscription = nil
-          self.reconnect?.cancel()
-          (self.connection?.remoteObjectProxy as? any TunnelXPC)?.subscribe(nil)
-        }
-      }
-      reconnect?.cancel()
-      subscription?.stream.finish()
-      subscription = (token, stream)
-      subscribe(token)
-      return updates
-    }
-
-    private func subscribe(_ token: String) {
-      let connection = open()
-      let id = connectionID
-      let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable [weak self] _ in
-        Task { @MainActor in self?.disconnect(id) }
-      }
-      guard let tunnel = proxy as? any TunnelXPC else { return disconnect(id) }
-      tunnel.subscribe(token)
-    }
-
-    private final class UpdateReceiver: NSObject, AppXPC {
-      let receive: @Sendable (Data, String) -> Void
-
-      init(receive: @escaping @Sendable (Data, String) -> Void) {
-        self.receive = receive
-      }
-
-      func stateChanged(_ data: Data, subscription: String) {
-        receive(data, subscription)
-      }
-    }
-
     func send(_ message: ProviderMessage) async throws -> Data? {
       let data = try PropertyListEncoder().encode(message)
-      let connection = open()
-      let id = connectionID
+      let connection = requests ?? openRequests()
       do {
         return try await withCheckedThrowingContinuation { continuation in
           let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable error in
@@ -230,8 +166,88 @@
           tunnel.send(data) { continuation.resume(returning: $0) }
         }
       } catch {
-        disconnect(id)
+        closeRequests(ObjectIdentifier(connection))
         throw error
+      }
+    }
+
+    private func openRequests() -> NSXPCConnection {
+      let connection = connect()
+      let id = ObjectIdentifier(connection)
+      connection.remoteObjectInterface = NSXPCInterface(with: TunnelXPC.self)
+      let closed: @Sendable () -> Void = { [weak self] in
+        Task { @MainActor in self?.closeRequests(id) }
+      }
+      connection.interruptionHandler = closed
+      connection.invalidationHandler = closed
+      requests = connection
+      connection.resume()
+      return connection
+    }
+
+    private func closeRequests(_ id: ObjectIdentifier) {
+      guard let requests, ObjectIdentifier(requests) == id else { return }
+      self.requests = nil
+      requests.invalidate()
+    }
+
+    func tunnelUpdates() -> AsyncStream<TunnelUpdate> {
+      let (updates, stream) = AsyncStream.makeStream(of: TunnelUpdate.self)
+      let task = Task { [weak self] in
+        // A system extension replacement can outlast the first reconnection.
+        var retryDelay: Duration = .milliseconds(200)
+        while let received = await self?.subscribe(yieldingTo: stream), !Task.isCancelled {
+          if received { retryDelay = .milliseconds(200) }
+          do { try await Task.sleep(for: retryDelay) } catch { return }
+          retryDelay = min(retryDelay * 2, .seconds(5))
+        }
+      }
+      stream.onTermination = { _ in task.cancel() }
+      return updates
+    }
+
+    /// Subscribes on a new connection and returns once it closes or the task is
+    /// cancelled. Reports whether the extension sent anything.
+    private func subscribe(
+      yieldingTo stream: AsyncStream<TunnelUpdate>.Continuation
+    ) async -> Bool {
+      // The connection delivers on its own serial queue. This stream keeps that order.
+      let (incoming, receiver) = AsyncStream.makeStream(of: Data.self)
+      let connection = connect()
+      connection.remoteObjectInterface = NSXPCInterface(with: TunnelXPC.self)
+      connection.exportedInterface = NSXPCInterface(with: AppXPC.self)
+      connection.exportedObject = UpdateReceiver { receiver.yield($0) }
+      connection.interruptionHandler = { receiver.finish() }
+      connection.invalidationHandler = { receiver.finish() }
+      connection.resume()
+      defer { connection.invalidate() }
+
+      let proxy = connection.remoteObjectProxyWithErrorHandler { _ in receiver.finish() }
+      guard let tunnel = proxy as? any TunnelXPC else { return false }
+      tunnel.subscribe()
+
+      var received = false
+      for await data in incoming {
+        received = true
+        guard let update = try? PropertyListDecoder().decode(TunnelUpdate.self, from: data)
+        else {
+          Log.debug("Ignoring an unknown tunnel update")
+          continue
+        }
+        stream.yield(update)
+      }
+      return received
+    }
+
+    private final class UpdateReceiver: NSObject, AppXPC {
+      let receive: @Sendable (Data) -> Void
+
+      init(receive: @escaping @Sendable (Data) -> Void) {
+        self.receive = receive
+      }
+
+      func tunnelUpdated(_ update: Data) {
+        receive(update)
       }
     }
   }

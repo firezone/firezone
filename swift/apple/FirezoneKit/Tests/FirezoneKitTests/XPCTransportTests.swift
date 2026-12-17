@@ -13,19 +13,22 @@
   @MainActor
   @Suite("Tunnel XPC", .timeLimit(.minutes(1)))
   struct XPCTransportTests {
-    private struct Echo: XPCRequestHandler {
-      func handle(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
-        guard let request = try? PropertyListDecoder().decode(ProviderMessage.self, from: message)
-        else { return reply(nil) }
-        if case .signOut = request { return reply(nil) }
-        reply(message)
+    private func echoServer(_ listener: NSXPCListener) -> TunnelXPCServer {
+      TunnelXPCServer(listener: listener) {
+        { message, reply in
+          guard
+            let request = try? PropertyListDecoder().decode(ProviderMessage.self, from: message)
+          else { return reply(nil) }
+          if case .signOut = request { return reply(nil) }
+          reply(message)
+        }
       }
     }
 
     @Test("Requests share a connection and preserve the provider payload and nil replies")
     func roundTrip() async throws {
       let listener = NSXPCListener.anonymous()
-      let service = TunnelXPCListener(listener: listener) { Echo() }
+      let service = echoServer(listener)
       defer {
         withExtendedLifetime(service) { listener.invalidate() }
       }
@@ -51,16 +54,14 @@
     )
     func multipleClients() async throws {
       let listener = NSXPCListener.anonymous()
-      let broadcaster = XPCUpdateBroadcaster()
-      let service = TunnelXPCListener(listener: listener, broadcaster: broadcaster) { Echo() }
+      let service = echoServer(listener)
       defer { withExtendedLifetime(service) { listener.invalidate() } }
 
       let first = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
       let second = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
       let session = TunnelUpdate.session(.connected(accountSlug: "acme", actorName: "Jane"))
-      try broadcaster.publish(session)
-      try broadcaster.publish(.resources(.loading))
-      try broadcaster.publish(.logStreaming(false))
+      try service.publish(
+        .logStreaming(false), current: [session, .resources(.loading), .logStreaming(false)])
       var app = first.tunnelUpdates().makeAsyncIterator()
       for expected in [session, .resources(.loading), .logStreaming(false)] {
         let event = await app.next()
@@ -68,20 +69,22 @@
       }
 
       let failure = UnreachableResource(resourceId: "resource", reason: .offline)
-      try broadcaster.publish(.resources(.loaded([])))
-      try broadcaster.publish(.unreachable(failure))
+      let loaded: [TunnelUpdate] = [session, .resources(.loaded([])), .logStreaming(false)]
+      try service.publish(.resources(.loaded([])), current: loaded)
+      try service.publish(.unreachable(failure), current: loaded)
       let resources = await app.next()
       let notification = await app.next()
       #expect(resources == .resources(.loaded([])))
       #expect(notification == .unreachable(failure))
 
       var cli = second.tunnelUpdates().makeAsyncIterator()
-      for expected in [session, .resources(.loaded([])), .logStreaming(false)] {
+      for expected in loaded {
         let event = await cli.next()
         #expect(event == expected)
       }
 
-      try broadcaster.publish(.logStreaming(true))
+      try service.publish(
+        .logStreaming(true), current: [session, .resources(.loaded([])), .logStreaming(true)])
       let appUpdate = await app.next()
       let cliUpdate = await cli.next()
       #expect(appUpdate == .logStreaming(true))
@@ -91,8 +94,7 @@
     @Test("An invalidated connection resubscribes and gets the current values")
     func reconnect() async throws {
       let listener = NSXPCListener.anonymous()
-      let broadcaster = XPCUpdateBroadcaster()
-      let service = TunnelXPCListener(listener: listener, broadcaster: broadcaster) { Echo() }
+      let service = echoServer(listener)
       defer { withExtendedLifetime(service) { listener.invalidate() } }
 
       var connections: [NSXPCConnection] = []
@@ -101,7 +103,7 @@
         connections.append(connection)
         return connection
       }
-      try broadcaster.publish(.resources(.loaded([])))
+      try service.publish(.resources(.loaded([])), current: [.resources(.loaded([]))])
       var stream = transport.tunnelUpdates().makeAsyncIterator()
       let initial = await stream.next()
       #expect(initial == .resources(.loaded([])))

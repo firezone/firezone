@@ -9,22 +9,26 @@ import Foundation
 import os
 
 #if os(macOS)
-  /// Routes updates from the active VPN adapter to the process-wide XPC broadcaster.
-  /// The listener outlives individual VPN sessions. Only the attached adapter can
-  /// publish or clear values, even if an earlier session finishes stopping late.
+  /// Routes updates from the active VPN adapter to the process-wide XPC server.
+  /// The server outlives individual VPN sessions. Only the attached adapter can
+  /// publish or answer requests, even if an earlier session finishes stopping late.
   struct TunnelUpdateDelivery {
     private struct Session: Sendable {
       weak var adapter: Adapter?
     }
     private static let session = OSAllocatedUnfairLock(initialState: Session())
 
-    static let broadcaster = XPCUpdateBroadcaster()
-
-    static var adapter: Adapter? { session.withLock { $0.adapter } }
+    static let server = TunnelXPCServer {
+      let handler = ProviderMessageHandler()
+      return { message, reply in
+        let adapter = session.withLock { $0.adapter }
+        handler.handle(message, adapter: adapter, completionHandler: reply)
+      }
+    }
 
     static func attach(_ adapter: Adapter) {
       session.withLock {
-        broadcaster.clearCurrentValues()
+        server.clearCurrent()
         $0.adapter = adapter
       }
     }
@@ -33,26 +37,20 @@ import os
       session.withLock {
         guard $0.adapter === adapter else { return }
         $0.adapter = nil
-        broadcaster.clearCurrentValues()
+        server.clearCurrent()
       }
     }
 
-    func publish(_ update: TunnelUpdate, from adapter: Adapter) {
+    func publish(_ update: TunnelUpdate, current: [TunnelUpdate], from adapter: Adapter) {
       Self.session.withLock {
         guard $0.adapter === adapter else { return }
-        do { try Self.broadcaster.publish(update) } catch { Log.error(error) }
+        do { try Self.server.publish(update, current: current) } catch { Log.error(error) }
       }
     }
 
     // XPC delivers updates immediately and has no pending notifications.
     func drainPendingUpdates(includeCurrent: Bool) throws -> Data? { nil }
     func discardResourceFailures(for resourceId: String) {}
-  }
-
-  extension ProviderMessageHandler: XPCRequestHandler {
-    func handle(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
-      handle(message, adapter: TunnelUpdateDelivery.adapter, completionHandler: reply)
-    }
   }
 #else
   /// Each iOS adapter buffers its own updates and signals the app to read them.
@@ -63,7 +61,7 @@ import os
     static func attach(_ adapter: Adapter) {}
     static func detach(_ adapter: Adapter) {}
 
-    mutating func publish(_ update: TunnelUpdate, from adapter: Adapter) {
+    mutating func publish(_ update: TunnelUpdate, current: [TunnelUpdate], from adapter: Adapter) {
       pending.record(update)
       ProviderReadTrigger.signalChangesAvailable()
     }

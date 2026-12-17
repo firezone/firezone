@@ -208,9 +208,7 @@ actor Adapter {
 
   func start() async throws {
     Log.log("Adapter.start: Starting session")
-    publish(.session(tunnelStatus))
-    publish(.resources(resources))
-    publish(.logStreaming(Log.isStreamingActive))
+    for update in currentUpdates { publish(update) }
 
     // Get device metadata - asynchronously get values from MainActor
     let deviceName: String
@@ -377,8 +375,13 @@ actor Adapter {
     publish(.logStreaming(active))
   }
 
+  /// What a new subscriber starts with.
+  private var currentUpdates: [TunnelUpdate] {
+    [.session(tunnelStatus), .resources(resources), .logStreaming(Log.isStreamingActive)]
+  }
+
   private func publish(_ update: TunnelUpdate) {
-    updateDelivery.publish(update, from: self)
+    updateDelivery.publish(update, current: currentUpdates, from: self)
   }
 
   func drainPendingUpdates(includeCurrent: Bool) throws -> Data? {

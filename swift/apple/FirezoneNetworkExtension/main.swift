@@ -9,9 +9,7 @@ import Foundation
 import NetworkExtension
 
 PacketTunnelProvider.prepareProcess()
-let tunnelListener = TunnelXPCListener(broadcaster: TunnelUpdateDelivery.broadcaster) {
-  ProviderMessageHandler()
-}
+let xpcServer = TunnelUpdateDelivery.server
 
 autoreleasepool {
   NEProvider.startSystemExtensionMode()
