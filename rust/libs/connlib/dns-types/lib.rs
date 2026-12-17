@@ -7,7 +7,9 @@ use bytes::Bytes;
 use domain::{
     base::{
         HeaderCounts, Message, MessageBuilder, ParsedName, Question, RecordSection,
-        iana::ExtendedErrorCode, message_builder::AnswerBuilder, name::FlattenInto,
+        iana::ExtendedErrorCode,
+        message_builder::{AnswerBuilder, TreeCompressor},
+        name::FlattenInto,
         opt::exterr::ExtendedError,
     },
     dep::octseq::OctetsInto,
@@ -360,14 +362,15 @@ impl Response {
 }
 
 pub struct ResponseBuilder {
-    inner: AnswerBuilder<Vec<u8>>,
+    inner: AnswerBuilder<TreeCompressor<Vec<u8>>>,
     edns: bool,
     note: Option<String>,
 }
 
 impl ResponseBuilder {
     pub fn for_query(query: &Query, code: ResponseCode) -> Self {
-        let inner = MessageBuilder::new_vec()
+        let inner = MessageBuilder::from_target(TreeCompressor::new(Vec::new()))
+            .expect("Vec-backed message builder never fails")
             .start_answer(&query.inner, code)
             .expect("Vec-backed message builder never fails");
 
@@ -678,6 +681,65 @@ mod tests {
         assert!(parsed_response.truncated());
         assert_eq!(parsed_response.records().count(), 0);
         assert_eq!(parsed_response.domain(), domain);
+    }
+
+    #[test]
+    fn compresses_names_in_response() {
+        let chain = [
+            "ipap1650.sharepoint.com",
+            "1650-ipv4e.clump.dprodmgd104.aa-rt.sharepoint.com",
+            "187170-ipv4e.farm.dprodmgd104.aa-rt.sharepoint.com",
+            "187170-ipv4e.farm.dprodmgd104.sharepointonline.com.akadns.net",
+            "187170-ipv4.farm.dprodmgd104.aa-rt.sharepoint.com.spo-0004.spo-msedge.net",
+            "spo-0004.spo-msedge.net",
+        ]
+        .map(|n| DomainName::vec_from_str(n).unwrap());
+        let mut records = chain
+            .windows(2)
+            .map(|w| {
+                OwnedRecord::new(
+                    w[0].clone(),
+                    domain::base::iana::Class::IN,
+                    Ttl::from_secs(60),
+                    OwnedRecordData::Cname(domain::rdata::Cname::new(w[1].clone())),
+                )
+            })
+            .collect::<Vec<_>>();
+        for ip in [
+            Ipv4Addr::new(13, 107, 136, 10),
+            Ipv4Addr::new(13, 107, 138, 10),
+        ] {
+            records.push(OwnedRecord::new(
+                chain[5].clone(),
+                domain::base::iana::Class::IN,
+                Ttl::from_secs(60),
+                records::a(ip),
+            ));
+        }
+        let query = Query::new(chain[0].clone(), RecordType::A);
+
+        let mut uncompressed = MessageBuilder::new_vec()
+            .start_answer(&query.inner, ResponseCode::NOERROR)
+            .unwrap();
+        for record in records.clone() {
+            uncompressed.push(record).unwrap();
+        }
+        let uncompressed_len = uncompressed.finish().len();
+
+        let bytes = ResponseBuilder::for_query(&query, ResponseCode::NOERROR)
+            .with_records(records.clone())
+            .build()
+            .into_bytes(u16::MAX);
+
+        assert_eq!(uncompressed_len, 701);
+        assert_eq!(bytes.len(), 327);
+
+        let parsed = Response::parse(&bytes).unwrap();
+        let parsed_records = parsed
+            .records()
+            .map(|r| r.flatten_into())
+            .collect::<Vec<OwnedRecord>>();
+        assert_eq!(parsed_records, records);
     }
 
     #[test]
