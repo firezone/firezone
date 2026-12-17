@@ -20,7 +20,6 @@ use opentelemetry::metrics::Histogram;
 use crate::{
     client::IpProvider,
     dns::pattern::{Candidate, Pattern},
-    otel,
     p2p_control::dns_resource_nat::ProxyIps,
 };
 
@@ -561,7 +560,7 @@ impl ResourceStubResolver {
                 // We must intercept queries for the HTTPS record type to force the client to issue an A / AAAA query instead.
                 // Otherwise, the client won't use the IPs we issue for a particular domain and the traffic cannot be tunneled.
 
-                self.record_metrics(qtype, &domain, now);
+                self.record_metrics(&domain, now);
 
                 return ResolveStrategy::LocalResponse {
                     response: Response::no_error(query),
@@ -577,20 +576,18 @@ impl ResourceStubResolver {
             .with_records(records.into_iter().map(|r| (domain.clone(), DNS_TTL, r)))
             .build();
 
-        self.record_metrics(qtype, &domain, now);
+        self.record_metrics(&domain, now);
 
         ResolveStrategy::LocalResponse { response, routes }
     }
 
-    fn record_metrics(&self, qtype: RecordType, domain: &DomainName, now: Timestamp) {
+    fn record_metrics(&self, domain: &DomainName, now: Timestamp) {
         let Some(stats) = self.record_stats(domain, now) else {
             return;
         };
 
-        let attributes = [otel::attr::dns_question_type(qtype)];
-
-        self.record_age.record(stats.age.as_secs_f64(), &attributes);
-        self.record_count.record(stats.count, &attributes);
+        self.record_age.record(stats.age.as_secs_f64(), &[]);
+        self.record_count.record(stats.count, &[]);
     }
 
     fn record_stats(&self, domain: &DomainName, now: Timestamp) -> Option<RecordStats> {
