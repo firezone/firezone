@@ -1,26 +1,47 @@
 use jiff::{SignedDuration, Timestamp};
+use opentelemetry::metrics::Histogram;
 use std::time::Duration;
-use std::{fmt, net::IpAddr};
+use std::{fmt, mem, net::IpAddr};
 
 use dns_types::{DomainName, RecordType, ResponseBuilder, ResponseCode, Ttl};
 use dns_types::{OwnedRecord, Query};
 use dns_types::{Response, prelude::*};
 
 use crate::expiring_map::{self, ExpiringMap};
+use crate::otel;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DnsCache {
-    inner: ExpiringMap<(DomainName, RecordType), Response>,
+    inner: ExpiringMap<(DomainName, RecordType), CachedResponse>,
+
+    requery_interval: Histogram<f64>,
+}
+
+#[derive(Debug)]
+struct CachedResponse {
+    response: Response,
+    last_served_at: Timestamp,
+}
+
+impl Default for DnsCache {
+    fn default() -> Self {
+        Self {
+            inner: Default::default(),
+            requery_interval: otel_instruments::dns_cache_requery_interval(),
+        }
+    }
 }
 
 impl DnsCache {
-    pub fn try_answer(&self, query: &Query, now: Timestamp) -> Option<Response> {
+    pub fn try_answer(&mut self, query: &Query, now: Timestamp) -> Option<Response> {
         let domain = query.domain();
         let qtype = query.qtype();
+        let key = (domain.clone(), qtype);
 
-        let entry = self.inner.get(&(domain.clone(), qtype))?;
+        let entry = self.inner.get(&key)?;
+        let ttl = entry.expires_at.duration_since(entry.inserted_at);
 
-        let records = entry.value.records().map(|r| {
+        let records = entry.value.response.records().map(|r| {
             let original_ttl = r.ttl();
             let elapsed = now
                 .duration_since(entry.inserted_at)
@@ -38,8 +59,17 @@ impl DnsCache {
 
         let response = ResponseBuilder::for_query(query, ResponseCode::NOERROR)
             .with_records(records)
-            .with_note(entry.value.note().map(ToOwned::to_owned))
+            .with_note(entry.value.response.note().map(ToOwned::to_owned))
             .build();
+
+        let cached = self.inner.get_mut(&key)?;
+        let last_served_at = mem::replace(&mut cached.last_served_at, now);
+        let since_last_served = now.duration_since(last_served_at).max(SignedDuration::ZERO);
+
+        self.requery_interval.record(
+            since_last_served.as_secs_f64() / ttl.as_secs_f64(),
+            &[otel::attr::dns_question_type(qtype)],
+        );
 
         tracing::trace!(%domain, records = ?fmt_friendly_records(&response), remaining_ttl = ?response.ttl(qtype), "Cache hit");
 
@@ -84,8 +114,15 @@ impl DnsCache {
 
         let ttl = SignedDuration::try_from(ttl).expect("DNS TTLs are at most `u32::MAX` seconds");
 
-        self.inner
-            .insert((domain, qtype), response.clone(), now, ttl);
+        self.inner.insert(
+            (domain, qtype),
+            CachedResponse {
+                response: response.clone(),
+                last_served_at: now,
+            },
+            now,
+            ttl,
+        );
     }
 
     pub fn handle_timeout(&mut self, now: Timestamp) {
@@ -94,7 +131,7 @@ impl DnsCache {
         while let Some(event) = self.inner.poll_event() {
             let expiring_map::Event::EntryExpired {
                 key: (domain, qtype),
-                value: response,
+                value: CachedResponse { response, .. },
             } = event;
 
             tracing::trace!(%domain, %qtype, records = ?fmt_friendly_records(&response), "Entry expired");
@@ -256,6 +293,32 @@ mod tests {
         let result = cache.try_answer(&query, T0);
 
         assert!(result.is_none());
+    }
+
+    #[test]
+    fn cache_hit_moves_last_served_at() {
+        let mut cache = DnsCache::default();
+        let domain = DomainName::vec_from_str("example.com").unwrap();
+        let query = Query::new(domain.clone(), RecordType::A);
+        let response = dns_types::ResponseBuilder::for_query(&query, ResponseCode::NOERROR)
+            .with_records(iter::once((
+                domain.clone(),
+                300,
+                records::a(Ipv4Addr::LOCALHOST),
+            )))
+            .build();
+        let key = (domain.clone(), RecordType::A);
+
+        cache.insert(domain, &response, T0);
+        assert_eq!(cache.inner.get(&key).unwrap().value.last_served_at, T0);
+
+        let t1 = T0 + Duration::from_secs(100);
+        cache.try_answer(&query, t1).unwrap();
+        assert_eq!(cache.inner.get(&key).unwrap().value.last_served_at, t1);
+
+        let t2 = t1 + Duration::from_millis(5);
+        cache.try_answer(&query, t2).unwrap();
+        assert_eq!(cache.inner.get(&key).unwrap().value.last_served_at, t2);
     }
 
     fn on_the_wire(response: Response) -> Response {

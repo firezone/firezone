@@ -324,6 +324,18 @@ pub fn dns_lookup_duration() -> Histogram<f64> {
         .build()
 }
 
+/// Time between two answers the DNS cache served for the same name and type, as a fraction of the entry's TTL.
+pub fn dns_cache_requery_interval() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.dns.cache.requery.interval")
+        .with_description("Time since a cached answer was last served, as a fraction of its TTL.")
+        .with_unit("1")
+        .with_boundaries(vec![
+            0.00001, 0.0001, 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0,
+        ])
+        .build()
+}
+
 pub fn dns_resource_record_age() -> Histogram<f64> {
     connlib_meter()
         .f64_histogram("connlib.dns.resource.record.age")
