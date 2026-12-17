@@ -26,14 +26,12 @@ use dns_types::{DomainName, Query, Response, ResponseBuilder, ResponseCode};
 use fast_random_state::FastRandomState;
 use ip_packet::{FzP2pControlSlice, IpPacket};
 use jiff::Timestamp;
-use secrecy::ExposeSecret as _;
 use snownet::{IceConfig, IceRole, Node, RelaySocket};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::iter;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use zeroize::Zeroizing;
 
 pub const TUN_DNS_PORT: u16 = 53535;
 
@@ -131,6 +129,11 @@ impl GatewayState {
             message,
             transport,
         })
+    }
+
+    /// Our public key for deriving preshared keys with clients.
+    pub fn psk_public_key(&self) -> snownet::PskPublicKey {
+        self.node.psk_public_key()
     }
 
     pub fn public_key(&self) -> sanstun::PublicKey {
@@ -406,7 +409,7 @@ impl GatewayState {
         use_frostlink: bool,
         now: Timestamp,
         flow_logs_ingest_token: IngestToken,
-    ) {
+    ) -> Result<()> {
         if self
             .peers
             .peer_by_id(&client.id)
@@ -420,7 +423,7 @@ impl GatewayState {
         self.node.upsert_connection(
             client.id,
             client.public_key.into(),
-            sanstun::StaticSecret::from(Zeroizing::new(client.preshared_key.expose_secret().0)),
+            client.psk_public_key.into(),
             gateway_ice.into(),
             client_ice.into(),
             IceRole::Controlled,
@@ -428,10 +431,12 @@ impl GatewayState {
             IceConfig::server_idle(),
             use_frostlink,
             now,
-        );
+        )?;
 
         let result = self.allow_access(&client, flow_logs_ingest_token, expires_at, resource, now);
         debug_assert!(result.is_ok(), "`allow_access` should never fail");
+
+        Ok(())
     }
 
     pub fn allow_access(
