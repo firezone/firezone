@@ -529,10 +529,6 @@ impl ResourceStubResolver {
 
         // `match_resource` is `O(N)` which we deem fine for DNS queries.
         let maybe_resource = self.match_resource_linear(&domain);
-        let matched = maybe_resource
-            .iter()
-            .min_by(|r1, r2| r1.pattern.cmp(&r2.pattern).then_with(|| r2.id.cmp(&r1.id)))
-            .map(|r| (r.pattern.match_kind(), r.id));
 
         let (records, routes) = match (qtype, maybe_resource) {
             (RecordType::A, resources) if !resources.is_empty() => {
@@ -566,7 +562,7 @@ impl ResourceStubResolver {
                 // We must intercept queries for the HTTPS record type to force the client to issue an A / AAAA query instead.
                 // Otherwise, the client won't use the IPs we issue for a particular domain and the traffic cannot be tunneled.
 
-                self.record_metrics(qtype, &domain, matched, now);
+                self.record_metrics(qtype, &domain, now);
 
                 return ResolveStrategy::LocalResponse {
                     response: Response::no_error(query),
@@ -582,19 +578,13 @@ impl ResourceStubResolver {
             .with_records(records.into_iter().map(|r| (domain.clone(), DNS_TTL, r)))
             .build();
 
-        self.record_metrics(qtype, &domain, matched, now);
+        self.record_metrics(qtype, &domain, now);
 
         ResolveStrategy::LocalResponse { response, routes }
     }
 
-    fn record_metrics(
-        &self,
-        qtype: RecordType,
-        domain: &DomainName,
-        matched: Option<(MatchKind, ResourceId)>,
-        now: Timestamp,
-    ) {
-        let Some(stats) = self.record_stats(domain, matched, now) else {
+    fn record_metrics(&self, qtype: RecordType, domain: &DomainName, now: Timestamp) {
+        let Some(stats) = self.record_stats(domain, now) else {
             return;
         };
 
@@ -607,19 +597,14 @@ impl ResourceStubResolver {
         self.record_count.record(stats.count, &attributes);
     }
 
-    fn record_stats(
-        &self,
-        domain: &DomainName,
-        matched: Option<(MatchKind, ResourceId)>,
-        now: Timestamp,
-    ) -> Option<RecordStats> {
-        let (_, _, _, created_at) = self.fqdn_to_ips.get(domain)?;
-        let (match_kind, rid) = matched?;
+    fn record_stats(&self, domain: &DomainName, now: Timestamp) -> Option<RecordStats> {
+        let (_, _, resources, created_at) = self.fqdn_to_ips.get(domain)?;
+        let (pattern, rid) = resources.first()?;
 
         Some(RecordStats {
             age: now.duration_since(*created_at),
-            count: self.num_domains.get(&rid).copied().unwrap_or(0),
-            match_kind,
+            count: self.num_domains.get(rid).copied().unwrap_or(0),
+            match_kind: pattern.match_kind(),
         })
     }
 
@@ -1100,14 +1085,9 @@ mod tests {
                 panic!("Unexpected result")
             };
 
-            let domain = name.parse::<DomainName>().unwrap();
-            let matched = resolver
-                .match_resource_linear(&domain)
-                .into_iter()
-                .min_by(|r1, r2| r1.pattern.cmp(&r2.pattern).then_with(|| r2.id.cmp(&r1.id)))
-                .map(|r| (r.pattern.match_kind(), r.id));
-
-            resolver.record_stats(&domain, matched, now).unwrap()
+            resolver
+                .record_stats(&name.parse::<DomainName>().unwrap(), now)
+                .unwrap()
         };
 
         resolver.add_resource(rid, "*.example.com".to_owned(), IpStack::Dual);
