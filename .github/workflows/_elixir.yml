@@ -52,7 +52,7 @@ jobs:
 
       - name: Test Report
         if: github.event.pull_request.head.repo.full_name == github.repository && (success() || failure())
-        uses: dorny/test-reporter@v3.2.0
+        uses: dorny/test-reporter@v3.3.1
         with:
           name: Elixir Unit Test Report
           path: elixir/_build/test/lib/*/test-junit-report.xml
