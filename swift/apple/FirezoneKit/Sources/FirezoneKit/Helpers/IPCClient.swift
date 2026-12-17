@@ -101,6 +101,16 @@ public enum IPCClient {
     session.stopTunnel()
   }
 
+  #if os(macOS)
+    @MainActor
+    public static func stateUpdates(session: any TunnelSessionProtocol) -> AsyncStream<
+      StatePollResponse
+    > {
+      session.transport.stateUpdates()
+    }
+  #endif
+
+  /// iOS polls for changes. The CLI requests a single snapshot with an empty hash.
   @MainActor
   public static func pollUpdates(
     session: any TunnelSessionProtocol, currentHash: Data

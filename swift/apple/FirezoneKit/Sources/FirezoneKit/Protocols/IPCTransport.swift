@@ -9,6 +9,10 @@ import Foundation
 @MainActor
 public protocol IPCTransport {
   func send(_ message: ProviderMessage) async throws -> Data?
+  #if os(macOS)
+    /// One active subscription per app or CLI process, beginning with a full snapshot.
+    func stateUpdates() -> AsyncStream<StatePollResponse>
+  #endif
 }
 
 #if os(iOS)

@@ -222,6 +222,7 @@ actor Adapter {
 
   func start() async throws {
     Log.log("Adapter.start: Starting session")
+    publishState()
 
     // Get device metadata - asynchronously get values from MainActor
     let deviceName: String
@@ -327,10 +328,9 @@ actor Adapter {
     }
 
     // Poll Rust feature flag to enable/disable native Swift log streaming to Sentry
-    featureFlagPollTask = CancellableTask { @Sendable in
+    featureFlagPollTask = CancellableTask { @Sendable [weak self] in
       while !Task.isCancelled {
-        let active = isLogStreamingActive()
-        Log.setStreamingActive(active)
+        await self?.updateLogStreaming()
         try? await Task.sleep(for: Adapter.featureFlagPollInterval)
       }
     }
@@ -391,17 +391,64 @@ actor Adapter {
     return .connected(accountSlug: accountSlug, actorName: actorName)
   }
 
+  private func updateLogStreaming() {
+    let active = isLogStreamingActive()
+    guard active != Log.isStreamingActive else { return }
+    Log.setStreamingActive(active)
+    publishState()
+  }
+
+  private func stateChange(since hash: Data) throws -> ConnlibState.Change? {
+    try ConnlibState.makeIfChanged(
+      resources: resources?.map { convertResource($0) },
+      isLogStreamingActive: Log.isStreamingActive,
+      accountSlug: accountSlug,
+      actorName: actorName,
+      comparedTo: hash
+    )
+  }
+
+  #if os(macOS)
+    private var publishedHash = Data()
+  #endif
+
+  private func publishState() {
+    #if os(macOS)
+      do {
+        guard let change = try stateChange(since: publishedHash) else { return }
+        let response = StatePollResponse(stateChange: change, notifications: [])
+        let data = try PropertyListEncoder().encode(response)
+        ActiveTunnel.publish(data, from: self, snapshot: true)
+        if let hash = response.stateHash { publishedHash = hash }
+      } catch {
+        Log.error(error)
+      }
+    #endif
+  }
+
+  private func notify(_ resource: UnreachableResource) {
+    let now = notificationClock.now
+    #if os(macOS)
+      // Keep the compatibility mailbox bounded even if no app is polling it.
+      pendingUnreachableResources.removeAll {
+        $0.receivedAt.duration(to: now) >= Self.resourceNotificationTTL
+      }
+      do {
+        let response = StatePollResponse(stateChange: nil, notifications: [resource])
+        let data = try PropertyListEncoder().encode(response)
+        ActiveTunnel.publish(data, from: self, snapshot: false)
+      } catch {
+        Log.error(error)
+      }
+    #endif
+    pendingUnreachableResources.append(
+      PendingUnreachableResource(resource: resource, receivedAt: now))
+  }
+
   /// Returns state changes and consumes fresh notifications in one UI polling operation.
   func pollUpdates(_ request: StatePollRequest) -> Data? {
     do {
-      let stateChange = try ConnlibState.makeIfChanged(
-        resources: self.resources?.map { self.convertResource($0) },
-        isLogStreamingActive: Log.isStreamingActive,
-        accountSlug: self.accountSlug,
-        actorName: self.actorName,
-        comparedTo: request.stateHash
-      )
-
+      let stateChange = try stateChange(since: request.stateHash)
       let now = notificationClock.now
       let notifications = pendingUnreachableResources.compactMap { pending in
         let age = pending.receivedAt.duration(to: now)
@@ -550,6 +597,7 @@ actor Adapter {
 
       self.accountSlug = accountSlug
       self.actorName = actorName
+      publishState()
       Telemetry.setUser(
         firezoneId: FirezoneId(uuid: deviceId).encoded,
         accountSlug: accountSlug
@@ -560,6 +608,7 @@ actor Adapter {
 
       // Store resource list (actor-isolated, no dispatch needed)
       resources = resourceList
+      publishState()
 
       // Update DNS resource addresses to trigger network settings apply when they change
       // This flushes the DNS cache so new DNS resources are immediately resolvable
@@ -594,20 +643,10 @@ actor Adapter {
       providerCommandSender.send(.cancelWithError(sendableError))
 
     case .allGatewaysOffline(let resourceId):
-      self.pendingUnreachableResources.append(
-        PendingUnreachableResource(
-          resource: UnreachableResource(
-            resourceId: resourceId, reason: UnreachableReason.offline),
-          receivedAt: notificationClock.now
-        ))
+      notify(UnreachableResource(resourceId: resourceId, reason: .offline))
 
     case .gatewayVersionMismatch(let resourceId):
-      self.pendingUnreachableResources.append(
-        PendingUnreachableResource(
-          resource: UnreachableResource(
-            resourceId: resourceId, reason: UnreachableReason.versionMismatch),
-          receivedAt: notificationClock.now
-        ))
+      notify(UnreachableResource(resourceId: resourceId, reason: .versionMismatch))
     }
   }
 

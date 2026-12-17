@@ -17,15 +17,29 @@ import os
     }
     private static let session = OSAllocatedUnfairLock(initialState: Session())
 
+    static let updates = TunnelStatePublisher()
+
     static var adapter: Adapter? { session.withLock { $0.adapter } }
 
     static func attach(_ adapter: Adapter) {
-      session.withLock { $0.adapter = adapter }
+      session.withLock {
+        updates.reset()
+        $0.adapter = adapter
+      }
     }
 
     static func detach(_ adapter: Adapter) {
       session.withLock {
-        if $0.adapter === adapter { $0.adapter = nil }
+        guard $0.adapter === adapter else { return }
+        $0.adapter = nil
+        updates.reset()
+      }
+    }
+
+    static func publish(_ data: Data, from adapter: Adapter, snapshot: Bool) {
+      session.withLock {
+        guard $0.adapter === adapter else { return }
+        updates.publish(data, snapshot: snapshot)
       }
     }
   }

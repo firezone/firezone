@@ -7,7 +7,7 @@
 import CryptoKit
 import Foundation
 
-public struct ConnlibState: Encodable, Decodable {
+public struct ConnlibState: Encodable, Decodable, Sendable {
   // swiftlint:disable:next discouraged_optional_collection
   public let resources: [FirezoneKit.Resource]?
   public let isLogStreamingActive: Bool
@@ -85,7 +85,7 @@ public struct StatePollRequest: Codable, Sendable {
   }
 }
 
-public struct StatePollResponse: Codable {
+public struct StatePollResponse: Codable, Sendable {
   // `state` and `stateHash` are both nil when the snapshot has not changed.
   public let state: ConnlibState?
   public let stateHash: Data?
@@ -101,12 +101,12 @@ public struct StatePollResponse: Codable {
   }
 }
 
-public enum UnreachableReason: Hashable, Encodable, Decodable {
+public enum UnreachableReason: Hashable, Encodable, Decodable, Sendable {
   case offline
   case versionMismatch
 }
 
-public struct UnreachableResource: Hashable, Encodable, Decodable {
+public struct UnreachableResource: Hashable, Encodable, Decodable, Sendable {
   public let resourceId: String
   public let reason: UnreachableReason
 

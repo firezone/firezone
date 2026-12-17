@@ -18,12 +18,14 @@
   final class MockTunnelSession: @preconcurrency TunnelSessionProtocol {
     private(set) var status: NEVPNStatus
 
-    /// What the next poll reports; `nil` resources are a portal that has not sent `init`.
-    var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
-    var actorName: String?
-    var accountSlug: String?
-    /// Handed over on the next poll and consumed by it, like the provider's mailbox.
-    var notifications: [UnreachableResource] = []
+    // A nil resource list means the portal has not sent `init`.
+    // swiftlint:disable:next discouraged_optional_collection
+    var resources: [Resource]? { didSet { pushState() } }
+    var actorName: String? { didSet { pushState() } }
+    var accountSlug: String? { didSet { pushState() } }
+    var notifications: [UnreachableResource] = [] {
+      didSet { if !notifications.isEmpty { pushState() } }
+    }
     /// Drops to zero when a clear is acknowledged, so the settings screen shows the size
     /// a real provider would report afterwards.
     var providerLogFolderSize: Int64
@@ -87,7 +89,16 @@
     }
 
     #if os(macOS)
+      private var updates: AsyncStream<StatePollResponse>.Continuation?
       var transport: any IPCTransport { self }
+
+      func stateUpdates() -> AsyncStream<StatePollResponse> {
+        let (stream, continuation) = AsyncStream.makeStream(of: StatePollResponse.self)
+        updates?.finish()
+        updates = continuation
+        pushState()
+        return stream
+      }
 
       func send(_ message: ProviderMessage) async throws -> Data? {
         try response(to: message)
@@ -107,20 +118,30 @@
       }
     #endif
 
+    private func pushState() {
+      #if os(macOS)
+        guard let updates, let response = try? snapshot(since: Data()) else { return }
+        if case .enqueued = updates.yield(response) { notifications.removeAll() }
+      #endif
+    }
+
+    private func snapshot(since hash: Data) throws -> StatePollResponse {
+      let stateChange = try ConnlibState.makeIfChanged(
+        resources: resources,
+        isLogStreamingActive: false,
+        accountSlug: accountSlug,
+        actorName: actorName,
+        comparedTo: hash
+      )
+      return StatePollResponse(stateChange: stateChange, notifications: notifications)
+    }
+
     private func response(to message: ProviderMessage) throws -> Data? {
       messages.append(message)
 
       switch message {
       case .pollUpdates(let request):
-        let stateChange = try ConnlibState.makeIfChanged(
-          resources: resources,
-          isLogStreamingActive: false,
-          accountSlug: accountSlug,
-          actorName: actorName,
-          comparedTo: request.stateHash
-        )
-        let response = StatePollResponse(stateChange: stateChange, notifications: notifications)
-        let encoded = try PropertyListEncoder().encode(response)
+        let encoded = try PropertyListEncoder().encode(snapshot(since: request.stateHash))
         notifications.removeAll()
         return encoded
       case .getStatus:

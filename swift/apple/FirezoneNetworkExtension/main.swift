@@ -8,7 +8,7 @@ import FirezoneKit
 import Foundation
 import NetworkExtension
 
-let tunnelListener = TunnelXPCListener { ProviderMessages() }
+let tunnelListener = TunnelXPCListener(updates: ActiveTunnel.updates) { ProviderMessages() }
 
 autoreleasepool {
   NEProvider.startSystemExtensionMode()

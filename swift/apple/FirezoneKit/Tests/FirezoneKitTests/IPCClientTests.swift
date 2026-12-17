@@ -44,6 +44,10 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
   }
 
   #if os(macOS)
+    @MainActor func stateUpdates() -> AsyncStream<StatePollResponse> {
+      AsyncStream { $0.finish() }
+    }
+
     @MainActor var transport: any IPCTransport { self }
 
     @MainActor func send(_ message: ProviderMessage) async throws -> Data? {

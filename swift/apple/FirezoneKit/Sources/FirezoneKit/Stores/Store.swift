@@ -41,8 +41,10 @@ public final class Store: ObservableObject {
   // Encapsulate Tunnel status here to make it easier for other components to observe
   @Published public private(set) var vpnStatus: NEVPNStatus?
 
-  // Hash of the last tunnel state snapshot received from the network extension.
-  private var tunnelStateHash = Data()
+  #if os(iOS)
+    private static let statePollingInterval: Duration = .seconds(1)
+    private var tunnelStateHash = Data()
+  #endif
 
   // User notifications
   @Published private(set) var decision: UNAuthorizationStatus?
@@ -75,8 +77,7 @@ public final class Store: ObservableObject {
     private let systemExtensionManager: any SystemExtensionManagerProtocol
   #endif
 
-  private static let statePollingInterval: Duration = .seconds(1)
-  private var stateUpdateTask: Task<Void, Never>?
+  private var stateUpdateTask: CancellableTask?
   public let configuration: Configuration
   private var lastSyncedSnapshot: ConfigurationSnapshot?
   // Serialization for `syncConfiguration`. The MainActor is reentrant at `await`
@@ -172,6 +173,18 @@ public final class Store: ObservableObject {
     self.sessionNotification.signInHandler = {
       do { try await WebAuthSession.signIn(store: self) } catch { Log.error(error) }
     }
+
+    #if os(macOS)
+      // The CLI can replace the VPN profile, including the session that sends status changes.
+      NotificationCenter.default.publisher(for: .NEVPNConfigurationChange)
+        .sink { [weak self] _ in
+          Task { @MainActor in
+            guard let self, self.vpnStatusTask != nil else { return }
+            do { try await self.reloadVPNConfiguration() } catch { Log.error(error) }
+          }
+        }
+        .store(in: &cancellables)
+    #endif
 
     // We monitor for configuration changes and persist them to the VPN provider configuration.
     self.configuration.objectWillChange
@@ -864,67 +877,71 @@ public final class Store: ObservableObject {
     userDefaults.set(Array(shownAlertIds), forKey: "shownAlertIds")
   }
 
-  // Network Extensions don't have a 2-way binding up to the GUI process,
-  // so we need to periodically ask the tunnel process for them.
   private func beginUpdatingState() {
-    if self.stateUpdateTask != nil {
-      // Prevent duplicate poller scheduling. This will happen if the system sends us two .connected status updates
-      // in a row, which can happen occasionally.
-      return
-    }
+    guard stateUpdateTask == nil else { return }
 
-    self.stateUpdateTask = Task {
-      defer { self.stateUpdateTask = nil }
-
-      // Reloading is worth one attempt per run of failures: the tunnel not being up
-      // yet reports the same error, and that resolves on its own.
-      var didReload = false
-
-      while !Task.isCancelled {
-        do {
-          try await self.pollUpdatesOnce()
-          didReload = false
-        } catch is CancellationError {
-          break
-        } catch IPCClient.Error.noIPCData {
-          // The extension can go away underneath a connected session, and it answers
-          // nothing while it does. The status change that follows stops the poller, so
-          // there is nothing to act on here.
-          Log.debug("Tunnel did not answer the state poll")
-        } catch let error as NSError {
-          // https://developer.apple.com/documentation/networkextension/nevpnerror-swift.struct/code
-          if error.domain == "NEVPNErrorDomain" && error.code == 1 {
-            // Either the tunnel isn't up yet, or the configuration we hold was replaced
-            // and every later poll would fail the same way, leaving resources loading
-            // forever. Reloading costs a preferences read and settles both.
-            if !didReload {
-              didReload = true
-              do { try await self.reloadVPNConfiguration() } catch { Log.error(error) }
-            }
-          } else {
-            Log.error(error)
-          }
-        } catch {
-          Log.error(error)
-        }
-
-        do {
-          try await Task.sleep(for: Self.statePollingInterval)
-        } catch is CancellationError {
-          break
-        } catch {
-          Log.error(error)
-          break
+    #if os(macOS)
+      guard let session = try? manager().session() else { return }
+      let updates = IPCClient.stateUpdates(session: session)
+      stateUpdateTask = CancellableTask { @MainActor [weak self] in
+        for await response in updates {
+          guard !Task.isCancelled, let self else { return }
+          do { try await self.apply(response) } catch { Log.error(error) }
         }
       }
-    }
+    #else
+      stateUpdateTask = CancellableTask { @MainActor [weak self] in
+        // Reloading is worth one attempt per run of failures: the tunnel not being up
+        // yet reports the same error, and that resolves on its own.
+        var didReload = false
+
+        while !Task.isCancelled {
+          do {
+            try await self?.pollUpdatesOnce()
+            didReload = false
+          } catch is CancellationError {
+            break
+          } catch IPCClient.Error.noIPCData {
+            // The extension can go away underneath a connected session, and it answers
+            // nothing while it does. The status change that follows stops the poller, so
+            // there is nothing to act on here.
+            Log.debug("Tunnel did not answer the state poll")
+          } catch let error as NSError {
+            // https://developer.apple.com/documentation/networkextension/nevpnerror-swift.struct/code
+            if error.domain == "NEVPNErrorDomain" && error.code == 1 {
+              // Either the tunnel isn't up yet, or the configuration we hold was replaced
+              // and every later poll would fail the same way, leaving resources loading
+              // forever. Reloading costs a preferences read and settles both.
+              if !didReload {
+                didReload = true
+                do { try await self?.reloadVPNConfiguration() } catch { Log.error(error) }
+              }
+            } else {
+              Log.error(error)
+            }
+          } catch {
+            Log.error(error)
+          }
+
+          do {
+            try await Task.sleep(for: Self.statePollingInterval)
+          } catch is CancellationError {
+            break
+          } catch {
+            Log.error(error)
+            break
+          }
+        }
+      }
+    #endif
   }
 
   private func endUpdatingState() {
-    stateUpdateTask?.cancel()
     stateUpdateTask = nil
     resourceList = ResourceList.loading
-    tunnelStateHash = Data()
+    #if os(iOS)
+      tunnelStateHash = Data()
+    #endif
     actorName = nil
     Log.setStreamingActive(false)
   }
@@ -961,28 +978,34 @@ public final class Store: ObservableObject {
     }
   #endif
 
-  private func pollUpdatesOnce() async throws {
-    guard let session = try self.manager().session() else { return }
-    let response = try await IPCClient.pollUpdates(
-      session: session,
-      currentHash: tunnelStateHash
-    )
+  #if os(iOS)
+    private func pollUpdatesOnce() async throws {
+      guard let session = try self.manager().session() else { return }
+      let response = try await IPCClient.pollUpdates(
+        session: session,
+        currentHash: tunnelStateHash
+      )
 
+      try await apply(response)
+    }
+  #endif
+
+  private func apply(_ response: StatePollResponse) async throws {
     try Task.checkCancellation()
 
     guard vpnStatus == .connected else { return }
 
     if let state = response.state {
-      guard let stateHash = response.stateHash else {
-        throw IPCClient.Error.decodeIPCDataFailed
-      }
+      #if os(iOS)
+        guard let stateHash = response.stateHash else {
+          throw IPCClient.Error.decodeIPCDataFailed
+        }
 
-      tunnelStateHash = stateHash
+        tunnelStateHash = stateHash
+      #endif
       Log.setStreamingActive(state.isLogStreamingActive)
 
-      if let resources = state.resources {
-        resourceList = ResourceList.loaded(resources)
-      }
+      resourceList = state.resources.map(ResourceList.loaded) ?? .loading
 
       if state.actorName == nil, actorName != nil {
         Log.warning("Portal did not name the actor on `init`")
