@@ -947,7 +947,7 @@ impl ClientState {
             },
             otel::attr::dns_question_type(response.query.qtype()),
             otel::attr::network_transport(response.transport),
-            otel::attr::dns_upstream(&response.server),
+            otel::attr::server_address_dns_upstream(&response.server),
         ];
         match &response.message {
             Ok(message) => attributes.push(otel::attr::dns_response_code(message.response_code())),

@@ -55,16 +55,19 @@ pub mod attr {
         }
     }
 
-    /// The upstream resolver of a recursive DNS lookup: the URL of a known DoH provider, `do53` or `_OTHER`.
-    pub fn dns_upstream(upstream: &crate::dns::Upstream) -> KeyValue {
-        const KEY: &str = "dns.upstream";
+    /// The upstream resolver of a recursive DNS lookup: the host of a known DoH provider or `_OTHER`.
+    ///
+    /// Do53 upstreams are arbitrary IPs and therefore all map to `_OTHER`.
+    pub fn server_address_dns_upstream(upstream: &crate::dns::Upstream) -> KeyValue {
+        const KEY: &str = "server.address";
 
         match upstream {
-            crate::dns::Upstream::Do53 { .. } => KeyValue::new(KEY, "do53"),
             crate::dns::Upstream::DoH { server } if server.is_known_provider() => {
-                KeyValue::new(KEY, server.to_string())
+                KeyValue::new(KEY, server.host())
             }
-            crate::dns::Upstream::DoH { .. } => KeyValue::new(KEY, "_OTHER"),
+            crate::dns::Upstream::DoH { .. } | crate::dns::Upstream::Do53 { .. } => {
+                KeyValue::new(KEY, "_OTHER")
+            }
         }
     }
 
