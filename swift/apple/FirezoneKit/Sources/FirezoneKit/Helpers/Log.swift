@@ -67,6 +67,7 @@ public final class Log {
     switch Bundle.main.bundleIdentifier {
     case "dev.firezone.firezone": return "app"
     case "dev.firezone.firezone.network-extension": return "tunnel"
+    case "dev.firezone.firezone.keychain-agent": return "keychain-agent"
     default: return "unknown"
     }
   }
