@@ -62,6 +62,7 @@ pub(crate) enum Event {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
+        query: dns_types::Query,
         response: dns_types::Response,
     },
 }
@@ -260,6 +261,7 @@ impl DeviceStubResolver {
                 local: pending.local,
                 remote: pending.remote,
                 transport: pending.transport,
+                query: pending.query,
             });
         }
     }

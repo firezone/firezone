@@ -995,7 +995,13 @@ impl ClientState {
         let message = message.with_id(qid);
 
         self.dns_cache.insert(domain, &message, now);
-        self.send_dns_response(response.local, response.remote, response.transport, message);
+        self.send_dns_response(
+            response.local,
+            response.remote,
+            response.transport,
+            &response.query,
+            message,
+        );
     }
 
     fn send_dns_response(
@@ -1003,12 +1009,13 @@ impl ClientState {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
+        query: &dns_types::Query,
         response: dns_types::Response,
     ) {
         match transport {
             dns::Transport::Udp => {
                 self.buffered_packets
-                    .extend(into_udp_dns_packet(local, remote, response));
+                    .extend(into_udp_dns_packet(local, remote, query, response));
             }
             dns::Transport::Tcp => {
                 unwrap_or_warn!(
@@ -1984,11 +1991,16 @@ impl ClientState {
         let local = SocketAddr::new(packet.destination(), datagram.destination_port());
         let remote = SocketAddr::new(packet.source(), datagram.source_port());
 
-        if let Some(response) =
-            self.handle_dns_query(message, local, remote, upstream, dns::Transport::Udp, now)
-        {
+        if let Some(response) = self.handle_dns_query(
+            message.clone(),
+            local,
+            remote,
+            upstream,
+            dns::Transport::Udp,
+            now,
+        ) {
             self.buffered_packets
-                .extend(into_udp_dns_packet(local, remote, response));
+                .extend(into_udp_dns_packet(local, remote, &message, response));
         };
 
         Ok(())
@@ -2030,7 +2042,8 @@ impl ClientState {
                 self.dns_resource_nat.recreate(message.domain());
                 self.update_dns_resource_nat(now, iter::empty());
 
-                let response_bytes = response.into_bytes(MAX_UDP_PAYLOAD);
+                let response_bytes =
+                    response.into_bytes(message.max_udp_response_len().min(MAX_UDP_PAYLOAD));
                 let maybe_packet = ip_packet::make::udp_packet(
                     packet.destination(),
                     packet.source(),
@@ -2184,7 +2197,7 @@ impl ClientState {
                 match transport {
                     dns::Transport::Udp => {
                         self.buffered_packets
-                            .extend(into_udp_dns_packet(local, remote, response));
+                            .extend(into_udp_dns_packet(local, remote, &query, response));
                     }
                     dns::Transport::Tcp => {
                         unwrap_or_warn!(
@@ -2373,10 +2386,11 @@ impl ClientState {
                     local,
                     remote,
                     transport,
+                    query,
                     response,
                 } => {
                     self.dns_cache.insert(response.domain(), &response, now);
-                    self.send_dns_response(local, remote, transport, response);
+                    self.send_dns_response(local, remote, transport, &query, response);
                 }
             }
         }
@@ -2963,9 +2977,10 @@ fn gateway_by_resource_mut<'p>(
 fn into_udp_dns_packet(
     from: SocketAddr,
     dst: SocketAddr,
-    message: dns_types::Response,
+    query: &dns_types::Query,
+    response: dns_types::Response,
 ) -> Option<IpPacket> {
-    let bytes = message.into_bytes(MAX_UDP_PAYLOAD);
+    let bytes = response.into_bytes(query.max_udp_response_len().min(MAX_UDP_PAYLOAD));
     ip_packet::make::udp_packet(from.ip(), dst.ip(), from.port(), dst.port(), &bytes)
         .inspect_err(|e| tracing::warn!("Failed to create IP packet for DNS response: {e:#}"))
         .ok()

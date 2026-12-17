@@ -1062,6 +1062,7 @@ fn assert_udp_dns_packets_properties(model_client: &ModelClient, real_client: &R
             (Some(client_sent_query), Some(client_received_response)) => {
                 assert_correct_src_and_dst_ips(client_sent_query, client_received_response);
                 assert_correct_src_and_dst_udp_ports(client_sent_query, client_received_response);
+                assert_udp_dns_response_fits(client_sent_query, client_received_response);
             }
             (Some(_), None) => {
                 tracing::error!(target: "assertions", ?responses, "❌ Missing UDP DNS response on client");
@@ -1142,6 +1143,18 @@ fn assert_correct_src_and_dst_ips(
         tracing::error!(target: "assertions", %req_src, %res_dst, "❌ req src IP != res dst IP");
     } else {
         tracing::info!(target: "assertions", ip = %req_src, "✅ req src IP == res dst IP");
+    }
+}
+
+fn assert_udp_dns_response_fits(client_sent_query: &IpPacket, client_received_response: &IpPacket) {
+    let query = dns_types::Query::parse(client_sent_query.as_udp().unwrap().payload()).unwrap();
+    let max_len = usize::from(query.max_udp_response_len());
+    let len = client_received_response.as_udp().unwrap().payload().len();
+
+    if len > max_len {
+        tracing::error!(target: "assertions", %len, %max_len, "❌ UDP DNS response exceeds the query's limit");
+    } else {
+        tracing::info!(target: "assertions", %len, %max_len, "✅ UDP DNS response fits the query's limit");
     }
 }
 

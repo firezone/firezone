@@ -143,6 +143,17 @@ impl Query {
         self.question().qtype()
     }
 
+    /// The largest UDP response the sender of this query accepts.
+    ///
+    /// That is 512 bytes without EDNS (RFC 1035) and the advertised UDP payload size, but at least 512 bytes, with it (RFC 6891).
+    pub fn max_udp_response_len(&self) -> u16 {
+        const MIN: u16 = 512;
+
+        self.inner
+            .opt()
+            .map_or(MIN, |opt| opt.udp_payload_size().max(MIN))
+    }
+
     pub fn is_standard_query(&self) -> bool {
         self.inner.header().opcode() == domain::base::iana::Opcode::QUERY
     }
@@ -678,6 +689,33 @@ mod tests {
         assert!(parsed_response.truncated());
         assert_eq!(parsed_response.records().count(), 0);
         assert_eq!(parsed_response.domain(), domain);
+    }
+
+    #[test]
+    fn max_udp_response_len_follows_edns() {
+        let domain = DomainName::vec_from_str("example.com").unwrap();
+
+        let query_with_payload_size = |size: u16| {
+            let mut builder = MessageBuilder::new_vec().question();
+            builder.push((domain.clone(), RecordType::A)).unwrap();
+            let mut builder = builder.additional();
+            builder
+                .opt(|opt| {
+                    opt.set_udp_payload_size(size);
+                    Ok(())
+                })
+                .unwrap();
+
+            Query::parse(builder.as_slice()).unwrap()
+        };
+
+        assert_eq!(
+            Query::new(domain.clone(), RecordType::A).max_udp_response_len(),
+            512
+        );
+        assert_eq!(query_with_payload_size(0).max_udp_response_len(), 512);
+        assert_eq!(query_with_payload_size(1232).max_udp_response_len(), 1232);
+        assert_eq!(query_with_payload_size(4096).max_udp_response_len(), 4096);
     }
 
     #[test]
