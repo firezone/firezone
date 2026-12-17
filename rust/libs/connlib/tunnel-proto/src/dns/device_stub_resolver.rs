@@ -555,7 +555,7 @@ mod tests {
     fn lists_the_first_names_that_fit_in_a_message_and_notes_how_many() {
         let mut resolver = DeviceStubResolver::default();
         resolver.handle_query(
-            &query("all-devices.firezone.network", dns_types::RecordType::PTR).with_edns(),
+            &query("all-devices.firezone.network", dns_types::RecordType::PTR).with_edns(1232),
             LOCAL,
             REMOTE,
             dns::Transport::Tcp,

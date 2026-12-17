@@ -214,7 +214,7 @@ impl RealClient {
             query_id,
             upstream,
             dns_transport,
-            false,
+            None,
         )
     }
 
@@ -225,7 +225,7 @@ impl RealClient {
         query_id: u16,
         upstream: dns::Upstream,
         dns_transport: DnsTransport,
-        edns: bool,
+        edns: Option<u16>,
     ) {
         let Some(sentinel) = self.dns_by_sentinel.sentinel_by_upstream(&upstream) else {
             tracing::error!(%upstream, "Unknown DNS server");
@@ -240,7 +240,10 @@ impl RealClient {
             .expect("tunnel should be initialised");
 
         let query = Query::new(domain, r_type).with_id(query_id);
-        let query = if edns { query.with_edns() } else { query };
+        let query = match edns {
+            Some(udp_payload_size) => query.with_edns(udp_payload_size),
+            None => query,
+        };
 
         match dns_transport {
             DnsTransport::Udp { local_port } => {

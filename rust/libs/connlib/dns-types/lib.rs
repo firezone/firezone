@@ -127,8 +127,8 @@ impl Query {
         self
     }
 
-    /// Adds an OPT record, as resolvers that support EDNS do.
-    pub fn with_edns(self) -> Self {
+    /// Adds an OPT record that advertises `udp_payload_size`, as resolvers that support EDNS do.
+    pub fn with_edns(self, udp_payload_size: u16) -> Self {
         let mut builder = MessageBuilder::new_vec();
         *builder.header_mut() = self.inner.header();
 
@@ -139,7 +139,10 @@ impl Query {
 
         let mut builder = builder.additional();
         builder
-            .opt(|_| Ok(()))
+            .opt(|opt| {
+                opt.set_udp_payload_size(udp_payload_size);
+                Ok(())
+            })
             .expect("Vec-backed message builder never fails");
 
         Self {
@@ -722,26 +725,13 @@ mod tests {
     fn max_udp_response_len_follows_edns() {
         let domain = DomainName::vec_from_str("example.com").unwrap();
 
-        let query_with_payload_size = |size: u16| {
-            let mut builder = MessageBuilder::new_vec().question();
-            builder.push((domain.clone(), RecordType::A)).unwrap();
-            let mut builder = builder.additional();
-            builder
-                .opt(|opt| {
-                    opt.set_udp_payload_size(size);
-                    Ok(())
-                })
-                .unwrap();
-
-            Query::parse(builder.as_slice()).unwrap()
-        };
-
+        let query = Query::new(domain, RecordType::A);
         let max_len = |query: Query| query.max_udp_response_len().get();
 
-        assert_eq!(max_len(Query::new(domain.clone(), RecordType::A)), 512);
-        assert_eq!(max_len(query_with_payload_size(0)), 512);
-        assert_eq!(max_len(query_with_payload_size(1000)), 1000);
-        assert_eq!(max_len(query_with_payload_size(4096)), MAX_UDP_PAYLOAD);
+        assert_eq!(max_len(query.clone()), 512);
+        assert_eq!(max_len(query.clone().with_edns(0)), 512);
+        assert_eq!(max_len(query.clone().with_edns(1000)), 1000);
+        assert_eq!(max_len(query.with_edns(4096)), MAX_UDP_PAYLOAD);
     }
 
     #[test]
