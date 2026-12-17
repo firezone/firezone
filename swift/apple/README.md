@@ -122,23 +122,22 @@ for two kinds of messages.
   [ProviderMessageHandler](FirezoneNetworkExtension/ProviderMessageHandler.swift)
   replies with the current resource list.
 - **Updates go to the app or CLI.** When the portal sends a new list, the
-  adapter passes `TunnelUpdate.resources` to `TunnelUpdateDelivery`. The app
-  receives it through `IPCClient.tunnelUpdates(session:)`. Session details and
-  log-streaming changes travel independently.
+  adapter publishes `TunnelUpdate.resources`. The app receives it through
+  `IPCClient.tunnelUpdates(session:)`. Session details and log-streaming
+  changes travel independently.
 
-On macOS, [TunnelXPCListener](FirezoneKit/Sources/FirezoneKit/Helpers/TunnelXPC.swift)
-accepts a connection from each app or CLI process. The extension shares one
-[XPCUpdateBroadcaster](FirezoneKit/Sources/FirezoneKit/Helpers/XPCUpdateBroadcaster.swift)
-across those connections. Each new subscriber gets current values first, then
-live changes. A resource connection failure goes only to current subscribers.
+On macOS, the system extension outlives VPN sessions and serves the app of
+every logged-in user as well as the CLI. Its
+[TunnelXPCServer](FirezoneKit/Sources/FirezoneKit/Helpers/TunnelXPC.swift)
+accepts a connection from each of those processes. A connection that subscribes
+gets the adapter's current values first, then live changes. A resource
+connection failure goes only to current subscribers.
 
-On iOS, the extension records changes in
-[PendingTunnelUpdates](FirezoneKit/Sources/FirezoneKit/Helpers/PendingTunnelUpdates.swift)
-and posts a Darwin notification. The app receives a `ProviderReadTrigger` and
-reads pending updates through NetworkExtension. The notification itself
-carries no account or resource data.
-The app requests all current values when it subscribes or returns to the
-foreground. Unread resource failures expire after 15 seconds.
+An iOS app extension can only answer the app. The adapter therefore posts a
+Darwin notification, which carries no account or resource data, and the app
+reads the current values through NetworkExtension. It also reads when it
+subscribes and when it returns to the foreground. Each read includes the
+resource failures the app has not seen yet. They expire after 15 seconds.
 
 ### IDE
 
