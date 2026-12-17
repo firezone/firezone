@@ -25,6 +25,7 @@ mod cache;
 mod client;
 mod conn_track;
 pub mod dns;
+mod dropped_packet;
 mod expiring_map;
 mod filter_engine;
 mod gateway;
@@ -39,7 +40,6 @@ mod portal_connection;
 mod proptest;
 mod routing_table;
 mod unique_packet_buffer;
-pub mod unroutable_packet;
 
 pub const IPV4_TUNNEL: Ipv4Network = match Ipv4Network::new(Ipv4Addr::new(100, 64, 0, 0), 11) {
     Ok(n) => n,
@@ -57,8 +57,7 @@ pub use dns::DnsResourceRecord;
 pub use gateway::{GatewayState, ResolveDnsRequest, SiteDnsQuery};
 #[cfg(feature = "malicious-behaviour")]
 pub use malicious_behaviour::{Guard as MaliciousBehaviourGuard, MaliciousBehaviour};
-pub use otel_instruments::{DropReason, ResetReason};
-pub use unroutable_packet::UnroutablePacket;
+pub use otel_instruments::{DropReason, DroppedPacket, ResetReason};
 
 // TODO: Evaluate moving the data types shared by `tunnel-proto`, `tunnel`, and
 // their consumers into `connlib-model` so this crate can expose only the
@@ -162,10 +161,6 @@ pub(crate) struct NotClientIp(IpAddr);
 #[derive(Debug, thiserror::Error)]
 #[error("Traffic to/from this resource IP is not allowed: {0}")]
 pub(crate) struct NotAllowedResource(IpAddr);
-
-#[derive(Debug, thiserror::Error)]
-#[error("Failed to decapsulate '{0}' packet")]
-pub struct FailedToDecapsulate(packet_kind::Kind);
 
 pub fn is_peer(dst: IpAddr) -> bool {
     match dst {
