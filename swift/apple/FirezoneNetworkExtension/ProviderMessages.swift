@@ -150,12 +150,12 @@ final class ProviderMessages: Sendable {
   private func nextLogChunk() throws -> Data? {
     try archive.withLockUnchecked { current in
       guard let folder = SharedAccess.logFolderURL else { return nil }
-      let archive = current ?? TunnelLogArchive(source: folder)
-      if current == nil { try archive.archive() }
+      let archive = try current ?? TunnelLogArchive(source: folder)
       current = nil
-      let (chunk, done) = try archive.readChunk()
-      if !done { current = archive }
-      return chunk
+      let chunk = try archive.readChunk()
+      let data = try PropertyListEncoder().encode(chunk)
+      if !chunk.done { current = archive }
+      return data
     }
   }
 }

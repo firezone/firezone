@@ -169,6 +169,14 @@ public final class Store: ObservableObject {
       do { try await WebAuthSession.signIn(store: self) } catch { Log.error(error) }
     }
 
+    #if os(iOS)
+      NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+        .sink { [weak self] _ in
+          Task { @MainActor in await self?.drainFlowLogs() }
+        }
+        .store(in: &cancellables)
+    #endif
+
     // Another process can replace the VPN profile, including the session that sends status changes.
     NotificationCenter.default.publisher(for: .NEVPNConfigurationChange)
       .sink { [weak self] _ in
@@ -305,6 +313,10 @@ public final class Store: ObservableObject {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
 
+    #if os(iOS)
+      Task { await drainFlowLogs() }
+    #endif
+
     let statusStream = session.statusUpdates()
 
     vpnStatusTask = CancellableTask { [weak self] in
@@ -314,11 +326,6 @@ public final class Store: ObservableObject {
         }
       }
     }
-
-    #if os(iOS)
-      observeForegroundForFlowLogDrain()
-      Task { await drainFlowLogs() }
-    #endif
 
     // Handle initial status to ensure resources start loading if already connected
     try await handleVPNStatusChange(newVPNStatus: session.status)
@@ -412,8 +419,9 @@ public final class Store: ObservableObject {
         Log.debug("Startup: loadDeviceTrustCertificateSummary")
         await loadDeviceTrustCertificateSummary()
         #if os(macOS)
-          Log.debug("Startup: drainFlowLogsOnLaunch")
-          await drainFlowLogsOnLaunch()
+          if vpnStatus == nil, vpnConfigurationManager?.session()?.status == .disconnected {
+            await drainFlowLogs()
+          }
         #endif
         Log.debug("Startup: setupTunnelObservers")
         try await setupTunnelObservers()
@@ -893,16 +901,6 @@ public final class Store: ObservableObject {
     Log.setStreamingActive(false)
   }
 
-  #if os(iOS)
-    private func observeForegroundForFlowLogDrain() {
-      NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
-        .sink { [weak self] _ in
-          Task { @MainActor in await self?.drainFlowLogs() }
-        }
-        .store(in: &cancellables)
-    }
-  #endif
-
   /// Nudges the provider to run a best-effort flow-log upload pass.
   private func drainFlowLogs() async {
     guard let session = try? manager().session() else { return }
@@ -912,17 +910,6 @@ public final class Store: ObservableObject {
       Log.debug("Failed to nudge flow-log uploader: \(error)")
     }
   }
-
-  #if os(macOS)
-    private func drainFlowLogsOnLaunch() async {
-      guard vpnStatus == nil,
-        let session = try? manager().session(),
-        session.status == .disconnected
-      else { return }
-
-      await drainFlowLogs()
-    }
-  #endif
 
   private func apply(_ update: TunnelUpdate) async {
     guard vpnStatus == .connected else { return }
