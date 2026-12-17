@@ -684,31 +684,29 @@ mod tests {
     }
 
     #[test]
-    fn compresses_names_in_response() {
-        let name = |n: &str| DomainName::vec_from_str(n).unwrap();
-        let query = Query::new(name("portal.example.com"), RecordType::A);
-        let records: Vec<OwnedRecord> = vec![
-            (
-                name("portal.example.com"),
-                60,
-                OwnedRecordData::Cname(domain::rdata::Cname::new(name("node-1.cdn.example.com"))),
-            )
-                .into(),
-            (
-                name("node-1.cdn.example.com"),
+    fn long_cname_chain_fits_in_512_bytes() {
+        let hop = |i: usize| DomainName::vec_from_str(&format!("hop-{i}.cdn.example.com")).unwrap();
+        let records = (0..10)
+            .map(|i| {
+                let cname = OwnedRecordData::Cname(domain::rdata::Cname::new(hop(i + 1)));
+
+                OwnedRecord::from((hop(i), 60, cname))
+            })
+            .chain([OwnedRecord::from((
+                hop(10),
                 60,
                 records::a(Ipv4Addr::new(192, 0, 2, 1)),
-            )
-                .into(),
-        ];
+            ))])
+            .collect::<Vec<_>>();
 
-        let bytes = ResponseBuilder::for_query(&query, ResponseCode::NOERROR)
-            .with_records(records.clone())
-            .build()
-            .into_bytes(u16::MAX);
+        let bytes =
+            ResponseBuilder::for_query(&Query::new(hop(0), RecordType::A), ResponseCode::NOERROR)
+                .with_records(records.clone())
+                .build()
+                .into_bytes(512);
 
-        assert_eq!(bytes.len(), 77);
         let parsed = Response::parse(&bytes).unwrap();
+        assert!(!parsed.truncated());
         assert_eq!(
             parsed
                 .records()
