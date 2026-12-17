@@ -64,7 +64,21 @@ defmodule PortalWeb.Settings.Authentication do
     {:ok,
      socket
      |> init_if_connected()
+     |> Reauthentication.require_recent_sign_in(
+       live_actions: [:select_type, :new, :edit],
+       events: &changes_provider?/3
+     )
      |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)}
+  end
+
+  defp changes_provider?("request_confirm", %{"action" => action}, _socket),
+    do: action in ["toggle", "delete"]
+
+  defp changes_provider?(event, _params, _socket) do
+    event in ~w[
+      submit_provider delete_provider toggle_provider set_default_provider
+      clear_default_provider default_provider_save
+    ]
   end
 
   # New Auth Provider
@@ -1998,6 +2012,10 @@ defmodule PortalWeb.Settings.Authentication do
      |> init()
      |> put_flash(:success, "Authentication provider saved successfully.")
      |> push_patch(to: ~p"/#{socket.assigns.account}/settings/authentication")}
+  end
+
+  defp handle_submit({:error, :reauthentication_required}, socket) do
+    {:noreply, Reauthentication.redirect_to_sign_in(socket)}
   end
 
   defp handle_submit({:error, changeset}, socket) do

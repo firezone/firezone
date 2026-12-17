@@ -57,8 +57,18 @@ defmodule PortalWeb.Settings.DirectorySync do
     {:ok,
      socket
      |> init_if_connected()
+     |> Reauthentication.require_recent_sign_in(
+       live_actions: [:select_type, :new, :edit],
+       events: &changes_directory?/3
+     )
      |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)}
   end
+
+  defp changes_directory?("request_confirm", %{"action" => action}, _socket),
+    do: action in ["toggle", "delete"]
+
+  defp changes_directory?(event, _params, _socket),
+    do: event in ~w[submit_directory delete_directory toggle_directory reverify_webhook]
 
   defp refresh_hook_directory(%{assigns: %{live_action: :hook, directory: directory}} = socket) do
     case Database.reload(directory, socket.assigns.subject) do
@@ -2401,6 +2411,10 @@ defmodule PortalWeb.Settings.DirectorySync do
      |> init()
      |> put_flash(:success, "Directory saved successfully.")
      |> push_patch(to: ~p"/#{socket.assigns.account}/settings/directory_sync")}
+  end
+
+  defp handle_submit({:error, :reauthentication_required}, socket) do
+    {:noreply, Reauthentication.redirect_to_sign_in(socket)}
   end
 
   defp handle_submit({:error, changeset}, socket) do

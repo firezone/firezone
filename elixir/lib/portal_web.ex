@@ -57,6 +57,7 @@ defmodule PortalWeb do
         layout: Keyword.get(unquote(opts), :layout, {PortalWeb.Layouts, :app})
 
       alias PortalWeb.LiveTable
+      alias PortalWeb.Reauthentication
 
       unquote(html_helpers())
 
@@ -73,6 +74,8 @@ defmodule PortalWeb do
   def live_component do
     quote do
       use Phoenix.LiveComponent
+
+      alias PortalWeb.Reauthentication
 
       unquote(html_helpers())
     end

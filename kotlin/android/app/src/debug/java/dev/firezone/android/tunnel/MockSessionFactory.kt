@@ -7,6 +7,7 @@ import uniffi.connlib.ClientTlsIdentity
 import uniffi.connlib.Event
 import uniffi.connlib.EventStream
 import uniffi.connlib.NoHandle
+import uniffi.connlib.ResetReason
 
 /**
  * Plays connlib for a debug launch: it reports the deployment the screenshot fixtures describe and
@@ -40,7 +41,7 @@ private class MockSession : TunnelSession {
         events.close()
     }
 
-    override fun reset(reason: String) = Unit
+    override fun reset(reason: ResetReason) = Unit
 
     override fun setAdditionalHostCandidates(ips: List<String>) = Unit
 
