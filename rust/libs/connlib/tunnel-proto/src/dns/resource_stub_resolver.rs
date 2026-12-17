@@ -77,8 +77,8 @@ pub struct ResourceStubResolver {
         ),
         FastRandomState,
     >,
-    /// How many entries of `fqdn_to_ips` are assigned to each resource.
-    assignment_counts: HashMap<ResourceId, u64>,
+    /// How many domains in `fqdn_to_ips` are assigned to each resource.
+    num_domains: HashMap<ResourceId, u64>,
     /// Only ever advanced so that an id is never reused for a different domain.
     next_domain_id: DnsResourceDomainId,
     ips_to_fqdn: HashMap<IpAddr, dns_types::DomainName>,
@@ -216,7 +216,7 @@ impl ResourceStubResolver {
     pub(crate) fn new(records: BTreeSet<DnsResourceRecord>) -> Self {
         let mut ips_to_fqdn = HashMap::default();
         let mut fqdn_to_ips = HashMap::default();
-        let mut assignment_counts = HashMap::<_, u64>::default();
+        let mut num_domains = HashMap::<_, u64>::default();
         let mut next_domain_id = DnsResourceDomainId::default();
         let mut ip_provider = IpProvider::for_resources();
 
@@ -241,7 +241,7 @@ impl ResourceStubResolver {
                 };
 
                 for (_, rid) in &record.resources {
-                    *assignment_counts.entry(*rid).or_default() += 1;
+                    *num_domains.entry(*rid).or_default() += 1;
                 }
 
                 fqdn_to_ips.insert(
@@ -253,7 +253,7 @@ impl ResourceStubResolver {
 
         ResourceStubResolver {
             fqdn_to_ips,
-            assignment_counts,
+            num_domains,
             next_domain_id,
             ips_to_fqdn,
             ip_provider,
@@ -328,7 +328,7 @@ impl ResourceStubResolver {
             for (_, rid) in resources.extract_if(.., |(pattern, rid)| {
                 *rid == id && pattern != &resource.pattern
             }) {
-                if let Entry::Occupied(mut count) = self.assignment_counts.entry(rid) {
+                if let Entry::Occupied(mut count) = self.num_domains.entry(rid) {
                     *count.get_mut() -= 1;
 
                     if *count.get() == 0 {
@@ -448,7 +448,7 @@ impl ResourceStubResolver {
                 records_changed |= is_new;
 
                 if is_new {
-                    *self.assignment_counts.entry(resource.id).or_default() += 1;
+                    *self.num_domains.entry(resource.id).or_default() += 1;
                 }
 
                 is_new.then(|| DnsResourceRoute {
@@ -618,7 +618,7 @@ impl ResourceStubResolver {
 
         Some(RecordStats {
             age: now.duration_since(*created_at),
-            count: self.assignment_counts.get(&rid).copied().unwrap_or(0),
+            count: self.num_domains.get(&rid).copied().unwrap_or(0),
             match_kind,
         })
     }
