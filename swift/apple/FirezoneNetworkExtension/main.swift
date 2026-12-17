@@ -9,7 +9,7 @@ import Foundation
 import NetworkExtension
 
 PacketTunnelProvider.prepareProcess()
-let tunnelListener = TunnelXPCListener(updates: XPCTunnelService.shared.updates) {
+let tunnelListener = TunnelXPCListener(updates: TunnelService.shared.updates) {
   ProviderMessages()
 }
 

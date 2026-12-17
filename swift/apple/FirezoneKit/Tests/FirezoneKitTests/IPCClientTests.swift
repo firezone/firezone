@@ -86,70 +86,31 @@ struct IPCClientTests {
       try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == signInSettings)
   }
 
-  @Test("Polling decodes state and notifications from one response")
-  func pollUpdates() async throws {
-    let previousHash = Data([0x01, 0x02])
-    let stateChange = try #require(
-      try ConnlibState.makeIfChanged(
-        resources: nil,
-        isLogStreamingActive: false,
-        comparedTo: previousHash
-      )
-    )
-    let response = StatePollResponse(
-      stateChange: stateChange,
-      notifications: [UnreachableResource(resourceId: "resource-1", reason: .offline)]
-    )
-    var sentMessages: [ProviderMessage] = []
-    let transport = ProviderMessageTransport { data, reply in
-      sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: data))
-      reply(try PropertyListEncoder().encode(response))
-    }
-    let decoded = try await transport.snapshot(since: previousHash)
-
-    #expect(decoded.stateHash == stateChange.hash)
-    #expect(decoded.notifications == response.notifications)
-    #expect(sentMessages.count == 1)
-    guard case .pollUpdates(let request) = sentMessages[0] else {
-      Issue.record("Expected a pollUpdates message")
-      return
-    }
-    #expect(request.stateHash == previousHash)
-  }
-
-  @Test(
-    "The provider stream polls with the last hash and delivers notification-only updates",
-    .timeLimit(.minutes(1)))
-  func providerStream() async throws {
-    let change = try #require(
-      try ConnlibState.makeIfChanged(
-        resources: [], isLogStreamingActive: false, actorName: "Jane", comparedTo: Data()))
-    let alert = UnreachableResource(resourceId: "resource", reason: .offline)
-    var hashes: [Data] = []
-    let transport = ProviderMessageTransport { data, reply in
-      let message = try PropertyListDecoder().decode(ProviderMessage.self, from: data)
-      guard case .pollUpdates(let request) = message else {
-        Issue.record("Expected a state request")
-        return reply(nil)
+  #if os(iOS)
+    @Test("The app reads changes on demand and refreshes current values on resume")
+    func providerStream() async throws {
+      var requests: [ProviderMessage] = []
+      let transport = ProviderMessageTransport { data, reply in
+        let message = try PropertyListDecoder().decode(ProviderMessage.self, from: data)
+        requests.append(message)
+        reply(try PropertyListEncoder().encode([TunnelUpdate.logStreaming(true)]))
       }
-      hashes.append(request.stateHash)
-      let response =
-        hashes.count == 1
-        ? StatePollResponse(stateChange: change, notifications: [])
-        : StatePollResponse(stateChange: nil, notifications: [alert])
-      reply(try PropertyListEncoder().encode(response))
+      let changes = AsyncStream<TunnelChange> { stream in
+        stream.yield(.refresh)
+        stream.yield(.changed)
+        stream.yield(.refresh)
+        stream.finish()
+      }
+      var events: [TunnelUpdate] = []
+      for await event in transport.updates(on: changes) { events.append(event) }
+      #expect(events == Array(repeating: .logStreaming(true), count: 3))
+      #expect(
+        requests == [
+          .getUpdates(includeCurrent: true), .getUpdates(includeCurrent: false),
+          .getUpdates(includeCurrent: true),
+        ])
     }
-    var stream = transport.stateUpdates().makeAsyncIterator()
-    let session = await stream.next()
-    let resources = await stream.next()
-    let streaming = await stream.next()
-    let notification = await stream.next()
-    #expect(session == .session(.connected(accountSlug: nil, actorName: "Jane")))
-    #expect(resources == .resources(.loaded([])))
-    #expect(streaming == .logStreaming(false))
-    #expect(notification == .unreachable(alert))
-    #expect(hashes == [Data(), change.hash])
-  }
+  #endif
 
   @Test("status returns what the extension said")
   func statusReturnsTheExtensionsAnswer() async throws {
@@ -259,7 +220,7 @@ struct IPCClientTests {
     #expect(session.startTunnelCallCount == 0)
   }
 
-  @Test("The client leaves status retries to the transport")
+  @Test("An empty status reply fails after one request")
   func statusDoesNotRetry() async {
     let session = RecordingTunnelSession(status: .disconnected)
     await #expect(throws: IPCClient.Error.self) {

@@ -90,11 +90,6 @@ extension X509SignatureScheme {
 
 // Loosely inspired from WireGuardAdapter from WireGuardKit
 actor Adapter {
-  private struct PendingUnreachableResource {
-    let resource: UnreachableResource
-    let receivedAt: ContinuousClock.Instant
-  }
-
   /// Command sender for sending commands to the session
   private var commandSender: Sender<SessionCommand>?
 
@@ -183,9 +178,9 @@ actor Adapter {
   private var accountSlug: String?
   private var actorName: String?
 
-  private static let resourceNotificationTTL: Duration = .seconds(15)
-  private var pendingUnreachableResources: [PendingUnreachableResource] = []
-  private let notificationClock = ContinuousClock()
+  #if os(iOS)
+    private var pending = PendingTunnelUpdates()
+  #endif
 
   /// Starting parameters
   private let apiURL: String
@@ -380,8 +375,6 @@ actor Adapter {
 
     // Closing the command channel drops the session, so only do it once connlib has shut down.
     commandSender = nil
-
-    pendingUnreachableResources.removeAll()
   }
 
   /// Whether the portal has named this session yet.
@@ -403,52 +396,20 @@ actor Adapter {
     return .loaded(resources.map(convertResource))
   }
 
-  /// Only the push transport needs the converted payload when an event arrives.
-  private func publish(_ update: @autoclosure () -> TunnelUpdate) {
-    do { try tunnelService?.publish(update(), from: self) } catch { Log.error(error) }
-  }
-
-  private func notify(_ resource: UnreachableResource) {
-    if tunnelService == nil {
-      pendingUnreachableResources.append(
-        PendingUnreachableResource(resource: resource, receivedAt: notificationClock.now))
-    } else {
-      publish(.unreachable(resource))
+  #if os(macOS)
+    private func publish(_ update: TunnelUpdate) {
+      do { try TunnelService.shared.publish(update, from: self) } catch { Log.error(error) }
     }
-  }
-
-  /// Returns state changes and consumes fresh notifications in one UI polling operation.
-  func pollUpdates(_ request: StatePollRequest) -> Data? {
-    do {
-      let stateChange = try ConnlibState.makeIfChanged(
-        resources: resources?.map(convertResource),
-        isLogStreamingActive: Log.isStreamingActive,
-        accountSlug: accountSlug,
-        actorName: actorName,
-        comparedTo: request.stateHash
-      )
-
-      let now = notificationClock.now
-      let notifications = pendingUnreachableResources.compactMap { pending in
-        let age = pending.receivedAt.duration(to: now)
-        return age < Self.resourceNotificationTTL ? pending.resource : nil
-      }
-
-      let response = StatePollResponse(
-        stateChange: stateChange,
-        notifications: notifications
-      )
-      let encodedResponse = try PropertyListEncoder().encode(response)
-
-      // Only consume the mailbox after the complete response has been encoded successfully.
-      pendingUnreachableResources.removeAll()
-
-      return encodedResponse
-    } catch {
-      Log.log("Failed to encode state updates as PropertyList: \(error)")
-      return nil
+  #else
+    private func publish(_ update: TunnelUpdate) {
+      pending.record(update)
+      TunnelChange.post()
     }
-  }
+
+    func takeUpdates(includeCurrent: Bool) throws -> Data {
+      try pending.take(includeCurrent: includeCurrent)
+    }
+  #endif
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
     sendCommand(.reset(reason))
@@ -461,16 +422,13 @@ actor Adapter {
   func setInternetResourceEnabled(_ enabled: Bool) async {
     internetResourceEnabled = enabled
 
-    if !enabled, !pendingUnreachableResources.isEmpty {
-      let internetResourceIds = Set(
-        (resources ?? []).compactMap { resource -> String? in
-          guard case .internet(let internetResource) = resource else { return nil }
-          return internetResource.id
-        })
-      pendingUnreachableResources.removeAll { pending in
-        internetResourceIds.contains(pending.resource.resourceId)
+    #if os(iOS)
+      if !enabled {
+        for case .internet(let internet) in resources ?? [] {
+          pending.discardAlerts(for: internet.id)
+        }
       }
-    }
+    #endif
 
     sendCommand(.setInternetResourceState(enabled))
   }
@@ -622,10 +580,10 @@ actor Adapter {
       providerCommandSender.send(.cancelWithError(sendableError))
 
     case .allGatewaysOffline(let resourceId):
-      notify(UnreachableResource(resourceId: resourceId, reason: .offline))
+      publish(.unreachable(UnreachableResource(resourceId: resourceId, reason: .offline)))
 
     case .gatewayVersionMismatch(let resourceId):
-      notify(UnreachableResource(resourceId: resourceId, reason: .versionMismatch))
+      publish(.unreachable(UnreachableResource(resourceId: resourceId, reason: .versionMismatch)))
     }
   }
 

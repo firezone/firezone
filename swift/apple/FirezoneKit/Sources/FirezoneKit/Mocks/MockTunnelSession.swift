@@ -122,7 +122,7 @@
       messages.append(message)
 
       switch message {
-      case .pollUpdates:
+      case .getUpdates:
         // The mock delivers changes directly through stateUpdates().
         return nil
       case .getResources:

@@ -182,7 +182,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // Store adapter reference so it's accessible to stopTunnel()
     self.adapter = adapter
-    tunnelService?.attach(adapter)
+    TunnelService.attach(adapter)
 
     // Start command consumer loop
     let handler = PacketTunnelProviderActorBridge(self)
@@ -203,7 +203,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         if needsTokenSave { PacketTunnelProvider.handleTokenSave(token) }
         completionHandler(nil)
       } catch {
-        tunnelService?.detach(adapter)
+        TunnelService.detach(adapter)
         Log.error(error)
         completionHandler(error)
       }
@@ -255,7 +255,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // handles both connlib-initiated and user-initiated stops
     let adapter = self.adapter
-    if let adapter { tunnelService?.detach(adapter) }
+    if let adapter { TunnelService.detach(adapter) }
     Task { @Sendable in
       await adapter?.stop()
       completionHandler()

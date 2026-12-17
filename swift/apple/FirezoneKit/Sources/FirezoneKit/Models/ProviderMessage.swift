@@ -7,8 +7,8 @@
 
 import Foundation
 
-public enum ProviderMessage: Codable {
-  case pollUpdates(StatePollRequest)
+public enum ProviderMessage: Codable, Equatable, Sendable {
+  case getUpdates(includeCurrent: Bool)
   case setInternetResourceEnabled(Bool)
   case setLogFilter(String)
   case setAdditionalHostCandidates([String])
@@ -29,7 +29,7 @@ public enum ProviderMessage: Codable {
   }
 
   enum MessageType: String, Codable {
-    case pollUpdates
+    case getUpdates
     case setInternetResourceEnabled
     case setLogFilter
     case setAdditionalHostCandidates
@@ -49,9 +49,8 @@ public enum ProviderMessage: Codable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     let type = try container.decode(MessageType.self, forKey: .type)
     switch type {
-    case .pollUpdates:
-      let value = try container.decode(StatePollRequest.self, forKey: .value)
-      self = .pollUpdates(value)
+    case .getUpdates:
+      self = .getUpdates(includeCurrent: try container.decode(Bool.self, forKey: .value))
     case .setInternetResourceEnabled:
       let value = try container.decode(Bool.self, forKey: .value)
       self = .setInternetResourceEnabled(value)
@@ -88,8 +87,8 @@ public enum ProviderMessage: Codable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     switch self {
-    case .pollUpdates(let value):
-      try container.encode(MessageType.pollUpdates, forKey: .type)
+    case .getUpdates(let value):
+      try container.encode(MessageType.getUpdates, forKey: .type)
       try container.encode(value, forKey: .value)
     case .setInternetResourceEnabled(let value):
       try container.encode(MessageType.setInternetResourceEnabled, forKey: .type)

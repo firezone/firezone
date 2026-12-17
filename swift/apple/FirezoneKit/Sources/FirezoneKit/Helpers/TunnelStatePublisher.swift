@@ -4,8 +4,9 @@
 //  LICENSE: Apache-2.0
 //
 
+import Foundation
+
 #if os(macOS)
-  import Foundation
   import os
 
   /// Registration, initial snapshot and subsequent sends are ordered together.
@@ -25,9 +26,7 @@
 
     private struct State {
       var clients: [UUID: Client] = [:]
-      var session: Data?
-      var resources: Data?
-      var logStreaming: Data?
+      var latest: [TunnelUpdate.Field: Data] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
@@ -45,31 +44,61 @@
       state.withLockUnchecked { state in
         state.clients[id]?.subscription = token
         guard token != nil, let client = state.clients[id] else { return }
-        if let session = state.session { client.send(session) }
-        if let resources = state.resources { client.send(resources) }
-        if let logStreaming = state.logStreaming { client.send(logStreaming) }
+        for field in TunnelUpdate.Field.allCases {
+          if let data = state.latest[field] { client.send(data) }
+        }
       }
     }
 
     public func reset() {
-      state.withLockUnchecked { state in
-        state.session = nil
-        state.resources = nil
-        state.logStreaming = nil
-      }
+      state.withLockUnchecked { $0.latest.removeAll() }
     }
 
     public func publish(_ update: TunnelUpdate) throws {
       let data = try PropertyListEncoder().encode(update)
       state.withLockUnchecked { state in
-        switch update {
-        case .session: state.session = data
-        case .resources: state.resources = data
-        case .logStreaming: state.logStreaming = data
-        case .unreachable: break
-        }
+        if let field = update.field { state.latest[field] = data }
         for client in state.clients.values { client.send(data) }
       }
+    }
+  }
+#else
+  /// Darwin notifications can coalesce. Keep the newest value per field and
+  /// deduplicate short-lived alerts until the app reads them.
+  public struct PendingTunnelUpdates: Sendable {
+    private var latest: [TunnelUpdate.Field: TunnelUpdate] = [:]
+    private var changed: Set<TunnelUpdate.Field> = []
+    private var alerts: [UnreachableResource: ContinuousClock.Instant] = [:]
+
+    public init() {}
+
+    public mutating func record(_ update: TunnelUpdate, now: ContinuousClock.Instant = .now) {
+      if let field = update.field {
+        latest[field] = update
+        changed.insert(field)
+      } else if case .unreachable(let resource) = update {
+        alerts = alerts.filter { $0.value > now }
+        alerts[resource] = now + .seconds(15)
+      }
+    }
+
+    public mutating func discardAlerts(for resourceId: String) {
+      alerts = alerts.filter { $0.key.resourceId != resourceId }
+    }
+
+    public mutating func take(includeCurrent: Bool, now: ContinuousClock.Instant = .now) throws
+      -> Data
+    {
+      var updates = TunnelUpdate.Field.allCases.compactMap { field in
+        includeCurrent || changed.contains(field) ? latest[field] : nil
+      }
+      for (resource, expiry) in alerts where expiry > now {
+        updates.append(.unreachable(resource))
+      }
+      let data = try PropertyListEncoder().encode(updates)
+      changed.removeAll()
+      alerts.removeAll()
+      return data
     }
   }
 #endif

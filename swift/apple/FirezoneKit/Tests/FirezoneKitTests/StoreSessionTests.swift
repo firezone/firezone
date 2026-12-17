@@ -109,18 +109,6 @@
         return false
       }
 
-      app.tunnel.resources = [Self.engineeringWiki]
-
-      try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
-    }
-
-    @Test("A connected app receives changes without sending a state poll")
-    func receivesPushedState() async throws {
-      let app = try await signedOut()
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
-
       app.tunnel.actorName = "Jane"
       try await waitUntil { app.store.actorName == "Jane" }
       app.tunnel.resources = [Self.engineeringWiki]
@@ -131,11 +119,8 @@
       try await waitUntil { app.store.actorName == "Alex" }
       #expect(app.store.resourceList.asArray() == [Self.engineeringWiki])
 
-      let polled = app.tunnel.messages.contains {
-        if case .pollUpdates = $0 { return true }
-        return false
-      }
-      #expect(!polled)
+      #expect(!app.tunnel.messages.contains(.getUpdates(includeCurrent: true)))
+      #expect(!app.tunnel.messages.contains(.getUpdates(includeCurrent: false)))
     }
 
     @Test("enabling the Internet Resource reaches the tunnel")
