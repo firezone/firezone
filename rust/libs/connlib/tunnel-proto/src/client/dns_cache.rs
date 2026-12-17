@@ -263,7 +263,9 @@ mod tests {
             .build();
         cache.insert(domain, &response, T0);
 
-        let with_edns = cache.try_answer(&query.clone().with_edns(), T0).unwrap();
+        let with_edns = cache
+            .try_answer(&query.clone().with_edns(1232), T0)
+            .unwrap();
         let without_edns = cache.try_answer(&query, T0).unwrap();
 
         assert_eq!(on_the_wire(with_edns).note(), Some("Lists 1 of 2 names"));
@@ -296,6 +298,6 @@ mod tests {
     }
 
     fn on_the_wire(response: Response) -> Response {
-        Response::parse(&response.into_bytes(u16::MAX)).unwrap()
+        Response::parse(&response.into_tcp_bytes()).unwrap()
     }
 }

@@ -15,6 +15,7 @@ use domain::{
     dep::octseq::OctetsInto,
     rdata::AllRecordData,
 };
+use ip_packet::MAX_UDP_PAYLOAD;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -29,6 +30,19 @@ pub mod prelude {
 pub const MAX_NAME_LEN: usize = domain::base::Name::MAX_LEN;
 
 pub type RecordType = domain::base::iana::Rtype;
+
+/// The largest UDP response the sender of a query accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxUdpResponseLen(u16);
+
+impl MaxUdpResponseLen {
+    /// The limit for queries without EDNS (RFC 1035).
+    pub const MIN: Self = Self(512);
+
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
 
 pub type DomainNameRef<'a> = domain::base::Name<&'a [u8]>;
 pub type Record<'a> =
@@ -113,8 +127,8 @@ impl Query {
         self
     }
 
-    /// Adds an OPT record, as resolvers that support EDNS do.
-    pub fn with_edns(self) -> Self {
+    /// Adds an OPT record that advertises `udp_payload_size`, as resolvers that support EDNS do.
+    pub fn with_edns(self, udp_payload_size: u16) -> Self {
         let mut builder = MessageBuilder::new_vec();
         *builder.header_mut() = self.inner.header();
 
@@ -125,7 +139,10 @@ impl Query {
 
         let mut builder = builder.additional();
         builder
-            .opt(|_| Ok(()))
+            .opt(|opt| {
+                opt.set_udp_payload_size(udp_payload_size);
+                Ok(())
+            })
             .expect("Vec-backed message builder never fails");
 
         Self {
@@ -143,6 +160,21 @@ impl Query {
 
     pub fn qtype(&self) -> RecordType {
         self.question().qtype()
+    }
+
+    /// The largest UDP response the sender of this query accepts.
+    ///
+    /// That is 512 bytes without EDNS (RFC 1035) and the advertised UDP payload size, but at least 512 bytes, with it (RFC 6891).
+    /// It is capped at [`MAX_UDP_PAYLOAD`], the most we can send through the tunnel.
+    pub fn max_udp_response_len(&self) -> MaxUdpResponseLen {
+        let Some(opt) = self.inner.opt() else {
+            return MaxUdpResponseLen::MIN;
+        };
+
+        MaxUdpResponseLen(
+            opt.udp_payload_size()
+                .clamp(MaxUdpResponseLen::MIN.0, MAX_UDP_PAYLOAD),
+        )
     }
 
     pub fn is_standard_query(&self) -> bool {
@@ -320,11 +352,19 @@ impl Response {
         })
     }
 
-    /// Serializes this response into a byte slice.
+    /// Serializes this response for sending over UDP.
     ///
-    /// The `max_len` parameter specifies the maximum size of the payload.
     /// In case the payload is bigger than `max_len`, it will be truncated and the TC bit in the header will be set.
-    pub fn into_bytes(mut self, max_len: u16) -> Vec<u8> {
+    pub fn into_udp_bytes(self, max_len: MaxUdpResponseLen) -> Vec<u8> {
+        self.into_bytes(max_len.0)
+    }
+
+    /// Serializes this response for sending over TCP or HTTP, truncating it only above 64 KiB.
+    pub fn into_tcp_bytes(self) -> Vec<u8> {
+        self.into_bytes(u16::MAX)
+    }
+
+    fn into_bytes(mut self, max_len: u16) -> Vec<u8> {
         let qid = self.inner.header().id();
 
         let len = self.inner.as_slice().len();
@@ -678,13 +718,26 @@ mod tests {
             ))
             .build();
 
-        let bytes = response.into_bytes(1000);
+        let bytes = response.into_udp_bytes(MaxUdpResponseLen::MIN);
 
         let parsed_response = Response::parse(&bytes).unwrap();
 
         assert!(parsed_response.truncated());
         assert_eq!(parsed_response.records().count(), 0);
         assert_eq!(parsed_response.domain(), domain);
+    }
+
+    #[test]
+    fn max_udp_response_len_follows_edns() {
+        let domain = DomainName::vec_from_str("example.com").unwrap();
+
+        let query = Query::new(domain, RecordType::A);
+        let max_len = |query: Query| query.max_udp_response_len();
+
+        assert_eq!(max_len(query.clone()), MaxUdpResponseLen::MIN);
+        assert_eq!(max_len(query.clone().with_edns(0)), MaxUdpResponseLen::MIN);
+        assert_eq!(max_len(query.clone().with_edns(1000)).get(), 1000);
+        assert_eq!(max_len(query.with_edns(4096)).get(), MAX_UDP_PAYLOAD);
     }
 
     #[test]
@@ -707,7 +760,7 @@ mod tests {
             ResponseBuilder::for_query(&Query::new(hop(0), RecordType::A), ResponseCode::NOERROR)
                 .with_records(records.clone())
                 .build()
-                .into_bytes(512);
+                .into_udp_bytes(MaxUdpResponseLen::MIN);
 
         let parsed = Response::parse(&bytes).unwrap();
         assert!(!parsed.truncated());

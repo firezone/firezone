@@ -2293,6 +2293,7 @@ dependencies = [
  "domain",
  "hex-literal",
  "http",
+ "ip-packet",
  "serde",
  "thiserror 2.0.21",
  "tracing",
