@@ -13,7 +13,7 @@
   @MainActor
   @Suite("Tunnel XPC", .timeLimit(.minutes(1)))
   struct XPCTransportTests {
-    private struct Echo: TunnelMessageHandler {
+    private struct Echo: XPCRequestHandler {
       func handle(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
         guard let request = try? PropertyListDecoder().decode(ProviderMessage.self, from: message)
         else { return reply(nil) }
@@ -46,40 +46,42 @@
       #expect(opens == 1)
     }
 
-    @Test("Clients get each current value and then only the changes, without replaying alerts")
+    @Test(
+      "Clients get each current value and then only the changes, without replaying resource failures"
+    )
     func multipleClients() async throws {
       let listener = NSXPCListener.anonymous()
-      let updates = TunnelStatePublisher()
-      let service = TunnelXPCListener(listener: listener, updates: updates) { Echo() }
+      let broadcaster = XPCUpdateBroadcaster()
+      let service = TunnelXPCListener(listener: listener, broadcaster: broadcaster) { Echo() }
       defer { withExtendedLifetime(service) { listener.invalidate() } }
 
       let first = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
       let second = XPCTransport { NSXPCConnection(listenerEndpoint: listener.endpoint) }
       let session = TunnelUpdate.session(.connected(accountSlug: "acme", actorName: "Jane"))
-      try updates.publish(session)
-      try updates.publish(.resources(.loading))
-      try updates.publish(.logStreaming(false))
-      var app = first.stateUpdates().makeAsyncIterator()
+      try broadcaster.publish(session)
+      try broadcaster.publish(.resources(.loading))
+      try broadcaster.publish(.logStreaming(false))
+      var app = first.tunnelUpdates().makeAsyncIterator()
       for expected in [session, .resources(.loading), .logStreaming(false)] {
         let event = await app.next()
         #expect(event == expected)
       }
 
-      let alert = UnreachableResource(resourceId: "resource", reason: .offline)
-      try updates.publish(.resources(.loaded([])))
-      try updates.publish(.unreachable(alert))
+      let failure = UnreachableResource(resourceId: "resource", reason: .offline)
+      try broadcaster.publish(.resources(.loaded([])))
+      try broadcaster.publish(.unreachable(failure))
       let resources = await app.next()
       let notification = await app.next()
       #expect(resources == .resources(.loaded([])))
-      #expect(notification == .unreachable(alert))
+      #expect(notification == .unreachable(failure))
 
-      var cli = second.stateUpdates().makeAsyncIterator()
+      var cli = second.tunnelUpdates().makeAsyncIterator()
       for expected in [session, .resources(.loaded([])), .logStreaming(false)] {
         let event = await cli.next()
         #expect(event == expected)
       }
 
-      try updates.publish(.logStreaming(true))
+      try broadcaster.publish(.logStreaming(true))
       let appUpdate = await app.next()
       let cliUpdate = await cli.next()
       #expect(appUpdate == .logStreaming(true))
@@ -89,8 +91,8 @@
     @Test("An invalidated connection resubscribes and gets the current values")
     func reconnect() async throws {
       let listener = NSXPCListener.anonymous()
-      let updates = TunnelStatePublisher()
-      let service = TunnelXPCListener(listener: listener, updates: updates) { Echo() }
+      let broadcaster = XPCUpdateBroadcaster()
+      let service = TunnelXPCListener(listener: listener, broadcaster: broadcaster) { Echo() }
       defer { withExtendedLifetime(service) { listener.invalidate() } }
 
       var connections: [NSXPCConnection] = []
@@ -99,8 +101,8 @@
         connections.append(connection)
         return connection
       }
-      try updates.publish(.resources(.loaded([])))
-      var stream = transport.stateUpdates().makeAsyncIterator()
+      try broadcaster.publish(.resources(.loaded([])))
+      var stream = transport.tunnelUpdates().makeAsyncIterator()
       let initial = await stream.next()
       #expect(initial == .resources(.loaded([])))
 

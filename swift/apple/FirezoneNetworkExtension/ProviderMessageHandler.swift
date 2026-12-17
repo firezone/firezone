@@ -1,5 +1,5 @@
 //
-//  ProviderMessages.swift
+//  ProviderMessageHandler.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
@@ -9,21 +9,22 @@ import Foundation
 import os
 
 #if os(macOS)
-  // The listener lives across sessions. A late stop from a previous session
-  // must not detach its replacement, or keep the old adapter alive.
-  struct TunnelService {
+  /// Routes updates from the active VPN adapter to the process-wide XPC broadcaster.
+  /// The listener outlives individual VPN sessions. Only the attached adapter can
+  /// publish or clear values, even if an earlier session finishes stopping late.
+  struct TunnelUpdateDelivery {
     private struct Session: Sendable {
       weak var adapter: Adapter?
     }
     private static let session = OSAllocatedUnfairLock(initialState: Session())
 
-    static let updates = TunnelStatePublisher()
+    static let broadcaster = XPCUpdateBroadcaster()
 
     static var adapter: Adapter? { session.withLock { $0.adapter } }
 
     static func attach(_ adapter: Adapter) {
       session.withLock {
-        updates.reset()
+        broadcaster.clearCurrentValues()
         $0.adapter = adapter
       }
     }
@@ -32,29 +33,30 @@ import os
       session.withLock {
         guard $0.adapter === adapter else { return }
         $0.adapter = nil
-        updates.reset()
+        broadcaster.clearCurrentValues()
       }
     }
 
     func publish(_ update: TunnelUpdate, from adapter: Adapter) {
       Self.session.withLock {
         guard $0.adapter === adapter else { return }
-        do { try Self.updates.publish(update) } catch { Log.error(error) }
+        do { try Self.broadcaster.publish(update) } catch { Log.error(error) }
       }
     }
 
     // XPC delivers updates immediately and has no pending notifications.
-    func takeUpdates(includeCurrent: Bool) throws -> Data? { nil }
-    func discardAlerts(for resourceId: String) {}
+    func drainPendingUpdates(includeCurrent: Bool) throws -> Data? { nil }
+    func discardResourceFailures(for resourceId: String) {}
   }
 
-  extension ProviderMessages: TunnelMessageHandler {
+  extension ProviderMessageHandler: XPCRequestHandler {
     func handle(_ message: Data, reply: @escaping @Sendable (Data?) -> Void) {
-      handle(message, adapter: TunnelService.adapter, completionHandler: reply)
+      handle(message, adapter: TunnelUpdateDelivery.adapter, completionHandler: reply)
     }
   }
 #else
-  struct TunnelService {
+  /// Each iOS adapter buffers its own updates and signals the app to read them.
+  struct TunnelUpdateDelivery {
     private var pending = PendingTunnelUpdates()
 
     // NetworkExtension routes requests directly to the owning provider.
@@ -63,21 +65,22 @@ import os
 
     mutating func publish(_ update: TunnelUpdate, from adapter: Adapter) {
       pending.record(update)
-      TunnelChange.post()
+      ProviderReadTrigger.signalChangesAvailable()
     }
 
-    mutating func takeUpdates(includeCurrent: Bool) throws -> Data? {
-      try pending.take(includeCurrent: includeCurrent)
+    mutating func drainPendingUpdates(includeCurrent: Bool) throws -> Data? {
+      try pending.drain(includeCurrent: includeCurrent)
     }
 
-    mutating func discardAlerts(for resourceId: String) {
-      pending.discardAlerts(for: resourceId)
+    mutating func discardResourceFailures(for resourceId: String) {
+      pending.discardResourceFailures(for: resourceId)
     }
   }
 #endif
 
-/// Each XPC connection or VPN provider owns its own archive cursor.
-final class ProviderMessages: Sendable {
+/// Answers app and CLI requests on both platforms. Each XPC connection or iOS
+/// provider gets its own handler so concurrent log exports have separate cursors.
+final class ProviderMessageHandler: Sendable {
   private let archive = OSAllocatedUnfairLock<TunnelLogArchive?>(uncheckedState: nil)
 
   func handle(
@@ -119,7 +122,7 @@ final class ProviderMessages: Sendable {
     case .signOut:
       try Token.delete()
     case .getUpdates(let includeCurrent):
-      return try await adapter?.takeUpdates(includeCurrent: includeCurrent)
+      return try await adapter?.drainPendingUpdates(includeCurrent: includeCurrent)
     case .getResources:
       guard let adapter else { return nil }
       return try PropertyListEncoder().encode(await adapter.resources)

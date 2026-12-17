@@ -110,6 +110,36 @@ into /Applications directory.
 PS Don't forget to re-enable SIP afterwards, as it's only needed to change the
 setting, not for the developer mode itself.
 
+### How the app talks to the tunnel
+
+The app and CLI use [IPCClient](FirezoneKit/Sources/FirezoneKit/Helpers/IPCClient.swift).
+NetworkExtension starts and stops the VPN and reports its connection status.
+The session selects an [IPCTransport](FirezoneKit/Sources/FirezoneKit/Protocols/IPCTransport.swift)
+for two kinds of messages.
+
+- **Requests go to the extension.** For example, `firezone resources list` sends
+  `ProviderMessage.getResources`. The extension's
+  [ProviderMessageHandler](FirezoneNetworkExtension/ProviderMessageHandler.swift)
+  replies with the current resource list.
+- **Updates go to the app or CLI.** When the portal sends a new list, the
+  adapter passes `TunnelUpdate.resources` to `TunnelUpdateDelivery`. The app
+  receives it through `IPCClient.tunnelUpdates(session:)`. Session details and
+  log-streaming changes travel independently.
+
+On macOS, [TunnelXPCListener](FirezoneKit/Sources/FirezoneKit/Helpers/TunnelXPC.swift)
+accepts a connection from each app or CLI process. The extension shares one
+[XPCUpdateBroadcaster](FirezoneKit/Sources/FirezoneKit/Helpers/XPCUpdateBroadcaster.swift)
+across those connections. Each new subscriber gets current values first, then
+live changes. A resource connection failure goes only to current subscribers.
+
+On iOS, the extension records changes in
+[PendingTunnelUpdates](FirezoneKit/Sources/FirezoneKit/Helpers/PendingTunnelUpdates.swift)
+and posts a Darwin notification. The app receives a `ProviderReadTrigger` and
+reads pending updates through NetworkExtension. The notification itself
+carries no account or resource data.
+The app requests all current values when it subscribes or returns to the
+foreground. Unread resource failures expire after 15 seconds.
+
 ### IDE
 
 The most obvious and encouraged IDE choice for Firezone macOS/iOS development is
@@ -205,12 +235,11 @@ leaves the tunnel running in the system extension, since it lives there rather
 than in this process. `connect --foreground` instead supervises the tunnel and
 stops it on exit, which is what a launchd service wants. `disconnect` takes the
 tunnel down again, and `sign-out` also drops the stored token. `status`, which
-is what plain `firezone` runs, asks the extension where things stand, waking it
-briefly if the tunnel is down, and repeats what it said: not connected,
-connecting, or signed in to an account as a user. Nothing is inferred from the
-extension failing to answer, and nothing is claimed about a stored token, since
-whether one still works is only known once it is tried. `resources list`, which
-is what plain `resources` runs, prints what the running tunnel can reach.
+is what plain `firezone` runs, asks the extension over XPC without starting the
+tunnel. It reports whether the client is disconnected, connecting, or signed in.
+An unanswered request is an error. Only a sign-in attempt can establish
+whether a stored token still works. `resources list`, which is what plain
+`resources` runs, prints what the running tunnel can reach.
 `internet-resource enable` and `internet-resource disable` switch the Internet
 Resource, writing the choice to the shared VPN profile the way the app's own
 toggle does.

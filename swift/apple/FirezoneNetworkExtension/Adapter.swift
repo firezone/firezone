@@ -171,7 +171,7 @@ actor Adapter {
   /// Internet resource enabled state
   private var internetResourceEnabled: Bool
 
-  private var service = TunnelService()
+  private var updateDelivery = TunnelUpdateDelivery()
   private(set) var resources: ResourceList = .loading
   private(set) var tunnelStatus: TunnelStatus = .connecting
 
@@ -378,11 +378,11 @@ actor Adapter {
   }
 
   private func publish(_ update: TunnelUpdate) {
-    service.publish(update, from: self)
+    updateDelivery.publish(update, from: self)
   }
 
-  func takeUpdates(includeCurrent: Bool) throws -> Data? {
-    try service.takeUpdates(includeCurrent: includeCurrent)
+  func drainPendingUpdates(includeCurrent: Bool) throws -> Data? {
+    try updateDelivery.drainPendingUpdates(includeCurrent: includeCurrent)
   }
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
@@ -398,7 +398,7 @@ actor Adapter {
 
     if !enabled {
       for resource in resources.asArray() where resource.isInternetResource() {
-        service.discardAlerts(for: resource.id)
+        updateDelivery.discardResourceFailures(for: resource.id)
       }
     }
 

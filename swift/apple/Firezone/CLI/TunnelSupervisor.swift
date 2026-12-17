@@ -100,8 +100,8 @@ struct TunnelWatcher {
   /// name the account, or until it is clear the portal is not answering.
   private func portalNamedSession() async -> Bool {
     let (outcomes, emit) = AsyncStream.makeStream(of: Bool.self)
-    let updates = IPCClient.stateUpdates(session: session)
-    let states = Task {
+    let updates = IPCClient.tunnelUpdates(session: session)
+    let portalConnection = Task {
       for await update in updates {
         if case .session(.connected) = update {
           emit.yield(true)
@@ -121,7 +121,7 @@ struct TunnelWatcher {
       emit.yield(false)
     }
     defer {
-      states.cancel()
+      portalConnection.cancel()
       statuses.cancel()
       timeout.cancel()
     }

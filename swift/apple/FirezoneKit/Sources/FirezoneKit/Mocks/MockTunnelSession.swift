@@ -104,7 +104,7 @@
       return .connected(accountSlug: accountSlug, actorName: actorName)
     }
 
-    func stateUpdates() -> AsyncStream<TunnelUpdate> {
+    func tunnelUpdates() -> AsyncStream<TunnelUpdate> {
       let (stream, continuation) = AsyncStream.makeStream(of: TunnelUpdate.self)
       updates?.finish()
       updates = continuation
@@ -127,7 +127,7 @@
 
       switch message {
       case .getUpdates:
-        // The mock delivers changes directly through stateUpdates().
+        // The mock delivers changes directly through tunnelUpdates().
         return nil
       case .getResources:
         return try PropertyListEncoder().encode(resourceList)

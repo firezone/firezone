@@ -9,8 +9,8 @@ import Foundation
 import NetworkExtension
 
 PacketTunnelProvider.prepareProcess()
-let tunnelListener = TunnelXPCListener(updates: TunnelService.updates) {
-  ProviderMessages()
+let tunnelListener = TunnelXPCListener(broadcaster: TunnelUpdateDelivery.broadcaster) {
+  ProviderMessageHandler()
 }
 
 autoreleasepool {

@@ -8,6 +8,8 @@ import Foundation
 @preconcurrency import NetworkExtension
 import SystemPackage
 
+/// The app and CLI use this interface for tunnel commands and updates.
+/// NetworkExtension owns the VPN lifecycle. The session's transport carries messages.
 @MainActor
 public enum IPCClient {
   enum Error: LocalizedError {
@@ -91,10 +93,10 @@ public enum IPCClient {
     session.stopTunnel()
   }
 
-  public static func stateUpdates(
+  public static func tunnelUpdates(
     session: any TunnelSessionProtocol
   ) -> AsyncStream<TunnelUpdate> {
-    session.transport.stateUpdates()
+    session.transport.tunnelUpdates()
   }
 
   public static func resources(session: any TunnelSessionProtocol) async throws -> ResourceList {

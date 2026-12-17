@@ -3,11 +3,12 @@
 //  (c) 2024 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
-//  Encodes / Decodes messages to the provider service.
 
 import Foundation
 
+/// A request from the app or CLI to the tunnel extension.
 public enum ProviderMessage: Codable, Equatable, Sendable {
+  /// iOS reads pending changes after a signal and requests all current values on resume.
   case getUpdates(includeCurrent: Bool)
   case setInternetResourceEnabled(Bool)
   case setLogFilter(String)

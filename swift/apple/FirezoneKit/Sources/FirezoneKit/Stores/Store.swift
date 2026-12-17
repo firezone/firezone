@@ -72,7 +72,7 @@ public final class Store: ObservableObject {
     private let systemExtensionManager: any SystemExtensionManagerProtocol
   #endif
 
-  private var stateUpdateTask: CancellableTask?
+  private var tunnelUpdateTask: CancellableTask?
   public let configuration: Configuration
   private var lastSyncedSnapshot: ConfigurationSnapshot?
   // Serialization for `syncConfiguration`. The MainActor is reentrant at `await`
@@ -338,13 +338,13 @@ public final class Store: ObservableObject {
       if forceRelayedConnections {
         do { try await sendForceRelayedConnections() } catch { Log.error(error) }
       }
-      beginUpdatingState()
+      observeTunnelUpdates()
       fetchAndCacheFirezoneId()
       // Reset disconnect-alert dedup so failures during the next disconnect cycle aren't suppressed
       shownAlertIds.removeAll()
       userDefaults.removeObject(forKey: "shownAlertIds")
     } else {
-      endUpdatingState()
+      stopObservingTunnelUpdates()
     }
 
     #if os(macOS)
@@ -604,7 +604,7 @@ public final class Store: ObservableObject {
     else { return }
 
     if manager.session() !== vpnConfigurationManager?.session() {
-      stateUpdateTask = nil
+      tunnelUpdateTask = nil
     }
     self.vpnConfigurationManager = manager
 
@@ -881,12 +881,12 @@ public final class Store: ObservableObject {
     userDefaults.set(Array(shownAlertIds), forKey: "shownAlertIds")
   }
 
-  private func beginUpdatingState() {
-    guard stateUpdateTask == nil else { return }
+  private func observeTunnelUpdates() {
+    guard tunnelUpdateTask == nil else { return }
 
     guard let session = try? manager().session() else { return }
-    let updates = IPCClient.stateUpdates(session: session)
-    stateUpdateTask = CancellableTask { @MainActor [weak self] in
+    let updates = IPCClient.tunnelUpdates(session: session)
+    tunnelUpdateTask = CancellableTask { @MainActor [weak self] in
       for await update in updates {
         guard !Task.isCancelled, let self else { return }
         await self.apply(update)
@@ -894,8 +894,8 @@ public final class Store: ObservableObject {
     }
   }
 
-  private func endUpdatingState() {
-    stateUpdateTask = nil
+  private func stopObservingTunnelUpdates() {
+    tunnelUpdateTask = nil
     resourceList = ResourceList.loading
     actorName = nil
     Log.setStreamingActive(false)

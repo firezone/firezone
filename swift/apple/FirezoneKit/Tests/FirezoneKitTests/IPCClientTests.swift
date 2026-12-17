@@ -45,14 +45,14 @@ struct IPCClientTests {
         requests.append(message)
         reply(try PropertyListEncoder().encode([TunnelUpdate.logStreaming(true)]))
       }
-      let changes = AsyncStream<TunnelChange> { stream in
+      let triggers = AsyncStream<ProviderReadTrigger> { stream in
         stream.yield(.refresh)
-        stream.yield(.changed)
+        stream.yield(.changesAvailable)
         stream.yield(.refresh)
         stream.finish()
       }
       var events: [TunnelUpdate] = []
-      for await event in transport.updates(on: changes) { events.append(event) }
+      for await event in transport.updates(on: triggers) { events.append(event) }
       #expect(events == Array(repeating: .logStreaming(true), count: 3))
       #expect(
         requests == [

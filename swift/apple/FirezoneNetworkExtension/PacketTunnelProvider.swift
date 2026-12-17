@@ -17,7 +17,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private var logCleanupTask: CancellableTask?
 
   #if os(iOS)
-    private let messages = ProviderMessages()
+    private let messageHandler = ProviderMessageHandler()
 
     override init() {
       Self.prepareProcess()
@@ -31,7 +31,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     override func handleAppMessage(
       _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
     ) {
-      messages.handle(message, adapter: adapter) { completionHandler?($0) }
+      messageHandler.handle(message, adapter: adapter) { completionHandler?($0) }
     }
   #endif
 
@@ -182,7 +182,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // Store adapter reference so it's accessible to stopTunnel()
     self.adapter = adapter
-    TunnelService.attach(adapter)
+    TunnelUpdateDelivery.attach(adapter)
 
     // Start command consumer loop
     let handler = PacketTunnelProviderActorBridge(self)
@@ -203,7 +203,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         if needsTokenSave { PacketTunnelProvider.handleTokenSave(token) }
         completionHandler(nil)
       } catch {
-        TunnelService.detach(adapter)
+        TunnelUpdateDelivery.detach(adapter)
         Log.error(error)
         completionHandler(error)
       }
@@ -255,7 +255,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // handles both connlib-initiated and user-initiated stops
     let adapter = self.adapter
-    if let adapter { TunnelService.detach(adapter) }
+    if let adapter { TunnelUpdateDelivery.detach(adapter) }
     Task { @Sendable in
       await adapter?.stop()
       completionHandler()
