@@ -61,7 +61,7 @@ pub struct GatewayState {
 
     /// Tracks the flows tunneled through this Gateway.
     flow_tracker: flow_tracker::Tracker<(ClientId, ResourceId)>,
-    tcp_handshakes: otel_instruments::TcpHandshakes,
+    flow_handshakes: otel_instruments::FlowHandshakes,
     authorization_rejections: AuthorizationRejections,
 
     tun_ip_config: Option<IpConfig>,
@@ -90,7 +90,7 @@ impl GatewayState {
             buffered_events: VecDeque::default(),
             buffered_transmits: VecDeque::default(),
             flow_tracker: flow_tracker::Tracker::default(),
-            tcp_handshakes: otel_instruments::TcpHandshakes::new(),
+            flow_handshakes: otel_instruments::FlowHandshakes::new(),
             authorization_rejections: Default::default(),
             tun_ip_config: None,
             next_periodic_tick: None,
@@ -176,7 +176,7 @@ impl GatewayState {
             .ok_or_else(|| dropped_ip_packet(&packet, DropReason::NoPeerState))?;
 
         flow_tracker::record_peer(cid, flow_tracker::Role::Responder);
-        self.tcp_handshakes.handle_inbound(&packet, now);
+        self.flow_handshakes.handle_inbound(&packet, now);
 
         let (key, nat) = match peer.translate_inbound(&mut packet, now) {
             Ok(InboundRewrite::None) => (key, None),
@@ -305,6 +305,8 @@ impl GatewayState {
 
         match (translated, key) {
             (TranslateOutboundResult::Send(packet, rewrite), Some(key)) => {
+                self.flow_handshakes.handle_outbound(&packet, now);
+
                 Ok(peer_batch::Outcome::Deliver(
                     packet,
                     Some(Decision {
@@ -315,7 +317,7 @@ impl GatewayState {
                 ))
             }
             (TranslateOutboundResult::Send(packet, _), None) => {
-                self.tcp_handshakes.handle_outbound(&packet, now);
+                self.flow_handshakes.handle_outbound(&packet, now);
 
                 Ok(peer_batch::Outcome::Deliver(packet, None))
             }
@@ -592,7 +594,7 @@ impl GatewayState {
         self.drain_node_events();
 
         self.flow_tracker.handle_timeout(now);
-        self.tcp_handshakes.handle_timeout(now);
+        self.flow_handshakes.handle_timeout(now);
         self.authorization_rejections.handle_timeout(now);
 
         let empty = self

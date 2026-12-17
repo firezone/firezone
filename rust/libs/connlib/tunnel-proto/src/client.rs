@@ -203,7 +203,7 @@ pub struct ClientState {
 
     buffered_dns_queries: VecDeque<dns::RecursiveQuery>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
-    tcp_handshakes: otel_instruments::TcpHandshakes,
+    flow_handshakes: otel_instruments::FlowHandshakes,
 }
 
 impl ClientState {
@@ -246,7 +246,7 @@ impl ClientState {
             dns_resource_nat: Default::default(),
             resource_list: Default::default(),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
-            tcp_handshakes: otel_instruments::TcpHandshakes::new(),
+            flow_handshakes: otel_instruments::FlowHandshakes::new(),
         }
     }
 
@@ -734,7 +734,7 @@ impl ClientState {
             return Ok(None);
         };
 
-        self.tcp_handshakes.handle_outbound(&packet, now);
+        self.flow_handshakes.handle_outbound(&packet, now);
 
         Ok(Some(TunBatch::new(key, None, tunnel, flow, packet)))
     }
@@ -812,7 +812,7 @@ impl ClientState {
         let flow = self.flow_tracker.begin_network_packet(local, from, now);
 
         flow_tracker::record_decrypted_packet(&packet);
-        self.tcp_handshakes.handle_inbound(&packet, now);
+        self.flow_handshakes.handle_inbound(&packet, now);
 
         if matches!(pid, ClientOrGatewayId::Gateway(_)) && self.udp_dns_client.accepts(&packet) {
             self.udp_dns_client.handle_inbound(packet);
@@ -1787,7 +1787,7 @@ impl ClientState {
     pub fn handle_timeout(&mut self, now: Timestamp) {
         self.node.handle_timeout(now);
         self.flow_tracker.handle_timeout(now);
-        self.tcp_handshakes.handle_timeout(now);
+        self.flow_handshakes.handle_timeout(now);
         self.authorization_rejections.handle_timeout(now);
         self.dns_cache.handle_timeout(now);
         self.device_stub_resolver.handle_timeout(now);
