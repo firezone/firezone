@@ -9,11 +9,8 @@ import Foundation
 
 /// Abstracts the slice of `NETunnelProviderSession` that the GUI talks to, so a
 /// mock session can drive `Store` without a real Network Extension.
-///
-/// The methods mirror Apple's API exactly, which lets `NETunnelProviderSession`
-/// conform without a wrapper to keep in sync. The one addition is the status
-/// stream, which Apple only offers as a notification.
 public protocol TunnelSessionProtocol: AnyObject, Sendable {
+  @MainActor var transport: any IPCTransport { get }
   var status: NEVPNStatus { get }
   /// Every status the session takes on from now, in order.
   func statusUpdates() -> AsyncStream<NEVPNStatus>
@@ -43,4 +40,8 @@ extension NETunnelProviderSession: TunnelSessionProtocol {
       continuation.onTermination = { _ in task.cancel() }
     }
   }
+}
+
+extension TunnelSessionProtocol {
+  @MainActor public var transport: any IPCTransport { ProviderMessageTransport(session: self) }
 }
