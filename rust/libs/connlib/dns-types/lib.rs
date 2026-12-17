@@ -36,6 +36,9 @@ pub type RecordType = domain::base::iana::Rtype;
 pub struct MaxUdpResponseLen(u16);
 
 impl MaxUdpResponseLen {
+    /// The limit for queries without EDNS (RFC 1035).
+    pub const MIN: Self = Self(512);
+
     #[cfg(test)]
     fn new(len: u16) -> Self {
         Self(len)
@@ -169,13 +172,14 @@ impl Query {
     /// That is 512 bytes without EDNS (RFC 1035) and the advertised UDP payload size, but at least 512 bytes, with it (RFC 6891).
     /// It is capped at [`MAX_UDP_PAYLOAD`], the most we can send through the tunnel.
     pub fn max_udp_response_len(&self) -> MaxUdpResponseLen {
-        const MIN: u16 = 512;
+        let Some(opt) = self.inner.opt() else {
+            return MaxUdpResponseLen::MIN;
+        };
 
-        let len = self.inner.opt().map_or(MIN, |opt| {
-            opt.udp_payload_size().clamp(MIN, MAX_UDP_PAYLOAD)
-        });
-
-        MaxUdpResponseLen(len)
+        MaxUdpResponseLen(
+            opt.udp_payload_size()
+                .clamp(MaxUdpResponseLen::MIN.0, MAX_UDP_PAYLOAD),
+        )
     }
 
     pub fn is_standard_query(&self) -> bool {
@@ -729,12 +733,12 @@ mod tests {
         let domain = DomainName::vec_from_str("example.com").unwrap();
 
         let query = Query::new(domain, RecordType::A);
-        let max_len = |query: Query| query.max_udp_response_len().get();
+        let max_len = |query: Query| query.max_udp_response_len();
 
-        assert_eq!(max_len(query.clone()), 512);
-        assert_eq!(max_len(query.clone().with_edns(0)), 512);
-        assert_eq!(max_len(query.clone().with_edns(1000)), 1000);
-        assert_eq!(max_len(query.with_edns(4096)), MAX_UDP_PAYLOAD);
+        assert_eq!(max_len(query.clone()), MaxUdpResponseLen::MIN);
+        assert_eq!(max_len(query.clone().with_edns(0)), MaxUdpResponseLen::MIN);
+        assert_eq!(max_len(query.clone().with_edns(1000)).get(), 1000);
+        assert_eq!(max_len(query.with_edns(4096)).get(), MAX_UDP_PAYLOAD);
     }
 
     #[test]
@@ -757,7 +761,7 @@ mod tests {
             ResponseBuilder::for_query(&Query::new(hop(0), RecordType::A), ResponseCode::NOERROR)
                 .with_records(records.clone())
                 .build()
-                .into_udp_bytes(MaxUdpResponseLen::new(512));
+                .into_udp_bytes(MaxUdpResponseLen::MIN);
 
         let parsed = Response::parse(&bytes).unwrap();
         assert!(!parsed.truncated());
