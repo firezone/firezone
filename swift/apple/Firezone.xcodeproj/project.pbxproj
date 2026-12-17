@@ -44,6 +44,8 @@
 		8DE452A82CE6C194004CEDF9 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D5047E82CE6A8F4009802E9 /* main.swift */; };
 		8DFDEAC72D2CEBA500615095 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8DA12C322BB7DA04007D91EB /* PrivacyInfo.xcprivacy */; };
 		9A1000012F10000100BEEF01 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1000042F10000100BEEF01 /* main.swift */; };
+		9A2000012F10000100BEEF01 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A2000042F10000100BEEF01 /* main.swift */; };
+		9A2000112F10000100BEEF01 /* FirezoneKit in Frameworks */ = {isa = PBXBuildFile; productRef = 9A2000122F10000100BEEF01 /* FirezoneKit */; };
 		C1892134991C462C8E137DE3 /* Channel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C09DC14A4A04715A37BC04C /* Channel.swift */; };
 		C4B08E1145E04823BC25E00D /* SessionEventLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = E14DC5E933BD4F63A844A8A6 /* SessionEventLoop.swift */; };
 		CCC04BEF428B758D9BB5F842 /* connlib.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2847ACC9D73EA6F356F2DEE1 /* connlib.swift */; };
@@ -90,6 +92,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 9A1000082F10000100BEEF01;
 			remoteInfo = KeepFirezoneRunning;
+		};
+		9A20000B2F10000100BEEF01 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8DCC021128D512AC007E12D2 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9A2000082F10000100BEEF01;
+			remoteInfo = FirezoneKeychainAgent;
 		};
 		FZUIT0012E90000000000050 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -161,9 +170,13 @@
 		8DE1077A2D2313EB00DB5A45 /* Info.iOS.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.iOS.plist; sourceTree = "<group>"; };
 		8DE1077B2D2313EB00DB5A45 /* Info.macOS.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.macOS.plist; sourceTree = "<group>"; };
 		9A1000022F10000100BEEF01 /* KeepFirezoneRunning.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeepFirezoneRunning.entitlements; sourceTree = "<group>"; };
+		9A2000022F10000100BEEF01 /* FirezoneKeychainAgent.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FirezoneKeychainAgent.entitlements; sourceTree = "<group>"; };
 		9A1000032F10000100BEEF01 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		9A2000032F10000100BEEF01 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9A1000042F10000100BEEF01 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		9A2000042F10000100BEEF01 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		9A1000052F10000100BEEF01 /* KeepFirezoneRunning.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeepFirezoneRunning.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9A2000052F10000100BEEF01 /* FirezoneKeychainAgent.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FirezoneKeychainAgent.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D7C0DE012E90000000000001 /* managedcertificateclaims.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = managedcertificateclaims.swift; path = FirezoneNetworkExtension/Connlib/Generated/managedcertificateclaims.swift; sourceTree = "<group>"; };
 		D7C0DE012E90000000000007 /* Firezone-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Firezone-Bridging-Header.h"; sourceTree = "<group>"; };
 		E14DC5E933BD4F63A844A8A6 /* SessionEventLoop.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SessionEventLoop.swift; sourceTree = "<group>"; };
@@ -224,6 +237,14 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A2000072F10000100BEEF01 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A2000112F10000100BEEF01 /* FirezoneKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -304,6 +325,7 @@
 				8DD2C4C2297B37BA00F984BF /* Packages */,
 				8DCC021B28D512AC007E12D2 /* Firezone */,
 				9A1000062F10000100BEEF01 /* KeepFirezoneRunning */,
+				9A2000062F10000100BEEF01 /* FirezoneKeychainAgent */,
 				05833DF928F73B070008FAB0 /* FirezoneNetworkExtension */,
 				FZUIT0012E90000000000020 /* FirezoneUITests */,
 				8DCC021A28D512AC007E12D2 /* Products */,
@@ -318,6 +340,7 @@
 			children = (
 				8DCC021928D512AC007E12D2 /* Firezone.app */,
 				9A1000052F10000100BEEF01 /* KeepFirezoneRunning.app */,
+				9A2000052F10000100BEEF01 /* FirezoneKeychainAgent.app */,
 				05CF1CF0290B1CEE00CF4755 /* dev.firezone.firezone.network-extension.appex */,
 				8D5047E32CE6A8F4009802E9 /* dev.firezone.firezone.network-extension.systemextension */,
 				FZUIT0012E90000000000011 /* FirezoneUITests.xctest */,
@@ -365,6 +388,16 @@
 				9A1000042F10000100BEEF01 /* main.swift */,
 			);
 			path = KeepFirezoneRunning;
+			sourceTree = "<group>";
+		};
+		9A2000062F10000100BEEF01 /* FirezoneKeychainAgent */ = {
+			isa = PBXGroup;
+			children = (
+				9A2000022F10000100BEEF01 /* FirezoneKeychainAgent.entitlements */,
+				9A2000032F10000100BEEF01 /* Info.plist */,
+				9A2000042F10000100BEEF01 /* main.swift */,
+			);
+			path = FirezoneKeychainAgent;
 			sourceTree = "<group>";
 		};
 		FZ0CLI012E80000000000071 /* CLI */ = {
@@ -454,6 +487,7 @@
 				8DCC021628D512AC007E12D2 /* Frameworks */,
 				8DCC021728D512AC007E12D2 /* Resources */,
 				8D0F0A012E9A000100BEEF01 /* Bundle keep app running agent */,
+				9A2000132F10000100BEEF01 /* Bundle keychain agent */,
 				8DC169A32CFF77D1006801B5 /* Embed Foundation Extensions */,
 				8DC169A42CFF77D1006801B5 /* Embed System Extensions */,
 				8D0F0A042E9A000100BEEF03 /* Link headless client */,
@@ -462,6 +496,7 @@
 			);
 			dependencies = (
 				9A10000C2F10000100BEEF01 /* PBXTargetDependency */,
+				9A20000C2F10000100BEEF01 /* PBXTargetDependency */,
 				8DC1699F2CFF77D1006801B5 /* PBXTargetDependency */,
 				8DC169A22CFF77D1006801B5 /* PBXTargetDependency */,
 			);
@@ -491,6 +526,26 @@
 			);
 			productName = KeepFirezoneRunning;
 			productReference = 9A1000052F10000100BEEF01 /* KeepFirezoneRunning.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9A2000082F10000100BEEF01 /* FirezoneKeychainAgent */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9A2000102F10000100BEEF01 /* Build configuration list for PBXNativeTarget "FirezoneKeychainAgent" */;
+			buildPhases = (
+				9A20000A2F10000100BEEF01 /* Sources */,
+				9A2000072F10000100BEEF01 /* Frameworks */,
+				9A2000092F10000100BEEF01 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FirezoneKeychainAgent;
+			packageProductDependencies = (
+				9A2000122F10000100BEEF01 /* FirezoneKit */,
+			);
+			productName = FirezoneKeychainAgent;
+			productReference = 9A2000052F10000100BEEF01 /* FirezoneKeychainAgent.app */;
 			productType = "com.apple.product-type.application";
 		};
 		FZUIT0012E90000000000040 /* FirezoneUITests */ = {
@@ -537,6 +592,9 @@
 					9A1000082F10000100BEEF01 = {
 						CreatedOnToolsVersion = 16.4;
 					};
+					9A2000082F10000100BEEF01 = {
+						CreatedOnToolsVersion = 16.4;
+					};
 					FZUIT0012E90000000000040 = {
 						CreatedOnToolsVersion = 26.2;
 						TestTargetID = 8DCC021828D512AC007E12D2;
@@ -561,6 +619,7 @@
 			targets = (
 				8DCC021828D512AC007E12D2 /* Firezone */,
 				9A1000082F10000100BEEF01 /* KeepFirezoneRunning */,
+				9A2000082F10000100BEEF01 /* FirezoneKeychainAgent */,
 				05CF1CEF290B1CEE00CF4755 /* FirezoneNetworkExtensioniOS */,
 				8D5047E22CE6A8F4009802E9 /* FirezoneNetworkExtensionmacOS */,
 				FZUIT0012E90000000000040 /* FirezoneUITests */,
@@ -594,6 +653,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		9A1000092F10000100BEEF01 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A2000092F10000100BEEF01 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -726,6 +792,26 @@
 			shellPath = /bin/sh;
 			shellScript = "export PLATFORM_NAME=\"${PLATFORM_NAME}\"\nexport CONFIGURATION=\"${CONFIGURATION}\"\nexport NATIVE_ARCH=\"${ARCHS}\"\nexport RUST_TARGET_DIR=\"${RUST_TARGET_DIR}\"\n./mise-tasks/build-rust.sh\n";
 		};
+		9A2000132F10000100BEEF01 /* Bundle keychain agent */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/FirezoneKeychainAgent.app",
+			);
+			name = "Bundle keychain agent";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LoginItems/FirezoneKeychainAgent.app",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nif [ \"${PLATFORM_NAME}\" != \"macosx\" ]; then\n  exit 0\nfi\nagent_dir=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LoginItems\"\nagent_dst=\"${agent_dir}/FirezoneKeychainAgent.app\"\nmkdir -p \"${agent_dir}\"\nrm -rf \"${agent_dst}\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/FirezoneKeychainAgent.app\" \"${agent_dst}\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -797,6 +883,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9A20000A2F10000100BEEF01 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A2000012F10000100BEEF01 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FZUIT0012E90000000000030 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -833,6 +927,14 @@
 			);
 			target = 9A1000082F10000100BEEF01 /* KeepFirezoneRunning */;
 			targetProxy = 9A10000B2F10000100BEEF01 /* PBXContainerItemProxy */;
+		};
+		9A20000C2F10000100BEEF01 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilters = (
+				macos,
+			);
+			target = 9A2000082F10000100BEEF01 /* FirezoneKeychainAgent */;
+			targetProxy = 9A20000B2F10000100BEEF01 /* PBXContainerItemProxy */;
 		};
 		FZUIT0012E90000000000051 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1329,6 +1431,31 @@
 			};
 			name = Debug;
 		};
+		9A20000D2F10000100BEEF01 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8DDD0E8B2ADC6657001FA7E9 /* config.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = FirezoneKeychainAgent/FirezoneKeychainAgent.entitlements;
+				CODE_SIGN_IDENTITY = "$(inherited)";
+				CODE_SIGN_STYLE = "$(inherited)";
+				CURRENT_PROJECT_VERSION = "$(inherited)";
+				DEVELOPMENT_TEAM = "$(inherited)";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FirezoneKeychainAgent/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(MAIN_APP_BUNDLE_ID).keychain-agent";
+				PRODUCT_NAME = FirezoneKeychainAgent;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.2;
+			};
+			name = Debug;
+		};
 		9A10000E2F10000100BEEF01 /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 8DDD0E8B2ADC6657001FA7E9 /* config.xcconfig */;
@@ -1353,6 +1480,30 @@
 			};
 			name = Release;
 		};
+		9A20000E2F10000100BEEF01 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8DDD0E8B2ADC6657001FA7E9 /* config.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = FirezoneKeychainAgent/FirezoneKeychainAgent.entitlements;
+				CODE_SIGN_IDENTITY = "$(inherited)";
+				CODE_SIGN_STYLE = "$(inherited)";
+				CURRENT_PROJECT_VERSION = "$(inherited)";
+				DEVELOPMENT_TEAM = "$(inherited)";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FirezoneKeychainAgent/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(MAIN_APP_BUNDLE_ID).keychain-agent";
+				PRODUCT_NAME = FirezoneKeychainAgent;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 6.2;
+			};
+			name = Release;
+		};
 		9A10000F2F10000100BEEF01 /* Profile */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 8DDD0E8B2ADC6657001FA7E9 /* config.xcconfig */;
@@ -1370,6 +1521,31 @@
 				MARKETING_VERSION = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = "dev.firezone.keep-firezone-running";
 				PRODUCT_NAME = KeepFirezoneRunning;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.2;
+			};
+			name = Profile;
+		};
+		9A20000F2F10000100BEEF01 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8DDD0E8B2ADC6657001FA7E9 /* config.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = FirezoneKeychainAgent/FirezoneKeychainAgent.entitlements;
+				CODE_SIGN_IDENTITY = "$(inherited)";
+				CODE_SIGN_STYLE = "$(inherited)";
+				CURRENT_PROJECT_VERSION = "$(inherited)";
+				DEVELOPMENT_TEAM = "$(inherited)";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FirezoneKeychainAgent/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(MAIN_APP_BUNDLE_ID).keychain-agent";
+				PRODUCT_NAME = FirezoneKeychainAgent;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = macosx;
@@ -1768,6 +1944,16 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		9A2000102F10000100BEEF01 /* Build configuration list for PBXNativeTarget "FirezoneKeychainAgent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9A20000D2F10000100BEEF01 /* Debug */,
+				9A20000E2F10000100BEEF01 /* Release */,
+				9A20000F2F10000100BEEF01 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		FZUIT0012E90000000000070 /* Build configuration list for PBXNativeTarget "FirezoneUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -1781,6 +1967,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		9A2000122F10000100BEEF01 /* FirezoneKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirezoneKit;
+		};
 		794C38142970A2660029F38F /* FirezoneKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FirezoneKit;

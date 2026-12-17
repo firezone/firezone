@@ -10,7 +10,7 @@ private enum Constants {
   static let relaunchInterval: TimeInterval = 5
 }
 
-private struct MainApp {
+private struct BundledApp {
   let url: URL
   let bundleIdentifier: String
 }
@@ -24,7 +24,7 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
       "[KeepFirezoneRunning] launched helper bundle=%@",
       Bundle.main.bundleURL.path
     )
-    launchMainAppIfNeeded(trigger: "launch")
+    launchAppsIfNeeded(trigger: "launch")
 
     timer = Timer.scheduledTimer(
       timeInterval: Constants.relaunchInterval,
@@ -40,27 +40,40 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc private func handleTimer() {
-    launchMainAppIfNeeded(trigger: "timer")
+    launchAppsIfNeeded(trigger: "timer")
   }
 
-  private func launchMainAppIfNeeded(trigger: String) {
-    guard shouldRelaunchMainApp else {
-      return
-    }
-
+  // The keychain agent always runs. The main app only runs until the user quits it.
+  private func launchAppsIfNeeded(trigger: String) {
     guard let mainApp = resolveMainApp(trigger: trigger) else {
       return
     }
 
+    launchIfNotRunning(keychainAgent(of: mainApp), trigger: trigger)
+
+    if shouldRelaunchMainApp {
+      launchIfNotRunning(mainApp, trigger: trigger)
+    }
+  }
+
+  private func launchIfNotRunning(_ app: BundledApp, trigger: String) {
     let runningApplications = NSRunningApplication.runningApplications(
-      withBundleIdentifier: mainApp.bundleIdentifier
+      withBundleIdentifier: app.bundleIdentifier
     )
 
     guard runningApplications.isEmpty else {
       return
     }
 
-    launch(mainApp, trigger: trigger)
+    launch(app, trigger: trigger)
+  }
+
+  private func keychainAgent(of mainApp: BundledApp) -> BundledApp {
+    BundledApp(
+      url: mainApp.url.appendingPathComponent(
+        "Contents/Library/LoginItems/FirezoneKeychainAgent.app"),
+      bundleIdentifier: "\(mainApp.bundleIdentifier).keychain-agent"
+    )
   }
 
   private var shouldRelaunchMainApp: Bool {
@@ -75,7 +88,7 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
     return FileManager.default.fileExists(atPath: runningSentinelURL.path)
   }
 
-  private func resolveMainApp(trigger: String) -> MainApp? {
+  private func resolveMainApp(trigger: String) -> BundledApp? {
     guard let mainAppURL = mainAppURL else {
       NSLog(
         "[KeepFirezoneRunning] %@: failed to resolve main app URL from helper bundle=%@",
@@ -94,21 +107,21 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
       return nil
     }
 
-    return MainApp(url: mainAppURL, bundleIdentifier: bundleIdentifier)
+    return BundledApp(url: mainAppURL, bundleIdentifier: bundleIdentifier)
   }
 
-  private func launch(_ mainApp: MainApp, trigger: String) {
+  private func launch(_ app: BundledApp, trigger: String) {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = false
 
-    NSWorkspace.shared.openApplication(at: mainApp.url, configuration: configuration) {
+    NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) {
       runningApplication,
       error in
       if let error {
         NSLog(
           "[KeepFirezoneRunning] %@: failed to launch %@: %@",
           trigger,
-          mainApp.url.path,
+          app.url.path,
           error.localizedDescription
         )
         return
@@ -118,14 +131,14 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
         NSLog(
           "[KeepFirezoneRunning] %@: launched %@ pid=%d",
           trigger,
-          mainApp.url.path,
+          app.url.path,
           runningApplication.processIdentifier
         )
       } else {
         NSLog(
           "[KeepFirezoneRunning] %@: launch completed without app instance for %@",
           trigger,
-          mainApp.url.path
+          app.url.path
         )
       }
     }
