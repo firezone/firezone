@@ -29,6 +29,10 @@ public enum IPCClient {
     }
   }
 
+  // Encoder used to send messages to the tunnel
+  private static let encoder = PropertyListEncoder()
+  private static let decoder = PropertyListDecoder()
+
   private static let runningStatuses: [NEVPNStatus] = [.connected, .connecting, .reasserting]
   private static let settlingStatuses: [NEVPNStatus] = runningStatuses + [.disconnecting]
   private static let stopTimeout: Duration = .seconds(5)
@@ -50,7 +54,7 @@ public enum IPCClient {
     if let token {
       options["token"] = token as NSObject
       if let signInSettings {
-        options["signInSettings"] = try PropertyListEncoder().encode(signInSettings) as NSObject
+        options["signInSettings"] = try encoder.encode(signInSettings) as NSObject
       }
     }
     if let identityReference {
@@ -171,7 +175,7 @@ public enum IPCClient {
     _ message: ProviderMessage, from session: any TunnelSessionProtocol
   ) async throws -> Reply {
     guard let data = try await request(message, from: session) else { throw Error.noIPCData }
-    do { return try PropertyListDecoder().decode(Reply.self, from: data) } catch {
+    do { return try decoder.decode(Reply.self, from: data) } catch {
       throw Error.decodeIPCDataFailed
     }
   }
