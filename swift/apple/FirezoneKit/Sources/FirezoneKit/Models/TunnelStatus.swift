@@ -13,6 +13,8 @@ public enum TunnelStatus: Codable, Equatable, Sendable {
   /// No tunnel is running. Whether a stored token would still work is not knowable
   /// until it is tried, so nothing is said about it.
   case disconnected
+  /// The tunnel was started without a credential and waits for an app to send one.
+  case waitingForCredential
   /// The tunnel is up and the portal has not yet said who this is.
   case connecting
   /// The portal has named the session. Either can be empty when it did not.

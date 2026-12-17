@@ -21,6 +21,7 @@ public enum ProviderMessage: Codable {
   case getEncodedFirezoneId
   case drainFlowLogs
   case getStatus
+  case credential(TunnelCredential)
 
   enum CodingKeys: String, CodingKey {
     case type
@@ -41,6 +42,7 @@ public enum ProviderMessage: Codable {
     case getEncodedFirezoneId
     case drainFlowLogs
     case getStatus
+    case credential
   }
 
   public init(from decoder: Decoder) throws {
@@ -78,6 +80,9 @@ public enum ProviderMessage: Codable {
       self = .drainFlowLogs
     case .getStatus:
       self = .getStatus
+    case .credential:
+      let value = try container.decode(TunnelCredential.self, forKey: .value)
+      self = .credential(value)
     }
   }
 
@@ -115,6 +120,9 @@ public enum ProviderMessage: Codable {
       try container.encode(MessageType.drainFlowLogs, forKey: .type)
     case .getStatus:
       try container.encode(MessageType.getStatus, forKey: .type)
+    case .credential(let value):
+      try container.encode(MessageType.credential, forKey: .type)
+      try container.encode(value, forKey: .value)
     }
   }
 }

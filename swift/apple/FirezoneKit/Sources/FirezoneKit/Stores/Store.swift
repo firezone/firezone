@@ -73,6 +73,14 @@ public final class Store: ObservableObject {
   #if os(macOS)
     let updateChecker: any UpdateCheckerProtocol
     private let systemExtensionManager: any SystemExtensionManagerProtocol
+    let tokenStore: TokenStore
+
+    /// A token from signing in, saved once the tunnel connects with it.
+    private var unconfirmedToken: Token?
+
+    /// Whether this user's session is the one at the screen. Only its app answers a tunnel
+    /// that waits for a credential, since the extension cannot tell which user started it.
+    private var sessionIsActive = true
   #endif
 
   private static let statePollingInterval: Duration = .seconds(1)
@@ -120,6 +128,7 @@ public final class Store: ObservableObject {
       updateChecker: (any UpdateCheckerProtocol)? = nil,
       tunnelManagerFactory: TunnelProviderManagerFactory = NETunnelProviderManagerFactory(),
       x509CertificateSource: X509CertificateSource? = nil,
+      tokenStore: TokenStore = .keychain,
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
       userDefaults: UserDefaults = .standard
@@ -139,6 +148,7 @@ public final class Store: ObservableObject {
       self.systemExtensionManager = systemExtensionManager ?? SystemExtensionManager()
       self.tunnelManagerFactory = tunnelManagerFactory
       self.x509CertificateSource = x509CertificateSource
+      self.tokenStore = tokenStore
       self.logDirectory = logDirectory
       self.userDefaults = userDefaults
       self.favorites = Favorites(userDefaults: userDefaults)
@@ -206,6 +216,25 @@ public final class Store: ObservableObject {
         self?.objectWillChange.send()
       }
       .store(in: &cancellables)
+
+    #if os(macOS)
+      let workspace = NSWorkspace.shared.notificationCenter
+      workspace.publisher(for: NSWorkspace.sessionDidResignActiveNotification)
+        .sink { [weak self] _ in
+          guard let self else { return }
+          Task { @MainActor in self.sessionIsActive = false }
+        }
+        .store(in: &cancellables)
+      workspace.publisher(for: NSWorkspace.sessionDidBecomeActiveNotification)
+        .sink { [weak self] _ in
+          guard let self else { return }
+          Task { @MainActor in
+            self.sessionIsActive = true
+            await self.answerCredentialRequest()
+          }
+        }
+        .store(in: &cancellables)
+    #endif
   }
 
   /// Loads our state from the system. Based on what's loaded, we may need to ask the user for
@@ -335,6 +364,16 @@ public final class Store: ObservableObject {
     }
 
     #if os(macOS)
+      switch newVPNStatus {
+      case .connected:
+        confirmToken()
+        Task { await answerCredentialRequest() }
+      case .disconnected, .invalid:
+        unconfirmedToken = nil
+      default:
+        break
+      }
+
       // On macOS we must show notifications from the UI process. On iOS, we've already initiated the notification
       // from the tunnel process, because the UI process is not guaranteed to be alive.
       if vpnStatus == .disconnected {
@@ -364,6 +403,9 @@ public final class Store: ObservableObject {
             case .packetTunnelProvider(.credentialNotConfigured):
               // The system started the tunnel while signed out.
               Log.info(error.localizedDescription)
+            case .packetTunnelProvider(.signInSettingsChanged):
+              Log.info(error.localizedDescription)
+              Task { @MainActor in self.deleteTokenIfActive() }
             case .packetTunnelProvider(.providerConfigurationIsInvalid),
               .packetTunnelProvider(.firezoneIdIsInvalid),
               .unknown:
@@ -484,14 +526,7 @@ public final class Store: ObservableObject {
 
       defer {
         if stoppedTunnel, let session {
-          do {
-            try IPCClient.start(
-              session: session,
-              token: nil,
-              signInSettings: nil,
-              identityReference: identityReference()
-            )
-          } catch { Log.error(error) }
+          do { try startWithSavedCredential(session: session) } catch { Log.error(error) }
         }
       }
 
@@ -548,14 +583,32 @@ public final class Store: ObservableObject {
       // Replacing the system extension puts a running tunnel back up itself.
       guard ![.connected, .connecting, .reasserting].contains(session.status) else { return }
 
-      try IPCClient.start(
-        session: session,
-        token: nil,
-        signInSettings: nil,
-        identityReference: identityReference()
-      )
+      try startWithSavedCredential(session: session)
     }
   }
+
+  /// Starts the tunnel with the credential an earlier sign-in saved.
+  ///
+  /// On macOS the app saved it, so nothing starts without one. On iOS the provider saved
+  /// it and loads it itself.
+  private func startWithSavedCredential(session: any TunnelSessionProtocol) throws {
+    #if os(macOS)
+      guard let token = try tokenStore.load() else {
+        Log.info("Not signed in, leaving the tunnel down")
+        return
+      }
+      let credential: TunnelCredential? = TunnelCredential(token)
+    #else
+      let credential: TunnelCredential? = nil
+    #endif
+
+    try IPCClient.start(
+      session: session,
+      credential: credential,
+      identityReference: identityReference()
+    )
+  }
+
   func installVPNConfiguration() async throws {
     // Create a new VPN configuration in system settings.
     self.vpnConfigurationManager = try await VPNConfigurationManager.create(
@@ -706,12 +759,15 @@ public final class Store: ObservableObject {
     guard let session = try manager().session() else {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
+    let credential = TunnelCredential(token: token, signInSettings: signInSettings)
     try IPCClient.start(
       session: session,
-      token: token,
-      signInSettings: signInSettings,
+      credential: credential,
       identityReference: identityReference()
     )
+    #if os(macOS)
+      unconfirmedToken = Token(credential)
+    #endif
 
     configuration.signedInWith = signInSettings
   }
@@ -743,10 +799,49 @@ public final class Store: ObservableObject {
     guard let session = try manager().session() else {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
+    #if os(macOS)
+      unconfirmedToken = nil
+      do { try tokenStore.delete() } catch { Log.error(error) }
+    #endif
     try await IPCClient.signOut(session: session)
 
     configuration.signedInWith = nil
   }
+
+  #if os(macOS)
+    private func confirmToken() {
+      guard let token = unconfirmedToken else { return }
+
+      unconfirmedToken = nil
+      do { try tokenStore.save(token) } catch { Log.error(error) }
+    }
+
+    /// Sends this user's token to a tunnel that started without one.
+    private func answerCredentialRequest() async {
+      guard sessionIsActive, let session = try? manager().session(), session.status == .connected
+      else { return }
+
+      do {
+        let status = try await IPCClient.status(session: session, wakeIfStopped: false)
+        guard status == .waitingForCredential else { return }
+
+        guard let token = try tokenStore.load() else {
+          Log.info("The tunnel asked for a credential, but this user is not signed in")
+          return
+        }
+
+        try await IPCClient.provideCredential(session: session, TunnelCredential(token))
+      } catch {
+        Log.error(error)
+      }
+    }
+
+    private func deleteTokenIfActive() {
+      guard sessionIsActive else { return }
+
+      do { try tokenStore.delete() } catch { Log.error(error) }
+    }
+  #endif
 
   // Calculates the total size of our logs by summing the size of the
   // app, tunnel, and connlib log directories.

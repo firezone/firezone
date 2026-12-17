@@ -23,6 +23,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private var logCleanupTask: CancellableTask?
 
   private var logExportState: LogExportState = .idle
+
+  #if os(macOS)
+    /// A start without a credential that waits for an app to send one.
+    private struct CredentialRequest {
+      let identityReference: Data?
+      let timeout: DispatchWorkItem
+    }
+
+    private static let credentialTimeout: DispatchTimeInterval = .seconds(15)
+    private var credentialRequest: CredentialRequest?
+  #endif
   // swiftlint:disable:next no_userdefaults_standard - NetworkExtension DI entry point uses shared UserDefaults store
   private let defaults = UserDefaults.standard
 
@@ -57,6 +68,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       "NetworkExtension starting - Version: \(version), Build: \(build), Bundle ID: \(bundleId)")
 
     migrateFirezoneId()
+
+    #if os(macOS)
+      // Tokens live in each user's own keychain, so one left in the System keychain is
+      // never read.
+      do { try Token.delete() } catch { Log.error(error) }
+    #endif
   }
 
   deinit {
@@ -81,20 +98,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
     Log.info("Starting tunnel - Version: \(version), Build: \(build)")
 
-    // Extract token from options before any async work
-    let passedToken = options?["token"] as? String
-
     // The profile's own identity reference, the fallback when the app pinned none.
     let profileIdentityReference =
       (protocolConfiguration as? NETunnelProviderProtocol)?.identityReference
-
-    // Keychain access is thread-safe, so the token loads synchronously. Every
-    // session requires one, including starts initiated by the system or an older app.
-    guard var token = loadToken(passedToken: passedToken) else {
-      completionHandler(PacketTunnelProviderError.credentialNotConfigured)
-      return
-    }
-
     let identityReference =
       options?["identityReference"] as? Data ?? profileIdentityReference
 
@@ -103,8 +109,103 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         + (identityReference.map { "will be presented (\($0.count) bytes)" }
           ?? "will not be presented"))
 
-    // Save new tokens and legacy tokens without settings only after the portal accepts them.
-    let needsTokenSave = passedToken != nil || token.signInSettings == nil
+    let passedCredential: TunnelCredential?
+    do {
+      passedCredential = try TunnelCredential(startOptions: options)
+    } catch {
+      Log.error(error)
+      completionHandler(PacketTunnelProviderError.providerConfigurationIsInvalid)
+      return
+    }
+
+    #if os(macOS)
+      // Starts from System Settings or on demand carry no options, and only the users'
+      // apps hold tokens, so the tunnel comes up idle and asks them for one.
+      guard let passedCredential, let token = Token(passedCredential) else {
+        waitForCredential(identityReference: identityReference)
+        completionHandler(nil)
+        return
+      }
+
+      connect(
+        token: token,
+        identityReference: identityReference,
+        completionHandler: completionHandler
+      )
+    #else
+      // Keychain access is thread-safe, so the token loads synchronously. Every
+      // session requires one, including starts initiated by the system or an older app.
+      guard let token = passedCredential.flatMap({ Token($0) }) ?? loadSavedToken() else {
+        completionHandler(PacketTunnelProviderError.credentialNotConfigured)
+        return
+      }
+
+      // Save new tokens and legacy tokens without settings only after the portal accepts them.
+      let needsTokenSave = passedCredential != nil || token.signInSettings == nil
+      let onAccepted: (@Sendable (Token) -> Void)? =
+        needsTokenSave ? { PacketTunnelProvider.handleTokenSave($0) } : nil
+
+      connect(
+        token: token,
+        identityReference: identityReference,
+        onAccepted: onAccepted,
+        completionHandler: completionHandler
+      )
+    #endif
+  }
+
+  #if os(macOS)
+    private func waitForCredential(identityReference: Data?) {
+      Log.info("Started without a credential, waiting for an app to send one")
+
+      let bridge = PacketTunnelProviderActorBridge(self)
+      let timeout = DispatchWorkItem { bridge.credentialTimedOut() }
+      credentialRequest = CredentialRequest(
+        identityReference: identityReference, timeout: timeout)
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.credentialTimeout, execute: timeout)
+    }
+
+    private func receive(_ credential: TunnelCredential) {
+      guard let request = credentialRequest, let token = Token(credential) else {
+        Log.debug("Ignoring a credential the tunnel is not waiting for")
+        return
+      }
+
+      request.timeout.cancel()
+      credentialRequest = nil
+      Log.info("Received a credential from an app, connecting")
+
+      let bridge = PacketTunnelProviderActorBridge(self)
+      connect(token: token, identityReference: request.identityReference) { error in
+        guard let error else { return }
+
+        bridge.cancelTunnel(with: error)
+      }
+    }
+
+    fileprivate func credentialTimedOut() {
+      guard credentialRequest != nil else { return }
+
+      credentialRequest = nil
+      Log.info("No app sent a credential, stopping")
+      cancelTunnelWithError(PacketTunnelProviderError.credentialNotConfigured)
+    }
+  #endif
+
+  #if os(iOS)
+    private func loadSavedToken() -> Token? {
+      do { return try Token.load() } catch { Log.error(error) }
+      return nil
+    }
+  #endif
+
+  private func connect(
+    token: Token,
+    identityReference: Data?,
+    onAccepted: (@Sendable (Token) -> Void)? = nil,
+    completionHandler: @escaping @Sendable (Error?) -> Void
+  ) {
+    var token = token
 
     // The firezone id should be initialized by now
     guard let rawId = defaults.string(forKey: "firezoneId")
@@ -122,35 +223,28 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       return
     }
 
-    let signInSettings: SignInSettings
-    do {
-      if let savedSettings = token.signInSettings {
-        signInSettings = savedSettings
-      } else if passedToken != nil, let data = options?["signInSettings"] as? Data {
-        signInSettings = try PropertyListDecoder().decode(SignInSettings.self, from: data)
-      } else {
-        signInSettings = SignInSettings(
-          accountSlug: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.accountSlug)
-            ?? ConfigurationDefaults.accountSlug,
-          authURL: providerConfiguration[Configuration.Keys.authURL]
-            ?? ConfigurationDefaults.authURL,
-          apiURL: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.apiURL)
-            ?? ConfigurationDefaults.apiURL
-        )
-      }
-    } catch {
-      Log.error(error)
-      completionHandler(PacketTunnelProviderError.providerConfigurationIsInvalid)
-      return
-    }
+    let signInSettings =
+      token.signInSettings
+      ?? SignInSettings(
+        accountSlug: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.accountSlug)
+          ?? ConfigurationDefaults.accountSlug,
+        authURL: providerConfiguration[Configuration.Keys.authURL]
+          ?? ConfigurationDefaults.authURL,
+        apiURL: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.apiURL)
+          ?? ConfigurationDefaults.apiURL
+      )
     let profileIsManaged =
       (protocolConfiguration as? NETunnelProviderProtocol)?.isManagedProfile ?? false
     if signInSettings.differsFromManaged(
       in: providerConfiguration, profileIsManaged: profileIsManaged)
     {
       Log.info("Sign-in settings differ from the managed settings, signing out")
-      do { try Token.delete() } catch { Log.error(error) }
-      completionHandler(PacketTunnelProviderError.credentialNotConfigured)
+      #if os(macOS)
+        completionHandler(PacketTunnelProviderError.signInSettingsChanged)
+      #else
+        do { try Token.delete() } catch { Log.error(error) }
+        completionHandler(PacketTunnelProviderError.credentialNotConfigured)
+      #endif
       return
     }
     token.signInSettings = signInSettings
@@ -204,21 +298,13 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     Task { @Sendable [token] in
       do {
         try await adapter.start()
-        if needsTokenSave { PacketTunnelProvider.handleTokenSave(token) }
+        onAccepted?(token)
         completionHandler(nil)
       } catch {
         Log.error(error)
         completionHandler(error)
       }
     }
-  }
-
-  /// Loads the token from passed value or Keychain.
-  private func loadToken(passedToken: String?) -> Token? {
-    if let token = Token(passedToken) { return token }
-
-    do { return try Token.load() } catch { Log.error(error) }
-    return nil
   }
 
   private func loadProviderConfiguration() throws -> [String: String] {
@@ -252,6 +338,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     Log.log("stopTunnel: Reason: \(Self.describe(reason))")
 
     logCleanupTask = nil
+
+    #if os(macOS)
+      credentialRequest?.timeout.cancel()
+      credentialRequest = nil
+    #endif
 
     // Cancel command consumer - CancellableTask handles cancellation on deinit
     commandConsumerTask = nil
@@ -361,8 +452,18 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler?(nil)
 
       case .signOut:
-        do { try Token.delete() } catch { Log.error(error) }
+        #if os(iOS)
+          do { try Token.delete() } catch { Log.error(error) }
+        #endif
         completionHandler?(nil)
+      #if os(macOS)
+        case .credential(let credential):
+          receive(credential)
+          completionHandler?(nil)
+      #else
+        case .credential:
+          completionHandler?(nil)
+      #endif
       case .pollUpdates(let request):
         guard let adapter else {
           // The system reports us as connected from the moment `startTunnel` returns, so
@@ -379,6 +480,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
           completionHandler?(updates)
         }
       case .getStatus:
+        #if os(macOS)
+          if credentialRequest != nil {
+            completionHandler?(try PropertyListEncoder().encode(TunnelStatus.waitingForCredential))
+            return
+          }
+        #endif
         let adapter = self.adapter
         Task { @Sendable in
           // A cycle start never sets `adapter`, and a real start sets it before it
@@ -555,24 +662,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     defaults.set(FirezoneId.generate().uuid, forKey: key)
   }
 
-  #if os(macOS)
-    private static func handleTokenSave(_ token: Token) {
-      do {
-        try token.save()
-      } catch let error as KeychainError {
-        // macOS 13 and below have a bug that raises an error when a root proc (such as our system extension) tries
-        // to add an item to the system keychain. We can safely ignore this.
-        if #unavailable(macOS 14.0), case .appleSecError("SecItemAdd", 100001) = error {
-          // ignore
-        } else {
-          Log.error(error)
-        }
-      } catch {
-        Log.error(error)
-      }
-    }
-  #endif
-
   #if os(iOS)
     private static func handleTokenSave(_ token: Token) {
       do { try token.save() } catch { Log.error(error) }
@@ -650,4 +739,22 @@ private final class PacketTunnelProviderActorBridge: @unchecked Sendable {
       provider.handleProviderCommand(command)
     }
   }
+
+  func cancelTunnel(with error: any Error) {
+    guard let provider else { return }
+
+    DispatchQueue.main.async {
+      provider.cancelTunnelWithError(error)
+    }
+  }
+
+  #if os(macOS)
+    func credentialTimedOut() {
+      guard let provider else { return }
+
+      DispatchQueue.main.async {
+        provider.credentialTimedOut()
+      }
+    }
+  #endif
 }

@@ -10,6 +10,7 @@ public enum PacketTunnelProviderError: Int, Error, CustomNSError, LocalizedError
   case providerConfigurationIsInvalid = 0
   case firezoneIdIsInvalid = 1
   case credentialNotConfigured = 2
+  case signInSettingsChanged = 3
 
   public static var errorDomain: String {
     "FirezoneKit.PacketTunnelProviderError"
@@ -19,10 +20,12 @@ public enum PacketTunnelProviderError: Int, Error, CustomNSError, LocalizedError
 
   public var errorDescription: String? { message }
 
-  public static func isCredentialNotConfigured(_ error: any Error) -> Bool {
-    let expected = credentialNotConfigured as NSError
+  /// Whether `error` stopped the tunnel for want of a token it can sign in with.
+  public static func needsSignIn(_ error: any Error) -> Bool {
     let actual = error as NSError
-    return actual.domain == expected.domain && actual.code == expected.code
+    return [credentialNotConfigured, signInSettingsChanged].contains {
+      actual.domain == errorDomain && actual.code == $0.rawValue
+    }
   }
 
   /// `LocalizedError` is a Swift witness, so it is lost when the error crosses to
@@ -41,6 +44,8 @@ public enum PacketTunnelProviderError: Int, Error, CustomNSError, LocalizedError
       "The device identifier could not be read."
     case .credentialNotConfigured:
       "A sign-in token is not configured."
+    case .signInSettingsChanged:
+      "The managed sign-in settings changed. Sign in again."
     }
   }
 }

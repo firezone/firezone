@@ -42,6 +42,11 @@ public struct Token: CustomStringConvertible, Sendable {
     self.data = data
   }
 
+  public init?(_ credential: TunnelCredential) {
+    self.init(credential.token)
+    signInSettings = credential.signInSettings
+  }
+
   init?(keychainAttributes: [String: Any]) throws {
     guard let data = keychainAttributes[kSecValueData as String] as? Data else { return nil }
     self.data = data

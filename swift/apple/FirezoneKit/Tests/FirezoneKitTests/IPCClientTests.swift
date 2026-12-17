@@ -65,8 +65,7 @@ struct IPCClientTests {
 
     try IPCClient.start(
       session: session,
-      token: "the-token",
-      signInSettings: signInSettings,
+      credential: TunnelCredential(token: "the-token", signInSettings: signInSettings),
       identityReference: reference
     )
 

@@ -221,6 +221,7 @@
           updateChecker: MockUpdateChecker(),
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
+          tokenStore: .inMemory(),
           logDirectory: logDirectory
         )
       #else

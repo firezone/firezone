@@ -41,23 +41,19 @@ public enum IPCClient {
 
   // The GUI must save providerConfiguration before calling this so any MDM forced
   // overrides are available to the provider.
-  // A `nil` token asks the provider to load the saved token. The identity reference
-  // pins the optional device certificate the app displayed. New tokens carry their
-  // sign-in settings; saved tokens retain the settings stored with them in Keychain.
+  // Without a credential, the iOS provider loads the token it saved and the macOS
+  // provider waits for an app to send one. The identity reference pins the optional
+  // device certificate the app displayed.
   @MainActor
   public static func start(
     session: any TunnelSessionProtocol,
-    token: String?,
-    signInSettings: SignInSettings?,
+    credential: TunnelCredential?,
     identityReference: Data?
   ) throws {
     var options: [String: NSObject] = ["authentication": "tokenAndCertificate" as NSObject]
 
-    if let token {
-      options["token"] = token as NSObject
-      if let signInSettings {
-        options["signInSettings"] = try encoder.encode(signInSettings) as NSObject
-      }
+    if let credential {
+      options.merge(try credential.startOptions()) { _, new in new }
     }
     if let identityReference {
       options["identityReference"] = identityReference as NSObject
@@ -66,11 +62,12 @@ public enum IPCClient {
     try session.startTunnel(options: options)
   }
 
-  /// A start that states no intent, as the system's own starts do: the provider derives the
-  /// credentials from the keychain and the profile.
+  /// Hands a tunnel that waits for a credential the one to sign in with.
   @MainActor
-  public static func start(session: any TunnelSessionProtocol) throws {
-    try session.startTunnel(options: nil)
+  static func provideCredential(
+    session: any TunnelSessionProtocol, _ credential: TunnelCredential
+  ) async throws {
+    _ = try await send(.credential(credential), to: session)
   }
 
   /// Stops the tunnel if it is running, and waits for the provider to go away.

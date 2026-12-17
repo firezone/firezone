@@ -48,6 +48,31 @@
       try await waitUntil { app.store.vpnStatus == .connected }
     }
 
+    @Test("signing in saves the token once the tunnel connects with it")
+    func signingInSavesTheTokenOnceConnected() async throws {
+      let app = try await signedOut()
+      let signInSettings = app.store.configuration.signInSettings
+
+      try await app.store.signIn(token: Self.token, signInSettings: signInSettings)
+
+      try await waitUntil { (try? app.store.tokenStore.load()) != nil }
+      let saved = try #require(try app.store.tokenStore.load())
+      #expect(saved.description == Self.token)
+      #expect(saved.signInSettings == signInSettings)
+    }
+
+    @Test("a token the tunnel fails to connect with is not saved")
+    func aRejectedTokenIsNotSaved() async throws {
+      let app = try await signedOut()
+      app.tunnel.startFailure = ConnlibError.sessionExpired("invalid token")
+
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+
+      try await waitUntil { app.store.vpnStatus == .disconnected }
+      #expect(try app.store.tokenStore.load() == nil)
+    }
+
     @Test(
       "sign-in uses its captured settings while saved edits remain available for the next sign-in")
     func signingInUsesCapturedSettings() async throws {
@@ -252,6 +277,7 @@
       #expect(toldTheTunnel)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
+      #expect(try app.store.tokenStore.load() == nil)
     }
 
     private struct App {

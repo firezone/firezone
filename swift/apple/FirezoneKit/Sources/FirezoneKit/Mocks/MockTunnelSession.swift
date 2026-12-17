@@ -153,7 +153,8 @@
           responseHandler(nil)
         }
       case .setInternetResourceEnabled, .setLogFilter, .setAdditionalHostCandidates, .manualReset,
-        .setForceRelayedConnections, .signOut, .getEncodedFirezoneId, .drainFlowLogs:
+        .setForceRelayedConnections, .signOut, .getEncodedFirezoneId, .drainFlowLogs,
+        .credential:
         responseHandler(nil)
       }
     }

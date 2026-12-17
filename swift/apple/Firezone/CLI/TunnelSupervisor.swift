@@ -27,6 +27,8 @@ struct TunnelWatcher {
 
   let session: any TunnelSessionProtocol
   let noTokenAdvice: String
+  /// A token supplied to this run, saved to the Keychain once the tunnel connects with it.
+  let unconfirmedToken: Token?
 
   /// Returns once the tunnel is connected, throws with the reason it never got there.
   func waitUntilConnected() async throws {
@@ -78,6 +80,10 @@ struct TunnelWatcher {
 
     for await outcome in outcomes {
       guard let stop = outcome else {
+        if let unconfirmedToken {
+          do { try unconfirmedToken.save() } catch { Log.error(error) }
+        }
+
         if await portalNamedSession() {
           Log.info("Tunnel connected")
         } else {
@@ -144,7 +150,7 @@ struct TunnelWatcher {
       // for want of a token can do so unobserved. Timing out would be an unhelpful way
       // to say that a token is all it needed.
       guard let error = await lastDisconnectError(),
-        PacketTunnelProviderError.isCredentialNotConfigured(error)
+        PacketTunnelProviderError.needsSignIn(error)
       else {
         return CLIError("Timed out waiting for the tunnel to connect.")
       }
@@ -159,7 +165,7 @@ struct TunnelWatcher {
     case .disconnected:
       let error = await lastDisconnectError()
 
-      if let error, PacketTunnelProviderError.isCredentialNotConfigured(error) {
+      if let error, PacketTunnelProviderError.needsSignIn(error) {
         return CLIError(noTokenAdvice)
       }
 
@@ -231,13 +237,15 @@ final class TunnelSupervisor {
   }
 
   private let watcher: TunnelWatcher
+  private let credential: TunnelCredential
   private var session: any TunnelSessionProtocol { watcher.session }
 
   private var isRestarting = false
   private var failure: (any Error)?
 
-  init(watcher: TunnelWatcher) {
+  init(watcher: TunnelWatcher, credential: TunnelCredential) {
     self.watcher = watcher
+    self.credential = credential
   }
 
   func run() async throws {
@@ -286,7 +294,7 @@ final class TunnelSupervisor {
       Log.info("Tunnel disconnected, starting it again")
 
       do {
-        try IPCClient.start(session: session)
+        try IPCClient.start(session: session, credential: credential, identityReference: nil)
       } catch {
         fail(with: error, emit: emit)
         return

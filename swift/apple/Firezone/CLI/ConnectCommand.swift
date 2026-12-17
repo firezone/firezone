@@ -50,18 +50,39 @@ extension FirezoneCLI {
 
       try await SystemExtension.requireInstalled()
 
-      let tunnel = try await startTunnel(
+      let (session, signIn) = try await loadProfile(
         overrides: ProviderOverrides(logFilter: logFilter)
       )
 
       // Fall back to what the app is configured with, so a self-hosted deployment
       // doesn't point someone at the public portal to fetch a token.
+      let noTokenAdvice = SignIn.instructions(
+        authBaseURL: authBaseURLOverride ?? signIn.authURL,
+        accountSlug: signIn.accountSlug
+      )
+
+      // Piped in beats the environment, and either beats the token an earlier sign-in
+      // saved to this user's Keychain.
+      let supplied =
+        SignIn.pipedToken()
+        ?? ProcessInfo.processInfo.environment["FIREZONE_TOKEN"].flatMap { Token($0) }
+
+      guard var token = try supplied ?? Token.load() else {
+        throw CLIError(noTokenAdvice)
+      }
+      if token.signInSettings == nil {
+        token.signInSettings = signIn
+      }
+
+      // A tunnel that is already up ignores the start, so it says nothing about the token.
+      let wasRunning = [.connected, .connecting, .reasserting].contains(session.status)
+      let credential = TunnelCredential(token)
+      try IPCClient.start(session: session, credential: credential, identityReference: nil)
+
       let watcher = TunnelWatcher(
-        session: tunnel.session,
-        noTokenAdvice: SignIn.instructions(
-          authBaseURL: authBaseURLOverride ?? tunnel.signIn.authURL,
-          accountSlug: tunnel.signIn.accountSlug
-        )
+        session: session,
+        noTokenAdvice: noTokenAdvice,
+        unconfirmedToken: supplied != nil && !wasRunning ? token : nil
       )
 
       guard foreground else {
@@ -69,7 +90,7 @@ extension FirezoneCLI {
         return
       }
 
-      try await TunnelSupervisor(watcher: watcher).run()
+      try await TunnelSupervisor(watcher: watcher, credential: credential).run()
     }
 
     /// Command-line flag, then environment variable, then nothing.
@@ -78,7 +99,7 @@ extension FirezoneCLI {
     }
 
     @MainActor
-    private func startTunnel(
+    private func loadProfile(
       overrides: ProviderOverrides
     ) async throws -> (session: any TunnelSessionProtocol, signIn: SignInSettings) {
       let factory = NETunnelProviderManagerFactory()
@@ -96,23 +117,6 @@ extension FirezoneCLI {
 
       let signIn = try vpnManager.signInSettings()
       let session = try VPNProfile.session(for: vpnManager)
-
-      // Piped in beats the environment, and either beats whatever the Keychain has,
-      // which is what the extension falls back to when handed nothing.
-      let supplied =
-        SignIn.pipedToken()
-        ?? ProcessInfo.processInfo.environment["FIREZONE_TOKEN"].flatMap(Token.init)
-
-      if let supplied {
-        try IPCClient.start(
-          session: session,
-          token: supplied.description,
-          signInSettings: signIn,
-          identityReference: nil
-        )
-      } else {
-        try IPCClient.start(session: session)
-      }
 
       return (session, signIn)
     }
