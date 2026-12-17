@@ -110,37 +110,6 @@ into /Applications directory.
 PS Don't forget to re-enable SIP afterwards, as it's only needed to change the
 setting, not for the developer mode itself.
 
-### How the app talks to the tunnel
-
-The app and CLI use
-[IPCClient](FirezoneKit/Sources/FirezoneKit/Helpers/IPCClient.swift).
-NetworkExtension starts and stops the VPN and reports its connection status. The
-session selects an
-[IPCTransport](FirezoneKit/Sources/FirezoneKit/Protocols/IPCTransport.swift) for
-two kinds of messages.
-
-- **Requests go to the extension.** For example, `firezone resources list` sends
-  `ProviderMessage.getResources`. The extension's
-  [ProviderMessageHandler](FirezoneNetworkExtension/ProviderMessageHandler.swift)
-  replies with the current resource list.
-- **Updates go to the app or CLI.** When the portal sends a new list, the
-  adapter publishes `TunnelUpdate.resources`. The app receives it through
-  `IPCClient.tunnelUpdates(session:)`. Session details and log-streaming changes
-  travel independently.
-
-On macOS, the system extension outlives VPN sessions and serves the app of every
-logged-in user as well as the CLI. Its
-[TunnelXPCServer](FirezoneKit/Sources/FirezoneKit/Helpers/TunnelXPC.swift)
-accepts a connection from each of those processes. A connection that subscribes
-gets the adapter's current values first, then live changes. A resource
-connection failure goes only to current subscribers.
-
-An iOS app extension can only answer the app. The adapter therefore posts a
-Darwin notification, which carries no account or resource data, and the app
-reads the current values through NetworkExtension. It also reads when it
-subscribes and when it returns to the foreground. Each read includes the
-resource failures the app has not seen yet. They expire after 15 seconds.
-
 ### IDE
 
 The most obvious and encouraged IDE choice for Firezone macOS/iOS development is
