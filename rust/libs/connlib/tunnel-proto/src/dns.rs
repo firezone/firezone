@@ -1,4 +1,4 @@
-mod pattern;
+pub(crate) mod pattern;
 
 pub(crate) mod device_stub_resolver;
 pub(crate) mod resource_stub_resolver;
