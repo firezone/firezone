@@ -1,6 +1,6 @@
 @echo off
-if /i "%~1"=="/enableupdates" (set updates=1) else if /i "%~1"=="/disableupdates" (set updates=0) else (
-    echo Usage: install.cmd /enableupdates ^| /disableupdates
+if /i "%~1"=="/autoupdates" (set updates=1) else if /i "%~1"=="/managedupdates" (set updates=0) else (
+    echo Usage: install.cmd /autoupdates ^| /managedupdates
     exit /b 87
 )
 rem Intune runs this as a 32-bit process, which only sees the native architecture in PROCESSOR_ARCHITEW6432.
