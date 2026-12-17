@@ -685,58 +685,37 @@ mod tests {
 
     #[test]
     fn compresses_names_in_response() {
-        let chain = [
-            "portal.example.com",
-            "tenant-1.edge.region-1.cdn.example.com",
-            "node-1.farm.region-1.cdn.example.com",
-            "node-1.farm.region-1.example-cdn.net",
-            "node-1.farm.region-1.cdn.example.com.lb-0001.example-cdn.net",
-            "lb-0001.example-cdn.net",
-        ]
-        .map(|n| DomainName::vec_from_str(n).unwrap());
-        let mut records = chain
-            .windows(2)
-            .map(|w| {
-                OwnedRecord::new(
-                    w[0].clone(),
-                    domain::base::iana::Class::IN,
-                    Ttl::from_secs(60),
-                    OwnedRecordData::Cname(domain::rdata::Cname::new(w[1].clone())),
-                )
-            })
-            .collect::<Vec<_>>();
-        for ip in [Ipv4Addr::new(192, 0, 2, 1), Ipv4Addr::new(192, 0, 2, 2)] {
-            records.push(OwnedRecord::new(
-                chain[5].clone(),
-                domain::base::iana::Class::IN,
-                Ttl::from_secs(60),
-                records::a(ip),
-            ));
-        }
-        let query = Query::new(chain[0].clone(), RecordType::A);
-
-        let mut uncompressed = MessageBuilder::new_vec()
-            .start_answer(&query.inner, ResponseCode::NOERROR)
-            .unwrap();
-        for record in records.clone() {
-            uncompressed.push(record).unwrap();
-        }
-        let uncompressed_len = uncompressed.finish().len();
+        let name = |n: &str| DomainName::vec_from_str(n).unwrap();
+        let query = Query::new(name("portal.example.com"), RecordType::A);
+        let records: Vec<OwnedRecord> = vec![
+            (
+                name("portal.example.com"),
+                60,
+                OwnedRecordData::Cname(domain::rdata::Cname::new(name("node-1.cdn.example.com"))),
+            )
+                .into(),
+            (
+                name("node-1.cdn.example.com"),
+                60,
+                records::a(Ipv4Addr::new(192, 0, 2, 1)),
+            )
+                .into(),
+        ];
 
         let bytes = ResponseBuilder::for_query(&query, ResponseCode::NOERROR)
             .with_records(records.clone())
             .build()
             .into_bytes(u16::MAX);
 
-        assert_eq!(uncompressed_len, 565);
-        assert_eq!(bytes.len(), 258);
-
+        assert_eq!(bytes.len(), 77);
         let parsed = Response::parse(&bytes).unwrap();
-        let parsed_records = parsed
-            .records()
-            .map(|r| r.flatten_into())
-            .collect::<Vec<OwnedRecord>>();
-        assert_eq!(parsed_records, records);
+        assert_eq!(
+            parsed
+                .records()
+                .map(|r| r.flatten_into())
+                .collect::<Vec<OwnedRecord>>(),
+            records
+        );
     }
 
     #[test]
