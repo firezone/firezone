@@ -19,7 +19,8 @@ defmodule PortalWeb.AvatarControllerTest do
   end
 
   test "serves the photo with a content type taken from its bytes", %{conn: conn} = ctx do
-    conn = conn |> authorize_conn(ctx.admin) |> get(~p"/#{ctx.account}/avatars/#{ctx.identity.id}")
+    conn =
+      conn |> authorize_conn(ctx.admin) |> get(~p"/#{ctx.account}/avatars/#{ctx.identity.id}")
 
     assert response(conn, 200) == png()
     assert get_resp_header(conn, "content-type") == ["image/png"]
@@ -30,7 +31,8 @@ defmodule PortalWeb.AvatarControllerTest do
   test "returns 404 for a blob that is not an image", %{conn: conn} = ctx do
     put_blob(ctx.store, blob_name(ctx.identity), "<script>alert(1)</script>")
 
-    conn = conn |> authorize_conn(ctx.admin) |> get(~p"/#{ctx.account}/avatars/#{ctx.identity.id}")
+    conn =
+      conn |> authorize_conn(ctx.admin) |> get(~p"/#{ctx.account}/avatars/#{ctx.identity.id}")
 
     assert response(conn, 404)
   end
@@ -38,7 +40,8 @@ defmodule PortalWeb.AvatarControllerTest do
   test "returns 404 for an identity without a photo", %{conn: conn} = ctx do
     Portal.Repo.update_all(Portal.ExternalIdentity, set: [avatar_etag: nil])
 
-    conn = conn |> authorize_conn(ctx.admin) |> get(~p"/#{ctx.account}/avatars/#{ctx.identity.id}")
+    conn =
+      conn |> authorize_conn(ctx.admin) |> get(~p"/#{ctx.account}/avatars/#{ctx.identity.id}")
 
     assert response(conn, 404)
   end
@@ -47,7 +50,8 @@ defmodule PortalWeb.AvatarControllerTest do
     other_account = account_fixture()
     other_admin = admin_actor_fixture(account: other_account)
 
-    conn = conn |> authorize_conn(other_admin) |> get(~p"/#{other_account}/avatars/#{ctx.identity.id}")
+    conn =
+      conn |> authorize_conn(other_admin) |> get(~p"/#{other_account}/avatars/#{ctx.identity.id}")
 
     assert response(conn, 404)
   end

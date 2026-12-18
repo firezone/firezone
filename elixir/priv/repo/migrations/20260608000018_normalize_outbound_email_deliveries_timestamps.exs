@@ -16,6 +16,8 @@ defmodule Portal.Repo.Migrations.NormalizeOutboundEmailDeliveriesTimestamps do
     execute("SET LOCAL timezone TO 'UTC'")
     execute("SET LOCAL lock_timeout TO '5s'")
 
-    execute(~s|ALTER TABLE "outbound_email_deliveries" ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}|)
+    execute(
+      ~s|ALTER TABLE "outbound_email_deliveries" ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}|
+    )
   end
 end

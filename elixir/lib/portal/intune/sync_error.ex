@@ -11,8 +11,7 @@ defmodule Portal.Intune.SyncError do
       provider_id: provider_id,
       step: step,
       error: error,
-      message:
-        "Intune sync failed for provider #{provider_id} at #{step}: #{inspect(error)}"
+      message: "Intune sync failed for provider #{provider_id} at #{step}: #{inspect(error)}"
     }
   end
 

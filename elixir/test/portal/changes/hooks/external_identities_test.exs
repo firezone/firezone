@@ -78,7 +78,11 @@ defmodule Portal.Changes.Hooks.ExternalIdentitiesTest do
       oidc_provider = oidc_provider_fixture(account: account, issuer: "https://auth.example.com")
 
       {token, _encoded, _refresh} =
-        oauth_token_fixture(account: account, actor: actor, auth_provider: oidc_provider.auth_provider)
+        oauth_token_fixture(
+          account: account,
+          actor: actor,
+          auth_provider: oidc_provider.auth_provider
+        )
 
       {other_token, _encoded, _refresh} = oauth_token_fixture(account: account, actor: actor)
 
@@ -187,7 +191,8 @@ defmodule Portal.Changes.Hooks.ExternalIdentitiesTest do
           auth_provider: github_provider.auth_provider
         )
 
-      identity = identity_fixture(account: account, actor: actor, issuer: "https://github.com/login/oauth")
+      identity =
+        identity_fixture(account: account, actor: actor, issuer: "https://github.com/login/oauth")
 
       old_data = %{
         "account_id" => identity.account_id,
@@ -206,7 +211,10 @@ defmodule Portal.Changes.Hooks.ExternalIdentitiesTest do
       entra_provider =
         entra_provider_fixture(
           account: account,
-          tenant_ids: ["12345678-1234-1234-1234-123456789012", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]
+          tenant_ids: [
+            "12345678-1234-1234-1234-123456789012",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+          ]
         )
 
       portal_session =

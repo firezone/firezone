@@ -173,7 +173,11 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
     end
 
     test "queues the GitHub avatar as the profile photo", ctx do
-      Portal.Config.put_env_override(:avatars_container_url, "https://avatars.example.com/avatars")
+      Portal.Config.put_env_override(
+        :avatars_container_url,
+        "https://avatars.example.com/avatars"
+      )
+
       actor = admin_actor_fixture(account: ctx.account, email: "octocat@example.com")
 
       {:ok, identity} =
@@ -192,7 +196,10 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
 
       assert_enqueued(
         worker: Portal.Avatars.Picture,
-        args: %{identity_id: identity.id, picture: "https://avatars.githubusercontent.com/u/583231"}
+        args: %{
+          identity_id: identity.id,
+          picture: "https://avatars.githubusercontent.com/u/583231"
+        }
       )
     end
 
@@ -232,7 +239,13 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
         admin_actor_fixture(account: ctx.account, email: "octocat@example.com")
         Mocks.GitHub.stub()
 
-        conn = perform_callback(ctx.conn, ctx.account, ctx.provider, unquote(Macro.escape(callback_params)))
+        conn =
+          perform_callback(
+            ctx.conn,
+            ctx.account,
+            ctx.provider,
+            unquote(Macro.escape(callback_params))
+          )
 
         assert redirected_to(conn) == "/#{ctx.account.slug}/sign_in"
         refute_received {:github_token_request, _params}
@@ -300,7 +313,9 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
 
       assert redirected_to(conn) =~ "/#{ctx.account.slug}/sites"
       refute_received {:email, _email}
-      assert Repo.get_by!(Portal.ExternalIdentity, account_id: ctx.account.id).actor_id == actor.id
+
+      assert Repo.get_by!(Portal.ExternalIdentity, account_id: ctx.account.id).actor_id ==
+               actor.id
     end
 
     test "matches a verified email past the first page", ctx do
@@ -321,7 +336,9 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
       conn = perform_callback(ctx.conn, ctx.account, ctx.provider)
 
       assert redirected_to(conn) =~ "/#{ctx.account.slug}/sites"
-      assert Repo.get_by!(Portal.ExternalIdentity, account_id: ctx.account.id).actor_id == actor.id
+
+      assert Repo.get_by!(Portal.ExternalIdentity, account_id: ctx.account.id).actor_id ==
+               actor.id
     end
 
     test "still rejects an email GitHub has not verified", ctx do
@@ -370,9 +387,14 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
       send(test_pid, {:cloudflare_request, URI.decode_query(body)})
 
       case result do
-        :approve -> Req.Test.json(conn, %{"success" => true})
-        :refuse -> Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
-        :down -> Plug.Conn.send_resp(conn, 503, "unavailable")
+        :approve ->
+          Req.Test.json(conn, %{"success" => true})
+
+        :refuse ->
+          Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
+
+        :down ->
+          Plug.Conn.send_resp(conn, 503, "unavailable")
       end
     end)
   end
@@ -402,8 +424,12 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
 
       conn = post(conn, ~p"/sign_up/github", %{"cf-turnstile-response" => "good-token"})
 
-      %URI{host: "github.test", path: "/login/oauth/authorize"} = conn |> redirected_to() |> URI.parse()
-      assert %Cookie.SignUpState{} = conn |> recycle() |> with_endpoint_key_base() |> Cookie.SignUpState.fetch()
+      %URI{host: "github.test", path: "/login/oauth/authorize"} =
+        conn |> redirected_to() |> URI.parse()
+
+      assert %Cookie.SignUpState{} =
+               conn |> recycle() |> with_endpoint_key_base() |> Cookie.SignUpState.fetch()
+
       assert_receive {:cloudflare_request, form}
       assert form["response"] == "good-token"
       assert form["secret"] == "test-secret-key"

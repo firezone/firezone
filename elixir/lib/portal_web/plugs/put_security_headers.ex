@@ -12,14 +12,14 @@ defmodule PortalWeb.Plugs.PutSecurityHeaders do
   @turnstile_directives ~w[script-src connect-src frame-src]
 
   @permissions_policy [
-    "browsing-topics=()",
-    "camera=()",
-    "geolocation=()",
-    "microphone=()",
-    "payment=()",
-    "usb=()"
-  ]
-  |> Enum.join(", ")
+                        "browsing-topics=()",
+                        "camera=()",
+                        "geolocation=()",
+                        "microphone=()",
+                        "payment=()",
+                        "usb=()"
+                      ]
+                      |> Enum.join(", ")
 
   @impl true
   def init(opts), do: opts

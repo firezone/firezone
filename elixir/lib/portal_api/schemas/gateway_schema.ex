@@ -258,7 +258,8 @@ defmodule PortalAPI.Schemas.Gateway do
               properties: %{
                 token: %Schema{
                   type: :string,
-                  description: "One-time Gateway token secret. Omitted when `issue_token` is false."
+                  description:
+                    "One-time Gateway token secret. Omitted when `issue_token` is false."
                 }
               }
             }

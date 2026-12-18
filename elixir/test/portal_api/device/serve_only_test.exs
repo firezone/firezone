@@ -83,7 +83,9 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       assert meta.token_id == token.id
       refute meta.actor_id
 
-      assert [%{id: ^device_id}] = Presence.Devices.connected_gateways_in_site(account.id, site.id)
+      assert [%{id: ^device_id}] =
+               Presence.Devices.connected_gateways_in_site(account.id, site.id)
+
       assert Presence.Devices.fetch_gateway(account.id, device_id, site.id) == {:error, :offline}
     end
 
@@ -99,12 +101,16 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       refute Repo.exists?(where(Portal.DeviceActor, device_id: ^device_id))
     end
 
-    test "disconnects when the account is disabled before the join", %{account: account, token: token} do
+    test "disconnects when the account is disabled before the join", %{
+      account: account,
+      token: token
+    } do
       Process.flag(:trap_exit, true)
       {:ok, socket} = connect_gateway(token)
       Repo.update!(Ecto.Changeset.change(account, is_disabled: true))
 
-      assert {:shutdown, _} = catch_exit(subscribe_and_join(socket, PortalAPI.Device.V6.Channel, "device"))
+      assert {:shutdown, _} =
+               catch_exit(subscribe_and_join(socket, PortalAPI.Device.V6.Channel, "device"))
 
       assert_push "disconnect", %{reason: "token_expired"}
       refute_push "init", _
@@ -123,7 +129,8 @@ defmodule PortalAPI.Device.ServeOnlyTest do
         {"resolve_device_domain", %{"domain" => "peer.firezone.network"}},
         {"browse_device_domain", %{"domain" => "firezone.network"}},
         {"request_device_access", %{}},
-        {"broadcast_ice_candidates", %{"candidates" => ["c"], "gateway_ids" => [Ecto.UUID.generate()]}}
+        {"broadcast_ice_candidates",
+         %{"candidates" => ["c"], "gateway_ids" => [Ecto.UUID.generate()]}}
       ]
 
       for {event, payload} <- messages do
@@ -198,13 +205,20 @@ defmodule PortalAPI.Device.ServeOnlyTest do
 
       pool = device_pool_resource_fixture(account: account, devices: [socket.assigns.client])
       initiator = client_fixture(account: account) |> fetch_device!()
-      send(socket.channel_pid, {:authorize, {self(), make_ref()}, authorize_request(initiator, pool)})
+
+      send(
+        socket.channel_pid,
+        {:authorize, {self(), make_ref()}, authorize_request(initiator, pool)}
+      )
 
       pool_id = pool.id
       assert_push "authorize_peer", %{target: %{type: :device, pool_id: ^pool_id}}
     end
 
-    test "a client on /client/v3 reaches it through a listed pool", %{account: account, token: token} do
+    test "a client on /client/v3 reaches it through a listed pool", %{
+      account: account,
+      token: token
+    } do
       device_socket = join_gateway(token)
       assert_push "init", _
       device = device_socket.assigns.client
@@ -235,10 +249,18 @@ defmodule PortalAPI.Device.ServeOnlyTest do
         ice_role: :controlling
       }
 
-      push(initiator_socket, "new_client_ice_candidates", %{"candidates" => ["a"], "client_id" => device_id})
+      push(initiator_socket, "new_client_ice_candidates", %{
+        "candidates" => ["a"],
+        "client_id" => device_id
+      })
+
       assert_push "ice_candidates", %{device_id: ^initiator_id, candidates: ["a"]}
 
-      push(device_socket, "broadcast_ice_candidates", %{"candidates" => ["b"], "device_ids" => [initiator_id]})
+      push(device_socket, "broadcast_ice_candidates", %{
+        "candidates" => ["b"],
+        "device_ids" => [initiator_id]
+      })
+
       assert_push "client_ice_candidates", %{client_id: ^device_id, candidates: ["b"]}
 
       Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
@@ -266,7 +288,10 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       assert_push "authorize_peer", %{target: %{type: :device, pool_id: ^pool_id}}
     end
 
-    test "an All devices pool does not hold a gateway on /gateway", %{account: account, site: site} do
+    test "an All devices pool does not hold a gateway on /gateway", %{
+      account: account,
+      site: site
+    } do
       gateway = gateway_fixture(account: account, site: site)
       :ok = Presence.Devices.connect(gateway, Ecto.UUID.generate(), %{site_ids: [site.id]})
 
@@ -374,7 +399,12 @@ defmodule PortalAPI.Device.ServeOnlyTest do
     policy_fixture(account: account, group: group, resource: pool)
 
     subject =
-      subject_fixture(account: account, actor: actor, type: :client, user_agent: "iOS/18.0 apple-client/1.5.16")
+      subject_fixture(
+        account: account,
+        actor: actor,
+        type: :client,
+        user_agent: "iOS/18.0 apple-client/1.5.16"
+      )
 
     initiator = client_fixture(account: account, actor: actor) |> fetch_device!()
     {initiator, join_client(initiator, subject)}

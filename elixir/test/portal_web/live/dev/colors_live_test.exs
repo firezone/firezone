@@ -8,7 +8,9 @@ defmodule PortalWeb.Dev.ColorsLiveTest do
     {:ok, _lv, html} = live(conn, ~p"/dev/colors")
 
     [theme] = Regex.run(~r/@theme \{(.*?)\n\}/s, File.read!(@main_css), capture: :all_but_first)
-    tokens = Regex.scan(~r/--color-([a-z0-9-]+):/, theme, capture: :all_but_first) |> List.flatten()
+
+    tokens =
+      Regex.scan(~r/--color-([a-z0-9-]+):/, theme, capture: :all_but_first) |> List.flatten()
 
     assert tokens != []
 

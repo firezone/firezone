@@ -136,7 +136,11 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
       jobs = all_enqueued(worker: Okta.WebhookSync)
       assert length(jobs) == 2
       assert_enqueued(worker: Okta.WebhookSync, args: %{resource: "user", resource_id: "user-1"})
-      assert_enqueued(worker: Okta.WebhookSync, args: %{resource: "group", resource_id: "group-1"})
+
+      assert_enqueued(
+        worker: Okta.WebhookSync,
+        args: %{resource: "group", resource_id: "group-1"}
+      )
     end
 
     test "routes every subscribed event to the resource it names",
@@ -177,7 +181,8 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
 
         case Map.get(@admits, type) do
           nil ->
-            assert all_enqueued(worker: Okta.WebhookSync) == [], "#{type} admitted an unknown object"
+            assert all_enqueued(worker: Okta.WebhookSync) == [],
+                   "#{type} admitted an unknown object"
 
           resource ->
             assert [job] = all_enqueued(worker: Okta.WebhookSync), "#{type} queued the wrong jobs"
@@ -215,7 +220,8 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
     test "records when a delivery was last accepted", %{conn: conn, directory: directory} do
       assert is_nil(directory.webhook_received_at)
 
-      conn = post_events(conn, directory, [event("user.account.update_profile", [user("user-1")])])
+      conn =
+        post_events(conn, directory, [event("user.account.update_profile", [user("user-1")])])
 
       assert response(conn, 204) == ""
       assert Portal.Repo.get!(Portal.Okta.Directory, directory.id).webhook_received_at
@@ -231,7 +237,10 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
       assert is_nil(Portal.Repo.get!(Portal.Okta.Directory, directory.id).webhook_received_at)
     end
 
-    test "queues an unknown user an event adds to the directory", %{conn: conn, directory: directory} do
+    test "queues an unknown user an event adds to the directory", %{
+      conn: conn,
+      directory: directory
+    } do
       conn =
         post_events(conn, directory, [
           event("application.user_membership.add", [user("user-new")]),
@@ -239,19 +248,35 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
         ])
 
       assert response(conn, 204) == ""
-      assert_enqueued(worker: Okta.WebhookSync, args: %{resource: "user", resource_id: "user-new"})
-      assert_enqueued(worker: Okta.WebhookSync, args: %{resource: "user", resource_id: "user-joined"})
+
+      assert_enqueued(
+        worker: Okta.WebhookSync,
+        args: %{resource: "user", resource_id: "user-new"}
+      )
+
+      assert_enqueued(
+        worker: Okta.WebhookSync,
+        args: %{resource: "user", resource_id: "user-joined"}
+      )
+
       assert length(all_enqueued(worker: Okta.WebhookSync)) == 2
     end
 
-    test "queues an unknown group an application assignment adds", %{conn: conn, directory: directory} do
+    test "queues an unknown group an application assignment adds", %{
+      conn: conn,
+      directory: directory
+    } do
       conn =
         post_events(conn, directory, [
           event("group.application_assignment.add", [group("group-new"), app("app-1")])
         ])
 
       assert response(conn, 204) == ""
-      assert_enqueued(worker: Okta.WebhookSync, args: %{resource: "group", resource_id: "group-new"})
+
+      assert_enqueued(
+        worker: Okta.WebhookSync,
+        args: %{resource: "group", resource_id: "group-new"}
+      )
     end
 
     test "queues a known group an application assignment removes",
@@ -265,7 +290,12 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
         ])
 
       assert response(conn, 204) == ""
-      assert_enqueued(worker: Okta.WebhookSync, args: %{resource: "group", resource_id: "group-1"})
+
+      assert_enqueued(
+        worker: Okta.WebhookSync,
+        args: %{resource: "group", resource_id: "group-1"}
+      )
+
       assert length(all_enqueued(worker: Okta.WebhookSync)) == 1
     end
 
@@ -280,8 +310,13 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
       assert all_enqueued(worker: Okta.WebhookSync) == []
     end
 
-    test "queues everything while a job for the directory is running", %{conn: conn, directory: directory} do
-      executing_job(Okta.Sync.new(%{account_id: directory.account_id, directory_id: directory.id}))
+    test "queues everything while a job for the directory is running", %{
+      conn: conn,
+      directory: directory
+    } do
+      executing_job(
+        Okta.Sync.new(%{account_id: directory.account_id, directory_id: directory.id})
+      )
 
       conn =
         post_events(conn, directory, [
@@ -294,7 +329,8 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
     end
 
     test "ignores targets whose ids are not Okta ids", %{conn: conn, directory: directory} do
-      conn = post_events(conn, directory, [event("application.user_membership.add", [user("../etc")])])
+      conn =
+        post_events(conn, directory, [event("application.user_membership.add", [user("../etc")])])
 
       assert response(conn, 204) == ""
       assert all_enqueued(worker: Okta.WebhookSync) == []
@@ -336,7 +372,8 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
       Portal.Config.put_env_override(:portal, :rest_api_url, nil)
       base = Portal.Config.fetch_env!(:portal, :api_external_url) |> String.trim_trailing("/")
 
-      assert Okta.Webhooks.endpoint_url("dir-1") == "#{base}/integrations/okta/webhooks?directory_id=dir-1"
+      assert Okta.Webhooks.endpoint_url("dir-1") ==
+               "#{base}/integrations/okta/webhooks?directory_id=dir-1"
     end
 
     test "rejects a delivery whose body cannot be read", %{conn: conn, directory: directory} do
@@ -428,7 +465,10 @@ defmodule PortalAPI.Integrations.Okta.WebhookControllerTest do
         conn
         |> put_req_header("content-type", "application/json")
         |> put_req_header("authorization", directory.webhook_secret)
-        |> post("/integrations/okta/webhooks?directory_id=#{directory.id}", JSON.encode!(%{"data" => %{}}))
+        |> post(
+          "/integrations/okta/webhooks?directory_id=#{directory.id}",
+          JSON.encode!(%{"data" => %{}})
+        )
 
       assert response(conn, 400)
     end

@@ -6,8 +6,7 @@ defmodule PortalAPI.Schemas.SophosPostureProvider do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Sophos.PostureProvider,
-             internal: [:error_email_count]}
+             for: Portal.Sophos.PostureProvider, internal: [:error_email_count]}
     OpenApiSpex.schema(%{
       title: "SophosPostureProvider",
       description: "Sophos XDR posture provider",
@@ -48,8 +47,8 @@ defmodule PortalAPI.Schemas.SophosPostureProvider do
       ]
     })
 
-    def map(%Portal.Sophos.PostureProvider{posture_provider: %{name: name}}, _map), do: %{type: "sophos", name: name}
-
+    def map(%Portal.Sophos.PostureProvider{posture_provider: %{name: name}}, _map),
+      do: %{type: "sophos", name: name}
   end
 
   defmodule UpdateRequest do

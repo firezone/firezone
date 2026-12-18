@@ -44,5 +44,4 @@ defmodule Portal.DataCase do
       end)
     end)
   end
-
 end

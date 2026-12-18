@@ -32,9 +32,14 @@ defmodule Portal.OSReleases do
   @spec row_up_to_date?(struct(), Date.t()) :: boolean() | nil
   def row_up_to_date?(row, today \\ Date.utc_today()) when is_struct(row) do
     case os_and_version(row) do
-      {:android, %Date{} = patch_level} -> Date.compare(patch_level, latest_android_bulletin(today)) != :lt
-      {os, version} when is_binary(version) -> up_to_date?(os, version)
-      _unknown -> nil
+      {:android, %Date{} = patch_level} ->
+        Date.compare(patch_level, latest_android_bulletin(today)) != :lt
+
+      {os, version} when is_binary(version) ->
+        up_to_date?(os, version)
+
+      _unknown ->
+        nil
     end
   end
 
@@ -44,7 +49,8 @@ defmodule Portal.OSReleases do
 
     with line when is_binary(line) <- line_for(os, segments),
          {:ok, release} <- Map.fetch(releases(), {os, line}) do
-      release.supported and Postures.compare_versions(segments, Postures.parse_version(release.latest_version)) != :lt
+      release.supported and
+        Postures.compare_versions(segments, Postures.parse_version(release.latest_version)) != :lt
     else
       :error -> false
       nil -> nil
@@ -75,27 +81,41 @@ defmodule Portal.OSReleases do
 
   defp load, do: Map.new(Database.list(), &{{&1.os, &1.line}, &1})
 
-  defp os_and_version(%Intune.Device{operating_system: os, android_security_patch_level: patch_level} = row) do
+  defp os_and_version(
+         %Intune.Device{operating_system: os, android_security_patch_level: patch_level} = row
+       ) do
     case apple_or_other(os) do
       :android -> {:android, patch_level}
       other -> {other, row.os_version}
     end
   end
-  defp os_and_version(%Iru.Device{os_name: os, os_version: version}), do: {apple_or_other(os), version}
-  defp os_and_version(%Defender.Device{os_platform: "macOS", version: version}), do: {:macos, version}
+
+  defp os_and_version(%Iru.Device{os_name: os, os_version: version}),
+    do: {apple_or_other(os), version}
+
+  defp os_and_version(%Defender.Device{os_platform: "macOS", version: version}),
+    do: {:macos, version}
+
   defp os_and_version(%Santa.Device{os_version: version}), do: {:macos, version}
-  defp os_and_version(%SentinelOne.Device{os_type: "macos", os_revision: version}), do: {:macos, version}
+
+  defp os_and_version(%SentinelOne.Device{os_type: "macos", os_revision: version}),
+    do: {:macos, version}
 
   # SentinelOne reports a Windows build only sometimes; a marketing name such as
   # 24H2 cannot be placed on a line.
-  defp os_and_version(%SentinelOne.Device{os_type: "windows", os_revision: "10.0." <> _rest = version}),
-    do: {:windows, version}
+  defp os_and_version(%SentinelOne.Device{
+         os_type: "windows",
+         os_revision: "10.0." <> _rest = version
+       }),
+       do: {:windows, version}
 
   # Sophos reports a Windows build without its update revision, which is what
   # tells the releases of one line apart, so only macOS can be judged.
   defp os_and_version(%Sophos.Device{os_platform: "macOS", os_major_version: major} = row)
        when is_integer(major) do
-    version = [major, row.os_minor_version, row.os_build] |> Enum.reject(&is_nil/1) |> Enum.join(".")
+    version =
+      [major, row.os_minor_version, row.os_build] |> Enum.reject(&is_nil/1) |> Enum.join(".")
+
     {:macos, version}
   end
 

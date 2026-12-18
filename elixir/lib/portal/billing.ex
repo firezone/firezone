@@ -116,7 +116,8 @@ defmodule Portal.Billing do
   def plan_type(nil), do: :unknown
 
   @spec paid_plan?(Portal.Account.t()) :: boolean()
-  def paid_plan?(%Portal.Account{} = account), do: plan_type(account) in [:team, :business, :enterprise]
+  def paid_plan?(%Portal.Account{} = account),
+    do: plan_type(account) in [:team, :business, :enterprise]
 
   def users_limit_exceeded?(%Portal.Account{} = account, users_count) do
     not is_nil(account.limits.users_count) and
@@ -439,8 +440,7 @@ defmodule Portal.Billing do
       limit_flags = %{
         users_limit_exceeded:
           users_limit_exceeded?(account, Database.count_users_for_account(account)),
-        seats_limit_exceeded:
-          seats_limit_exceeded?(account, count_monthly_active_users(account)),
+        seats_limit_exceeded: seats_limit_exceeded?(account, count_monthly_active_users(account)),
         service_accounts_limit_exceeded:
           service_accounts_limit_exceeded?(
             account,
@@ -594,7 +594,10 @@ defmodule Portal.Billing do
   end
 
   # Canceling turns off collection of open invoices; keep collecting what is already owed.
-  defp keep_collecting_debt(secret_key, customer_id, %{"id" => subscription_id, "status" => status})
+  defp keep_collecting_debt(secret_key, customer_id, %{
+         "id" => subscription_id,
+         "status" => status
+       })
        when status in ["past_due", "unpaid"] do
     with {:ok, %{"data" => invoices}} <-
            APIClient.fetch_open_subscription_invoices(secret_key, subscription_id),

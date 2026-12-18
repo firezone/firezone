@@ -31,8 +31,20 @@ defmodule Portal.Cache.ClientTest do
     end
 
     test "carries the postures tree" do
-      {:ok, postures} = Portal.Policies.Postures.cast(%{"field" => "intune.enrolled", "op" => "is", "value" => true})
-      policy = %Portal.Policy{id: Ecto.UUID.generate(), resource_id: Ecto.UUID.generate(), conditions: [], postures: postures}
+      {:ok, postures} =
+        Portal.Policies.Postures.cast(%{
+          "field" => "intune.enrolled",
+          "op" => "is",
+          "value" => true
+        })
+
+      policy = %Portal.Policy{
+        id: Ecto.UUID.generate(),
+        resource_id: Ecto.UUID.generate(),
+        conditions: [],
+        postures: postures
+      }
+
       assert Cacheable.to_cache(policy).postures == postures
     end
   end
@@ -474,7 +486,10 @@ defmodule Portal.Cache.ClientTest do
       target_id = target_client.id
 
       refute Enum.find(cache.connectable_resources, &(&1.id == own_id))
-      assert %{devices: [%{id: ^target_id}]} = Enum.find(cache.connectable_resources, &(&1.id == listed_id))
+
+      assert %{devices: [%{id: ^target_id}]} =
+               Enum.find(cache.connectable_resources, &(&1.id == listed_id))
+
       assert Map.keys(cache.pool_members) == [listed_id]
     end
 
@@ -551,7 +566,8 @@ defmodule Portal.Cache.ClientTest do
     } do
       changed = %{
         pool
-        | device_membership_criteria: Portal.Resource.DeviceMembershipCriteria.devices([target_b.id])
+        | device_membership_criteria:
+            Portal.Resource.DeviceMembershipCriteria.devices([target_b.id])
       }
 
       rid_bytes = Ecto.UUID.dump!(pool.id)
@@ -586,7 +602,8 @@ defmodule Portal.Cache.ClientTest do
 
       changed = %{
         pool
-        | device_membership_criteria: Portal.Resource.DeviceMembershipCriteria.devices([target_b.id])
+        | device_membership_criteria:
+            Portal.Resource.DeviceMembershipCriteria.devices([target_b.id])
       }
 
       {:ok, _added, [], updated} = Cache.update_resource(cache, changed, client, subject)
@@ -952,6 +969,7 @@ defmodule Portal.Cache.ClientTest do
       assert is_nil(cached_resource.site)
     end
   end
+
   describe "postures" do
     setup do
       account = account_fixture()
@@ -972,6 +990,7 @@ defmodule Portal.Cache.ClientTest do
 
       compliant = %Portal.Intune.Device{compliance_state: "compliant"}
       noncompliant = %Portal.Intune.Device{compliance_state: "noncompliant"}
+
       %{
         subject: subject,
         client: client,
@@ -986,7 +1005,9 @@ defmodule Portal.Cache.ClientTest do
       client = %{ctx.client | posture: %{intune: [ctx.compliant]}}
       {:ok, added, [], cache} = Cache.recompute_connectable_resources(nil, client, ctx.subject)
       assert Enum.map(added, &Ecto.UUID.load!(&1.id)) == [ctx.resource.id]
-      assert {:ok, _resource, _membership_id, _policy_id, _expires_at} = Cache.authorize_resource(cache, client, ctx.resource.id, ctx.subject)
+
+      assert {:ok, _resource, _membership_id, _policy_id, _expires_at} =
+               Cache.authorize_resource(cache, client, ctx.resource.id, ctx.subject)
     end
 
     test "a failing posture keeps the resource out of the connectable list", ctx do

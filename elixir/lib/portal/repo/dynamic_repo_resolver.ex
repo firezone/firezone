@@ -26,8 +26,11 @@ defmodule Portal.Repo.DynamicRepoResolver do
     # Reading the whole dictionary copies unrelated caller state on every
     # lookup. OTP supports fetching just the dynamic repo entry.
     case :erlang.process_info(pid, {:dictionary, key}) do
-      {{:dictionary, ^key}, :undefined} -> find_in_hierarchy(repo_module, rest)
-      {{:dictionary, ^key}, repo} -> repo
+      {{:dictionary, ^key}, :undefined} ->
+        find_in_hierarchy(repo_module, rest)
+
+      {{:dictionary, ^key}, repo} ->
+        repo
 
       :undefined ->
         find_in_hierarchy(repo_module, rest)

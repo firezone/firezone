@@ -40,7 +40,9 @@ defmodule Portal.Telemetry.Reporter.ObanTest do
 
     test "routes Intune device inventory sync exceptions to the Intune error handler" do
       provider =
-        Portal.IntuneFixtures.intune_posture_provider_fixture(synced_at: DateTime.add(DateTime.utc_now(), -2, :hour))
+        Portal.IntuneFixtures.intune_posture_provider_fixture(
+          synced_at: DateTime.add(DateTime.utc_now(), -2, :hour)
+        )
 
       job = %Oban.Job{
         id: 2,
@@ -57,7 +59,12 @@ defmodule Portal.Telemetry.Reporter.ObanTest do
           error: %Req.Response{status: 403, body: ""}
         )
 
-      Reporter.handle_event([:oban, :job, :exception], %{}, %{reason: reason, job: job, stacktrace: []}, [])
+      Reporter.handle_event(
+        [:oban, :job, :exception],
+        %{},
+        %{reason: reason, job: job, stacktrace: []},
+        []
+      )
 
       assert Portal.Repo.get_by!(Portal.Intune.PostureProvider,
                account_id: provider.account_id,
@@ -83,7 +90,12 @@ defmodule Portal.Telemetry.Reporter.ObanTest do
           error: %Req.Response{status: 403, body: ""}
         )
 
-      Reporter.handle_event([:oban, :job, :exception], %{}, %{reason: reason, job: job, stacktrace: []}, [])
+      Reporter.handle_event(
+        [:oban, :job, :exception],
+        %{},
+        %{reason: reason, job: job, stacktrace: []},
+        []
+      )
 
       assert Portal.Repo.get_by!(Portal.Iru.PostureProvider,
                account_id: provider.account_id,
@@ -109,7 +121,12 @@ defmodule Portal.Telemetry.Reporter.ObanTest do
           error: %Req.Response{status: 403, body: %{}}
         )
 
-      Reporter.handle_event([:oban, :job, :exception], %{}, %{reason: reason, job: job, stacktrace: []}, [])
+      Reporter.handle_event(
+        [:oban, :job, :exception],
+        %{},
+        %{reason: reason, job: job, stacktrace: []},
+        []
+      )
 
       assert Portal.Repo.get_by!(Portal.Defender.PostureProvider,
                account_id: provider.account_id,
@@ -183,6 +200,7 @@ defmodule Portal.Telemetry.Reporter.ObanTest do
       test "#{adapter} reports once when transient errors disable the provider" do
         provider =
           apply(@fixtures, @fixture, [[errored_at: DateTime.add(DateTime.utc_now(), -24, :hour)]])
+
         reason = posture_error(@adapter, provider, 503)
 
         report_posture_error(@adapter, provider, reason)
@@ -236,6 +254,11 @@ defmodule Portal.Telemetry.Reporter.ObanTest do
       args: %{"account_id" => provider.account_id, "posture_provider_id" => provider.id}
     }
 
-    Reporter.handle_event([:oban, :job, :exception], %{}, %{reason: reason, job: job, stacktrace: []}, [])
+    Reporter.handle_event(
+      [:oban, :job, :exception],
+      %{},
+      %{reason: reason, job: job, stacktrace: []},
+      []
+    )
   end
 end

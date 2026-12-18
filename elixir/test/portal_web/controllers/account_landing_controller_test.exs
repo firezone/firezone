@@ -55,11 +55,14 @@ defmodule PortalWeb.AccountLandingControllerTest do
     end
 
     test "escapes sign-in params taken from the query string", %{conn: conn} do
-      conn = get(conn, ~p"/some-account?#{%{"redirect_to" => "/sites\\\"><svg/onload=alert(1)>"}}")
+      conn =
+        get(conn, ~p"/some-account?#{%{"redirect_to" => "/sites\\\"><svg/onload=alert(1)>"}}")
 
       redirect_path = redirected_to(conn)
 
-      assert redirect_path == ~p"/some-account/sign_in?#{%{"redirect_to" => "/sites\\\"><svg/onload=alert(1)>"}}"
+      assert redirect_path ==
+               ~p"/some-account/sign_in?#{%{"redirect_to" => "/sites\\\"><svg/onload=alert(1)>"}}"
+
       refute redirect_path =~ "<svg"
     end
   end

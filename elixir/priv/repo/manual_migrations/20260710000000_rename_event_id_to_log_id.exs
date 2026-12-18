@@ -9,7 +9,10 @@ defmodule Portal.Repo.Migrations.RenameEventIdToLogId do
 
   def up do
     execute("ALTER TABLE change_logs RENAME COLUMN event_id TO log_id")
-    execute("ALTER TABLE change_logs RENAME CONSTRAINT event_id_is_12_bytes TO log_id_is_12_bytes")
+
+    execute(
+      "ALTER TABLE change_logs RENAME CONSTRAINT event_id_is_12_bytes TO log_id_is_12_bytes"
+    )
 
     execute("ALTER TABLE session_logs RENAME COLUMN event_id TO log_id")
 
@@ -85,7 +88,10 @@ defmodule Portal.Repo.Migrations.RenameEventIdToLogId do
 
     execute("ALTER TABLE session_logs RENAME COLUMN log_id TO event_id")
 
-    execute("ALTER TABLE change_logs RENAME CONSTRAINT log_id_is_12_bytes TO event_id_is_12_bytes")
+    execute(
+      "ALTER TABLE change_logs RENAME CONSTRAINT log_id_is_12_bytes TO event_id_is_12_bytes"
+    )
+
     execute("ALTER TABLE change_logs RENAME COLUMN log_id TO event_id")
   end
 end

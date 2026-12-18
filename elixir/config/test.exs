@@ -145,6 +145,7 @@ config :portal, Portal.Sentinel.APIClient,
     plug: {Req.Test, Portal.Sentinel.APIClient},
     retry: false
   ]
+
 config :portal, Portal.S3.APIClient,
   req_opts: [
     plug: {Req.Test, Portal.S3.APIClient},

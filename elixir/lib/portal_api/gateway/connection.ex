@@ -105,7 +105,12 @@ defmodule PortalAPI.Gateway.Connection do
   # Multi-owner (site) token: gateways are identified by their reported
   # firezone_id and created on the fly, or by the device their certificate names.
   # A key never moves a gateway to another site.
-  defp resolve_gateway(%Portal.DeviceToken{device_id: nil} = gateway_token, attrs, identity, subject) do
+  defp resolve_gateway(
+         %Portal.DeviceToken{device_id: nil} = gateway_token,
+         attrs,
+         identity,
+         subject
+       ) do
     with {:ok, site} <- Database.fetch_site(gateway_token.site_id, subject),
          changeset = insert_changeset(site, attrs),
          {:ok, _} <- apply_action(changeset, :validate),
@@ -132,7 +137,13 @@ defmodule PortalAPI.Gateway.Connection do
 
   defp check_key(%Device{key_hash: nil} = gateway, nil), do: {:ok, gateway}
   defp check_key(%Device{}, nil), do: {:error, :device_certificate_required}
-  defp check_key(%Device{id: id, key_hash: key_hash} = gateway, %{device_id: id, key_hash: key_hash}), do: {:ok, gateway}
+
+  defp check_key(%Device{id: id, key_hash: key_hash} = gateway, %{
+         device_id: id,
+         key_hash: key_hash
+       }),
+       do: {:ok, gateway}
+
   defp check_key(%Device{}, _identity), do: {:error, :device_certificate_invalid}
 
   # Hardware metadata is self-reported on every connection. Only fields present
@@ -340,9 +351,14 @@ defmodule PortalAPI.Gateway.Connection do
       firezone_id = Ecto.Changeset.get_field(changeset, :firezone_id)
 
       case find_gateway(site, firezone_id, subject) do
-        nil -> Safe.transact(fn -> find_or_insert_locked(site, firezone_id, changeset, subject) end)
-        %Device{} = gateway -> {:ok, gateway}
-        {:error, :unauthorized} = error -> error
+        nil ->
+          Safe.transact(fn -> find_or_insert_locked(site, firezone_id, changeset, subject) end)
+
+        %Device{} = gateway ->
+          {:ok, gateway}
+
+        {:error, :unauthorized} = error ->
+          error
       end
     end
 
@@ -444,7 +460,8 @@ defmodule PortalAPI.Gateway.Connection do
       |> Safe.scoped(subject)
       |> Safe.one()
       |> case do
-        %Device{type: :gateway, site_device: %SiteDevice{site_id: site_id}} = gateway when site_id == site.id ->
+        %Device{type: :gateway, site_device: %SiteDevice{site_id: site_id}} = gateway
+        when site_id == site.id ->
           {:ok, gateway}
 
         %Device{} ->

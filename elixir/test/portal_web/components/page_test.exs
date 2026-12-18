@@ -42,8 +42,12 @@ defmodule PortalWeb.Components.PageTest do
         render_component(&Page.account_slug_form/1, action: "/sign_in")
         |> Floki.parse_fragment!()
 
-      assert html |> Floki.find("#account-slug-host") |> Floki.text() |> String.trim() == "#{scheme}://#{host}:#{port}/"
-      assert [input] = Floki.find(html, "form[action='/sign_in'] label > input[name=account_id_or_slug]")
+      assert html |> Floki.find("#account-slug-host") |> Floki.text() |> String.trim() ==
+               "#{scheme}://#{host}:#{port}/"
+
+      assert [input] =
+               Floki.find(html, "form[action='/sign_in'] label > input[name=account_id_or_slug]")
+
       assert [_host] = Floki.find(html, "label > #account-slug-host")
       assert Floki.attribute(input, "aria-describedby") == ["account-slug-host"]
       assert Floki.attribute(input, "aria-label") == ["Organization sign-in URL"]
@@ -68,7 +72,9 @@ defmodule PortalWeb.Components.PageTest do
       assert row_class =~ "flex-col"
       assert row_class =~ "sm:flex-row"
 
-      assert [button_class] = html |> Floki.find("button[type=submit]") |> Floki.attribute("class")
+      assert [button_class] =
+               html |> Floki.find("button[type=submit]") |> Floki.attribute("class")
+
       assert button_class =~ "w-full"
       assert button_class =~ "sm:w-auto"
     end

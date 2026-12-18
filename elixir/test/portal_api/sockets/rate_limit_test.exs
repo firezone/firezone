@@ -94,7 +94,8 @@ defmodule PortalAPI.Sockets.RateLimitTest do
       token = unique_token()
       prefix = :rand.uniform(65_535)
 
-      assert RateLimit.check(build_connect_info({0x2001, 0xDB8, prefix, 2, 0, 0, 0, 1}, token)) == :ok
+      assert RateLimit.check(build_connect_info({0x2001, 0xDB8, prefix, 2, 0, 0, 0, 1}, token)) ==
+               :ok
 
       assert RateLimit.check(build_connect_info({0x2001, 0xDB8, prefix, 2, 0, 0, 0, 2}, token)) ==
                {:error, :rate_limit}
