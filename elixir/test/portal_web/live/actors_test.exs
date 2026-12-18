@@ -143,6 +143,41 @@ defmodule PortalWeb.ActorsTest do
       assert has_element?(lv, "#actor-#{disabled.id}", "Dana Disabled")
     end
 
+    test "filters actors by the directory of their identities", %{account: account, actor: actor} do
+      subject = Portal.SubjectFixtures.subject_fixture(account: account, actor: actor)
+
+      directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account)
+      other_directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account)
+
+      synced = actor_fixture(account: account)
+      directory_identity_fixture(directory: directory, actor: synced)
+
+      other_synced = actor_fixture(account: account)
+      directory_identity_fixture(directory: other_directory, actor: other_synced)
+
+      with_identity = actor_fixture(account: account)
+      identity_fixture(account: account, actor: with_identity)
+
+      directory_identity_fixture(
+        directory: Portal.EntraDirectoryFixtures.entra_directory_fixture()
+      )
+
+      list = fn directory_id ->
+        {:ok, actors, _metadata} =
+          PortalWeb.Actors.Database.list_actors(subject, filter: [directory_id: directory_id])
+
+        MapSet.new(actors, & &1.id)
+      end
+
+      assert list.(directory.id) == MapSet.new([synced.id])
+      assert list.(other_directory.id) == MapSet.new([other_synced.id])
+
+      firezone = list.("firezone")
+      assert MapSet.subset?(MapSet.new([actor.id, with_identity.id]), firezone)
+      refute MapSet.member?(firezone, synced.id)
+      refute MapSet.member?(firezone, other_synced.id)
+    end
+
     test "opens and closes new actor side panel", %{conn: conn, account: account, actor: actor} do
       {:ok, lv, _html} =
         conn
