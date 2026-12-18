@@ -50,7 +50,9 @@ defmodule Portal.OSReleases.Sync do
     OSReleases.replace(os, Enum.map(rows, &Map.put(&1, :os, os)))
   end
 
-  defp store(os, {:ok, []}), do: Logger.error("OS release source for #{os} returned no release lines", os: os)
+  defp store(os, {:ok, []}),
+    do: Logger.error("OS release source for #{os} returned no release lines", os: os)
+
   defp store(os, :skip), do: Logger.info("OS release source for #{os} is not configured", os: os)
 
   defp store(os, {:error, details}) do
@@ -68,7 +70,9 @@ defmodule Portal.OSReleases.Sync do
       rows =
         sets
         |> Map.get(set, [])
-        |> Enum.filter(fn asset -> Enum.any?(asset["SupportedDevices"] || [], &String.starts_with?(&1, device_prefix)) end)
+        |> Enum.filter(fn asset ->
+          Enum.any?(asset["SupportedDevices"] || [], &String.starts_with?(&1, device_prefix))
+        end)
         |> Enum.map(& &1["ProductVersion"])
         |> newest_per_line(fn segments -> OSReleases.line_for(major_os(set), segments) end)
         |> Enum.map(fn {line, latest} -> row(line, latest, true, now) end)
@@ -161,13 +165,22 @@ defmodule Portal.OSReleases.Sync do
     |> Enum.filter(&is_binary/1)
     |> Enum.group_by(fn version -> line_fun.(Postures.parse_version(version)) end)
     |> Enum.reject(fn {line, _versions} -> is_nil(line) end)
-    |> Enum.map(fn {line, versions} -> {line, Enum.max_by(versions, &Postures.parse_version/1, &version_gte?/2)} end)
+    |> Enum.map(fn {line, versions} ->
+      {line, Enum.max_by(versions, &Postures.parse_version/1, &version_gte?/2)}
+    end)
   end
 
   defp version_gte?(left, right), do: Postures.compare_versions(left, right) != :lt
 
   defp row(line, latest, supported?, now) do
-    %{line: line, latest_version: latest, supported: supported?, fetched_at: now, inserted_at: now, updated_at: now}
+    %{
+      line: line,
+      latest_version: latest,
+      supported: supported?,
+      fetched_at: now,
+      inserted_at: now,
+      updated_at: now
+    }
   end
 
   defp blank?(value), do: value in [nil, ""]
@@ -179,9 +192,14 @@ defmodule Portal.OSReleases.Sync do
       |> Keyword.merge(extra_opts)
 
     case Req.get(url, req_opts) do
-      {:ok, %Req.Response{status: 200, body: body}} when is_map(body) or is_list(body) -> {:ok, body}
-      {:ok, %Req.Response{status: status, body: body}} -> {:error, [url: url, status: status, body: inspect(body)]}
-      {:error, reason} -> {:error, [url: url, reason: inspect(reason)]}
+      {:ok, %Req.Response{status: 200, body: body}} when is_map(body) or is_list(body) ->
+        {:ok, body}
+
+      {:ok, %Req.Response{status: status, body: body}} ->
+        {:error, [url: url, status: status, body: inspect(body)]}
+
+      {:error, reason} ->
+        {:error, [url: url, reason: inspect(reason)]}
     end
   end
 end

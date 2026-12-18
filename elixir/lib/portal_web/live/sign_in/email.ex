@@ -83,8 +83,7 @@ defmodule PortalWeb.SignIn.Email do
       A verification code has been sent to your email address.
     </p>
     <p :if={!@pending_identity?} class="text-sm text-body mb-6">
-      If <strong class="text-heading">{@email}</strong>
-      is registered, a sign-in code has been sent.
+      If <strong class="text-heading">{@email}</strong> is registered, a sign-in code has been sent.
     </p>
 
     <form
@@ -129,7 +128,10 @@ defmodule PortalWeb.SignIn.Email do
       </button>
     </form>
 
-    <div class={["mt-4 grid gap-2", if(@resend_action, do: "grid-cols-1 sm:grid-cols-2", else: "grid-cols-1")]}>
+    <div class={[
+      "mt-4 grid gap-2",
+      if(@resend_action, do: "grid-cols-1 sm:grid-cols-2", else: "grid-cols-1")
+    ]}>
       <Navigation.link
         href={~p"/#{@account_id_or_slug}?#{@redirect_params}"}
         class="relative flex items-center justify-center px-4 py-2.5 rounded-md border border-border-strong bg-surface hover:bg-raised transition-colors text-sm font-medium text-heading"
@@ -182,8 +184,7 @@ defmodule PortalWeb.SignIn.Email do
         target="_blank"
         class="mt-2 flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-border-strong bg-surface hover:bg-raised transition-colors text-sm font-medium text-heading"
       >
-        <Core.icon name="ri-mail-open-line" class="w-4 h-4 text-body shrink-0" />
-        Open local mailbox
+        <Core.icon name="ri-mail-open-line" class="w-4 h-4 text-body shrink-0" /> Open local mailbox
       </a>
       """
     end
@@ -215,5 +216,4 @@ defmodule PortalWeb.SignIn.Email do
     </.form>
     """
   end
-
 end

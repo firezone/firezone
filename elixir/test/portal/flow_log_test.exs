@@ -5,7 +5,9 @@ defmodule Portal.FlowLogTest do
   alias Portal.FlowLog
 
   defp datetime(time) do
-    {:ok, datetime, 0} = DateTime.from_iso8601(Date.to_iso8601(Date.utc_today()) <> "T" <> time <> "Z")
+    {:ok, datetime, 0} =
+      DateTime.from_iso8601(Date.to_iso8601(Date.utc_today()) <> "T" <> time <> "Z")
+
     datetime
   end
 
@@ -142,6 +144,7 @@ defmodule Portal.FlowLogTest do
       cs = changeset(%{outers: outers})
 
       assert cs.valid?
+
       assert Enum.map(get_field(cs, :outers), & &1.dst_ip) == [
                "203.0.113.7",
                "203.0.113.9",
@@ -186,6 +189,7 @@ defmodule Portal.FlowLogTest do
         })
 
       refute cs.valid?
+
       assert %{outers: [%{src_ip: [_], src_port: [_], dst_ip: [_], dst_port: [_]}]} =
                errors_on(cs)
     end

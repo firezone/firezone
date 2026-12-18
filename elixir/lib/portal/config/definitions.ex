@@ -1043,8 +1043,11 @@ defmodule Portal.Config.Definitions do
     default: nil,
     sensitive: true,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -1058,8 +1061,11 @@ defmodule Portal.Config.Definitions do
     default: nil,
     sensitive: true,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -1111,8 +1117,11 @@ defmodule Portal.Config.Definitions do
   defconfig(:sign_up_follow_up_from_email, :string,
     default: nil,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -1122,8 +1131,11 @@ defmodule Portal.Config.Definitions do
   defconfig(:sign_up_follow_up_bcc_email, :string,
     default: nil,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -1191,7 +1203,10 @@ defmodule Portal.Config.Definitions do
     default: [],
     sensitive: true,
     changeset: fn changeset, key ->
-      Ecto.Changeset.validate_format(changeset, key, ~r/^[^=]*[^=\s][^=]*=([^%]|%[[:xdigit:]]{2})*$/,
+      Ecto.Changeset.validate_format(
+        changeset,
+        key,
+        ~r/^[^=]*[^=\s][^=]*=([^%]|%[[:xdigit:]]{2})*$/,
         message: "must be a key=value pair with a percent-encoded value"
       )
     end,
@@ -1460,5 +1475,4 @@ defmodule Portal.Config.Definitions do
       |> Portal.Changeset.validate_fqdn(key)
     end
   )
-
 end

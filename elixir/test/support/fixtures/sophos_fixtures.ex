@@ -57,8 +57,7 @@ defmodule Portal.SophosFixtures do
       health_services_status: Map.get(attrs, :health_services_status, "good"),
       encryption_overall_status: Map.get(attrs, :encryption_overall_status, "encrypted"),
       last_seen_at: Map.get(attrs, :last_seen_at),
-      synced_at:
-        Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
+      synced_at: Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
     }
 
     %Portal.Sophos.Device{}
@@ -110,7 +109,11 @@ defmodule Portal.SophosFixtures do
       "macAddresses" => ["00:25:96:12:34:56"],
       "group" => %{"id" => "a3b0e1f2-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "name" => "Engineering"},
       "groupHierarchy" => [
-        %{"id" => "a3b0e1f2-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "name" => "Engineering", "parentId" => "b3b0e1f2-4c5d-4e6f-8a9b-0c1d2e3f4a5b"},
+        %{
+          "id" => "a3b0e1f2-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+          "name" => "Engineering",
+          "parentId" => "b3b0e1f2-4c5d-4e6f-8a9b-0c1d2e3f4a5b"
+        },
         %{"id" => "b3b0e1f2-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "name" => "Computers"}
       ],
       "associatedPerson" => %{
@@ -132,7 +135,11 @@ defmodule Portal.SophosFixtures do
         }
       },
       "deviceSoftware" => %{
-        "protection" => %{"assignedId" => "d3b0e1f2", "name" => "Recommended", "status" => "assigned"}
+        "protection" => %{
+          "assignedId" => "d3b0e1f2",
+          "name" => "Recommended",
+          "status" => "assigned"
+        }
       },
       "lastSeenAt" => "2026-09-28T12:02:01.700Z",
       "lastOsUpdateAt" => "2026-09-20T08:00:00.000Z",
@@ -145,7 +152,11 @@ defmodule Portal.SophosFixtures do
       "tags" => [%{"key" => "environment", "value" => "production"}],
       "online" => true,
       "cloud" => %{"provider" => "aws", "instanceId" => "i-1234567890"},
-      "isolation" => %{"status" => "notIsolated", "adminIsolated" => false, "selfIsolated" => false},
+      "isolation" => %{
+        "status" => "notIsolated",
+        "adminIsolated" => false,
+        "selfIsolated" => false
+      },
       "cloned" => false,
       "lastAgentUpdateAt" => "2026-09-27T12:02:01.700Z"
     }

@@ -28,7 +28,12 @@ defmodule PortalWeb.Policies.PostureComponents do
   slot :inner_block, required: true
 
   def policy_restrictions(assigns) do
-    assigns = assign(assigns, :conditions_enabled?, Portal.Account.policy_conditions_enabled?(assigns.account))
+    assigns =
+      assign(
+        assigns,
+        :conditions_enabled?,
+        Portal.Account.policy_conditions_enabled?(assigns.account)
+      )
 
     ~H"""
     <div class="space-y-4">
@@ -42,7 +47,9 @@ defmodule PortalWeb.Policies.PostureComponents do
         >
           <.conditions_preview />
           <div class="mt-4 border-t border-border pt-4">
-            <h4 class="mb-3 text-[10px] font-semibold tracking-widest uppercase text-subtle">Device posture</h4>
+            <h4 class="mb-3 text-[10px] font-semibold tracking-widest uppercase text-subtle">
+              Device posture
+            </h4>
             <.postures_preview />
           </div>
         </Form.upgrade_locked_section>
@@ -93,13 +100,22 @@ defmodule PortalWeb.Policies.PostureComponents do
       <div :if={@state.device_trust == :selected} id={"#{@id}-anchors"} class="mt-2">
         <p :if={@state.trust_anchors == []} class="text-xs text-subtle">
           Add a
-          <Navigation.link navigate={~p"/#{@account}/settings/trust_anchors"} class="font-medium underline hover:no-underline">
+          <Navigation.link
+            navigate={~p"/#{@account}/settings/trust_anchors"}
+            class="font-medium underline hover:no-underline"
+          >
             trust anchor
           </Navigation.link>
           to select it here.
         </p>
-        <ul :if={@state.trust_anchors != []} class="rounded-lg border border-border divide-y divide-border">
-          <li :for={anchor <- @state.trust_anchors} class="flex items-center justify-between gap-4 px-3 py-2 text-xs text-body">
+        <ul
+          :if={@state.trust_anchors != []}
+          class="rounded-lg border border-border divide-y divide-border"
+        >
+          <li
+            :for={anchor <- @state.trust_anchors}
+            class="flex items-center justify-between gap-4 px-3 py-2 text-xs text-body"
+          >
             <span class="truncate">{anchor.name}</span>
             <Core.toggle
               id={"#{@id}-anchor-#{anchor.id}"}
@@ -119,7 +135,16 @@ defmodule PortalWeb.Policies.PostureComponents do
     <div aria-hidden="true">
       <h4 class="mb-3 text-[10px] font-semibold tracking-widest uppercase text-subtle">Conditions</h4>
       <div class="space-y-2">
-        <div :for={{label, value} <- [{"Location", "Allowed countries"}, {"IP range", "10.0.0.0/8"}, {"Time of day", "Monday – Friday, 9:00 – 17:00"}]} class="flex justify-between rounded-lg border border-border bg-raised p-3 text-xs">
+        <div
+          :for={
+            {label, value} <- [
+              {"Location", "Allowed countries"},
+              {"IP range", "10.0.0.0/8"},
+              {"Time of day", "Monday – Friday, 9:00 – 17:00"}
+            ]
+          }
+          class="flex justify-between rounded-lg border border-border bg-raised p-3 text-xs"
+        >
           <span class="font-medium text-body">{label}</span>
           <span class="text-subtle">{value}</span>
         </div>
@@ -131,8 +156,20 @@ defmodule PortalWeb.Policies.PostureComponents do
   def postures_preview(assigns) do
     ~H"""
     <div aria-hidden="true" class="min-h-52 rounded-lg border border-border overflow-hidden">
-      <div class="bg-raised px-3 py-2 text-[10px] font-semibold uppercase tracking-widest text-subtle">Device checks</div>
-      <div :for={label <- ["Client is up to date", "Disk encryption enabled", "Device is compliant", "Endpoint protection enabled"]} class="flex items-center justify-between border-t border-border px-3 py-3 text-xs text-body">
+      <div class="bg-raised px-3 py-2 text-[10px] font-semibold uppercase tracking-widest text-subtle">
+        Device checks
+      </div>
+      <div
+        :for={
+          label <- [
+            "Client is up to date",
+            "Disk encryption enabled",
+            "Device is compliant",
+            "Endpoint protection enabled"
+          ]
+        }
+        class="flex items-center justify-between border-t border-border px-3 py-3 text-xs text-body"
+      >
         <span>{label}</span>
         <Core.icon name="ri-checkbox-circle-line" class="h-4 w-4 text-subtle" />
       </div>
@@ -143,6 +180,7 @@ defmodule PortalWeb.Policies.PostureComponents do
   attr :id, :string, required: true
   attr :account, :any, required: true
   attr :state, :map, required: true
+
   def postures_section(assigns) do
     assigns = assign(assigns, :unconnected, Postures.unconnected_providers(assigns.state))
 
@@ -168,7 +206,12 @@ defmodule PortalWeb.Policies.PostureComponents do
             <Core.icon name="ri-arrow-go-back-line" class="w-3 h-3" /> Reset
           </button>
           <div class="inline-flex rounded border border-border overflow-hidden">
-            <button type="button" phx-click="postures_tab" phx-value-tab="simple" class={pill_class(@state.tab == :simple)}>
+            <button
+              type="button"
+              phx-click="postures_tab"
+              phx-value-tab="simple"
+              class={pill_class(@state.tab == :simple)}
+            >
               Simplified
             </button>
             <button
@@ -183,13 +226,20 @@ defmodule PortalWeb.Policies.PostureComponents do
         </div>
       </div>
       <div
-        :if={@state.availability == :enabled and not is_nil(@state.wire) and @state.device_trust != :selected}
+        :if={
+          @state.availability == :enabled and not is_nil(@state.wire) and
+            @state.device_trust != :selected
+        }
         class="mb-3 flex items-start gap-1.5 rounded border border-warning-light bg-warning-light px-3 py-2 text-xs text-warning"
       >
         <Core.icon name="ri-error-warning-line" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
         <span>
           Set device trust to selected anchors to match devices on their MDM certificate. Otherwise they are matched on the serial number their Client reports, which a user can change.
-          <Navigation.website_link path="/kb/device-trust" fragment="device-attributes" class="font-medium underline hover:no-underline">
+          <Navigation.website_link
+            path="/kb/device-trust"
+            fragment="device-attributes"
+            class="font-medium underline hover:no-underline"
+          >
             Learn more
           </Navigation.website_link>
         </span>
@@ -210,7 +260,9 @@ defmodule PortalWeb.Policies.PostureComponents do
         <.postures_json_editor :if={@state.tab == :json} id={@id <> "-json"} state={@state} />
       <% end %>
       <p :if={@state.availability == :enabled} class="mt-2 text-xs text-subtle">
-        Check the <Navigation.website_link path="/kb/device-posture/grammar">grammar reference</Navigation.website_link> to configure over 300 posture fields.
+        Check the
+        <Navigation.website_link path="/kb/device-posture/grammar">grammar reference</Navigation.website_link>
+        to configure over 300 posture fields.
       </p>
     </div>
     """
@@ -234,7 +286,10 @@ defmodule PortalWeb.Policies.PostureComponents do
         This policy has posture rules these checks cannot show. Edit them in the JSON tab; saving from
         here keeps them as they are.
       </p>
-      <p :if={not @custom? and @state.json_error} class="px-3 py-2 text-xs text-warning border-b border-border bg-raised">
+      <p
+        :if={not @custom? and @state.json_error}
+        class="px-3 py-2 text-xs text-warning border-b border-border bg-raised"
+      >
         The JSON tab holds an error. These are the last rules that were valid.
       </p>
       <table class="w-full text-sm text-body">
@@ -250,7 +305,10 @@ defmodule PortalWeb.Policies.PostureComponents do
             <td class="pl-3 py-2.5 align-middle">
               <Core.popover placement="right" class="flex">
                 <:target>
-                  <Core.icon name="ri-information-line" class="w-4 h-4 text-subtle hover:text-heading cursor-help" />
+                  <Core.icon
+                    name="ri-information-line"
+                    class="w-4 h-4 text-subtle hover:text-heading cursor-help"
+                  />
                 </:target>
                 <:content>
                   <.check_support check={check} />
@@ -260,7 +318,9 @@ defmodule PortalWeb.Policies.PostureComponents do
             <td class="px-3 py-2.5 align-middle">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-body">
                 {check.label}
-                <.unavailable_check_icon :if={check.name in @enabled and not Postures.check_available?(@state, check)} />
+                <.unavailable_check_icon :if={
+                  check.name in @enabled and not Postures.check_available?(@state, check)
+                } />
               </div>
               <div class="text-xs text-subtle mt-0.5">{check.description}</div>
             </td>
@@ -269,7 +329,10 @@ defmodule PortalWeb.Policies.PostureComponents do
                 <Core.toggle
                   id={"#{@id}-#{check.name}"}
                   checked={check.name in @enabled}
-                  disabled={@custom? or (check.name not in @enabled and not Postures.check_available?(@state, check))}
+                  disabled={
+                    @custom? or
+                      (check.name not in @enabled and not Postures.check_available?(@state, check))
+                  }
                   phx-click="postures_toggle_check"
                   phx-value-name={check.name}
                 />
@@ -310,7 +373,10 @@ defmodule PortalWeb.Policies.PostureComponents do
         data-backdrop
         phx-update="ignore"
         aria-hidden="true"
-        class={[@editor_class, "absolute inset-0 m-0 overflow-hidden pointer-events-none text-heading border border-transparent"]}
+        class={[
+          @editor_class,
+          "absolute inset-0 m-0 overflow-hidden pointer-events-none text-heading border border-transparent"
+        ]}
       ></pre>
       <textarea
         id={@id <> "-input"}
@@ -321,12 +387,17 @@ defmodule PortalWeb.Policies.PostureComponents do
         autocomplete="off"
         phx-change="postures_json_change"
         phx-debounce="400"
-        placeholder={~s({"and": [{"field": "intune.compliance_state", "op": "is", "value": "compliant"}]})}
+        placeholder={
+          ~s({"and": [{"field": "intune.compliance_state", "op": "is", "value": "compliant"}]})
+        }
         class={[
           @editor_class,
           "relative block w-full resize-y overflow-auto rounded border bg-transparent text-transparent caret-heading placeholder:text-muted outline-none",
           "focus:ring-1 focus:ring-border-focus/30 transition-colors",
-          if(@state.json_error, do: "border-error/60", else: "border-border focus:border-border-focus")
+          if(@state.json_error,
+            do: "border-error/60",
+            else: "border-border focus:border-border-focus"
+          )
         ]}
       >{@state.json_text}</textarea>
     </div>
@@ -342,7 +413,9 @@ defmodule PortalWeb.Policies.PostureComponents do
     ~H"""
     <dl class="space-y-2 min-w-44">
       <div>
-        <dt class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-1">Supported providers</dt>
+        <dt class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-1">
+          Supported providers
+        </dt>
         <dd class="space-y-1">
           <div :for={provider <- @check.providers} class="flex items-center gap-2">
             <span class="w-5 shrink-0 flex justify-center">
@@ -353,9 +426,14 @@ defmodule PortalWeb.Policies.PostureComponents do
         </dd>
       </div>
       <div>
-        <dt class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-1">Supported platforms</dt>
+        <dt class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-1">
+          Supported platforms
+        </dt>
         <dd class="space-y-1">
-          <div :for={{icon, title} <- platform_icons(@check.platforms)} class="flex items-center gap-2">
+          <div
+            :for={{icon, title} <- platform_icons(@check.platforms)}
+            class="flex items-center gap-2"
+          >
             <span class="w-5 shrink-0 flex justify-center">
               <Core.icon name={icon} class="w-4 h-4" />
             </span>
@@ -399,7 +477,13 @@ defmodule PortalWeb.Policies.PostureComponents do
     <div class="mt-4">
       <%= if @checks == :custom do %>
         <.unconnected_providers_warning providers={@unconnected} class="mb-2" />
-        <JSONView.json_view id="policy-postures-rules" value={@wire} label="Device posture" hint="Custom rules" collapsed />
+        <JSONView.json_view
+          id="policy-postures-rules"
+          value={@wire}
+          label="Device posture"
+          hint="Custom rules"
+          collapsed
+        />
       <% else %>
         <h4 class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-2">
           Device posture
@@ -407,7 +491,11 @@ defmodule PortalWeb.Policies.PostureComponents do
         <ul class="rounded border border-border bg-raised divide-y divide-border">
           <li :for={check <- @checks} class="flex items-center gap-2 px-3 py-2">
             <.unavailable_check_icon :if={check.unavailable?} />
-            <Core.icon :if={not check.unavailable?} name="ri-checkbox-circle-fill" class="w-3.5 h-3.5 shrink-0 text-success" />
+            <Core.icon
+              :if={not check.unavailable?}
+              name="ri-checkbox-circle-fill"
+              class="w-3.5 h-3.5 shrink-0 text-success"
+            />
             <span class="text-xs font-medium text-heading">{check.label}</span>
             <span class="text-xs text-subtle truncate">{check.description}</span>
           </li>
@@ -425,12 +513,21 @@ defmodule PortalWeb.Policies.PostureComponents do
     <p
       :if={@providers != []}
       data-postures-unconnected
-      class={["flex items-start gap-1.5 rounded border border-warning/30 bg-warning-light px-3 py-2 text-xs text-warning", @class]}
+      class={[
+        "flex items-start gap-1.5 rounded border border-warning/30 bg-warning-light px-3 py-2 text-xs text-warning",
+        @class
+      ]}
     >
       <Core.icon name="ri-error-warning-line" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
       <span>
-        These rules use {Enum.map_join(@providers, ", ", &provider_label(Atom.to_string(&1)))}, but no enabled provider of
-        {if length(@providers) == 1, do: "that type", else: "those types"} is connected.
+        These rules use {Enum.map_join(@providers, ", ", &provider_label(Atom.to_string(&1)))}, but no enabled provider of {if length(
+                                                                                                                                 @providers
+                                                                                                                               ) ==
+                                                                                                                                 1,
+                                                                                                                               do:
+                                                                                                                                 "that type",
+                                                                                                                               else:
+                                                                                                                                 "those types"} is connected.
       </span>
     </p>
     """
@@ -438,7 +535,10 @@ defmodule PortalWeb.Policies.PostureComponents do
 
   defp unavailable_check_icon(assigns) do
     ~H"""
-    <span data-posture-check-unavailable title="No enabled provider that can answer this check is connected.">
+    <span
+      data-posture-check-unavailable
+      title="No enabled provider that can answer this check is connected."
+    >
       <Core.icon name="ri-error-warning-line" class="w-3.5 h-3.5 shrink-0 text-warning" />
     </span>
     """
@@ -459,7 +559,8 @@ defmodule PortalWeb.Policies.PostureComponents do
 
   defp provider_label(provider), do: Map.get(@provider_labels, provider, provider)
 
-  defp error_message(message), do: String.capitalize(String.first(message)) <> String.slice(message, 1..-1//1)
+  defp error_message(message),
+    do: String.capitalize(String.first(message)) <> String.slice(message, 1..-1//1)
 
   defp pill_class(active?) do
     [
@@ -479,5 +580,4 @@ defmodule PortalWeb.Policies.PostureComponents do
   defp platform_icons(platforms) do
     for {platform, icon} <- @platform_icons, platform in platforms, do: icon
   end
-
 end

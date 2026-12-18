@@ -103,7 +103,9 @@ defmodule Portal.Changes.Consumer do
     end
   rescue
     error in SchemaHelpers.CastError ->
-      Logger.error("Skipping #{op} on table #{table}: #{Exception.message(error)}", position: position)
+      Logger.error("Skipping #{op} on table #{table}: #{Exception.message(error)}",
+        position: position
+      )
   end
 
   defp log_warning(op, table) do

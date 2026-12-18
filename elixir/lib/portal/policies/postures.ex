@@ -197,7 +197,16 @@ defmodule Portal.Policies.Postures do
          {:ok, op} <- parse_operator(op, type, at ++ ["op"]),
          {:ok, parsed} <- parse_leaf_value(provider, field, type, op, value, at ++ ["value"]),
          {:ok, rows} <- parse_rows(provider, Map.get(leaf, "rows"), at ++ ["rows"]) do
-      {:ok, %Leaf{provider: provider, field: field, type: type, op: op, value: value, parsed: parsed, rows: rows}}
+      {:ok,
+       %Leaf{
+         provider: provider,
+         field: field,
+         type: type,
+         op: op,
+         value: value,
+         parsed: parsed,
+         rows: rows
+       }}
     end
   end
 
@@ -211,7 +220,14 @@ defmodule Portal.Policies.Postures do
   # platform, and `@latest-7d` for the newest one published at least 7 days
   # ago, so devices have time to update. Both resolve when the policy is
   # evaluated.
-  defp parse_leaf_value(:firezone, :last_seen_version, :version, op, "@latest" <> grace = macro, at)
+  defp parse_leaf_value(
+         :firezone,
+         :last_seen_version,
+         :version,
+         op,
+         "@latest" <> grace = macro,
+         at
+       )
        when op not in @no_value_operators do
     case parse_grace_days(grace) do
       {:ok, days} -> {:ok, {:latest, days}}
@@ -219,9 +235,11 @@ defmodule Portal.Policies.Postures do
     end
   end
 
-  defp parse_leaf_value(_provider, _field, _type, _op, "@" <> _rest = macro, at), do: unknown_macro(macro, at)
+  defp parse_leaf_value(_provider, _field, _type, _op, "@" <> _rest = macro, at),
+    do: unknown_macro(macro, at)
 
-  defp parse_leaf_value(_provider, _field, type, op, value, at), do: parse_value(type, op, value, at)
+  defp parse_leaf_value(_provider, _field, type, op, value, at),
+    do: parse_value(type, op, value, at)
 
   defp parse_grace_days(""), do: {:ok, 0}
 
@@ -262,7 +280,9 @@ defmodule Portal.Policies.Postures do
   defp parse_nodes(_nodes, at, _depth), do: error(at, "must be a non-empty list")
 
   defp reject_extra_keys([], _at), do: :ok
-  defp reject_extra_keys(extra, at), do: error(at, "unknown keys #{Enum.join(Enum.sort(extra), ", ")}")
+
+  defp reject_extra_keys(extra, at),
+    do: error(at, "unknown keys #{Enum.join(Enum.sort(extra), ", ")}")
 
   defp parse_field(name, at) when is_binary(name) do
     with [provider_name, field_name] <- String.split(name, ".", parts: 2),
@@ -309,7 +329,10 @@ defmodule Portal.Policies.Postures do
   defp parse_rows(_provider, _rows, at), do: error(at, "must be \"any\" or \"all\"")
 
   defp parse_value(_type, op, nil, _at) when op in @no_value_operators, do: {:ok, nil}
-  defp parse_value(_type, op, _value, at) when op in @no_value_operators, do: error(at, "#{op} takes no value")
+
+  defp parse_value(_type, op, _value, at) when op in @no_value_operators,
+    do: error(at, "#{op} takes no value")
+
   defp parse_value(_type, _op, nil, at), do: error(at, "is required")
 
   defp parse_value(type, op, value, at) when op in @list_operators do
@@ -336,7 +359,8 @@ defmodule Portal.Policies.Postures do
   end
 
   # sobelow_skip ["DOS.Regex"]
-  defp parse_scalar(type, op, value, at) when type in [:string, :enum_string] and op in @regex_operators do
+  defp parse_scalar(type, op, value, at)
+       when type in [:string, :enum_string] and op in @regex_operators do
     with {:ok, source} <- bounded_string(value, @max_regex_bytes, at),
          {:ok, _regex} <- Regex.compile(source, @regex_flags) do
       {:ok, source}

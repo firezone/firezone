@@ -56,7 +56,9 @@ defmodule Portal.Endpoint.DrainerTest do
         }
 
         # Phoenix.ChannelTest.join/3 starts channels outside the socket's pool supervisor.
-        {:ok, _reply, channel} = Server.join(socket(TestSocket, nil, %{}), TestChannel, message, [])
+        {:ok, _reply, channel} =
+          Server.join(socket(TestSocket, nil, %{}), TestChannel, message, [])
+
         channel
       end
 

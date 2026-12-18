@@ -973,7 +973,10 @@ defmodule PortalWeb.Settings.AuthenticationTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/settings/authentication/github/#{provider.id}/edit")
 
-      render_change(lv, "validate", %{"auth_provider" => %{"email_verification_method" => "claim"}})
+      render_change(lv, "validate", %{
+        "auth_provider" => %{"email_verification_method" => "claim"}
+      })
+
       render_submit(lv, "submit_provider", %{})
 
       assert Portal.Repo.reload!(provider).email_verification_method == :proof
@@ -986,7 +989,12 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       actor: actor,
       conn: conn
     } do
-      provider = google_provider_fixture(workspace_domains: ["example.com"], account: account, name: "Test Google")
+      provider =
+        google_provider_fixture(
+          workspace_domains: ["example.com"],
+          account: account,
+          name: "Test Google"
+        )
 
       {:ok, _lv, html} =
         conn
@@ -1016,16 +1024,25 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
     test "first verification enables the administrator's domain and lists the rest", ctx do
       Mocks.OIDC.stub_discovery_document()
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/new")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       assert_received {:opened_url, url}
       assert url =~ "admin.directory.domain.readonly"
       ack_ref = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com",
-        ["primary.example", "second.example", "third.example"], "primary.example", verification_ref,
-        {self(), ack_ref}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com",
+         ["primary.example", "second.example", "third.example"], "primary.example",
+         verification_ref, {self(), ack_ref}}
+      )
+
       assert_receive {:verification_ack, ^ack_ref}
       assert has_element?(lv, "#verified-organization-0", "primary.example")
       assert has_element?(lv, "#verified-organization-0", "(primary)")
@@ -1051,8 +1068,13 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
     test "keeps one domain enabled and persists toggled domains", ctx do
       Mocks.OIDC.stub_discovery_document()
-      provider = google_provider_fixture(account: ctx.account,
-        workspace_domains: ["primary.example", "second.example"])
+
+      provider =
+        google_provider_fixture(
+          account: ctx.account,
+          workspace_domains: ["primary.example", "second.example"]
+        )
+
       path = ~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit"
       conn = authorize_conn(ctx.conn, ctx.actor)
       {:ok, lv, _} = live(conn, path)
@@ -1063,9 +1085,14 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack_ref = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com",
-        ["primary.example", "second.example", "third.example"], "primary.example", verification_ref,
-        {self(), ack_ref}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com",
+         ["primary.example", "second.example", "third.example"], "primary.example",
+         verification_ref, {self(), ack_ref}}
+      )
+
       assert_receive {:verification_ack, ^ack_ref}
       assert has_element?(lv, "#verified-organization-0", "(primary)")
       assert has_element?(lv, "#verified-domain-toggle-0[checked]")
@@ -1085,6 +1112,7 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert has_element?(lv, "#verified-organization-1", "second.example")
 
       lv |> form("#auth-provider-form") |> render_submit()
+
       assert Repo.get!(Portal.Google.AuthProvider, provider.id).workspace_domains ==
                ["primary.example", "third.example"]
 
@@ -1098,16 +1126,29 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
     test "refreshing keeps the enabled domains", ctx do
       Mocks.OIDC.stub_discovery_document()
-      provider = google_provider_fixture(account: ctx.account,
-        workspace_domains: ["primary.example", "second.example"])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      provider =
+        google_provider_fixture(
+          account: ctx.account,
+          workspace_domains: ["primary.example", "second.example"]
+        )
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack_ref = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com",
-        ["second.example", "primary.example", "fourth.example"], "primary.example", verification_ref,
-        {self(), ack_ref}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com",
+         ["second.example", "primary.example", "fourth.example"], "primary.example",
+         verification_ref, {self(), ack_ref}}
+      )
+
       assert_receive {:verification_ack, ^ack_ref}
       assert has_element?(lv, "#verified-organization-0", "second.example")
       assert has_element?(lv, "#verified-organization-0", "(primary)")
@@ -1119,20 +1160,33 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       refute has_element?(lv, "#verified-domain-toggle-2[checked]")
 
       lv |> form("#auth-provider-form") |> render_submit()
+
       assert Repo.get!(Portal.Google.AuthProvider, provider.id).workspace_domains ==
                ["second.example", "primary.example"]
     end
 
     test "an administrator of an unrelated Workspace cannot refresh the domains", ctx do
       Mocks.OIDC.stub_discovery_document()
-      provider = google_provider_fixture(account: ctx.account, workspace_domains: ["primary.example"])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      provider =
+        google_provider_fixture(account: ctx.account, workspace_domains: ["primary.example"])
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack_ref = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com",
-        ["other.example", "another.example"], "other.example", verification_ref, {self(), ack_ref}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com",
+         ["other.example", "another.example"], "other.example", verification_ref,
+         {self(), ack_ref}}
+      )
+
       assert_receive {:verification_ack, ^ack_ref}
       refute render(lv) =~ "other.example"
       assert render(lv) =~ "administrator of the Google Workspace that this provider already uses"
@@ -1140,23 +1194,42 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
     test "a personal account cannot refresh a Workspace provider", ctx do
       Mocks.OIDC.stub_discovery_document()
-      provider = google_provider_fixture(account: ctx.account, workspace_domains: ["primary.example"])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      provider =
+        google_provider_fixture(account: ctx.account, workspace_domains: ["primary.example"])
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack_ref = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com", nil, nil, verification_ref,
-        {self(), ack_ref}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com", nil, nil, verification_ref,
+         {self(), ack_ref}}
+      )
+
       assert_receive {:verification_ack, ^ack_ref}
       assert has_element?(lv, "#verified-organization-0", "primary.example")
       assert render(lv) =~ "existing domains have been kept"
     end
 
-    test "cannot clear the first verified domain with a forged reset event", %{account: account, actor: actor, conn: conn} do
+    test "cannot clear the first verified domain with a forged reset event", %{
+      account: account,
+      actor: actor,
+      conn: conn
+    } do
       provider = google_provider_fixture(account: account, workspace_domains: ["example.com"])
-      {:ok, lv, _html} = conn |> authorize_conn(actor)
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
         |> live(~p"/#{account}/settings/authentication/google/#{provider.id}/edit")
+
       render_click(lv, "reset_verification")
       assert has_element?(lv, "#verified-organization-0", "example.com")
     end
@@ -1166,7 +1239,12 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       actor: actor,
       conn: conn
     } do
-      provider = google_provider_fixture(workspace_domains: ["example.com"], account: account, name: "Old Google")
+      provider =
+        google_provider_fixture(
+          workspace_domains: ["example.com"],
+          account: account,
+          name: "Old Google"
+        )
 
       {:ok, lv, _html} =
         conn
@@ -1240,7 +1318,9 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert has_provider_action_button?(html, "toggle", provider.id)
 
       lv
-      |> element("a[href='/" <> "#{account.slug}/settings/authentication/google/#{provider.id}/edit']")
+      |> element(
+        "a[href='/" <> "#{account.slug}/settings/authentication/google/#{provider.id}/edit']"
+      )
       |> render_click()
 
       assert_patch(lv, ~p"/#{account}/settings/authentication/google/#{provider.id}/edit")
@@ -1290,12 +1370,17 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert updated.email_claim == "email"
     end
 
-    test "allows selecting a verified sign-in tenant", %{account: account, actor: actor, conn: conn} do
+    test "allows selecting a verified sign-in tenant", %{
+      account: account,
+      actor: actor,
+      conn: conn
+    } do
       [first, second] = [Ecto.UUID.generate(), Ecto.UUID.generate()]
       provider = entra_provider_fixture(account: account, tenant_ids: [first, second])
       conn = authorize_conn(conn, actor)
 
-      {:ok, lv, html} = live(conn, ~p"/#{account}/settings/authentication/entra/#{provider.id}/edit")
+      {:ok, lv, html} =
+        live(conn, ~p"/#{account}/settings/authentication/entra/#{provider.id}/edit")
 
       assert html =~ "Sign-in Tenant"
 
@@ -1306,7 +1391,8 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       lv |> form("#auth-provider-form") |> render_submit()
       assert Repo.get!(Portal.Entra.AuthProvider, provider.id).sign_in_tenant_id == second
 
-      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/authentication/entra/#{provider.id}/edit")
+      {:ok, lv, _html} =
+        live(conn, ~p"/#{account}/settings/authentication/entra/#{provider.id}/edit")
 
       lv
       |> form("#auth-provider-form", %{"auth_provider" => %{"sign_in_tenant_id" => ""}})
@@ -1324,7 +1410,11 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       [first, second] = [Ecto.UUID.generate(), Ecto.UUID.generate()]
 
       provider =
-        entra_provider_fixture(account: account, tenant_ids: [first, second], sign_in_tenant_id: second)
+        entra_provider_fixture(
+          account: account,
+          tenant_ids: [first, second],
+          sign_in_tenant_id: second
+        )
 
       {:ok, lv, _html} =
         conn
@@ -1548,7 +1638,12 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack = make_ref()
-      send(lv.pid, {:oidc_verify_complete, "https://example.com", verification_ref, {self(), ack}})
+
+      send(
+        lv.pid,
+        {:oidc_verify_complete, "https://example.com", verification_ref, {self(), ack}}
+      )
+
       assert_receive {:verification_ack, ^ack}
 
       lv |> element("#auth-provider-form") |> render_submit()
@@ -1597,7 +1692,12 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack = make_ref()
-      send(lv.pid, {:oidc_verify_complete, "https://example.com", verification_ref, {self(), ack}})
+
+      send(
+        lv.pid,
+        {:oidc_verify_complete, "https://example.com", verification_ref, {self(), ack}}
+      )
+
       assert_receive {:verification_ack, ^ack}
 
       lv |> element("#auth-provider-form") |> render_submit()
@@ -1968,7 +2068,8 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     end
 
     test "shows current default in select", %{account: account, actor: actor, conn: conn} do
-      provider = google_provider_fixture(account: account, is_default: true, name: "Default Provider")
+      provider =
+        google_provider_fixture(account: account, is_default: true, name: "Default Provider")
 
       {:ok, lv, html} =
         conn
@@ -3261,7 +3362,11 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert html =~ "Verify Now"
 
       ref = make_ref()
-      send(lv.pid, {:oidc_verify_complete, "https://example.com", verification_ref, {self(), ref}})
+
+      send(
+        lv.pid,
+        {:oidc_verify_complete, "https://example.com", verification_ref, {self(), ref}}
+      )
 
       assert_receive {:verification_ack, ^ref}
 
@@ -3315,7 +3420,11 @@ defmodule PortalWeb.Settings.AuthenticationTest do
                       %{require_email_verified: true, verification_ref: current_ref}}
 
       stale_ack_ref = make_ref()
-      send(lv.pid, {:oidc_verify_complete, "https://example.com", stale_ref, {self(), stale_ack_ref}})
+
+      send(
+        lv.pid,
+        {:oidc_verify_complete, "https://example.com", stale_ref, {self(), stale_ack_ref}}
+      )
 
       assert_receive {:verification_ack, ^stale_ack_ref}
 
@@ -3324,7 +3433,11 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       refute html =~ "Verified"
 
       current_ack_ref = make_ref()
-      send(lv.pid, {:oidc_verify_complete, "https://example.com", current_ref, {self(), current_ack_ref}})
+
+      send(
+        lv.pid,
+        {:oidc_verify_complete, "https://example.com", current_ref, {self(), current_ack_ref}}
+      )
 
       assert_receive {:verification_ack, ^current_ack_ref}
 
@@ -3393,7 +3506,11 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     for {name, expected_name} <- [{"Entra", "Entra"}, {"Custom name", "Custom name"}] do
       @provider_name name
       @expected_provider_name expected_name
-      test "preserves the provider name after verifying #{name}", %{account: account, actor: actor, conn: conn} do
+      test "preserves the provider name after verifying #{name}", %{
+        account: account,
+        actor: actor,
+        conn: conn
+      } do
         {:ok, lv, html} =
           conn
           |> authorize_conn(actor)
@@ -3408,38 +3525,74 @@ defmodule PortalWeb.Settings.AuthenticationTest do
         lv |> element("#verify-button") |> render_click()
         verification_ref = verification_ref_from_open_url(lv)
         ack_ref = make_ref()
-        send(lv.pid, {:entra_verify_complete,
-          "https://login.microsoftonline.com/12345678-1234-1234-1234-123456789012/v2.0",
-          "12345678-1234-1234-1234-123456789012", "Example Tenant", verification_ref,
-          {self(), ack_ref}})
+
+        send(
+          lv.pid,
+          {:entra_verify_complete,
+           "https://login.microsoftonline.com/12345678-1234-1234-1234-123456789012/v2.0",
+           "12345678-1234-1234-1234-123456789012", "Example Tenant", verification_ref,
+           {self(), ack_ref}}
+        )
+
         assert_receive {:verification_ack, ^ack_ref}
-        assert has_element?(lv, "input[name='auth_provider[name]'][value='#{@expected_provider_name}']")
+
+        assert has_element?(
+                 lv,
+                 "input[name='auth_provider[name]'][value='#{@expected_provider_name}']"
+               )
 
         lv |> form("#auth-provider-form") |> render_submit()
-        assert Repo.get_by!(Portal.Entra.AuthProvider, account_id: account.id).name == @expected_provider_name
+
+        assert Repo.get_by!(Portal.Entra.AuthProvider, account_id: account.id).name ==
+                 @expected_provider_name
       end
     end
 
     for {name, expected_name} <- [{"Google", "Google"}, {"Custom Google", "Custom Google"}] do
       @google_provider_name name
       @expected_google_name expected_name
-      test "saves verified Workspace domains and preserves #{name}", %{account: account, actor: actor, conn: conn} do
+      test "saves verified Workspace domains and preserves #{name}", %{
+        account: account,
+        actor: actor,
+        conn: conn
+      } do
         Mocks.OIDC.stub_discovery_document()
-        {:ok, lv, _} = conn |> authorize_conn(actor)
+
+        {:ok, lv, _} =
+          conn
+          |> authorize_conn(actor)
           |> live(~p"/#{account}/settings/authentication/google/new")
-        lv |> form("#auth-provider-form", %{auth_provider: %{name: @google_provider_name}}) |> render_change()
+
+        lv
+        |> form("#auth-provider-form", %{auth_provider: %{name: @google_provider_name}})
+        |> render_change()
+
         lv |> element("#verify-button") |> render_click()
         verification_ref = verification_ref_from_open_url(lv)
         domains = ["example.com", "secondary.example"]
         ack_ref = make_ref()
-        send(lv.pid, {:google_verify_complete, "https://accounts.google.com", domains,
-          "example.com", verification_ref, {self(), ack_ref}})
+
+        send(
+          lv.pid,
+          {:google_verify_complete, "https://accounts.google.com", domains, "example.com",
+           verification_ref, {self(), ack_ref}}
+        )
+
         assert_receive {:verification_ack, ^ack_ref}
-        assert has_element?(lv, "input[name='auth_provider[name]'][value='#{@expected_google_name}']")
+
+        assert has_element?(
+                 lv,
+                 "input[name='auth_provider[name]'][value='#{@expected_google_name}']"
+               )
 
         # Browser-submitted domain values cannot replace verified server-side values.
-        render_change(lv, "validate", %{"auth_provider" => %{"name" => @expected_google_name,
-          "workspace_domains" => ["attacker.example"]}})
+        render_change(lv, "validate", %{
+          "auth_provider" => %{
+            "name" => @expected_google_name,
+            "workspace_domains" => ["attacker.example"]
+          }
+        })
+
         lv |> form("#auth-provider-form") |> render_submit()
         provider = Repo.get_by!(Portal.Google.AuthProvider, account_id: account.id)
         assert provider.name == @expected_google_name
@@ -3447,18 +3600,36 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       end
     end
 
-    test "rejects generic and stale Google verification results", %{account: account, actor: actor, conn: conn} do
+    test "rejects generic and stale Google verification results", %{
+      account: account,
+      actor: actor,
+      conn: conn
+    } do
       Mocks.OIDC.stub_discovery_document()
-      {:ok, lv, _} = conn |> authorize_conn(actor)
+
+      {:ok, lv, _} =
+        conn
+        |> authorize_conn(actor)
         |> live(~p"/#{account}/settings/authentication/google/new")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack = make_ref()
-      send(lv.pid, {:oidc_verify_complete, "https://accounts.google.com", verification_ref, {self(), ack}})
+
+      send(
+        lv.pid,
+        {:oidc_verify_complete, "https://accounts.google.com", verification_ref, {self(), ack}}
+      )
+
       assert_receive {:verification_ack, ^ack}
       refute render(lv) =~ "> Verified"
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com", ["example.com"],
-        "example.com", Ecto.UUID.generate(), {self(), ack}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com", ["example.com"], "example.com",
+         Ecto.UUID.generate(), {self(), ack}}
+      )
+
       assert_receive {:verification_ack, ^ack}
       assert has_element?(lv, "#verify-button")
     end
@@ -3466,19 +3637,44 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     for {name, expected_name} <- [{"Okta", "example.okta.com"}, {"Custom Okta", "Custom Okta"}] do
       @okta_provider_name name
       @expected_okta_name expected_name
-      test "pre-fills #{name} from the verified Okta hostname", %{account: account, actor: actor, conn: conn} do
+      test "pre-fills #{name} from the verified Okta hostname", %{
+        account: account,
+        actor: actor,
+        conn: conn
+      } do
         Mocks.OIDC.stub_discovery_document()
-        {:ok, lv, _} = conn |> authorize_conn(actor)
+
+        {:ok, lv, _} =
+          conn
+          |> authorize_conn(actor)
           |> live(~p"/#{account}/settings/authentication/okta/new")
-        lv |> form("#auth-provider-form", %{auth_provider: %{name: @okta_provider_name,
-          okta_domain: "example.okta.com", client_id: "test-client", client_secret: "test-secret"}})
-          |> render_change()
+
+        lv
+        |> form("#auth-provider-form", %{
+          auth_provider: %{
+            name: @okta_provider_name,
+            okta_domain: "example.okta.com",
+            client_id: "test-client",
+            client_secret: "test-secret"
+          }
+        })
+        |> render_change()
+
         lv |> element("#verify-button") |> render_click()
         verification_ref = verification_ref_from_open_url(lv)
         ack = make_ref()
-        send(lv.pid, {:oidc_verify_complete, "https://example.okta.com", verification_ref, {self(), ack}})
+
+        send(
+          lv.pid,
+          {:oidc_verify_complete, "https://example.okta.com", verification_ref, {self(), ack}}
+        )
+
         assert_receive {:verification_ack, ^ack}
-        assert has_element?(lv, "input[name='auth_provider[name]'][value='#{@expected_okta_name}']")
+
+        assert has_element?(
+                 lv,
+                 "input[name='auth_provider[name]'][value='#{@expected_okta_name}']"
+               )
       end
     end
 
@@ -3517,8 +3713,9 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
       send(
         lv.pid,
-        {:entra_verify_complete, "https://login.microsoftonline.com/12345678-1234-1234-1234-123456789012/v2.0", "12345678-1234-1234-1234-123456789012",
-         current_ref, {self(), current_ack_ref}}
+        {:entra_verify_complete,
+         "https://login.microsoftonline.com/12345678-1234-1234-1234-123456789012/v2.0",
+         "12345678-1234-1234-1234-123456789012", current_ref, {self(), current_ack_ref}}
       )
 
       assert_receive {:verification_ack, ^current_ack_ref}
@@ -3615,7 +3812,11 @@ defmodule PortalWeb.Settings.AuthenticationTest do
   describe "verified organization allowlists" do
     for {type, schema, field, values} <- [
           {"entra", Portal.Entra.AuthProvider, :tenant_ids,
-           ["12345678-1234-1234-1234-123456789012", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"]},
+           [
+             "12345678-1234-1234-1234-123456789012",
+             "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+             "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+           ]},
           {"google", Portal.Google.AuthProvider, :workspace_domains,
            ["primary.example", "secondary.example", "third.example"]}
         ] do
@@ -3624,12 +3825,21 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       @allowlist_field field
       @allowlist_values values
 
-      test "requires a verified first #{@allowlist_type} entry and ignores forged form values", ctx do
-        {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+      test "requires a verified first #{@allowlist_type} entry and ignores forged form values",
+           ctx do
+        {:ok, lv, _} =
+          ctx.conn
+          |> authorize_conn(ctx.actor)
           |> live(~p"/#{ctx.account}/settings/authentication/#{@allowlist_type}/new")
-        render_change(lv, "validate", %{"auth_provider" => %{
-          Atom.to_string(@allowlist_field) => @allowlist_values,
-          "is_verified" => "true", "issuer" => "https://attacker.example"}})
+
+        render_change(lv, "validate", %{
+          "auth_provider" => %{
+            Atom.to_string(@allowlist_field) => @allowlist_values,
+            "is_verified" => "true",
+            "issuer" => "https://attacker.example"
+          }
+        })
+
         lv |> form("#auth-provider-form") |> render_submit()
         refute Repo.get_by(@allowlist_schema, account_id: ctx.account.id)
         refute has_element?(lv, "#verified-organizations")
@@ -3637,12 +3847,22 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
       test "appends and deduplicates #{@allowlist_type} verifications in one new provider", ctx do
         Mocks.OIDC.stub_discovery_document()
-        {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+        {:ok, lv, _} =
+          ctx.conn
+          |> authorize_conn(ctx.actor)
           |> live(~p"/#{ctx.account}/settings/authentication/#{@allowlist_type}/new")
+
         [first, second, _] = @allowlist_values
         complete_allowlist_verification(lv, @allowlist_type, first)
         assert has_element?(lv, "#verified-organization-0", first)
-        assert has_element?(lv, "#verify-button", if(@allowlist_type == "google", do: "Refresh domains", else: "Verify another"))
+
+        assert has_element?(
+                 lv,
+                 "#verify-button",
+                 if(@allowlist_type == "google", do: "Refresh domains", else: "Verify another")
+               )
+
         complete_allowlist_verification(lv, @allowlist_type, second, [first])
         complete_allowlist_verification(lv, @allowlist_type, second, [first])
         assert has_element?(lv, "#verified-organization-1", second)
@@ -3652,34 +3872,64 @@ defmodule PortalWeb.Settings.AuthenticationTest do
         assert Map.fetch!(provider, @allowlist_field) == [first, second]
       end
 
-      test "appends #{@allowlist_type} verification while preserving edits to a saved provider", ctx do
+      test "appends #{@allowlist_type} verification while preserving edits to a saved provider",
+           ctx do
         Mocks.OIDC.stub_discovery_document()
         [first, second, _] = @allowlist_values
         provider = allowlist_provider_fixture(@allowlist_type, ctx.account, [first])
-        {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
-          |> live(~p"/#{ctx.account}/settings/authentication/#{@allowlist_type}/#{provider.id}/edit")
-        lv |> form("#auth-provider-form", %{auth_provider: %{name: "MSP SSO", portal_session_lifetime_secs: 3600}})
-          |> render_change()
+
+        {:ok, lv, _} =
+          ctx.conn
+          |> authorize_conn(ctx.actor)
+          |> live(
+            ~p"/#{ctx.account}/settings/authentication/#{@allowlist_type}/#{provider.id}/edit"
+          )
+
+        lv
+        |> form("#auth-provider-form", %{
+          auth_provider: %{name: "MSP SSO", portal_session_lifetime_secs: 3600}
+        })
+        |> render_change()
+
         complete_allowlist_verification(lv, @allowlist_type, second, [first])
         # An ordinary form validation must preserve server-owned verified values.
-        render_change(lv, "validate", %{"auth_provider" => %{"name" => "MSP SSO",
-          "portal_session_lifetime_secs" => "3600", Atom.to_string(@allowlist_field) => ["attacker.example"]}})
+        render_change(lv, "validate", %{
+          "auth_provider" => %{
+            "name" => "MSP SSO",
+            "portal_session_lifetime_secs" => "3600",
+            Atom.to_string(@allowlist_field) => ["attacker.example"]
+          }
+        })
+
         lv |> form("#auth-provider-form") |> render_submit()
         saved = Repo.get!(@allowlist_schema, provider.id)
         assert Map.fetch!(saved, @allowlist_field) == [first, second]
         assert saved.name == "MSP SSO"
         assert saved.portal_session_lifetime_secs == 3600
       end
-
     end
 
     test "protects the first entra row and persists removal of subsequent rows", ctx do
-      [first, second, _] = ["12345678-1234-1234-1234-123456789012", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"]
+      [first, second, _] = [
+        "12345678-1234-1234-1234-123456789012",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+      ]
+
       provider = entra_provider_fixture(account: ctx.account, tenant_ids: [first, second])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/entra/#{provider.id}/edit")
+
       refute has_element?(lv, "#verified-organization-0 button")
-      assert has_element?(lv, "#verified-organization-1 button[phx-click='remove_verified_organization']")
+
+      assert has_element?(
+               lv,
+               "#verified-organization-1 button[phx-click='remove_verified_organization']"
+             )
+
       render_click(lv, "remove_verified_organization", %{"organization" => first, "value" => ""})
       assert has_element?(lv, "#verified-organization-0", first)
       # Browsers include the button's native value (an empty string) in click payloads.
@@ -3691,10 +3941,20 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
     test "ignores stale entra verification after removing an entry", ctx do
       Mocks.OIDC.stub_discovery_document()
-      [first, second, third] = ["12345678-1234-1234-1234-123456789012", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"]
+
+      [first, second, third] = [
+        "12345678-1234-1234-1234-123456789012",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+      ]
+
       provider = entra_provider_fixture(account: ctx.account, tenant_ids: [first, second])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/entra/#{provider.id}/edit")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       lv |> element("#verified-organization-1 button") |> render_click()
@@ -3704,22 +3964,49 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     end
 
     test "google domains have no remove button", ctx do
-      provider = google_provider_fixture(account: ctx.account, workspace_domains: ["primary.example", "secondary.example"])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+      provider =
+        google_provider_fixture(
+          account: ctx.account,
+          workspace_domains: ["primary.example", "secondary.example"]
+        )
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit")
+
       refute has_element?(lv, "#verified-organizations button")
       assert has_element?(lv, "#verified-organization-1", "secondary.example")
     end
 
     test "saves a second Google Workspace provider with non-overlapping domains", ctx do
       Mocks.OIDC.stub_discovery_document()
-      existing = google_provider_fixture(account: ctx.account, name: "First Workspace", workspace_domains: ["first.example"])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      existing =
+        google_provider_fixture(
+          account: ctx.account,
+          name: "First Workspace",
+          workspace_domains: ["first.example"]
+        )
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/new")
-      lv |> form("#auth-provider-form", %{auth_provider: %{name: "Second Workspace"}}) |> render_change()
+
+      lv
+      |> form("#auth-provider-form", %{auth_provider: %{name: "Second Workspace"}})
+      |> render_change()
+
       complete_allowlist_verification(lv, "google", "second.example")
       lv |> form("#auth-provider-form") |> render_submit()
-      saved = Repo.get_by!(Portal.Google.AuthProvider, account_id: ctx.account.id, name: "Second Workspace")
+
+      saved =
+        Repo.get_by!(Portal.Google.AuthProvider,
+          account_id: ctx.account.id,
+          name: "Second Workspace"
+        )
+
       assert saved.workspace_domains == ["second.example"]
       refute saved.is_legacy_unrestricted
       assert Repo.reload!(existing).workspace_domains == ["first.example"]
@@ -3728,40 +4015,73 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     test "shows an error for overlapping Google Workspace domains", ctx do
       Mocks.OIDC.stub_discovery_document()
       google_provider_fixture(account: ctx.account, workspace_domains: ["work.example"])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/new")
+
       complete_allowlist_verification(lv, "google", "work.example")
       lv |> form("#auth-provider-form") |> render_submit()
-      assert render(lv) =~ "A domain is already verified on another Google authentication provider in this account."
+
+      assert render(lv) =~
+               "A domain is already verified on another Google authentication provider in this account."
     end
 
     test "shows an error for a second personal Google provider", ctx do
       Mocks.OIDC.stub_discovery_document()
       google_provider_fixture(account: ctx.account, workspace_domains: nil)
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/new")
+
       lv |> element("#verify-button") |> render_click()
       ref = verification_ref_from_open_url(lv)
       ack = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com", nil, nil, ref, {self(), ack}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com", nil, nil, ref, {self(), ack}}
+      )
+
       assert_receive {:verification_ack, ^ack}
       lv |> form("#auth-provider-form") |> render_submit()
-      assert render(lv) =~ "Only one Google authentication provider without Workspace domains is allowed per account."
+
+      assert render(lv) =~
+               "Only one Google authentication provider without Workspace domains is allowed per account."
     end
 
     test "saves a verified personal Google provider with restrictions unset", ctx do
       Mocks.OIDC.stub_discovery_document()
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/new")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack_ref = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com", nil, nil,
-        verification_ref, {self(), ack_ref}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com", nil, nil, verification_ref,
+         {self(), ack_ref}}
+      )
+
       assert_receive {:verification_ack, ^ack_ref}
       assert render(lv) =~ "Personal Google accounts only"
-      render_change(lv, "validate", %{"auth_provider" => %{"name" => "Personal Google",
-        "workspace_domains" => ["attacker.example"], "is_legacy_unrestricted" => "true"}})
+
+      render_change(lv, "validate", %{
+        "auth_provider" => %{
+          "name" => "Personal Google",
+          "workspace_domains" => ["attacker.example"],
+          "is_legacy_unrestricted" => "true"
+        }
+      })
+
       lv |> form("#auth-provider-form") |> render_submit()
       provider = Repo.get_by!(Portal.Google.AuthProvider, account_id: ctx.account.id)
       assert provider.name == "Personal Google"
@@ -3770,11 +4090,24 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     end
 
     test "editing an existing unrestricted Google provider keeps validation off", ctx do
-      provider = google_provider_fixture(account: ctx.account, workspace_domains: nil, is_legacy_unrestricted: true)
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+      provider =
+        google_provider_fixture(
+          account: ctx.account,
+          workspace_domains: nil,
+          is_legacy_unrestricted: true
+        )
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit")
-      lv |> form("#auth-provider-form", %{auth_provider: %{name: "Existing Google", portal_session_lifetime_secs: 3600}})
-        |> render_change()
+
+      lv
+      |> form("#auth-provider-form", %{
+        auth_provider: %{name: "Existing Google", portal_session_lifetime_secs: 3600}
+      })
+      |> render_change()
+
       lv |> form("#auth-provider-form") |> render_submit()
       saved = Repo.get!(Portal.Google.AuthProvider, provider.id)
       assert saved.name == "Existing Google"
@@ -3785,14 +4118,25 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
     test "personal verification cannot clear existing Google domain restrictions", ctx do
       Mocks.OIDC.stub_discovery_document()
-      provider = google_provider_fixture(account: ctx.account, workspace_domains: ["primary.example"])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      provider =
+        google_provider_fixture(account: ctx.account, workspace_domains: ["primary.example"])
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit")
+
       lv |> element("#verify-button") |> render_click()
       verification_ref = verification_ref_from_open_url(lv)
       ack_ref = make_ref()
-      send(lv.pid, {:google_verify_complete, "https://accounts.google.com", nil, nil,
-        verification_ref, {self(), ack_ref}})
+
+      send(
+        lv.pid,
+        {:google_verify_complete, "https://accounts.google.com", nil, nil, verification_ref,
+         {self(), ack_ref}}
+      )
+
       assert_receive {:verification_ack, ^ack_ref}
       assert render(lv) =~ "existing domains have been kept"
       assert has_element?(lv, "#verified-organization-0", "primary.example")
@@ -3807,17 +4151,36 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       first = "12345678-1234-1234-1234-123456789012"
       second = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
       entra_provider_fixture(account: ctx.account, name: "Entra", tenant_ids: [first])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/entra/new")
+
       complete_allowlist_verification(lv, "entra", second)
       lv |> form("#auth-provider-form") |> render_submit()
-      assert has_element?(lv, "#auth-provider-form", "An Entra authentication provider with this name already exists.")
+
+      assert has_element?(
+               lv,
+               "#auth-provider-form",
+               "An Entra authentication provider with this name already exists."
+             )
+
       refute has_element?(lv, "#auth-provider-form .flash-error")
 
-      lv |> form("#auth-provider-form", %{auth_provider: %{name: "Another organization"}}) |> render_change()
+      lv
+      |> form("#auth-provider-form", %{auth_provider: %{name: "Another organization"}})
+      |> render_change()
+
       complete_allowlist_verification(lv, "entra", first)
       lv |> form("#auth-provider-form") |> render_submit()
-      assert has_element?(lv, "#auth-provider-form .flash-error", "A tenant is already verified on another")
+
+      assert has_element?(
+               lv,
+               "#auth-provider-form .flash-error",
+               "A tenant is already verified on another"
+             )
+
       assert Repo.aggregate(Portal.Entra.AuthProvider, :count) == 1
     end
 
@@ -3826,20 +4189,45 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       test "clears Entra errors when navigating to #{@error_destination}", ctx do
         Mocks.OIDC.stub_discovery_document()
         tenant_id = "12345678-1234-1234-1234-123456789012"
-        entra = entra_provider_fixture(account: ctx.account, name: "Existing Entra", tenant_ids: [tenant_id])
+
+        entra =
+          entra_provider_fixture(
+            account: ctx.account,
+            name: "Existing Entra",
+            tenant_ids: [tenant_id]
+          )
+
         google = google_provider_fixture(account: ctx.account)
-        {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+        {:ok, lv, _} =
+          ctx.conn
+          |> authorize_conn(ctx.actor)
           |> live(~p"/#{ctx.account}/settings/authentication/entra/new")
+
         complete_allowlist_verification(lv, "entra", tenant_id)
         lv |> form("#auth-provider-form") |> render_submit()
-        assert has_element?(lv, "#auth-provider-form .flash-error", "A tenant is already verified on another")
+
+        assert has_element?(
+                 lv,
+                 "#auth-provider-form .flash-error",
+                 "A tenant is already verified on another"
+               )
 
         case @error_destination do
-          :new -> render_patch(lv, ~p"/#{ctx.account}/settings/authentication/google/new")
-          :edit -> render_patch(lv, ~p"/#{ctx.account}/settings/authentication/google/#{google.id}/edit")
-          :same_type -> render_patch(lv, ~p"/#{ctx.account}/settings/authentication/entra/#{entra.id}/edit")
+          :new ->
+            render_patch(lv, ~p"/#{ctx.account}/settings/authentication/google/new")
+
+          :edit ->
+            render_patch(lv, ~p"/#{ctx.account}/settings/authentication/google/#{google.id}/edit")
+
+          :same_type ->
+            render_patch(lv, ~p"/#{ctx.account}/settings/authentication/entra/#{entra.id}/edit")
+
           :close ->
-            lv |> element("#add-provider-panel button[phx-click='close_panel'][title='Close (Esc)']") |> render_click()
+            lv
+            |> element("#add-provider-panel button[phx-click='close_panel'][title='Close (Esc)']")
+            |> render_click()
+
             render_patch(lv, ~p"/#{ctx.account}/settings/authentication/entra/#{entra.id}/edit")
         end
 
@@ -3847,28 +4235,53 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       end
     end
 
-    test "shows a verification error when another Entra provider already accepts the tenant", ctx do
+    test "shows a verification error when another Entra provider already accepts the tenant",
+         ctx do
       Mocks.OIDC.stub_discovery_document()
       tenant_id = "12345678-1234-1234-1234-123456789012"
-      entra_provider_fixture(account: ctx.account, name: "Existing Entra", tenant_ids: [tenant_id])
-      {:ok, lv, _} = ctx.conn |> authorize_conn(ctx.actor)
+
+      entra_provider_fixture(
+        account: ctx.account,
+        name: "Existing Entra",
+        tenant_ids: [tenant_id]
+      )
+
+      {:ok, lv, _} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/entra/new")
+
       complete_allowlist_verification(lv, "entra", tenant_id)
       lv |> form("#auth-provider-form") |> render_submit()
-      assert render(lv) =~ "A tenant is already verified on another Entra authentication provider in this account."
+
+      assert render(lv) =~
+               "A tenant is already verified on another Entra authentication provider in this account."
+
       assert Repo.aggregate(Portal.Entra.AuthProvider, :count) == 1
     end
 
     test "keeps legacy Google sign-in unrestricted until domains are saved", ctx do
-      provider = google_provider_fixture(account: ctx.account, workspace_domains: nil, is_legacy_unrestricted: true)
-      {:ok, lv, html} = ctx.conn |> authorize_conn(ctx.actor)
+      provider =
+        google_provider_fixture(
+          account: ctx.account,
+          workspace_domains: nil,
+          is_legacy_unrestricted: true
+        )
+
+      {:ok, lv, html} =
+        ctx.conn
+        |> authorize_conn(ctx.actor)
         |> live(~p"/#{ctx.account}/settings/authentication/google/#{provider.id}/edit")
+
       assert html =~ "Personal and Workspace Google accounts can sign in"
       assert Repo.get!(Portal.Google.AuthProvider, provider.id).workspace_domains == nil
       Mocks.OIDC.stub_discovery_document()
       complete_allowlist_verification(lv, "google", "primary.example")
       lv |> form("#auth-provider-form") |> render_submit()
-      assert Repo.get!(Portal.Google.AuthProvider, provider.id).workspace_domains == ["primary.example"]
+
+      assert Repo.get!(Portal.Google.AuthProvider, provider.id).workspace_domains == [
+               "primary.example"
+             ]
     end
   end
 
@@ -3884,7 +4297,8 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     html = send_allowlist_verification(lv, type, value, verification_ref, proven)
     toggle = "#verified-organizations input[phx-value-domain='#{value}']"
 
-    if type == "google" and has_element?(lv, toggle) and not has_element?(lv, "#{toggle}[checked]") do
+    if type == "google" and has_element?(lv, toggle) and
+         not has_element?(lv, "#{toggle}[checked]") do
       lv |> element(toggle) |> render_click()
     else
       html
@@ -3893,12 +4307,18 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
   defp send_allowlist_verification(lv, type, value, verification_ref, proven \\ []) do
     ack_ref = make_ref()
-    message = case type do
-      "entra" -> {:entra_verify_complete, "https://login.microsoftonline.com/#{value}/v2.0",
-        value, "Customer tenant", verification_ref, {self(), ack_ref}}
-      "google" -> {:google_verify_complete, "https://accounts.google.com", proven ++ [value], value,
-        verification_ref, {self(), ack_ref}}
-    end
+
+    message =
+      case type do
+        "entra" ->
+          {:entra_verify_complete, "https://login.microsoftonline.com/#{value}/v2.0", value,
+           "Customer tenant", verification_ref, {self(), ack_ref}}
+
+        "google" ->
+          {:google_verify_complete, "https://accounts.google.com", proven ++ [value], value,
+           verification_ref, {self(), ack_ref}}
+      end
+
     send(lv.pid, message)
     assert_receive {:verification_ack, ^ack_ref}
     render(lv)
@@ -4815,7 +5235,8 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       actor: actor,
       conn: conn
     } do
-      provider = google_provider_fixture(account: account, name: "Default Google", is_default: true)
+      provider =
+        google_provider_fixture(account: account, name: "Default Google", is_default: true)
 
       {:ok, lv, _html} =
         conn
@@ -5005,7 +5426,11 @@ defmodule PortalWeb.Settings.AuthenticationTest do
     end
 
     for event <- ["delete_provider", "toggle_provider", "revoke_sessions"] do
-      test "ignores #{event} for a deleted provider", %{conn: conn, account: account, actor: actor} do
+      test "ignores #{event} for a deleted provider", %{
+        conn: conn,
+        account: account,
+        actor: actor
+      } do
         provider = google_provider_fixture(account: account)
 
         {:ok, lv, _html} =

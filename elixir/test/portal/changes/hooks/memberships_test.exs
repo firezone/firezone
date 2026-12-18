@@ -43,7 +43,12 @@ defmodule Portal.Changes.Hooks.MembershipsTest do
       pool = actor_group_pool_resource_fixture(account: account, group: group)
 
       authorization =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: joining)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: joining
+        )
 
       data = %{
         "id" => Ecto.UUID.generate(),
@@ -75,16 +80,36 @@ defmodule Portal.Changes.Hooks.MembershipsTest do
       leaving = client_fixture(account: account, actor: leaver)
       staying = client_fixture(account: account, actor: stayer)
       pool = actor_group_pool_resource_fixture(account: account, group: group)
-      other_pool = actor_group_pool_resource_fixture(account: account, group: group_fixture(account: account))
+
+      other_pool =
+        actor_group_pool_resource_fixture(
+          account: account,
+          group: group_fixture(account: account)
+        )
 
       leaving_pa =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: leaving)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: leaving
+        )
 
       staying_pa =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: staying)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: staying
+        )
 
       other_pa =
-        policy_authorization_fixture(account: account, resource: other_pool, client: initiator, gateway: leaving)
+        policy_authorization_fixture(
+          account: account,
+          resource: other_pool,
+          client: initiator,
+          gateway: leaving
+        )
 
       old_data = %{
         "id" => membership.id,
@@ -109,7 +134,14 @@ defmodule Portal.Changes.Hooks.MembershipsTest do
       initiator = client_fixture(account: account)
       kept_device = client_fixture(account: account, actor: leaver)
       pool = actor_group_pool_resource_fixture(account: account, group: group)
-      leaving_pa = policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: kept_device)
+
+      leaving_pa =
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: kept_device
+        )
 
       Repo.delete!(leaver)
 
@@ -145,7 +177,15 @@ defmodule Portal.Changes.Hooks.MembershipsTest do
       })
 
       pool = actor_group_pool_resource_fixture(account: account, group: group)
-      kept = policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: shared)
+
+      kept =
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: shared
+        )
+
       Repo.delete!(membership)
 
       assert :ok ==
@@ -173,7 +213,12 @@ defmodule Portal.Changes.Hooks.MembershipsTest do
               all_devices_pool_resource_fixture(account: account),
               device_pool_resource_fixture(account: account, devices: [leaving])
             ] do
-          policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: leaving)
+          policy_authorization_fixture(
+            account: account,
+            resource: pool,
+            client: initiator,
+            gateway: leaving
+          )
         end
 
       old_data = %{

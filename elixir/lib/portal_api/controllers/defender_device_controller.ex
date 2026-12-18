@@ -15,7 +15,9 @@ defmodule PortalAPI.DefenderDeviceController do
       conn
     else
       conn
-      |> Error.handle({:error, :forbidden, reason: "This feature is not enabled for your account."})
+      |> Error.handle(
+        {:error, :forbidden, reason: "This feature is not enabled for your account."}
+      )
       |> Plug.Conn.halt()
     end
   end
@@ -24,7 +26,11 @@ defmodule PortalAPI.DefenderDeviceController do
   operation :index,
     summary: "List synced Defender devices",
     parameters: [
-      limit: [in: :query, description: "Limit devices returned", schema: PortalAPI.Pagination.limit_schema()],
+      limit: [
+        in: :query,
+        description: "Limit devices returned",
+        schema: PortalAPI.Pagination.limit_schema()
+      ],
       page_cursor: [in: :query, description: "Next/previous page cursor", type: :string]
     ],
     responses:

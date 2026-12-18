@@ -90,9 +90,7 @@ defmodule Portal.Repo.Migrations.CreateLogSinks do
     )
 
     create(
-      constraint(:log_sink_cursors, :phase_must_be_valid,
-        check: "phase IN ('live', 'backfill')"
-      )
+      constraint(:log_sink_cursors, :phase_must_be_valid, check: "phase IN ('live', 'backfill')")
     )
   end
 end

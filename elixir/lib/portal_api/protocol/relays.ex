@@ -101,7 +101,8 @@ defmodule PortalAPI.Protocol.Relays do
     # Also update a device with fewer than 2 relays once more are online.
     needs_update =
       disconnected_ids != [] or
-        (MapSet.size(cached_relay_ids) < 2 and not MapSet.subset?(online_relay_ids, cached_relay_ids))
+        (MapSet.size(cached_relay_ids) < 2 and
+           not MapSet.subset?(online_relay_ids, cached_relay_ids))
 
     if needs_update do
       relays = Routing.select_relays(all_online_relays, owner.location)

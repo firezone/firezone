@@ -34,5 +34,7 @@ defmodule PortalAPI.MCP.Scopes do
   freely available.
   """
   def required_scope(%Tool{entity: nil}), do: :error
-  def required_scope(%Tool{entity: entity, method: method}), do: {:ok, Scope.required(entity, method)}
+
+  def required_scope(%Tool{entity: entity, method: method}),
+    do: {:ok, Scope.required(entity, method)}
 end

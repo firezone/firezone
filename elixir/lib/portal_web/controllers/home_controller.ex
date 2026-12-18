@@ -34,7 +34,8 @@ defmodule PortalWeb.HomeController do
   sign-in chooser. Ids that aren't in the cookie change nothing.
   """
   @spec remove_recent_account(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def remove_recent_account(conn, %{"account_id" => account_id} = params) when is_binary(account_id) do
+  def remove_recent_account(conn, %{"account_id" => account_id} = params)
+      when is_binary(account_id) do
     conn
     |> forget_recent_account(Ecto.UUID.cast(account_id))
     |> redirect(to: ~p"/sign_in?#{PortalWeb.Authentication.take_sign_in_params(params)}")
@@ -72,7 +73,11 @@ defmodule PortalWeb.HomeController do
   # People paste the sign-in URL from the email, e.g. "https://app.firezone.dev/acme" or
   # "app.firezone.dev/acme/sign_in", so take the first path segment after the host.
   defp from_pasted_url(input) do
-    segments = input |> String.trim() |> String.replace(~r{^[a-zA-Z]+://}, "") |> String.split("/", trim: true)
+    segments =
+      input
+      |> String.trim()
+      |> String.replace(~r{^[a-zA-Z]+://}, "")
+      |> String.split("/", trim: true)
 
     case segments do
       [host, account | _rest] -> if host?(host), do: account, else: host

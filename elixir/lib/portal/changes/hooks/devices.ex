@@ -67,7 +67,11 @@ defmodule Portal.Changes.Hooks.Devices do
       |> where([resources: r], r.account_id == ^device.account_id and r.type == :device_pool)
       |> where(
         [resources: r],
-        fragment("jsonb_exists(? #> '{device,value}', ?)", r.device_membership_criteria, ^device.id)
+        fragment(
+          "jsonb_exists(? #> '{device,value}', ?)",
+          r.device_membership_criteria,
+          ^device.id
+        )
       )
       |> update([resources: r],
         set: [

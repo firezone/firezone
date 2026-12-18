@@ -62,11 +62,15 @@ defmodule Portal.Avatars.Picture do
     |> new()
     |> Oban.insert()
     |> case do
-      {:ok, _job} -> :ok
-      {:error, reason} -> Logger.warning("Failed to queue profile photo job", reason: inspect(reason))
+      {:ok, _job} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Failed to queue profile photo job", reason: inspect(reason))
     end
   rescue
-    exception -> Logger.warning("Failed to queue profile photo job", reason: Exception.message(exception))
+    exception ->
+      Logger.warning("Failed to queue profile photo job", reason: Exception.message(exception))
   end
 
   defp sync(%ExternalIdentity{avatar_source: :directory}), do: :ok
@@ -117,13 +121,26 @@ defmodule Portal.Avatars.Picture do
       raw: true
     )
     |> case do
-      {:ok, %Req.Response{status: 200, body: body}} -> {:ok, body}
-      {:ok, %Req.Response{status: status}} when status in [401, 403, 404, 410] -> {:error, :not_found}
-      {:ok, %Req.Response{status: status}} -> {:error, {:unexpected_status, status}}
-      {:error, %Portal.Req.Bounded.BodyTooLargeError{}} -> {:error, :not_found}
-      {:error, %Portal.Req.SSRFProtection.UnsafeURLError{reason: :nxdomain}} -> {:error, :nxdomain}
-      {:error, %Portal.Req.SSRFProtection.UnsafeURLError{}} -> {:error, :not_found}
-      {:error, reason} -> {:error, reason}
+      {:ok, %Req.Response{status: 200, body: body}} ->
+        {:ok, body}
+
+      {:ok, %Req.Response{status: status}} when status in [401, 403, 404, 410] ->
+        {:error, :not_found}
+
+      {:ok, %Req.Response{status: status}} ->
+        {:error, {:unexpected_status, status}}
+
+      {:error, %Portal.Req.Bounded.BodyTooLargeError{}} ->
+        {:error, :not_found}
+
+      {:error, %Portal.Req.SSRFProtection.UnsafeURLError{reason: :nxdomain}} ->
+        {:error, :nxdomain}
+
+      {:error, %Portal.Req.SSRFProtection.UnsafeURLError{}} ->
+        {:error, :not_found}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

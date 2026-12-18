@@ -84,7 +84,8 @@ defmodule PortalWeb.LiveTable do
     # Rows haven't loaded yet, e.g. on the static render before the loader runs.
     assigns =
       assign(assigns,
-        show_skeleton: assigns.loading and is_nil(assigns.query_error) and Enum.empty?(assigns.rows),
+        show_skeleton:
+          assigns.loading and is_nil(assigns.query_error) and Enum.empty?(assigns.rows),
         active_filters: active_filters(assigns.filter, assigns.filters)
       )
 
@@ -103,11 +104,16 @@ defmodule PortalWeb.LiveTable do
         <table
           class={[
             "w-full text-sm text-left text-body table-fixed shrink-0 transition-opacity",
-            @loading and not @show_skeleton && "opacity-50"
+            (@loading and not @show_skeleton) && "opacity-50"
           ]}
           id={@id}
         >
-          <Table.table_header table_id={@id} columns={@col} actions={@action} ordered_by={@ordered_by} />
+          <Table.table_header
+            table_id={@id}
+            columns={@col}
+            actions={@action}
+            ordered_by={@ordered_by}
+          />
           <tbody :if={@prepend_rows != []}>
             {render_slot(@prepend_rows)}
           </tbody>
@@ -220,8 +226,9 @@ defmodule PortalWeb.LiveTable do
   defp applied_value?(_filter, value), do: value not in [nil, "", false, [], %{}]
 
   # The search box stays in the bar; every other filter lives in the Filters menu.
-  defp search_filter?(%{type: {:string, type}}) when type in [:websearch, :websearch_wide, :email],
-    do: true
+  defp search_filter?(%{type: {:string, type}})
+       when type in [:websearch, :websearch_wide, :email],
+       do: true
 
   defp search_filter?(_filter), do: false
 
@@ -251,7 +258,8 @@ defmodule PortalWeb.LiveTable do
     end
   end
 
-  defp filter_chip_value(%{values: values} = filter, form) when is_list(values) and values != [] do
+  defp filter_chip_value(%{values: values} = filter, form)
+       when is_list(values) and values != [] do
     picked = filter |> picked_values(form) |> Enum.map(&to_string/1)
 
     labels =
@@ -435,12 +443,14 @@ defmodule PortalWeb.LiveTable do
             id={@menu_id}
             role="group"
             aria-label="Filters"
-            class={[
-              "hidden absolute left-0 top-full mt-1 z-40",
-              # 6rem leaves room for the collapsed sidebar and the bar's padding on phones.
-              "w-[min(26rem,calc(100vw-6rem))] max-h-[60vh] overflow-y-auto",
-              "rounded border border-border bg-elevated shadow-lg"
-            ]}
+            class={
+              [
+                "hidden absolute left-0 top-full mt-1 z-40",
+                # 6rem leaves room for the collapsed sidebar and the bar's padding on phones.
+                "w-[min(26rem,calc(100vw-6rem))] max-h-[60vh] overflow-y-auto",
+                "rounded border border-border bg-elevated shadow-lg"
+              ]
+            }
           >
             <div
               :for={filter <- @menu}
@@ -562,65 +572,65 @@ defmodule PortalWeb.LiveTable do
       class="flex flex-col gap-2 w-full"
     >
       <div class="flex items-center gap-2">
-      <label class="flex-1 min-w-0">
-        <div class="relative w-full">
-          <select
-            id={"#{@live_table_id}-#{@filter.name}-preset"}
-            name={"#{@form[@filter.name].name}[preset]"}
-            aria-label={"#{@filter.title} range"}
-            class={[
-              "appearance-none bg-none bg-input border border-input-border text-heading text-xs font-medium",
-              "rounded h-8 pl-2 pr-7 outline-none transition-colors cursor-pointer",
-              "focus:border-border-focus focus:ring-1 focus:ring-border-focus/30 w-full"
-            ]}
-          >
-            <option
-              :for={{value, label, _seconds} <- @presets}
-              value={value}
-              selected={value == @preset}
+        <label class="flex-1 min-w-0">
+          <div class="relative w-full">
+            <select
+              id={"#{@live_table_id}-#{@filter.name}-preset"}
+              name={"#{@form[@filter.name].name}[preset]"}
+              aria-label={"#{@filter.title} range"}
+              class={[
+                "appearance-none bg-none bg-input border border-input-border text-heading text-xs font-medium",
+                "rounded h-8 pl-2 pr-7 outline-none transition-colors cursor-pointer",
+                "focus:border-border-focus focus:ring-1 focus:ring-border-focus/30 w-full"
+              ]}
             >
-              {label}
-            </option>
-          </select>
-          <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-subtle">
-            <Core.icon name="ri-arrow-drop-down-line" class="w-4 h-4" />
-          </span>
-        </div>
-      </label>
-      <div
-        role="radiogroup"
-        aria-label="Time zone"
-        class="inline-flex h-8 items-center rounded border border-input-border bg-raised p-0.5 shrink-0"
-      >
-        <label
-          :for={target <- ["utc", "local"]}
-          for={"#{@live_table_id}-#{@filter.name}-mode-#{target}"}
-          data-tz-target={target}
-          class={[
-            "flex items-center px-2 h-7 text-[10px] font-semibold tracking-wide uppercase rounded transition-colors cursor-pointer",
-            "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-border-focus",
-            if(@mode == target,
-              do: "bg-filter-active text-filter-text shadow-sm",
-              else: "text-body hover:text-heading"
-            )
-          ]}
-          title={
-            if target == "utc",
-              do: "Display and enter times in UTC",
-              else: "Display and enter times in this browser's local time zone"
-          }
-        >
-          <input
-            id={"#{@live_table_id}-#{@filter.name}-mode-#{target}"}
-            type="radio"
-            name={"#{@form[@filter.name].name}[mode]"}
-            value={target}
-            checked={@mode == target}
-            class="sr-only"
-          />
-          {String.upcase(target)}
+              <option
+                :for={{value, label, _seconds} <- @presets}
+                value={value}
+                selected={value == @preset}
+              >
+                {label}
+              </option>
+            </select>
+            <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-subtle">
+              <Core.icon name="ri-arrow-drop-down-line" class="w-4 h-4" />
+            </span>
+          </div>
         </label>
-      </div>
+        <div
+          role="radiogroup"
+          aria-label="Time zone"
+          class="inline-flex h-8 items-center rounded border border-input-border bg-raised p-0.5 shrink-0"
+        >
+          <label
+            :for={target <- ["utc", "local"]}
+            for={"#{@live_table_id}-#{@filter.name}-mode-#{target}"}
+            data-tz-target={target}
+            class={[
+              "flex items-center px-2 h-7 text-[10px] font-semibold tracking-wide uppercase rounded transition-colors cursor-pointer",
+              "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-border-focus",
+              if(@mode == target,
+                do: "bg-filter-active text-filter-text shadow-sm",
+                else: "text-body hover:text-heading"
+              )
+            ]}
+            title={
+              if target == "utc",
+                do: "Display and enter times in UTC",
+                else: "Display and enter times in this browser's local time zone"
+            }
+          >
+            <input
+              id={"#{@live_table_id}-#{@filter.name}-mode-#{target}"}
+              type="radio"
+              name={"#{@form[@filter.name].name}[mode]"}
+              value={target}
+              checked={@mode == target}
+              class="sr-only"
+            />
+            {String.upcase(target)}
+          </label>
+        </div>
       </div>
       <.datetime_input
         :if={@preset == "custom"}
@@ -658,7 +668,10 @@ defmodule PortalWeb.LiveTable do
       class={["relative w-full shrink-0", @width_class]}
       phx-feedback-for={@form[@filter.name].name}
     >
-      <Core.icon name="ri-search-line" class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-subtle pointer-events-none" />
+      <Core.icon
+        name="ri-search-line"
+        class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-subtle pointer-events-none"
+      />
       <input
         type="text"
         name={@form[@filter.name].name}
@@ -726,7 +739,10 @@ defmodule PortalWeb.LiveTable do
       class="relative w-full"
       phx-feedback-for={@form[@filter.name].name}
     >
-      <Core.icon name="ri-route-line" class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-subtle pointer-events-none" />
+      <Core.icon
+        name="ri-route-line"
+        class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-subtle pointer-events-none"
+      />
       <input
         type="text"
         name={@form[@filter.name].name}
@@ -760,7 +776,10 @@ defmodule PortalWeb.LiveTable do
   defp filter(%{filter: %{type: {:string, :email}}} = assigns) do
     ~H"""
     <div class="relative flex-1 max-w-xs" phx-feedback-for={@form[@filter.name].name}>
-      <Core.icon name="ri-search-line" class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-subtle pointer-events-none" />
+      <Core.icon
+        name="ri-search-line"
+        class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-subtle pointer-events-none"
+      />
       <input
         type="text"
         name={@form[@filter.name].name}
@@ -843,8 +862,7 @@ defmodule PortalWeb.LiveTable do
           "cursor-pointer transition-colors outline-none",
           "focus:ring-1 focus:ring-border-focus/30",
           if(@form[@filter.name].value in [nil, ""],
-            do:
-              "border-input-border bg-input text-body hover:text-heading",
+            do: "border-input-border bg-input text-body hover:text-heading",
             else: "border-brand/40 bg-brand-muted text-heading"
           )
         ]}
@@ -1259,7 +1277,8 @@ defmodule PortalWeb.LiveTable do
     raw_filter_params = Map.get(params, "#{id}_filter", %{})
 
     with {:ok, filter} <- params_to_filter(id, params, filter_types),
-         custom_ranges = remember_custom_ranges(socket, id, filter, raw_filter_params, filter_types),
+         custom_ranges =
+           remember_custom_ranges(socket, id, filter, raw_filter_params, filter_types),
          {filter, time_presets} =
            resolve_time_ranges(filter, raw_filter_params, filter_types, DateTime.utc_now()),
          filter = enforced_filters ++ filter,
@@ -1336,7 +1355,8 @@ defmodule PortalWeb.LiveTable do
 
   defp handle_load_error(socket, id, :query_timeout) do
     assign(socket,
-      query_error_by_table_id: put_table_state(socket, id, :query_error_by_table_id, :query_timeout)
+      query_error_by_table_id:
+        put_table_state(socket, id, :query_error_by_table_id, :query_timeout)
     )
   end
 
@@ -1693,7 +1713,9 @@ defmodule PortalWeb.LiveTable do
 
       _unset ->
         {_preset, _label, seconds} = List.keyfind(@time_presets, @default_time_preset, 0)
-        {%Portal.Repo.Filter.Range{from: DateTime.add(now, -seconds, :second)}, @default_time_preset}
+
+        {%Portal.Repo.Filter.Range{from: DateTime.add(now, -seconds, :second)},
+         @default_time_preset}
     end
   end
 
@@ -1826,7 +1848,11 @@ defmodule PortalWeb.LiveTable do
     {:noreply, push_patch(socket, to: path)}
   end
 
-  def handle_live_table_event("change_limit", %{"table_id" => id, "page_size" => page_size}, socket) do
+  def handle_live_table_event(
+        "change_limit",
+        %{"table_id" => id, "page_size" => page_size},
+        socket
+      ) do
     update_query_params(socket, fn query_params ->
       query_params
       |> delete_page_from_params(id)

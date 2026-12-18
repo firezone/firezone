@@ -34,7 +34,8 @@ defmodule Portal.Sophos.ErrorHandler do
   end
 
   # Sophos errors carry an `error` code and sometimes a readable `message`.
-  defp format(%Req.Response{status: status, body: %{"message" => message}}) when is_binary(message) do
+  defp format(%Req.Response{status: status, body: %{"message" => message}})
+       when is_binary(message) do
     truncate("HTTP #{status} - #{message}")
   end
 

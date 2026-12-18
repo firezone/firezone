@@ -65,7 +65,8 @@ defmodule Portal.Changes.Hooks.GatewaysTest do
       gateway = gateway_fixture(account: account)
       pool = device_pool_resource_fixture(account: account, devices: [gateway])
 
-      assert :ok = on_delete(0, %{"id" => gateway.id, "type" => "gateway", "account_id" => account.id})
+      assert :ok =
+               on_delete(0, %{"id" => gateway.id, "type" => "gateway", "account_id" => account.id})
 
       assert Repo.get_by!(Portal.Resource, id: pool.id).device_membership_criteria ==
                Portal.Resource.DeviceMembershipCriteria.devices([])

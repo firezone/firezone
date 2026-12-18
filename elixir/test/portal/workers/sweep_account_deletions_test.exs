@@ -27,7 +27,8 @@ defmodule Portal.Workers.SweepAccountDeletionsTest do
       account =
         update_account(account_fixture(),
           is_disabled: true,
-          scheduled_deletion_at: DateTime.utc_now() |> DateTime.add(7, :day) |> DateTime.truncate(:second)
+          scheduled_deletion_at:
+            DateTime.utc_now() |> DateTime.add(7, :day) |> DateTime.truncate(:second)
         )
 
       assert :ok = perform_job(SweepAccountDeletions, %{})
@@ -39,7 +40,8 @@ defmodule Portal.Workers.SweepAccountDeletionsTest do
       account =
         update_account(account_fixture(),
           is_disabled: false,
-          scheduled_deletion_at: DateTime.utc_now() |> DateTime.add(-1, :hour) |> DateTime.truncate(:second)
+          scheduled_deletion_at:
+            DateTime.utc_now() |> DateTime.add(-1, :hour) |> DateTime.truncate(:second)
         )
 
       assert :ok = perform_job(SweepAccountDeletions, %{})

@@ -16,7 +16,12 @@ defmodule PortalAPI.ActorController do
   operation :index,
     summary: "List Actors",
     parameters: [
-      limit: [in: :query, description: "Limit Users returned", schema: PortalAPI.Pagination.limit_schema(), example: 10],
+      limit: [
+        in: :query,
+        description: "Limit Users returned",
+        schema: PortalAPI.Pagination.limit_schema(),
+        example: 10
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string],
       name: [in: :query, description: "Filter to Actors with this exact name", type: :string],
       email: [in: :query, description: "Filter to Actors with this exact email", type: :string],
@@ -230,7 +235,13 @@ defmodule PortalAPI.ActorController do
     ],
     responses:
       [ok: {"ActorResponse", "application/json", PortalAPI.Schemas.Actor.Response}] ++
-        ProblemDetails.responses([:bad_request, :unauthorized, :forbidden, :too_many_requests, :not_found])
+        ProblemDetails.responses([
+          :bad_request,
+          :unauthorized,
+          :forbidden,
+          :too_many_requests,
+          :not_found
+        ])
 
   # coveralls-ignore-stop
 
