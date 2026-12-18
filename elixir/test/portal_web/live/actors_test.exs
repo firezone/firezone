@@ -2289,4 +2289,88 @@ defmodule PortalWeb.ActorsTest do
       end
     end
   end
+
+  describe "subject re-check" do
+    test "refuses enable on the signed-in actor", %{conn: conn, account: account, actor: actor} do
+      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{actor}")
+
+      html = render_click(lv, "enable", %{"id" => actor.id})
+
+      assert html =~ "You cannot enable yourself"
+    end
+
+    test "signs out a disabled admin on the next event", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
+
+      actor |> Ecto.Changeset.change(is_disabled: true) |> Portal.Repo.update!()
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_click(lv, "disable", %{"id" => other_actor.id})
+
+      assert to == ~p"/#{account}/sign_in"
+      refute Portal.Repo.get_by!(Actor, id: other_actor.id).is_disabled
+    end
+
+    test "signs out a demoted admin on the next event", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
+
+      actor |> Ecto.Changeset.change(type: :account_user) |> Portal.Repo.update!()
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_click(lv, "disable", %{"id" => other_actor.id})
+
+      assert to == ~p"/#{account}/sign_in"
+      refute Portal.Repo.get_by!(Actor, id: other_actor.id).is_disabled
+    end
+
+    test "signs out an admin whose session is gone on the next event", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
+
+      Portal.Repo.delete_all(Portal.PortalSession)
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_click(lv, "disable", %{"id" => other_actor.id})
+
+      assert to == ~p"/#{account}/sign_in"
+      refute Portal.Repo.get_by!(Actor, id: other_actor.id).is_disabled
+    end
+
+    test "signs out a demoted admin on the next patch", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors")
+
+      actor |> Ecto.Changeset.change(type: :account_user) |> Portal.Repo.update!()
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_patch(lv, ~p"/#{account}/actors/#{other_actor}")
+
+      assert to == ~p"/#{account}/sign_in"
+    end
+  end
 end
