@@ -49,6 +49,21 @@
       try await waitUntil { app.store.vpnStatus == .connected }
     }
 
+    @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
+    func aTokenTheKeychainRefusesFailsTheSignIn() async throws {
+      let app = try await signedOut()
+      app.tunnel.tokenSaveFailure = KeychainError.appleSecError(call: "SecItemAdd", status: -1)
+      let startsBefore = app.tunnel.starts.count
+
+      await #expect(throws: KeychainError.self) {
+        try await app.store.signIn(
+          token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      }
+
+      #expect(app.tunnel.starts.count == startsBefore)
+      #expect(app.store.configuration.signedInWith == nil)
+    }
+
     @Test(
       "sign-in uses its captured settings while saved edits remain available for the next sign-in")
     func signingInUsesCapturedSettings() async throws {

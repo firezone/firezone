@@ -90,16 +90,28 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
   /// Replaces the signed-in user's token with `token`.
   public static func saveToUserKeychain(_ token: Token) throws {
-    try deleteFromUserKeychain()
+    do {
+      try deleteFromUserKeychain()
 
-    var query = userKeychainQuery
-    query[kSecValueData] = token.data
-    query[kSecAttrGeneric] = try token.signInSettings.map {
-      try PropertyListEncoder().encode($0)
+      var query = userKeychainQuery
+      query[kSecValueData] = token.data
+      query[kSecAttrGeneric] = try token.signInSettings.map {
+        try PropertyListEncoder().encode($0)
+      }
+      let status = SecItemAdd(query as CFDictionary, nil)
+      guard status == errSecSuccess else {
+        throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
+      }
+    } catch {
+      throw SaveError(underlying: error)
     }
-    let status = SecItemAdd(query as CFDictionary, nil)
-    guard status == errSecSuccess else {
-      throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
+  }
+
+  struct SaveError: LocalizedError {
+    let underlying: any Error
+
+    var errorDescription: String? {
+      "Could not save the sign-in token to the keychain: \(underlying)"
     }
   }
 

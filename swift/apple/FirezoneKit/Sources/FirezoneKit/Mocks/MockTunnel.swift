@@ -222,7 +222,10 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          saveToken: { session.token = $0 },
+          saveToken: {
+            if let failure = session.tokenSaveFailure { throw failure }
+            session.token = $0
+          },
           deleteToken: { session.token = nil }
         )
       #else
@@ -232,7 +235,10 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          saveToken: { session.token = $0 },
+          saveToken: {
+            if let failure = session.tokenSaveFailure { throw failure }
+            session.token = $0
+          },
           deleteToken: { session.token = nil }
         )
       #endif
