@@ -53,8 +53,7 @@ defmodule Portal.SantaFixtures do
       last_seen_client_mode: Map.get(attrs, :last_seen_client_mode, "LOCKDOWN"),
       last_sync_at: Map.get(attrs, :last_sync_at),
       tags: Map.get(attrs, :tags, ["global"]),
-      synced_at:
-        Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
+      synced_at: Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
     }
 
     %Portal.Santa.Device{}

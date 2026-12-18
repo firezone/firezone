@@ -30,7 +30,8 @@ defmodule PortalAPI.OktaDirectoryController do
     responses:
       [
         ok:
-          {"Okta Directory Response", "application/json", PortalAPI.Schemas.OktaDirectory.ListResponse}
+          {"Okta Directory Response", "application/json",
+           PortalAPI.Schemas.OktaDirectory.ListResponse}
       ] ++
         ProblemDetails.responses([:bad_request, :unauthorized, :too_many_requests])
 
@@ -66,7 +67,8 @@ defmodule PortalAPI.OktaDirectoryController do
     responses:
       [
         ok:
-          {"Okta Directory Response", "application/json", PortalAPI.Schemas.OktaDirectory.Response}
+          {"Okta Directory Response", "application/json",
+           PortalAPI.Schemas.OktaDirectory.Response}
       ] ++
         ProblemDetails.responses([
           :bad_request,

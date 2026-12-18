@@ -20,7 +20,11 @@ defmodule PortalAPI.ClientTokenController do
         type: :string,
         example: "00000000-0000-0000-0000-000000000000"
       ],
-      limit: [in: :query, description: "Limit Client Tokens returned", schema: PortalAPI.Pagination.limit_schema()],
+      limit: [
+        in: :query,
+        description: "Limit Client Tokens returned",
+        schema: PortalAPI.Pagination.limit_schema()
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string]
     ],
     responses:
@@ -52,7 +56,8 @@ defmodule PortalAPI.ClientTokenController do
 
   # coveralls-ignore-start - OpenApiSpex operation specs are compile-time, not executable
   operation :show,
-    summary: "Show a Client Token for service_account, account_user, or account_admin_user actors",
+    summary:
+      "Show a Client Token for service_account, account_user, or account_admin_user actors",
     parameters: [
       actor_id: [
         in: :path,
@@ -128,9 +133,7 @@ defmodule PortalAPI.ClientTokenController do
          {:ok, token} <- Authentication.create_non_interactive_client_token(actor, attrs, subject) do
       conn
       |> put_status(:created)
-      |> json(
-        JSON.encode(token, schema: PortalAPI.Schemas.ClientToken.ResponseSchema)
-      )
+      |> json(JSON.encode(token, schema: PortalAPI.Schemas.ClientToken.ResponseSchema))
     else
       error -> Error.handle(conn, error)
     end
@@ -233,7 +236,12 @@ defmodule PortalAPI.ClientTokenController do
     @revocable_actor_types [:service_account, :account_user, :account_admin_user]
 
     def fetch_service_account_actor(id, subject) do
-      fetch_actor_by_allowed_types(id, [:service_account], "Actor must be a service account", subject)
+      fetch_actor_by_allowed_types(
+        id,
+        [:service_account],
+        "Actor must be a service account",
+        subject
+      )
     end
 
     defp fetch_actor_by_allowed_types(id, allowed_types, type_error_reason, subject) do

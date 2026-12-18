@@ -38,7 +38,7 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
 
   @subject_attrs %{"actor_id" => :actor_id, "account_id" => :account_id}
 
-  @doc "The criteria that hold every client in the account and every gateway last seen on `/device/v1`."
+  @doc "The criteria that hold every client in the account and every gateway last seen on `/device/v6`."
   @spec all_devices() :: t()
   def all_devices do
     %__MODULE__{provider: :device, field: :account_id, op: :eq, value: {:subject, :account_id}}
@@ -53,7 +53,12 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
   @doc "The criteria that hold exactly the given devices."
   @spec devices([Ecto.UUID.t()]) :: t()
   def devices(device_ids) when is_list(device_ids) do
-    %__MODULE__{provider: :device, field: :id, op: :in, value: {:literal, normalize_ids(device_ids)}}
+    %__MODULE__{
+      provider: :device,
+      field: :id,
+      op: :in,
+      value: {:literal, normalize_ids(device_ids)}
+    }
   end
 
   @doc "The criteria that hold the devices of every actor in the group."
@@ -65,25 +70,39 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
   @doc "The kind of criteria, for code that offers the kinds the portal can build."
   @spec kind(t()) :: kind()
   def kind(%__MODULE__{provider: :device, field: :id, op: :in}), do: :listed
-  def kind(%__MODULE__{provider: :device, field: :actor_id, value: {:subject, :actor_id}}), do: :own_devices
-  def kind(%__MODULE__{provider: :device, field: :account_id, value: {:subject, :account_id}}), do: :all_devices
+
+  def kind(%__MODULE__{provider: :device, field: :actor_id, value: {:subject, :actor_id}}),
+    do: :own_devices
+
+  def kind(%__MODULE__{provider: :device, field: :account_id, value: {:subject, :account_id}}),
+    do: :all_devices
+
   def kind(%__MODULE__{provider: :actor_group, field: :id, op: :eq}), do: :actor_group
 
   @doc "The device ids of criteria that list their devices, `:error` for any other criteria."
   @spec device_ids(t() | nil) :: {:ok, [Ecto.UUID.t()]} | :error
-  def device_ids(%__MODULE__{field: :id, op: :in, value: {:literal, device_ids}}), do: {:ok, device_ids}
+  def device_ids(%__MODULE__{field: :id, op: :in, value: {:literal, device_ids}}),
+    do: {:ok, device_ids}
+
   def device_ids(_criteria), do: :error
 
   @doc "The group id of criteria that hold a group's devices, `:error` for any other criteria."
   @spec group_id(t() | nil) :: {:ok, Ecto.UUID.t()} | :error
-  def group_id(%__MODULE__{provider: :actor_group, field: :id, op: :eq, value: {:literal, group_id}}),
-    do: {:ok, group_id}
+  def group_id(%__MODULE__{
+        provider: :actor_group,
+        field: :id,
+        op: :eq,
+        value: {:literal, group_id}
+      }),
+      do: {:ok, group_id}
 
   def group_id(_criteria), do: :error
 
   @doc "Whose devices the criteria pick when `subject` asks."
   @spec scope(t(), Subject.t()) :: scope()
-  def scope(%__MODULE__{value: {:subject, :actor_id}}, %Subject{actor: %{id: actor_id}}), do: {:actor, actor_id}
+  def scope(%__MODULE__{value: {:subject, :actor_id}}, %Subject{actor: %{id: actor_id}}),
+    do: {:actor, actor_id}
+
   def scope(%__MODULE__{}, _subject), do: :all
 
   @doc "Whether the criteria pick one actor's devices rather than the same set for everyone."
@@ -99,19 +118,35 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
   For a row, the actors come from `device_actors`.
   """
   @spec member?(t(), Portal.Device.t() | map(), Subject.t()) :: boolean()
-  def member?(%__MODULE__{provider: :device, field: field, op: :in, value: {:literal, values}}, device, _subject) do
+  def member?(
+        %__MODULE__{provider: :device, field: field, op: :in, value: {:literal, values}},
+        device,
+        _subject
+      ) do
     Map.fetch!(device, field) in values
   end
 
-  def member?(%__MODULE__{provider: :device, field: :actor_id} = criteria, %Portal.Device{} = device, subject) do
+  def member?(
+        %__MODULE__{provider: :device, field: :actor_id} = criteria,
+        %Portal.Device{} = device,
+        subject
+      ) do
     Database.member?(criteria, device, subject)
   end
 
-  def member?(%__MODULE__{provider: :device, field: field, op: :eq, value: value}, device, subject) do
+  def member?(
+        %__MODULE__{provider: :device, field: field, op: :eq, value: value},
+        device,
+        subject
+      ) do
     Map.fetch!(device, field) == resolve_value(value, subject)
   end
 
-  def member?(%__MODULE__{provider: :actor_group, value: {:literal, group_id}}, %{group_ids: group_ids}, _subject)
+  def member?(
+        %__MODULE__{provider: :actor_group, value: {:literal, group_id}},
+        %{group_ids: group_ids},
+        _subject
+      )
       when is_list(group_ids) do
     group_id in group_ids
   end
@@ -144,7 +179,10 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
     dynamic([devices: d], d.id in ^ids)
   end
 
-  def members(%__MODULE__{provider: :device, field: :actor_id, value: {:subject, :actor_id}}, {:actor, actor_id}) do
+  def members(
+        %__MODULE__{provider: :device, field: :actor_id, value: {:subject, :actor_id}},
+        {:actor, actor_id}
+      ) do
     dynamic(
       [devices: d],
       exists(
@@ -158,14 +196,20 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
     )
   end
 
-  def members(%__MODULE__{provider: :device, field: :account_id, value: {:subject, :account_id}}, :all) do
+  def members(
+        %__MODULE__{provider: :device, field: :account_id, value: {:subject, :account_id}},
+        :all
+      ) do
     dynamic(true)
   end
 
   # The managed `Everyone` group has no membership rows: it holds every actor who signs in,
   # which is what `Cache.Client` synthesises for the client asking. The same rule has to hold
   # here, or a pool on that group would look empty.
-  def members(%__MODULE__{provider: :actor_group, field: :id, op: :eq, value: {:literal, group_id}}, :all) do
+  def members(
+        %__MODULE__{provider: :actor_group, field: :id, op: :eq, value: {:literal, group_id}},
+        :all
+      ) do
     dynamic(
       [devices: d],
       exists(
@@ -252,7 +296,9 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
     end
   end
 
-  defp parse(%{"device" => %{"field" => "account_id", "op" => "eq", "value" => value} = leaf} = map)
+  defp parse(
+         %{"device" => %{"field" => "account_id", "op" => "eq", "value" => value} = leaf} = map
+       )
        when map_size(map) == 1 and map_size(leaf) == 3 do
     case parse_subject_value(value) do
       {:ok, {:subject, :account_id}} -> {:ok, all_devices()}
@@ -279,7 +325,9 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
   defp parse_subject_value(_value), do: :error
 
   defp resolve_value({:subject, :actor_id}, %Subject{actor: %{id: actor_id}}), do: actor_id
-  defp resolve_value({:subject, :account_id}, %Subject{account: %{id: account_id}}), do: account_id
+
+  defp resolve_value({:subject, :account_id}, %Subject{account: %{id: account_id}}),
+    do: account_id
 
   defp normalize_ids(device_ids), do: device_ids |> Enum.uniq() |> Enum.sort()
 
@@ -293,7 +341,10 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
     def member?(criteria, %Portal.Device{} = device, subject) do
       from(d in Portal.Device, as: :devices)
       |> where([devices: d], d.account_id == ^subject.account.id and d.id == ^device.id)
-      |> DeviceMembershipCriteria.where_members(criteria, DeviceMembershipCriteria.scope(criteria, subject))
+      |> DeviceMembershipCriteria.where_members(
+        criteria,
+        DeviceMembershipCriteria.scope(criteria, subject)
+      )
       |> Safe.unscoped()
       |> Safe.exists?()
     end

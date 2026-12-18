@@ -62,7 +62,11 @@ defmodule PortalAPI.Gateway.Socket do
     # keeps the session log fail-closed without a transaction spanning the
     # upsert and the log insert.
     log_failed_session_refs = insert_session_logs(entries, failed_session_refs)
-    dispatch_gateway_session_confirmed(entries, MapSet.union(failed_session_refs, log_failed_session_refs))
+
+    dispatch_gateway_session_confirmed(
+      entries,
+      MapSet.union(failed_session_refs, log_failed_session_refs)
+    )
 
     if failed != [] do
       Logger.info(
@@ -74,7 +78,8 @@ defmodule PortalAPI.Gateway.Socket do
   end
 
   defp dispatch_gateway_session_confirmed(entries, failed_session_refs) do
-    for {attrs, _metadata} <- entries, not MapSet.member?(failed_session_refs, attrs.session_ref) do
+    for {attrs, _metadata} <- entries,
+        not MapSet.member?(failed_session_refs, attrs.session_ref) do
       dispatch_queue_callback("gateway session", :on_confirmed, attrs, fn ->
         PG.deliver(attrs.device_id, {:confirm_session_durability, attrs.session_ref})
       end)
@@ -91,7 +96,8 @@ defmodule PortalAPI.Gateway.Socket do
   # logs failed and withhold their durability confirmation.
   defp insert_session_logs(entries, failed_session_refs) do
     log_entries =
-      for {attrs, metadata} <- entries, not MapSet.member?(failed_session_refs, attrs.session_ref) do
+      for {attrs, metadata} <- entries,
+          not MapSet.member?(failed_session_refs, attrs.session_ref) do
         {session_log_attrs(attrs, metadata), attrs.session_ref}
       end
 

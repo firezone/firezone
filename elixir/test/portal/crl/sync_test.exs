@@ -163,12 +163,14 @@ defmodule Portal.Crl.SyncTest do
       pki: pki
     } do
       leaf = leaf(pki, :rsa)
+
       endpoint =
         revocation_endpoint_fixture(
           account: account,
           issuer_der: pki.ca_der,
           crl_urls: [@crl_url, @mirror_url]
         )
+
       body = crl(pki.ca, revoked: [leaf])
 
       Req.Test.stub(Sync, fn conn ->
@@ -193,6 +195,7 @@ defmodule Portal.Crl.SyncTest do
           issuer_der: pki.ca_der,
           crl_urls: [@crl_url, @mirror_url]
         )
+
       stub_crl(crl(pki.untrusted_ca, revoked: [leaf(pki, :untrusted)]))
 
       # Alternates serve the same bytes, so a rejected list is rejected at all
@@ -256,7 +259,9 @@ defmodule Portal.Crl.SyncTest do
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
       other_issuer = X509.subject(pki.untrusted_ca_der)
 
-      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, other_issuer, cert_serial_hex(leaf)))
+      :ok =
+        Portal.PG.join(Portal.PG.certificate_key(account.id, other_issuer, cert_serial_hex(leaf)))
+
       stub_crl(crl(pki.ca, revoked: [leaf]))
 
       assert perform(endpoint) == {:ok, :refreshed}
@@ -433,10 +438,12 @@ defmodule Portal.Crl.SyncTest do
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
 
       base = crl(pki.ca, revoked: [base_only], number: 5, freshest: @delta_url)
+
       stub_paths(%{
         "/ca.crl" => base,
         "/delta.crl" => crl(pki.ca, revoked: [delta_only], number: 6, delta: 5)
       })
+
       assert perform(endpoint) == {:ok, :refreshed}
       assert Repo.aggregate(Portal.CrlRevocation, :count) == 2
 
@@ -495,7 +502,11 @@ defmodule Portal.Crl.SyncTest do
 
     test "does nothing once the list was turned off", %{account: account, pki: pki} do
       endpoint =
-        revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der, crl_is_disabled: true)
+        revocation_endpoint_fixture(
+          account: account,
+          issuer_der: pki.ca_der,
+          crl_is_disabled: true
+        )
 
       Req.Test.stub(Sync, fn _conn -> flunk("a turned-off list must not be fetched") end)
 

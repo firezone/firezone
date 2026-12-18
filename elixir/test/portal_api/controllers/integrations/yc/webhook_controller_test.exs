@@ -99,7 +99,9 @@ defmodule PortalAPI.Integrations.YC.WebhookControllerTest do
       assert job.args["request"]["text_body"] =~ "Hi Alice,"
       assert job.args["request"]["text_body"] =~ @code
       assert job.args["request"]["text_body"] =~ "expires on December 13, 2026"
-      assert job.args["request"]["text_body"] =~ "Settings → Account → Manage billing, pick Team or Business"
+
+      assert job.args["request"]["text_body"] =~
+               "Settings → Account → Manage billing, pick Team or Business"
 
       assert job.args["request"]["text_body"] =~
                "Request a demo at https://www.firezone.dev/contact/sales and mention you're YC."
@@ -242,12 +244,16 @@ defmodule PortalAPI.Integrations.YC.WebhookControllerTest do
         post_raw(conn, body, [{"x-yc-signature", WebhookController.sign("alumni-secret", body)}])
 
       assert json_response(conn, 200)
-      assert_receive {:stripe, "POST", "/v1/promotion_codes", _conn, %{"coupon" => "coupon_alumni"}}
+
+      assert_receive {:stripe, "POST", "/v1/promotion_codes", _conn,
+                      %{"coupon" => "coupon_alumni"}}
     end
 
     test "rejects redemptions of a deal without a coupon", %{conn: conn} do
       body = payload(%{"deal_id" => 1})
-      conn = post_raw(conn, body, [{"x-yc-signature", WebhookController.sign("unmapped-secret", body)}])
+
+      conn =
+        post_raw(conn, body, [{"x-yc-signature", WebhookController.sign("unmapped-secret", body)}])
 
       assert %{"message" => message} = json_response(conn, 422)
       assert message =~ "support@firezone.dev"

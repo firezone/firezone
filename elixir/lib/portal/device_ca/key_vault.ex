@@ -21,7 +21,8 @@ defmodule Portal.DeviceCA.KeyVault do
     }
 
     case request(:post, vault_url() <> "/keys/device-ca-#{account_id}/create", body) do
-      {:ok, %{status: 200, body: %{"key" => %{"kid" => key_id, "crv" => "P-384", "x" => x, "y" => y}}}} ->
+      {:ok,
+       %{status: 200, body: %{"key" => %{"kid" => key_id, "crv" => "P-384", "x" => x, "y" => y}}}} ->
         point = <<4>> <> decode!(x) <> decode!(y)
         {:ok, %{key_id: key_id, private_key: nil, public_key: {{:ECPoint, point}, @p384}}}
 
@@ -44,7 +45,10 @@ defmodule Portal.DeviceCA.KeyVault do
       body = %{alg: "ES384", value: Base.url_encode64(digest, padding: false)}
 
       # The device waits and tries again itself, so only a closed pooled connection is retried.
-      case request(:post, key_id <> "/sign", body, retry: &retry_closed_connection/2, max_retries: 1) do
+      case request(:post, key_id <> "/sign", body,
+             retry: &retry_closed_connection/2,
+             max_retries: 1
+           ) do
         {:ok, %{status: 200, body: %{"value" => value}}} -> der_signature(decode!(value))
         other -> failed(:sign, key_id, other)
       end

@@ -165,5 +165,4 @@ defmodule Portal.NameGenerator do
     generate()
     |> String.replace(~r/-/, "_")
   end
-
 end

@@ -30,8 +30,22 @@ defmodule Portal.Google.AvatarsTest do
   end
 
   test "only downloads photos whose version changed", %{directory: directory, store: store} do
-    same = directory_identity_fixture(directory: directory, idp_id: "user-1", avatar_source: :directory, avatar_etag: "etag-1")
-    changed = directory_identity_fixture(directory: directory, idp_id: "user-2", avatar_source: :directory, avatar_etag: "old")
+    same =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-1",
+        avatar_source: :directory,
+        avatar_etag: "etag-1"
+      )
+
+    changed =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-2",
+        avatar_source: :directory,
+        avatar_etag: "old"
+      )
+
     put_blob(store, blob_name(same), jpeg())
     put_blob(store, blob_name(changed), jpeg())
     stub_google(%{"user-1" => {"etag-1", png()}, "user-2" => {"etag-2", png()}})
@@ -50,7 +64,14 @@ defmodule Portal.Google.AvatarsTest do
   end
 
   test "deletes the photo of a user who removed it", %{directory: directory, store: store} do
-    identity = directory_identity_fixture(directory: directory, idp_id: "user-1", avatar_source: :directory, avatar_etag: "etag-1")
+    identity =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-1",
+        avatar_source: :directory,
+        avatar_etag: "etag-1"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
     stub_google(%{"user-1" => :none})
 
@@ -61,7 +82,14 @@ defmodule Portal.Google.AvatarsTest do
   end
 
   test "leaves users that are not in the list alone", %{directory: directory, store: store} do
-    identity = directory_identity_fixture(directory: directory, idp_id: "user-1", avatar_source: :directory, avatar_etag: "etag-1")
+    identity =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-1",
+        avatar_source: :directory,
+        avatar_etag: "etag-1"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
     stub_google(%{})
 
@@ -90,7 +118,8 @@ defmodule Portal.Google.AvatarsTest do
 
   defp args(directory), do: %{account_id: directory.account_id, directory_id: directory.id}
 
-  defp reload(identity), do: Repo.get_by!(ExternalIdentity, account_id: identity.account_id, id: identity.id)
+  defp reload(identity),
+    do: Repo.get_by!(ExternalIdentity, account_id: identity.account_id, id: identity.id)
 
   # `photos` maps a user id to `{etag, bytes}` or `:none`.
   defp stub_google(photos) do
@@ -104,8 +133,15 @@ defmodule Portal.Google.AvatarsTest do
         "/admin/directory/v1/users" ->
           users =
             Enum.map(photos, fn
-              {id, :none} -> %{"id" => id, "thumbnailPhotoEtag" => "\"no-photo\""}
-              {id, {etag, _bytes}} -> %{"id" => id, "thumbnailPhotoUrl" => "https://photo/#{id}", "thumbnailPhotoEtag" => etag}
+              {id, :none} ->
+                %{"id" => id, "thumbnailPhotoEtag" => "\"no-photo\""}
+
+              {id, {etag, _bytes}} ->
+                %{
+                  "id" => id,
+                  "thumbnailPhotoUrl" => "https://photo/#{id}",
+                  "thumbnailPhotoEtag" => etag
+                }
             end)
 
           Req.Test.json(conn, %{"users" => users})
@@ -114,6 +150,7 @@ defmodule Portal.Google.AvatarsTest do
           [id, "photos", "thumbnail"] = String.split(rest, "/")
           send(test_pid, {:google_photo, id})
           {_etag, bytes} = photos[id]
+
           Req.Test.json(conn, %{"photoData" => web_safe_base64(bytes), "mimeType" => "image/jpeg"})
       end
     end)

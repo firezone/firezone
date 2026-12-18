@@ -63,7 +63,10 @@ defmodule Portal.EndpointTest do
       draining_file_path =
         Path.join(System.tmp_dir!(), "firezone-draining-#{System.unique_integer([:positive])}")
 
-      Portal.Config.put_env_override(:portal, Portal.Health, draining_file_path: draining_file_path)
+      Portal.Config.put_env_override(:portal, Portal.Health,
+        draining_file_path: draining_file_path
+      )
+
       on_exit(fn -> File.rm(draining_file_path) end)
 
       {:ok, draining_file_path: draining_file_path}
@@ -252,7 +255,9 @@ defmodule Portal.EndpointTest do
 
     assert forwarded.private.phoenix_endpoint == PortalAPI.Endpoint
 
-    certificate_request = Endpoint.call(conn(:post, "https://mtls.firezone.test/device/certificate"), [])
+    certificate_request =
+      Endpoint.call(conn(:post, "https://mtls.firezone.test/device/certificate"), [])
+
     assert certificate_request.private.phoenix_endpoint == PortalAPI.Endpoint
   end
 

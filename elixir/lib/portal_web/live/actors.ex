@@ -8,6 +8,7 @@ defmodule PortalWeb.Actors do
   alias Portal.Authentication
   alias Portal.Changes.Change
   alias Portal.ExternalIdentity
+  alias Portal.OneTimePasscode
   alias Portal.PortalSession
   alias Portal.DeviceToken
   alias Portal.Presence
@@ -33,7 +34,9 @@ defmodule PortalWeb.Actors do
     socket =
       socket
       |> assign(page_title: "People")
-      |> assign_async(:actors_count, fn -> {:ok, %{actors_count: Database.count_actors(subject)}} end)
+      |> assign_async(:actors_count, fn ->
+        {:ok, %{actors_count: Database.count_actors(subject)}}
+      end)
       |> assign(
         selected_actor: nil,
         portal_sessions_subscribed_actor_id: nil
@@ -68,7 +71,12 @@ defmodule PortalWeb.Actors do
     do: event in ~w[add_pending_group open_add_token_form create_token]
 
   defp makes_admin?("confirm_email_change", _params, socket),
-    do: makes_admin?("save", %{"actor" => socket.assigns.actor_form.pending_email_change || %{}}, socket)
+    do:
+      makes_admin?(
+        "save",
+        %{"actor" => socket.assigns.actor_form.pending_email_change || %{}},
+        socket
+      )
 
   defp makes_admin?(event, %{"actor" => %{"type" => "account_admin_user"}}, socket) do
     case {event, socket.assigns.selected_actor} do
@@ -179,22 +187,37 @@ defmodule PortalWeb.Actors do
         _params,
         %{assigns: %{actor_panel: %{creating_actor: true}}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors")
+     )}
   end
 
   def handle_event("close_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors")
+     )}
   end
 
   def handle_event("handle_keydown", _params, %{assigns: %{live_action: :edit}} = socket)
       when not is_nil(socket.assigns.selected_actor) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{socket.assigns.selected_actor.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/actors/#{socket.assigns.selected_actor.id}"
+         )
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket)
       when not is_nil(socket.assigns.selected_actor) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors")
+     )}
   end
 
   def handle_event(
@@ -202,7 +225,10 @@ defmodule PortalWeb.Actors do
         _params,
         %{assigns: %{actor_panel: %{creating_actor: true}}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket) do
@@ -210,7 +236,10 @@ defmodule PortalWeb.Actors do
   end
 
   def handle_event("open_new_actor_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/new"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/new")
+     )}
   end
 
   def handle_event("select_new_actor_type", %{"type" => "user"}, socket) do
@@ -234,12 +263,24 @@ defmodule PortalWeb.Actors do
 
   def handle_event("open_actor_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{socket.assigns.selected_actor.id}/edit"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/actors/#{socket.assigns.selected_actor.id}/edit"
+         )
+     )}
   end
 
   def handle_event("cancel_actor_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{socket.assigns.selected_actor.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/actors/#{socket.assigns.selected_actor.id}"
+         )
+     )}
   end
 
   def handle_event("validate", %{"actor" => attrs} = params, socket) do
@@ -378,7 +419,13 @@ defmodule PortalWeb.Actors do
               |> apply_group_membership_changes(actor, socket.assigns.subject)
               |> put_flash(:success, "User created successfully")
               |> LiveTable.reload_live_table!("actors")
-              |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor.id}"))
+              |> push_patch(
+                to:
+                  LiveTable.live_table_path(
+                    socket,
+                    ~p"/#{socket.assigns.account}/actors/#{actor.id}"
+                  )
+              )
 
             {:noreply, socket}
 
@@ -414,7 +461,13 @@ defmodule PortalWeb.Actors do
             socket
             |> apply_group_membership_changes(actor, socket.assigns.subject)
             |> LiveTable.reload_live_table!("actors")
-            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor.id}"))
+            |> push_patch(
+              to:
+                LiveTable.live_table_path(
+                  socket,
+                  ~p"/#{socket.assigns.account}/actors/#{actor.id}"
+                )
+            )
 
           {:noreply, socket}
 
@@ -424,7 +477,13 @@ defmodule PortalWeb.Actors do
             |> apply_group_membership_changes(actor, socket.assigns.subject)
             |> LiveTable.reload_live_table!("actors")
             |> merge_state(:actor_related, created_token: encoded_token)
-            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor.id}"))
+            |> push_patch(
+              to:
+                LiveTable.live_table_path(
+                  socket,
+                  ~p"/#{socket.assigns.account}/actors/#{actor.id}"
+                )
+            )
 
           {:noreply, socket}
 
@@ -446,8 +505,7 @@ defmodule PortalWeb.Actors do
            )}
       end
     else
-      {:noreply,
-       put_flash(socket, :error, "Service account limit reached for your account")}
+      {:noreply, put_flash(socket, :error, "Service account limit reached for your account")}
     end
   end
 
@@ -583,7 +641,13 @@ defmodule PortalWeb.Actors do
         %{"tab" => tab},
         %{assigns: %{selected_actor: %Actor{} = actor}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor}", tab: tab))}
+    {:noreply,
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor}",
+           tab: tab
+         )
+     )}
   end
 
   def handle_event("change_tab", _params, %{assigns: %{selected_actor: nil}} = socket) do
@@ -855,7 +919,8 @@ defmodule PortalWeb.Actors do
     {:noreply, merge_state(socket, :actor_panel, welcome_email_sent: false)}
   end
 
-  def handle_info(message, socket), do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
+  def handle_info(message, socket),
+    do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
 
   defp validate_role_change(changeset, actor, socket) do
     new_type = get_change(changeset, :type)
@@ -926,7 +991,10 @@ defmodule PortalWeb.Actors do
          socket
          |> put_flash(:success, flash_message)
          |> LiveTable.reload_live_table!("actors")
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor.id}"))}
+         |> push_patch(
+           to:
+             LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/actors/#{actor.id}")
+         )}
 
       {:error, :reauthentication_required} ->
         {:noreply, Reauthentication.redirect_to_sign_in(socket)}
@@ -937,7 +1005,9 @@ defmodule PortalWeb.Actors do
   end
 
   defp maybe_clear_identities_assign(socket, false), do: socket
-  defp maybe_clear_identities_assign(socket, true), do: merge_state(socket, :actor_related, identities: [])
+
+  defp maybe_clear_identities_assign(socket, true),
+    do: merge_state(socket, :actor_related, identities: [])
 
   defp process_actor_save(attrs, socket, opts) do
     actor = socket.assigns.selected_actor
@@ -1081,7 +1151,9 @@ defmodule PortalWeb.Actors do
         </:action>
         <:stats>
           <.async_result :let={count} assign={@actors_count}>
-            <:loading><Core.badge type="primary">Loading...</Core.badge></:loading>
+            <:loading>
+              <Core.badge type="primary">Loading...</Core.badge>
+            </:loading>
             <Core.dual_badge type="primary">
               <:left>{count}</:left>
               <:right>Total</:right>
@@ -1790,7 +1862,8 @@ defmodule PortalWeb.Actors do
       with {:ok, actor} <- update_actor_changeset(changeset, subject),
            {count, _} when is_integer(count) <- clear_identities_for_actor(actor_id, subject),
            {count, _} when is_integer(count) <- clear_portal_sessions_for_actor(actor_id, subject),
-           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject) do
+           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject),
+           {count, _} when is_integer(count) <- clear_passcodes_for_actor(actor_id, subject) do
         {:ok, actor}
       end
     end
@@ -1810,6 +1883,12 @@ defmodule PortalWeb.Actors do
     defp clear_client_tokens_for_actor(actor_id, subject) do
       from(t in DeviceToken, where: t.actor_id == ^actor_id)
       |> Portal.Authentication.delete_client_tokens(subject)
+    end
+
+    defp clear_passcodes_for_actor(actor_id, subject) do
+      from(p in OneTimePasscode, where: p.actor_id == ^actor_id)
+      |> Safe.scoped(subject)
+      |> Safe.delete_all()
     end
 
     def delete(actor, subject) do

@@ -145,7 +145,10 @@ defmodule Portal.Ocsp.SyncTest do
       assert_receive {:certificate_revoked, ^issuer, ^serial}
     end
 
-    test "cuts the session again when a revocation is already cached", %{account: account, pki: pki} do
+    test "cuts the session again when a revocation is already cached", %{
+      account: account,
+      pki: pki
+    } do
       leaf = leaf(pki, :rsa)
       attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf)
       endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der)
@@ -182,7 +185,10 @@ defmodule Portal.Ocsp.SyncTest do
       leaf = leaf(pki, :rsa)
       attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf)
       endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der)
-      stub(ocsp_response(pki.ca, leaf, status: :good, delegate: true, delegate_validity: {-30, -1}))
+
+      stub(
+        ocsp_response(pki.ca, leaf, status: :good, delegate: true, delegate_validity: {-30, -1})
+      )
 
       assert failure(endpoint) =~ "untrusted_signer"
       assert Repo.all(Portal.OcspStatus) == []
@@ -190,7 +196,11 @@ defmodule Portal.Ocsp.SyncTest do
 
     test "stops asking once the responder stops answering", %{account: account, pki: pki} do
       for _ <- 1..3 do
-        attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf(pki, :rsa))
+        attested_client_fixture(
+          account: account,
+          issuer_der: pki.ca_der,
+          certificate: leaf(pki, :rsa)
+        )
       end
 
       endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der)
@@ -215,7 +225,13 @@ defmodule Portal.Ocsp.SyncTest do
     } do
       known = leaf(pki, :rsa)
       attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: known)
-      attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf(pki, :ec))
+
+      attested_client_fixture(
+        account: account,
+        issuer_der: pki.ca_der,
+        certificate: leaf(pki, :ec)
+      )
+
       endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der)
 
       Req.Test.stub(Sync, fn conn ->
@@ -228,7 +244,11 @@ defmodule Portal.Ocsp.SyncTest do
     end
 
     test "a responder that stops leaves the list fetching", %{account: account, pki: pki} do
-      attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf(pki, :rsa))
+      attested_client_fixture(
+        account: account,
+        issuer_der: pki.ca_der,
+        certificate: leaf(pki, :rsa)
+      )
 
       endpoint =
         revocation_endpoint_fixture(
@@ -271,7 +291,13 @@ defmodule Portal.Ocsp.SyncTest do
       test_pid = self()
       url = StreamingServer.start(&StreamingServer.send_chunks(&1, test_pid, @mib, 64))
       Portal.Config.put_env_override(Sync, req_opts: [retry: false, allow_private_ips: true])
-      attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf(pki, :rsa))
+
+      attested_client_fixture(
+        account: account,
+        issuer_der: pki.ca_der,
+        certificate: leaf(pki, :rsa)
+      )
+
       endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der, ocsp_urls: [url])
 
       failure(endpoint)
@@ -282,8 +308,14 @@ defmodule Portal.Ocsp.SyncTest do
     end
 
     test "does nothing once the responder was turned off", %{account: account, pki: pki} do
-      attested_client_fixture(account: account, issuer_der: pki.ca_der, certificate: leaf(pki, :rsa))
-      endpoint = ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der, ocsp_is_disabled: true)
+      attested_client_fixture(
+        account: account,
+        issuer_der: pki.ca_der,
+        certificate: leaf(pki, :rsa)
+      )
+
+      endpoint =
+        ocsp_endpoint_fixture(account: account, issuer_der: pki.ca_der, ocsp_is_disabled: true)
 
       Req.Test.stub(Sync, fn _conn -> flunk("a turned-off responder must not be asked") end)
 

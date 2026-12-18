@@ -100,7 +100,12 @@ defmodule PortalWeb.Groups.Components do
               {if @panel_view == :new_form, do: "New Group", else: "Edit #{@group && @group.name}"}
             </h2>
           </div>
-          <Form.icon_button icon="ri-close-line" title="Close (Esc)" phx-click="close_panel" class="shrink-0" />
+          <Form.icon_button
+            icon="ri-close-line"
+            title="Close (Esc)"
+            phx-click="close_panel"
+            class="shrink-0"
+          />
         </div>
       </div>
       <.form
@@ -200,13 +205,11 @@ defmodule PortalWeb.Groups.Components do
           </div>
         </div>
         <Form.panel_footer>
-          <Form.panel_footer_button
-            patch={
-              if @panel_view == :edit_form && @group,
-                do: ~p"/#{@account}/groups/#{@group.id}",
-                else: ~p"/#{@account}/groups"
-            }
-          >
+          <Form.panel_footer_button patch={
+            if @panel_view == :edit_form && @group,
+              do: ~p"/#{@account}/groups/#{@group.id}",
+              else: ~p"/#{@account}/groups"
+          }>
             Cancel
           </Form.panel_footer_button>
           <Form.panel_footer_button
@@ -299,7 +302,11 @@ defmodule PortalWeb.Groups.Components do
       <div class="flex items-center gap-4">
         <%!-- Left: icon + name + directory info --%>
         <div class="flex items-center gap-3 min-w-0 flex-1">
-          <Core.provider_icon provider={Core.provider_type_from_group(@group)} size="lg" variant="circle" />
+          <Core.provider_icon
+            provider={Core.provider_type_from_group(@group)}
+            size="lg"
+            variant="circle"
+          />
           <div class="min-w-0">
             <h2 class="text-sm font-semibold text-heading truncate">
               {@group.name}
@@ -349,8 +356,7 @@ defmodule PortalWeb.Groups.Components do
           "flex items-center gap-1.5 px-1 py-2.5 mr-5 text-xs font-medium border-b-2 transition-colors",
           if(@tab == :members,
             do: "border-brand text-brand",
-            else:
-              "border-transparent text-body hover:text-heading hover:border-border-strong"
+            else: "border-transparent text-body hover:text-heading hover:border-border-strong"
           )
         ]}
       >
@@ -372,8 +378,7 @@ defmodule PortalWeb.Groups.Components do
           "flex items-center gap-1.5 px-1 py-2.5 mr-5 text-xs font-medium border-b-2 transition-colors",
           if(@tab == :resources,
             do: "border-brand text-brand",
-            else:
-              "border-transparent text-body hover:text-heading hover:border-border-strong"
+            else: "border-transparent text-body hover:text-heading hover:border-border-strong"
           )
         ]}
       >
@@ -595,9 +600,9 @@ defmodule PortalWeb.Groups.Components do
                   end)
                 end
               end)
-              selected_resources =
-                Enum.filter(@available_resources, &(&1.id in @grant_selected_resource_ids))
-              %>
+
+            selected_resources =
+              Enum.filter(@available_resources, &(&1.id in @grant_selected_resource_ids)) %>
             <div class="flex gap-2 h-52">
               <div class="flex-1 flex flex-col min-w-0 rounded border border-border overflow-hidden">
                 <div class="flex items-center justify-between px-2.5 py-1.5 border-b border-border bg-raised shrink-0">
@@ -713,7 +718,11 @@ defmodule PortalWeb.Groups.Components do
               internet_resource?={Enum.any?(selected_resources, &(&1.type == :internet))}
             />
           </div>
-          <PostureComponents.policy_restrictions id="group-grant-postures" account={@account} state={@postures}>
+          <PostureComponents.policy_restrictions
+            id="group-grant-postures"
+            account={@account}
+            state={@postures}
+          >
             <div class="border-t border-border pt-4">
               <div class="flex items-center justify-between mb-3">
                 <h4 class="text-[10px] font-semibold tracking-widest uppercase text-subtle">
@@ -780,7 +789,9 @@ defmodule PortalWeb.Groups.Components do
         <Form.panel_footer_button
           type="submit"
           style="primary"
-          disabled={@grant_selected_resource_ids == [] or PortalWeb.Policies.Postures.blocked?(@postures)}
+          disabled={
+            @grant_selected_resource_ids == [] or PortalWeb.Policies.Postures.blocked?(@postures)
+          }
         >
           Grant access
         </Form.panel_footer_button>
@@ -973,7 +984,9 @@ defmodule PortalWeb.Groups.Components do
               <Core.relative_datetime datetime={@group.updated_at} />
             </dd>
           </div>
-          <div :if={Ecto.assoc_loaded?(@group.sync_state) && @group.sync_state && @group.sync_state.synced_at}>
+          <div :if={
+            Ecto.assoc_loaded?(@group.sync_state) && @group.sync_state && @group.sync_state.synced_at
+          }>
             <dt class="text-[10px] text-subtle mb-0.5">Last Synced</dt>
             <dd class="text-xs text-body mt-0.5 font-medium">
               <Core.relative_datetime datetime={@group.sync_state.synced_at} />
@@ -1133,7 +1146,10 @@ defmodule PortalWeb.Groups.Components do
     ~H"""
     <section class="min-w-0 rounded border border-border bg-surface overflow-hidden">
       <div class="flex items-center justify-between px-2.5 py-1.5 border-b border-border bg-raised shrink-0">
-        <h4 class={["text-[10px] font-semibold uppercase tracking-wider", @title_class || "text-subtle"]}>
+        <h4 class={[
+          "text-[10px] font-semibold uppercase tracking-wider",
+          @title_class || "text-subtle"
+        ]}>
           {@title}
         </h4>
         <span class="text-[10px] text-subtle">{@count}</span>

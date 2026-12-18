@@ -251,7 +251,10 @@ defmodule PortalWeb.Logs.SessionLogs do
           <section>
             <LogComponents.section_heading label="Identifiers" />
             <dl class="space-y-2.5">
-              <LogComponents.detail_row :if={subject_field(@selected_log, "actor_id")} label="Actor ID">
+              <LogComponents.detail_row
+                :if={subject_field(@selected_log, "actor_id")}
+                label="Actor ID"
+              >
                 <span class="font-mono text-[11px] text-body break-all">
                   {subject_field(@selected_log, "actor_id")}
                 </span>
@@ -347,7 +350,10 @@ defmodule PortalWeb.Logs.SessionLogs do
     def list_session_logs(subject, opts \\ []) do
       from(sl in SessionLog, as: :session_logs)
       |> Safe.scoped(subject)
-      |> Safe.list_offset(__MODULE__, Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts()))
+      |> Safe.list_offset(
+        __MODULE__,
+        Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts())
+      )
     end
 
     def fetch_log(log_id, subject) do

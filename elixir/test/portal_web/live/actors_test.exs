@@ -46,10 +46,16 @@ defmodule PortalWeb.ActorsTest do
   end
 
   describe "index (default action)" do
-    test "loads the table only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the table only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       conn = authorize_conn(conn, actor)
 
-      static = conn |> get(~p"/#{account}/actors") |> html_response(200) |> Floki.parse_document!()
+      static =
+        conn |> get(~p"/#{account}/actors") |> html_response(200) |> Floki.parse_document!()
+
       assert [_] = Floki.find(static, "#actors-skeleton")
       assert Floki.find(static, "#actors-rows tr") == []
 
@@ -73,15 +79,29 @@ defmodule PortalWeb.ActorsTest do
       account: account,
       actor: actor
     } do
-      directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account, name: "Acme Entra")
+      directory =
+        Portal.EntraDirectoryFixtures.entra_directory_fixture(
+          account: account,
+          name: "Acme Entra"
+        )
+
       conn = authorize_conn(conn, actor)
 
-      static = conn |> get(~p"/#{account}/actors") |> html_response(200) |> Floki.parse_document!()
+      static =
+        conn |> get(~p"/#{account}/actors") |> html_response(200) |> Floki.parse_document!()
+
       assert [_] = Floki.find(static, "select#actors-directory_id")
-      assert Floki.find(static, "select#actors-directory_id option[value='#{directory.id}']") == []
+
+      assert Floki.find(static, "select#actors-directory_id option[value='#{directory.id}']") ==
+               []
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/actors")
-      assert has_element?(lv, "select#actors-directory_id option[value='#{directory.id}']", "Acme Entra")
+
+      assert has_element?(
+               lv,
+               "select#actors-directory_id option[value='#{directory.id}']",
+               "Acme Entra"
+             )
     end
 
     test "opens a filtered deep link with its chips, and removes one filter from its chip", %{
@@ -89,13 +109,20 @@ defmodule PortalWeb.ActorsTest do
       account: account,
       actor: actor
     } do
-      directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account, name: "Acme Entra")
+      directory =
+        Portal.EntraDirectoryFixtures.entra_directory_fixture(
+          account: account,
+          name: "Acme Entra"
+        )
+
       disabled = disabled_actor_fixture(account: account, name: "Dana Disabled")
 
       {:ok, lv, _html} =
         conn
         |> authorize_conn(actor)
-        |> live(~p"/#{account}/actors?actors_filter[status]=disabled&actors_filter[directory_id]=#{directory.id}")
+        |> live(
+          ~p"/#{account}/actors?actors_filter[status]=disabled&actors_filter[directory_id]=#{directory.id}"
+        )
 
       assert has_element?(lv, "#actors-filters-button", "· 2")
       assert has_element?(lv, "#actors-filter-chip-status", "Disabled")
@@ -692,7 +719,12 @@ defmodule PortalWeb.ActorsTest do
 
     test "explains that a directory disabled the actor and hands the decision to the admin on enable",
          %{conn: conn, account: account, actor: actor} do
-      directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account, name: "Acme Entra")
+      directory =
+        Portal.EntraDirectoryFixtures.entra_directory_fixture(
+          account: account,
+          name: "Acme Entra"
+        )
+
       identity = directory_identity_fixture(directory: directory, idp_id: "user-1")
       other_actor = mark_created_by_directory(identity.actor_id, directory)
 
@@ -1306,7 +1338,8 @@ defmodule PortalWeb.ActorsTest do
 
       render_click(lv, "confirm_email_change")
 
-      assert render(lv) =~ "All external identities, active sessions, and client tokens for this actor were removed"
+      assert render(lv) =~
+               "All external identities, active sessions, and client tokens for this actor were removed"
 
       refute Portal.Repo.get_by(Portal.ExternalIdentity, id: identity1.id, account_id: account.id)
       refute Portal.Repo.get_by(Portal.ExternalIdentity, id: identity2.id, account_id: account.id)
@@ -1315,7 +1348,7 @@ defmodule PortalWeb.ActorsTest do
                "changed-#{other_actor.email}"
     end
 
-    test "deletes portal sessions and client tokens when email change is confirmed", %{
+    test "deletes sessions, tokens and passcodes when email change is confirmed", %{
       conn: conn,
       account: account,
       actor: actor
@@ -1327,6 +1360,7 @@ defmodule PortalWeb.ActorsTest do
         portal_session_fixture(account: account, actor: other_actor, auth_provider: auth_provider)
 
       client_token = client_token_fixture(account: account, actor: other_actor)
+      {:ok, passcode} = Portal.Authentication.create_one_time_passcode(account, other_actor)
 
       {:ok, lv, _html} =
         conn
@@ -1346,8 +1380,17 @@ defmodule PortalWeb.ActorsTest do
 
       render_click(lv, "confirm_email_change")
 
-      refute Portal.Repo.get_by(Portal.PortalSession, id: portal_session.id, account_id: account.id)
+      refute Portal.Repo.get_by(Portal.PortalSession,
+               id: portal_session.id,
+               account_id: account.id
+             )
+
       refute Portal.Repo.get_by(Portal.DeviceToken, id: client_token.id, account_id: account.id)
+
+      refute Portal.Repo.get_by(Portal.OneTimePasscode,
+               id: passcode.id,
+               account_id: account.id
+             )
     end
 
     test "re-runs role validation on confirmation (rejects if state changed mid-flow)", %{
@@ -1445,7 +1488,10 @@ defmodule PortalWeb.ActorsTest do
       |> render_submit()
 
       assert render(lv) =~ "Actor updated successfully."
-      refute render(lv) =~ "All external identities, active sessions, and client tokens for this actor were removed"
+
+      refute render(lv) =~
+               "All external identities, active sessions, and client tokens for this actor were removed"
+
       assert Portal.Repo.get_by(Portal.ExternalIdentity, id: identity.id, account_id: account.id)
     end
 
@@ -1473,7 +1519,9 @@ defmodule PortalWeb.ActorsTest do
       )
       |> render_submit()
 
-      refute render(lv) =~ "All external identities, active sessions, and client tokens for this actor were removed"
+      refute render(lv) =~
+               "All external identities, active sessions, and client tokens for this actor were removed"
+
       assert Portal.Repo.get_by(Portal.ExternalIdentity, id: identity.id, account_id: account.id)
     end
 
@@ -1766,17 +1814,28 @@ defmodule PortalWeb.ActorsTest do
       render_click(lv, "delete", %{"id" => other_actor.id})
 
       assert is_nil(Portal.Repo.get_by(Portal.Actor, account_id: account.id, id: other_actor.id))
-      assert %Portal.Device{actor_id: nil} = Portal.Repo.get_by(Portal.Device, account_id: account.id, id: client.id)
+
+      assert %Portal.Device{actor_id: nil} =
+               Portal.Repo.get_by(Portal.Device, account_id: account.id, id: client.id)
     end
   end
 
   describe "avatars" do
     setup %{account: account} do
-      Portal.Config.put_env_override(:avatars_container_url, "https://avatars.example.com/avatars")
+      Portal.Config.put_env_override(
+        :avatars_container_url,
+        "https://avatars.example.com/avatars"
+      )
+
       %{directory: Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account)}
     end
 
-    test "shows the icon when photos are off", %{conn: conn, account: account, actor: actor, directory: directory} do
+    test "shows the icon when photos are off", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      directory: directory
+    } do
       Portal.Config.put_env_override(:avatars_container_url, nil)
       user = actor_fixture(account: account, type: :account_user)
       directory_identity_fixture(directory: directory, actor: user, avatar_etag: "etag-1")
@@ -1786,9 +1845,17 @@ defmodule PortalWeb.ActorsTest do
       refute has_element?(lv, "#actor-#{user.id} img[src*='/avatars/']")
     end
 
-    test "shows the directory photo of a user", %{conn: conn, account: account, actor: actor, directory: directory} do
+    test "shows the directory photo of a user", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      directory: directory
+    } do
       user = actor_fixture(account: account, type: :account_user)
-      identity = directory_identity_fixture(directory: directory, actor: user, avatar_etag: "etag-1")
+
+      identity =
+        directory_identity_fixture(directory: directory, actor: user, avatar_etag: "etag-1")
+
       src = ~p"/#{account}/avatars/#{identity.id}?#{[v: Portal.Avatars.version("etag-1")]}"
 
       {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors")
@@ -1806,16 +1873,28 @@ defmodule PortalWeb.ActorsTest do
       user = actor_fixture(account: account, type: :account_user)
 
       synced =
-        directory_identity_fixture(directory: directory, actor: user, avatar_source: :directory, avatar_etag: "graph")
+        directory_identity_fixture(
+          directory: directory,
+          actor: user,
+          avatar_source: :directory,
+          avatar_etag: "graph"
+        )
 
       identity_fixture(account: account, actor: user, avatar_source: :picture, avatar_etag: "sha")
 
       {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors")
 
-      assert has_element?(lv, "#actor-#{user.id} img[src^='/#{account.slug}/avatars/#{synced.id}?v=']")
+      assert has_element?(
+               lv,
+               "#actor-#{user.id} img[src^='/#{account.slug}/avatars/#{synced.id}?v=']"
+             )
     end
 
-    test "shows the user icon and a shield on an admin without a photo", %{conn: conn, account: account, actor: actor} do
+    test "shows the user icon and a shield on an admin without a photo", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors")
 
       assert has_element?(lv, "#actor-#{actor.id} [title='Admin'].bg-purple-800")
@@ -1825,7 +1904,12 @@ defmodule PortalWeb.ActorsTest do
       refute has_element?(lv, "#actor-#{actor.id} img[src*='/avatars/']")
     end
 
-    test "shows one logo per identity provider next to the name", %{conn: conn, account: account, actor: actor, directory: directory} do
+    test "shows one logo per identity provider next to the name", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      directory: directory
+    } do
       user = actor_fixture(account: account, type: :account_user)
       directory_identity_fixture(directory: directory, actor: user)
       google = Portal.GoogleDirectoryFixtures.google_directory_fixture(account: account)
@@ -1837,30 +1921,60 @@ defmodule PortalWeb.ActorsTest do
       assert has_element?(lv, "#actor-#{user.id} img[alt='Google']")
     end
 
-    test "shows the photo in the detail panel", %{conn: conn, account: account, actor: actor, directory: directory} do
+    test "shows the photo in the detail panel", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      directory: directory
+    } do
       user = actor_fixture(account: account, type: :account_user)
-      identity = directory_identity_fixture(directory: directory, actor: user, avatar_etag: "etag-1")
+
+      identity =
+        directory_identity_fixture(directory: directory, actor: user, avatar_etag: "etag-1")
 
       {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{user}")
 
-      assert has_element?(lv, "#actor-panel .size-24 img[src^='/#{account.slug}/avatars/#{identity.id}?v=']")
+      assert has_element?(
+               lv,
+               "#actor-panel .size-24 img[src^='/#{account.slug}/avatars/#{identity.id}?v=']"
+             )
     end
 
-    test "shows each identity with its own photo and name", %{conn: conn, account: account, actor: actor, directory: directory} do
+    test "shows each identity with its own photo and name", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      directory: directory
+    } do
       user = actor_fixture(account: account, type: :account_user)
 
       named =
-        directory_identity_fixture(directory: directory, actor: user, name: "Ada Lovelace", avatar_etag: "etag-1")
+        directory_identity_fixture(
+          directory: directory,
+          actor: user,
+          name: "Ada Lovelace",
+          avatar_etag: "etag-1"
+        )
 
       unnamed =
-        identity_fixture(account: account, actor: user, name: nil, given_name: "Grace", family_name: "Hopper")
+        identity_fixture(
+          account: account,
+          actor: user,
+          name: nil,
+          given_name: "Grace",
+          family_name: "Hopper"
+        )
 
       {:ok, lv, _html} =
         conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{user}?tab=identities")
 
       html = lv |> element("#actor-panel") |> render()
 
-      assert has_element?(lv, "#actor-panel li img[src^='/#{account.slug}/avatars/#{named.id}?v=']")
+      assert has_element?(
+               lv,
+               "#actor-panel li img[src^='/#{account.slug}/avatars/#{named.id}?v=']"
+             )
+
       refute has_element?(lv, "#actor-panel li img[src*='/avatars/#{unnamed.id}']")
       assert html =~ "Ada Lovelace"
       assert html =~ "Grace Hopper"
@@ -1982,6 +2096,7 @@ defmodule PortalWeb.ActorsTest do
       refute_receive {:DOWN, ^ref, :process, ^pid, _reason}, 500
     end
   end
+
   describe "live table filters across panel operations" do
     setup %{account: account} do
       matching = actor_fixture(account: account, name: "Johnny Appleseed")
@@ -2078,7 +2193,14 @@ defmodule PortalWeb.ActorsTest do
           {"cancel_actor_edit_form", %{}},
           {"validate", %{"actor" => %{"name" => "Late"}}},
           {"save", %{"actor" => %{"name" => "Late"}}},
-          {"create_user", %{"actor" => %{"name" => "Late", "email" => "late@example.com", "type" => "account_user"}}},
+          {"create_user",
+           %{
+             "actor" => %{
+               "name" => "Late",
+               "email" => "late@example.com",
+               "type" => "account_user"
+             }
+           }},
           {"create_service_account", %{"actor" => %{"name" => "Late"}, "token_expiration" => ""}},
           {"delete_token", %{"id" => :token_id}},
           {"delete_session", %{"id" => :session_id}},
@@ -2088,7 +2210,14 @@ defmodule PortalWeb.ActorsTest do
       test "ignores #{event}", %{conn: conn, account: account, actor: actor} do
         other_actor = actor_fixture(account: account)
         auth_provider = userpass_provider_fixture(account: account).auth_provider
-        session = portal_session_fixture(account: account, actor: other_actor, auth_provider: auth_provider)
+
+        session =
+          portal_session_fixture(
+            account: account,
+            actor: other_actor,
+            auth_provider: auth_provider
+          )
+
         identity = identity_fixture(account: account, actor: other_actor)
         token = client_token_fixture(account: account, actor: other_actor)
 
@@ -2099,7 +2228,8 @@ defmodule PortalWeb.ActorsTest do
           token_id: token.id
         }
 
-        {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
+        {:ok, lv, _html} =
+          conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
 
         render_click(lv, "close_panel")
         assert_patch(lv, ~p"/#{account}/actors")
@@ -2108,10 +2238,18 @@ defmodule PortalWeb.ActorsTest do
         render_click(lv, unquote(event), params)
 
         assert render(lv) =~ other_actor.name
-        assert Portal.Repo.get_by(Actor, account_id: account.id, id: other_actor.id).name == other_actor.name
+
+        assert Portal.Repo.get_by(Actor, account_id: account.id, id: other_actor.id).name ==
+                 other_actor.name
+
         refute Portal.Repo.get_by(Actor, account_id: account.id, name: "Late")
         assert Portal.Repo.get_by(Portal.PortalSession, account_id: account.id, id: session.id)
-        assert Portal.Repo.get_by(Portal.ExternalIdentity, account_id: account.id, id: identity.id)
+
+        assert Portal.Repo.get_by(Portal.ExternalIdentity,
+                 account_id: account.id,
+                 id: identity.id
+               )
+
         assert Portal.Repo.get_by(Portal.DeviceToken, account_id: account.id, id: token.id)
       end
     end

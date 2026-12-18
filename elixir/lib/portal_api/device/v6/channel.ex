@@ -1,6 +1,6 @@
-defmodule PortalAPI.Device.V1.Channel do
+defmodule PortalAPI.Device.V6.Channel do
   @moduledoc """
-  The `/device/v1` protocol: one message set for a device that reaches resources and serves
+  The `/device/v6` protocol: one message set for a device that reaches resources and serves
   the resources of the sites it is in.
 
   Peers are named by `device_id`, never by kind. The receiving side of a connection gets
@@ -56,7 +56,7 @@ defmodule PortalAPI.Device.V1.Channel do
 
     {:ok,
      assign(socket,
-       protocol_version: 3,
+       protocol_version: PortalAPI.Sockets.protocol_version(__MODULE__),
        protocol_extension: __MODULE__,
        served_site_ids: Database.served_site_ids(socket.assigns.client)
      )}
@@ -66,8 +66,11 @@ defmodule PortalAPI.Device.V1.Channel do
   defdelegate terminate(reason, socket), to: Client.Protocol
 
   @impl true
-  def handle_info(:after_join, %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket),
-    do: serve_only_after_join(socket)
+  def handle_info(
+        :after_join,
+        %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket
+      ),
+      do: serve_only_after_join(socket)
 
   # The sites were read at join, before the shared code subscribed to changes. Read them again so a
   # change committed in between is not lost.
@@ -104,7 +107,7 @@ defmodule PortalAPI.Device.V1.Channel do
     {:noreply, socket}
   end
 
-  # Every `/device/v1` binary handles a peer's new key, whatever version it reports.
+  # Every `/device/v6` binary handles a peer's new key, whatever version it reports.
   def handle_info({:public_key_changed, type, device_id, public_key}, socket) do
     payload =
       case type do
@@ -116,8 +119,11 @@ defmodule PortalAPI.Device.V1.Channel do
     {:noreply, socket}
   end
 
-  def handle_info(%Change{} = change, %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket),
-    do: Session.apply_change(socket, socket.assigns.client, change, &serve_only_change/2)
+  def handle_info(
+        %Change{} = change,
+        %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket
+      ),
+      do: Session.apply_change(socket, socket.assigns.client, change, &serve_only_change/2)
 
   # The shared handler drops a change it has seen; the device reacts only to a fresh one.
   def handle_info(%Change{lsn: lsn} = change, socket) do
@@ -159,7 +165,9 @@ defmodule PortalAPI.Device.V1.Channel do
       when event in ["broadcast_ice_candidates", "broadcast_invalidated_ice_candidates"] and
              is_list(device_ids) do
     tag =
-      if event == "broadcast_ice_candidates", do: :ice_candidates, else: :invalidate_ice_candidates
+      if event == "broadcast_ice_candidates",
+        do: :ice_candidates,
+        else: :invalidate_ice_candidates
 
     device = socket.assigns.client
     candidates = PortalAPI.Sockets.limit_ice_candidates(candidates, device)
@@ -176,8 +184,12 @@ defmodule PortalAPI.Device.V1.Channel do
     {:noreply, socket}
   end
 
-  def handle_in(event, payload, %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket),
-    do: serve_only_in(event, payload, socket)
+  def handle_in(
+        event,
+        payload,
+        %{assigns: %{subject: %{actor: %{type: :legacy_gateway}}}} = socket
+      ),
+      do: serve_only_in(event, payload, socket)
 
   def handle_in("request_access", payload, socket) when is_map(payload) do
     payload =
@@ -278,7 +290,7 @@ defmodule PortalAPI.Device.V1.Channel do
   def encode(event, payload, _context), do: {event, payload}
 
   @doc false
-  def extend_presence_meta(_socket, meta), do: Map.put(meta, :device_v1, true)
+  def extend_presence_meta(_socket, meta), do: Map.put(meta, :unified_device, true)
 
   defp serve_only_after_join(socket) do
     device = socket.assigns.client
@@ -309,7 +321,11 @@ defmodule PortalAPI.Device.V1.Channel do
         socket = Relays.cache(socket, relays)
         serve_only_init(socket, relays)
 
-        :ok = PortalAPI.Sockets.notify_public_key_changed(device, socket.assigns[:previous_public_key])
+        :ok =
+          PortalAPI.Sockets.notify_public_key_changed(
+            device,
+            socket.assigns[:previous_public_key]
+          )
 
         {:noreply, socket}
       end
@@ -332,7 +348,10 @@ defmodule PortalAPI.Device.V1.Channel do
 
   # First wins, like on `/gateway`: a connection that joins the device's group after this one is
   # told to close.
-  defp serve_only_info({_ref, :join, device_id, pids}, %{assigns: %{client: %{id: device_id}}} = socket) do
+  defp serve_only_info(
+         {_ref, :join, device_id, pids},
+         %{assigns: %{client: %{id: device_id}}} = socket
+       ) do
     for pid <- pids, pid != self() do
       Logger.info("Disconnecting duplicate gateway connection", gateway_id: device_id)
       send(pid, :duplicate_connection)
@@ -359,7 +378,13 @@ defmodule PortalAPI.Device.V1.Channel do
   defp serving_message?({:confirm_session_durability, _session_ref}), do: true
   defp serving_message?({:authz_durability_timeout, _authorization, _generation}), do: true
   defp serving_message?({:session_durability_timeout, _session_ref}), do: true
-  defp serving_message?(%Phoenix.Socket.Broadcast{event: "presence_diff", topic: "presences:relays" <> _}), do: true
+
+  defp serving_message?(%Phoenix.Socket.Broadcast{
+         event: "presence_diff",
+         topic: "presences:relays" <> _
+       }),
+       do: true
+
   defp serving_message?(_message), do: false
 
   defp serve_only_in("set_snownet_capabilities", payload, socket),
@@ -368,10 +393,15 @@ defmodule PortalAPI.Device.V1.Channel do
   defp serve_only_in("no_relays", payload, socket),
     do: Relays.no_relays(socket, payload, serve_only_relay_owner(socket))
 
-  defp serve_only_in(_event, _payload, socket), do: {:reply, {:error, %{reason: :unauthorized}}, socket}
+  defp serve_only_in(_event, _payload, socket),
+    do: {:reply, {:error, %{reason: :unauthorized}}, socket}
 
   defp serve_only_change(
-         %Change{op: :update, old_struct: %Device{} = old_device, struct: %Device{id: id} = device},
+         %Change{
+           op: :update,
+           old_struct: %Device{} = old_device,
+           struct: %Device{id: id} = device
+         },
          %{assigns: %{client: %{id: id} = current}} = socket
        ) do
     socket = assign(socket, :client, Device.merge_broadcast(current, device))
@@ -451,7 +481,10 @@ defmodule PortalAPI.Device.V1.Channel do
       account_slug: subject.account.slug,
       actor_name: subject.actor.name,
       resources: [],
-      authorizations: PortalAPI.Client.Views.PolicyAuthorization.render_many(socket.assigns.authorizations_cache),
+      authorizations:
+        PortalAPI.Client.Views.PolicyAuthorization.render_many(
+          socket.assigns.authorizations_cache
+        ),
       relays: Relays.render(relays, serve_only_relay_owner(socket)),
       interface: PortalAPI.Client.Views.Interface.render(%{device | account: subject.account})
     }
@@ -464,7 +497,8 @@ defmodule PortalAPI.Device.V1.Channel do
 
     %{
       device: device,
-      location: {device.last_seen_remote_ip_location_lat, device.last_seen_remote_ip_location_lon},
+      location:
+        {device.last_seen_remote_ip_location_lat, device.last_seen_remote_ip_location_lon},
       expires_at: @relay_credentials_expire_at
     }
   end
@@ -475,18 +509,28 @@ defmodule PortalAPI.Device.V1.Channel do
 
     %{
       served_sites: device |> Database.sites(site_ids) |> Enum.map(&%{id: &1.id, name: &1.name}),
-      served_resources: device |> Database.resources(site_ids) |> Enum.flat_map(&render_served_resource/1)
+      served_resources:
+        device |> Database.resources(site_ids) |> Enum.flat_map(&render_served_resource/1)
     }
   end
 
   # An admin put this device in a site or took it out of one.
-  defp served_change(%Change{struct: %SiteDevice{device_id: id}}, %{assigns: %{client: %{id: id}}} = socket),
-    do: sites_served_changed(socket)
+  defp served_change(
+         %Change{struct: %SiteDevice{device_id: id}},
+         %{assigns: %{client: %{id: id}}} = socket
+       ),
+       do: sites_served_changed(socket)
 
-  defp served_change(%Change{old_struct: %SiteDevice{device_id: id}}, %{assigns: %{client: %{id: id}}} = socket),
-    do: sites_served_changed(socket)
+  defp served_change(
+         %Change{old_struct: %SiteDevice{device_id: id}},
+         %{assigns: %{client: %{id: id}}} = socket
+       ),
+       do: sites_served_changed(socket)
 
-  defp served_change(%Change{struct: %Site{id: id, name: name}, old_struct: %Site{name: old_name}}, socket)
+  defp served_change(
+         %Change{struct: %Site{id: id, name: name}, old_struct: %Site{name: old_name}},
+         socket
+       )
        when name != old_name do
     if id in socket.assigns.served_site_ids do
       push(socket, "served_sites_changed", served_view(socket))
@@ -503,7 +547,11 @@ defmodule PortalAPI.Device.V1.Channel do
   defp served_change(%Change{struct: %Resource{} = resource, old_struct: old_resource}, socket) do
     cond do
       served?(socket, resource) ->
-        Enum.each(render_served_resource(resource), &push(socket, "served_resource_created_or_updated", &1))
+        Enum.each(
+          render_served_resource(resource),
+          &push(socket, "served_resource_created_or_updated", &1)
+        )
+
         maybe_revoke_served_resource(socket, old_resource, resource)
 
       old_resource && served?(socket, old_resource) ->
@@ -594,7 +642,10 @@ defmodule PortalAPI.Device.V1.Channel do
   # only sent candidates for an authorization one side holds.
   defp deliver_candidates(socket, peer_id, tag, candidates, served) do
     device = socket.assigns.client
-    inbound = Cache.Authorizations.resource_ids_for_client(socket.assigns.authorizations_cache, peer_id)
+
+    inbound =
+      Cache.Authorizations.resource_ids_for_client(socket.assigns.authorizations_cache, peer_id)
+
     {through_served, through_pools} = Enum.split_with(inbound, &MapSet.member?(served, &1))
 
     as_gateway? = through_served != []
@@ -621,7 +672,10 @@ defmodule PortalAPI.Device.V1.Channel do
   # The resources we serve among those the peers may reach through us, in one query per broadcast.
   defp served_resource_ids(socket, peer_ids) do
     resource_ids =
-      Enum.flat_map(peer_ids, &Cache.Authorizations.resource_ids_for_client(socket.assigns.authorizations_cache, &1))
+      Enum.flat_map(
+        peer_ids,
+        &Cache.Authorizations.resource_ids_for_client(socket.assigns.authorizations_cache, &1)
+      )
 
     socket.assigns.client
     |> Database.served_resource_ids(Enum.uniq(resource_ids), socket.assigns.served_site_ids)
@@ -636,7 +690,7 @@ defmodule PortalAPI.Device.V1.Channel do
 
   defp checks_client_senders?(account_id, peer_id) do
     case Presence.Devices.Account.get(account_id, peer_id) do
-      %{metas: [meta | _]} -> meta.type == :gateway or Map.get(meta, :device_v1, false)
+      %{metas: [meta | _]} -> meta.type == :gateway or Map.get(meta, :unified_device, false)
       _ -> false
     end
   end

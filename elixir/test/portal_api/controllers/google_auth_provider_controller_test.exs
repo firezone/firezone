@@ -15,6 +15,7 @@ defmodule PortalAPI.GoogleAuthProviderControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/google_auth_providers")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -32,7 +33,11 @@ defmodule PortalAPI.GoogleAuthProviderControllerTest do
       assert Enum.any?(data, fn item -> item["id"] == provider.id end)
     end
 
-    test "lists multiple Workspace providers and one personal provider", %{conn: conn, account: account, actor: actor} do
+    test "lists multiple Workspace providers and one personal provider", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       personal = google_provider_fixture(account: account)
       first = google_provider_fixture(account: account, workspace_domains: ["first.example"])
       second = google_provider_fixture(account: account, workspace_domains: ["second.example"])
@@ -152,6 +157,7 @@ defmodule PortalAPI.GoogleAuthProviderControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       provider = google_provider_fixture(account: account)
       conn = get(conn, "/google_auth_providers/#{provider.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -178,8 +184,18 @@ defmodule PortalAPI.GoogleAuthProviderControllerTest do
       assert json_response(conn, 200)["data"]["workspace_domains"] == domains
     end
 
-    test "returns an empty array for an unrestricted legacy provider", %{conn: conn, actor: actor, account: account} do
-      provider = google_provider_fixture(account: account, workspace_domains: nil, is_legacy_unrestricted: true)
+    test "returns an empty array for an unrestricted legacy provider", %{
+      conn: conn,
+      actor: actor,
+      account: account
+    } do
+      provider =
+        google_provider_fixture(
+          account: account,
+          workspace_domains: nil,
+          is_legacy_unrestricted: true
+        )
+
       conn = conn |> authorize_conn(actor) |> get("/google_auth_providers/#{provider.id}")
       assert json_response(conn, 200)["data"]["workspace_domains"] == []
       refute Map.has_key?(json_response(conn, 200)["data"], "is_legacy_unrestricted")

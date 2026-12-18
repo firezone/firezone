@@ -314,7 +314,10 @@ defmodule Portal.Cluster.PostgresStrategyTest do
       pid = start_strategy(node_count: 5, list_nodes: [:node1@test])
 
       :sys.replace_state(pid, fn state ->
-        %{state | below_threshold?: {:pending, System.monotonic_time(:millisecond) - :timer.minutes(10)}}
+        %{
+          state
+          | below_threshold?: {:pending, System.monotonic_time(:millisecond) - :timer.minutes(10)}
+        }
       end)
 
       log =
@@ -442,6 +445,7 @@ defmodule Portal.Cluster.PostgresStrategyTest do
     send(test_pid, {:disconnected, node})
     true
   end
+
   def mock_connect_failing(_test_pid, _node), do: false
 
   def mock_configure(opts, test_pid) do

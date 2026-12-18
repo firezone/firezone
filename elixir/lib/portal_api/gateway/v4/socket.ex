@@ -1,7 +1,7 @@
 defmodule PortalAPI.Gateway.V4.Socket do
   @moduledoc """
-  The `/gateway/v4` socket: the v3 gateway protocol over a plain WebSocket. See
-  `PortalAPI.Sockets.Connection` for the framing.
+  The `/gateway/v4` socket: gateway protocol 4, which is protocol 3 over a plain WebSocket.
+  See `PortalAPI.Sockets.Connection` for the framing.
   """
   @behaviour Phoenix.Socket.Transport
 
@@ -15,8 +15,7 @@ defmodule PortalAPI.Gateway.V4.Socket do
     Connection.connect(transport_info,
       handler: __MODULE__,
       authenticate: PortalAPI.Gateway.Socket,
-      protocol: PortalAPI.Gateway.Protocol,
-      assigns: fn _connect_info -> {:ok, %{protocol_version: 3}} end
+      protocol: PortalAPI.Gateway.Protocol
     )
   end
 

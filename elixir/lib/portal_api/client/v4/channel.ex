@@ -9,7 +9,10 @@ defmodule PortalAPI.Client.V4.Channel do
 
   @impl true
   def join("client", _payload, socket) do
-    {:ok, socket |> assign(:protocol_version, 4) |> Protocol.start()}
+    {:ok,
+     socket
+     |> assign(:protocol_version, PortalAPI.Sockets.protocol_version(__MODULE__))
+     |> Protocol.start()}
   end
 
   @impl true

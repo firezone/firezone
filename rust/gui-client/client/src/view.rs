@@ -32,6 +32,8 @@ pub struct ClientSettingsForm {
     /// Only used for [`ControlPlane::Custom`].
     #[serde(default)]
     pub api_url: Option<String>,
+    #[serde(default)]
+    pub install_updates: Option<bool>,
 }
 
 impl ClientSettingsForm {
@@ -67,6 +69,9 @@ impl ClientSettingsForm {
             api_url: ((self.api_url.is_some() || selected_cloud) && mdm_settings.api_url.is_none())
                 .then_some(api_url.clone()),
             log_filter: None,
+            install_updates: self
+                .install_updates
+                .filter(|_| mdm_settings.check_for_updates.is_none()),
         };
         if let Some(account_slug) = self.account_slug {
             let account_slug = account_slug.trim();

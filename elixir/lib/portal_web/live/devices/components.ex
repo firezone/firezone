@@ -1,7 +1,7 @@
 defmodule PortalWeb.Devices.Components do
   use PortalWeb, :component_library
   alias PortalWeb.Components.Core
-  alias Portal.ComponentVersions
+  alias Portal.ComponentReleases
   alias PortalWeb.Sites
 
   def actor_show_url(account, actor, return_to \\ nil)
@@ -139,15 +139,16 @@ defmodule PortalWeb.Devices.Components do
           This component is up to date.
         </p>
         <p :if={@outdated?}>
-          A newer version <Navigation.website_link path="/changelog">{@latest}</Navigation.website_link> is available.
+          A newer version
+          <Navigation.website_link path="/changelog">{@latest}</Navigation.website_link> is available.
         </p>
       </:content>
     </Core.popover>
     """
   end
 
-  def latest_version(%Portal.Device{type: :gateway}), do: ComponentVersions.gateway_version()
-  def latest_version(device), do: ComponentVersions.client_version(device)
+  def latest_version(%Portal.Device{type: :gateway}), do: ComponentReleases.gateway_version()
+  def latest_version(device), do: ComponentReleases.client_version(device)
 
   attr :account, :any, required: true
   attr :site, :any, default: nil
@@ -302,8 +303,10 @@ defmodule PortalWeb.Devices.Components do
           required
         />
         <p class="mt-1 text-xs text-subtle">
-          Used to reach this device directly through a
-          <Navigation.website_link path="/kb/concepts/resources" fragment="device-pools">device pool</Navigation.website_link>. Must be unique in the account.
+          Used to reach this device directly through a <Navigation.website_link
+            path="/kb/concepts/resources"
+            fragment="device-pools"
+          >device pool</Navigation.website_link>. Must be unique in the account.
         </p>
       </div>
     </div>
@@ -381,7 +384,7 @@ defmodule PortalWeb.Devices.Components do
               account={@account}
               site={@site_assignment.site}
               sites={@site_assignment.sites}
-              device_v1?={is_nil(@device.type)}
+              unified_device?={is_nil(@device.type)}
             />
             <.device_section :if={@device.type != :gateway} account={@account} device={@device} />
             <.device_certificate_section
@@ -652,7 +655,7 @@ defmodule PortalWeb.Devices.Components do
   attr :account, :any, required: true
   attr :site, :any, default: nil
   attr :sites, :list, default: []
-  attr :device_v1?, :boolean, default: false
+  attr :unified_device?, :boolean, default: false
 
   def device_site_section(assigns) do
     assigns = assign(assigns, :form, to_form(%{"site_id" => ""}, as: :site_device))
@@ -676,10 +679,10 @@ defmodule PortalWeb.Devices.Components do
         </Form.button>
       </div>
       <div :if={is_nil(@site)}>
-        <p :if={@device_v1?} class="mb-2 text-xs text-subtle">
+        <p :if={@unified_device?} class="mb-2 text-xs text-subtle">
           This device serves the resources of the site you add it to.
         </p>
-        <p :if={not @device_v1?} class="mb-2 text-xs text-warning">
+        <p :if={not @unified_device?} class="mb-2 text-xs text-warning">
           Update to the latest Firezone client to route for a site.
         </p>
         <.form
@@ -693,9 +696,9 @@ defmodule PortalWeb.Devices.Components do
             type="select"
             prompt="Select a site"
             options={Enum.map(@sites, &{&1.name, &1.id})}
-            disabled={not @device_v1?}
+            disabled={not @unified_device?}
           />
-          <Form.button type="submit" size="sm" style="primary" disabled={not @device_v1?}>
+          <Form.button type="submit" size="sm" style="primary" disabled={not @unified_device?}>
             Add to site
           </Form.button>
         </.form>
@@ -1241,7 +1244,11 @@ defmodule PortalWeb.Devices.Components do
     <section>
       <.section_heading title="Actions" />
       <div class="space-y-1.5">
-        <Core.popover :if={@action in [:attested_verify, :attested_unverify]} class="block" placement="left">
+        <Core.popover
+          :if={@action in [:attested_verify, :attested_unverify]}
+          class="block"
+          placement="left"
+        >
           <:target>
             <Form.action_button
               icon={attested_action_icon(@action)}
@@ -1304,7 +1311,11 @@ defmodule PortalWeb.Devices.Components do
         assigns.gateway_panel.legacy_token_ids
       )
 
-    revealed? = match?(%{gateway_id: id} when id == assigns.device.id, assigns.gateway_panel.rotated_gateway_token)
+    revealed? =
+      match?(
+        %{gateway_id: id} when id == assigns.device.id,
+        assigns.gateway_panel.rotated_gateway_token
+      )
 
     assigns = assign(assigns, action: action, revealed?: revealed?)
 
@@ -1342,7 +1353,8 @@ defmodule PortalWeb.Devices.Components do
         phx-click="confirm_delete_device"
         class="w-full flex items-center gap-2 px-3 py-2 rounded border border-error/20 text-xs text-error hover:bg-error-light transition-colors"
       >
-        <Core.icon name="ri-delete-bin-line" class="w-4 h-4 shrink-0" /> Delete {if @gateway?, do: "gateway", else: "device"}
+        <Core.icon name="ri-delete-bin-line" class="w-4 h-4 shrink-0" />
+        Delete {if @gateway?, do: "gateway", else: "device"}
       </button>
       <div
         :if={@confirm_delete_device}

@@ -57,6 +57,8 @@ const generalSettings: GeneralSettingsViewModel = {
   auth_url_is_managed: false,
   api_url: "wss://api.firezone.dev/",
   api_url_is_managed: false,
+  install_updates: null,
+  install_updates_is_managed: false,
   custom_auth_url: "https://app.firezone.dev/",
   custom_api_url: "wss://api.firezone.dev/",
   signed_in_with: null,

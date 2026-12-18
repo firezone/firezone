@@ -374,5 +374,4 @@ defmodule Portal.FlowLog do
       }
     end)
   end
-
 end

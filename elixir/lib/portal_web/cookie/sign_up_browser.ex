@@ -52,7 +52,9 @@ defmodule PortalWeb.Cookie.SignUpBrowser do
   Returns the value a sign-up token carries to identify the browser, without revealing the id.
   """
   @spec token_claim(String.t() | nil) :: String.t() | nil
-  def token_claim(id) when is_binary(id), do: :crypto.hash(:sha256, id) |> Base.url_encode64(padding: false)
+  def token_claim(id) when is_binary(id),
+    do: :crypto.hash(:sha256, id) |> Base.url_encode64(padding: false)
+
   def token_claim(nil), do: nil
 
   @spec bound?(term(), String.t() | nil) :: boolean()

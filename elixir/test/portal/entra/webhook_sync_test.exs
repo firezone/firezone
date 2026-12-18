@@ -65,7 +65,9 @@ defmodule Portal.Entra.WebhookSyncTest do
 
     test "an older full-sync write does not undo the webhook write",
          %{directory: directory, issuer: issuer} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", name: "Old Name")
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", name: "Old Name")
+
       stub_graph(users: %{"user-1" => graph_user("user-1", "Webhook Name", "u1@example.com")})
 
       assert :ok = perform_job(WebhookSync, user_args(directory, "user-1", "updated"))
@@ -73,9 +75,15 @@ defmodule Portal.Entra.WebhookSyncTest do
       stale_synced_at = DateTime.add(DateTime.utc_now(), -60, :second)
 
       {:ok, _} =
-        Sync.Database.batch_upsert_identities(directory.account_id, issuer, directory.id, stale_synced_at, [
-          %{idp_id: "user-1", email: "stale@example.com", name: "Stale Name"}
-        ])
+        Sync.Database.batch_upsert_identities(
+          directory.account_id,
+          issuer,
+          directory.id,
+          stale_synced_at,
+          [
+            %{idp_id: "user-1", email: "stale@example.com", name: "Stale Name"}
+          ]
+        )
 
       assert Repo.get_by!(ExternalIdentity, id: identity.id).name == "Webhook Name"
     end
@@ -133,7 +141,11 @@ defmodule Portal.Entra.WebhookSyncTest do
          %{directory: directory, base_directory: base_directory} = ctx do
       identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1")
       group = group_fixture(account: ctx.account, directory: base_directory, idp_id: "group-1")
-      membership_fixture(actor: Repo.preload(Repo.get_by!(Actor, id: identity.actor_id), :account), group: group)
+
+      membership_fixture(
+        actor: Repo.preload(Repo.get_by!(Actor, id: identity.actor_id), :account),
+        group: group
+      )
 
       stub_graph(users: %{"user-1" => graph_user("user-1", "Gone", "u1@example.com", false)})
       assert :ok = perform_job(WebhookSync, user_args(directory, "user-1", "updated"))
@@ -170,7 +182,12 @@ defmodule Portal.Entra.WebhookSyncTest do
           assert :ok = perform_job(WebhookSync, user_args(directory, "user-1", "deleted"))
         end)
 
-      assert one_transaction?(queries, ~s(DELETE FROM "external_identities"), ~s(DELETE FROM "actors"))
+      assert one_transaction?(
+               queries,
+               ~s(DELETE FROM "external_identities"),
+               ~s(DELETE FROM "actors")
+             )
+
       refute Repo.get_by(Actor, id: actor.id)
     end
 
@@ -222,7 +239,9 @@ defmodule Portal.Entra.WebhookSyncTest do
 
     test "keeps a user Graph restored after a stale deleted notification",
          %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", name: "Old Name")
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", name: "Old Name")
+
       stub_graph(users: %{"user-1" => graph_user("user-1", "Restored", "u1@example.com")})
 
       assert :ok = perform_job(WebhookSync, user_args(directory, "user-1", "deleted"))
@@ -250,7 +269,9 @@ defmodule Portal.Entra.WebhookSyncTest do
     end
 
     test "skips a user whose email is invalid", %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", name: "Old Name")
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", name: "Old Name")
+
       stub_graph(users: %{"user-1" => graph_user("user-1", "Bad", "not-an-email")})
 
       assert :ok = perform_job(WebhookSync, user_args(directory, "user-1", "updated"))
@@ -277,7 +298,9 @@ defmodule Portal.Entra.WebhookSyncTest do
 
   describe "group notifications" do
     test "ignores untracked groups when syncing assigned groups only", %{directory: directory} do
-      stub_graph(groups: %{"group-1" => {"Engineering", [graph_user("user-1", "Alice", "a@example.com")]}})
+      stub_graph(
+        groups: %{"group-1" => {"Engineering", [graph_user("user-1", "Alice", "a@example.com")]}}
+      )
 
       assert :ok = perform_job(WebhookSync, group_args(directory, "group-1", "updated"))
 
@@ -297,7 +320,9 @@ defmodule Portal.Entra.WebhookSyncTest do
 
       alice = graph_user("user-alice", "Alice", "alice@example.com")
 
-      stub_graph(groups: %{"child" => {"Child", [alice]}, "parent" => {"Parent", [graph_group("child")]}})
+      stub_graph(
+        groups: %{"child" => {"Child", [alice]}, "parent" => {"Parent", [graph_group("child")]}}
+      )
 
       assert :ok = perform_job(WebhookSync, group_args(directory, "child", "updated"))
 
@@ -348,7 +373,9 @@ defmodule Portal.Entra.WebhookSyncTest do
 
       alice = graph_user("user-alice", "Alice", "alice@example.com")
 
-      stub_graph(groups: %{"child" => {"Child", [alice]}, "parent" => {"Parent", [graph_group("child")]}})
+      stub_graph(
+        groups: %{"child" => {"Child", [alice]}, "parent" => {"Parent", [graph_group("child")]}}
+      )
 
       assert :ok = perform_job(WebhookSync, group_args(directory, "child", "updated"))
 
@@ -362,11 +389,15 @@ defmodule Portal.Entra.WebhookSyncTest do
       directory = entra_directory_fixture(account: account, sync_all_groups: true)
       alice = graph_user("user-alice", "Alice", "alice@example.com")
 
-      stub_graph(groups: %{"parent" => {"Parent", [graph_group("child")]}, "child" => {"Child", [alice]}})
+      stub_graph(
+        groups: %{"parent" => {"Parent", [graph_group("child")]}, "child" => {"Child", [alice]}}
+      )
 
       assert :ok = perform_job(WebhookSync, group_args(directory, "parent", "updated"))
 
-      assert %Group{name: "Parent", nested_group_idp_ids: ["child"]} = Repo.get_by(Group, idp_id: "parent")
+      assert %Group{name: "Parent", nested_group_idp_ids: ["child"]} =
+               Repo.get_by(Group, idp_id: "parent")
+
       refute Repo.get_by(Group, idp_id: "child")
       identity = Repo.get_by!(ExternalIdentity, idp_id: "user-alice")
       assert [_] = Repo.all_by(Membership, actor_id: identity.actor_id)
@@ -376,7 +407,12 @@ defmodule Portal.Entra.WebhookSyncTest do
          %{account: account, directory: directory, base_directory: base_directory} = ctx do
       group = group_fixture(account: account, directory: base_directory, idp_id: "group-1")
       carol = directory_identity_fixture(directory: ctx.directory, idp_id: "user-carol")
-      membership_fixture(actor: Actor |> Repo.get_by!(id: carol.actor_id) |> Repo.preload(:account), group: group)
+
+      membership_fixture(
+        actor: Actor |> Repo.get_by!(id: carol.actor_id) |> Repo.preload(:account),
+        group: group
+      )
+
       stub_graph(groups: %{})
 
       assert :ok = perform_job(WebhookSync, group_args(directory, "group-1", "updated"))
@@ -610,12 +646,15 @@ defmodule Portal.Entra.WebhookSyncTest do
     end
   end
 
-  test "snoozes while a full sync for the directory is executing", %{directory: directory} = ctx do
+  test "snoozes while a full sync for the directory is executing",
+       %{directory: directory} = ctx do
     identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1")
 
     executing_job(Sync.new(%{account_id: directory.account_id, directory_id: directory.id}))
 
-    assert {:snooze, seconds} = perform_job(WebhookSync, user_args(directory, "user-1", "deleted"))
+    assert {:snooze, seconds} =
+             perform_job(WebhookSync, user_args(directory, "user-1", "deleted"))
+
     assert seconds in 16..45
     assert Repo.get_by(ExternalIdentity, id: identity.id)
   end

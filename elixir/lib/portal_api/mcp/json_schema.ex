@@ -79,11 +79,21 @@ defmodule PortalAPI.MCP.JSONSchema do
   # Match Dispatch's pre-routing identifier checks, including operations whose
   # OpenAPI parameter omitted an explicit type. These are not optional hints.
   defp path_identifier_schema(schema, :path, "log_id") do
-    Map.merge(schema, %{"type" => "string", "pattern" => "^[0-9a-fA-F]{24}$", "minLength" => 24, "maxLength" => 24})
+    Map.merge(schema, %{
+      "type" => "string",
+      "pattern" => "^[0-9a-fA-F]{24}$",
+      "minLength" => 24,
+      "maxLength" => 24
+    })
   end
 
   defp path_identifier_schema(schema, :path, _name) do
-    Map.merge(schema, %{"type" => "string", "format" => "uuid", "minLength" => 36, "maxLength" => 36})
+    Map.merge(schema, %{
+      "type" => "string",
+      "format" => "uuid",
+      "minLength" => 36,
+      "maxLength" => 36
+    })
   end
 
   defp path_identifier_schema(schema, _location, _name), do: schema
@@ -178,7 +188,8 @@ defmodule PortalAPI.MCP.JSONSchema do
     |> put_required(schema)
   end
 
-  defp put_additional_properties(converted, %Schema{additionalProperties: nil}, _schemas, _seen), do: converted
+  defp put_additional_properties(converted, %Schema{additionalProperties: nil}, _schemas, _seen),
+    do: converted
 
   defp put_additional_properties(converted, %Schema{additionalProperties: value}, schemas, seen) do
     value = if is_boolean(value), do: value, else: convert(value, schemas, seen)
@@ -244,7 +255,9 @@ defmodule PortalAPI.MCP.JSONSchema do
   end
 
   defp put_default(converted, %Schema{default: nil}), do: converted
-  defp put_default(converted, %Schema{default: default}), do: Map.put(converted, "default", default)
+
+  defp put_default(converted, %Schema{default: default}),
+    do: Map.put(converted, "default", default)
 
   # Definitions live at the tool schema's root, including when a request body
   # is flattened into its parameters. Resolve mutual recursion as well as a

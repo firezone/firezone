@@ -10,3 +10,7 @@ pub async fn set_autostart(_enabled: bool) -> Result<()> {
 pub(crate) fn notification_app_id() -> String {
     crate::BUNDLE_ID.to_owned()
 }
+
+pub(crate) fn is_installer_running() -> bool {
+    false
+}

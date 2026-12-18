@@ -39,7 +39,8 @@ defmodule Portal.ClockDriftAlarmTest do
           ClockDriftAlarm.report(DateTime.add(now, 900, :millisecond), now)
         end)
 
-      refute Fixture.logged_lines(log, "drift_ms=900") =~ "System clock drifts from the database clock"
+      refute Fixture.logged_lines(log, "drift_ms=900") =~
+               "System clock drifts from the database clock"
     end
   end
 

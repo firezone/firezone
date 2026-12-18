@@ -35,7 +35,10 @@ defmodule PortalWeb.AnalyticsTest do
       assert properties["account_name"] == account.name
       assert properties["account_slug"] == account.slug
       assert properties["$pathname"] == "/:account_id_or_slug/sites"
-      assert properties["$current_url"] == PortalWeb.Endpoint.url() <> "/:account_id_or_slug/sites"
+
+      assert properties["$current_url"] ==
+               PortalWeb.Endpoint.url() <> "/:account_id_or_slug/sites"
+
       assert properties["view"] == "PortalWeb.Sites"
       refute JSON.encode!(body) =~ actor.email
     end
@@ -97,7 +100,9 @@ defmodule PortalWeb.AnalyticsTest do
       actor =
         actor
         |> Ecto.Changeset.change()
-        |> Ecto.Changeset.put_embed(:preferences, %Portal.Actor.Preferences{getting_started: :pending})
+        |> Ecto.Changeset.put_embed(:preferences, %Portal.Actor.Preferences{
+          getting_started: :pending
+        })
         |> Portal.Repo.update!()
 
       {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/sites")
@@ -132,7 +137,11 @@ defmodule PortalWeb.AnalyticsTest do
       {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/sites")
       assert_receive {:posthog, %{"event" => "$pageview"}}
 
-      render_change(lv, "new_site_change", %{"_target" => ["site", "name"], "site" => %{"name" => "x"}})
+      render_change(lv, "new_site_change", %{
+        "_target" => ["site", "name"],
+        "site" => %{"name" => "x"}
+      })
+
       render_keydown(lv, "handle_keydown", %{"key" => "Escape"})
 
       refute_receive {:posthog, %{"event" => "Portal Action"}}, 200

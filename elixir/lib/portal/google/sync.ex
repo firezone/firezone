@@ -117,8 +117,14 @@ defmodule Portal.Google.Sync do
     |> Google.Avatars.new()
     |> Oban.insert()
     |> case do
-      {:ok, _job} -> :ok
-      {:error, reason} -> Logger.warning("Failed to queue profile photo sync", google_directory_id: directory.id, reason: inspect(reason))
+      {:ok, _job} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Failed to queue profile photo sync",
+          google_directory_id: directory.id,
+          reason: inspect(reason)
+        )
     end
 
     {:ok, _job} =
@@ -129,7 +135,8 @@ defmodule Portal.Google.Sync do
 
   def issuer, do: Database.issuer()
 
-  def get_directory(account_id, directory_id), do: Database.get_directory(account_id, directory_id)
+  def get_directory(account_id, directory_id),
+    do: Database.get_directory(account_id, directory_id)
 
   def get_access_token!(directory) do
     Logger.debug("Getting access token", google_directory_id: directory.id)
@@ -394,6 +401,7 @@ defmodule Portal.Google.Sync do
        ) do
     {user_tuples, sub_group_ids} =
       fetch_group_members(directory, access_token, group_idp_id, state.customer_users)
+
     direct_user_ids = user_ids_set_from_memberships(user_tuples)
 
     {next_fetched_user_ids, next_synced_user_ids, synced_direct_user_ids} =
@@ -850,6 +858,7 @@ defmodule Portal.Google.Sync do
 
     syncable_users =
       fetch_syncable_users(directory, access_token, new_user_idp_ids, customer_users)
+
     sync_identities_for_user_payloads(directory, synced_at, syncable_users)
 
     newly_synced_user_ids =
@@ -938,7 +947,8 @@ defmodule Portal.Google.Sync do
           is_binary(user["primaryEmail"]),
           do: id
 
-    owned = DirectorySync.owned_idp_ids(directory.account_id, issuer(), directory.id, inactive_ids)
+    owned =
+      DirectorySync.owned_idp_ids(directory.account_id, issuer(), directory.id, inactive_ids)
 
     for {user, state} <- users,
         state == :active or (state == :inactive and MapSet.member?(owned, user["id"])),
