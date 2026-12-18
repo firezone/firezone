@@ -87,26 +87,47 @@ defmodule Portal.TelemetryTest do
     end
   end
 
-  describe "emit_application_metrics/0" do
-    test "emits the online relay and connected node counts" do
+  describe "emit_relay_metrics/0" do
+    test "emits the online relay count" do
       test_pid = self()
-      handler_id = "test-application-#{System.unique_integer([:positive])}"
+      handler_id = "test-relays-#{System.unique_integer([:positive])}"
 
-      :telemetry.attach_many(
+      :telemetry.attach(
         handler_id,
-        [[:portal, :relays], [:portal, :cluster]],
-        fn event, measurements, _meta, _config ->
-          send(test_pid, {event, measurements})
+        [:portal, :relays],
+        fn _event, measurements, _meta, _config ->
+          send(test_pid, {:relays, measurements})
         end,
         nil
       )
 
       try do
-        Portal.Telemetry.emit_application_metrics()
-
-        assert_receive {[:portal, :relays], %{online_relays_count: relays}}
+        assert Portal.Telemetry.emit_relay_metrics() == :ok
+        assert_receive {:relays, %{online_relays_count: relays}}
         assert is_integer(relays)
-        assert_receive {[:portal, :cluster], %{discovered_nodes_count: nodes}}
+      after
+        :telemetry.detach(handler_id)
+      end
+    end
+  end
+
+  describe "emit_cluster_metrics/0" do
+    test "emits the connected node count" do
+      test_pid = self()
+      handler_id = "test-cluster-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler_id,
+        [:portal, :cluster],
+        fn _event, measurements, _meta, _config ->
+          send(test_pid, {:cluster, measurements})
+        end,
+        nil
+      )
+
+      try do
+        assert Portal.Telemetry.emit_cluster_metrics() == :ok
+        assert_receive {:cluster, %{discovered_nodes_count: nodes}}
         assert nodes == length(:erlang.nodes(:connected))
       after
         :telemetry.detach(handler_id)

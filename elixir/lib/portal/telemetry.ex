@@ -225,7 +225,8 @@ defmodule Portal.Telemetry do
 
   defp periodic_measurements do
     [
-      {__MODULE__, :emit_application_metrics, []},
+      {__MODULE__, :emit_relay_metrics, []},
+      {__MODULE__, :emit_cluster_metrics, []},
       # Enhanced BEAM measurements
       {__MODULE__, :emit_beam_health_metrics, []},
       {__MODULE__, :emit_gc_metrics, []},
@@ -234,14 +235,24 @@ defmodule Portal.Telemetry do
   end
 
   @doc """
-  Emits the number of relays online and of nodes connected to this one.
+  Emits the number of relays online.
   """
-  @spec emit_application_metrics() :: :ok
-  def emit_application_metrics do
+  @spec emit_relay_metrics() :: :ok
+  def emit_relay_metrics do
     :telemetry.execute([:portal, :relays], %{
       online_relays_count: map_size(Portal.Presence.Relays.list())
     })
+  catch
+    :exit, reason ->
+      Logger.error("Error in emit_relay_metrics", reason: inspect(reason))
+      :ok
+  end
 
+  @doc """
+  Emits the number of nodes connected to this one.
+  """
+  @spec emit_cluster_metrics() :: :ok
+  def emit_cluster_metrics do
     :telemetry.execute([:portal, :cluster], %{
       discovered_nodes_count: length(:erlang.nodes(:connected))
     })
