@@ -219,6 +219,7 @@ config :portal, Portal.Changes.Consumer,
     portal_sessions
     trust_anchor_certificates
     component_releases
+    os_releases
   ],
   # Allow up to 60 seconds of lag before alerting
   warning_threshold: :timer.seconds(60),
@@ -514,7 +515,6 @@ config :portal, Portal.Crl.Sync, req_opts: []
 
 config :portal, Portal.Ocsp.Sync, req_opts: []
 
-config :portal, Portal.OSReleases, reload_every: :timer.minutes(10)
 config :portal, Portal.OSReleases.Sync, req_opts: []
 
 config :portal, Portal.ComponentReleases,

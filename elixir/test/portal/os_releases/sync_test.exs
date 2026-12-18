@@ -4,7 +4,7 @@ defmodule Portal.OSReleases.SyncTest do
 
   import ExUnit.CaptureLog
 
-  alias Portal.{OSRelease, OSReleases}
+  alias Portal.OSRelease
 
   @apple %{
     "PublicAssetSets" => %{
@@ -147,12 +147,5 @@ defmodule Portal.OSReleases.SyncTest do
     assert releases(:windows) == %{"10.0.19045" => {"10.0.19045.6093", true}}
     refute Map.has_key?(releases(:macos), "12"), "a line that left a healthy feed is dropped"
     assert Map.has_key?(releases(:macos), "15")
-  end
-
-  test "the mirror is asked to reload on this node" do
-    stub_feeds()
-    stub_graph()
-    assert :ok = perform_job(Portal.OSReleases.Sync, %{})
-    assert Process.alive?(Process.whereis(OSReleases))
   end
 end
