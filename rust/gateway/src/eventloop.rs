@@ -34,6 +34,10 @@ use crate::{RELEASE, account_slug};
 /// How long we allow a DNS resolution via hickory.
 const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long we allow the lookup of one record type, so that one stalled type
+/// still leaves time to use the answers of the other within [`DNS_RESOLUTION_TIMEOUT`].
+const DNS_RECORD_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct Eventloop {
     clock: Clock,
     // Tunnel is `Option` because we need to take ownership on shutdown.
@@ -640,16 +644,37 @@ impl Eventloop {
         let dns_lookup_duration = self.dns_lookup_duration.clone();
 
         async move {
-            // Resolve `A` and `AAAA` as two independent lookups so that each is
-            // recorded with its own query-type and response-code attributes.
-            let ipv4 = resolve_record(&resolver, &dns_lookup_duration, &domain, RecordType::A);
-            let ipv6 = resolve_record(&resolver, &dns_lookup_duration, &domain, RecordType::AAAA);
-
-            let (ipv4, ipv6) = futures::future::join(ipv4, ipv6).await;
-
-            Ok(ipv4.into_iter().chain(ipv6).collect())
+            Ok(resolve_ips(&resolver, &dns_lookup_duration, &domain, DNS_RECORD_TIMEOUT).await)
         }
     }
+}
+
+/// Resolves `A` and `AAAA` as two independent lookups, so that each is recorded with its
+/// own query-type and response-code attributes and one that stalls does not hold up the other.
+async fn resolve_ips(
+    resolver: &TokioResolver,
+    dns_lookup_duration: &opentelemetry::metrics::Histogram<f64>,
+    domain: &DomainName,
+    record_timeout: Duration,
+) -> Vec<IpAddr> {
+    let ipv4 = resolve_record(
+        resolver,
+        dns_lookup_duration,
+        domain,
+        RecordType::A,
+        record_timeout,
+    );
+    let ipv6 = resolve_record(
+        resolver,
+        dns_lookup_duration,
+        domain,
+        RecordType::AAAA,
+        record_timeout,
+    );
+
+    let (ipv4, ipv6) = futures::future::join(ipv4, ipv6).await;
+
+    ipv4.into_iter().chain(ipv6).collect()
 }
 
 /// Performs a single recursive DNS lookup against the upstream resolver, recording
@@ -659,6 +684,7 @@ async fn resolve_record(
     dns_lookup_duration: &opentelemetry::metrics::Histogram<f64>,
     domain: &DomainName,
     record_type: RecordType,
+    timeout: Duration,
 ) -> Vec<IpAddr> {
     let mut name = match Name::from_ascii(domain.to_string()) {
         Ok(name) => name,
@@ -673,7 +699,11 @@ async fn resolve_record(
     name.set_fqdn(true);
 
     let started_at = Instant::now();
-    let result = resolver.lookup(name, record_type).await;
+    let Ok(result) = tokio::time::timeout(timeout, resolver.lookup(name, record_type)).await else {
+        tracing::debug!(%domain, %record_type, "DNS lookup timed out");
+
+        return Vec::new();
+    };
 
     dns_lookup_duration.record(
         started_at.elapsed().as_secs_f64(),
@@ -823,11 +853,25 @@ mod tests {
 
     #[tokio::test]
     async fn does_not_append_search_domains_to_resources() {
-        let (resolver, queries) = stub_resolver().await;
+        let (resolver, queries) = stub_resolver(None).await;
         let domain = DomainName::vec_from_str("download.httpbin").unwrap();
 
-        let ipv4 = resolve_record(&resolver, &histogram(), &domain, RecordType::A).await;
-        let ipv6 = resolve_record(&resolver, &histogram(), &domain, RecordType::AAAA).await;
+        let ipv4 = resolve_record(
+            &resolver,
+            &histogram(),
+            &domain,
+            RecordType::A,
+            DNS_RECORD_TIMEOUT,
+        )
+        .await;
+        let ipv6 = resolve_record(
+            &resolver,
+            &histogram(),
+            &domain,
+            RecordType::AAAA,
+            DNS_RECORD_TIMEOUT,
+        )
+        .await;
 
         assert_eq!(ipv4, vec![IpAddr::V4(RESOURCE_IP)]);
         assert!(ipv6.is_empty());
@@ -840,6 +884,21 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn returns_ipv4_when_ipv6_lookup_stalls() {
+        let (resolver, _) = stub_resolver(Some(RecordType::AAAA)).await;
+        let domain = DomainName::vec_from_str("download.httpbin").unwrap();
+
+        let ips = tokio::time::timeout(
+            Duration::from_secs(4),
+            resolve_ips(&resolver, &histogram(), &domain, Duration::from_secs(1)),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(ips, vec![IpAddr::V4(RESOURCE_IP)]);
+    }
+
     fn histogram() -> opentelemetry::metrics::Histogram<f64> {
         opentelemetry::global::meter("test")
             .f64_histogram("test")
@@ -848,7 +907,11 @@ mod tests {
 
     /// Starts a DNS server on localhost that answers `A` for [`RESOURCE`] and
     /// nothing else, and a resolver that uses it with `search.test` as search domain.
-    async fn stub_resolver() -> (TokioResolver, Arc<Mutex<Vec<(String, RecordType)>>>) {
+    ///
+    /// Queries of type `unanswered` get no response at all.
+    async fn stub_resolver(
+        unanswered: Option<RecordType>,
+    ) -> (TokioResolver, Arc<Mutex<Vec<(String, RecordType)>>>) {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = socket.local_addr().unwrap().port();
         let queries = Arc::new(Mutex::new(Vec::new()));
@@ -869,6 +932,10 @@ mod tests {
                         .lock()
                         .unwrap()
                         .push((name.clone(), query.query_type()));
+
+                    if Some(query.query_type()) == unanswered {
+                        continue;
+                    }
 
                     let mut response = Message::response(request.metadata.id, OpCode::Query);
                     response.add_query(query.clone());
