@@ -304,8 +304,9 @@ config :portal, Portal.OSReleases.Sync,
     retry: false
   ]
 
+config :portal, Portal.TableCache, enabled: false
+
 config :portal, Portal.ComponentReleases,
-  reload_every: false,
   req_opts: [
     plug: {Req.Test, Portal.ComponentReleases},
     retry: false
