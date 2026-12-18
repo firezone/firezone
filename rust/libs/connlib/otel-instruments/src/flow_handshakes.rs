@@ -68,6 +68,7 @@ impl FlowHandshakes {
         }
     }
 
+    #[inline(never)]
     fn track_outbound(&mut self, packet: &IpPacket, now: Timestamp) -> Option<(Key, u64)> {
         let (key, sent) = parse(packet)?;
         let is_full = self.flows.len() >= MAX_TRACKED;
@@ -105,6 +106,7 @@ impl FlowHandshakes {
     }
 }
 
+#[inline(never)]
 fn record(
     histogram: &Histogram<u64>,
     key: Key,
