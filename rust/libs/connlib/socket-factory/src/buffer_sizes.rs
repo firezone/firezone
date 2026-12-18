@@ -46,7 +46,11 @@ pub const MAX_RECV_BUFFER_MEMORY: usize = {
     let coalesced = ip_packet::MAX_FZ_PAYLOAD * MAX_RECV_BUFFER_SEGMENTS;
     let single = ip_packet::MAX_FZ_RECV_PAYLOAD + 1;
 
-    if coalesced > single { coalesced } else { single }
+    if coalesced > single {
+        coalesced
+    } else {
+        single
+    }
 };
 
 /// Largest traffic rate in either direction for which we size the UDP socket buffers.

@@ -301,6 +301,20 @@ pub fn connection_setup_duration() -> Histogram<f64> {
         .build()
 }
 
+/// The largest outer IP packet confirmed to reach the peer on a connection's path, once per surveyed path.
+pub fn connection_path_mtu() -> Histogram<u64> {
+    connlib_meter()
+        .u64_histogram("connlib.connection.path_mtu")
+        .with_description(
+            "The largest outer IP packet confirmed to reach the peer on a connection's path.",
+        )
+        .with_unit("By")
+        // Each probed size lands in its own bucket, whatever the IP version and relaying: the base
+        // (up to 1280), a hybrid post-quantum handshake initiation (1372 to 1396), 1420 and 1500.
+        .with_boundaries(vec![1280.0, 1400.0, 1420.0, 1500.0])
+        .build()
+}
+
 /// How long an established connection lasted, from its first completed WireGuard handshake until it ends.
 pub fn connection_duration() -> Histogram<f64> {
     connlib_meter()

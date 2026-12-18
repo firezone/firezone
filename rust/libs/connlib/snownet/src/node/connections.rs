@@ -919,6 +919,7 @@ mod tests {
             last_now: T0,
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: otel_instruments::connection_setup_duration(),
+            path_mtu: otel_instruments::connection_path_mtu(),
         }
     }
 }

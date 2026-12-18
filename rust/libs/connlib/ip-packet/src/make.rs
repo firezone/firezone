@@ -415,10 +415,7 @@ fn ipv6_packet(
     let payload_len = transport_header.packet_length() + payload.len();
     let total_len = Ipv6HeaderSlice::LEN + payload_len;
 
-    anyhow::ensure!(
-        total_len <= max_len,
-        "Payload is too big; len={total_len}"
-    );
+    anyhow::ensure!(total_len <= max_len, "Payload is too big; len={total_len}");
 
     let ipv6 = Ipv6 {
         payload_len: payload_len as u16,

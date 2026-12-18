@@ -7,6 +7,7 @@ use std::time::Duration;
 use crate::candidate::{Candidate, CandidateKind};
 use crate::event::{Event, Payload, Transmit};
 use crate::icmpv6::Probe;
+use crate::mtu::{Outcome, Survey};
 use crate::retransmit::PairRetransmit;
 use crate::score::{PairScore, pair_score};
 
@@ -44,6 +45,10 @@ pub struct Agent {
     /// transmits or events are queued so the driver drains them without delay.
     last_now: Option<Timestamp>,
     events: VecDeque<Event>,
+
+    survey: Option<Survey>,
+    /// The primary that was surveyed last, so that it is surveyed again only after a change.
+    last_surveyed: Option<(SocketAddr, SocketAddr)>,
 
     next_pair_id: u16,
 }
@@ -668,7 +673,9 @@ impl Agent {
                     local: pair.0,
                     remote: pair.1,
                     payload: Payload::ProbeReply(Box::new(crate::icmpv6::build_echo_reply(
-                        probe.id, probe.seq,
+                        probe.id,
+                        probe.seq,
+                        probe.padded,
                     ))),
                 });
 
@@ -686,6 +693,16 @@ impl Agent {
                 }
             }
             crate::icmpv6::Echo::Reply => {
+                if let Some(survey) = &mut self.survey
+                    && survey.pair == pair
+                    && survey.id == probe.id
+                {
+                    let outcome = survey.handle_reply(probe, now, &mut self.pending_transmits);
+                    self.finish_survey(outcome);
+
+                    return;
+                }
+
                 let Some(state) = self.pairs.get_mut(&pair) else {
                     return;
                 };
@@ -773,6 +790,7 @@ impl Agent {
             .responder_dedup
             .as_ref()
             .map(|d| d.cached_at + RESPONDER_DEDUP_TTL);
+        let survey = self.survey.as_ref().map(Survey::poll_timeout);
 
         let pending_io = (!self.pending_transmits.is_empty() || !self.events.is_empty())
             .then_some(self.last_now)
@@ -784,6 +802,7 @@ impl Agent {
             .chain(next_probe)
             .chain(pending_fanout)
             .chain(dedup_expiry)
+            .chain(survey)
             .min()
     }
 
@@ -792,7 +811,63 @@ impl Agent {
 
         self.drive_bootstrap_fanout(now);
         self.drive_probes(now);
+        self.drive_survey(now);
         self.expire_dedup(now);
+    }
+
+    fn drive_survey(&mut self, now: Timestamp) {
+        let Some(survey) = &mut self.survey else {
+            return;
+        };
+
+        let outcome = survey.handle_timeout(now, &mut self.pending_transmits);
+        self.finish_survey(outcome);
+    }
+
+    /// Surveys the primary once it has settled, i.e. its discovery budget is spent.
+    fn start_survey(&mut self, primary: (SocketAddr, SocketAddr), now: Timestamp) {
+        if self.last_surveyed == Some(primary) {
+            return;
+        }
+        let Some(state) = self.pairs.get(&primary) else {
+            return;
+        };
+
+        let id = self.next_pair_id;
+        self.next_pair_id = self.next_pair_id.wrapping_add(1);
+        self.last_surveyed = Some(primary);
+
+        tracing::debug!(local = %primary.0, remote = %primary.1, "Surveying path MTU");
+
+        self.survey = Some(Survey::new(
+            primary,
+            state.involves_relay(),
+            id,
+            now,
+            &mut self.pending_transmits,
+        ));
+    }
+
+    fn finish_survey(&mut self, outcome: Option<Outcome>) {
+        let Some(outcome) = outcome else {
+            return;
+        };
+        let Some(survey) = self.survey.take() else {
+            return;
+        };
+
+        match outcome {
+            Outcome::Measured(mtu) => {
+                tracing::debug!(local = %survey.pair.0, remote = %survey.pair.1, %mtu, "Measured path MTU");
+
+                self.events.push_back(Event::PathMtuMeasured {
+                    local: survey.pair.0,
+                    remote: survey.pair.1,
+                    mtu: mtu as u16,
+                });
+            }
+            Outcome::Abandoned => {}
+        }
     }
 
     fn expire_dedup(&mut self, now: Timestamp) {
@@ -870,6 +945,7 @@ impl Agent {
 
         let primary = self.primary;
         let pending = &mut self.pending_transmits;
+        let mut settled = None;
 
         for ((local, remote), state) in self.pairs.iter_mut() {
             let Some(deadline) = state.probes.due() else {
@@ -910,15 +986,21 @@ impl Agent {
             // The primary keepalives; every other pair goes quiet.
             if primary == Some((*local, *remote)) {
                 state.probes.keepalive(now);
+                settled = primary;
                 continue;
             }
 
             state.probes.stop();
         }
+
+        if let Some(primary) = settled {
+            self.start_survey(primary, now);
+        }
     }
 
     fn clear_and_reprobe(&mut self, now: Timestamp) {
         let former = self.primary.take();
+        self.survey = None;
         // Before the session is confirmed there is nothing to probe;
         // `confirm_session` starts every pair once it is.
         if !self.session_confirmed {
@@ -1005,6 +1087,7 @@ impl Agent {
     fn set_primary(&mut self, path: (SocketAddr, SocketAddr)) {
         let from = self.primary;
         self.primary = Some(path);
+        self.survey = None;
 
         // Distress is measured per primary: a fresh one starts with a clean
         // slate so a count that climbed on a previous (or no) primary — e.g.

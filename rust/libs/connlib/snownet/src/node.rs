@@ -1038,6 +1038,7 @@ where
             last_now: now,
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: self.connection_setup_duration.clone(),
+            path_mtu: otel_instruments::connection_path_mtu(),
         };
 
         Ok(connection)
@@ -1609,6 +1610,8 @@ struct Connection<RId> {
     connection_duration: Histogram<f64>,
     #[debug(skip)]
     connection_setup_duration: Histogram<f64>,
+    #[debug(skip)]
+    path_mtu: Histogram<u64>,
 }
 
 impl<RId> Connection<RId> {
@@ -1892,6 +1895,17 @@ where
                     tracing::debug!(%local, %remote, "Validated path");
 
                     validated_paths.insert(cid, remote);
+                }
+                frostlink::Event::PathMtuMeasured { local, remote, mtu } => {
+                    let peer_socket = self.peer_socket_for_tuple(allocations, local, remote);
+
+                    self.path_mtu.record(
+                        u64::from(mtu),
+                        &[
+                            otel_attributes::connection_socket(peer_socket.kind()),
+                            otel_attributes::network_type_for_addr(remote),
+                        ],
+                    );
                 }
             }
         }
