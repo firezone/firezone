@@ -58,44 +58,6 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     try Keychain.delete(persistentRef: tokenRef)
   }
 
-  // Upsert token to Keychain
-  public func save() throws {
-    let metadata = try signInSettings.map {
-      try PropertyListEncoder().encode($0)
-    }
-    let attributes: [CFString: Any] = [
-      kSecValueData: data,
-      kSecAttrGeneric: metadata ?? Data(),
-    ]
-
-    if let existingRef = Keychain.search(query: Token.query) {
-      let updateQuery = Token.query.merging([
-        kSecClass: kSecClassGenericPassword
-      ]) { (_, new) in new }
-
-      do {
-        try Keychain.update(
-          query: updateQuery,
-          attributesToUpdate: attributes
-        )
-        return
-      } catch let error as KeychainError {
-        // If update fails due to permissions (item owned by different code signature),
-        // delete the old item and add a fresh one
-        if case .appleSecError("SecItemUpdate", errSecWrPerm) = error {
-          try Keychain.delete(persistentRef: existingRef)
-        } else {
-          throw error
-        }
-      }
-    }
-
-    let query = Token.query.merging(attributes) { (_, new) in new }
-      .merging([kSecClass: kSecClassGenericPassword]) { (_, new) in new }
-
-    try Keychain.add(query: query)
-  }
-
   // Attempt to load token from Keychain
   public static func load() throws -> Token? {
 
@@ -108,8 +70,9 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
 /// The token of the signed-in user, in the keychain access group named after the app group:
 /// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
-/// keychain agent of the same macOS user. `save()`, `load()` and `delete()` reach the item
-/// of older versions: in the System keychain on macOS, in the tunnel's own group on iOS.
+/// keychain agent of the same macOS user. `load()` and `delete()` reach the System keychain
+/// item on macOS, a token provisioned for the whole machine, and on iOS the tunnel's own
+/// item of older versions.
 extension Token {
   private static var userQuery: [CFString: Any] {
     query.merging([

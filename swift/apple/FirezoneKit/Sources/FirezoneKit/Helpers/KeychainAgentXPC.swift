@@ -18,7 +18,6 @@
   /// agent's user, encoded as a property list.
   @objc public protocol KeychainAgentTokenXPC {
     func token(reply: @escaping @Sendable (Data?) -> Void)
-    func saveToken(_ token: Data, reply: @escaping @Sendable (Bool) -> Void)
     func deleteToken(reply: @escaping @Sendable (Bool) -> Void)
   }
 
@@ -57,13 +56,6 @@
     public func activeToken() throws -> Token? {
       let encoded = try callActiveAgent { $0.token(reply: $1) }
       return try encoded.map { try PropertyListDecoder().decode(Token.self, from: $0) }
-    }
-
-    public func saveActiveToken(_ token: Token) throws {
-      let encoded = try PropertyListEncoder().encode(token)
-      guard try callActiveAgent({ $0.saveToken(encoded, reply: $1) }) else {
-        throw KeychainAgentError.agentFailed
-      }
     }
 
     public func deleteActiveToken() throws {

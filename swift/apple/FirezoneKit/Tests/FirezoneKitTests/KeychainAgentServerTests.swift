@@ -120,8 +120,6 @@
       reply(stored.flatMap { try? PropertyListEncoder().encode($0) })
     }
 
-    func saveToken(_ token: Data, reply: @escaping @Sendable (Bool) -> Void) { reply(true) }
-
     func deleteToken(reply: @escaping @Sendable (Bool) -> Void) { reply(true) }
   }
 #endif

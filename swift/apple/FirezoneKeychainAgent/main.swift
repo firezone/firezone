@@ -103,17 +103,6 @@ final class UserToken: NSObject, KeychainAgentTokenXPC {
     }
   }
 
-  func saveToken(_ token: Data, reply: @escaping @Sendable (Bool) -> Void) {
-    do {
-      try Token.saveForUser(PropertyListDecoder().decode(Token.self, from: token))
-      Log.info("Saved the token the tunnel handed over")
-      reply(true)
-    } catch {
-      Log.error(error)
-      reply(false)
-    }
-  }
-
   func deleteToken(reply: @escaping @Sendable (Bool) -> Void) {
     do {
       try Token.deleteForUser()

@@ -25,31 +25,6 @@ public enum Keychain {
     case itemNotFound = -25300
   }
 
-  public static func add(query: [CFString: Any]) throws {
-    var ref: CFTypeRef?
-    let status = SecItemAdd(query as CFDictionary, &ref)
-
-    guard status == Result.success.rawValue
-    else {
-      throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
-    }
-
-    return
-  }
-
-  public static func update(
-    query: [CFString: Any],
-    attributesToUpdate: [CFString: Any]
-  ) throws {
-
-    let status = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
-
-    guard status == Result.success.rawValue
-    else {
-      throw KeychainError.appleSecError(call: "SecItemUpdate", status: status)
-    }
-  }
-
   static func loadAttributes(persistentRef: PersistentRef) -> [String: Any] {
     let query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword,
