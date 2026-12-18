@@ -20,7 +20,7 @@ defmodule Portal.OAuth.ClientAuthentication do
   def authenticate(%{"client_secret" => _}, _client_id, _endpoint), do: invalid_client()
 
   def authenticate(params, client_id, endpoint) when endpoint in [:token, :revoke] do
-    case OAuth.cached_client(client_id) do
+    case current_client(client_id) do
       %{token_endpoint_auth_method: "none"} ->
         if Map.has_key?(params, "client_assertion") or
              Map.has_key?(params, "client_assertion_type") do
@@ -34,6 +34,27 @@ defmodule Portal.OAuth.ClientAuthentication do
 
       _ ->
         invalid_client()
+    end
+  end
+
+  defp current_client(client_id) do
+    case OAuth.cached_client(client_id) do
+      %{metadata_expires_at: expires_at} = client ->
+        if DateTime.compare(expires_at, DateTime.utc_now()) == :gt do
+          client
+        else
+          refresh_client(client_id)
+        end
+
+      nil ->
+        nil
+    end
+  end
+
+  defp refresh_client(client_id) do
+    case ClientMetadata.fetch(client_id, store: true) do
+      {:ok, client} -> client
+      {:error, _reason} -> nil
     end
   end
 
