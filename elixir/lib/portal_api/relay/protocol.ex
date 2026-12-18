@@ -5,9 +5,12 @@ defmodule PortalAPI.Relay.Protocol do
   """
   import PortalAPI.Protocol.Socket, only: [assign: 2, assign: 3, push: 3]
   alias Portal.{Accounts.Limits, Changes.Change, Presence, PubSub}
+  alias PortalAPI.Protocol.Session
   alias __MODULE__.Database
   require OpenTelemetry.Tracer
   require Logger
+
+  @check_token_every :timer.minutes(1)
 
   @doc "Starts the session of a relay that has just connected."
   def start(socket) do
@@ -52,38 +55,21 @@ defmodule PortalAPI.Relay.Protocol do
     OpenTelemetry.Tracer.set_current_span(opentelemetry_span_ctx)
 
     OpenTelemetry.Tracer.with_span "relay.after_join" do
-      relay = socket.assigns.relay
+      if token_exists?(socket) do
+        schedule_token_check()
+        {:noreply, connect(socket, stamp_secret, turn_account_validation)}
+      else
+        Session.close_transport(socket)
+      end
+    end
+  end
 
-      # Generate the relay ID from the stamp_secret and connect
-      relay = %{
-        relay
-        | id: Portal.Relay.generate_id(stamp_secret),
-          stamp_secret: stamp_secret,
-          turn_account_validation: turn_account_validation
-      }
-
-      # Old Relay binaries ignore unknown fields on `init`, but fail their
-      # Portal connection on unknown events. Account updates therefore remain
-      # capability-gated, while the initial snapshot uses the existing event.
-      # For the same reason, account limit changes reuse `account_added`.
-      init_payload =
-        if turn_account_validation do
-          :ok = PubSub.Changes.subscribe_to_accounts()
-          accounts = Database.all_enabled_accounts()
-
-          %{
-            account_ids: Enum.map(accounts, fn {id, _limits} -> id end),
-            throughput_limits_bps: throughput_limits_bps(accounts),
-            allocation_limits: allocation_limits(accounts)
-          }
-        else
-          %{}
-        end
-
-      push(socket, "init", init_payload)
-      :ok = Presence.Relays.connect(relay)
-
-      {:noreply, assign(socket, :relay, relay)}
+  def handle_info(:check_token, socket) do
+    if token_exists?(socket) do
+      schedule_token_check()
+      {:noreply, socket}
+    else
+      Session.close_transport(socket)
     end
   end
 
@@ -119,6 +105,53 @@ defmodule PortalAPI.Relay.Protocol do
     Logger.error("Unknown relay message", message: message, payload: payload)
 
     {:reply, {:error, %{reason: :unknown_message}}, socket}
+  end
+
+  defp connect(socket, stamp_secret, turn_account_validation) do
+    relay = socket.assigns.relay
+
+    # Generate the relay ID from the stamp_secret and connect
+    relay = %{
+      relay
+      | id: Portal.Relay.generate_id(stamp_secret),
+        stamp_secret: stamp_secret,
+        turn_account_validation: turn_account_validation
+    }
+
+    # Old Relay binaries ignore unknown fields on `init`, but fail their
+    # Portal connection on unknown events. Account updates therefore remain
+    # capability-gated, while the initial snapshot uses the existing event.
+    # For the same reason, account limit changes reuse `account_added`.
+    init_payload =
+      if turn_account_validation do
+        :ok = PubSub.Changes.subscribe_to_accounts()
+        accounts = Database.all_enabled_accounts()
+
+        %{
+          account_ids: Enum.map(accounts, fn {id, _limits} -> id end),
+          throughput_limits_bps: throughput_limits_bps(accounts),
+          allocation_limits: allocation_limits(accounts)
+        }
+      else
+        %{}
+      end
+
+    push(socket, "init", init_payload)
+    :ok = Presence.Relays.connect(relay)
+
+    assign(socket, :relay, relay)
+  end
+
+  defp token_exists?(socket) do
+    Database.relay_token_exists?(socket.assigns.token_id)
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.warning("Could not check the relay token", error: error)
+      true
+  end
+
+  defp schedule_token_check do
+    Process.send_after(self(), :check_token, @check_token_every)
   end
 
   # Unlimited accounts are omitted to keep the snapshot small.
@@ -170,6 +203,12 @@ defmodule PortalAPI.Relay.Protocol do
       )
       |> Safe.unscoped()
       |> Safe.all()
+    end
+
+    def relay_token_exists?(id) do
+      from(token in Portal.RelayToken, where: token.id == ^id)
+      |> Safe.unscoped()
+      |> Safe.exists?()
     end
   end
 end

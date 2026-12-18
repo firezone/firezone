@@ -1,6 +1,8 @@
 defmodule Portal.TelemetryTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   @config %{node_name: "test"}
 
   describe "metrics/0" do
@@ -84,6 +86,39 @@ defmodule Portal.TelemetryTest do
       assert [:portal, :directory_sync, :data_fetch_total_time] in metric_names
       assert [:portal, :directory_sync, :db_operations_total_time] in metric_names
       assert [:portal, :directory_sync, :total_time] in metric_names
+    end
+  end
+
+  describe "emit_relay_metrics/1" do
+    setup :attach_handler
+
+    @tag event: [:portal, :relays]
+    test "emits the number of listed relays" do
+      relays = %{"relay-1" => %{metas: []}, "relay-2" => %{metas: []}}
+
+      assert Portal.Telemetry.emit_relay_metrics(fn -> relays end) == :ok
+      assert_receive {[:portal, :relays], %{online_relays_count: 2}}
+    end
+
+    @tag event: [:portal, :relays]
+    test "logs and returns :ok when the lookup exits" do
+      log =
+        capture_log(fn ->
+          assert Portal.Telemetry.emit_relay_metrics(fn -> exit(:timeout) end) == :ok
+        end)
+
+      assert log =~ "Error in emit_relay_metrics"
+      refute_received {[:portal, :relays], _measurements}
+    end
+  end
+
+  describe "emit_cluster_metrics/1" do
+    setup :attach_handler
+
+    @tag event: [:portal, :cluster]
+    test "emits the number of listed nodes" do
+      assert Portal.Telemetry.emit_cluster_metrics(fn -> [:a@node, :b@node] end) == :ok
+      assert_receive {[:portal, :cluster], %{discovered_nodes_count: 2}}
     end
   end
 
@@ -956,5 +991,19 @@ defmodule Portal.TelemetryTest do
       expires_at: nil,
       context: nil
     }
+  end
+
+  defp attach_handler(%{event: event}) do
+    test_pid = self()
+    handler_id = "test-#{inspect(event)}-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler_id,
+      event,
+      fn event, measurements, _meta, _config -> send(test_pid, {event, measurements}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
   end
 end

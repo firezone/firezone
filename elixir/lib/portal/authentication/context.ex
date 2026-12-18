@@ -34,7 +34,7 @@ defmodule Portal.Authentication.Context do
 
     %__MODULE__{
       type: type,
-      user_agent: truncate(user_agent),
+      user_agent: user_agent |> replace_invalid() |> truncate(),
       remote_ip: remote_ip,
       remote_ip_location_region: region,
       remote_ip_location_city: city,
@@ -52,4 +52,7 @@ defmodule Portal.Authentication.Context do
   end
 
   defp truncate(value), do: value
+
+  defp replace_invalid(value) when is_binary(value), do: String.replace_invalid(value)
+  defp replace_invalid(value), do: value
 end

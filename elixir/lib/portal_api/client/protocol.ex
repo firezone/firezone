@@ -412,7 +412,8 @@ defmodule PortalAPI.Client.Protocol do
   #
   # Its authorizations go too. The tunnel is being torn down either way, so the
   # client has to re-authorize on its next connect regardless, and nothing else
-  # clears them when a channel stops.
+  # clears them when a channel stops. The queue is flushed first so the delete
+  # also covers grants still buffered for insert.
   #
   # A reason of its own rather than "token_expired": the token is fine, and a
   # client that knows the difference can say so instead of reporting a sign-in
@@ -426,6 +427,7 @@ defmodule PortalAPI.Client.Protocol do
         cert_serial: serial
       )
 
+      :ok = Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
       Database.delete_policy_authorizations(socket.assigns.client)
       :ok = PortalAPI.Protocol.Socket.disconnect(socket, "certificate_revoked")
       Session.close_transport(socket)

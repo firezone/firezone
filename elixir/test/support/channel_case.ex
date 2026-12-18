@@ -115,7 +115,13 @@ defmodule PortalAPI.ChannelCase do
   def trace_calls_after_query(source, id, mfas) do
     session = :trace.session_create(__MODULE__, self(), [])
     ExUnit.Callbacks.on_exit(fn -> :trace.session_destroy(session) end)
-    for mfa <- mfas, do: :trace.function(session, mfa, true, [:local])
+
+    # A trace pattern matches only loaded modules, and modules load on first call.
+    for {module, _function, _arity} = mfa <- mfas do
+      Code.ensure_loaded!(module)
+      true = :trace.function(session, mfa, true, [:local]) > 0
+    end
+
     after_query(source, id, fn -> :trace.process(session, self(), true, [:call]) end)
   end
 
