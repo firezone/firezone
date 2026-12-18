@@ -23,6 +23,7 @@
 
   public enum KeychainAgentError: Error {
     case noActiveSession
+    case userNotConnected
     case agentFailed
   }
 
@@ -52,14 +53,21 @@
       state.withLockUnchecked { $0.activeUserID }
     }
 
-    /// The token of the user on the console, `nil` if they have none.
-    public func activeToken() throws -> Token? {
-      let encoded = try callActiveAgent { $0.token(reply: $1) }
-      return try encoded.map { try PropertyListDecoder().decode(Token.self, from: $0) }
+    /// The token of the user on the console and who they are, `nil` if they have none.
+    public func activeToken() throws -> (token: Token, userID: uid_t)? {
+      let agent = try waitForActiveAgent()
+      let encoded = try call(agent.connection) { $0.token(reply: $1) }
+      let token = try encoded.map { try PropertyListDecoder().decode(Token.self, from: $0) }
+      return token.map { ($0, agent.userID) }
     }
 
-    public func deleteActiveToken() throws {
-      guard try callActiveAgent({ $0.deleteToken(reply: $1) }) else {
+    /// Deletes the token of `userID`, whether or not they are on the console.
+    public func deleteToken(of userID: uid_t) throws {
+      let connection = state.withLockUnchecked { state in
+        state.agents.values.first { $0.userID == userID }?.connection
+      }
+      guard let connection else { throw KeychainAgentError.userNotConnected }
+      guard try call(connection, { $0.deleteToken(reply: $1) }) else {
         throw KeychainAgentError.agentFailed
       }
     }
@@ -114,19 +122,24 @@
       Log.info(userID.map { "Active login session: uid \($0)" } ?? "No active login session")
     }
 
-    /// Calls the agent on the console and waits for its reply. At login, the tunnel can
-    /// start before the agent has connected, so it gets a few seconds to do so.
-    private func callActiveAgent<Reply: Sendable>(
+    /// The agent on the console. At login, the tunnel can start before the agent has
+    /// connected, so it gets a few seconds to do so.
+    private func waitForActiveAgent() throws -> Agent {
+      let deadline = ContinuousClock.now + .seconds(5)
+      var agent = activeAgent()
+      while agent == nil, ContinuousClock.now < deadline {
+        Thread.sleep(forTimeInterval: 0.1)
+        agent = activeAgent()
+      }
+      guard let agent else { throw KeychainAgentError.noActiveSession }
+      return agent
+    }
+
+    /// Calls an agent and waits for its reply.
+    private func call<Reply: Sendable>(
+      _ connection: NSXPCConnection,
       _ call: (any KeychainAgentTokenXPC, @escaping @Sendable (Reply) -> Void) -> Void
     ) throws -> Reply {
-      let deadline = ContinuousClock.now + .seconds(5)
-      var connection = activeConnection()
-      while connection == nil, ContinuousClock.now < deadline {
-        Thread.sleep(forTimeInterval: 0.1)
-        connection = activeConnection()
-      }
-      guard let connection else { throw KeychainAgentError.noActiveSession }
-
       let result = OSAllocatedUnfairLock<Result<Reply, any Error>?>(initialState: nil)
       let proxy = connection.synchronousRemoteObjectProxyWithErrorHandler { error in
         result.withLock { $0 = .failure(error) }
@@ -140,8 +153,8 @@
       return try result.get()
     }
 
-    private func activeConnection() -> NSXPCConnection? {
-      state.withLockUnchecked { state in state.active.flatMap { state.agents[$0]?.connection } }
+    private func activeAgent() -> Agent? {
+      state.withLockUnchecked { state in state.active.flatMap { state.agents[$0] } }
     }
 
     private struct Agent {

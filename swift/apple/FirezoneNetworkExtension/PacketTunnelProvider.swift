@@ -11,6 +11,8 @@ import os
 
 class PacketTunnelProvider: NEPacketTunnelProvider {
   private var adapter: Adapter?
+  /// Where the token of the running session came from.
+  private var tokenSource: TokenSource?
   /// Task for consuming commands from Adapter. Uses CancellableTask for RAII cleanup.
   private var commandConsumerTask: CancellableTask?
 
@@ -91,6 +93,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       completionHandler(PacketTunnelProviderError.credentialNotConfigured)
       return
     }
+    tokenSource = source
 
     let identityReference =
       options?["identityReference"] as? Data ?? profileIdentityReference
@@ -139,7 +142,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       in: providerConfiguration, profileIsManaged: profileIsManaged)
     {
       Log.info("Sign-in settings differ from the managed settings, signing out")
-      deleteToken(from: source)
+      deleteToken(from: source, rejected: false)
       completionHandler(PacketTunnelProviderError.credentialNotConfigured)
       return
     }
@@ -207,13 +210,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
   /// Where the token of a start comes from.
   private enum TokenSource {
-    /// The signed-in user's: on macOS through the keychain agent of the user on the
-    /// console, on iOS from the keychain group shared with the app.
-    case user
     #if os(macOS)
-      /// The System keychain item, provisioned for the whole machine. Only read.
+      /// The token of this macOS user, through their keychain agent.
+      case user(uid_t)
+      /// The System keychain item, provisioned for the whole machine. The tunnel only
+      /// deletes it once the portal rejects it.
       case machine
     #else
+      /// The signed-in user's, from the keychain group shared with the app.
+      case user
       /// The tunnel's own item of older versions, which becomes the user's once accepted.
       case legacy
     #endif
@@ -224,7 +229,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// nobody is on the console.
     private func loadToken() -> (Token, TokenSource)? {
       do {
-        if let token = try keychainAgents.activeToken() { return (token, .user) }
+        if let active = try keychainAgents.activeToken() {
+          return (active.token, .user(active.userID))
+        }
       } catch {
         Log.warning("No token from the user on the console: \(error)")
       }
@@ -236,9 +243,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       }
     }
 
-    private func deleteToken(from source: TokenSource) {
-      guard source == .user else { return }
-      do { try keychainAgents.deleteActiveToken() } catch { Log.error(error) }
+    /// Deletes the token the tunnel started with. The machine token goes only once the
+    /// portal rejects it.
+    private func deleteToken(from source: TokenSource, rejected: Bool) {
+      do {
+        switch source {
+        case .user(let userID): try keychainAgents.deleteToken(of: userID)
+        case .machine: if rejected { try Token.delete() }
+        }
+      } catch {
+        Log.error(error)
+      }
     }
   #else
     private func loadToken() -> (Token, TokenSource)? {
@@ -251,7 +266,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       }
     }
 
-    private func deleteToken(from source: TokenSource) {
+    /// Deletes the token the tunnel started with.
+    private func deleteToken(from source: TokenSource, rejected _: Bool) {
       do {
         if source == .legacy { try Token.delete() } else { try Token.deleteForUser() }
       } catch {
@@ -622,6 +638,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   fileprivate func handleProviderCommand(_ command: ProviderCommand) {
     switch command {
     case .cancelWithError(let sendableError):
+      if sendableError.requiresSignIn, let tokenSource {
+        deleteToken(from: tokenSource, rejected: true)
+      }
       let error: Error =
         sendableError.requiresSignIn
         ? FirezoneKit.ConnlibError.sessionExpired(sendableError.message)

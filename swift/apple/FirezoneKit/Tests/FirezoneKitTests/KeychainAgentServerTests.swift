@@ -82,7 +82,7 @@
       #expect(try server.activeToken() == nil)
 
       try await setActive(true, on: signedIn)
-      #expect(try server.activeToken()?.description == "the-token")
+      #expect(try server.activeToken()?.token.description == "the-token")
 
       signedIn.invalidate()
       signedOut.invalidate()
