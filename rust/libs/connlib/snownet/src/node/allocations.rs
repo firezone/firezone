@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{BTreeMap, HashMap, btree_map::Entry},
     fmt,
     hash::Hash,
     net::{IpAddr, SocketAddr},
@@ -23,7 +23,7 @@ use crate::{RelaySocket, Transmit};
 const BLOCK_DURATION: Duration = Duration::from_secs(60);
 
 pub(crate) struct Allocations<RId> {
-    inner: HashMap<RId, Allocation, FastRandomState>,
+    inner: BTreeMap<RId, Allocation>,
     previous_relays_by_ip: AllocRingBuffer<IpAddr>,
     /// Relays we freed an allocation of because of a failure, and until when we ignore them.
     blocked: HashMap<RId, Timestamp, FastRandomState>,
@@ -33,14 +33,14 @@ pub(crate) struct Allocations<RId> {
 
 impl<RId> Allocations<RId>
 where
-    RId: Eq + Ord + Hash + fmt::Display + Copy,
+    RId: Ord + Hash + fmt::Display + Copy,
 {
     pub(crate) fn new(rng: &mut impl Rng) -> Self {
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
 
         Self {
-            inner: HashMap::default(),
+            inner: BTreeMap::default(),
             previous_relays_by_ip: AllocRingBuffer::with_capacity_power_of_2(6), // 64 entries
             blocked: HashMap::default(),
             rng: StdRng::from_seed(seed),
@@ -223,13 +223,11 @@ where
     /// or below it. Allocations without an RTT measurement are skipped: we
     /// don't know whether they are healthy yet.
     pub(crate) fn sample(&mut self) -> Option<RId> {
-        let mut candidates = self
+        let candidates = self
             .inner
             .iter()
             .filter_map(|(id, a)| Some((*id, a.rtt()?)))
             .collect::<SmallVec<[_; 8]>>();
-        // Make the sample independent of the map's iteration order.
-        candidates.sort_unstable_by_key(|(id, _)| *id);
 
         let rtts = candidates
             .iter()
@@ -291,7 +289,7 @@ where
     pub(crate) fn gc(&mut self, now: Timestamp) -> Gc<RId> {
         let removed = self
             .inner
-            .extract_if(|rid, allocation| match allocation.can_be_freed() {
+            .extract_if(.., |rid, allocation| match allocation.can_be_freed() {
                 Some(e) => {
                     tracing::info!(%rid, "Disconnecting from relay; {e}");
 
