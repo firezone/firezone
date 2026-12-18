@@ -243,7 +243,9 @@ defmodule PortalAPI.Sockets.ConnectionTest do
 
   describe "preshared keys" do
     setup ctx do
-      resource = cidr_resource_fixture(account: ctx.account, site: ctx.site, address: "10.0.0.0/24")
+      resource =
+        cidr_resource_fixture(account: ctx.account, site: ctx.site, address: "10.0.0.0/24")
+
       policy_fixture(account: ctx.account, group: ctx.group, resource: resource)
 
       %{resource: resource}
@@ -253,7 +255,8 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       client = key_pairs()
       gateway = key_pairs()
 
-      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v6", client}, {"/gateway/v5", gateway})
+      {gateway_ws, client_ws} =
+        connect_pair(ctx, {"/client/v6", client}, {"/gateway/v5", gateway})
 
       create_authorization = request_access(ctx, client_ws, gateway_ws, client)
 
@@ -266,15 +269,21 @@ defmodule PortalAPI.Sockets.ConnectionTest do
 
       assert authorization_created["gateway_psk_public_key"] == gateway.psk_public_key
       refute Map.has_key?(authorization_created, "preshared_key")
-      assert authorization_created["client_ice_credentials"] == create_authorization["client_ice_credentials"]
-      assert authorization_created["gateway_ice_credentials"] == create_authorization["gateway_ice_credentials"]
+
+      assert authorization_created["client_ice_credentials"] ==
+               create_authorization["client_ice_credentials"]
+
+      assert authorization_created["gateway_ice_credentials"] ==
+               create_authorization["gateway_ice_credentials"]
     end
 
-    test "are derived by a client on /client/v6 with the stand-in of a gateway on /gateway/v4", ctx do
+    test "are derived by a client on /client/v6 with the stand-in of a gateway on /gateway/v4",
+         ctx do
       client = key_pairs()
       gateway = key_pairs()
 
-      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v6", client}, {"/gateway/v4", gateway})
+      {gateway_ws, client_ws} =
+        connect_pair(ctx, {"/client/v6", client}, {"/gateway/v4", gateway})
 
       create_authorization = request_access(ctx, client_ws, gateway_ws, client)
       refute Map.has_key?(create_authorization["client"], "psk_public_key")
@@ -291,11 +300,13 @@ defmodule PortalAPI.Sockets.ConnectionTest do
                )
     end
 
-    test "are bound to the key a gateway on /gateway/v4 connected with, not the one presence has", ctx do
+    test "are bound to the key a gateway on /gateway/v4 connected with, not the one presence has",
+         ctx do
       client = key_pairs()
       gateway = key_pairs()
 
-      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v6", client}, {"/gateway/v4", gateway})
+      {gateway_ws, client_ws} =
+        connect_pair(ctx, {"/client/v6", client}, {"/gateway/v4", gateway})
 
       # The presence of a gateway that reconnected with a new key can still hold its old one.
       [gateway_id] = Presence.Devices.online_ids(ctx.account.id, :gateway)
@@ -324,11 +335,13 @@ defmodule PortalAPI.Sockets.ConnectionTest do
                )
     end
 
-    test "are derived by a gateway on /gateway/v5 with the stand-in of a client on /client/v5", ctx do
+    test "are derived by a gateway on /gateway/v5 with the stand-in of a client on /client/v5",
+         ctx do
       client = key_pairs()
       gateway = key_pairs()
 
-      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v5", client}, {"/gateway/v5", gateway})
+      {gateway_ws, client_ws} =
+        connect_pair(ctx, {"/client/v5", client}, {"/gateway/v5", gateway})
 
       create_authorization = request_access(ctx, client_ws, gateway_ws, nil)
       refute Map.has_key?(create_authorization["client"], "preshared_key")
@@ -349,7 +362,8 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       client = key_pairs()
       gateway = key_pairs()
 
-      {gateway_ws, client_ws} = connect_pair(ctx, {"/client/v5", client}, {"/gateway/v4", gateway})
+      {gateway_ws, client_ws} =
+        connect_pair(ctx, {"/client/v5", client}, {"/gateway/v4", gateway})
 
       create_authorization = request_access(ctx, client_ws, gateway_ws, nil)
       refute Map.has_key?(create_authorization["client"], "psk_public_key")
@@ -357,7 +371,8 @@ defmodule PortalAPI.Sockets.ConnectionTest do
       authorization_created = ack(gateway_ws, client_ws, create_authorization, nil)
       refute Map.has_key?(authorization_created, "gateway_psk_public_key")
 
-      assert authorization_created["preshared_key"] == create_authorization["client"]["preshared_key"]
+      assert authorization_created["preshared_key"] ==
+               create_authorization["client"]["preshared_key"]
     end
 
     defp key_pairs do
@@ -385,21 +400,29 @@ defmodule PortalAPI.Sockets.ConnectionTest do
 
     defp request_access(ctx, client_ws, gateway_ws, client) do
       payload = %{"resource_ids" => [ctx.resource.id], "connected_gateway_ids" => []}
-      payload = if client, do: Map.put(payload, "psk_public_key", client.psk_public_key), else: payload
+
+      payload =
+        if client, do: Map.put(payload, "psk_public_key", client.psk_public_key), else: payload
 
       :ok = WebSocketClient.send_message(client_ws, "request_access", payload)
 
-      {:ok, create_authorization} = WebSocketClient.recv_message(gateway_ws, "create_authorization")
+      {:ok, create_authorization} =
+        WebSocketClient.recv_message(gateway_ws, "create_authorization")
+
       create_authorization
     end
 
     defp ack(gateway_ws, client_ws, create_authorization, gateway) do
       payload = %{"ref" => create_authorization["ref"]}
-      payload = if gateway, do: Map.put(payload, "psk_public_key", gateway.psk_public_key), else: payload
+
+      payload =
+        if gateway, do: Map.put(payload, "psk_public_key", gateway.psk_public_key), else: payload
 
       :ok = WebSocketClient.send_message(gateway_ws, "authorization_created", payload)
 
-      {:ok, authorization_created} = WebSocketClient.recv_message(client_ws, "authorization_created")
+      {:ok, authorization_created} =
+        WebSocketClient.recv_message(client_ws, "authorization_created")
+
       authorization_created
     end
   end

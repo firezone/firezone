@@ -53,7 +53,12 @@ defmodule Portal.Crypto do
   @spec psk_stand_in_key_pair(binary(), String.t()) :: {binary(), String.t()}
   def psk_stand_in_key_pair(psk_base, wg_public_key) when is_binary(psk_base) do
     secret =
-      :crypto.mac(:hmac, :sha256, psk_base, "firezone-psk-stand-in-v1" <> Base.decode64!(wg_public_key))
+      :crypto.mac(
+        :hmac,
+        :sha256,
+        psk_base,
+        "firezone-psk-stand-in-v1" <> Base.decode64!(wg_public_key)
+      )
 
     {public, _secret} = :crypto.generate_key(:ecdh, :x25519, secret)
 

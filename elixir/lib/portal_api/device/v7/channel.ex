@@ -597,7 +597,8 @@ defmodule PortalAPI.Device.V7.Channel do
 
     site_id = request.resource.site && request.resource.site.id
 
-    ref_tuple = {initiator_pid, ref, request.resource.id, site_id, request.ice_credentials, use_iceless}
+    ref_tuple =
+      {initiator_pid, ref, request.resource.id, site_id, request.ice_credentials, use_iceless}
 
     payload = %{
       ref: encode_ref(socket, ref_tuple),

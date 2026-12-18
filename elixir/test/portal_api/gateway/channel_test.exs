@@ -52,7 +52,16 @@ defmodule PortalAPI.Gateway.ChannelTest do
   end
 
   # The `:authorize` request of a client that derives preshared keys.
-  defp derived_psk_request(account, actor, group, client, subject, resource, gateway, psk_public_key) do
+  defp derived_psk_request(
+         account,
+         actor,
+         group,
+         client,
+         subject,
+         resource,
+         gateway,
+         psk_public_key
+       ) do
     policy_authorization =
       policy_authorization_fixture(
         account: account,
@@ -2246,12 +2255,25 @@ defmodule PortalAPI.Gateway.ChannelTest do
       client_psk_public_key = Base.encode64(client_psk_public_key)
 
       request =
-        derived_psk_request(account, actor, group, client, subject, resource, gateway, client_psk_public_key)
+        derived_psk_request(
+          account,
+          actor,
+          group,
+          client,
+          subject,
+          resource,
+          gateway,
+          client_psk_public_key
+        )
 
       ref = make_ref()
       send(socket.channel_pid, {:authorize, {self(), ref}, request})
 
-      assert_push "authorize_flow", %{ref: signed_ref, client: %{preshared_key: preshared_key} = pushed_client}
+      assert_push "authorize_flow", %{
+        ref: signed_ref,
+        client: %{preshared_key: preshared_key} = pushed_client
+      }
+
       refute Map.has_key?(pushed_client, :psk_public_key)
 
       push_ref = push(socket, "flow_authorized", %{"ref" => signed_ref})
@@ -2269,21 +2291,23 @@ defmodule PortalAPI.Gateway.ChannelTest do
              ) == {:ok, preshared_key}
     end
 
-    test "gives the gateway a preshared key nobody else has if the client's PSK public key is invalid", %{
-      account: account,
-      actor: actor,
-      group: group,
-      client: client,
-      subject: subject,
-      resource: resource,
-      gateway: gateway,
-      site: site,
-      token: token
-    } do
+    test "gives the gateway a preshared key nobody else has if the client's PSK public key is invalid",
+         %{
+           account: account,
+           actor: actor,
+           group: group,
+           client: client,
+           subject: subject,
+           resource: resource,
+           gateway: gateway,
+           site: site,
+           token: token
+         } do
       socket = join_channel(gateway, site, token)
       assert_push "init", _init_payload
 
-      request = derived_psk_request(account, actor, group, client, subject, resource, gateway, "invalid")
+      request =
+        derived_psk_request(account, actor, group, client, subject, resource, gateway, "invalid")
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->

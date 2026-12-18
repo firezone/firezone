@@ -116,6 +116,7 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
+
       request =
         initiator
         |> authorize_request(Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
@@ -139,7 +140,10 @@ defmodule PortalAPI.Device.ChannelTest do
       refute_receive {:authorized, ^ref, _reply}
 
       reply_ref =
-        push(socket, "peer_authorized", %{"ref" => payload.ref, "psk_public_key" => "DEVICE_PSK_PUBLIC_KEY"})
+        push(socket, "peer_authorized", %{
+          "ref" => payload.ref,
+          "psk_public_key" => "DEVICE_PSK_PUBLIC_KEY"
+        })
 
       assert_reply reply_ref, :ok
 
@@ -520,7 +524,10 @@ defmodule PortalAPI.Device.ChannelTest do
       }
 
       assert {"access_granted", %{target: %{site_id: ^site_id}}} =
-               PortalAPI.Device.V7.Channel.encode("authorization_created", payload, %{name: "gw", slug: "gw"})
+               PortalAPI.Device.V7.Channel.encode("authorization_created", payload, %{
+                 name: "gw",
+                 slug: "gw"
+               })
     end
   end
 

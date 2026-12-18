@@ -30,7 +30,8 @@ defmodule PortalAPI.Protocol.Psk do
   end
 
   def request(%Device{} = initiator, nil, %Device{} = receiver, receiver_public_key) do
-    {_stand_in, stand_in_public} = Crypto.psk_stand_in_key_pair(initiator.psk_base, initiator.public_key)
+    {_stand_in, stand_in_public} =
+      Crypto.psk_stand_in_key_pair(initiator.psk_base, initiator.public_key)
 
     %{
       initiator_derives_psk: false,
@@ -45,12 +46,19 @@ defmodule PortalAPI.Protocol.Psk do
   """
   @spec receiver_stand_in(Device.t(), map()) :: {String.t() | nil, String.t() | nil}
   def receiver_stand_in(%Device{} = receiver, %{initiator_derives_psk: true} = request) do
-    {stand_in, stand_in_public} = Crypto.psk_stand_in_key_pair(receiver.psk_base, receiver.public_key)
+    {stand_in, stand_in_public} =
+      Crypto.psk_stand_in_key_pair(receiver.psk_base, receiver.public_key)
 
     preshared_key =
-      derive(stand_in, receiver.public_key, request.initiator.public_key, request.psk_public_key, fn ->
-        Base.encode64(:crypto.strong_rand_bytes(32))
-      end)
+      derive(
+        stand_in,
+        receiver.public_key,
+        request.initiator.public_key,
+        request.psk_public_key,
+        fn ->
+          Base.encode64(:crypto.strong_rand_bytes(32))
+        end
+      )
 
     {preshared_key, stand_in_public}
   end
@@ -68,7 +76,8 @@ defmodule PortalAPI.Protocol.Psk do
         preshared_key
 
       receiver_psk_public_key ->
-        {stand_in, _public} = Crypto.psk_stand_in_key_pair(initiator.psk_base, initiator.public_key)
+        {stand_in, _public} =
+          Crypto.psk_stand_in_key_pair(initiator.psk_base, initiator.public_key)
 
         derive(stand_in, initiator.public_key, reply.public_key, receiver_psk_public_key, fn ->
           preshared_key

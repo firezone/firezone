@@ -3177,7 +3177,8 @@ defmodule PortalAPI.Client.Protocol do
   # its stand-in if the initiator derives.
   defp authorize_client_device(socket, payload, {initiator_pid, ref}, request) do
     if Authorizations.derives_psk?(socket) do
-      ref_tuple = {initiator_pid, ref, request.resource.id, request.ice_credentials, payload.use_iceless}
+      ref_tuple =
+        {initiator_pid, ref, request.resource.id, request.ice_credentials, payload.use_iceless}
 
       payload =
         Map.merge(payload, %{
@@ -3187,7 +3188,8 @@ defmodule PortalAPI.Client.Protocol do
 
       Protocol.push(socket, "client_device_access_authorized", payload)
     else
-      {preshared_key, stand_in_psk_public_key} = Psk.receiver_stand_in(socket.assigns.client, request)
+      {preshared_key, stand_in_psk_public_key} =
+        Psk.receiver_stand_in(socket.assigns.client, request)
 
       Protocol.push(
         socket,

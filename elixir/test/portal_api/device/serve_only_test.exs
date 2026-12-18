@@ -109,7 +109,8 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       {:ok, socket} = connect_gateway(token)
       Repo.update!(Ecto.Changeset.change(account, is_disabled: true))
 
-      assert {:shutdown, _} = catch_exit(subscribe_and_join(socket, PortalAPI.Device.V7.Channel, "device"))
+      assert {:shutdown, _} =
+               catch_exit(subscribe_and_join(socket, PortalAPI.Device.V7.Channel, "device"))
 
       assert_push "disconnect", %{reason: "token_expired"}
       refute_push "init", _

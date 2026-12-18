@@ -270,7 +270,9 @@ defmodule PortalAPI.Gateway.Protocol do
     derives_psk? = Authorizations.derives_psk?(socket)
 
     {preshared_key, stand_in_psk_public_key} =
-      if derives_psk?, do: {nil, nil}, else: Psk.receiver_stand_in(socket.assigns.gateway, request)
+      if derives_psk?,
+        do: {nil, nil},
+        else: Psk.receiver_stand_in(socket.assigns.gateway, request)
 
     {ref_tag, ref_key} =
       cond do
@@ -279,7 +281,9 @@ defmodule PortalAPI.Gateway.Protocol do
         true -> {:authorize, preshared_key}
       end
 
-    ref_tuple = {ref_tag, channel_pid, ref, request.resource.id, ref_key, request.ice_credentials, use_iceless}
+    ref_tuple =
+      {ref_tag, channel_pid, ref, request.resource.id, ref_key, request.ice_credentials,
+       use_iceless}
 
     client =
       Views.Client.render(
@@ -291,7 +295,10 @@ defmodule PortalAPI.Gateway.Protocol do
 
     client =
       if derives_psk?,
-        do: client |> Map.delete(:preshared_key) |> Map.put(:psk_public_key, Map.get(request, :psk_public_key)),
+        do:
+          client
+          |> Map.delete(:preshared_key)
+          |> Map.put(:psk_public_key, Map.get(request, :psk_public_key)),
         else: client
 
     push(socket, create_authorization_event(socket), %{
@@ -622,8 +629,9 @@ defmodule PortalAPI.Gateway.Protocol do
   defp reply_psk(:authorize_stand_in, psk_public_key, _payload),
     do: %{preshared_key: nil, psk_public_key: psk_public_key}
 
-  defp reply_psk(:authorize_derive, nil, %{"psk_public_key" => psk_public_key}) when is_binary(psk_public_key),
-    do: %{preshared_key: nil, psk_public_key: psk_public_key}
+  defp reply_psk(:authorize_derive, nil, %{"psk_public_key" => psk_public_key})
+       when is_binary(psk_public_key),
+       do: %{preshared_key: nil, psk_public_key: psk_public_key}
 
   defp reply_psk(:authorize_derive, nil, _payload), do: %{preshared_key: nil}
 

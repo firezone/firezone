@@ -367,10 +367,10 @@ defmodule Portal.CryptoTest do
     end
 
     test "derives with a stand-in the preshared key its peer derives" do
-
       {stand_in, stand_in_public} = Crypto.psk_stand_in_key_pair(secret(0x55), hex(@b_wg))
 
-      assert stand_in_public == hex("c0c2686d7c577d1720539e5eefc290fd1207b5db21ddbd05d4f03ecc4cd3b851")
+      assert stand_in_public ==
+               hex("c0c2686d7c577d1720539e5eefc290fd1207b5db21ddbd05d4f03ecc4cd3b851")
 
       assert Crypto.device_psk(stand_in, hex(@b_wg), hex(@a_wg), hex(@a_dh)) ==
                {:ok, hex("9ebccf6fcbdd27e509b9187f06a05e235979f86b10b8f926c13e76619471a0e1")}
