@@ -51,21 +51,30 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     }
   }
 
-  /// Deletes the System keychain item on macOS, a token provisioned for the whole machine,
-  /// or on iOS the tunnel's own item of older versions.
-  public static func deleteFromSystemKeychain() throws {
-    guard let tokenRef = Keychain.search(query: query)
-    else { return }
+  #if os(macOS)
+    /// The System keychain item, a token provisioned for the whole machine.
+    public static func loadFromSystemKeychain() throws -> Token? { try loadItem() }
 
-    try Keychain.delete(persistentRef: tokenRef)
-  }
+    public static func deleteFromSystemKeychain() throws { try deleteItem() }
+  #else
+    /// The tunnel's own item of older versions.
+    public static func loadFromLegacyTunnelKeychain() throws -> Token? { try loadItem() }
 
-  /// Loads the System keychain item on macOS, or on iOS the tunnel's own item of older versions.
-  public static func loadFromSystemKeychain() throws -> Token? {
+    public static func deleteFromLegacyTunnelKeychain() throws { try deleteItem() }
+  #endif
+
+  private static func loadItem() throws -> Token? {
     guard let tokenRef = Keychain.search(query: query)
     else { return nil }
 
     return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
+  }
+
+  private static func deleteItem() throws {
+    guard let tokenRef = Keychain.search(query: query)
+    else { return }
+
+    try Keychain.delete(persistentRef: tokenRef)
   }
 
   /// The token of the signed-in user, in the keychain access group named after the app group:
