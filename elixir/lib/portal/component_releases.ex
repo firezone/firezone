@@ -40,8 +40,11 @@ defmodule Portal.ComponentReleases do
 
     rollouts
     |> Map.new(fn
-      {component, nil} -> {"#{component}_rollout", "0"}
-      {component, release} -> {"#{component}_rollout", Integer.to_string(rollout_at(release, now).percent)}
+      {component, nil} ->
+        {"#{component}_rollout", "0"}
+
+      {component, release} ->
+        {"#{component}_rollout", Integer.to_string(rollout_at(release, now).percent)}
     end)
     |> Map.merge(versions)
     |> JSON.encode!()

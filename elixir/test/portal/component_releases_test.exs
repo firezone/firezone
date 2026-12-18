@@ -59,7 +59,7 @@ defmodule Portal.ComponentReleasesTest do
                "headless" => "1.0.0",
                "gateway" => "1.0.0",
                "gui_rollout" => "0",
-"gateway_rollout" => "0"
+               "gateway_rollout" => "0"
              }
     end
 
@@ -73,7 +73,9 @@ defmodule Portal.ComponentReleasesTest do
     end
 
     test "has the rollout of the newest gateway release" do
-      ComponentReleases.upsert([release(:gateway, "1.1.0", DateTime.add(DateTime.utc_now(), -3, :day))])
+      ComponentReleases.upsert([
+        release(:gateway, "1.1.0", DateTime.add(DateTime.utc_now(), -3, :day))
+      ])
 
       assert %{"gateway" => "1.1.0", "gateway_rollout" => "10"} = JSON.decode!(latest_json())
     end
