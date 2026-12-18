@@ -205,7 +205,7 @@ fn parse(packet: &IpPacket) -> Option<(Key, Sent<'_>)> {
         }
         None => {
             let tcp = packet.as_tcp()?;
-            let sent = if packet.tcp_flags()? & (TcpFlags::SYN | TcpFlags::ACK) == TcpFlags::SYN {
+            let sent = if tcp.syn() && !tcp.ack() {
                 Sent::Opening {
                     id: SmallVec::from_slice(&tcp.sequence_number().to_be_bytes()),
                 }
