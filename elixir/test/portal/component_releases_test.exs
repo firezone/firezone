@@ -57,8 +57,24 @@ defmodule Portal.ComponentReleasesTest do
                "android" => "1.0.0",
                "gui" => "1.0.0",
                "headless" => "1.0.0",
-               "gateway" => "1.0.0"
+               "gateway" => "1.0.0",
+               "gui_rollout" => 0
              }
+    end
+
+    test "has the rollout of the newest gui release" do
+      ComponentReleases.upsert([
+          release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -9, :day)),
+          release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), -2, :day))
+        ])
+
+      assert %{"gui" => "1.1.0", "gui_rollout" => 5} = JSON.decode!(latest_json())
+    end
+
+    test "has no rollout before the newest gui release is available" do
+      ComponentReleases.upsert([release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), 1, :day))])
+
+      assert %{"gui_rollout" => 0} = JSON.decode!(latest_json())
     end
   end
 
@@ -85,6 +101,121 @@ defmodule Portal.ComponentReleasesTest do
       assert {0, nil} = ComponentReleases.upsert([release(:gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
       assert [%{updated_at: ^updated_at}] = all_releases()
     end
+  end
+
+  describe "upsert/1 and rollouts" do
+    test "keeps the rollout of a release and starts a fresh one for a new release" do
+      yesterday = DateTime.add(DateTime.utc_now(), -1, :day)
+      ComponentReleases.upsert([release(:gui, "1.0.0", yesterday)])
+      {:ok, _release} = ComponentReleases.pause_rollout(:gui)
+
+      ComponentReleases.upsert([release(:gui, "1.0.0", yesterday)])
+      assert %{rollout_paused_at: %DateTime{}} = ComponentReleases.get_release(:gui)
+
+      ComponentReleases.upsert([release(:gui, "1.0.0", yesterday), release(:gui, "1.1.0")])
+
+      assert %{version: "1.1.0", rollout_started_at: nil, rollout_paused_at: nil} =
+               ComponentReleases.get_release(:gui)
+
+    end
+  end
+
+  describe "pause_rollout/1 and resume_rollout/1" do
+    test "pause and resume, doing nothing when repeated" do
+      ComponentReleases.upsert([release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -1, :day))])
+
+      assert {:ok, %{rollout_paused_at: %DateTime{} = paused_at}} = ComponentReleases.pause_rollout(:gui)
+      assert {:ok, %{rollout_paused_at: ^paused_at}} = ComponentReleases.pause_rollout(:gui)
+
+      assert {:ok, %{rollout_paused_at: nil, rollout_started_at: %DateTime{} = started_at}} =
+               ComponentReleases.resume_rollout(:gui)
+
+      assert {:ok, %{rollout_paused_at: nil, rollout_started_at: ^started_at}} = ComponentReleases.resume_rollout(:gui)
+    end
+
+    test "need a stored release" do
+      assert ComponentReleases.pause_rollout(:gui) == {:error, :not_found}
+      assert ComponentReleases.resume_rollout(:gui) == {:error, :not_found}
+    end
+  end
+
+  describe "rollout_at/2" do
+    @since ~U[2026-01-01 00:00:00.000000Z]
+
+    test "takes a step per day" do
+      percents = for day <- 0..7, do: rollout_at(gui_release(), DateTime.add(@since, day, :day)).percent
+
+      assert percents == [1, 2, 5, 10, 20, 50, 100, 100]
+      assert %{day: 0, percent: 1} = rollout_at(gui_release(), DateTime.add(@since, 86_399, :second))
+      assert %{day: 9, percent: 100} = rollout_at(gui_release(), DateTime.add(@since, 9, :day))
+    end
+
+    test "is 0 before the release is available" do
+      assert rollout_at(gui_release(), DateTime.add(@since, -1, :second)) == %{day: nil, percent: 0, paused: false}
+    end
+
+    test "stays at the current step while paused" do
+      release = gui_release(rollout_paused_at: DateTime.add(@since, 2, :day))
+
+      assert rollout_at(release, DateTime.add(@since, 30, :day)) == %{day: 2, percent: 5, paused: true}
+    end
+
+    test "counts from the start of the rollout clock" do
+      release = gui_release(rollout_started_at: DateTime.add(@since, 3, :day))
+
+      assert %{day: 1, percent: 2} = rollout_at(release, DateTime.add(@since, 4, :day))
+    end
+
+    test "counts a pause only from when the release is available" do
+      release = gui_release(rollout_paused_at: DateTime.add(@since, -5, :day))
+
+      assert rollout_at(release, DateTime.add(@since, -1, :day)) == %{day: nil, percent: 0, paused: true}
+      assert rollout_at(release, DateTime.add(@since, 1, :day)) == %{day: 0, percent: 1, paused: true}
+    end
+  end
+
+  describe "pausing and resuming" do
+    @since ~U[2026-01-01 00:00:00.000000Z]
+
+    setup do
+      ComponentReleases.upsert([release(:gui, "1.0.0", @since)])
+      :ok
+    end
+
+    test "does not count the time of several pauses" do
+      {:ok, _release} = ComponentReleases.pause_rollout(:gui, at(1))
+      {:ok, _release} = ComponentReleases.resume_rollout(:gui, at(4))
+      {:ok, _release} = ComponentReleases.pause_rollout(:gui, at(5))
+      {:ok, release} = ComponentReleases.resume_rollout(:gui, at(7))
+
+      assert release.rollout_started_at == at(5)
+      assert %{day: 2, percent: 5, paused: false} = rollout_at(release, at(7))
+      assert %{day: 6, percent: 100} = rollout_at(release, at(11))
+    end
+
+    test "does not move the start for a pause before the release is available" do
+      {:ok, _release} = ComponentReleases.pause_rollout(:gui, at(-2))
+      {:ok, release} = ComponentReleases.resume_rollout(:gui, at(-1))
+
+      assert release.rollout_started_at == @since
+      assert %{day: nil, percent: 0} = rollout_at(release, at(-1))
+
+      {:ok, _release} = ComponentReleases.pause_rollout(:gui, at(-1))
+      {:ok, release} = ComponentReleases.resume_rollout(:gui, at(1))
+
+      assert release.rollout_started_at == at(1)
+      assert %{day: 0, percent: 1} = rollout_at(release, at(1))
+    end
+
+    test "does not pause at 100 percent" do
+      assert {:ok, %{rollout_paused_at: nil}} = ComponentReleases.pause_rollout(:gui, at(6))
+    end
+
+    defp at(days), do: DateTime.add(@since, days, :day)
+  end
+
+  defp gui_release(attrs \\ []) do
+    struct!(%Portal.ComponentRelease{component: :gui, version: "1.0.0", available_since: @since}, attrs)
   end
 
   describe "get_component_type/1" do
