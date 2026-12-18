@@ -62,10 +62,6 @@ config :portal, outbound_email_adapter_configured?: true
 
 config :portal, run_manual_migrations: true
 
-config :portal, Portal.ComponentVersions,
-  firezone_releases_url: "http://localhost:3000/api/releases",
-  req_opts: [allow_private_ips: true]
-
 # A test CA run locally publishes to localhost, which SSRF protection rejects
 # everywhere else for good reason: these addresses come out of a certificate.
 config :portal, Portal.Crl.Sync, req_opts: [allow_private_ips: true]
@@ -163,6 +159,7 @@ config :portal, Oban,
        {worker_dev_schedule, Portal.Workers.CheckAccountLimits},
        {worker_dev_schedule, Portal.Workers.OutdatedGateways},
        {worker_dev_schedule, Portal.OSReleases.Sync},
+       {worker_dev_schedule, Portal.ComponentReleases.Sync},
        {worker_dev_schedule, Portal.Workers.DeleteExpiredClientTokens},
        {worker_dev_schedule, Portal.Workers.DeleteExpiredAPITokens},
        {worker_dev_schedule, Portal.Workers.DeleteExpiredOAuthAuthorizationCodes},

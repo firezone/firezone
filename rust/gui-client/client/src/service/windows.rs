@@ -31,6 +31,12 @@ use windows_service::{
 
 use client_ipc::SocketId;
 
+#[path = "windows/updates.rs"]
+mod updates;
+
+pub use updates::enable_debug_update_check;
+pub(crate) use updates::{check_for_updates, start_downloaded_update};
+
 const SERVICE_NAME: &str = "firezone_client_ipc";
 const SERVICE_TYPE: ServiceType = ServiceType::OWN_PROCESS;
 

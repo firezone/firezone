@@ -118,6 +118,10 @@ defmodule PortalAPI.Router do
       length: 16_384
   end
 
+  scope "/releases", PortalAPI do
+    get "/", ReleaseController, :index
+  end
+
   scope "/device", PortalAPI do
     pipe_through :device
 

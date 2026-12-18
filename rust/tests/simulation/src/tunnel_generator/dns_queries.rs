@@ -201,8 +201,7 @@ fn generate_query(
 
     let query_id = arb_dns_query_id(g);
     let transport = arb_dns_transport(g);
-    // Only the answers to PTR queries in the device domain depend on EDNS.
-    let edns = r_type == RecordType::PTR && dns::is_in_device_domain(&domain) && g.bool();
+    let edns = g.bool().then(|| arb_udp_payload_size(g));
 
     (
         target.client_id,
@@ -262,6 +261,17 @@ fn arb_dns_transport(g: &mut TunnelGenerator) -> DnsTransport {
         }
     } else {
         DnsTransport::Tcp
+    }
+}
+
+fn arb_udp_payload_size(g: &mut TunnelGenerator) -> u16 {
+    match g.choose_index(6) {
+        0 => 0,
+        1 => g.count(1, 511) as u16,
+        2 => 512,
+        3 => 1232,
+        4 => 4096,
+        _ => g.u16(),
     }
 }
 

@@ -854,6 +854,19 @@ checksum = "sha256:6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43
 url = "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"
 url_api = "https://api.github.com/repos/wixtoolset/wix3/releases/assets/158158052"
 
+[[tools."http:IntuneWinAppUtil"]]
+version = "1.8.7"
+backend = "http:IntuneWinAppUtil"
+specifiers = ["1.8.7"]
+
+[tools."http:IntuneWinAppUtil"."platforms.windows-arm64"]
+checksum = "sha256:c1ba45b5cb939e84af064bb7ff4b38fb3dfe33c8dc1078fd9b157672eae671f6"
+url = "https://raw.githubusercontent.com/microsoft/Microsoft-Win32-Content-Prep-Tool/1d6cfcbdf8c28edc596337031f74df951f38f718/IntuneWinAppUtil.exe"
+
+[tools."http:IntuneWinAppUtil"."platforms.windows-x64"]
+checksum = "sha256:c1ba45b5cb939e84af064bb7ff4b38fb3dfe33c8dc1078fd9b157672eae671f6"
+url = "https://raw.githubusercontent.com/microsoft/Microsoft-Win32-Content-Prep-Tool/1d6cfcbdf8c28edc596337031f74df951f38f718/IntuneWinAppUtil.exe"
+
 [[tools.java]]
 version = "openjdk-17.0.2"
 backend = "core:java"

@@ -37,6 +37,18 @@ defmodule Portal.Billing.EventHandler do
   end
 
   @doc """
+  Builds the plan attributes that the webhook of `subscription` would apply to
+  its account: limits, features and Stripe metadata. Sign-up uses them to
+  insert the account with its plan already applied.
+  """
+  @spec subscription_attrs(map()) :: {:ok, map()} | {:error, term()}
+  def subscription_attrs(subscription) do
+    with {:ok, attrs} <- build_subscription_update_attrs(subscription) do
+      {:ok, Map.drop(attrs, [:is_disabled, :disabled_reason])}
+    end
+  end
+
+  @doc """
   Runs `fun` with the current account of a Stripe customer, under the same
   lock that the events of that customer take.
   """
@@ -82,6 +94,8 @@ defmodule Portal.Billing.EventHandler do
         {:ok, event}
 
       # Retrying cannot help, so the event is acknowledged to stop Stripe redelivering it.
+      # Sign-up inserts the account with its subscription already applied, so a
+      # `customer.subscription.created` event that arrives before the account commits loses nothing.
       {:error, :account_not_found} ->
         Logger.warning("Skipping stripe event for an account that does not exist",
           event_id: event["id"],
