@@ -21,7 +21,7 @@ defmodule Portal.Workers.OutdatedGateways do
   end
 
   defp run_check do
-    latest_version = Portal.ComponentVersions.gateway_version()
+    latest_version = Portal.ComponentReleases.gateway_version()
 
     Database.all_accounts_pending_notification!()
     |> Enum.reject(&dormant?/1)

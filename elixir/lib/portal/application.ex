@@ -61,7 +61,7 @@ defmodule Portal.Application do
       Portal.Mailer.RateLimiter,
       Portal.SlugRegistry.Cache,
       Portal.FlowLogToken.AccountCache,
-      Portal.ComponentVersions,
+      Portal.ComponentReleases,
       Portal.OSReleases,
       Portal.ClockDriftAlarm,
       OpenIDConnect.Document.Cache

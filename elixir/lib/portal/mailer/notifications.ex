@@ -30,7 +30,7 @@ defmodule Portal.Mailer.Notifications do
       gateways: gateways,
       outdated_clients_url: outdated_clients_url,
       incompatible_client_count: incompatible_client_count,
-      latest_version: Portal.ComponentVersions.gateway_version(),
+      latest_version: Portal.ComponentReleases.gateway_version(),
       unsubscribe_url: unsubscribe_url(admin, :outdated_gateways)
     )
   end

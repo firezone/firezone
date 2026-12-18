@@ -232,9 +232,9 @@ defmodule PortalWeb.Policies.Postures.Checks do
     %{
       name: :client_up_to_date,
       label: "Firezone Client up to date",
-      description: "The Firezone Client runs the latest release for its platform.",
+      description: "The Firezone Client runs the latest release for its platform, or one released in the last 7 days.",
       providers: [:firezone],
-      expansion: %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest"}
+      expansion: %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest-7d"}
     },
     %{
       name: :managed,
