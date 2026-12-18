@@ -1,4 +1,4 @@
-//! Module to check the Firezone website API for new releases
+//! Module to check the Firezone API for new releases
 
 use anyhow::{Context, Result};
 use rand::RngExt as _;
@@ -8,8 +8,9 @@ use sha2::{Digest as _, Sha256};
 use std::{str::FromStr, time::Duration};
 
 const BASE_URL: &str = "https://www.firezone.dev";
+const RELEASES_URL: &str = "https://rest-api.firezone.dev/releases";
 
-/// Response from the /api/releases endpoint
+/// Response from the releases endpoint
 #[derive(Debug, Deserialize)]
 struct ApiReleasesResponse {
     gui: Version,
@@ -18,7 +19,7 @@ struct ApiReleasesResponse {
     gui_rollout: u8,
 }
 
-/// Checks the website for newer releases on a schedule.
+/// Checks for newer releases on a schedule.
 pub(crate) struct Notifier {
     fsm: Checker,
     interval: tokio::time::Interval,
@@ -62,7 +63,7 @@ impl Notifier {
         }
     }
 
-    /// Checks the website until the version to offer changes and returns it.
+    /// Checks until the version to offer changes and returns it.
     ///
     /// Skips the checks for which `checks_allowed` returns `false`.
     pub(crate) async fn next(&mut self, checks_allowed: impl Fn() -> bool) -> Option<Version> {
@@ -73,7 +74,7 @@ impl Notifier {
                     tracing::debug!("CheckNetwork");
                     match check().await {
                         Ok(response) => self.fsm.handle_check(response.gui, response.gui_rollout),
-                        Err(e) => tracing::debug!("Couldn't check website for update: {e:#}"),
+                        Err(e) => tracing::debug!("Couldn't check for update: {e:#}"),
                     }
                 }
                 Event::WaitInterval => {
@@ -118,7 +119,7 @@ struct Checker {
 
 #[derive(Debug, PartialEq)]
 enum Event {
-    /// Check the latest version from the Firezone website.
+    /// Check the latest version from the Firezone API.
     CheckNetwork,
     /// Wait approximately a day using `tokio::time::interval`.
     WaitInterval,
@@ -222,10 +223,8 @@ async fn check() -> Result<ApiReleasesResponse> {
 
     let user_agent = format!("Firezone Client/{} ({os}; {arch})", current_version()?);
 
-    let api_url = format!("{BASE_URL}/api/releases");
-
     let response = client
-        .get(&api_url)
+        .get(RELEASES_URL)
         .header("User-Agent", &user_agent)
         .header("Accept", "application/json")
         .send()
@@ -234,13 +233,13 @@ async fn check() -> Result<ApiReleasesResponse> {
     let response_status = response.status();
 
     if !response_status.is_success() {
-        anyhow::bail!("HTTP status: {response_status} from API URL `{api_url}`");
+        anyhow::bail!("HTTP status: {response_status} from API URL `{RELEASES_URL}`");
     }
 
     let api_response: ApiReleasesResponse = response
         .json()
         .await
-        .context("Failed to parse JSON response from /api/releases")?;
+        .context("Failed to parse JSON response from releases endpoint")?;
     tracing::debug!(version = %api_response.gui, rollout = %api_response.gui_rollout, "Latest GUI version from API");
 
     Ok(api_response)
@@ -336,7 +335,7 @@ mod tests {
         assert_eq!(fsm.poll(), Event::WaitRandom);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
 
-        // The website may advertise an older release than ours, e.g. right after we shipped a new one; don't notify.
+        // The API may advertise an older release than ours, e.g. right after we shipped a new one; don't notify.
         fsm.handle_check(v(1, 0, 0), 100);
         assert_eq!(fsm.poll(), Event::WaitInterval);
     }
