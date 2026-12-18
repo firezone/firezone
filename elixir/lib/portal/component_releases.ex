@@ -86,9 +86,9 @@ defmodule Portal.ComponentReleases do
     |> JSON.encode!()
   end
 
-  @doc "Replaces the stored releases of every component that has one in `rows`."
-  @spec replace([map()]) :: {:ok, {non_neg_integer(), nil}} | {:error, term()}
-  def replace(rows), do: Database.replace(rows)
+  @doc "Stores new releases and updates the publication time of stored ones."
+  @spec upsert([map()]) :: {non_neg_integer(), nil}
+  def upsert(rows), do: Database.upsert(rows)
 
   def gateway_version do
     component_version(:gateway)
@@ -165,16 +165,24 @@ defmodule Portal.ComponentReleases do
       |> Safe.all()
     end
 
-    def replace(rows) do
-      components = rows |> Enum.map(& &1.component) |> Enum.uniq()
+    def upsert(rows) do
+      Safe.unscoped()
+      |> Safe.insert_all(ComponentRelease, rows,
+        on_conflict: changed_release(),
+        conflict_target: [:component, :version]
+      )
+    end
 
-      Safe.transaction(Safe.unscoped(), fn ->
-        from(r in ComponentRelease, where: r.component in ^components)
-        |> Safe.unscoped()
-        |> Safe.delete_all()
-
-        {:ok, Safe.unscoped() |> Safe.insert_all(ComponentRelease, rows)}
-      end)
+    defp changed_release do
+      from(r in ComponentRelease,
+        where: r.available_since != fragment("EXCLUDED.available_since"),
+        update: [
+          set: [
+            available_since: fragment("EXCLUDED.available_since"),
+            updated_at: fragment("EXCLUDED.updated_at")
+          ]
+        ]
+      )
     end
   end
 end

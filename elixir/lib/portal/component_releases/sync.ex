@@ -47,7 +47,7 @@ defmodule Portal.ComponentReleases.Sync do
             }
           end
 
-        {:ok, _result} = ComponentReleases.replace(rows)
+        {_count, nil} = ComponentReleases.upsert(rows)
         ComponentReleases.reload()
 
       {:ok, %Req.Response{status: status, body: body}} ->
