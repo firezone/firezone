@@ -9,7 +9,7 @@ defmodule Portal.ComponentReleases do
   `Portal.TableCache` with the newest version of each component. Until the
   table has rows for a component, its version comes from config.
 
-  The newest `gui` release rolls out to #{inspect(@rollout_steps)} percent of
+  The newest `gui` and `gateway` releases roll out to #{inspect(@rollout_steps)} percent of
   devices, one step per day of active rollout. Time spent paused does not
   count, so a paused rollout stays at its current step. Each release has its
   own rollout, stored on its row as the start of its rollout clock and the
@@ -23,24 +23,27 @@ defmodule Portal.ComponentReleases do
 
   @cache __MODULE__.Cache
   @components ~w[apple android gui headless gateway]a
+  @rollout_components ~w[gui gateway]a
 
   def child_spec(_opts), do: TableCache.child_spec(name: @cache, table: "component_releases")
 
   @doc """
   The JSON body of `GET /releases`: the newest version of each component, and
-  the percentage of GUI Clients that should update to the newest `gui` version.
+  the percentage of GUI Clients and Gateways that should update to their newest
+  version.
   """
   @spec latest_json() :: binary()
   def latest_json do
-    %{versions: versions, gui: gui} = cached()
+    %{versions: versions, rollouts: rollouts} = cached()
+    now = DateTime.utc_now()
 
-    gui_rollout =
-      case gui do
-        nil -> 0
-        release -> rollout_at(release, DateTime.utc_now()).percent
-      end
-
-    versions |> Map.put(:gui_rollout, gui_rollout) |> JSON.encode!()
+    rollouts
+    |> Map.new(fn
+      {component, nil} -> {:"#{component}_rollout", 0}
+      {component, release} -> {:"#{component}_rollout", rollout_at(release, now).percent}
+    end)
+    |> Map.merge(versions)
+    |> JSON.encode!()
   end
 
   @doc "Stores new releases and updates the publication time of stored ones."
@@ -166,7 +169,8 @@ defmodule Portal.ComponentReleases do
     stored = Database.list()
     releases = Enum.group_by(stored, & &1.component, &{&1.version, &1.available_since})
     versions = Map.new(@components, &{&1, version(releases, &1, nil)})
-    %{releases: releases, versions: versions, gui: newest_release(stored, :gui)}
+    rollouts = Map.new(@rollout_components, &{&1, newest_release(stored, &1)})
+    %{releases: releases, versions: versions, rollouts: rollouts}
   end
 
   defp version(releases, component, released_before) do
