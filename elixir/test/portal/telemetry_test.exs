@@ -89,6 +89,14 @@ defmodule Portal.TelemetryTest do
 
   describe "emit_relay_metrics/0" do
     test "emits the online relay count" do
+      Portal.Config.put_env_override(
+        :portal,
+        :relay_presence_topic,
+        "presences:relays:#{inspect(make_ref())}"
+      )
+
+      Portal.RelayFixtures.connect_relay()
+
       test_pid = self()
       handler_id = "test-relays-#{System.unique_integer([:positive])}"
 
@@ -103,8 +111,7 @@ defmodule Portal.TelemetryTest do
 
       try do
         assert Portal.Telemetry.emit_relay_metrics() == :ok
-        assert_receive {:relays, %{online_relays_count: relays}}
-        assert is_integer(relays)
+        assert_receive {:relays, %{online_relays_count: 1}}
       after
         :telemetry.detach(handler_id)
       end
