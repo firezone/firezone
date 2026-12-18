@@ -45,7 +45,7 @@
       let start = try #require(app.tunnel.starts.last)
       #expect(start["authentication"] as? String == "tokenAndCertificate")
       #expect(start["token"] == nil)
-      #expect(app.tunnel.savedToken?.description == Self.token)
+      #expect(app.tunnel.token?.description == Self.token)
       try await waitUntil { app.store.vpnStatus == .connected }
     }
 
@@ -61,7 +61,7 @@
 
       try await app.store.signIn(token: Self.token, signInSettings: captured)
 
-      #expect(app.tunnel.savedToken?.signInSettings == captured)
+      #expect(app.tunnel.token?.signInSettings == captured)
       #expect(configuration.signedInWith == captured)
       #expect(configuration.signInSettings.apiURL == "wss://next.example.com")
       #expect(
@@ -249,7 +249,7 @@
         return false
       }
       #expect(toldTheTunnel)
-      #expect(app.tunnel.savedToken == nil)
+      #expect(app.tunnel.token == nil)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
     }

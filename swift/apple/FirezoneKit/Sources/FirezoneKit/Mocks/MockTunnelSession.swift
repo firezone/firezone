@@ -32,11 +32,10 @@
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
 
+    /// The token the provider would load from the keychain.
+    var token: Token?
     /// The options of every start, cycle starts included.
     private(set) var starts: [[String: Any]] = []
-    #if os(macOS)
-      private(set) var savedToken: Token?
-    #endif
     private(set) var messages: [ProviderMessage] = []
     private var lastDisconnectError: (any Error)?
     private var statusObservers: [AsyncStream<NEVPNStatus>.Continuation] = []
@@ -88,11 +87,6 @@
     func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
       completionHandler(lastDisconnectError)
     }
-
-    #if os(macOS)
-      func saveToken(_ token: Token) throws { savedToken = token }
-      func deleteToken() throws { savedToken = nil }
-    #endif
 
     func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
       let message: ProviderMessage

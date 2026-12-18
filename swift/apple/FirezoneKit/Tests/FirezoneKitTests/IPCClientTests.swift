@@ -17,9 +17,6 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
   private(set) var startTunnelCallCount = 0
   private(set) var stopTunnelCallCount = 0
   private(set) var sentMessages: [ProviderMessage] = []
-  #if os(macOS)
-    private(set) var savedToken: Token?
-  #endif
   private let responseData: Data?
 
   init(status: NEVPNStatus, responseData: Data? = nil) {
@@ -54,42 +51,21 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
   func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
     completionHandler(nil)
   }
-
-  #if os(macOS)
-    func saveToken(_ token: Token) throws { savedToken = token }
-    func deleteToken() throws { savedToken = nil }
-  #endif
 }
 
 @Suite("IPCClient")
 @MainActor
 struct IPCClientTests {
-  @Test("A token start carries the token and optional certificate")
-  func tokenStartPayload() throws {
+  @Test("A start carries the optional certificate and no token")
+  func startPayload() throws {
     let session = RecordingTunnelSession(status: .disconnected)
     let reference = Data([0xAA, 0xBB])
-    let signInSettings = SignInSettings(
-      accountSlug: "acme", authURL: "https://auth.example.com", apiURL: "wss://api.example.com")
 
-    try IPCClient.start(
-      session: session,
-      token: "the-token",
-      signInSettings: signInSettings,
-      identityReference: reference
-    )
+    try IPCClient.start(session: session, identityReference: reference)
 
     #expect(session.startTunnelOptions?["authentication"] as? String == "tokenAndCertificate")
     #expect(session.startTunnelOptions?["identityReference"] as? Data == reference)
-    #if os(macOS)
-      #expect(session.startTunnelOptions?["token"] == nil)
-      #expect(session.savedToken?.description == "the-token")
-      #expect(session.savedToken?.signInSettings == signInSettings)
-    #else
-      #expect(session.startTunnelOptions?["token"] as? String == "the-token")
-      let settingsData = try #require(session.startTunnelOptions?["signInSettings"] as? Data)
-      #expect(
-        try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == signInSettings)
-    #endif
+    #expect(session.startTunnelOptions?["token"] == nil)
   }
 
   @Test("Polling decodes state and notifications from one response")

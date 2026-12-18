@@ -109,6 +109,9 @@ public final class Store: ObservableObject {
   /// The app-side log directory; nil when the app group container is unavailable.
   private let logDirectory: URL?
 
+  /// Keeps the signed-in user's token where the tunnel loads it from; `nil` deletes it.
+  private let saveToken: @MainActor (Token?) throws -> Void
+
   // Task consuming VPN status updates; its presence means observers are active.
   private var vpnStatusTask: CancellableTask?
 
@@ -122,7 +125,8 @@ public final class Store: ObservableObject {
       x509CertificateSource: X509CertificateSource? = nil,
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
-      userDefaults: UserDefaults = .standard
+      userDefaults: UserDefaults = .standard,
+      saveToken: @escaping @MainActor (Token?) throws -> Void = Token.saveForUser
     ) {
       let sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
@@ -141,6 +145,7 @@ public final class Store: ObservableObject {
       self.x509CertificateSource = x509CertificateSource
       self.logDirectory = logDirectory
       self.userDefaults = userDefaults
+      self.saveToken = saveToken
       self.favorites = Favorites(userDefaults: userDefaults)
       self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
       self.postInit()
@@ -153,7 +158,8 @@ public final class Store: ObservableObject {
       x509CertificateSource: X509CertificateSource? = nil,
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
-      userDefaults: UserDefaults = .standard
+      userDefaults: UserDefaults = .standard,
+      saveToken: @escaping @MainActor (Token?) throws -> Void = Token.saveForUser
     ) {
       self.configuration = configuration ?? Configuration.shared
       self.sessionNotification =
@@ -162,6 +168,7 @@ public final class Store: ObservableObject {
       self.x509CertificateSource = x509CertificateSource
       self.logDirectory = logDirectory
       self.userDefaults = userDefaults
+      self.saveToken = saveToken
       self.favorites = Favorites(userDefaults: userDefaults)
       self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
       self.postInit()
@@ -487,8 +494,6 @@ public final class Store: ObservableObject {
           do {
             try IPCClient.start(
               session: session,
-              token: nil,
-              signInSettings: nil,
               identityReference: identityReference()
             )
           } catch { Log.error(error) }
@@ -550,8 +555,6 @@ public final class Store: ObservableObject {
 
       try IPCClient.start(
         session: session,
-        token: nil,
-        signInSettings: nil,
         identityReference: identityReference()
       )
     }
@@ -702,16 +705,14 @@ public final class Store: ObservableObject {
     shownAlertIds.removeAll()
     userDefaults.removeObject(forKey: "shownAlertIds")
 
-    // Bring the tunnel up and send it a token to start
     guard let session = try manager().session() else {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
-    try IPCClient.start(
-      session: session,
-      token: token,
-      signInSettings: signInSettings,
-      identityReference: identityReference()
-    )
+    if var token = Token(token) {
+      token.signInSettings = signInSettings
+      try saveToken(token)
+    }
+    try IPCClient.start(session: session, identityReference: identityReference())
 
     configuration.signedInWith = signInSettings
   }
@@ -743,6 +744,7 @@ public final class Store: ObservableObject {
     guard let session = try manager().session() else {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
+    try saveToken(nil)
     try await IPCClient.signOut(session: session)
 
     configuration.signedInWith = nil

@@ -106,49 +106,52 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
   }
 }
 
-#if os(macOS)
-  /// On macOS, the token lives in the keychain of the macOS user who signed in, where the
-  /// app and the keychain agent share it through the app group. `save()`, `load()` and
-  /// `delete()` reach the machine-wide item older versions kept in the System keychain.
-  extension Token {
-    private static var userQuery: [CFString: Any] {
-      query.merging([
-        kSecClass: kSecClassGenericPassword,
-        kSecUseDataProtectionKeychain: true,
-        kSecAttrAccessGroup: BundleHelper.appGroupId,
-      ]) { (_, new) in new }
+/// The token of the signed-in user, in the keychain access group named after the app group:
+/// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
+/// keychain agent of the same macOS user. `save()`, `load()` and `delete()` reach the item
+/// of older versions: in the System keychain on macOS, in the tunnel's own group on iOS.
+extension Token {
+  private static var userQuery: [CFString: Any] {
+    query.merging([
+      kSecClass: kSecClassGenericPassword,
+      kSecUseDataProtectionKeychain: true,
+      kSecAttrAccessGroup: BundleHelper.appGroupId,
+    ]) { (_, new) in new }
+  }
+
+  /// Replaces the signed-in user's token with `token`, or deletes it for `nil`.
+  public static func saveForUser(_ token: Token?) throws {
+    try deleteForUser()
+    guard let token else { return }
+
+    var query = userQuery
+    query[kSecValueData] = token.data
+    query[kSecAttrGeneric] = try token.signInSettings.map {
+      try PropertyListEncoder().encode($0)
     }
-
-    public func saveForUser() throws {
-      try Token.deleteForUser()
-
-      var query = Token.userQuery
-      query[kSecValueData] = data
-      query[kSecAttrGeneric] = try signInSettings.map { try PropertyListEncoder().encode($0) }
-      let status = SecItemAdd(query as CFDictionary, nil)
-      guard status == errSecSuccess else {
-        throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
-      }
-    }
-
-    public static func loadForUser() throws -> Token? {
-      var query = userQuery
-      query[kSecReturnData] = true
-      query[kSecReturnAttributes] = true
-      var result: CFTypeRef?
-      let status = SecItemCopyMatching(query as CFDictionary, &result)
-      if status == errSecItemNotFound { return nil }
-      guard status == errSecSuccess, let attributes = result as? [String: Any] else {
-        throw KeychainError.appleSecError(call: "SecItemCopyMatching", status: status)
-      }
-      return try Token(keychainAttributes: attributes)
-    }
-
-    public static func deleteForUser() throws {
-      let status = SecItemDelete(userQuery as CFDictionary)
-      guard status == errSecSuccess || status == errSecItemNotFound else {
-        throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
-      }
+    let status = SecItemAdd(query as CFDictionary, nil)
+    guard status == errSecSuccess else {
+      throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
     }
   }
-#endif
+
+  public static func loadForUser() throws -> Token? {
+    var query = userQuery
+    query[kSecReturnData] = true
+    query[kSecReturnAttributes] = true
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let attributes = result as? [String: Any] else {
+      throw KeychainError.appleSecError(call: "SecItemCopyMatching", status: status)
+    }
+    return try Token(keychainAttributes: attributes)
+  }
+
+  public static func deleteForUser() throws {
+    let status = SecItemDelete(userQuery as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
+    }
+  }
+}

@@ -81,21 +81,13 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
     Log.info("Starting tunnel - Version: \(version), Build: \(build)")
 
-    // Extract token from options before any async work. On macOS, the token comes from
-    // the keychain of the user on the console instead.
-    #if os(iOS)
-      let passedToken = options?["token"] as? String
-    #else
-      let passedToken: String? = nil
-    #endif
-
     // The profile's own identity reference, the fallback when the app pinned none.
     let profileIdentityReference =
       (protocolConfiguration as? NETunnelProviderProtocol)?.identityReference
 
     // The token loads synchronously, from the keychain or the keychain agent. Every
     // session requires one, including starts initiated by the system or an older app.
-    guard case (var token, let isLegacy)? = loadToken(passedToken: passedToken) else {
+    guard case (var token, let isLegacy)? = loadToken() else {
       completionHandler(PacketTunnelProviderError.credentialNotConfigured)
       return
     }
@@ -108,9 +100,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         + (identityReference.map { "will be presented (\($0.count) bytes)" }
           ?? "will not be presented"))
 
-    // Save new tokens, legacy tokens and tokens without settings only after the portal
-    // accepts them.
-    let needsTokenSave = passedToken != nil || isLegacy || token.signInSettings == nil
+    // Save legacy tokens and tokens without settings only after the portal accepts them.
+    let needsTokenSave = isLegacy || token.signInSettings == nil
 
     // The firezone id should be initialized by now
     guard let rawId = defaults.string(forKey: "firezoneId")
@@ -132,8 +123,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     do {
       if let savedSettings = token.signInSettings {
         signInSettings = savedSettings
-      } else if passedToken != nil, let data = options?["signInSettings"] as? Data {
-        signInSettings = try PropertyListDecoder().decode(SignInSettings.self, from: data)
       } else {
         signInSettings = SignInSettings(
           accountSlug: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.accountSlug)
@@ -219,36 +208,32 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
   }
 
-  #if os(iOS)
-    /// Loads the token from passed value or Keychain.
-    private func loadToken(passedToken: String?) -> (Token, isLegacy: Bool)? {
-      if let token = Token(passedToken) { return (token, false) }
-
-      do { return try Token.load().map { ($0, false) } } catch { Log.error(error) }
+  /// Loads the signed-in user's token: on iOS from the keychain group shared with the app,
+  /// on macOS through the keychain agent of the user on the console. Without one, the
+  /// token of older versions is taken over.
+  private func loadToken() -> (Token, isLegacy: Bool)? {
+    do {
+      #if os(macOS)
+        let token = try keychainAgents.activeToken()
+      #else
+        let token = try Token.loadForUser()
+      #endif
+      if let token { return (token, false) }
+      return try Token.load().map { ($0, true) }
+    } catch {
+      Log.warning("No token for the signed-in user: \(error)")
       return nil
     }
+  }
 
-    private func deleteToken() {
-      do { try Token.delete() } catch { Log.error(error) }
-    }
-  #else
-    /// Asks the keychain agent of the user on the console for their token. If they have
-    /// none, they take over the machine-wide token of older versions.
-    private func loadToken(passedToken _: String?) -> (Token, isLegacy: Bool)? {
-      do {
-        if let token = try keychainAgents.activeToken() { return (token, false) }
-        return try Token.load().map { ($0, true) }
-      } catch {
-        Log.warning("No token for the user on the console: \(error)")
-        return nil
-      }
-    }
-
-    private func deleteToken() {
+  private func deleteToken() {
+    #if os(macOS)
       do { try keychainAgents.deleteActiveToken() } catch { Log.error(error) }
-      do { try Token.delete() } catch { Log.error(error) }
-    }
-  #endif
+    #else
+      do { try Token.deleteForUser() } catch { Log.error(error) }
+    #endif
+    do { try Token.delete() } catch { Log.error(error) }
+  }
 
   private func loadProviderConfiguration() throws -> [String: String] {
     guard let protocolConfiguration = protocolConfiguration as? NETunnelProviderProtocol
@@ -390,8 +375,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler?(nil)
 
       case .signOut:
-        // On macOS, the app deletes the user's token itself; this removes the machine-wide
-        // token of older versions.
+        // The app deletes the user's token itself; this removes the token of older versions.
         do { try Token.delete() } catch { Log.error(error) }
         completionHandler?(nil)
       case .pollUpdates(let request):
@@ -586,24 +570,20 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     defaults.set(FirezoneId.generate().uuid, forKey: key)
   }
 
-  #if os(macOS)
-    /// Saves to the keychain of the user on the console, who from then on owns any
-    /// machine-wide token of older versions.
-    private static func handleTokenSave(_ token: Token) {
-      do {
+  /// Saves the token as the signed-in user's, who from then on owns any token of older
+  /// versions.
+  private static func handleTokenSave(_ token: Token) {
+    do {
+      #if os(macOS)
         try keychainAgents.saveActiveToken(token)
-        try Token.delete()
-      } catch {
-        Log.error(error)
-      }
+      #else
+        try Token.saveForUser(token)
+      #endif
+      try Token.delete()
+    } catch {
+      Log.error(error)
     }
-  #endif
-
-  #if os(iOS)
-    private static func handleTokenSave(_ token: Token) {
-      do { try token.save() } catch { Log.error(error) }
-    }
-  #endif
+  }
 
   /// Handle commands from the Adapter via channel.
   ///
