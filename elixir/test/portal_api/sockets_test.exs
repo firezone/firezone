@@ -5,25 +5,6 @@ defmodule PortalAPI.SocketsTest do
 
   alias PortalAPI.Sockets
 
-  describe "socket_versions/0" do
-    test "maps every mounted socket to its type and version" do
-      assert PortalAPI.Sockets.socket_versions() == %{
-               PortalAPI.Client.Socket => {"client", "1"},
-               PortalAPI.Client.V2.Socket => {"client", "2"},
-               PortalAPI.Client.V3.Socket => {"client", "3"},
-               PortalAPI.Client.V4.Socket => {"client", "4"},
-               PortalAPI.Client.V5.Socket => {"client", "5"},
-               PortalAPI.Gateway.Socket => {"gateway", "1"},
-               PortalAPI.Gateway.V2.Socket => {"gateway", "2"},
-               PortalAPI.Gateway.V3.Socket => {"gateway", "3"},
-               PortalAPI.Gateway.V4.Socket => {"gateway", "4"},
-               PortalAPI.Device.Socket => {"device", "6"},
-               PortalAPI.Relay.Socket => {"relay", "1"},
-               PortalAPI.Relay.V2.Socket => {"relay", "2"}
-             }
-    end
-  end
-
   describe "protocol_version/1" do
     test "is the version in the path of every client and gateway socket" do
       for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),

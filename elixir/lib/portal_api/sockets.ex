@@ -20,32 +20,6 @@ defmodule PortalAPI.Sockets do
   }
 
   @doc """
-  Returns the number of connected sockets for every known socket type and version.
-  """
-  def connected_counts do
-    for {handler, {type, version}} <- socket_versions() do
-      {type, version, length(PortalAPI.Sockets.Connection.connections(handler))}
-    end
-  end
-
-  @doc """
-  Maps every socket handler mounted on `PortalAPI.Endpoint` to its type and
-  version, derived from its path: `/client/v4` is `{"client", "4"}` and an
-  unversioned path such as `/relay` is version 1.
-  """
-  def socket_versions do
-    Map.new(PortalAPI.Endpoint.__sockets__(), fn {path, handler, _opts} ->
-      key =
-        case String.split(path, "/", trim: true) do
-          [type] -> {type, "1"}
-          [type, "v" <> version] -> {type, version}
-        end
-
-      {handler, key}
-    end)
-  end
-
-  @doc """
   Returns the protocol version of a socket or channel module: the `N` of
   its `VN` segment, or 1 for the unversioned module.
   """

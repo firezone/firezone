@@ -9,8 +9,6 @@ defmodule PortalAPI.Client.V4.Channel do
 
   @impl true
   def join("client", _payload, socket) do
-    :ok = PortalAPI.Sockets.Connection.register(socket.handler)
-
     {:ok,
      socket
      |> assign(:protocol_version, PortalAPI.Sockets.protocol_version(__MODULE__))

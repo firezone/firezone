@@ -52,7 +52,6 @@ defmodule PortalAPI.Device.V6.Channel do
 
   @impl true
   def join("device", _payload, socket) do
-    :ok = PortalAPI.Sockets.Connection.register(socket.handler)
     send(self(), :after_join)
 
     {:ok,

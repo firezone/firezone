@@ -13,7 +13,6 @@ defmodule PortalAPI.Relay.Channel do
       )
       |> Protocol.start()
 
-    :ok = PortalAPI.Sockets.Connection.register(socket.handler)
     {:ok, socket}
   end
 
