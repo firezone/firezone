@@ -30,7 +30,8 @@ defmodule Portal.ComponentReleases do
   @doc """
   The JSON body of `GET /releases`: the newest version of each component, and
   the percentage of GUI Clients and Gateways that should update to their newest
-  version.
+  version. Every value is a string, because Apple Clients decode the body as a
+  map of strings.
   """
   @spec latest_json() :: binary()
   def latest_json do
