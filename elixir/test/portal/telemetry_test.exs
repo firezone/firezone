@@ -416,7 +416,10 @@ defmodule Portal.TelemetryTest do
     test "page view counters accept a signed-in socket" do
       socket = %{view: PortalWeb.Sites, assigns: %{subject: subject(Ecto.UUID.generate())}}
 
-      for event <- [[:phoenix, :live_view, :mount, :stop], [:phoenix, :live_view, :handle_params, :stop]] do
+      for event <- [
+            [:phoenix, :live_view, :mount, :stop],
+            [:phoenix, :live_view, :handle_params, :stop]
+          ] do
         assert :ok =
                  Portal.Telemetry.handle_liveview_lifecycle_metric(
                    event,
@@ -432,7 +435,12 @@ defmodule Portal.TelemetryTest do
     for kind <- [:mount, :handle_params] do
       test "puts the account on the #{kind} counter but not its histogram" do
         account_id = Ecto.UUID.generate()
-        socket = %{view: PortalWeb.Sites, transport_pid: self(), assigns: %{subject: subject(account_id)}}
+
+        socket = %{
+          view: PortalWeb.Sites,
+          transport_pid: self(),
+          assigns: %{subject: subject(account_id)}
+        }
 
         assert Portal.Telemetry.liveview_metric_attributes(
                  [:phoenix, :live_view, unquote(kind), :stop],
@@ -473,11 +481,20 @@ defmodule Portal.TelemetryTest do
     end
 
     test "puts the tab on a LiveView event" do
-      attrs = %{"live_view" => "PortalWeb.Actors", "event" => "change_tab", "node_name" => "test", "tab" => "groups"}
+      attrs = %{
+        "live_view" => "PortalWeb.Actors",
+        "event" => "change_tab",
+        "node_name" => "test",
+        "tab" => "groups"
+      }
 
       assert Portal.Telemetry.liveview_metric_attributes(
                [:phoenix, :live_view, :handle_event, :stop],
-               %{socket: %{view: PortalWeb.Actors}, event: "change_tab", params: %{"tab" => "groups"}},
+               %{
+                 socket: %{view: PortalWeb.Actors},
+                 event: "change_tab",
+                 params: %{"tab" => "groups"}
+               },
                @config
              ) == %{counter: attrs, histogram: attrs}
     end
@@ -492,7 +509,11 @@ defmodule Portal.TelemetryTest do
 
       assert Portal.Telemetry.liveview_metric_attributes(
                [:phoenix, :live_component, :handle_event, :stop],
-               %{component: PortalWeb.GettingStarted, event: "client_tab", params: %{"tab" => "macos"}},
+               %{
+                 component: PortalWeb.GettingStarted,
+                 event: "client_tab",
+                 params: %{"tab" => "macos"}
+               },
                @config
              ) == %{counter: attrs, histogram: attrs}
     end
@@ -536,7 +557,11 @@ defmodule Portal.TelemetryTest do
                Portal.Telemetry.handle_liveview_event_metric(
                  [:phoenix, :live_view, :handle_event, :stop],
                  %{duration: 1_000},
-                 %{socket: %{view: PortalWeb.Actors}, event: "change_tab", params: %{"tab" => "groups"}},
+                 %{
+                   socket: %{view: PortalWeb.Actors},
+                   event: "change_tab",
+                   params: %{"tab" => "groups"}
+                 },
                  @config
                )
 
@@ -544,7 +569,11 @@ defmodule Portal.TelemetryTest do
                Portal.Telemetry.handle_liveview_event_metric(
                  [:phoenix, :live_component, :handle_event, :stop],
                  %{duration: 1_000},
-                 %{component: PortalWeb.GettingStarted, event: "client_tab", params: %{"tab" => "macos"}},
+                 %{
+                   component: PortalWeb.GettingStarted,
+                   event: "client_tab",
+                   params: %{"tab" => "macos"}
+                 },
                  @config
                )
     end
@@ -557,8 +586,14 @@ defmodule Portal.TelemetryTest do
 
     test "records an unknown or non-string tab as other" do
       assert Portal.Telemetry.event_tab_attributes(%{"tab" => "<script>"}) == %{"tab" => "other"}
-      assert Portal.Telemetry.event_tab_attributes(%{"tab" => String.duplicate("a", 500)}) == %{"tab" => "other"}
-      assert Portal.Telemetry.event_tab_attributes(%{"tab" => %{"nested" => "groups"}}) == %{"tab" => "other"}
+
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => String.duplicate("a", 500)}) == %{
+               "tab" => "other"
+             }
+
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => %{"nested" => "groups"}}) == %{
+               "tab" => "other"
+             }
     end
 
     test "adds nothing when the event has no tab" do
@@ -574,7 +609,9 @@ defmodule Portal.TelemetryTest do
         Path.expand("../../lib/portal_web/**/*.ex", __DIR__)
         |> Path.wildcard()
         |> Enum.flat_map(fn path ->
-          Regex.scan(~r/(?:phx-value-tab|\btab)="([^"]+)"/, File.read!(path), capture: :all_but_first)
+          Regex.scan(~r/(?:phx-value-tab|\btab)="([^"]+)"/, File.read!(path),
+            capture: :all_but_first
+          )
         end)
         |> List.flatten()
         |> Enum.uniq()

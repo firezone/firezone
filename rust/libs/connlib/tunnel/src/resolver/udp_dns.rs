@@ -103,7 +103,10 @@ mod tests {
 
         for response in [spoofed_response(&upstream_query), answer] {
             server
-                .send_to(&response.into_bytes(u16::MAX), client)
+                .send_to(
+                    &response.into_udp_bytes(upstream_query.max_udp_response_len()),
+                    client,
+                )
                 .await
                 .unwrap();
         }

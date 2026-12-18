@@ -329,8 +329,8 @@ defmodule Portal.Crypto.X509 do
   def public_key_info(
         {:OTPCertificate,
          {:OTPTBSCertificate, _version, _serial, _signature, _issuer, _validity, _subject,
-          {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, alg_oid, alg_params}, key},
-          _issuer_id, _subject_id, _extensions}, _sig_alg, _sig}
+          {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, alg_oid, alg_params}, key}, _issuer_id,
+          _subject_id, _extensions}, _sig_alg, _sig}
       ) do
     describe_public_key(alg_oid, alg_params, key)
   end
@@ -504,8 +504,8 @@ defmodule Portal.Crypto.X509 do
   def subject_public_key(
         {:OTPCertificate,
          {:OTPTBSCertificate, _version, _serial, _signature, _issuer, _validity, _subject,
-          {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, alg_oid, alg_params}, key},
-          _issuer_id, _subject_id, _extensions}, _sig_alg, _sig}
+          {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, alg_oid, alg_params}, key}, _issuer_id,
+          _subject_id, _extensions}, _sig_alg, _sig}
       ) do
     case alg_oid do
       @ec_public_key_oid -> {:ok, {key, alg_params}}
@@ -742,7 +742,9 @@ defmodule Portal.Crypto.X509 do
 
   defp format_general_name({:dNSName, value}), do: "DNS:#{List.to_string(value)}"
   defp format_general_name({:rfc822Name, value}), do: "email:#{List.to_string(value)}"
-  defp format_general_name({:uniformResourceIdentifier, value}), do: "URI:#{List.to_string(value)}"
+
+  defp format_general_name({:uniformResourceIdentifier, value}),
+    do: "URI:#{List.to_string(value)}"
 
   defp format_general_name({:iPAddress, <<a, b, c, d>>}) do
     "IP:" <> List.to_string(:inet.ntoa({a, b, c, d}))
@@ -802,8 +804,7 @@ defmodule Portal.Crypto.X509 do
     year = normalize_year(String.to_integer(year_str), year_digits)
 
     case rest do
-      <<month::binary-2, day::binary-2, hour::binary-2, minute::binary-2, second::binary-2,
-        "Z">> ->
+      <<month::binary-2, day::binary-2, hour::binary-2, minute::binary-2, second::binary-2, "Z">> ->
         DateTime.new!(
           Date.new!(year, String.to_integer(month), String.to_integer(day)),
           Time.new!(String.to_integer(hour), String.to_integer(minute), String.to_integer(second))
@@ -947,8 +948,8 @@ defmodule Portal.Crypto.X509 do
 
   defp decode_issuing_distribution_point(value) do
     {:IssuingDistributionPoint, distribution_point, _only_user_certs, only_ca_certs,
-     only_some_reasons, indirect,
-     only_attribute_certs} = decode_extension(:IssuingDistributionPoint, value)
+     only_some_reasons, indirect, only_attribute_certs} =
+      decode_extension(:IssuingDistributionPoint, value)
 
     excludes =
       [
@@ -963,7 +964,9 @@ defmodule Portal.Crypto.X509 do
     %{excludes: excludes, distribution_points: distribution_point_uris(distribution_point)}
   end
 
-  defp decode_extension(type, value) when is_binary(value), do: :public_key.der_decode(type, value)
+  defp decode_extension(type, value) when is_binary(value),
+    do: :public_key.der_decode(type, value)
+
   defp decode_extension(_type, value), do: value
 
   defp distribution_point_uris({:fullName, names}) do

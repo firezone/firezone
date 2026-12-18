@@ -264,7 +264,9 @@ defmodule Portal.Okta.WebhookSyncTest do
   describe "group events" do
     test "renames a tracked group and resyncs its members",
          %{account: account, directory: directory, base_directory: base_directory} = ctx do
-      group = group_fixture(account: account, directory: base_directory, idp_id: "group-1", name: "Old")
+      group =
+        group_fixture(account: account, directory: base_directory, idp_id: "group-1", name: "Old")
+
       alice = directory_identity_fixture(directory: ctx.directory, idp_id: "user-alice")
       carol = directory_identity_fixture(directory: ctx.directory, idp_id: "user-carol")
       carol_actor = Actor |> Repo.get_by!(id: carol.actor_id) |> Repo.preload(:account)
@@ -399,40 +401,46 @@ defmodule Portal.Okta.WebhookSyncTest do
     refute Portal.Repo.get_by(ExternalIdentity, idp_id: "user-1")
   end
 
-    test "ignores jobs that name no user or group", %{directory: directory} do
-      args = %{account_id: directory.account_id, directory_id: directory.id, resource: "app", resource_id: "app-1"}
+  test "ignores jobs that name no user or group", %{directory: directory} do
+    args = %{
+      account_id: directory.account_id,
+      directory_id: directory.id,
+      resource: "app",
+      resource_id: "app-1"
+    }
 
-      assert :ok = perform_job(WebhookSync, args)
-      assert :ok = perform_job(WebhookSync, %{})
+    assert :ok = perform_job(WebhookSync, args)
+    assert :ok = perform_job(WebhookSync, %{})
+  end
+
+  for {step, failing, kind} <- [
+        {:get_user, ["users", "user-1"], :transport},
+        {:get_group, ["groups", "group-1"], :status},
+        {:get_group, ["groups", "group-1"], :transport},
+        {:list_user_apps, ["apps"], :status},
+        {:list_user_apps, ["apps"], :transport},
+        {:list_group_apps, ["groups", "group-1", "apps"], :status},
+        {:list_group_apps, ["groups", "group-1", "apps"], :transport},
+        {:stream_user_groups, ["users", "user-1", "groups"], :status},
+        {:stream_user_groups, ["users", "user-1", "groups"], :malformed}
+      ] do
+    test "fails on a #{kind} error from #{step}", %{directory: directory} do
+      stub_failure(unquote(failing), unquote(kind))
+
+      args =
+        if unquote(step) in [:get_group, :list_group_apps] do
+          group_args(directory, "group-1")
+        else
+          user_args(directory, "user-1")
+        end
+
+      error = assert_raise(Portal.Okta.SyncError, fn -> perform_job(WebhookSync, args) end)
+      assert error.step == unquote(step)
     end
+  end
 
-    for {step, failing, kind} <- [
-          {:get_user, ["users", "user-1"], :transport},
-          {:get_group, ["groups", "group-1"], :status},
-          {:get_group, ["groups", "group-1"], :transport},
-          {:list_user_apps, ["apps"], :status},
-          {:list_user_apps, ["apps"], :transport},
-          {:list_group_apps, ["groups", "group-1", "apps"], :status},
-          {:list_group_apps, ["groups", "group-1", "apps"], :transport},
-          {:stream_user_groups, ["users", "user-1", "groups"], :status},
-          {:stream_user_groups, ["users", "user-1", "groups"], :malformed}
-        ] do
-      test "fails on a #{kind} error from #{step}", %{directory: directory} do
-        stub_failure(unquote(failing), unquote(kind))
-
-        args =
-          if unquote(step) in [:get_group, :list_group_apps] do
-            group_args(directory, "group-1")
-          else
-            user_args(directory, "user-1")
-          end
-
-        error = assert_raise(Portal.Okta.SyncError, fn -> perform_job(WebhookSync, args) end)
-        assert error.step == unquote(step)
-      end
-    end
-
-  test "snoozes while a full sync for the directory is executing", %{directory: directory} = ctx do
+  test "snoozes while a full sync for the directory is executing",
+       %{directory: directory} = ctx do
     identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1")
     stub_okta(users: %{})
     executing_job(Sync.new(%{account_id: directory.account_id, directory_id: directory.id}))
@@ -495,16 +503,25 @@ defmodule Portal.Okta.WebhookSyncTest do
 
       case segments do
         ["oauth2", "v1", "token"] ->
-          Req.Test.json(conn, %{"access_token" => "token", "token_type" => "DPoP", "expires_in" => 3600})
+          Req.Test.json(conn, %{
+            "access_token" => "token",
+            "token_type" => "DPoP",
+            "expires_in" => 3600
+          })
 
         ["api", "v1", "apps"] ->
-          [_, user_id] = Regex.run(~r/user\.id eq "([^"]+)"/, URI.decode_query(conn.query_string)["filter"])
+          [_, user_id] =
+            Regex.run(~r/user\.id eq "([^"]+)"/, URI.decode_query(conn.query_string)["filter"])
+
           json_apps(conn, Map.get(apps_for, user_id, []))
 
         ["api", "v1", "users", user_id, "groups"] ->
           Req.Test.json(
             conn,
-            Enum.map(Map.get(groups_for, user_id, []), &%{"id" => &1, "profile" => %{"name" => &1}})
+            Enum.map(
+              Map.get(groups_for, user_id, []),
+              &%{"id" => &1, "profile" => %{"name" => &1}}
+            )
           )
 
         ["api", "v1", "users", user_id] ->
@@ -516,7 +533,10 @@ defmodule Portal.Okta.WebhookSyncTest do
         ["api", "v1", "groups", group_id, "users"] ->
           case groups[group_id] do
             {_name, member_ids} ->
-              Req.Test.json(conn, Enum.map(member_ids, &okta_user(&1, "Member", &1, "#{&1}@example.com")))
+              Req.Test.json(
+                conn,
+                Enum.map(member_ids, &okta_user(&1, "Member", &1, "#{&1}@example.com"))
+              )
 
             nil ->
               json_or_404(conn, nil)
@@ -524,8 +544,11 @@ defmodule Portal.Okta.WebhookSyncTest do
 
         ["api", "v1", "groups", group_id] ->
           case groups[group_id] do
-            {name, _members} -> Req.Test.json(conn, %{"id" => group_id, "profile" => %{"name" => name}})
-            other -> json_or_404(conn, other)
+            {name, _members} ->
+              Req.Test.json(conn, %{"id" => group_id, "profile" => %{"name" => name}})
+
+            other ->
+              json_or_404(conn, other)
           end
 
         _ ->
@@ -540,7 +563,11 @@ defmodule Portal.Okta.WebhookSyncTest do
 
       case segments do
         ["oauth2", "v1", "token"] ->
-          Req.Test.json(conn, %{"access_token" => "token", "token_type" => "DPoP", "expires_in" => 3600})
+          Req.Test.json(conn, %{
+            "access_token" => "token",
+            "token_type" => "DPoP",
+            "expires_in" => 3600
+          })
 
         ["api", "v1" | ^failing] when kind == :status ->
           conn |> Plug.Conn.put_status(500) |> Req.Test.json(%{"errorSummary" => "boom"})

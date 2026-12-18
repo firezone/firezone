@@ -239,5 +239,4 @@ defmodule PortalWeb.ConnCase do
     |> String.replace(~r|[\n\s ]+|, " ")
     |> String.trim()
   end
-
 end

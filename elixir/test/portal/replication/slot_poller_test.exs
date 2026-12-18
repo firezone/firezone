@@ -95,8 +95,8 @@ defmodule Portal.Replication.SlotPollerTest do
     defp maybe_pause_before_advance(statement) do
       control = Portal.Config.get_env(:portal, :slot_poller_test_advance_control)
 
-      if String.contains?(statement, "pg_replication_slot_advance") and
-           control &&
+      if (String.contains?(statement, "pg_replication_slot_advance") and
+            control) &&
            :atomics.compare_exchange(control, 1, 1, 2) == :ok do
         test_pid = Portal.Config.get_env(:portal, :slot_poller_test_pid)
         send(test_pid, {:before_advance, self()})
@@ -227,7 +227,8 @@ defmodule Portal.Replication.SlotPollerTest do
     assert_receive {:write, _, :insert, ^table, nil, %{"val" => val}}, 5000
     assert byte_size(val) == 9600
 
-    assert_receive {:write, _, :update, ^table, %{"id" => "5", "val" => ^val}, %{"id" => "6", "val" => ^val}},
+    assert_receive {:write, _, :update, ^table, %{"id" => "5", "val" => ^val},
+                    %{"id" => "6", "val" => ^val}},
                    5000
   end
 
@@ -248,7 +249,8 @@ defmodule Portal.Replication.SlotPollerTest do
 
     Postgrex.query!(aux, "UPDATE #{table} SET id = 8 WHERE id = 7", [])
 
-    assert_receive {:write, _, :update, ^table, nil, %{"id" => "8", "val" => :unchanged_toast}}, 5000
+    assert_receive {:write, _, :update, ^table, nil, %{"id" => "8", "val" => :unchanged_toast}},
+                   5000
   end
 
   test "dispatches transactions in commit order with the commit LSN", %{
@@ -489,6 +491,36 @@ defmodule Portal.Replication.SlotPollerTest do
     start_poller!(:poller_2)
 
     assert_receive {:write, _, :insert, ^table, nil, %{"id" => "4", "val" => "while-down"}}, 5000
+  end
+
+  test "a node with a cluster adapter and no peers waits for the grace period before consuming",
+       %{
+         aux: aux,
+         table: table
+       } do
+    Portal.Config.put_env_override(Portal.Cluster, adapter: Portal.Cluster.PostgresStrategy)
+
+    Portal.Config.put_env_override(TestConsumer,
+      repo: TestRepo,
+      replication_slot_name:
+        Portal.Config.fetch_env!(:portal, TestConsumer)[:replication_slot_name],
+      publication_name: Portal.Config.fetch_env!(:portal, TestConsumer)[:publication_name],
+      table_subscriptions: [table],
+      region: Portal.Config.fetch_env!(:portal, TestConsumer)[:region],
+      poll_interval: 25,
+      setup_retry_interval: 25,
+      batch_size: 500,
+      warning_threshold: :timer.minutes(5),
+      error_threshold: :timer.minutes(10),
+      cluster_join_grace: 400
+    )
+
+    Postgrex.query!(aux, "INSERT INTO #{table} (id, val) VALUES (7, 'grace')", [])
+
+    start_poller!(:grace_poller)
+
+    refute_receive {:write, _, :insert, ^table, nil, %{"id" => "7"}}, 250
+    assert_receive {:write, _, :insert, ^table, nil, %{"id" => "7", "val" => "grace"}}, 5000
   end
 
   defp start_poller!(id \\ :poller_1) do

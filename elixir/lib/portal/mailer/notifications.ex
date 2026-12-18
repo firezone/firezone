@@ -30,7 +30,7 @@ defmodule Portal.Mailer.Notifications do
       gateways: gateways,
       outdated_clients_url: outdated_clients_url,
       incompatible_client_count: incompatible_client_count,
-      latest_version: Portal.ComponentVersions.gateway_version(),
+      latest_version: Portal.ComponentReleases.gateway_version(),
       unsubscribe_url: unsubscribe_url(admin, :outdated_gateways)
     )
   end
@@ -217,8 +217,12 @@ defmodule Portal.Mailer.Notifications do
   # sobelow_skip ["XSS.Raw"]
   defp announcement_html(html_body), do: Phoenix.HTML.raw(html_body)
 
-  defp sensitive_change_summary(:account_slug, _action, _count), do: "The account slug was changed"
-  defp sensitive_change_summary(:dns_settings, _action, _count), do: "The DNS settings were changed"
+  defp sensitive_change_summary(:account_slug, _action, _count),
+    do: "The account slug was changed"
+
+  defp sensitive_change_summary(:dns_settings, _action, _count),
+    do: "The DNS settings were changed"
+
   defp sensitive_change_summary(:admins, :created, 1), do: "An admin was added"
   defp sensitive_change_summary(:admins, :created, count), do: "#{count} admins were added"
   defp sensitive_change_summary(:admins, _action, 1), do: "A user was made an admin"
@@ -245,13 +249,22 @@ defmodule Portal.Mailer.Notifications do
   defp sensitive_change_thing(:policies, 1), do: "A policy"
   defp sensitive_change_thing(:policies, _count), do: "policies"
 
-  defp sensitive_change_url(account, :trust_anchors), do: url(~p"/#{account}/settings/trust_anchors")
-  defp sensitive_change_url(account, :auth_providers), do: url(~p"/#{account}/settings/authentication")
-  defp sensitive_change_url(account, :directories), do: url(~p"/#{account}/settings/directory_sync")
+  defp sensitive_change_url(account, :trust_anchors),
+    do: url(~p"/#{account}/settings/trust_anchors")
+
+  defp sensitive_change_url(account, :auth_providers),
+    do: url(~p"/#{account}/settings/authentication")
+
+  defp sensitive_change_url(account, :directories),
+    do: url(~p"/#{account}/settings/directory_sync")
+
   defp sensitive_change_url(account, :account_slug), do: url(~p"/#{account}/settings/account")
   defp sensitive_change_url(account, :dns_settings), do: url(~p"/#{account}/settings/dns")
   defp sensitive_change_url(account, :api_tokens), do: url(~p"/#{account}/settings/api_clients")
-  defp sensitive_change_url(account, :service_account_tokens), do: url(~p"/#{account}/service_accounts")
+
+  defp sensitive_change_url(account, :service_account_tokens),
+    do: url(~p"/#{account}/service_accounts")
+
   defp sensitive_change_url(account, :gateway_tokens), do: url(~p"/#{account}/sites")
   defp sensitive_change_url(account, :policies), do: url(~p"/#{account}/policies")
   defp sensitive_change_url(account, :admins), do: url(~p"/#{account}/actors")

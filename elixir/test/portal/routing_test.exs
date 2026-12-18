@@ -100,7 +100,8 @@ defmodule Portal.RoutingTest do
       assert id == newest.id
     end
 
-    test "prefers a device the initiator is connected to", %{account: account, site: site} = ctx do
+    test "prefers a device the initiator is connected to",
+         %{account: account, site: site} = ctx do
       online_gateway(account, site, "1.5.0", @paris)
       connected = online_gateway(account, site, "1.5.0", @tokyo)
 
@@ -134,7 +135,12 @@ defmodule Portal.RoutingTest do
   end
 
   defp initiator(account) do
-    %{account_id: account.id, device_id: Ecto.UUID.generate(), version: "1.5.0", location: @berlin}
+    %{
+      account_id: account.id,
+      device_id: Ecto.UUID.generate(),
+      version: "1.5.0",
+      location: @berlin
+    }
   end
 
   defp online_gateway(account, site, version, location, meta \\ %{})

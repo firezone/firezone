@@ -119,13 +119,18 @@ defmodule PortalWeb.GettingStarted do
   defp record_auto_open(socket), do: socket
 
   # Works out how far along the picked goal is, for the sidebar's progress bar.
-  defp load_progress(%{assigns: %{goal: goal}} = socket) when goal in @flows, do: start(socket, goal)
+  defp load_progress(%{assigns: %{goal: goal}} = socket) when goal in @flows,
+    do: start(socket, goal)
+
   defp load_progress(socket), do: socket
 
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="getting-started" class={offered_state?(@goal) && "border-t border-border py-2 px-2 shrink-0"}>
+    <div
+      id="getting-started"
+      class={offered_state?(@goal) && "border-t border-border py-2 px-2 shrink-0"}
+    >
       <.sidebar_entry
         :if={offered_state?(@goal)}
         progress={progress(assigns)}
@@ -220,8 +225,7 @@ defmodule PortalWeb.GettingStarted do
             "flex-1 h-1 rounded-full",
             if(i <= elem(@progress, 0), do: "bg-brand", else: "bg-border-strong")
           ]}
-        >
-        </span>
+        ></span>
       </span>
     </button>
     """
@@ -383,7 +387,9 @@ defmodule PortalWeb.GettingStarted do
         <p class="mt-1 mb-4 text-sm text-body">
           Open a terminal on <span class="font-medium text-heading">{@first.name}</span> and run:
         </p>
-        <Core.code_block id="getting-started-ping" class="mb-4 rounded">ping {@second.fqdn}</Core.code_block>
+        <Core.code_block id="getting-started-ping" class="mb-4 rounded">
+          ping {@second.fqdn}
+        </Core.code_block>
         <.live_status
           id="getting-started-status-2"
           done?={@connected?}
@@ -429,7 +435,8 @@ defmodule PortalWeb.GettingStarted do
   attr :target, :any, required: true
 
   defp remote(assigns) do
-    {try_heading, try_command} = if assigns.resource, do: try_it(assigns.resource), else: {nil, nil}
+    {try_heading, try_command} =
+      if assigns.resource, do: try_it(assigns.resource), else: {nil, nil}
 
     assigns =
       assign(assigns,
@@ -520,8 +527,7 @@ defmodule PortalWeb.GettingStarted do
       <div :if={@step == 2 and @resource} id="getting-started-remote-step-2">
         <h4 class="text-base font-semibold text-heading">Install a Gateway</h4>
         <p class="mt-1 mb-4 text-sm text-body">
-          Run this on a Linux machine that can already reach
-          <span class="font-medium text-heading">{@resource.address}</span>.
+          Run this on a Linux machine that can already reach <span class="font-medium text-heading">{@resource.address}</span>.
           It only makes outbound connections, so you don't need to open firewall ports.
         </p>
         <.gateway_install
@@ -557,7 +563,9 @@ defmodule PortalWeb.GettingStarted do
           From <span class="font-medium text-heading">{if @first, do: @first.name, else: "this computer"}</span>,
           connect to it the way you normally would{if @try_command, do: ". For example:", else: "."}
         </p>
-        <Core.code_block :if={@try_command} id="getting-started-try" class="mb-4 rounded">{@try_command}</Core.code_block>
+        <Core.code_block :if={@try_command} id="getting-started-try" class="mb-4 rounded">
+          {@try_command}
+        </Core.code_block>
         <.live_status
           id="getting-started-status-reach"
           done?={@reached?}
@@ -602,37 +610,53 @@ defmodule PortalWeb.GettingStarted do
 
     ~H"""
     <div class="mb-4">
-      <.tabs id="getting-started-gateway-tabs" tabs={@tabs} selected={@deploy_tab} event="deploy_tab" target={@target} />
+      <.tabs
+        id="getting-started-gateway-tabs"
+        tabs={@tabs}
+        selected={@deploy_tab}
+        event="deploy_tab"
+        target={@target}
+      />
 
       <div :if={@deploy_tab == "debian"} class="space-y-2">
         <p class="text-xs text-body">1. Install the Gateway:</p>
         <Core.code_block
           id="getting-started-gateway-debian-install"
           class="text-xs rounded"
-        >{SiteComponents.gateway_debian_install_commands(@gateway_env)}</Core.code_block>
+        >
+          {SiteComponents.gateway_debian_install_commands(@gateway_env)}
+        </Core.code_block>
         <p class="pt-1 text-xs text-body">2. Connect it, and paste this token when asked:</p>
         <Core.code_block
           id="getting-started-gateway-debian-connect"
           class="text-xs rounded"
-        >{SiteComponents.gateway_debian_connect_command()}</Core.code_block>
+        >
+          {SiteComponents.gateway_debian_connect_command()}
+        </Core.code_block>
         <Core.code_block
           id="getting-started-gateway-debian-token"
           class="text-xs rounded"
-        >{SiteComponents.gateway_token(@gateway_env)}</Core.code_block>
+        >
+          {SiteComponents.gateway_token(@gateway_env)}
+        </Core.code_block>
       </div>
 
       <div :if={@deploy_tab == "docker"}>
         <Core.code_block
           id="getting-started-gateway-docker"
           class="text-xs rounded"
-        >{SiteComponents.gateway_docker_command(@gateway_env)}</Core.code_block>
+        >
+          {SiteComponents.gateway_docker_command(@gateway_env)}
+        </Core.code_block>
       </div>
 
       <div :if={@deploy_tab == "systemd"}>
         <Core.code_block
           id="getting-started-gateway-systemd"
           class="text-xs rounded"
-        >{SiteComponents.gateway_systemd_command(@gateway_env) |> String.trim()}</Core.code_block>
+        >
+          {SiteComponents.gateway_systemd_command(@gateway_env) |> String.trim()}
+        </Core.code_block>
       </div>
     </div>
     """
@@ -679,8 +703,17 @@ defmodule PortalWeb.GettingStarted do
 
     ~H"""
     <div class="mb-4">
-      <.tabs id="getting-started-client-tabs" tabs={@tabs} selected={@client_tab} event="client_tab" target={@target} />
-      <ol id={"getting-started-client-#{@client_tab}"} class="space-y-2 text-sm text-body list-decimal list-inside">
+      <.tabs
+        id="getting-started-client-tabs"
+        tabs={@tabs}
+        selected={@client_tab}
+        event="client_tab"
+        target={@target}
+      />
+      <ol
+        id={"getting-started-client-#{@client_tab}"}
+        class="space-y-2 text-sm text-body list-decimal list-inside"
+      >
         <li>
           <a
             href={@client.download}
@@ -872,8 +905,7 @@ defmodule PortalWeb.GettingStarted do
       ]}
     >
       <span :if={not @done?} class="relative flex shrink-0 w-2.5 h-2.5">
-        <span class="absolute inline-flex w-full h-full rounded-full bg-brand opacity-60 animate-ping">
-        </span>
+        <span class="absolute inline-flex w-full h-full rounded-full bg-brand opacity-60 animate-ping"></span>
         <span class="relative inline-flex w-2.5 h-2.5 rounded-full bg-brand"></span>
       </span>
       <span
@@ -954,12 +986,16 @@ defmodule PortalWeb.GettingStarted do
     """
   end
 
-  defp footer_doc(:device_mesh, 2), do: {"/kb/administer/troubleshooting", "Troubleshoot connectivity"}
+  defp footer_doc(:device_mesh, 2),
+    do: {"/kb/administer/troubleshooting", "Troubleshoot connectivity"}
+
   defp footer_doc(:device_mesh, _step), do: {"/kb/client-apps", "Install guide"}
   defp footer_doc(:remote_access, 0), do: {"/kb/client-apps", "Install guide"}
   defp footer_doc(:remote_access, 1), do: {"/kb/concepts/resources", "What is a Resource?"}
   defp footer_doc(:remote_access, 2), do: {"/kb/deploy/gateways", "Deploy a Gateway"}
-  defp footer_doc(:remote_access, _step), do: {"/kb/administer/troubleshooting", "Troubleshoot access"}
+
+  defp footer_doc(:remote_access, _step),
+    do: {"/kb/administer/troubleshooting", "Troubleshoot access"}
 
   # ── Events ──────────────────────────────────────────────────────────────────
 
@@ -1127,7 +1163,9 @@ defmodule PortalWeb.GettingStarted do
          } = socket
        ) do
     if Reauthentication.required?(socket) do
-      path = Reauthentication.sign_in_path(socket.assigns.subject.account, socket.assigns.current_path)
+      path =
+        Reauthentication.sign_in_path(socket.assigns.subject.account, socket.assigns.current_path)
+
       assign(socket, gateway_sign_in_path: path)
     else
       create_gateway_env(socket)
@@ -1148,7 +1186,11 @@ defmodule PortalWeb.GettingStarted do
         socket
 
       {:error, _reason} ->
-        put_flash(socket, :error, "The Gateway install command couldn't be created. Please try again.")
+        put_flash(
+          socket,
+          :error,
+          "The Gateway install command couldn't be created. Please try again."
+        )
     end
   end
 
@@ -1251,12 +1293,18 @@ defmodule PortalWeb.GettingStarted do
 
   # A fresh ref retires whatever loop was running, so only one ever is.
   defp ensure_polling(socket) do
-    if polling?(socket), do: socket |> assign(poll_ref: make_ref()) |> schedule_poll(), else: socket
+    if polling?(socket),
+      do: socket |> assign(poll_ref: make_ref()) |> schedule_poll(),
+      else: socket
   end
 
   defp schedule_poll(socket) do
     if polling?(socket) do
-      send_update_after(socket.assigns.myself, %{poll: socket.assigns.poll_ref}, poll_interval_ms())
+      send_update_after(
+        socket.assigns.myself,
+        %{poll: socket.assigns.poll_ref},
+        poll_interval_ms()
+      )
     end
 
     socket

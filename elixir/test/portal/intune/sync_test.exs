@@ -29,7 +29,11 @@ defmodule Portal.Intune.SyncTest do
       })
     ])
 
-    assert :ok = perform_job(Sync, %{"account_id" => provider.account_id, "posture_provider_id" => provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               "account_id" => provider.account_id,
+               "posture_provider_id" => provider.id
+             })
 
     assert [first, second] = Repo.all(from(d in Device, order_by: d.intune_id))
 
@@ -54,7 +58,11 @@ defmodule Portal.Intune.SyncTest do
 
     stub_managed_devices([full_intune_api_device_fixture()])
 
-    assert :ok = perform_job(Sync, %{"account_id" => provider.account_id, "posture_provider_id" => provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               "account_id" => provider.account_id,
+               "posture_provider_id" => provider.id
+             })
 
     device = Repo.get_by!(Device, intune_id: "705c034c")
 
@@ -142,7 +150,10 @@ defmodule Portal.Intune.SyncTest do
     assert device.attestation_virtual_secure_mode == true
     assert device.attestation_pcr_hash_algorithm == "Pcr Hash Algorithm value"
     assert device.attestation_boot_app_security_version == "Boot App Security Version value"
-    assert device.attestation_boot_manager_security_version == "Boot Manager Security Version value"
+
+    assert device.attestation_boot_manager_security_version ==
+             "Boot Manager Security Version value"
+
     assert device.attestation_tpm_version == "Tpm Version value"
     assert device.attestation_pcr0 == "Pcr0 value"
 
@@ -151,7 +162,10 @@ defmodule Portal.Intune.SyncTest do
 
     assert device.attestation_code_integrity_policy == "Code Integrity Policy value"
     assert device.attestation_boot_revision_list_info == "Boot Revision List Info value"
-    assert device.attestation_operating_system_rev_list_info == "Operating System Rev List Info value"
+
+    assert device.attestation_operating_system_rev_list_info ==
+             "Operating System Rev List Info value"
+
     assert device.attestation_health_status_mismatch_info == "Health Status Mismatch Info value"
     assert device.attestation_supported == true
 
@@ -163,7 +177,11 @@ defmodule Portal.Intune.SyncTest do
     provider = intune_posture_provider_fixture()
     stub_managed_devices([full_intune_api_device_fixture()])
 
-    assert :ok = perform_job(Sync, %{"account_id" => provider.account_id, "posture_provider_id" => provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               "account_id" => provider.account_id,
+               "posture_provider_id" => provider.id
+             })
 
     ours = ~w[account_id posture_provider_id intune_id synced_at inserted_at updated_at]a
     device = Repo.get_by!(Device, intune_id: "705c034c")
@@ -192,7 +210,11 @@ defmodule Portal.Intune.SyncTest do
       })
     ])
 
-    assert :ok = perform_job(Sync, %{"account_id" => provider.account_id, "posture_provider_id" => provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               "account_id" => provider.account_id,
+               "posture_provider_id" => provider.id
+             })
 
     device = Repo.get_by!(Device, intune_id: "managed-device")
     assert is_nil(device.eas_activated_at)
@@ -235,7 +257,11 @@ defmodule Portal.Intune.SyncTest do
       })
     ])
 
-    assert :ok = perform_job(Sync, %{"account_id" => provider.account_id, "posture_provider_id" => provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               "account_id" => provider.account_id,
+               "posture_provider_id" => provider.id
+             })
 
     device = Repo.get_by!(Device, intune_id: "managed-device")
     assert is_nil(device.config_manager_inventory)
@@ -265,7 +291,9 @@ defmodule Portal.Intune.SyncTest do
           Req.Test.json(conn, %{"access_token" => "graph-token"})
 
         conn.query_string =~ "skiptoken" ->
-          Req.Test.json(conn, %{"value" => [intune_api_device_fixture(%{"id" => "page-two-device"})]})
+          Req.Test.json(conn, %{
+            "value" => [intune_api_device_fixture(%{"id" => "page-two-device"})]
+          })
 
         true ->
           Req.Test.json(conn, %{
@@ -276,7 +304,11 @@ defmodule Portal.Intune.SyncTest do
       end
     end)
 
-    assert :ok = perform_job(Sync, %{"account_id" => provider.account_id, "posture_provider_id" => provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               "account_id" => provider.account_id,
+               "posture_provider_id" => provider.id
+             })
 
     assert Repo.aggregate(Device, :count) == 2
     assert Repo.get_by!(Device, intune_id: "page-one-device")
@@ -295,7 +327,12 @@ defmodule Portal.Intune.SyncTest do
 
     stub_managed_devices(devices)
 
-    assert :ok = perform_job(Sync, %{"account_id" => provider.account_id, "posture_provider_id" => provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               "account_id" => provider.account_id,
+               "posture_provider_id" => provider.id
+             })
+
     assert Repo.aggregate(Device, :count) == 999
   end
 
@@ -305,7 +342,12 @@ defmodule Portal.Intune.SyncTest do
 
     stub_managed_devices([intune_api_device_fixture(%{"id" => "current-device"})])
 
-    assert :ok = perform_job(Sync, %{account_id: provider.account_id, posture_provider_id: provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               account_id: provider.account_id,
+               posture_provider_id: provider.id
+             })
+
     refute Repo.get_by(Device, account_id: stale.account_id, intune_id: stale.intune_id)
     assert Repo.get_by!(Device, intune_id: "current-device")
   end
@@ -313,12 +355,27 @@ defmodule Portal.Intune.SyncTest do
   test "updates the existing row for a managed device on later syncs" do
     provider = intune_posture_provider_fixture()
 
-    stub_managed_devices([intune_api_device_fixture(%{"id" => "managed-device", "deviceName" => "Before"})])
-    assert :ok = perform_job(Sync, %{account_id: provider.account_id, posture_provider_id: provider.id})
+    stub_managed_devices([
+      intune_api_device_fixture(%{"id" => "managed-device", "deviceName" => "Before"})
+    ])
+
+    assert :ok =
+             perform_job(Sync, %{
+               account_id: provider.account_id,
+               posture_provider_id: provider.id
+             })
+
     first = Repo.get_by!(Device, intune_id: "managed-device")
 
-    stub_managed_devices([intune_api_device_fixture(%{"id" => "managed-device", "deviceName" => "After"})])
-    assert :ok = perform_job(Sync, %{account_id: provider.account_id, posture_provider_id: provider.id})
+    stub_managed_devices([
+      intune_api_device_fixture(%{"id" => "managed-device", "deviceName" => "After"})
+    ])
+
+    assert :ok =
+             perform_job(Sync, %{
+               account_id: provider.account_id,
+               posture_provider_id: provider.id
+             })
 
     assert Repo.aggregate(Device, :count) == 1
     updated = Repo.get_by!(Device, intune_id: "managed-device")
@@ -336,7 +393,11 @@ defmodule Portal.Intune.SyncTest do
 
     stub_managed_devices([intune_api_device_fixture(%{"id" => "managed-device"})])
 
-    assert :ok = perform_job(Sync, %{account_id: provider.account_id, posture_provider_id: provider.id})
+    assert :ok =
+             perform_job(Sync, %{
+               account_id: provider.account_id,
+               posture_provider_id: provider.id
+             })
 
     provider = Repo.get_by!(PostureProvider, account_id: provider.account_id, id: provider.id)
     assert provider.synced_at
@@ -349,8 +410,17 @@ defmodule Portal.Intune.SyncTest do
     disabled = intune_posture_provider_fixture(is_disabled: true)
     unverified = intune_posture_provider_fixture(is_verified: false)
 
-    assert :ok = perform_job(Sync, %{account_id: disabled.account_id, posture_provider_id: disabled.id})
-    assert :ok = perform_job(Sync, %{account_id: unverified.account_id, posture_provider_id: unverified.id})
+    assert :ok =
+             perform_job(Sync, %{
+               account_id: disabled.account_id,
+               posture_provider_id: disabled.id
+             })
+
+    assert :ok =
+             perform_job(Sync, %{
+               account_id: unverified.account_id,
+               posture_provider_id: unverified.id
+             })
 
     assert Repo.aggregate(Device, :count) == 0
   end
@@ -442,7 +512,11 @@ defmodule Portal.Intune.SyncTest do
   end
 
   defp failed_job(reason) do
-    %Oban.Job{attempt: 1, max_attempts: 3, unsaved_error: %{kind: :error, reason: reason, stacktrace: []}}
+    %Oban.Job{
+      attempt: 1,
+      max_attempts: 3,
+      unsaved_error: %{kind: :error, reason: reason, stacktrace: []}
+    }
   end
 
   defp stub_managed_devices(devices) do

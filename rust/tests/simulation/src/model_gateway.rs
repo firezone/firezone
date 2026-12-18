@@ -95,9 +95,7 @@ impl ModelGateway {
     ) -> impl Iterator<Item = OwnedRecordData> + 'a {
         let resolves = !self.unresolvable_names.contains(domain);
 
-        global_dns_records
-            .domain_records_iter(domain)
-            .filter(move |_| resolves)
+        global_dns_records.resolve(domain).filter(move |_| resolves)
     }
 }
 

@@ -12,7 +12,10 @@ defmodule Portal.Repo.Migrations.AddDevicesEnrolledTokenIdIndex do
     )
 
     execute("ALTER TABLE devices VALIDATE CONSTRAINT devices_enrolled_token_id_fkey")
-    execute("ALTER TABLE device_tokens VALIDATE CONSTRAINT device_tokens_enrollment_limit_positive")
+
+    execute(
+      "ALTER TABLE device_tokens VALIDATE CONSTRAINT device_tokens_enrollment_limit_positive"
+    )
   end
 
   def down do

@@ -202,7 +202,12 @@ defmodule PortalAPI.Gateway.ChannelTest do
        }}
     )
 
-    %{expires_at: expires_at, preshared_key: preshared_key, public_key: public_key, ice_credentials: ice_credentials}
+    %{
+      expires_at: expires_at,
+      preshared_key: preshared_key,
+      public_key: public_key,
+      ice_credentials: ice_credentials
+    }
   end
 
   setup do
@@ -381,8 +386,10 @@ defmodule PortalAPI.Gateway.ChannelTest do
       assert %{metas: [%{site_ids: site_ids}]} =
                Map.fetch!(Portal.Presence.Devices.Account.list(account.id), gateway.id)
 
-assert site_ids == [site.id]
-      assert {:ok, _gateway} = Portal.Presence.Devices.fetch_gateway(account.id, gateway.id, site.id)
+      assert site_ids == [site.id]
+
+      assert {:ok, _gateway} =
+               Portal.Presence.Devices.fetch_gateway(account.id, gateway.id, site.id)
     end
 
     test "after_join enqueues the session and a flush persists it", %{
@@ -576,7 +583,12 @@ assert site_ids == [site.id]
       site: site,
       token: token
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       metrics_rule_fixture(match: %{"device_type" => "client"})
       socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
       assert_push "init", init
@@ -593,7 +605,12 @@ assert site_ids == [site.id]
       site: site,
       token: token
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       metrics_rule_fixture(match: %{"account_id" => account.id}, patterns: ["b"])
       socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
 
@@ -627,12 +644,23 @@ assert site_ids == [site.id]
       site: site,
       token: token
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       metrics_rule_fixture(match: %{"device_type" => "gateway"}, export_interval_secs: 30)
       socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
 
       assert_push "init", _init_payload
-      assert_push "metrics_config", %{export_interval_secs: 30, patterns: ["*"], token: metrics_token}
+
+      assert_push "metrics_config", %{
+        export_interval_secs: 30,
+        patterns: ["*"],
+        token: metrics_token
+      }
+
       refute Map.has_key?(JOSE.JWT.peek_payload(metrics_token).fields, "label_devices")
 
       metrics_rule_fixture(match: %{"device_id" => gateway.id}, patterns: ["a"])
@@ -649,7 +677,12 @@ assert site_ids == [site.id]
       site: site,
       token: token
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       socket = join_channel(gateway, site, token, channel: PortalAPI.Gateway.V3.Channel)
       assert_push "init", _init_payload
       assert_push "metrics_config", %{token: nil}
@@ -1014,7 +1047,10 @@ assert site_ids == [site.id]
       refute_push "reject_access", _
 
       key = {Ecto.UUID.dump!(client.id), Ecto.UUID.dump!(resource.id)}
-      assert {pa_id_bytes, _exp} = :sys.get_state(socket.channel_pid).assigns.authorizations_cache[key]
+
+      assert {pa_id_bytes, _exp} =
+               :sys.get_state(socket.channel_pid).assigns.authorizations_cache[key]
+
       assert pa_id_bytes == Ecto.UUID.dump!(current_pa_id)
     end
 
@@ -1451,10 +1487,13 @@ assert site_ids == [site.id]
       other_site = site_fixture(account: account)
       other = gateway_fixture(account: account, site: other_site)
 
-      Repo.query!("UPDATE devices SET firezone_id_exempt = true, firezone_id = $1 WHERE id = $2", [
-        gateway.firezone_id,
-        Ecto.UUID.dump!(other.id)
-      ])
+      Repo.query!(
+        "UPDATE devices SET firezone_id_exempt = true, firezone_id = $1 WHERE id = $2",
+        [
+          gateway.firezone_id,
+          Ecto.UUID.dump!(other.id)
+        ]
+      )
 
       socket = join_channel(gateway, site, token)
       assert_push "init", _init_payload
@@ -1533,7 +1572,11 @@ assert site_ids == [site.id]
       refute_receive {:superseded, _claim}
     end
 
-    test "a replaced connection tells the gateway why it closes", %{gateway: gateway, site: site, token: token} do
+    test "a replaced connection tells the gateway why it closes", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
       Process.flag(:trap_exit, true)
       socket = join_channel(gateway, site, token)
       assert_push "init", _init_payload
@@ -1665,7 +1708,15 @@ assert site_ids == [site.id]
       expires_at = DateTime.utc_now() |> DateTime.add(3600, :second)
 
       :sys.replace_state(socket.channel_pid, fn state ->
-        cache = Cache.Authorizations.put(state.assigns.authorizations_cache, pa_id, client.id, resource.id, expires_at)
+        cache =
+          Cache.Authorizations.put(
+            state.assigns.authorizations_cache,
+            pa_id,
+            client.id,
+            resource.id,
+            expires_at
+          )
+
         put_in(state.assigns.authorizations_cache, cache)
       end)
 
@@ -2071,7 +2122,8 @@ assert site_ids == [site.id]
         socket.channel_pid,
         {:authorize, {channel_pid, socket_ref},
          %{
-           initiator: initiator(client, Portal.DeviceFixtures.generate_public_key(), @test_user_agent),
+           initiator:
+             initiator(client, Portal.DeviceFixtures.generate_public_key(), @test_user_agent),
            subject: PortalAPI.Gateway.Views.Subject.render(subject),
            resource: to_cache(resource),
            policy_authorization_id: policy_authorization.id,
@@ -3008,7 +3060,9 @@ assert site_ids == [site.id]
 
       assert %{
                assigns: %{
-                 authorizations_cache: %{{^cid_bytes, ^rid_bytes} => {^pa_id_bytes, ^expires_at_unix}}
+                 authorizations_cache: %{
+                   {^cid_bytes, ^rid_bytes} => {^pa_id_bytes, ^expires_at_unix}
+                 }
                }
              } = :sys.get_state(socket.channel_pid)
 
@@ -5048,6 +5102,7 @@ assert site_ids == [site.id]
 
       refute_push "relays_presence", _payload
     end
+
     test "reports a relay disconnected after a later selection replaced it", %{
       gateway: gateway,
       site: site,
@@ -5063,7 +5118,12 @@ assert site_ids == [site.id]
       Portal.Presence.Relays.disconnect(relay1)
 
       relay1_id = relay1.id
-      assert_push "relays_presence", %{disconnected_ids: [^relay1_id], connected: [relay_view | _]}
+
+      assert_push "relays_presence", %{
+        disconnected_ids: [^relay1_id],
+        connected: [relay_view | _]
+      }
+
       assert relay_view.id == relay2.id
     end
 

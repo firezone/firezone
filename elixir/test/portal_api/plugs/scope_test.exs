@@ -47,7 +47,6 @@ defmodule PortalAPI.Plugs.ScopeTest do
       assert %{"detail" => detail} = json_response(conn, 403)
       assert detail =~ "policies:write"
     end
-
   end
 
   describe "composition with Safe.permit/3" do

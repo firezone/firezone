@@ -31,7 +31,10 @@ defmodule PortalAPI.Integrations.Entra.WebhookControllerTest do
   describe "handle_webhook/2" do
     test "echoes the validation token as plain text", %{conn: conn, directory: directory} do
       conn =
-        post(conn, "/integrations/entra/webhooks?directory_id=#{directory.id}&validationToken=abc%20123")
+        post(
+          conn,
+          "/integrations/entra/webhooks?directory_id=#{directory.id}&validationToken=abc%20123"
+        )
 
       assert response(conn, 200) == "abc 123"
       assert response_content_type(conn, :text) =~ "text/plain"
@@ -163,7 +166,9 @@ defmodule PortalAPI.Integrations.Entra.WebhookControllerTest do
       conn: conn,
       directory: directory
     } do
-      executing_job(Entra.Sync.new(%{account_id: directory.account_id, directory_id: directory.id}))
+      executing_job(
+        Entra.Sync.new(%{account_id: directory.account_id, directory_id: directory.id})
+      )
 
       conn =
         post_notifications(conn, directory, [

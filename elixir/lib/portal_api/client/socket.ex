@@ -142,8 +142,11 @@ defmodule PortalAPI.Client.Socket do
     end
   end
 
-  defp resolve_client(changeset, proof, nil, subject), do: Database.resolve_client(changeset, proof, subject)
-  defp resolve_client(changeset, nil, identity, subject), do: Database.resolve_keyed_client(changeset, identity, subject)
+  defp resolve_client(changeset, proof, nil, subject),
+    do: Database.resolve_client(changeset, proof, subject)
+
+  defp resolve_client(changeset, nil, identity, subject),
+    do: Database.resolve_keyed_client(changeset, identity, subject)
 
   defp connect_checks(client, subject) do
     with :ok <- ensure_not_in_use(client, subject) do
@@ -258,7 +261,11 @@ defmodule PortalAPI.Client.Socket do
     # keeps the session log fail-closed without a transaction spanning the
     # upsert and the log insert.
     log_failed_session_refs = insert_session_logs(entries, failed_session_refs)
-    dispatch_client_session_confirmed(entries, MapSet.union(failed_session_refs, log_failed_session_refs))
+
+    dispatch_client_session_confirmed(
+      entries,
+      MapSet.union(failed_session_refs, log_failed_session_refs)
+    )
 
     if failed != [] do
       Logger.info(
@@ -270,7 +277,8 @@ defmodule PortalAPI.Client.Socket do
   end
 
   defp dispatch_client_session_confirmed(entries, failed_session_refs) do
-    for {attrs, _metadata} <- entries, not MapSet.member?(failed_session_refs, attrs.session_ref) do
+    for {attrs, _metadata} <- entries,
+        not MapSet.member?(failed_session_refs, attrs.session_ref) do
       dispatch_queue_callback("client session", :on_confirmed, attrs, fn ->
         PG.deliver(attrs.device_id, {:confirm_session_durability, attrs.session_ref})
       end)
@@ -288,7 +296,8 @@ defmodule PortalAPI.Client.Socket do
   # which sessions' logs failed and withhold their durability confirmation.
   defp insert_session_logs(entries, failed_session_refs) do
     log_entries =
-      for {attrs, metadata} <- entries, not MapSet.member?(failed_session_refs, attrs.session_ref) do
+      for {attrs, metadata} <- entries,
+          not MapSet.member?(failed_session_refs, attrs.session_ref) do
         {session_log_attrs(attrs, metadata), attrs.session_ref}
       end
 
@@ -641,10 +650,14 @@ defmodule PortalAPI.Client.Socket do
     # A concurrent first connect of two same-named devices can race for a slug, so a
     # unique violation on it is retried with a fresh probe.
     defp insert_with_slug(changeset, subject, attempt \\ 1) do
-      subject = Authentication.Subject.with_device(subject, Ecto.Changeset.apply_changes(changeset))
+      subject =
+        Authentication.Subject.with_device(subject, Ecto.Changeset.apply_changes(changeset))
 
       changeset
-      |> Portal.Devices.put_free_slug(subject.account.id, Portal.Devices.owner_name(subject.actor))
+      |> Portal.Devices.put_free_slug(
+        subject.account.id,
+        Portal.Devices.owner_name(subject.actor)
+      )
       |> Portal.Devices.enroll(subject)
       |> case do
         {:error, %Ecto.Changeset{errors: errors} = failed} when attempt < 3 ->

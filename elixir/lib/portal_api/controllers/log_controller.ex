@@ -163,8 +163,7 @@ defmodule PortalAPI.LogController do
     parameters: [
       log_id: [
         in: :path,
-        description:
-          "Identifier of the Log entry. A 24-character lowercase hexadecimal string.",
+        description: "Identifier of the Log entry. A 24-character lowercase hexadecimal string.",
         type: :string,
         example: "c00060db0c2c8eb400000000"
       ]
@@ -192,8 +191,7 @@ defmodule PortalAPI.LogController do
   end
 
   defp parse_type(%{"type" => _type}) do
-    {:error, :bad_request,
-     reason: "`type` must be one of: change, session, flow, api_request"}
+    {:error, :bad_request, reason: "`type` must be one of: change, session, flow, api_request"}
   end
 
   defp parse_type(_params) do

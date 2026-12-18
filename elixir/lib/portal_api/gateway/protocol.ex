@@ -174,7 +174,11 @@ defmodule PortalAPI.Gateway.Protocol do
 
   def handle_info(:prune_cache, socket) do
     Process.send_after(self(), :prune_cache, @prune_cache_every)
-    {:noreply, assign(socket, authorizations_cache: Cache.Authorizations.prune(socket.assigns.authorizations_cache))}
+
+    {:noreply,
+     assign(socket,
+       authorizations_cache: Cache.Authorizations.prune(socket.assigns.authorizations_cache)
+     )}
   end
 
   def handle_info({:rotate_relay_credentials, rotate_at}, socket) do
@@ -247,8 +251,11 @@ defmodule PortalAPI.Gateway.Protocol do
 
   # Only a `/device/v7` connection of the same gateway can be a pool target. With no reply, the
   # initiator times out as it would for an offline target.
-  def handle_info({:authorize, _from, %{resource: %Cache.Cacheable.Resource{type: :device_pool}}}, socket),
-    do: {:noreply, socket}
+  def handle_info(
+        {:authorize, _from, %{resource: %Cache.Cacheable.Resource{type: :device_pool}}},
+        socket
+      ),
+      do: {:noreply, socket}
 
   # The initiator is told only once the gateway echoes the ref, after it has the authorization.
   def handle_info({:authorize, {channel_pid, ref}, request}, socket) do
@@ -389,7 +396,10 @@ defmodule PortalAPI.Gateway.Protocol do
     {:noreply, Durability.cancel_session(socket, session_ref)}
   end
 
-  def handle_info({:authz_durability_timeout, %Portal.PolicyAuthorization{} = pa, generation}, socket) do
+  def handle_info(
+        {:authz_durability_timeout, %Portal.PolicyAuthorization{} = pa, generation},
+        socket
+      ) do
     Durability.authorization_timeout(socket, pa, generation)
   end
 
@@ -598,7 +608,11 @@ defmodule PortalAPI.Gateway.Protocol do
   end
 
   defp push_metrics_config(socket) do
-    push(socket, "metrics_config", MetricsConfig.render(socket.assigns.account, socket.assigns.gateway))
+    push(
+      socket,
+      "metrics_config",
+      MetricsConfig.render(socket.assigns.account, socket.assigns.gateway)
+    )
   end
 
   # The PSK fields of the reply to the initiator: the preshared key the gateway got, the PSK public
@@ -655,8 +669,7 @@ defmodule PortalAPI.Gateway.Protocol do
       authorizations: Views.PolicyAuthorization.render_many(socket.assigns.authorizations_cache),
       account_slug: account.slug,
       interface: Views.Interface.render(socket.assigns.gateway),
-      relays:
-        Relays.render(relays, relay_owner(socket)),
+      relays: Relays.render(relays, relay_owner(socket)),
       # These aren't used but needed for API compatibility
       config: %{
         ipv4_masquerade_enabled: true,

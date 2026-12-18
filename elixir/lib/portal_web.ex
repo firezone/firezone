@@ -67,7 +67,6 @@ defmodule PortalWeb do
           {:noreply, socket}
         end
       end
-
     end
   end
 
@@ -150,7 +149,17 @@ defmodule PortalWeb do
   def components do
     quote do
       use Gettext, backend: PortalWeb.Gettext
-      alias PortalWeb.Components.{Authorization, Core, Form, Navigation, Page, ResourceType, Table}
+
+      alias PortalWeb.Components.{
+        Authorization,
+        Core,
+        Form,
+        Navigation,
+        Page,
+        ResourceType,
+        Table
+      }
+
       alias PortalWeb.Components.JSON, as: JSONView
     end
   end

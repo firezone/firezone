@@ -218,7 +218,8 @@ defmodule Portal.Cluster.PostgresStrategy do
   end
 
   defp below_threshold(%{below_threshold?: {:pending, since}} = state, nodes) do
-    if System.monotonic_time(:millisecond) - since >= state.heartbeat_interval * @threshold_heartbeats do
+    if System.monotonic_time(:millisecond) - since >=
+         state.heartbeat_interval * @threshold_heartbeats do
       Logger.error("Connected nodes count is below threshold",
         connected_nodes: nodes,
         config: state.config

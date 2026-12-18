@@ -19,7 +19,12 @@ defmodule Portal.DeviceCA.Local do
 
   @impl true
   def sign(%{private_key: private_key}, digest) when is_binary(private_key) do
-    {:ok, :public_key.sign({:digest, digest}, :sha384, :public_key.der_decode(:ECPrivateKey, private_key))}
+    {:ok,
+     :public_key.sign(
+       {:digest, digest},
+       :sha384,
+       :public_key.der_decode(:ECPrivateKey, private_key)
+     )}
   end
 
   def sign(_key, _digest), do: {:error, :unknown_key}

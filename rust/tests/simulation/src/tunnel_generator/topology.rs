@@ -53,6 +53,7 @@ pub(super) fn generate(
         arb_global_dns_records(g, &domain_tree),
         dns_resource_records,
     );
+    let global_dns_records = arb_cname_chains(g, global_dns_records);
 
     for (id, host) in &relays {
         let ok = network.add_relay(*id, host);
@@ -673,6 +674,39 @@ fn arb_global_dns_records(g: &mut TunnelGenerator, domain_tree: &[DomainName]) -
             (domain, records)
         })
         .collect::<DnsRecords>()
+}
+
+/// Serves some names through a chain of CNAMEs, like names hosted on a CDN.
+fn arb_cname_chains(g: &mut TunnelGenerator, mut records: DnsRecords) -> DnsRecords {
+    const SUFFIXES: [&str; 4] = [
+        "edge.example-cdn.net",
+        "prd.trafficmanager.example-cdn.net",
+        "g.global-lb.example-edge.net",
+        "dual.cdn-prod.example-edge.net",
+    ];
+
+    let names = records.domains_iter().collect::<Vec<_>>();
+    for (i, name) in names.iter().enumerate() {
+        if !g.flip(33) {
+            continue;
+        }
+
+        let name_str = name.to_string();
+        let label = name_str.split('.').next().unwrap_or_default();
+        let aliases = (0..g.count(1, 5))
+            .map(|hop| {
+                let suffix = SUFFIXES[g.choose_index(SUFFIXES.len())];
+
+                format!("{label}-{i}-{hop}.{suffix}")
+                    .parse::<DomainName>()
+                    .expect("generated aliases are valid domain names")
+            })
+            .collect();
+
+        records.alias(name, aliases);
+    }
+
+    records
 }
 
 /// Generates the routes every site shares: hosts that answer with an ICMP error.

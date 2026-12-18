@@ -728,6 +728,7 @@ impl GatewayTunnel {
                             if let Err(e) = self.io.send_udp_dns_response(
                                 response.remote,
                                 response.local,
+                                response.query.max_udp_response_len(),
                                 message,
                             ) {
                                 error.push(e);
@@ -898,6 +899,8 @@ impl GatewayTunnel {
                     transport,
                 } in dns_queries
                 {
+                    let max_len = message.max_udp_response_len();
+
                     match self
                         .role_state
                         .handle_site_dns_query(local, remote, message, transport)
@@ -907,8 +910,9 @@ impl GatewayTunnel {
                             .send_dns_query(ResolverQuery::new_gateway(query, now)),
                         Err(response) => match transport {
                             dns::Transport::Udp => {
-                                if let Err(e) =
-                                    self.io.send_udp_dns_response(remote, local, response)
+                                if let Err(e) = self
+                                    .io
+                                    .send_udp_dns_response(remote, local, max_len, response)
                                 {
                                     error.push(e);
                                 }

@@ -45,7 +45,10 @@ config :portal, Portal.Repo.Web, pgbouncer_db_opts
 config :portal, Portal.Repo.Api, pgbouncer_db_opts
 config :portal, Portal.Repo.Job, pgbouncer_db_opts
 config :portal, Portal.Repo.Poller, direct_db_opts
-config :portal, PortalOps.Repo, Keyword.put(direct_db_opts, :database, direct_db_opts[:database] <> "_ops")
+
+config :portal,
+       PortalOps.Repo,
+       Keyword.put(direct_db_opts, :database, direct_db_opts[:database] <> "_ops")
 
 # Poll fast locally so live updates and change logs appear without a wait
 config :portal, Portal.ChangeLogs.Consumer,
@@ -61,10 +64,6 @@ config :portal, Portal.Changes.Consumer,
 config :portal, outbound_email_adapter_configured?: true
 
 config :portal, run_manual_migrations: true
-
-config :portal, Portal.ComponentVersions,
-  firezone_releases_url: "http://localhost:3000/api/releases",
-  req_opts: [allow_private_ips: true]
 
 # A test CA run locally publishes to localhost, which SSRF protection rejects
 # everywhere else for good reason: these addresses come out of a certificate.
@@ -131,50 +130,52 @@ config :portal, Oban,
 
     # Periodic jobs
     {Oban.Plugins.Cron,
-     crontab: [
-       {worker_dev_schedule, Portal.Crl.Scheduler},
-       {worker_dev_schedule, Portal.Ocsp.Scheduler},
-       {worker_dev_schedule, Portal.Entra.Scheduler},
-       {worker_dev_schedule, Portal.Google.Scheduler},
-       {worker_dev_schedule, Portal.Okta.Scheduler},
-       {worker_dev_schedule, Portal.Splunk.Scheduler},
-       {worker_dev_schedule, Portal.Datadog.Scheduler},
-       {worker_dev_schedule, Portal.NewRelic.Scheduler},
-       {worker_dev_schedule, Portal.Elastic.Scheduler},
-       {worker_dev_schedule, Portal.Sentinel.Scheduler},
-       {worker_dev_schedule, Portal.S3.Scheduler},
-       {worker_dev_schedule, Portal.QRadar.Scheduler},
-       {worker_dev_schedule, Portal.HTTP.Scheduler},
-       {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
-        args: %{provider: "entra", frequency: "daily"}},
-       {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
-        args: %{provider: "google", frequency: "daily"}},
-       {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
-        args: %{provider: "entra", frequency: "three_days"}},
-       {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
-        args: %{provider: "google", frequency: "three_days"}},
-       {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
-        args: %{provider: "entra", frequency: "weekly"}},
-       {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
-        args: %{provider: "google", frequency: "weekly"}},
-       {worker_dev_schedule, Portal.Workers.LogSinkErrorNotification},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredPolicyAuthorizations},
-       {worker_dev_schedule, Portal.Workers.DeleteStalePostureAuthorizations},
-       {worker_dev_schedule, Portal.Workers.CheckAccountLimits},
-       {worker_dev_schedule, Portal.Workers.OutdatedGateways},
-       {worker_dev_schedule, Portal.OSReleases.Sync},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredClientTokens},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredAPITokens},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredOAuthAuthorizationCodes},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredOAuthTokens},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredOAuthClients},
-       {worker_dev_schedule, Portal.Workers.DeleteRotatedGatewayTokens},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredOneTimePasscodes},
-       {worker_dev_schedule, Portal.Workers.DeleteExpiredPortalSessions},
-       {worker_dev_schedule, Portal.Workers.PartitionLogTables},
-       {worker_dev_schedule, Portal.Workers.SweepAccountDeletions},
-       {worker_dev_schedule, Portal.Workers.ProvisionMissingDeviceCAs}
-     ] ++ posture_sync_dev_crontab ++ product_analytics_dev_crontab}
+     crontab:
+       [
+         {worker_dev_schedule, Portal.Crl.Scheduler},
+         {worker_dev_schedule, Portal.Ocsp.Scheduler},
+         {worker_dev_schedule, Portal.Entra.Scheduler},
+         {worker_dev_schedule, Portal.Google.Scheduler},
+         {worker_dev_schedule, Portal.Okta.Scheduler},
+         {worker_dev_schedule, Portal.Splunk.Scheduler},
+         {worker_dev_schedule, Portal.Datadog.Scheduler},
+         {worker_dev_schedule, Portal.NewRelic.Scheduler},
+         {worker_dev_schedule, Portal.Elastic.Scheduler},
+         {worker_dev_schedule, Portal.Sentinel.Scheduler},
+         {worker_dev_schedule, Portal.S3.Scheduler},
+         {worker_dev_schedule, Portal.QRadar.Scheduler},
+         {worker_dev_schedule, Portal.HTTP.Scheduler},
+         {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
+          args: %{provider: "entra", frequency: "daily"}},
+         {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
+          args: %{provider: "google", frequency: "daily"}},
+         {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
+          args: %{provider: "entra", frequency: "three_days"}},
+         {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
+          args: %{provider: "google", frequency: "three_days"}},
+         {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
+          args: %{provider: "entra", frequency: "weekly"}},
+         {worker_dev_schedule, Portal.Workers.SyncErrorNotification,
+          args: %{provider: "google", frequency: "weekly"}},
+         {worker_dev_schedule, Portal.Workers.LogSinkErrorNotification},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredPolicyAuthorizations},
+         {worker_dev_schedule, Portal.Workers.DeleteStalePostureAuthorizations},
+         {worker_dev_schedule, Portal.Workers.CheckAccountLimits},
+         {worker_dev_schedule, Portal.Workers.OutdatedGateways},
+         {worker_dev_schedule, Portal.OSReleases.Sync},
+         {worker_dev_schedule, Portal.ComponentReleases.Sync},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredClientTokens},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredAPITokens},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredOAuthAuthorizationCodes},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredOAuthTokens},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredOAuthClients},
+         {worker_dev_schedule, Portal.Workers.DeleteRotatedGatewayTokens},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredOneTimePasscodes},
+         {worker_dev_schedule, Portal.Workers.DeleteExpiredPortalSessions},
+         {worker_dev_schedule, Portal.Workers.PartitionLogTables},
+         {worker_dev_schedule, Portal.Workers.SweepAccountDeletions},
+         {worker_dev_schedule, Portal.Workers.ProvisionMissingDeviceCAs}
+       ] ++ posture_sync_dev_crontab ++ product_analytics_dev_crontab}
   ],
   queues: [
     default: 10,

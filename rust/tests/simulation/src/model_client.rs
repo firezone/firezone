@@ -752,7 +752,7 @@ impl ModelClient {
     ) {
         let listing = match listing {
             Ok((names, ttl, total)) => {
-                let note = (query.edns && names.len() < total)
+                let note = (query.edns.is_some() && names.len() < total)
                     .then(|| format!("Lists {} of {total} names", names.len()));
                 let records = names
                     .into_iter()

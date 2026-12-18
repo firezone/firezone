@@ -63,6 +63,7 @@ defmodule Portal.Google.WebhookSyncTest do
           name: "Old Name",
           member: true
         )
+
       stub_google(users: %{"user-1" => google_user("user-1", "Webhook Name", "u1@example.com")})
 
       assert :ok = perform_job(WebhookSync, args(directory, "user-1"))
@@ -70,9 +71,14 @@ defmodule Portal.Google.WebhookSyncTest do
       stale_synced_at = DateTime.add(DateTime.utc_now(), -60, :second)
 
       {:ok, _} =
-        Sync.Database.batch_upsert_identities(directory.account_id, directory.id, stale_synced_at, [
-          %{idp_id: "user-1", email: "stale@example.com", name: "Stale Name"}
-        ])
+        Sync.Database.batch_upsert_identities(
+          directory.account_id,
+          directory.id,
+          stale_synced_at,
+          [
+            %{idp_id: "user-1", email: "stale@example.com", name: "Stale Name"}
+          ]
+        )
 
       assert Repo.get_by!(ExternalIdentity, id: identity.id).name == "Webhook Name"
     end
@@ -105,7 +111,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "preserves the identity and memberships when user flags never arrive",
          %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       actor = mark_created_by_directory(identity.actor_id, directory)
       Portal.Config.merge_env_override(:portal, APIClient, user_flags_retry_timeout: 0)
       user = google_user("user-1", "New User", "u1@example.com") |> Map.delete("archived")
@@ -122,7 +130,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "disables the actor the directory created when its user is suspended, and re-enables it",
          %{directory: directory, base_directory: base_directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       actor = mark_created_by_directory(identity.actor_id, directory)
       group = group_fixture(account: ctx.account, directory: base_directory, idp_id: "group-1")
       membership_fixture(actor: actor, group: group)
@@ -149,7 +159,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "disables the actor the directory created when its user is archived",
          %{directory: directory, base_directory: base_directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       actor = mark_created_by_directory(identity.actor_id, directory)
       group = group_fixture(account: ctx.account, directory: base_directory, idp_id: "group-1")
       membership_fixture(actor: actor, group: group)
@@ -165,7 +177,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "removes a suspended user whose actor the directory did not create",
          %{directory: directory, base_directory: base_directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       actor = Repo.preload(Repo.get_by!(Actor, id: identity.actor_id), :account)
       group = group_fixture(account: ctx.account, directory: base_directory, idp_id: "group-1")
       membership_fixture(actor: actor, group: group)
@@ -183,7 +197,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "removes an identity, its memberships, and its actor in one transaction",
          %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       actor = mark_created_by_directory(identity.actor_id, directory)
       stub_google(users: %{})
 
@@ -192,12 +208,19 @@ defmodule Portal.Google.WebhookSyncTest do
           assert :ok = perform_job(WebhookSync, args(directory, "user-1"))
         end)
 
-      assert one_transaction?(queries, ~s(DELETE FROM "external_identities"), ~s(DELETE FROM "actors"))
+      assert one_transaction?(
+               queries,
+               ~s(DELETE FROM "external_identities"),
+               ~s(DELETE FROM "actors")
+             )
+
       refute Repo.get_by(Actor, id: actor.id)
     end
 
     test "locks the actor before removing its identity", %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       mark_created_by_directory(identity.actor_id, directory)
       stub_google(users: %{})
 
@@ -211,7 +234,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "leaves other actors of the directory alone when removing a user",
          %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       mark_created_by_directory(identity.actor_id, directory)
       orphan = Portal.ActorFixtures.actor_fixture(account: ctx.account)
       mark_created_by_directory(orphan.id, directory)
@@ -224,7 +249,9 @@ defmodule Portal.Google.WebhookSyncTest do
     end
 
     test "removes a user Google no longer returns", %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       stub_google(users: %{})
 
       assert :ok = perform_job(WebhookSync, args(directory, "user-1"))
@@ -233,7 +260,8 @@ defmodule Portal.Google.WebhookSyncTest do
     end
 
     test "removes a user Google soft-deleted", %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
 
       Req.Test.stub(APIClient, fn conn ->
         if conn.request_path == "/token" do
@@ -265,7 +293,9 @@ defmodule Portal.Google.WebhookSyncTest do
     end
 
     test "keeps an actor that still has other identities", %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       actor = mark_created_by_directory(identity.actor_id, directory)
       other = identity_fixture(account: ctx.account, actor: actor)
       stub_google(users: %{})
@@ -279,7 +309,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "removes a user who left every synced group and org unit",
          %{directory: directory} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: false)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: false)
+
       actor = mark_created_by_directory(identity.actor_id, directory)
       stub_google(users: %{"user-1" => google_user("user-1", "Alice", "alice@example.com")})
 
@@ -392,7 +424,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "moves org unit memberships when a user changes org unit",
          %{directory: directory, eng: eng, sales: sales, org_units: org_units} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
       actor = Actor |> Repo.get_by!(id: identity.actor_id) |> Repo.preload(:account)
       membership_fixture(actor: actor, group: eng)
 
@@ -413,7 +447,9 @@ defmodule Portal.Google.WebhookSyncTest do
 
     test "removes a user who moved out of every tracked org unit",
          %{directory: directory, eng: eng, org_units: org_units} = ctx do
-      identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: false)
+      identity =
+        directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: false)
+
       actor = mark_created_by_directory(identity.actor_id, directory)
       membership_fixture(actor: actor, group: eng)
 
@@ -438,8 +474,11 @@ defmodule Portal.Google.WebhookSyncTest do
     end
   end
 
-  test "snoozes while a full sync for the directory is executing", %{directory: directory} = ctx do
-    identity = directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+  test "snoozes while a full sync for the directory is executing",
+       %{directory: directory} = ctx do
+    identity =
+      directory_identity_fixture(directory: ctx.directory, idp_id: "user-1", member: true)
+
     stub_google(users: %{})
 
     executing_job(Sync.new(%{account_id: directory.account_id, directory_id: directory.id}))
@@ -499,7 +538,10 @@ defmodule Portal.Google.WebhookSyncTest do
         path == "/token" ->
           Req.Test.json(conn, %{"access_token" => "token", "expires_in" => 3600})
 
-        match?(["admin", "directory", "v1", "users", _], Path.split(String.trim_leading(path, "/"))) ->
+        match?(
+          ["admin", "directory", "v1", "users", _],
+          Path.split(String.trim_leading(path, "/"))
+        ) ->
           ["admin", "directory", "v1", "users", id] = Path.split(String.trim_leading(path, "/"))
           json_or_404(conn, users[id])
 

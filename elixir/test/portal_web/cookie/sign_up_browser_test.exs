@@ -36,7 +36,11 @@ defmodule PortalWeb.Cookie.SignUpBrowserTest do
   end
 
   test "leaves other pages and requests alone", %{conn: conn} do
-    for {method, path} <- [{"GET", "/verify_sign_up"}, {"POST", "/sign_up/google/complete"}, {"GET", "/"}] do
+    for {method, path} <- [
+          {"GET", "/verify_sign_up"},
+          {"POST", "/sign_up/google/complete"},
+          {"GET", "/"}
+        ] do
       conn = call(conn, method, path)
 
       refute conn.resp_cookies[@cookie_key]

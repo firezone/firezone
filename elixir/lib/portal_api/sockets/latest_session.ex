@@ -566,8 +566,7 @@ defmodule PortalAPI.Sockets.LatestSession do
             from(da in Portal.DeviceActor,
               update: [
                 set: [
-                  last_seen_at:
-                    fragment("GREATEST(?, EXCLUDED.last_seen_at)", da.last_seen_at)
+                  last_seen_at: fragment("GREATEST(?, EXCLUDED.last_seen_at)", da.last_seen_at)
                 ]
               ]
             ),

@@ -62,6 +62,7 @@ pub(crate) enum Event {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
+        max_len: dns_types::MaxUdpResponseLen,
         response: dns_types::Response,
     },
 }
@@ -260,6 +261,7 @@ impl DeviceStubResolver {
                 local: pending.local,
                 remote: pending.remote,
                 transport: pending.transport,
+                max_len: pending.query.max_udp_response_len(),
             });
         }
     }
@@ -553,7 +555,7 @@ mod tests {
     fn lists_the_first_names_that_fit_in_a_message_and_notes_how_many() {
         let mut resolver = DeviceStubResolver::default();
         resolver.handle_query(
-            &query("all-devices.firezone.network", dns_types::RecordType::PTR).with_edns(),
+            &query("all-devices.firezone.network", dns_types::RecordType::PTR).with_edns(1232),
             LOCAL,
             REMOTE,
             dns::Transport::Tcp,
@@ -573,7 +575,7 @@ mod tests {
         let [Event::SendResponse { response, .. }] = events.as_slice() else {
             panic!("unexpected events: {events:?}")
         };
-        let bytes = response.clone().into_bytes(u16::MAX);
+        let bytes = response.clone().into_tcp_bytes();
         let response = dns_types::Response::parse(&bytes).unwrap();
         let listed = response.records().count();
         assert!(!response.truncated());

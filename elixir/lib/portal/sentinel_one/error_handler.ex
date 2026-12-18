@@ -57,6 +57,7 @@ defmodule Portal.SentinelOne.ErrorHandler do
 
   defp format(:missing_agent_uuid),
     do: "SentinelOne returned an endpoint without its universally unique UUID."
+
   defp format(error), do: format_generic(error)
 
   defp truncate(message) when byte_size(message) > 500,

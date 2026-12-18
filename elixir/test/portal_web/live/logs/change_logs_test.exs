@@ -22,7 +22,6 @@ defmodule PortalWeb.Logs.ChangeLogsTest do
     %{account: account, actor: actor, actor_subject: actor_subject}
   end
 
-
   # Change logs are partitioned by day and only recent partitions exist.
   defp days_ago_at_noon(days) do
     Date.utc_today() |> Date.add(-days) |> DateTime.new!(~T[12:00:00.000000])
@@ -824,5 +823,4 @@ defmodule PortalWeb.Logs.ChangeLogsTest do
       assert html =~ ~r/bg-danger-light[^>]*>\s*Delete/
     end
   end
-
 end

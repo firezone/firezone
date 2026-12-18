@@ -15,7 +15,12 @@ defmodule PortalAPI.Protocol.Authorizations do
   the account feature and both devices to be capable.
   """
   @spec accept(Socket.t(), Device.t(), Account.t(), map()) :: {boolean(), Socket.t()}
-  def accept(socket, %Device{} = receiver, %Account{} = account, %{initiator: %{id: initiator_id}} = request) do
+  def accept(
+        socket,
+        %Device{} = receiver,
+        %Account{} = account,
+        %{initiator: %{id: initiator_id}} = request
+      ) do
     iceless_feature_enabled = Account.iceless_enabled?(account)
     initiator_capable = request.initiator_iceless_capable == true
     receiver_capable = socket.assigns.iceless_capable == true
@@ -28,7 +33,10 @@ defmodule PortalAPI.Protocol.Authorizations do
 
     socket =
       socket
-      |> assign(:authorizations_cache, put(socket.assigns.authorizations_cache, initiator_id, request))
+      |> assign(
+        :authorizations_cache,
+        put(socket.assigns.authorizations_cache, initiator_id, request)
+      )
       |> Durability.arm_authorization(request[:policy_authorization])
 
     {iceless_feature_enabled and initiator_capable and receiver_capable, socket}
@@ -75,7 +83,12 @@ defmodule PortalAPI.Protocol.Authorizations do
         initiating_device_id: initiating_device_id,
         resource_id: resource_id
       }) do
-    case Cache.Authorizations.delete(socket.assigns.authorizations_cache, id, initiating_device_id, resource_id) do
+    case Cache.Authorizations.delete(
+           socket.assigns.authorizations_cache,
+           id,
+           initiating_device_id,
+           resource_id
+         ) do
       {:ok, expires_at_unix, authorizations_cache} ->
         if expires_at_unix > DateTime.to_unix(DateTime.utc_now(), :second) do
           Protocol.push(
@@ -99,7 +112,13 @@ defmodule PortalAPI.Protocol.Authorizations do
          expires_at: %DateTime{} = expires_at
        })
        when not is_nil(initiator_id) and not is_nil(policy_authorization_id) do
-    Cache.Authorizations.put(cache, policy_authorization_id, initiator_id, resource_id, expires_at)
+    Cache.Authorizations.put(
+      cache,
+      policy_authorization_id,
+      initiator_id,
+      resource_id,
+      expires_at
+    )
   end
 
   defp put(cache, _initiator_id, _request), do: cache

@@ -27,7 +27,8 @@ defmodule Portal.Workers.DeleteExpiredOAuthClientsTest do
     end
 
     test "keeps a client that only just expired" do
-      client = oauth_client_fixture(metadata_expires_at: DateTime.add(DateTime.utc_now(), -1, :minute))
+      client =
+        oauth_client_fixture(metadata_expires_at: DateTime.add(DateTime.utc_now(), -1, :minute))
 
       assert :ok = perform_job(DeleteExpiredOAuthClients, %{})
 

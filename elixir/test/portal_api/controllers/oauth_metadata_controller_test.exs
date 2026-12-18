@@ -7,7 +7,10 @@ defmodule PortalAPI.OAuthMetadataControllerTest do
     base = "https://rest-api.firezone.test"
     Portal.Config.put_env_override(:rest_api_url, base <> "/")
 
-    for path <- ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"] do
+    for path <- [
+          "/.well-known/oauth-protected-resource",
+          "/.well-known/oauth-protected-resource/mcp"
+        ] do
       metadata = conn |> get(base <> path) |> json_response(200)
 
       assert metadata["resource"] == base <> "/mcp"
@@ -40,7 +43,9 @@ defmodule PortalAPI.OAuthMetadataControllerTest do
 
   test "publishes the same document at the root url", %{conn: conn} do
     root = conn |> get("/.well-known/oauth-protected-resource") |> json_response(200)
-    scoped = build_conn() |> get("/.well-known/oauth-protected-resource/mcp") |> json_response(200)
+
+    scoped =
+      build_conn() |> get("/.well-known/oauth-protected-resource/mcp") |> json_response(200)
 
     assert root == scoped
   end

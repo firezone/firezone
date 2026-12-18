@@ -164,7 +164,7 @@ defmodule Portal.Accounts.Deletion do
            %Account{id: account_id},
            attrs,
            action,
-          %{account: %{id: account_id}} = subject
+           %{account: %{id: account_id}} = subject
          ) do
       now = DateTime.utc_now()
 
@@ -194,7 +194,8 @@ defmodule Portal.Accounts.Deletion do
       end
     end
 
-    defp transition_account_deletion(_account, _attrs, _action, _subject), do: {:error, :unauthorized}
+    defp transition_account_deletion(_account, _attrs, _action, _subject),
+      do: {:error, :unauthorized}
 
     defp maybe_insert_reminder_job({:transitioned, account}) do
       reminder_at = DateTime.add(account.scheduled_deletion_at, -48, :hour)
