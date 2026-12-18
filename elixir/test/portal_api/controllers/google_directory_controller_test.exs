@@ -15,6 +15,7 @@ defmodule PortalAPI.GoogleDirectoryControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/google_directories")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -121,6 +122,7 @@ defmodule PortalAPI.GoogleDirectoryControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       directory = google_directory_fixture(account: account)
       conn = get(conn, "/google_directories/#{directory.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

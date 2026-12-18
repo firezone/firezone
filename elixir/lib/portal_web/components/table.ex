@@ -292,5 +292,4 @@ defmodule PortalWeb.Components.Table do
     </tr>
     """
   end
-
 end

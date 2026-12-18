@@ -26,8 +26,11 @@ defmodule Portal.Telemetry.Reporter.Oban do
 
   def handle_event([:oban, :job, :exception], _measure, meta, _config) do
     case safe_handle_error(meta) do
-      :skip -> :ok
-      context -> Sentry.capture_exception(meta.reason, stacktrace: meta.stacktrace, extra: context)
+      :skip ->
+        :ok
+
+      context ->
+        Sentry.capture_exception(meta.reason, stacktrace: meta.stacktrace, extra: context)
     end
   end
 

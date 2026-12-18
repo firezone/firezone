@@ -142,7 +142,8 @@ defmodule Portal.Endpoint do
   end
 
   # A device asks for its certificate on the mutual-TLS host to link it to its MDM certificate.
-  defp certificate_request?(conn), do: conn.method == "POST" and conn.request_path == "/device/certificate"
+  defp certificate_request?(conn),
+    do: conn.method == "POST" and conn.request_path == "/device/certificate"
 
   defp websocket_upgrade?(conn) do
     Plug.Conn.get_req_header(conn, "upgrade")

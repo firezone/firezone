@@ -78,9 +78,11 @@ defmodule Portal.Config.Azure do
   # sobelow_skip ["Traversal.FileModule"]
   def write_cache!(path, settings) do
     json =
-      JSON.encode!(Map.new(settings, fn {key, %{value: value, mode: mode}} ->
-        {key, %{"value" => value, "mode" => Atom.to_string(mode)}}
-      end))
+      JSON.encode!(
+        Map.new(settings, fn {key, %{value: value, mode: mode}} ->
+          {key, %{"value" => value, "mode" => Atom.to_string(mode)}}
+        end)
+      )
 
     # The old and new container share this file during a deploy
     tmp_path = "#{path}.#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.tmp"
@@ -111,8 +113,11 @@ defmodule Portal.Config.Azure do
     %{"items" => items} = body = get_json!(url, token, http_get)
 
     case body["@nextLink"] do
-      nil -> acc ++ items
-      next_link -> list_key_values!(endpoint <> next_link, endpoint, token, http_get, acc ++ items)
+      nil ->
+        acc ++ items
+
+      next_link ->
+        list_key_values!(endpoint <> next_link, endpoint, token, http_get, acc ++ items)
     end
   end
 

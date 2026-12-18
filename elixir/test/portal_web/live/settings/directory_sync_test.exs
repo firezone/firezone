@@ -311,7 +311,11 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
   end
 
   describe "index (default action)" do
-    test "loads the directories only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the directories only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       conn = authorize_conn(conn, actor)
 
       static = conn |> get(~p"/#{account}/settings/directory_sync") |> html_response(200)
@@ -455,7 +459,9 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert has_directory_action_button?(html, "sync_directory", directory.id)
 
       lv
-      |> element("a[href='/" <> "#{account.slug}/settings/directory_sync/google/#{directory.id}/edit']")
+      |> element(
+        "a[href='/" <> "#{account.slug}/settings/directory_sync/google/#{directory.id}/edit']"
+      )
       |> render_click()
 
       assert_patch(lv, ~p"/#{account}/settings/directory_sync/google/#{directory.id}/edit")
@@ -470,7 +476,8 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       account: account,
       actor: actor
     } do
-      directory = google_directory_fixture(account: account, name: "Toggle Google", is_verified: true)
+      directory =
+        google_directory_fixture(account: account, name: "Toggle Google", is_verified: true)
 
       {:ok, lv, _html} =
         conn
@@ -646,7 +653,6 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert html =~ "Verify Now"
     end
 
-
     test "requires an interactive Workspace administrator before marking Google verified", %{
       conn: conn,
       account: account,
@@ -694,7 +700,10 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       params = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
 
       paths = drain_google_api_request_paths()
-      customer_index = Enum.find_index(paths, &(&1 == "/admin/directory/v1/customers/my_customer"))
+
+      customer_index =
+        Enum.find_index(paths, &(&1 == "/admin/directory/v1/customers/my_customer"))
+
       users_index = Enum.find_index(paths, &(&1 == "/admin/directory/v1/users"))
       groups_index = Enum.find_index(paths, &(&1 == "/admin/directory/v1/groups"))
 
@@ -911,8 +920,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       send(
         lv.pid,
-        {:google_directory_sync_complete, "new.example.com", verification_ref,
-         {self(), ack_ref}}
+        {:google_directory_sync_complete, "new.example.com", verification_ref, {self(), ack_ref}}
       )
 
       assert_receive {:verification_ack, ^ack_ref}
@@ -1257,8 +1265,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       send(
         lv.pid,
-        {:entra_directory_sync_complete, "current-tenant", current_ref,
-         {self(), current_ack_ref}}
+        {:entra_directory_sync_complete, "current-tenant", current_ref, {self(), current_ack_ref}}
       )
 
       assert_receive {:verification_ack, ^current_ack_ref}
@@ -1295,7 +1302,9 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       render_hook(lv, "submit_directory", %{})
 
-      directory = Portal.Repo.get_by!(Portal.Entra.Directory, account_id: account.id, name: "Entra HQ")
+      directory =
+        Portal.Repo.get_by!(Portal.Entra.Directory, account_id: account.id, name: "Entra HQ")
+
       assert directory.is_verified
 
       assert_enqueued(
@@ -1641,7 +1650,11 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
     end
 
     for event <- ["delete_directory", "toggle_directory"] do
-      test "ignores #{event} for a deleted directory", %{conn: conn, account: account, actor: actor} do
+      test "ignores #{event} for a deleted directory", %{
+        conn: conn,
+        account: account,
+        actor: actor
+      } do
         directory = synced_google_directory_fixture(%{account: account, name: "Ops Google"})
 
         {:ok, lv, _html} =

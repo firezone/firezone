@@ -27,7 +27,9 @@ defmodule PortalAPI.Sockets.ConnectionTest do
 
   setup do
     for queue <- [:client_session_queue, :gateway_session_queue, :policy_authorization_queue] do
-      Portal.Config.put_env_override(queue, name: {:via, Registry, {Portal.Test.QueueRegistry, {self(), queue}}})
+      Portal.Config.put_env_override(queue,
+        name: {:via, Registry, {Portal.Test.QueueRegistry, {self(), queue}}}
+      )
     end
 
     for opts <- [
@@ -35,7 +37,9 @@ defmodule PortalAPI.Sockets.ConnectionTest do
           PortalAPI.Gateway.Socket.gateway_session_queue_opts(),
           PortalAPI.Client.Protocol.policy_authorization_queue_opts()
         ] do
-      start_supervised!({Portal.Queue, Keyword.merge(opts, callers: [self()], flush_on_terminate: false)})
+      start_supervised!(
+        {Portal.Queue, Keyword.merge(opts, callers: [self()], flush_on_terminate: false)}
+      )
     end
 
     server =
@@ -84,7 +88,11 @@ defmodule PortalAPI.Sockets.ConnectionTest do
 
       log =
         capture_log(fn ->
-          :ok = WebSocketClient.send_message(ws, "prepare_connection", %{"resource_id" => Ecto.UUID.generate()})
+          :ok =
+            WebSocketClient.send_message(ws, "prepare_connection", %{
+              "resource_id" => Ecto.UUID.generate()
+            })
+
           :ok = WebSocketClient.send_ping(ws, "after")
           assert WebSocketClient.recv_control(ws) == {:pong, "after"}
         end)
@@ -113,11 +121,17 @@ defmodule PortalAPI.Sockets.ConnectionTest do
 
     test "refuses an invalid token with problem details", ctx do
       assert {:error, 401, headers, body} =
-               WebSocketClient.connect(ctx.port, "/client/v5/websocket?" <> URI.encode_query(client_params()), [
-                 {"x-authorization", "Bearer invalid-#{System.unique_integer([:positive])}"}
-               ])
+               WebSocketClient.connect(
+                 ctx.port,
+                 "/client/v5/websocket?" <> URI.encode_query(client_params()),
+                 [
+                   {"x-authorization", "Bearer invalid-#{System.unique_integer([:positive])}"}
+                 ]
+               )
 
-      assert {"content-type", "application/problem+json" <> _} = List.keyfind(headers, "content-type", 0)
+      assert {"content-type", "application/problem+json" <> _} =
+               List.keyfind(headers, "content-type", 0)
+
       assert %{"code" => "invalid_token"} = JSON.decode!(body)
     end
 
@@ -197,7 +211,9 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     end
 
     test "authorizes a client on /client/v5", ctx do
-      resource = cidr_resource_fixture(account: ctx.account, site: ctx.site, address: "10.0.0.0/24")
+      resource =
+        cidr_resource_fixture(account: ctx.account, site: ctx.site, address: "10.0.0.0/24")
+
       policy_fixture(account: ctx.account, group: ctx.group, resource: resource)
 
       gateway_token = gateway_token_fixture(account: ctx.account, site: ctx.site)
@@ -255,8 +271,12 @@ defmodule PortalAPI.Sockets.ConnectionTest do
   end
 
   # Fails on a `disconnect` message, which a plain connection never sends.
-  defp skip_messages({:message, "disconnect", _payload}, _ws), do: flunk("got a disconnect message")
-  defp skip_messages({:message, _event, _payload}, ws), do: ws |> WebSocketClient.recv() |> skip_messages(ws)
+  defp skip_messages({:message, "disconnect", _payload}, _ws),
+    do: flunk("got a disconnect message")
+
+  defp skip_messages({:message, _event, _payload}, ws),
+    do: ws |> WebSocketClient.recv() |> skip_messages(ws)
+
   defp skip_messages(frame, _ws), do: frame
 
   defp connect_relay(ctx, token \\ relay_token_fixture(), headers) do
@@ -294,10 +314,16 @@ defmodule PortalAPI.Sockets.ConnectionTest do
   end
 
   defp client_params do
-    %{"external_id" => "client_#{System.unique_integer([:positive])}", "public_key" => generate_public_key()}
+    %{
+      "external_id" => "client_#{System.unique_integer([:positive])}",
+      "public_key" => generate_public_key()
+    }
   end
 
   defp gateway_params do
-    %{"external_id" => "gateway_#{System.unique_integer([:positive])}", "public_key" => generate_public_key()}
+    %{
+      "external_id" => "gateway_#{System.unique_integer([:positive])}",
+      "public_key" => generate_public_key()
+    }
   end
 end

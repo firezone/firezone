@@ -49,7 +49,11 @@ defmodule PortalAPI.DefenderDeviceControllerTest do
     assert data["risk_score"] == "Medium"
   end
 
-  test "is forbidden when the account feature is off", %{conn: conn, actor: actor, account: account} do
+  test "is forbidden when the account feature is off", %{
+    conn: conn,
+    actor: actor,
+    account: account
+  } do
     disable_device_posture(account)
 
     response = conn |> authorize_conn(actor) |> get("/defender_devices") |> json_response(403)

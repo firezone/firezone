@@ -26,7 +26,10 @@ defmodule PortalWeb.OIDCController do
   @google_verification_error "Could not verify this Google account. For a Workspace account, sign in as an administrator and allow read-only access to your organization's domains."
 
   @spec sign_in(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def sign_in(conn, %{"account_id_or_slug" => account_id_or_slug, "auth_provider_type" => type} = params)
+  def sign_in(
+        conn,
+        %{"account_id_or_slug" => account_id_or_slug, "auth_provider_type" => type} = params
+      )
       when type in @sign_in_provider_types do
     account = PortalWeb.Accounts.get_by_id_or_slug!(account_id_or_slug)
     provider = get_provider!(account, params)
@@ -88,12 +91,8 @@ defmodule PortalWeb.OIDCController do
       {:oidc_verification, lv_pid_string} ->
         handle_oidc_verification(conn, code, iss, lv_pid_string)
 
-      {:entra_tenant_proof,
-       verification_type,
-       lv_pid_string,
-       verification_ref,
-       expected_tenant_id,
-       _silent?} ->
+      {:entra_tenant_proof, verification_type, lv_pid_string, verification_ref,
+       expected_tenant_id, _silent?} ->
         handle_entra_verification(
           conn,
           code,
@@ -165,12 +164,8 @@ defmodule PortalWeb.OIDCController do
           verification_ref
         )
 
-      {:entra_tenant_proof,
-       verification_type,
-       lv_pid_string,
-       verification_ref,
-       expected_tenant_id,
-       silent?} ->
+      {:entra_tenant_proof, verification_type, lv_pid_string, verification_ref,
+       expected_tenant_id, silent?} ->
         handle_entra_tenant_proof_error(
           conn,
           params,
@@ -182,8 +177,12 @@ defmodule PortalWeb.OIDCController do
         )
 
       {:google_auth_provider, lv_pid_string, verification_ref} ->
-        google_auth_provider_result(conn, lv_pid_string, verification_ref,
-          {:error, :google_workspace_verification_failed})
+        google_auth_provider_result(
+          conn,
+          lv_pid_string,
+          verification_ref,
+          {:error, :google_workspace_verification_failed}
+        )
 
       {:google_directory_sync, lv_pid_string, verification_ref} ->
         handle_google_directory_sync_authorization_error(
@@ -540,7 +539,12 @@ defmodule PortalWeb.OIDCController do
          %Portal.GitHub.AuthProvider{},
          %{"verified_emails" => [_ | _] = verified_emails} = claims
        ) do
-    case Database.fetch_active_actor_email(account.id, claims["iss"], claims["sub"], verified_emails) do
+    case Database.fetch_active_actor_email(
+           account.id,
+           claims["iss"],
+           claims["sub"],
+           verified_emails
+         ) do
       {:ok, email} -> Map.merge(claims, %{"email" => email, "email_verified" => true})
       {:error, :not_found} -> claims
     end
@@ -937,9 +941,9 @@ defmodule PortalWeb.OIDCController do
 
     case type do
       t when t in [:portal, :oauth] ->
-      # Approving an app connection. A short lived session of its own, held in
-      # its own cookie, so it neither grants portal access nor is satisfied by
-      # portal access.
+        # Approving an app connection. A short lived session of its own, held in
+        # its own cookie, so it neither grants portal access nor is satisfied by
+        # portal access.
         Portal.Authentication.create_portal_session(
           identity.actor,
           provider.id,
@@ -2053,8 +2057,11 @@ defmodule PortalWeb.OIDCController do
   defp parse_verified_callback_state(%{type: "oidc-auth-provider", lv_pid: lv_pid}),
     do: {:oidc_verification, lv_pid}
 
-  defp parse_verified_callback_state(%{type: "google-auth-provider", lv_pid: lv_pid,
-                                      verification_ref: verification_ref})
+  defp parse_verified_callback_state(%{
+         type: "google-auth-provider",
+         lv_pid: lv_pid,
+         verification_ref: verification_ref
+       })
        when is_binary(verification_ref),
        do: {:google_auth_provider, lv_pid, verification_ref}
 
@@ -2131,8 +2138,7 @@ defmodule PortalWeb.OIDCController do
          silent: silent?
        })
        when is_binary(verification_ref) and is_binary(tenant_id) and is_boolean(silent?) do
-    {:entra_tenant_proof, "intune-posture-provider", lv_pid, verification_ref, tenant_id,
-     silent?}
+    {:entra_tenant_proof, "intune-posture-provider", lv_pid, verification_ref, tenant_id, silent?}
   end
 
   defp parse_verified_callback_state(%{
@@ -2287,7 +2293,9 @@ defmodule PortalWeb.OIDCController do
       with {:ok, id} <- Ecto.UUID.cast(id),
            %AuthProvider{type: type} <-
              from(p in AuthProvider,
-               where: p.account_id == ^account_id and p.id == ^id and p.type in [:oidc, :github, :entra]
+               where:
+                 p.account_id == ^account_id and p.id == ^id and
+                   p.type in [:oidc, :github, :entra]
              )
              |> Safe.unscoped()
              |> Safe.one() do
@@ -2732,7 +2740,10 @@ defmodule PortalWeb.OIDCController do
       :updated_at
     ]
 
-    defp insert_external_identity_from_pending(%PendingIdentity{} = pending_identity, retry? \\ true) do
+    defp insert_external_identity_from_pending(
+           %PendingIdentity{} = pending_identity,
+           retry? \\ true
+         ) do
       now = DateTime.utc_now()
 
       # Recycle the actor's existing identity for this issuer, if any, so a

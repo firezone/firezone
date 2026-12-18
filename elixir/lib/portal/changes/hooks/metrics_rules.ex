@@ -15,7 +15,12 @@ defmodule Portal.Changes.Hooks.MetricsRules do
     old_rule = struct_from_params(MetricsRule, old_data)
     rule = struct_from_params(MetricsRule, data)
 
-    PubSub.Changes.broadcast_metrics_rule(%Change{lsn: lsn, op: :update, old_struct: old_rule, struct: rule})
+    PubSub.Changes.broadcast_metrics_rule(%Change{
+      lsn: lsn,
+      op: :update,
+      old_struct: old_rule,
+      struct: rule
+    })
   end
 
   @impl true

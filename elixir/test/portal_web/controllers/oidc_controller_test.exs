@@ -241,56 +241,109 @@ defmodule PortalWeb.OIDCControllerTest do
     test "a Workspace account that cannot list its domains fails verification", %{conn: conn} do
       verification_ref = Ecto.UUID.generate()
       lv_pid = pending_verification_process(Map.new(oidc_config()), verification_ref)
-      state = PortalWeb.OIDC.sign_verification_state(PortalWeb.OIDC.serialize_pid(lv_pid),
-        "google-auth-provider", %{
-          verification_ref: verification_ref,
-          session: verification_session(conn)
-        })
-      token = Mocks.OIDC.default_claims() |> Map.put("hd", "example.com") |> Mocks.OIDC.sign_openid_connect_token()
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(
+          PortalWeb.OIDC.serialize_pid(lv_pid),
+          "google-auth-provider",
+          %{
+            verification_ref: verification_ref,
+            session: verification_session(conn)
+          }
+        )
+
+      token =
+        Mocks.OIDC.default_claims()
+        |> Map.put("hd", "example.com")
+        |> Mocks.OIDC.sign_openid_connect_token()
+
       Mocks.OIDC.set_token_response(%{"id_token" => token, "access_token" => "setup-secret"})
-      Req.Test.expect(Portal.Google.APIClient, fn conn -> Plug.Conn.send_resp(conn, 403, "forbidden") end)
+
+      Req.Test.expect(Portal.Google.APIClient, fn conn ->
+        Plug.Conn.send_resp(conn, 403, "forbidden")
+      end)
+
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "code"})
-      assert {:ok, %{ok: false, error: error}} = oidc_verification_result_from_redirect(redirected_to(conn))
+
+      assert {:ok, %{ok: false, error: error}} =
+               oidc_verification_result_from_redirect(redirected_to(conn))
+
       assert error =~ "sign in as an administrator"
     end
 
-    test "returns verified domains in a signed result without exposing access tokens", %{conn: conn} do
+    test "returns verified domains in a signed result without exposing access tokens", %{
+      conn: conn
+    } do
       config = oidc_config() |> Map.new()
       verification_ref = Ecto.UUID.generate()
       lv_pid = pending_verification_process(config, verification_ref)
-      state = PortalWeb.OIDC.sign_verification_state(PortalWeb.OIDC.serialize_pid(lv_pid),
-        "google-auth-provider", %{
-          verification_ref: verification_ref,
-          session: verification_session(conn)
-        })
-      token = Mocks.OIDC.default_claims() |> Map.put("hd", "example.com") |> Mocks.OIDC.sign_openid_connect_token()
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(
+          PortalWeb.OIDC.serialize_pid(lv_pid),
+          "google-auth-provider",
+          %{
+            verification_ref: verification_ref,
+            session: verification_session(conn)
+          }
+        )
+
+      token =
+        Mocks.OIDC.default_claims()
+        |> Map.put("hd", "example.com")
+        |> Mocks.OIDC.sign_openid_connect_token()
+
       Mocks.OIDC.set_token_response(%{"id_token" => token, "access_token" => "setup-secret"})
+
       Req.Test.expect(Portal.Google.APIClient, fn conn ->
-        Req.Test.json(conn, %{"domains" => [%{"domainName" => "example.com", "verified" => true, "isPrimary" => true}]})
-      end)
-      conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "code"})
-      assert {:ok, %{ok: true, type: "google-auth-provider", domains: ["example.com"],
-                    name: "example.com", verification_ref: ^verification_ref} = result} =
-        oidc_verification_result_from_redirect(redirected_to(conn))
-      refute Map.has_key?(result, :access_token)
-      refute Map.has_key?(result, :id_token)
-    end
-    test "returns a personal Google verification with restrictions unset", %{conn: conn} do
-      verification_ref = Ecto.UUID.generate()
-      lv_pid = pending_verification_process(Map.new(oidc_config()), verification_ref)
-      state = PortalWeb.OIDC.sign_verification_state(PortalWeb.OIDC.serialize_pid(lv_pid),
-        "google-auth-provider", %{
-          verification_ref: verification_ref,
-          session: verification_session(conn)
+        Req.Test.json(conn, %{
+          "domains" => [%{"domainName" => "example.com", "verified" => true, "isPrimary" => true}]
         })
-      Req.Test.stub(Portal.Google.APIClient, fn _conn -> flunk("must not read domains for personal accounts") end)
+      end)
+
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "code"})
-      assert {:ok, %{ok: true, domains: nil, name: nil, verification_ref: ^verification_ref} = result} =
-        oidc_verification_result_from_redirect(redirected_to(conn))
+
+      assert {:ok,
+              %{
+                ok: true,
+                type: "google-auth-provider",
+                domains: ["example.com"],
+                name: "example.com",
+                verification_ref: ^verification_ref
+              } = result} =
+               oidc_verification_result_from_redirect(redirected_to(conn))
+
       refute Map.has_key?(result, :access_token)
       refute Map.has_key?(result, :id_token)
     end
 
+    test "returns a personal Google verification with restrictions unset", %{conn: conn} do
+      verification_ref = Ecto.UUID.generate()
+      lv_pid = pending_verification_process(Map.new(oidc_config()), verification_ref)
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(
+          PortalWeb.OIDC.serialize_pid(lv_pid),
+          "google-auth-provider",
+          %{
+            verification_ref: verification_ref,
+            session: verification_session(conn)
+          }
+        )
+
+      Req.Test.stub(Portal.Google.APIClient, fn _conn ->
+        flunk("must not read domains for personal accounts")
+      end)
+
+      conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "code"})
+
+      assert {:ok,
+              %{ok: true, domains: nil, name: nil, verification_ref: ^verification_ref} = result} =
+               oidc_verification_result_from_redirect(redirected_to(conn))
+
+      refute Map.has_key?(result, :access_token)
+      refute Map.has_key?(result, :id_token)
+    end
   end
 
   describe "callback/2 with Entra verification state" do
@@ -375,6 +428,7 @@ defmodule PortalWeb.OIDCControllerTest do
       Req.Test.stub(Portal.Microsoft.Graph.APIClient, fn _conn ->
         flunk("auth-provider verification must not request Microsoft Graph profile data")
       end)
+
       verification_ref = Ecto.UUID.generate()
       config = entra_verification_config("entra-client-id")
       lv_pid = pending_verification_process(config, verification_ref)
@@ -382,7 +436,10 @@ defmodule PortalWeb.OIDCControllerTest do
       conn = complete_entra_admin_consent(conn, state)
       set_entra_token_response("entra-client-id")
       conn = complete_entra_tenant_proof(conn)
-      assert {:ok, %{ok: true} = result} = entra_verification_result_from_redirect(redirected_to(conn))
+
+      assert {:ok, %{ok: true} = result} =
+               entra_verification_result_from_redirect(redirected_to(conn))
+
       refute Map.has_key?(result, :tenant_name)
     end
 
@@ -599,7 +656,10 @@ defmodule PortalWeb.OIDCControllerTest do
       set_entra_token_response("entra-client-id")
 
       first_conn = complete_entra_tenant_proof(consent_conn)
-      assert {:ok, %{ok: true}} = entra_verification_result_from_redirect(redirected_to(first_conn))
+
+      assert {:ok, %{ok: true}} =
+               entra_verification_result_from_redirect(redirected_to(first_conn))
+
       flush_oidc_requests()
 
       replayed_conn =
@@ -847,9 +907,11 @@ defmodule PortalWeb.OIDCControllerTest do
         end)
 
       lv_pid_string = PortalWeb.OIDC.serialize_pid(lv_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn =
         get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
@@ -879,9 +941,11 @@ defmodule PortalWeb.OIDCControllerTest do
         end)
 
       lv_pid_string = PortalWeb.OIDC.serialize_pid(lv_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "bad-code"})
 
@@ -933,9 +997,11 @@ defmodule PortalWeb.OIDCControllerTest do
         end)
 
       lv_pid_string = PortalWeb.OIDC.serialize_pid(lv_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
 
@@ -989,9 +1055,11 @@ defmodule PortalWeb.OIDCControllerTest do
         end)
 
       lv_pid_string = PortalWeb.OIDC.serialize_pid(lv_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
 
@@ -1042,9 +1110,11 @@ defmodule PortalWeb.OIDCControllerTest do
         end)
 
       lv_pid_string = PortalWeb.OIDC.serialize_pid(lv_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
 
@@ -1092,9 +1162,11 @@ defmodule PortalWeb.OIDCControllerTest do
         end)
 
       lv_pid_string = PortalWeb.OIDC.serialize_pid(lv_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
 
@@ -1104,7 +1176,9 @@ defmodule PortalWeb.OIDCControllerTest do
       assert {:ok, %{ok: false, error: error}} =
                oidc_verification_result_from_redirect(redirect_url)
 
-      assert error == "Identity provider returned a server error (HTTP 500). Please try again later."
+      assert error ==
+               "Identity provider returned a server error (HTTP 500). Please try again later."
+
       refute error =~ "did not return email_verified=true"
     end
 
@@ -1143,9 +1217,11 @@ defmodule PortalWeb.OIDCControllerTest do
         end)
 
       lv_pid_string = PortalWeb.OIDC.serialize_pid(lv_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
 
@@ -1165,9 +1241,11 @@ defmodule PortalWeb.OIDCControllerTest do
       # Use a dead PID — no process listening, so request_pending_verification times out
       dead_pid = spawn(fn -> :ok end)
       lv_pid_string = PortalWeb.OIDC.serialize_pid(dead_pid)
-      state = PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
-        session: verification_session(conn)
-      })
+
+      state =
+        PortalWeb.OIDC.sign_verification_state(lv_pid_string, "oidc-auth-provider", %{
+          session: verification_session(conn)
+        })
 
       conn = get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "any-code"})
 
@@ -1217,8 +1295,8 @@ defmodule PortalWeb.OIDCControllerTest do
         "workspace-admin@verified.example.com",
         {:ok,
          %{
-          "id" => "C0123",
-          "customerDomain" => "verified.example.com"
+           "id" => "C0123",
+           "customerDomain" => "verified.example.com"
          }}
       )
 
@@ -1251,8 +1329,8 @@ defmodule PortalWeb.OIDCControllerTest do
         "attacker@attacker.example.com",
         {:ok,
          %{
-          "id" => "C-attacker",
-          "customerDomain" => "attacker.example.com"
+           "id" => "C-attacker",
+           "customerDomain" => "attacker.example.com"
          }}
       )
 
@@ -1284,8 +1362,7 @@ defmodule PortalWeb.OIDCControllerTest do
 
       expect_google_directory_admin_check(
         "member@verified.example.com",
-        {:error, 403,
-         %{"error" => %{"message" => "Not Authorized to access this resource/api"}}}
+        {:error, 403, %{"error" => %{"message" => "Not Authorized to access this resource/api"}}}
       )
 
       conn =
@@ -1316,9 +1393,10 @@ defmodule PortalWeb.OIDCControllerTest do
       refute_received {:unexpected_google_api_request, _path}
     end
 
-    test "rejects a Google ID token with an invalid signature before requesting delegated access", %{
-      conn: conn
-    } do
+    test "rejects a Google ID token with an invalid signature before requesting delegated access",
+         %{
+           conn: conn
+         } do
       verification_ref = Ecto.UUID.generate()
       lv_pid = google_directory_pending_verification_process(verification_ref, "C0123")
       state = google_directory_verification_state(conn, lv_pid, verification_ref)
@@ -1380,8 +1458,7 @@ defmodule PortalWeb.OIDCControllerTest do
 
     test "requires a verified email from a managed Google Workspace account", %{conn: conn} do
       for {claims, expected_error} <- [
-            {%{"email_verified" => false, "hd" => "verified.example.com"},
-             "email is verified"},
+            {%{"email_verified" => false, "hd" => "verified.example.com"}, "email is verified"},
             {%{"hd" => nil}, "managed Google Workspace account"},
             {%{"sub" => nil, "hd" => "verified.example.com"},
              "incomplete account identity information"}
@@ -1422,15 +1499,17 @@ defmodule PortalWeb.OIDCControllerTest do
         "workspace-admin@verified.example.com",
         {:ok,
          %{
-          "id" => "C0123",
-          "customerDomain" => "verified.example.com"
+           "id" => "C0123",
+           "customerDomain" => "verified.example.com"
          }}
       )
 
       first_conn =
         get(conn, ~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
 
-      assert {:ok, %{ok: true}} = oidc_verification_result_from_redirect(redirected_to(first_conn))
+      assert {:ok, %{ok: true}} =
+               oidc_verification_result_from_redirect(redirected_to(first_conn))
+
       flush_oidc_requests()
 
       replayed_conn =
@@ -1872,7 +1951,11 @@ defmodule PortalWeb.OIDCControllerTest do
     end
 
     test "keeps the picture claim on a synced identity and queues its photo", ctx do
-      Portal.Config.put_env_override(:avatars_container_url, "https://avatars.example.com/avatars")
+      Portal.Config.put_env_override(
+        :avatars_container_url,
+        "https://avatars.example.com/avatars"
+      )
+
       actor = admin_actor_fixture(account: ctx.account, email: unique_email())
 
       identity =
@@ -1905,7 +1988,9 @@ defmodule PortalWeb.OIDCControllerTest do
       conn = perform_callback(ctx.conn, build_oidc_auth_state(ctx.account, ctx.provider))
 
       assert redirected_to(conn) == "/#{ctx.account.slug}/sign_in"
-      assert flash(conn, :error) == "Unable to verify your identity token. Please try signing in again."
+
+      assert flash(conn, :error) ==
+               "Unable to verify your identity token. Please try signing in again."
     end
 
     test "accepts an ID token from the provider's issuer when discovery lists a tenant template",
@@ -1933,7 +2018,10 @@ defmodule PortalWeb.OIDCControllerTest do
       conn = perform_callback(ctx.conn, build_oidc_auth_state(ctx.account, ctx.provider))
 
       assert redirected_to(conn) == "/#{ctx.account.slug}/sign_in"
-      assert flash(conn, :error) == "Unable to verify your identity token. Please try signing in again."
+
+      assert flash(conn, :error) ==
+               "Unable to verify your identity token. Please try signing in again."
+
       refute conn.resp_cookies["sess_#{ctx.account.id}"]
       refute Repo.get_by(Portal.ExternalIdentity, account_id: ctx.account.id)
     end
@@ -2258,7 +2346,8 @@ defmodule PortalWeb.OIDCControllerTest do
       assert_portal_sign_in_success(ctx)
     end
 
-    test "proof email verification sends OTP and promotes pending identity after valid code", ctx do
+    test "proof email verification sends OTP and promotes pending identity after valid code",
+         ctx do
       Portal.Config.put_env_override(:outbound_email_adapter_configured?, true)
 
       provider =
@@ -2275,9 +2364,11 @@ defmodule PortalWeb.OIDCControllerTest do
         build_oidc_auth_state(ctx.account, ctx.provider,
           params: %{"redirect_to" => "/#{ctx.account.slug}/actors"}
         )
+
       conn = perform_callback(ctx.conn, cookie)
 
-      redirect_query = redirected_to(conn) |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+      redirect_query =
+        redirected_to(conn) |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
 
       assert redirected_to(conn) =~
                "/#{ctx.account.slug}/sign_in/oidc/#{ctx.provider.id}/verify_identity"
@@ -2290,7 +2381,8 @@ defmodule PortalWeb.OIDCControllerTest do
       assert redirect_query["pending_identity_id"] == pending_cookie.pending_identity_id
       assert pending_cookie.params == %{"redirect_to" => "/#{ctx.account.slug}/actors"}
 
-      assert %Portal.PendingIdentity{} = pending_identity =
+      assert %Portal.PendingIdentity{} =
+               pending_identity =
                Repo.get_by(Portal.PendingIdentity, id: pending_cookie.pending_identity_id)
 
       assert pending_identity.actor_id == actor.id
@@ -2305,6 +2397,7 @@ defmodule PortalWeb.OIDCControllerTest do
       assert_received {:email, email}
       assert email.to == [{"", actor.email}]
       refute email.text_body =~ "/verify?secret="
+
       assert email.text_body =~
                "/#{ctx.account.slug}/sign_in/oidc/#{ctx.provider.id}/verify_identity"
 
@@ -2474,7 +2567,10 @@ defmodule PortalWeb.OIDCControllerTest do
 
       conn = perform_callback(ctx.conn, build_oidc_auth_state(ctx.account, ctx.provider))
       pending_cookie = pending_identity_cookie_from_response(conn)
-      pending_identity = Repo.get_by!(Portal.PendingIdentity, id: pending_cookie.pending_identity_id)
+
+      pending_identity =
+        Repo.get_by!(Portal.PendingIdentity, id: pending_cookie.pending_identity_id)
+
       assert_received {:email, email}
       [_, code] = Regex.run(~r/\n\n([a-z0-9]{6})\n/, email.text_body)
 
@@ -2649,7 +2745,10 @@ defmodule PortalWeb.OIDCControllerTest do
 
       conn = perform_callback(ctx.conn, build_oidc_auth_state(ctx.account, ctx.provider))
       pending_cookie = pending_identity_cookie_from_response(conn)
-      pending_identity = Repo.get_by!(Portal.PendingIdentity, id: pending_cookie.pending_identity_id)
+
+      pending_identity =
+        Repo.get_by!(Portal.PendingIdentity, id: pending_cookie.pending_identity_id)
+
       assert_received {:email, email}
       [_, code] = Regex.run(~r/\n\n([a-z0-9]{6})\n/, email.text_body)
 
@@ -2818,7 +2917,8 @@ defmodule PortalWeb.OIDCControllerTest do
              )
     end
 
-    test "proof email verification binds each code to the pending identity link and cookie", ctx do
+    test "proof email verification binds each code to the pending identity link and cookie",
+         ctx do
       Portal.Config.put_env_override(:outbound_email_adapter_configured?, true)
 
       provider =
@@ -2880,14 +2980,20 @@ defmodule PortalWeb.OIDCControllerTest do
       setup_successful_auth(ctx, actor, email_verified: false)
       first_conn = perform_callback(ctx.conn, build_oidc_auth_state(ctx.account, ctx.provider))
       first_cookie = pending_identity_cookie_from_response(first_conn)
-      first_pending_identity = Repo.get_by!(Portal.PendingIdentity, id: first_cookie.pending_identity_id)
+
+      first_pending_identity =
+        Repo.get_by!(Portal.PendingIdentity, id: first_cookie.pending_identity_id)
+
       assert_received {:email, first_email}
       [_, first_code] = Regex.run(~r/\n\n([a-z0-9]{6})\n/, first_email.text_body)
 
       setup_successful_auth(ctx, actor, email_verified: false)
       second_conn = perform_callback(ctx.conn, build_oidc_auth_state(ctx.account, ctx.provider))
       second_cookie = pending_identity_cookie_from_response(second_conn)
-      second_pending_identity = Repo.get_by!(Portal.PendingIdentity, id: second_cookie.pending_identity_id)
+
+      second_pending_identity =
+        Repo.get_by!(Portal.PendingIdentity, id: second_cookie.pending_identity_id)
+
       assert_received {:email, _second_email}
 
       conn =
@@ -2903,8 +3009,11 @@ defmodule PortalWeb.OIDCControllerTest do
       assert redirected_to(conn) =~ "/#{ctx.account.slug}/sites"
       assert conn.resp_cookies["sess_#{ctx.account.id}"]
 
-      assert conn.resp_cookies[pending_identity_cookie_key(first_cookie.pending_identity_id)].max_age == 0
-      assert conn.resp_cookies[pending_identity_cookie_key(second_cookie.pending_identity_id)].max_age == 0
+      assert conn.resp_cookies[pending_identity_cookie_key(first_cookie.pending_identity_id)].max_age ==
+               0
+
+      assert conn.resp_cookies[pending_identity_cookie_key(second_cookie.pending_identity_id)].max_age ==
+               0
 
       refute Repo.get_by(Portal.PendingIdentity, id: first_cookie.pending_identity_id)
       refute Repo.get_by(Portal.PendingIdentity, id: second_cookie.pending_identity_id)
@@ -3450,7 +3559,10 @@ defmodule PortalWeb.OIDCControllerTest do
     end
 
     test "accepts a linked identity from a second allowed tenant", ctx do
-      ctx.provider |> Ecto.Changeset.change(tenant_ids: [@tenant_id, @other_tenant_id]) |> Repo.update!()
+      ctx.provider
+      |> Ecto.Changeset.change(tenant_ids: [@tenant_id, @other_tenant_id])
+      |> Repo.update!()
+
       oid = link_entra_identity(ctx, @other_tenant_id)
       expect_entra_token_exchange(ctx.actor, @other_tenant_id, oid)
       Mocks.OIDC.set_userinfo_response(%{})
@@ -3480,7 +3592,12 @@ defmodule PortalWeb.OIDCControllerTest do
       test "requires email proof before linking a token whose #{email_claim} matches an actor",
            ctx do
         Portal.Config.put_env_override(:outbound_email_adapter_configured?, true)
-        provider = ctx.provider |> Ecto.Changeset.change(email_claim: unquote(email_claim)) |> Repo.update!()
+
+        provider =
+          ctx.provider
+          |> Ecto.Changeset.change(email_claim: unquote(email_claim))
+          |> Repo.update!()
+
         # A guest's home tenant controls these claims, so it can claim any address.
         expect_entra_token_exchange(ctx.actor, @tenant_id, Ecto.UUID.generate())
         Mocks.OIDC.set_userinfo_response(%{})
@@ -3506,7 +3623,11 @@ defmodule PortalWeb.OIDCControllerTest do
 
       provider =
         ctx.provider
-        |> Ecto.Changeset.change(tenant_ids: [tenant_id], sign_in_tenant_id: tenant_id, email_claim: "email")
+        |> Ecto.Changeset.change(
+          tenant_ids: [tenant_id],
+          sign_in_tenant_id: tenant_id,
+          email_claim: "email"
+        )
         |> Repo.update!()
 
       Mocks.OIDC.set_discovery_document_overrides(%{"issuer" => issuer})
@@ -3515,7 +3636,9 @@ defmodule PortalWeb.OIDCControllerTest do
 
       conn = perform_callback(ctx.conn, build_entra_auth_state(ctx.account, provider))
 
-      assert redirected_to(conn) =~ "/#{ctx.account.slug}/sign_in/oidc/#{provider.id}/verify_identity"
+      assert redirected_to(conn) =~
+               "/#{ctx.account.slug}/sign_in/oidc/#{provider.id}/verify_identity"
+
       discovery_path = "/#{tenant_id}/v2.0/.well-known/openid-configuration"
       assert_received {:oidc_request, ^discovery_path, _conn}
       pending_cookie = pending_identity_cookie_from_response(conn)
@@ -3545,7 +3668,10 @@ defmodule PortalWeb.OIDCControllerTest do
       conn = perform_callback(ctx.conn, build_entra_auth_state(ctx.account, ctx.provider))
 
       assert redirected_to(conn) == "/#{ctx.account.slug}/sign_in"
-      assert flash(conn, :error) == "Unable to verify your identity token. Please try signing in again."
+
+      assert flash(conn, :error) ==
+               "Unable to verify your identity token. Please try signing in again."
+
       refute conn.resp_cookies["sess_#{ctx.account.id}"]
       refute Repo.get_by(Portal.ExternalIdentity, account_id: ctx.account.id)
     end
@@ -4236,7 +4362,8 @@ defmodule PortalWeb.OIDCControllerTest do
     )
   end
 
-  defp pending_identity_cookie_key(pending_identity_id), do: "pending_identity_#{pending_identity_id}"
+  defp pending_identity_cookie_key(pending_identity_id),
+    do: "pending_identity_#{pending_identity_id}"
 
   defp turnstile_enabled(result) do
     Portal.Config.put_env_override(:portal, Portal.Turnstile,
@@ -4252,9 +4379,14 @@ defmodule PortalWeb.OIDCControllerTest do
       send(test_pid, {:cloudflare_request, URI.decode_query(body)})
 
       case result do
-        :approve -> Req.Test.json(conn, %{"success" => true})
-        :refuse -> Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
-        :down -> Plug.Conn.send_resp(conn, 503, "unavailable")
+        :approve ->
+          Req.Test.json(conn, %{"success" => true})
+
+        :refuse ->
+          Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
+
+        :down ->
+          Plug.Conn.send_resp(conn, 503, "unavailable")
       end
     end)
   end
@@ -4295,7 +4427,10 @@ defmodule PortalWeb.OIDCControllerTest do
       conn = post(conn, ~p"/sign_up/google", %{"cf-turnstile-response" => "good-token"})
 
       assert redirected_to(conn) =~ "#{mock_endpoint}/authorize"
-      assert %Cookie.SignUpState{} = conn |> recycle() |> with_endpoint_key_base() |> Cookie.SignUpState.fetch()
+
+      assert %Cookie.SignUpState{} =
+               conn |> recycle() |> with_endpoint_key_base() |> Cookie.SignUpState.fetch()
+
       assert_receive {:cloudflare_request, form}
       assert form["response"] == "good-token"
       assert form["secret"] == "test-secret-key"
@@ -4426,30 +4561,55 @@ defmodule PortalWeb.OIDCControllerTest do
 
     test "a personal account has no verified domains", %{conn: conn, state: state} do
       token = Mocks.OIDC.sign_openid_connect_token(Mocks.OIDC.default_claims())
-      Mocks.OIDC.set_token_response(%{"id_token" => token, "access_token" => "signup-access-token"})
-      Req.Test.stub(Portal.Google.APIClient, fn _conn -> flunk("personal accounts must not read domains") end)
-      conn = conn |> Cookie.SignUpState.put(%Cookie.SignUpState{state: state, verifier: "test-verifier"})
-        |> recycle() |> get(~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
+
+      Mocks.OIDC.set_token_response(%{
+        "id_token" => token,
+        "access_token" => "signup-access-token"
+      })
+
+      Req.Test.stub(Portal.Google.APIClient, fn _conn ->
+        flunk("personal accounts must not read domains")
+      end)
+
+      conn =
+        conn
+        |> Cookie.SignUpState.put(%Cookie.SignUpState{state: state, verifier: "test-verifier"})
+        |> recycle()
+        |> get(~p"/auth/oidc/callback", %{"state" => state, "code" => "test-code"})
+
       assert redirected_to(conn) == "/sign_up/google"
       assert get_session(conn, "idp_sign_up")["workspace_domain"] == nil
     end
 
-    test "a Workspace administrator signs up with the proven hd domain", %{conn: conn, state: state} do
-      conn = workspace_sign_up_callback(conn, state, %{"hd" => "WORKSPACE.EXAMPLE"}, fn conn ->
-        Req.Test.json(conn, %{"domains" => [
-          %{"domainName" => "workspace.example", "verified" => true, "isPrimary" => true},
-          %{"domainName" => "other.example", "verified" => true}]})
-      end)
+    test "a Workspace administrator signs up with the proven hd domain", %{
+      conn: conn,
+      state: state
+    } do
+      conn =
+        workspace_sign_up_callback(conn, state, %{"hd" => "WORKSPACE.EXAMPLE"}, fn conn ->
+          Req.Test.json(conn, %{
+            "domains" => [
+              %{"domainName" => "workspace.example", "verified" => true, "isPrimary" => true},
+              %{"domainName" => "other.example", "verified" => true}
+            ]
+          })
+        end)
+
       assert redirected_to(conn) == "/sign_up/google"
       identity = get_session(conn, "idp_sign_up")
       assert identity["workspace_domain"] == "workspace.example"
       assert identity["email"] == "ada@example.com"
     end
 
-    test "a Workspace account that cannot list its domains cannot sign up", %{conn: conn, state: state} do
-      conn = workspace_sign_up_callback(conn, state, %{"hd" => "workspace.example"}, fn conn ->
-        Plug.Conn.send_resp(conn, 403, "forbidden")
-      end)
+    test "a Workspace account that cannot list its domains cannot sign up", %{
+      conn: conn,
+      state: state
+    } do
+      conn =
+        workspace_sign_up_callback(conn, state, %{"hd" => "workspace.example"}, fn conn ->
+          Plug.Conn.send_resp(conn, 403, "forbidden")
+        end)
+
       assert redirected_to(conn) == "/sign_up"
       assert flash(conn, :error) =~ "needs a Workspace administrator"
       assert get_session(conn, "idp_sign_up") == nil
@@ -4457,9 +4617,13 @@ defmodule PortalWeb.OIDCControllerTest do
     end
 
     test "the signed hd must be one of the listed domains", %{conn: conn, state: state} do
-      conn = workspace_sign_up_callback(conn, state, %{"hd" => "different.example"}, fn conn ->
-        Req.Test.json(conn, %{"domains" => [%{"domainName" => "workspace.example", "verified" => true}]})
-      end)
+      conn =
+        workspace_sign_up_callback(conn, state, %{"hd" => "different.example"}, fn conn ->
+          Req.Test.json(conn, %{
+            "domains" => [%{"domainName" => "workspace.example", "verified" => true}]
+          })
+        end)
+
       assert redirected_to(conn) == "/sign_up"
       assert get_session(conn, "idp_sign_up") == nil
     end

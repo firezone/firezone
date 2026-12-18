@@ -92,7 +92,11 @@ defmodule PortalWeb.SignInChooser do
     <div :if={@accounts != []} id="recent-accounts" class="mb-6">
       <.section_label>Recently signed in</.section_label>
       <div class="flex flex-col gap-2">
-        <div :for={account <- @accounts} id={"recent-account-#{account.id}"} class="relative group/row">
+        <div
+          :for={account <- @accounts}
+          id={"recent-account-#{account.id}"}
+          class="relative group/row"
+        >
           <Page.account_button
             account={account}
             href={~p"/#{account}/sign_in?#{@params}"}
@@ -142,7 +146,12 @@ defmodule PortalWeb.SignInChooser do
           </p>
           <p class="text-sm text-subtle mt-3">
             Wrong address?
-            <button type="button" id="client-email-retry" phx-click="retry_client_email" class={Core.link_style()}>
+            <button
+              type="button"
+              id="client-email-retry"
+              phx-click="retry_client_email"
+              class={Core.link_style()}
+            >
               Try again
             </button>
           </p>
@@ -170,7 +179,11 @@ defmodule PortalWeb.SignInChooser do
             </button>
           </p>
           <div id="client-email" class={[!client_email_open?(assigns) && "hidden"]}>
-            <.email_form form={@form} turnstile_error={@turnstile_error} autofocus={@client_email_open?} />
+            <.email_form
+              form={@form}
+              turnstile_error={@turnstile_error}
+              autofocus={@client_email_open?}
+            />
           </div>
         <% end %>
       </div>
@@ -217,7 +230,9 @@ defmodule PortalWeb.SignInChooser do
   defp subtitle([], true), do: "Enter your organization's sign-in URL to continue."
   defp subtitle(_accounts, true), do: "Choose your organization to continue."
   defp subtitle([], false), do: "Enter your email and we'll send you a sign-in link."
-  defp subtitle(_accounts, false), do: "Pick up where you left off or get a sign-in link by email."
+
+  defp subtitle(_accounts, false),
+    do: "Pick up where you left off or get a sign-in link by email."
 
   slot :inner_block, required: true
 
@@ -355,7 +370,10 @@ defmodule PortalWeb.SignInChooser do
 
       {:error, reason} ->
         socket
-        |> assign(form: to_form(changeset, as: :email_form), turnstile_error: Turnstile.error_message(reason))
+        |> assign(
+          form: to_form(changeset, as: :email_form),
+          turnstile_error: Turnstile.error_message(reason)
+        )
         |> Turnstile.reset()
     end
   end
@@ -369,7 +387,13 @@ defmodule PortalWeb.SignInChooser do
         email_sent(socket, email)
 
       {:error, :rate_limited} ->
-        changeset = Ecto.Changeset.add_error(changeset, :email, "Too many attempts. Please try again later.")
+        changeset =
+          Ecto.Changeset.add_error(
+            changeset,
+            :email,
+            "Too many attempts. Please try again later."
+          )
+
         assign(socket, form: to_form(changeset, as: :email_form))
     end
   end
@@ -398,7 +422,9 @@ defmodule PortalWeb.SignInChooser do
       accounts ->
         accounts_with_urls = Enum.map(accounts, &{&1, account_url(&1, client_sign_in?)})
 
-        Portal.Mailer.AuthEmail.existing_accounts_email(email, accounts_with_urls, client: client_sign_in?)
+        Portal.Mailer.AuthEmail.existing_accounts_email(email, accounts_with_urls,
+          client: client_sign_in?
+        )
         |> Portal.Mailer.deliver_with_rate_limit(rate_limit_opts)
     end
   end
@@ -408,7 +434,10 @@ defmodule PortalWeb.SignInChooser do
   defp account_url(account, false), do: url(~p"/#{account.slug}/sign_in")
 
   defp reset_turnstile(%{assigns: %{step: :email_sent}} = socket), do: socket
-  defp reset_turnstile(%{assigns: %{client_email_sent: email}} = socket) when is_binary(email), do: socket
+
+  defp reset_turnstile(%{assigns: %{client_email_sent: email}} = socket) when is_binary(email),
+    do: socket
+
   defp reset_turnstile(socket), do: Turnstile.reset(socket)
 
   defmodule Database do

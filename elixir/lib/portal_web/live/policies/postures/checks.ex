@@ -26,7 +26,11 @@ defmodule PortalWeb.Policies.Postures.Checks do
 
     # A check applies wherever one of its fields does, in the catalog's order.
     def of(expansion) do
-      platforms = expansion |> leaves() |> Enum.flat_map(fn {provider, field} -> Fields.platforms(provider, field) end)
+      platforms =
+        expansion
+        |> leaves()
+        |> Enum.flat_map(fn {provider, field} -> Fields.platforms(provider, field) end)
+
       Enum.filter(Fields.platforms(), &(&1 in platforms))
     end
 
@@ -103,7 +107,11 @@ defmodule PortalWeb.Policies.Postures.Checks do
             ]
           },
           %{"field" => "sophos.health_services_status", "op" => "is", "value" => "good"},
-          %{"field" => "intune.partner_reported_threat_state", "op" => "is_in", "value" => ["secured", "lowSeverity"]}
+          %{
+            "field" => "intune.partner_reported_threat_state",
+            "op" => "is_in",
+            "value" => ["secured", "lowSeverity"]
+          }
         ]
       }
     },
@@ -155,7 +163,11 @@ defmodule PortalWeb.Policies.Postures.Checks do
           %{"field" => "iru.last_check_in_at", "op" => "within_last", "value" => @within_a_week},
           %{"field" => "defender.last_seen_at", "op" => "within_last", "value" => @within_a_week},
           %{"field" => "santa.last_sync_at", "op" => "within_last", "value" => @within_a_week},
-          %{"field" => "sentinelone.last_active_at", "op" => "within_last", "value" => @within_a_week},
+          %{
+            "field" => "sentinelone.last_active_at",
+            "op" => "within_last",
+            "value" => @within_a_week
+          },
           %{"field" => "sophos.last_seen_at", "op" => "within_last", "value" => @within_a_week}
         ]
       }
@@ -190,12 +202,17 @@ defmodule PortalWeb.Policies.Postures.Checks do
       label: "Corporate owned",
       description: "The MDM records the device as company owned, not personal.",
       providers: [:intune],
-      expansion: %{"field" => "intune.managed_device_owner_type", "op" => "is", "value" => "company"}
+      expansion: %{
+        "field" => "intune.managed_device_owner_type",
+        "op" => "is",
+        "value" => "company"
+      }
     },
     %{
       name: :supervised,
       label: "Apple supervision",
-      description: "Intune reports Apple supervision, which enables additional administrative controls.",
+      description:
+        "Intune reports Apple supervision, which enables additional administrative controls.",
       providers: [:intune],
       expansion: %{"field" => "intune.is_supervised", "op" => "is", "value" => true}
     },
@@ -216,7 +233,8 @@ defmodule PortalWeb.Policies.Postures.Checks do
     %{
       name: :os_up_to_date,
       label: "OS up to date",
-      description: "The OS runs the newest release of its line, or Android carries the latest security patch level.",
+      description:
+        "The OS runs the newest release of its line, or Android carries the latest security patch level.",
       providers: [:intune, :iru, :defender, :santa, :sentinelone, :sophos],
       expansion: %{
         "or" => [
@@ -232,14 +250,20 @@ defmodule PortalWeb.Policies.Postures.Checks do
     %{
       name: :client_up_to_date,
       label: "Firezone Client up to date",
-      description: "The Firezone Client runs the latest release for its platform, or one released in the last 7 days.",
+      description:
+        "The Firezone Client runs the latest release for its platform, or one released in the last 7 days.",
       providers: [:firezone],
-      expansion: %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest-7d"}
+      expansion: %{
+        "field" => "firezone.last_seen_version",
+        "op" => "gte",
+        "value" => "@latest-7d"
+      }
     },
     %{
       name: :managed,
       label: "MDM record exists",
-      description: "Intune or Iru has a record for the device. Apple supervision is not required.",
+      description:
+        "Intune or Iru has a record for the device. Apple supervision is not required.",
       providers: [:intune, :iru],
       expansion: %{
         "or" => [

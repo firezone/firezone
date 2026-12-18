@@ -53,7 +53,9 @@ defmodule Portal.Policies.Postures.Evaluator do
 
   defp prune(%Leaf{provider: provider, field: field} = leaf, platform, posture) do
     field_platforms = Fields.platforms(provider, field)
-    matched? = Map.get(posture, provider, []) != [] and field_platforms == Fields.platforms(provider)
+
+    matched? =
+      Map.get(posture, provider, []) != [] and field_platforms == Fields.platforms(provider)
 
     if platform in field_platforms or matched? do
       leaf
@@ -62,8 +64,11 @@ defmodule Portal.Policies.Postures.Evaluator do
     end
   end
 
-  defp prune(%And{nodes: nodes}, platform, posture), do: prune_nodes(nodes, platform, posture, &%And{nodes: &1})
-  defp prune(%Or{nodes: nodes}, platform, posture), do: prune_nodes(nodes, platform, posture, &%Or{nodes: &1})
+  defp prune(%And{nodes: nodes}, platform, posture),
+    do: prune_nodes(nodes, platform, posture, &%And{nodes: &1})
+
+  defp prune(%Or{nodes: nodes}, platform, posture),
+    do: prune_nodes(nodes, platform, posture, &%Or{nodes: &1})
 
   defp prune(%Not{node: node}, platform, posture) do
     case prune(node, platform, posture) do
@@ -183,7 +188,8 @@ defmodule Portal.Policies.Postures.Evaluator do
   defp latest_version(%Device{type: :gateway}, released_before),
     do: ComponentReleases.component_version(:gateway, released_before)
 
-  defp latest_version(device, released_before), do: ComponentReleases.client_version(device, released_before)
+  defp latest_version(device, released_before),
+    do: ComponentReleases.client_version(device, released_before)
 
   defp field_value(:enrolled, row, _device), do: not is_nil(row)
   defp field_value(:os_up_to_date, nil, _device), do: nil
@@ -257,14 +263,16 @@ defmodule Portal.Policies.Postures.Evaluator do
     end
   end
 
-  defp compare(:datetime, op, %DateTime{} = value, parsed, now), do: compare_moment(op, value, parsed, now)
+  defp compare(:datetime, op, %DateTime{} = value, parsed, now),
+    do: compare_moment(op, value, parsed, now)
 
   # A date column is the start of that day.
   defp compare(:datetime, op, %Date{} = value, parsed, now) do
     compare_moment(op, DateTime.new!(value, ~T[00:00:00]), parsed, now)
   end
 
-  defp compare(type, op, %Postgrex.INET{} = value, cidrs, _now) when type in [:ip, :ipv4, :ipv6] do
+  defp compare(type, op, %Postgrex.INET{} = value, cidrs, _now)
+       when type in [:ip, :ipv4, :ipv6] do
     address = %Postgrex.INET{address: value.address, netmask: nil}
     inside? = Enum.any?(cidrs, &Portal.Types.CIDR.contains?(&1, address))
 

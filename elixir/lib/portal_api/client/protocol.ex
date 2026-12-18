@@ -179,8 +179,7 @@ defmodule PortalAPI.Client.Protocol do
     {:noreply,
      assign(
        socket,
-       authorizations_cache:
-         Cache.Authorizations.prune(socket.assigns.authorizations_cache),
+       authorizations_cache: Cache.Authorizations.prune(socket.assigns.authorizations_cache),
        outbound_authorizations_cache:
          Cache.Authorizations.prune(socket.assigns.outbound_authorizations_cache)
      )}
@@ -207,11 +206,18 @@ defmodule PortalAPI.Client.Protocol do
   #############################################################
 
   def handle_info({:ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
-    Protocol.push(socket, "gateway_ice_candidates", %{gateway_id: gateway_id, candidates: candidates})
+    Protocol.push(socket, "gateway_ice_candidates", %{
+      gateway_id: gateway_id,
+      candidates: candidates
+    })
+
     {:noreply, socket}
   end
 
-  def handle_info({:invalidate_ice_candidates, %{type: :gateway, id: gateway_id}, candidates}, socket) do
+  def handle_info(
+        {:invalidate_ice_candidates, %{type: :gateway, id: gateway_id}, candidates},
+        socket
+      ) do
     Protocol.push(socket, "invalidate_gateway_ice_candidates", %{
       gateway_id: gateway_id,
       candidates: candidates
@@ -222,10 +228,14 @@ defmodule PortalAPI.Client.Protocol do
 
   def handle_info({:ice_candidates, %{type: :client, id: client_id}, candidates}, socket) do
     Protocol.push(socket, "client_ice_candidates", %{client_id: client_id, candidates: candidates})
+
     {:noreply, socket}
   end
 
-  def handle_info({:invalidate_ice_candidates, %{type: :client, id: client_id}, candidates}, socket) do
+  def handle_info(
+        {:invalidate_ice_candidates, %{type: :client, id: client_id}, candidates},
+        socket
+      ) do
     Protocol.push(socket, "invalidate_client_ice_candidates", %{
       client_id: client_id,
       candidates: candidates
@@ -376,7 +386,10 @@ defmodule PortalAPI.Client.Protocol do
     {:noreply, Durability.cancel_session(socket, session_ref)}
   end
 
-  def handle_info({:authz_durability_timeout, %Portal.PolicyAuthorization{} = pa, generation}, socket) do
+  def handle_info(
+        {:authz_durability_timeout, %Portal.PolicyAuthorization{} = pa, generation},
+        socket
+      ) do
     Durability.authorization_timeout(socket, pa, generation)
   end
 
@@ -492,7 +505,10 @@ defmodule PortalAPI.Client.Protocol do
       )
 
     failed_ids = MapSet.new(failed, fn {attrs, _snapshot} -> attrs.id end)
-    written = Enum.reject(entries, fn {attrs, _snapshot} -> MapSet.member?(failed_ids, attrs.id) end)
+
+    written =
+      Enum.reject(entries, fn {attrs, _snapshot} -> MapSet.member?(failed_ids, attrs.id) end)
+
     lapsed = delete_lapsed_policy_authorizations(written)
 
     dispatch_failed_policy_authorizations(failed ++ lapsed)
@@ -523,7 +539,11 @@ defmodule PortalAPI.Client.Protocol do
         MapSet.member?(departed, attrs.id) or lapsed_grant?(entry, current)
       end)
 
-    :ok = Database.delete_policy_authorizations_by_id(Enum.map(lapsed, fn {attrs, _snapshot} -> attrs end))
+    :ok =
+      Database.delete_policy_authorizations_by_id(
+        Enum.map(lapsed, fn {attrs, _snapshot} -> attrs end)
+      )
+
     lapsed
   end
 
@@ -548,8 +568,16 @@ defmodule PortalAPI.Client.Protocol do
     |> Enum.flat_map(&shared_pool_grant(&1, Map.get(current, &1.id)))
     |> Enum.group_by(fn {pool, _attrs} -> pool end, fn {_pool, attrs} -> attrs end)
     |> Enum.flat_map(fn {{account_id, criteria}, pool_attrs} ->
-      members = Database.pool_members(account_id, criteria, Enum.map(pool_attrs, & &1.receiving_device_id))
-      for attrs <- pool_attrs, not MapSet.member?(members, attrs.receiving_device_id), do: attrs.id
+      members =
+        Database.pool_members(
+          account_id,
+          criteria,
+          Enum.map(pool_attrs, & &1.receiving_device_id)
+        )
+
+      for attrs <- pool_attrs,
+          not MapSet.member?(members, attrs.receiving_device_id),
+          do: attrs.id
     end)
     |> MapSet.new()
   end
@@ -564,7 +592,9 @@ defmodule PortalAPI.Client.Protocol do
 
   defp shared_pool_grant(_attrs, _inputs), do: []
 
-  defp same_time?(%DateTime{} = left, %DateTime{} = right), do: DateTime.compare(left, right) == :eq
+  defp same_time?(%DateTime{} = left, %DateTime{} = right),
+    do: DateTime.compare(left, right) == :eq
+
   defp same_time?(_left, _right), do: false
 
   defp dispatch_failed_policy_authorizations(failed) do
@@ -960,7 +990,6 @@ defmodule PortalAPI.Client.Protocol do
       {:error, {:forbidden, violated_properties: violated_properties}} ->
         {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
          socket}
-
     end
   end
 
@@ -1043,7 +1072,6 @@ defmodule PortalAPI.Client.Protocol do
       {:error, {:forbidden, violated_properties: violated_properties}} ->
         {:reply, {:error, %{reason: :forbidden, violated_properties: violated_properties}},
          socket}
-
     end
   end
 
@@ -1063,6 +1091,7 @@ defmodule PortalAPI.Client.Protocol do
       ) do
     deliver_to_gateways(socket, gateway_ids, :invalidate_ice_candidates, candidates)
   end
+
   def handle_legacy_in(message, payload, socket), do: handle_in(message, payload, socket)
 
   # Reject peer connections when:
@@ -1078,7 +1107,10 @@ defmodule PortalAPI.Client.Protocol do
 
     if (Map.get(target_meta, :unified_device, false) or
           Portal.Version.supports_device_access?(target_user_agent, target_version)) and
-         Portal.Version.compatible?(proto_range(socket), Portal.Version.proto_range_from_meta(target_meta)) do
+         Portal.Version.compatible?(
+           proto_range(socket),
+           Portal.Version.proto_range_from_meta(target_meta)
+         ) do
       :ok
     else
       {:error, :version_mismatch}
@@ -1194,7 +1226,8 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   defp fetch_reachable_device(slug, socket) do
-    with {:ok, %Portal.Device{} = device} <- Database.get_device_by_slug(slug, socket.assigns.subject),
+    with {:ok, %Portal.Device{} = device} <-
+           Database.get_device_by_slug(slug, socket.assigns.subject),
          true <- reachable_through_any_pool?(device, socket) || {:error, :not_found} do
       {:ok, device}
     end
@@ -1392,7 +1425,8 @@ defmodule PortalAPI.Client.Protocol do
            resource_id,
            socket.assigns.subject
          ) do
-      {:ok, %Cache.Cacheable.Resource{type: :device_pool}, _membership_id, _policy_id, _expires_at} ->
+      {:ok, %Cache.Cacheable.Resource{type: :device_pool}, _membership_id, _policy_id,
+       _expires_at} ->
         Protocol.push(socket, authorization_creation_failed_event(socket), %{
           resource_id: resource_id,
           reason: :missing_address
@@ -1892,7 +1926,10 @@ defmodule PortalAPI.Client.Protocol do
     current = socket.assigns.client
     account = SchemaHelpers.merge_broadcast(socket.assigns.subject.account, device.account)
     subject = %{socket.assigns.subject | account: account}
-    client = Device.merge_broadcast(current, %{device | actor: current.actor, account: current.account})
+
+    client =
+      Device.merge_broadcast(current, %{device | actor: current.actor, account: current.account})
+
     socket = assign(socket, subject: subject, client: client)
 
     assign(socket, :client, %{client | posture: load_posture_rows(socket)})
@@ -1970,7 +2007,9 @@ defmodule PortalAPI.Client.Protocol do
 
     conforming_policy_ids =
       for {id, policy} <- cache.policies,
-          {:ok, _expires_at} <- [Portal.Policies.Evaluator.ensure_policy_conforms(policy, client, auth_provider_id)],
+          {:ok, _expires_at} <- [
+            Portal.Policies.Evaluator.ensure_policy_conforms(policy, client, auth_provider_id)
+          ],
           do: Ecto.UUID.load!(id)
 
     Database.delete_lapsed_policy_authorizations(client, conforming_policy_ids)
@@ -1981,10 +2020,10 @@ defmodule PortalAPI.Client.Protocol do
       flow_logs: flow_logs_config(),
       account_slug: socket.assigns.subject.account.slug,
       actor_name: socket.assigns.subject.actor.name,
-      resources: Views.Resource.render_many(resources, socket.assigns.client, protocol_version(socket)),
+      resources:
+        Views.Resource.render_many(resources, socket.assigns.client, protocol_version(socket)),
       authorizations: Views.PolicyAuthorization.render_many(socket.assigns.authorizations_cache),
-      relays:
-Relays.render(relays, relay_owner(socket)),
+      relays: Relays.render(relays, relay_owner(socket)),
       interface:
         Views.Interface.render(%{
           socket.assigns.client
@@ -2045,7 +2084,8 @@ Relays.render(relays, relay_owner(socket)),
       )
 
     %{
-      preshared_key: Portal.Crypto.psk(initiator, initiator.public_key, receiver, receiver_public_key),
+      preshared_key:
+        Portal.Crypto.psk(initiator, initiator.public_key, receiver, receiver_public_key),
       ice_credentials:
         generate_ice_credentials(initiator.public_key, initiator, receiver, receiver_public_key),
       initiator_token: initiator_token,
@@ -2156,7 +2196,8 @@ Relays.render(relays, relay_owner(socket)),
       :ok = Protocol.push(socket, "config_changed", payload)
     end
 
-    if Portal.Account.device_posture_enabled?(old_account) != Portal.Account.device_posture_enabled?(account) do
+    if Portal.Account.device_posture_enabled?(old_account) !=
+         Portal.Account.device_posture_enabled?(account) do
       refresh_posture_rows(socket)
     else
       {:noreply, socket}
@@ -2443,19 +2484,29 @@ Relays.render(relays, relay_owner(socket)),
   end
 
   # A disabled provider's rows count as absent, and the rows themselves do not change.
-  defp posture_provider_toggled?(%Change{op: :update, old_struct: %module{} = old, struct: %module{} = new}) do
+  defp posture_provider_toggled?(%Change{
+         op: :update,
+         old_struct: %module{} = old,
+         struct: %module{} = new
+       }) do
     module in @posture_provider_schemas and old.is_disabled != new.is_disabled
   end
 
   defp posture_provider_toggled?(%Change{}), do: false
 
   defp posture_row_change?(%Change{struct: %module{}}), do: module in Devices.Posture.schemas()
-  defp posture_row_change?(%Change{old_struct: %module{}}), do: module in Devices.Posture.schemas()
+
+  defp posture_row_change?(%Change{old_struct: %module{}}),
+    do: module in Devices.Posture.schemas()
+
   defp posture_row_change?(%Change{}), do: false
 
   defp concerns_client?(%Change{old_struct: old_row, struct: row}, client) do
-    row_keys = Enum.flat_map([old_row, row], &if(is_nil(&1), do: [], else: Devices.Posture.row_keys(&1)))
-    client_keys = Devices.Posture.device_keys(client) ++ Devices.Posture.entra_keys(client.posture)
+    row_keys =
+      Enum.flat_map([old_row, row], &if(is_nil(&1), do: [], else: Devices.Posture.row_keys(&1)))
+
+    client_keys =
+      Devices.Posture.device_keys(client) ++ Devices.Posture.entra_keys(client.posture)
 
     Enum.any?(row_keys, &(&1 in client_keys))
   end
@@ -2471,7 +2522,11 @@ Relays.render(relays, relay_owner(socket)),
 
       socket = assign(socket, :client, client)
 
-      Cache.Client.recompute_connectable_resources(socket.assigns.cache, client, socket.assigns.subject)
+      Cache.Client.recompute_connectable_resources(
+        socket.assigns.cache,
+        client,
+        socket.assigns.subject
+      )
       |> push_resource_updates(socket)
     end
   end
@@ -2526,7 +2581,11 @@ Relays.render(relays, relay_owner(socket)),
   end
 
   defp push_metrics_config(socket) do
-    push(socket, "metrics_config", MetricsConfig.render(socket.assigns.subject.account, socket.assigns.client))
+    push(
+      socket,
+      "metrics_config",
+      MetricsConfig.render(socket.assigns.subject.account, socket.assigns.client)
+    )
   end
 
   defp expired?(%Portal.PolicyAuthorization{expires_at: nil}), do: false
@@ -2557,7 +2616,12 @@ Relays.render(relays, relay_owner(socket)),
   defp maybe_push_resource_filters_updated(socket, resource, _old_filters, _filters) do
     if Cache.Authorizations.has_resource?(socket.assigns.authorizations_cache, resource.id) do
       cacheable = Cache.Cacheable.to_cache(resource)
-      Protocol.push(socket, "resource_filters_updated", Views.Resource.render_authorization(cacheable))
+
+      Protocol.push(
+        socket,
+        "resource_filters_updated",
+        Views.Resource.render_authorization(cacheable)
+      )
     end
 
     :ok
@@ -2704,7 +2768,11 @@ Relays.render(relays, relay_owner(socket)),
       # the destination.
       "resource_type" => Atom.to_string(resource_type),
       "initiator_ips" =>
-        for(ip <- [initiator_client.ipv4, initiator_client.ipv6], ip, do: Portal.Types.IP.to_string(ip)),
+        for(
+          ip <- [initiator_client.ipv4, initiator_client.ipv6],
+          ip,
+          do: Portal.Types.IP.to_string(ip)
+        ),
       # For client-to-client flows the receiving client's own owner is
       # deliberately not part of this snapshot.
       "initiator_actor_id" => actor.id,
@@ -2864,7 +2932,10 @@ Relays.render(relays, relay_owner(socket)),
     :ok
   end
 
-  defp expire_attestation(%{assigns: %{client: %{attested?: true, attested_until: %DateTime{} = attested_until}}} = socket) do
+  defp expire_attestation(
+         %{assigns: %{client: %{attested?: true, attested_until: %DateTime{} = attested_until}}} =
+           socket
+       ) do
     if DateTime.compare(DateTime.utc_now(), attested_until) == :gt do
       socket
       |> assign(:client, %{socket.assigns.client | attested?: false, attested_until: nil})
@@ -2911,13 +2982,17 @@ Relays.render(relays, relay_owner(socket)),
     end
   end
 
-  defp client_token_kept?(%{assigns: %{subject: %{credential: %Credential.ClientToken{id: id}}}} = socket),
-    do: Database.client_token_exists?(socket.assigns.client.account_id, id)
+  defp client_token_kept?(
+         %{assigns: %{subject: %{credential: %Credential.ClientToken{id: id}}}} = socket
+       ),
+       do: Database.client_token_exists?(socket.assigns.client.account_id, id)
 
   defp client_token_kept?(_socket), do: true
 
-  defp certificate_revoked?(%{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket),
-    do: Database.certificate_revoked?(socket.assigns.client.account_id, issuer, serial)
+  defp certificate_revoked?(
+         %{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket
+       ),
+       do: Database.certificate_revoked?(socket.assigns.client.account_id, issuer, serial)
 
   defp certificate_revoked?(_socket), do: false
 
@@ -2938,7 +3013,12 @@ Relays.render(relays, relay_owner(socket)),
         proto_max: range && range.max
       })
 
-    Session.track_presence(socket, socket.assigns.client, socket.assigns.subject.credential.id, meta)
+    Session.track_presence(
+      socket,
+      socket.assigns.client,
+      socket.assigns.subject.credential.id,
+      meta
+    )
   end
 
   # Pool authorization reads the target's groups off its presence, so they must follow
@@ -3084,7 +3164,10 @@ Relays.render(relays, relay_owner(socket)),
         :ok
 
       true ->
-        PG.deliver(target_client_id, {tag, %{type: :client, id: socket.assigns.client.id}, candidates})
+        PG.deliver(
+          target_client_id,
+          {tag, %{type: :client, id: socket.assigns.client.id}, candidates}
+        )
     end
   end
 
@@ -3201,7 +3284,11 @@ Relays.render(relays, relay_owner(socket)),
     end
 
     def pool_members(account_id, criteria, device_ids) do
-      from(d in Device, as: :devices, where: d.account_id == ^account_id and d.id in ^device_ids, select: d.id)
+      from(d in Device,
+        as: :devices,
+        where: d.account_id == ^account_id and d.id in ^device_ids,
+        select: d.id
+      )
       |> DeviceMembershipCriteria.where_members(criteria, :all)
       |> Portal.Safe.unscoped()
       |> Portal.Safe.all()
@@ -3311,7 +3398,11 @@ Relays.render(relays, relay_owner(socket)),
         end)
 
       members =
-        from(d in Portal.Device, as: :devices, where: ^DeviceMembershipCriteria.targets(), where: ^in_any_pool)
+        from(d in Portal.Device,
+          as: :devices,
+          where: ^DeviceMembershipCriteria.targets(),
+          where: ^in_any_pool
+        )
 
       slugs =
         from(d in members,
@@ -3372,6 +3463,5 @@ Relays.render(relays, relay_owner(socket)),
         _ -> {:error, :not_found}
       end
     end
-
   end
 end

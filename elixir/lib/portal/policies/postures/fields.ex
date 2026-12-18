@@ -10,7 +10,8 @@ defmodule Portal.Policies.Postures.Fields.Classifier do
   """
   @spec classify!(module(), keyword()) :: %{atom() => atom()}
   def classify!(schema, opts) do
-    excluded = @bookkeeping ++ schema.__schema__(:redact_fields) ++ Keyword.fetch!(opts, :excluded)
+    excluded =
+      @bookkeeping ++ schema.__schema__(:redact_fields) ++ Keyword.fetch!(opts, :excluded)
 
     overridden =
       for {type, fields} <- Keyword.take(opts, [:enum_string, :version]),
@@ -37,17 +38,39 @@ defmodule Portal.Policies.Postures.Fields.Classifier do
 
   defp base_type!(schema, field) do
     case schema.__schema__(:type, field) do
-      :string -> :string
-      :boolean -> :boolean
-      :integer -> :integer
-      :float -> :float
-      :utc_datetime_usec -> :datetime
-      :date -> :datetime
-      Portal.Types.IP -> :ip
-      {:array, :string} -> :string_array
-      :map -> :json
-      {:array, :map} -> :json
-      other -> raise ArgumentError, "#{inspect(schema)}.#{field} has no posture type for #{inspect(other)}"
+      :string ->
+        :string
+
+      :boolean ->
+        :boolean
+
+      :integer ->
+        :integer
+
+      :float ->
+        :float
+
+      :utc_datetime_usec ->
+        :datetime
+
+      :date ->
+        :datetime
+
+      Portal.Types.IP ->
+        :ip
+
+      {:array, :string} ->
+        :string_array
+
+      :map ->
+        :json
+
+      {:array, :map} ->
+        :json
+
+      other ->
+        raise ArgumentError,
+              "#{inspect(schema)}.#{field} has no posture type for #{inspect(other)}"
     end
   end
 end
@@ -83,7 +106,8 @@ defmodule Portal.Policies.Postures.Fields do
     ip: ~w[is_in_cidr is_not_in_cidr]a,
     ipv4: ~w[is_in_cidr is_not_in_cidr]a,
     ipv6: ~w[is_in_cidr is_not_in_cidr]a,
-    string_array: ~w[contains does_not_contain contains_any_of contains_all_of is_empty is_not_empty]a,
+    string_array:
+      ~w[contains does_not_contain contains_any_of contains_all_of is_empty is_not_empty]a,
     json: ~w[is_empty is_not_empty]a
   }
 
@@ -121,7 +145,8 @@ defmodule Portal.Policies.Postures.Fields do
   # except a device. Santa's id is our own row key.
   @mirrors [
     {:intune, Portal.Intune.Device,
-     excluded: ~w[device_action_results attestation_content_namespace_url attestation_last_update_date_time]a,
+     excluded:
+       ~w[device_action_results attestation_content_namespace_url attestation_last_update_date_time]a,
      enum_string: ~w[
        compliance_state management_state management_agent managed_device_owner_type
        device_enrollment_type device_registration_state partner_reported_threat_state
@@ -132,50 +157,41 @@ defmodule Portal.Policies.Postures.Fields do
        attestation_code_integrity_check_version attestation_boot_app_security_version
        attestation_boot_manager_security_version attestation_tpm_version
      ]a},
-    {:iru, Portal.Iru.Device,
-     excluded: [],
-     enum_string: ~w[
+    {:iru, Portal.Iru.Device, excluded: [], enum_string: ~w[
        platform lost_mode_status external_boot_level secure_boot_level filevault_key_type
        firewall_logging_option cellular_technology device_family
-     ]a,
-     version: ~w[
+     ]a, version: ~w[
        os_version display_os_version supplemental_os_version_extra agent_version
        firewall_version gatekeeper_version gatekeeper_opaque_version xprotect_version
        malware_removal_tool_version
      ]a},
-    {:defender, Portal.Defender.Device,
-     excluded: ~w[merged_into_machine_id]a,
-     enum_string: ~w[
+    {:defender, Portal.Defender.Device, excluded: ~w[merged_into_machine_id]a, enum_string: ~w[
        os_platform os_architecture health_status onboarding_status managed_by
        managed_by_status risk_score exposure_level device_value exclusion_reason
-     ]a,
-     version: ~w[agent_version]a},
+     ]a, version: ~w[agent_version]a},
     {:santa, Portal.Santa.Device,
      excluded: ~w[id tags_locked tags_truncated primary_user_locked]a,
      enum_string: ~w[os_type last_seen_client_mode configured_client_mode]a,
      version: ~w[os_version santa_version santanetd_version]a},
-    {:sentinelone, Portal.SentinelOne.Device,
-     excluded: ~w[
+    {:sentinelone, Portal.SentinelOne.Device, excluded: ~w[
        show_alert_icon proxy_console_address proxy_deep_visibility_address
        group_updated_at policy_updated_at source_created_at source_updated_at
-     ]a,
-     enum_string: ~w[
+     ]a, enum_string: ~w[
        os_arch os_type machine_type network_status scan_status mitigation_mode
        mitigation_mode_suspicious console_migration_status apps_vulnerability_status
        location_type ranger_status operational_state remote_profiling_state
        detection_state proxy_method installer_type
-     ]a,
-     version: ~w[agent_version ranger_version os_revision]a},
-    {:sophos, Portal.Sophos.Device,
-     excluded: ~w[sophos_tenant_id]a,
-     enum_string: ~w[
+     ]a, version: ~w[agent_version ranger_version os_revision]a},
+    {:sophos, Portal.Sophos.Device, excluded: ~w[sophos_tenant_id]a, enum_string: ~w[
        type health_overall health_threats_status health_services_status os_platform
        encryption_overall_status lockdown_status cloud_provider isolation_status
      ]a}
   ]
 
   @registry @mirrors
-            |> Map.new(fn {provider, schema, opts} -> {provider, Classifier.classify!(schema, opts)} end)
+            |> Map.new(fn {provider, schema, opts} ->
+              {provider, Classifier.classify!(schema, opts)}
+            end)
             |> Map.put(:firezone, @firezone)
 
   @platforms ~w[windows macos linux ios android]a
@@ -223,7 +239,8 @@ defmodule Portal.Policies.Postures.Fields do
   @operator_names Map.new(@all_operators, &{Atom.to_string(&1), &1})
 
   @field_names Map.new(@registry, fn {provider, fields} ->
-                 {provider, Map.new(fields, fn {field, _type} -> {Atom.to_string(field), field} end)}
+                 {provider,
+                  Map.new(fields, fn {field, _type} -> {Atom.to_string(field), field} end)}
                end)
 
   @spec providers() :: [atom()]
@@ -263,7 +280,8 @@ defmodule Portal.Policies.Postures.Fields do
   def operators, do: @all_operators
 
   @spec operators(atom()) :: [atom()]
-  def operators(type) when type in @types, do: Map.fetch!(@operators, type) ++ @universal_operators
+  def operators(type) when type in @types,
+    do: Map.fetch!(@operators, type) ++ @universal_operators
 
   @spec universal_operators() :: [atom()]
   def universal_operators, do: @universal_operators

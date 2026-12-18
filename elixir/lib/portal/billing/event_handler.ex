@@ -25,7 +25,11 @@ defmodule Portal.Billing.EventHandler do
   """
   def sync_region_transfer_subscription(account_id, subscription) do
     with_current_account(subscription["customer"], fn
-      %Portal.Account{id: ^account_id, is_disabled: true, disabled_reason: @region_transfer_reason} ->
+      %Portal.Account{
+        id: ^account_id,
+        is_disabled: true,
+        disabled_reason: @region_transfer_reason
+      } ->
         with {:ok, attrs} <- build_subscription_update_attrs(subscription),
              {:ok, account} <- Database.update_account_by_id(account_id, attrs) do
           Billing.evaluate_account_limits(account)
@@ -61,9 +65,10 @@ defmodule Portal.Billing.EventHandler do
   defp process_event_with_lock(event) do
     customer_id = extract_customer_id(event)
 
-    result = Database.with_customer_lock(customer_id, fn ->
-      process_event(event, customer_id)
-    end)
+    result =
+      Database.with_customer_lock(customer_id, fn ->
+        process_event(event, customer_id)
+      end)
 
     # Dispatch only after the billing transaction has committed.
     case result do
@@ -73,10 +78,14 @@ defmodule Portal.Billing.EventHandler do
           get_in(event, ["data", "object", "id"]),
           event["created"]
         )
+
         {:ok, processed_event}
 
-      {:ok, {processed_event, nil}} -> {:ok, processed_event}
-      other -> other
+      {:ok, {processed_event, nil}} ->
+        {:ok, processed_event}
+
+      other ->
+        other
     end
   end
 
@@ -123,7 +132,11 @@ defmodule Portal.Billing.EventHandler do
       Billing.plan_type(account) in @enrollment_plans and
       (Billing.plan_type(previous_account) not in @enrollment_plans or
          not is_nil(previous_account.metadata.stripe.trial_ends_at) or
-         previous_account.metadata.stripe.subscription_status in ["trialing", "incomplete", "incomplete_expired"])
+         previous_account.metadata.stripe.subscription_status in [
+           "trialing",
+           "incomplete",
+           "incomplete_expired"
+         ])
   end
 
   defp check_event_processing_eligibility(event, customer_id) do

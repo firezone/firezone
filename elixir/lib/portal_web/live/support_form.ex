@@ -8,7 +8,13 @@ defmodule PortalWeb.SupportForm do
   def mount(socket) do
     {:ok,
      socket
-     |> assign(open?: false, error: nil, sent?: false, url: nil, enabled?: InternalEmail.enabled?())
+     |> assign(
+       open?: false,
+       error: nil,
+       sent?: false,
+       url: nil,
+       enabled?: InternalEmail.enabled?()
+     )
      |> assign_form(%{})
      |> allow_upload(:screenshot,
        accept: ~w(.png .jpg .jpeg .gif .webp),

@@ -317,7 +317,8 @@ defmodule Portal.Intune.Sync do
       {:ok, datetime, _offset} ->
         %{datetime | microsecond: {elem(datetime.microsecond, 0), 6}}
 
-      _ -> nil
+      _ ->
+        nil
     end
   end
 

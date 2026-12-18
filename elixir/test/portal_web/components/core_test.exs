@@ -6,7 +6,11 @@ defmodule PortalWeb.Components.CoreTest do
   describe "Core.provider_icon/1" do
     test "adds icon_class to image icons" do
       html =
-        render_component(&Core.provider_icon/1, provider: "google", size: "lg", icon_class: "sm:size-8")
+        render_component(&Core.provider_icon/1,
+          provider: "google",
+          size: "lg",
+          icon_class: "sm:size-8"
+        )
         |> Floki.parse_fragment!()
 
       assert [class] = Floki.attribute(html, "img", "class")
@@ -16,14 +20,20 @@ defmodule PortalWeb.Components.CoreTest do
 
     test "adds icon_class to font icons" do
       html =
-        render_component(&Core.provider_icon/1, provider: "github", size: "lg", icon_class: "sm:size-8")
+        render_component(&Core.provider_icon/1,
+          provider: "github",
+          size: "lg",
+          icon_class: "sm:size-8"
+        )
         |> Floki.parse_fragment!()
 
       assert [_icon] = Floki.find(html, ".ri-github-fill.size-6.sm\\:size-8")
     end
 
     test "only uses the size classes without icon_class" do
-      html = render_component(&Core.provider_icon/1, provider: "google", size: "lg") |> Floki.parse_fragment!()
+      html =
+        render_component(&Core.provider_icon/1, provider: "google", size: "lg")
+        |> Floki.parse_fragment!()
 
       assert Floki.attribute(html, "img", "class") == ["size-6"]
     end
@@ -41,12 +51,17 @@ defmodule PortalWeb.Components.CoreTest do
         )
         |> Floki.parse_fragment!()
 
-      assert Floki.attribute(html, "img", "src") == ["/acme/avatars/#{id}?v=#{Portal.Avatars.version("etag-1")}"]
+      assert Floki.attribute(html, "img", "src") == [
+               "/acme/avatars/#{id}?v=#{Portal.Avatars.version("etag-1")}"
+             ]
     end
 
     test "shows a user icon without a photo" do
       html =
-        render_component(&Core.avatar/1, account: %Portal.Account{slug: "acme"}, actor: %Portal.Actor{})
+        render_component(&Core.avatar/1,
+          account: %Portal.Account{slug: "acme"},
+          actor: %Portal.Actor{}
+        )
         |> Floki.parse_fragment!()
 
       assert Floki.find(html, "img") == []
@@ -57,7 +72,10 @@ defmodule PortalWeb.Components.CoreTest do
   describe "Core.copy/1" do
     test "renders the messages the CopyClipboard hook swaps after a copy" do
       html =
-        render_component(&Core.copy/1, id: "slug", inner_block: [%{inner_block: fn _, _ -> "acme" end}])
+        render_component(&Core.copy/1,
+          id: "slug",
+          inner_block: [%{inner_block: fn _, _ -> "acme" end}]
+        )
         |> Floki.parse_fragment!()
 
       assert [_] = Floki.find(html, "#slug[phx-hook=CopyClipboard]")

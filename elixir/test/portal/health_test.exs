@@ -49,6 +49,7 @@ defmodule Portal.HealthTest do
         |> Portal.Health.call([])
 
       assert conn.status == 200
+
       assert %{"status" => "ready", "version" => version, "ApplicationHealthState" => "Healthy"} =
                JSON.decode!(conn.resp_body)
 
@@ -66,7 +67,12 @@ defmodule Portal.HealthTest do
         |> Portal.Health.call([])
 
       assert conn.status == 503
-      assert %{"status" => "draining", "version" => version, "ApplicationHealthState" => "Unhealthy"} =
+
+      assert %{
+               "status" => "draining",
+               "version" => version,
+               "ApplicationHealthState" => "Unhealthy"
+             } =
                JSON.decode!(conn.resp_body)
 
       assert is_binary(version)
@@ -154,7 +160,12 @@ defmodule Portal.HealthTest do
         |> Portal.Health.call([])
 
       assert conn.status == 503
-      assert %{"status" => "starting", "version" => version, "ApplicationHealthState" => "Unhealthy"} =
+
+      assert %{
+               "status" => "starting",
+               "version" => version,
+               "ApplicationHealthState" => "Unhealthy"
+             } =
                JSON.decode!(conn.resp_body)
 
       assert is_binary(version)

@@ -380,9 +380,15 @@ defmodule PortalAPI.Sockets do
           where: pa.expires_at > ^now
         )
 
-      from(pa in active, where: pa.initiating_device_id == ^device_id, select: pa.receiving_device_id)
+      from(pa in active,
+        where: pa.initiating_device_id == ^device_id,
+        select: pa.receiving_device_id
+      )
       |> union(
-        ^from(pa in active, where: pa.receiving_device_id == ^device_id, select: pa.initiating_device_id)
+        ^from(pa in active,
+          where: pa.receiving_device_id == ^device_id,
+          select: pa.initiating_device_id
+        )
       )
       |> Portal.Safe.unscoped()
       |> Portal.Safe.all()

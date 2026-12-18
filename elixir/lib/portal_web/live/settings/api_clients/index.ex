@@ -294,7 +294,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
         </div>
       </div>
 
-    <!-- Creation Panel (:new) -->
+      <!-- Creation Panel (:new) -->
       <div
         id="api-client-new-panel"
         class={[
@@ -324,13 +324,17 @@ defmodule PortalWeb.Settings.ApiClients.Index do
             <!-- Panel body -->
             <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
               <%= if is_nil(@encoded_token) do %>
-                <ApiClientComponents.api_token_creation_form form={@form} scopes={@scopes} error={@scopes_error} />
+                <ApiClientComponents.api_token_creation_form
+                  form={@form}
+                  scopes={@scopes}
+                  error={@scopes_error}
+                />
               <% else %>
                 <ApiClientComponents.api_token_reveal encoded_token={@encoded_token} />
               <% end %>
             </div>
 
-    <!-- Panel footer -->
+            <!-- Panel footer -->
             <Form.panel_footer>
               <%= if is_nil(@encoded_token) do %>
                 <Form.panel_footer_button type="button" phx-click="close_panel">
@@ -349,7 +353,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
         </div>
       </div>
 
-    <!-- Edit Panel (:edit) -->
+      <!-- Edit Panel (:edit) -->
       <div
         id="api-client-edit-panel"
         class={[
@@ -386,7 +390,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
               <ApiClientComponents.api_token_scopes scopes={@scopes} error={@scopes_error} />
             </div>
 
-    <!-- Panel footer -->
+            <!-- Panel footer -->
             <Form.panel_footer>
               <Form.panel_footer_button type="button" phx-click="close_panel">
                 Cancel
@@ -439,7 +443,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
                 phx-click="cancel_confirm"
                 size="xs"
               >
-              Cancel
+                Cancel
               </Form.button>
               <Form.button
                 phx-click="delete"
@@ -493,13 +497,13 @@ defmodule PortalWeb.Settings.ApiClients.Index do
           </td>
           <td class="px-6 py-3 w-28">
             <%= if !@actor.is_disabled do %>
-            <Core.badge type="success" class="text-[10px]">
+              <Core.badge type="success" class="text-[10px]">
                 Active
-            </Core.badge>
+              </Core.badge>
             <% else %>
-            <Core.badge class="text-[10px]">
+              <Core.badge class="text-[10px]">
                 Disabled
-            </Core.badge>
+              </Core.badge>
             <% end %>
           </td>
           <td class="px-6 py-3 w-36">
@@ -740,7 +744,8 @@ defmodule PortalWeb.Settings.ApiClients.Index do
   end
 
   def handle_event("request_confirm", %{"id" => id, "action" => action}, socket) do
-    {:noreply, assign(socket, pending_confirm: %{id: id, action: action}, open_actor_actions_id: nil)}
+    {:noreply,
+     assign(socket, pending_confirm: %{id: id, action: action}, open_actor_actions_id: nil)}
   end
 
   def handle_event("cancel_confirm", _params, socket) do

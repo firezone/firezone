@@ -176,6 +176,7 @@ defmodule PortalAPI.LogControllerTest do
 
       assert %{"data" => page2} = json_response(conn2, 200)
       assert length(page2) == 1
+
       assert MapSet.disjoint?(
                MapSet.new(page1, & &1["log_id"]),
                MapSet.new(page2, & &1["log_id"])
@@ -400,6 +401,7 @@ defmodule PortalAPI.LogControllerTest do
       assert %{"data" => data} = json_response(conn, 200)
       assert Enum.map(data, & &1["log_id"]) == [open_inside.log_id, late_report.log_id]
     end
+
     test "renders flow log fields", %{conn: conn, account: account, actor: actor} do
       flow_log =
         flow_log_fixture(
@@ -474,6 +476,7 @@ defmodule PortalAPI.LogControllerTest do
       assert data["inner_dst_ip"] == "10.0.0.5"
       assert data["inner_src_port"] == 54_321
       assert data["inner_dst_port"] == 443
+
       assert data["outers"] == [
                %{
                  "src_ip" => "203.0.113.10",
@@ -483,6 +486,7 @@ defmodule PortalAPI.LogControllerTest do
                  "path_activated_at" => "2026-06-03T00:00:00.000000Z"
                }
              ]
+
       assert data["rx_packets"] == 100
       assert data["tx_packets"] == 80
       assert data["rx_bytes"] == 102_400
@@ -515,13 +519,15 @@ defmodule PortalAPI.LogControllerTest do
 
       assert %{"data" => [data]} = json_response(conn, 200)
 
-      for field <- ~w[flow_end last_packet outers rx_packets tx_packets rx_bytes tx_bytes resource_address] do
+      for field <-
+            ~w[flow_end last_packet outers rx_packets tx_packets rx_bytes tx_bytes resource_address] do
         assert Map.fetch!(data, field) == nil
       end
 
       schema = PortalAPI.Schemas.Log.Flow.schema()
 
-      for field <- ~w[flow_end last_packet outers rx_packets tx_packets rx_bytes tx_bytes resource_address]a do
+      for field <-
+            ~w[flow_end last_packet outers rx_packets tx_packets rx_bytes tx_bytes resource_address]a do
         assert schema.properties[field].nullable
         assert field in schema.required
       end

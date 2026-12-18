@@ -58,7 +58,8 @@ defmodule Portal.Iru.ErrorHandler do
     "Iru returned HTTP 404. Please check the subdomain and the region of the tenant."
   end
 
-  defp format(%Req.Response{status: status, body: %{"detail" => detail}}) when is_binary(detail) do
+  defp format(%Req.Response{status: status, body: %{"detail" => detail}})
+       when is_binary(detail) do
     truncate("HTTP #{status} - #{detail}")
   end
 

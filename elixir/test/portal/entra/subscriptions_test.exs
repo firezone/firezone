@@ -26,7 +26,10 @@ defmodule Portal.Entra.SubscriptionsTest do
       assert directory.webhook_secret
       assert directory.users_subscription_id == "sub-/users"
       assert directory.groups_subscription_id == "sub-/groups"
-      assert_in_delta DateTime.diff(directory.subscriptions_expire_at, DateTime.utc_now(), :day), 28, 1
+
+      assert_in_delta DateTime.diff(directory.subscriptions_expire_at, DateTime.utc_now(), :day),
+                      28,
+                      1
 
       expected_url =
         "https://api.example.com/integrations/entra/webhooks?directory_id=#{directory.id}"
@@ -50,6 +53,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 20, :day)
         )
+
       stub_graph()
 
       assert :ok = perform_job(Subscriptions, ensure_args(directory))
@@ -64,6 +68,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 2, :day)
         )
+
       stub_graph()
 
       assert :ok = perform_job(Subscriptions, ensure_args(directory))
@@ -84,6 +89,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 2, :day)
         )
+
       stub_graph(missing: ["existing-users"])
 
       assert :ok = perform_job(Subscriptions, ensure_args(directory))
@@ -99,6 +105,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 20, :day)
         )
+
       stub_graph()
 
       assert :ok = perform_job(Subscriptions, Map.put(ensure_args(directory), :action, "renew"))
@@ -113,6 +120,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 20, :day)
         )
+
       stub_graph()
 
       args =
@@ -205,6 +213,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 20, :day)
         )
+
       stub_graph()
 
       assert :ok = perform_job(Subscriptions, delete_args(directory))
@@ -224,6 +233,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 20, :day)
         )
+
       stub_graph()
 
       args = %{delete_args(directory) | subscription_ids: ["old-users", "old-groups"]}
@@ -238,6 +248,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 20, :day)
         )
+
       stub_graph()
 
       args = %{delete_args(directory) | subscription_ids: ["existing-users", "old-groups"]}
@@ -255,6 +266,7 @@ defmodule Portal.Entra.SubscriptionsTest do
           account: account,
           subscriptions_expire_at: DateTime.add(DateTime.utc_now(), 20, :day)
         )
+
       stub_graph(refuse_delete: ["existing-groups"])
 
       assert {:error, {:delete_subscriptions, ["existing-groups"]}} =

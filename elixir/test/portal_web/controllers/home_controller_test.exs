@@ -44,7 +44,9 @@ defmodule PortalWeb.HomeControllerTest do
       assert redirected_to(conn) == "/sign_in?as=gui-client"
     end
 
-    test "removes invalid website attribution while retaining the regional marketing default", %{conn: conn} do
+    test "removes invalid website attribution while retaining the regional marketing default", %{
+      conn: conn
+    } do
       conn = get(conn, "/sign_up?fz_website_id=invalid&fz_website_path=%2Fpricing")
 
       assert redirected_to(conn) == "/sign_up"
@@ -66,7 +68,11 @@ defmodule PortalWeb.HomeControllerTest do
     end
 
     test "keeps campaign params, not sign-in params, on the way to sign-up", %{conn: conn} do
-      conn = get(conn, ~p"/?#{%{"redirect_to" => "/sites", "utm_source" => "x", "utm_campaign" => ""}}")
+      conn =
+        get(
+          conn,
+          ~p"/?#{%{"redirect_to" => "/sites", "utm_source" => "x", "utm_campaign" => ""}}"
+        )
 
       assert redirected_to(conn) == ~p"/sign_up?#{%{"utm_source" => "x"}}"
     end
@@ -82,7 +88,9 @@ defmodule PortalWeb.HomeControllerTest do
       assert redirected_to(conn) == ~p"/sign_in"
     end
 
-    test "sends a browser whose recent accounts were all deleted to sign-up and clears them", %{conn: conn} do
+    test "sends a browser whose recent accounts were all deleted to sign-up and clears them", %{
+      conn: conn
+    } do
       conn = conn |> put_recent_accounts([Ecto.UUID.generate()]) |> get(~p"/")
 
       assert redirected_to(conn) == ~p"/sign_up"
@@ -168,7 +176,6 @@ defmodule PortalWeb.HomeControllerTest do
 
       refute html =~ "other-region-portal"
     end
-
   end
 
   describe "pages this replaced" do
@@ -234,7 +241,9 @@ defmodule PortalWeb.HomeControllerTest do
         |> put_recent_accounts([account.id])
         |> put_private(:plug_skip_csrf_protection, false)
 
-      assert_error_sent 403, fn -> post(conn, ~p"/sign_in/recent_accounts/#{account.id}/remove") end
+      assert_error_sent 403, fn ->
+        post(conn, ~p"/sign_in/recent_accounts/#{account.id}/remove")
+      end
     end
   end
 
@@ -254,7 +263,11 @@ defmodule PortalWeb.HomeControllerTest do
     end
 
     test "rejects a pasted URL with no account in it", %{conn: conn} do
-      conn = post(conn, ~p"/sign_in", %{"account_id_or_slug" => "https://app.firezone.dev/", "as" => "client"})
+      conn =
+        post(conn, ~p"/sign_in", %{
+          "account_id_or_slug" => "https://app.firezone.dev/",
+          "as" => "client"
+        })
 
       assert redirected_to(conn) == ~p"/sign_in?as=client"
       assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Sign-in URLs can only contain"
@@ -329,7 +342,9 @@ defmodule PortalWeb.HomeControllerTest do
 
   defp put_recent_accounts(conn, account_ids) do
     cookie_conn =
-      PortalWeb.Cookie.RecentAccounts.put(conn, %PortalWeb.Cookie.RecentAccounts{account_ids: account_ids})
+      PortalWeb.Cookie.RecentAccounts.put(conn, %PortalWeb.Cookie.RecentAccounts{
+        account_ids: account_ids
+      })
 
     %{value: signed_value} = cookie_conn.resp_cookies["recent_accounts"]
     put_req_cookie(conn, "recent_accounts", signed_value)

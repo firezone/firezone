@@ -500,7 +500,10 @@ defmodule Portal.Authentication do
     do: fetch_fn.(account_id, id)
 
   defp decode_infrastructure_token(signed, salts) do
-    candidates = for {key_base, base_salt} <- verification_keys(), salt <- salts, do: {key_base, base_salt, salt}
+    candidates =
+      for {key_base, base_salt} <- verification_keys(),
+          salt <- salts,
+          do: {key_base, base_salt, salt}
 
     Enum.find_value(candidates, {:error, :invalid}, fn {key_base, base_salt, salt} ->
       case Plug.Crypto.verify(key_base, base_salt <> salt, signed, max_age: :infinity) do
@@ -874,7 +877,10 @@ defmodule Portal.Authentication do
         as: :device
       )
       |> where([tokens: tokens], is_nil(tokens.site_id))
-      |> where([tokens: tokens, device: device], is_nil(tokens.device_id) or device.type == :client)
+      |> where(
+        [tokens: tokens, device: device],
+        is_nil(tokens.device_id) or device.type == :client
+      )
       |> where([tokens: tokens], tokens.expires_at > ^now)
       |> where([tokens: tokens], tokens.id == ^token_id)
       |> where([tokens: tokens], tokens.account_id == ^account_id)

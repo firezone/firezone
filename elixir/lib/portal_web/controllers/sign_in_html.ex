@@ -203,8 +203,7 @@ defmodule PortalWeb.SignInHTML do
             Account disabled
           </h1>
           <p class="mt-2 text-sm text-body">
-            <span class="font-medium text-heading">{@account.name}</span>
-            has been disabled.
+            <span class="font-medium text-heading">{@account.name}</span> has been disabled.
           </p>
           <p class="mt-4 text-xs text-subtle">
             Please contact your Firezone administrator to enable this account.
@@ -295,11 +294,15 @@ defmodule PortalWeb.SignInHTML do
               </div>
               <div class="flex gap-2">
                 <dt class="text-xs text-subtle w-24 sm:w-28 shrink-0 pt-0.5">Slug</dt>
-                <dd class="min-w-0 break-all text-xs text-body font-mono font-medium">{@account.slug}</dd>
+                <dd class="min-w-0 break-all text-xs text-body font-mono font-medium">
+                  {@account.slug}
+                </dd>
               </div>
               <div class="flex gap-2">
                 <dt class="text-xs text-subtle w-24 sm:w-28 shrink-0 pt-0.5">Account ID</dt>
-                <dd class="min-w-0 break-all text-xs text-body font-mono font-medium">{@account.id}</dd>
+                <dd class="min-w-0 break-all text-xs text-body font-mono font-medium">
+                  {@account.id}
+                </dd>
               </div>
             </dl>
           </div>
@@ -332,24 +335,20 @@ defmodule PortalWeb.SignInHTML do
 
           <div class="pt-5 border-t border-border">
             <p class="text-xs text-subtle leading-relaxed">
-              Paste this token in the prompt opened by the Firezone Client, or set it as the
-              <code
+              Paste this token in the prompt opened by the Firezone Client, or set it as the <code
                 class="px-1 py-0.5 rounded border border-border bg-raised font-mono"
                 phx-no-format
-              >FIREZONE_TOKEN</code>
-              environment variable.
+              >FIREZONE_TOKEN</code> environment variable.
             </p>
             <p
               :if={@api_url}
               id="api-url-hint"
               class="mt-2 text-xs text-subtle leading-relaxed"
             >
-              Also set
-              <code
+              Also set <code
                 class="px-1 py-0.5 rounded border border-border bg-raised font-mono"
                 phx-no-format
-              >FIREZONE_API_URL={@api_url}</code>
-              so the Client connects to this portal.
+              >FIREZONE_API_URL={@api_url}</code> so the Client connects to this portal.
             </p>
           </div>
         </div>

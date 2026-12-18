@@ -15,7 +15,15 @@ defmodule PortalWeb.Settings.Account do
   @usage_page_size 50
   @usage_items ~w[seats adhoc_service_accounts users service_accounts admins sites]
   @slug_change_window_days 30
-  @shirt_sizes ["Men's S", "Men's M", "Men's L", "Men's XL", "Men's XXL", "Men's XXXL", "Men's XXXXL"]
+  @shirt_sizes [
+    "Men's S",
+    "Men's M",
+    "Men's L",
+    "Men's XL",
+    "Men's XXL",
+    "Men's XXXL",
+    "Men's XXXXL"
+  ]
   @swag_fields [:name, :address, :city, :state, :zip, :shirt_size]
 
   # First path segments the router already uses.
@@ -35,7 +43,8 @@ defmodule PortalWeb.Settings.Account do
 
     socket =
       assign(socket,
-        marketing_attribution: get_in(PortalWeb.WebsiteAttribution.fetch(session) || %{}, ["marketing"]),
+        marketing_attribution:
+          get_in(PortalWeb.WebsiteAttribution.fetch(session) || %{}, ["marketing"]),
         page_title: "Account",
         billing_provisioned: Billing.account_provisioned?(account),
         billing_plan_type: Billing.plan_type(account),
@@ -324,13 +333,16 @@ defmodule PortalWeb.Settings.Account do
               </p>
               <p class="text-xs text-error/70 mb-3">
                 This will <strong>immediately disable</strong>
-                your account and <strong>permanently delete</strong>
-                all data after 7 days.
+                your account and <strong>permanently delete</strong> all data after 7 days.
               </p>
               <p class="text-xs text-error/70 mb-1.5">
                 Type <strong>{@account.slug}</strong> to confirm:
               </p>
-              <form id="delete-account-form" phx-change="update_slug_confirmation" phx-submit="delete_account">
+              <form
+                id="delete-account-form"
+                phx-change="update_slug_confirmation"
+                phx-submit="delete_account"
+              >
                 <input
                   type="text"
                   name="slug_confirmation"
@@ -365,7 +377,12 @@ defmodule PortalWeb.Settings.Account do
           <h3 class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-4">
             Usage
           </h3>
-          <SettingsComponents.skeleton :if={is_nil(@usage)} id="usage-skeleton" rows={3} class="max-w-2xl" />
+          <SettingsComponents.skeleton
+            :if={is_nil(@usage)}
+            id="usage-skeleton"
+            rows={3}
+            class="max-w-2xl"
+          />
           <div :if={@usage} id="usage" class="space-y-4 max-w-2xl">
             <.usage_bar
               :if={not is_nil(effective_limit(@account, :monthly_active_users_count))}
@@ -470,7 +487,9 @@ defmodule PortalWeb.Settings.Account do
               </p>
               <div :if={@region_transfer_enabled} class="pt-3 border-t border-border">
                 <Form.button id="request-region-transfer" phx-click="open_region_transfer" size="xs">
-                  Request transfer to the {Page.data_residency_name(Page.other_region(@data_residency_region))} region
+                  Request transfer to the {Page.data_residency_name(
+                    Page.other_region(@data_residency_region)
+                  )} region
                 </Form.button>
               </div>
             </div>
@@ -484,13 +503,16 @@ defmodule PortalWeb.Settings.Account do
             on_confirm="request_region_transfer"
           >
             <:title>
-              Transfer your account to the {Page.data_residency_name(Page.other_region(@data_residency_region))} region?
+              Transfer your account to the {Page.data_residency_name(
+                Page.other_region(@data_residency_region)
+              )} region?
             </:title>
             <:body>
               <div class="space-y-3 text-sm text-body">
                 <p>
-                  This opens a support request to move your account, and all of its data, to the
-                  {Page.data_residency_name(Page.other_region(@data_residency_region))} region.
+                  This opens a support request to move your account, and all of its data, to the {Page.data_residency_name(
+                    Page.other_region(@data_residency_region)
+                  )} region.
                   Firezone support will contact <strong>{@subject.actor.email}</strong>
                   to schedule the transfer.
                 </p>
@@ -510,8 +532,7 @@ defmodule PortalWeb.Settings.Account do
                   Windows and Linux 1.5.20. Older Clients, headless Clients, and Gateways need
                   the new URLs: set the auth URL to
                   <code>{Page.portal_url(Page.other_region(@data_residency_region))}</code>
-                  and the API URL to
-                  <code>{Page.api_url(Page.other_region(@data_residency_region))}</code>.
+                  and the API URL to <code>{Page.api_url(Page.other_region(@data_residency_region))}</code>.
                   Each Gateway also needs a new token, and headless Clients need new service
                   account tokens. Recreate every API token and reconnect your MCP clients.
                 </p>
@@ -634,8 +655,7 @@ defmodule PortalWeb.Settings.Account do
           {@used} used · <span class="text-subtle">Unlimited</span>
         </span>
       </div>
-      <div class="h-1.5 rounded-full bg-raised border border-border overflow-hidden">
-      </div>
+      <div class="h-1.5 rounded-full bg-raised border border-border overflow-hidden"></div>
     </.link>
     """
   end
@@ -676,7 +696,11 @@ defmodule PortalWeb.Settings.Account do
               <input
                 type="text"
                 value={@panel.filter}
-                placeholder={if @panel.kind == :sites, do: "Filter by name...", else: "Filter by name or email..."}
+                placeholder={
+                  if @panel.kind == :sites,
+                    do: "Filter by name...",
+                    else: "Filter by name or email..."
+                }
                 phx-debounce="300"
                 name="filter"
                 autocomplete="off"
@@ -701,7 +725,10 @@ defmodule PortalWeb.Settings.Account do
           >
             {if @panel.filter == "", do: "Nothing to show.", else: "Nothing matches your filter."}
           </p>
-          <table :if={@panel.rows not in [nil, []] and @panel.kind == :actors} class="w-full text-xs table-fixed">
+          <table
+            :if={@panel.rows not in [nil, []] and @panel.kind == :actors}
+            class="w-full text-xs table-fixed"
+          >
             <thead class="sticky top-0 bg-surface z-10">
               <tr class="border-b border-border text-subtle">
                 <th class="text-left px-5 py-2 font-medium w-2/5">Name</th>
@@ -717,7 +744,10 @@ defmodule PortalWeb.Settings.Account do
                 class="border-b border-border hover:bg-raised cursor-pointer"
               >
                 <td class="px-5 py-2">
-                  <.link navigate={~p"/#{@account}/actors/#{row.actor}"} class="flex items-center gap-2.5 min-w-0">
+                  <.link
+                    navigate={~p"/#{@account}/actors/#{row.actor}"}
+                    class="flex items-center gap-2.5 min-w-0"
+                  >
                     <ActorComponents.actor_avatar account={@account} actor={row.actor} />
                     <span class="text-sm font-medium text-heading truncate">{row.actor.name}</span>
                   </.link>
@@ -742,7 +772,10 @@ defmodule PortalWeb.Settings.Account do
               </tr>
             </tbody>
           </table>
-          <table :if={@panel.rows not in [nil, []] and @panel.kind == :sites} class="w-full text-xs table-fixed">
+          <table
+            :if={@panel.rows not in [nil, []] and @panel.kind == :sites}
+            class="w-full text-xs table-fixed"
+          >
             <thead class="sticky top-0 bg-surface z-10">
               <tr class="border-b border-border text-subtle">
                 <th class="text-left px-5 py-2 font-medium w-4/5">Name</th>
@@ -757,7 +790,10 @@ defmodule PortalWeb.Settings.Account do
                 class="border-b border-border hover:bg-raised cursor-pointer"
               >
                 <td class="px-5 py-2.5">
-                  <.link navigate={~p"/#{@account}/sites/#{row.site}"} class="flex items-center gap-2.5 min-w-0">
+                  <.link
+                    navigate={~p"/#{@account}/sites/#{row.site}"}
+                    class="flex items-center gap-2.5 min-w-0"
+                  >
                     <Core.icon name="ri-building-line" class="w-4 h-4 text-subtle shrink-0" />
                     <span class="text-sm font-medium text-heading truncate">{row.site.name}</span>
                   </.link>
@@ -926,7 +962,11 @@ defmodule PortalWeb.Settings.Account do
               alt="Black Firezone T-shirt with the orange Firezone logo"
               class="h-28 object-contain"
             />
-            <img src={~p"/images/swag-sticker.png"} alt="Firezone sticker" class="h-24 object-contain" />
+            <img
+              src={~p"/images/swag-sticker.png"}
+              alt="Firezone sticker"
+              class="h-24 object-contain"
+            />
           </div>
           <p class="text-sm text-body">
             A Firezone T-shirt and a sticker pack, on the house. Tell us your size and where to
@@ -1005,25 +1045,43 @@ defmodule PortalWeb.Settings.Account do
     {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/account")}
   end
 
-  def handle_event("handle_keydown", %{"key" => "Escape"}, %{assigns: %{usage_panel: %{}}} = socket) do
+  def handle_event(
+        "handle_keydown",
+        %{"key" => "Escape"},
+        %{assigns: %{usage_panel: %{}}} = socket
+      ) do
     {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/account")}
   end
 
   def handle_event("handle_keydown", _params, socket), do: {:noreply, socket}
 
-  def handle_event("filter_usage", %{"filter" => filter}, %{assigns: %{usage_panel: %{item: item}}} = socket)
+  def handle_event(
+        "filter_usage",
+        %{"filter" => filter},
+        %{assigns: %{usage_panel: %{item: item}}} = socket
+      )
       when is_binary(filter) do
     {:noreply, assign(socket, usage_panel: load_usage_panel(socket, item, 1, filter))}
   end
 
-  def handle_event("prev_usage_page", _params, %{assigns: %{usage_panel: %{page: page} = panel}} = socket)
+  def handle_event(
+        "prev_usage_page",
+        _params,
+        %{assigns: %{usage_panel: %{page: page} = panel}} = socket
+      )
       when page > 1 do
-    {:noreply, assign(socket, usage_panel: load_usage_panel(socket, panel.item, page - 1, panel.filter))}
+    {:noreply,
+     assign(socket, usage_panel: load_usage_panel(socket, panel.item, page - 1, panel.filter))}
   end
 
-  def handle_event("next_usage_page", _params, %{assigns: %{usage_panel: %{page: page, pages: pages} = panel}} = socket)
+  def handle_event(
+        "next_usage_page",
+        _params,
+        %{assigns: %{usage_panel: %{page: page, pages: pages} = panel}} = socket
+      )
       when page < pages do
-    {:noreply, assign(socket, usage_panel: load_usage_panel(socket, panel.item, page + 1, panel.filter))}
+    {:noreply,
+     assign(socket, usage_panel: load_usage_panel(socket, panel.item, page + 1, panel.filter))}
   end
 
   def handle_event(event, _params, socket)
@@ -1082,7 +1140,11 @@ defmodule PortalWeb.Settings.Account do
     end
   end
 
-  def handle_event("open_region_transfer", _params, %{assigns: %{region_transfer_enabled: true}} = socket) do
+  def handle_event(
+        "open_region_transfer",
+        _params,
+        %{assigns: %{region_transfer_enabled: true}} = socket
+      ) do
     {:noreply, assign(socket, region_transfer_open: true)}
   end
 
@@ -1092,7 +1154,11 @@ defmodule PortalWeb.Settings.Account do
     {:noreply, assign(socket, region_transfer_open: false)}
   end
 
-  def handle_event("request_region_transfer", _params, %{assigns: %{region_transfer_enabled: false}} = socket) do
+  def handle_event(
+        "request_region_transfer",
+        _params,
+        %{assigns: %{region_transfer_enabled: false}} = socket
+      ) do
     {:noreply, socket}
   end
 
@@ -1120,11 +1186,17 @@ defmodule PortalWeb.Settings.Account do
     else
       {:error, :rate_limited} ->
         {:noreply,
-         put_flash(socket, :error, "You already sent a request today. Firezone support will contact you.")}
+         put_flash(
+           socket,
+           :error,
+           "You already sent a request today. Firezone support will contact you."
+         )}
 
       {:error, reason} ->
         Logger.error("Failed to send region transfer request", reason: inspect(reason))
-        {:noreply, put_flash(socket, :error, "Could not send the request. Please try again later.")}
+
+        {:noreply,
+         put_flash(socket, :error, "Could not send the request. Please try again later.")}
     end
   end
 
@@ -1149,7 +1221,10 @@ defmodule PortalWeb.Settings.Account do
            |> Portal.Mailer.deliver() do
       {:noreply,
        socket
-       |> put_flash(:success, "Request sent! Firezone support will email #{subject.actor.email} if we need anything else.")
+       |> put_flash(
+         :success,
+         "Request sent! Firezone support will email #{subject.actor.email} if we need anything else."
+       )
        |> push_patch(to: ~p"/#{account}/settings/account")}
     else
       false ->
@@ -1159,11 +1234,18 @@ defmodule PortalWeb.Settings.Account do
         {:noreply, assign(socket, swag_form: to_form(changeset, as: :swag))}
 
       {:error, :rate_limited} ->
-        {:noreply, put_flash(socket, :error, "You already sent a few requests today. Please try again tomorrow.")}
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "You already sent a few requests today. Please try again tomorrow."
+         )}
 
       {:error, reason} ->
         Logger.error("Failed to send swag request", reason: inspect(reason))
-        {:noreply, put_flash(socket, :error, "Could not send the request. Please try again later.")}
+
+        {:noreply,
+         put_flash(socket, :error, "Could not send the request. Please try again later.")}
     end
   end
 
@@ -1315,13 +1397,28 @@ defmodule PortalWeb.Settings.Account do
     {types, active_only?} = usage_actor_filter(item)
 
     {actors, total} =
-      Database.list_actors_with_last_seen(subject, types, active_only?, filter, page, @usage_page_size)
+      Database.list_actors_with_last_seen(
+        subject,
+        types,
+        active_only?,
+        filter,
+        page,
+        @usage_page_size
+      )
 
-    devices = Database.list_latest_client_device_by_actor(subject, Enum.map(actors, & &1.id), active_only?)
+    devices =
+      Database.list_latest_client_device_by_actor(
+        subject,
+        Enum.map(actors, & &1.id),
+        active_only?
+      )
+
     {Enum.map(actors, &%{actor: &1, device: Map.get(devices, &1.id)}), total}
   end
 
-  defp usage_actor_filter("seats"), do: {[:account_user, :account_admin_user, :service_account], true}
+  defp usage_actor_filter("seats"),
+    do: {[:account_user, :account_admin_user, :service_account], true}
+
   defp usage_actor_filter("adhoc_service_accounts"), do: {[:service_account], true}
   defp usage_actor_filter("users"), do: {[:account_user, :account_admin_user], false}
   defp usage_actor_filter("service_accounts"), do: {[:service_account], false}
@@ -1340,7 +1437,8 @@ defmodule PortalWeb.Settings.Account do
   end
 
   defp usage_panel_text("adhoc_service_accounts", _account) do
-    {"Ad hoc Service Accounts", "Service accounts with a device active in the last month, most recently active first.",
+    {"Ad hoc Service Accounts",
+     "Service accounts with a device active in the last month, most recently active first.",
      :actors}
   end
 
@@ -1519,13 +1617,20 @@ defmodule PortalWeb.Settings.Account do
       query =
         from(a in Actor, as: :actors)
         |> where([actors: a], a.is_disabled == false and a.type in ^types)
-        |> join(:left_lateral, [actors: a], s in subquery(stats), on: s.account_id == a.account_id, as: :stats)
+        |> join(:left_lateral, [actors: a], s in subquery(stats),
+          on: s.account_id == a.account_id,
+          as: :stats
+        )
         |> where_has_devices(active_only?)
         |> where_actor_matches(filter)
 
       actors =
         query
-        |> order_by([actors: a, stats: s], desc_nulls_last: s.last_seen_at, asc: a.name, asc: a.id)
+        |> order_by([actors: a, stats: s],
+          desc_nulls_last: s.last_seen_at,
+          asc: a.name,
+          asc: a.id
+        )
         |> select_merge([stats: s], %{last_seen_at: s.last_seen_at})
         |> limit(^page_size)
         |> offset(^((page - 1) * page_size))
@@ -1603,7 +1708,9 @@ defmodule PortalWeb.Settings.Account do
     end
 
     defp where_site_matches(query, ""), do: query
-    defp where_site_matches(query, filter), do: where(query, [sites: s], ilike(s.name, ^like_pattern(filter)))
+
+    defp where_site_matches(query, filter),
+      do: where(query, [sites: s], ilike(s.name, ^like_pattern(filter)))
 
     defp like_pattern(filter) do
       "%" <> String.replace(filter, ["\\", "%", "_"], &("\\" <> &1)) <> "%"

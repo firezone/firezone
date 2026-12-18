@@ -11,10 +11,10 @@ defmodule Portal.ComponentReleasesTest do
 
     test "is the newest stored version of the component" do
       ComponentReleases.upsert([
-          release(:apple, "1.5.10"),
-          release(:apple, "1.5.9"),
-          release(:gateway, "1.4.18")
-        ])
+        release(:apple, "1.5.10"),
+        release(:apple, "1.5.9"),
+        release(:gateway, "1.4.18")
+      ])
 
       assert component_version(:apple) == "1.5.10"
       assert component_version(:gateway) == "1.4.18"
@@ -23,11 +23,11 @@ defmodule Portal.ComponentReleasesTest do
 
     test "is the newest version published at or before the given moment" do
       ComponentReleases.upsert([
-          release(:apple, "1.5.8", ~U[2026-01-01 00:00:00.000000Z]),
-          release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
-          release(:apple, "1.5.9", ~U[2026-01-05 00:00:00.000000Z]),
-          release(:apple, "1.5.11", ~U[2026-01-20 00:00:00.000000Z])
-        ])
+        release(:apple, "1.5.8", ~U[2026-01-01 00:00:00.000000Z]),
+        release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
+        release(:apple, "1.5.9", ~U[2026-01-05 00:00:00.000000Z]),
+        release(:apple, "1.5.11", ~U[2026-01-20 00:00:00.000000Z])
+      ])
 
       assert component_version(:apple, ~U[2026-01-12 00:00:00.000000Z]) == "1.5.10"
       assert component_version(:apple, ~U[2026-01-10 00:00:00.000000Z]) == "1.5.10"
@@ -37,9 +37,9 @@ defmodule Portal.ComponentReleasesTest do
 
     test "is the oldest stored version when every release is newer than the given moment" do
       ComponentReleases.upsert([
-          release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
-          release(:apple, "1.5.9", ~U[2026-01-05 00:00:00.000000Z])
-        ])
+        release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
+        release(:apple, "1.5.9", ~U[2026-01-05 00:00:00.000000Z])
+      ])
 
       assert component_version(:apple, ~U[2026-01-01 00:00:00.000000Z]) == "1.5.9"
     end
@@ -48,9 +48,9 @@ defmodule Portal.ComponentReleasesTest do
   describe "latest_json/0" do
     test "is the newest version of each component, from config where none is stored" do
       ComponentReleases.upsert([
-          release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
-          release(:apple, "1.5.11", ~U[2026-01-20 00:00:00.000000Z])
-        ])
+        release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
+        release(:apple, "1.5.11", ~U[2026-01-20 00:00:00.000000Z])
+      ])
 
       assert JSON.decode!(latest_json()) == %{
                "apple" => "1.5.11",
@@ -65,9 +65,9 @@ defmodule Portal.ComponentReleasesTest do
 
     test "has the rollout of the newest gui release" do
       ComponentReleases.upsert([
-          release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -9, :day)),
-          release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), -2, :day))
-        ])
+        release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -9, :day)),
+        release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), -2, :day))
+      ])
 
       assert %{"gui" => "1.1.0", "gui_rollout" => "5"} = JSON.decode!(latest_json())
     end
@@ -79,7 +79,9 @@ defmodule Portal.ComponentReleasesTest do
     end
 
     test "has no rollout before the newest gui release is available" do
-      ComponentReleases.upsert([release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), 1, :day))])
+      ComponentReleases.upsert([
+        release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), 1, :day))
+      ])
 
       assert %{"gui_rollout" => "0"} = JSON.decode!(latest_json())
     end
@@ -105,7 +107,11 @@ defmodule Portal.ComponentReleasesTest do
       ComponentReleases.upsert([release(:gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
       [%{updated_at: updated_at}] = all_releases()
 
-      assert {0, nil} = ComponentReleases.upsert([release(:gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])])
+      assert {0, nil} =
+               ComponentReleases.upsert([
+                 release(:gateway, "1.0.0", ~U[2026-01-01 00:00:00.000000Z])
+               ])
+
       assert [%{updated_at: ^updated_at}] = all_releases()
     end
   end
@@ -123,21 +129,25 @@ defmodule Portal.ComponentReleasesTest do
 
       assert %{version: "1.1.0", rollout_started_at: nil, rollout_paused_at: nil} =
                ComponentReleases.get_release(:gui)
-
     end
   end
 
   describe "pause_rollout/1 and resume_rollout/1" do
     test "pause and resume, doing nothing when repeated" do
-      ComponentReleases.upsert([release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -1, :day))])
+      ComponentReleases.upsert([
+        release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -1, :day))
+      ])
 
-      assert {:ok, %{rollout_paused_at: %DateTime{} = paused_at}} = ComponentReleases.pause_rollout(:gui)
+      assert {:ok, %{rollout_paused_at: %DateTime{} = paused_at}} =
+               ComponentReleases.pause_rollout(:gui)
+
       assert {:ok, %{rollout_paused_at: ^paused_at}} = ComponentReleases.pause_rollout(:gui)
 
       assert {:ok, %{rollout_paused_at: nil, rollout_started_at: %DateTime{} = started_at}} =
                ComponentReleases.resume_rollout(:gui)
 
-      assert {:ok, %{rollout_paused_at: nil, rollout_started_at: ^started_at}} = ComponentReleases.resume_rollout(:gui)
+      assert {:ok, %{rollout_paused_at: nil, rollout_started_at: ^started_at}} =
+               ComponentReleases.resume_rollout(:gui)
     end
 
     test "need a stored release" do
@@ -150,21 +160,33 @@ defmodule Portal.ComponentReleasesTest do
     @since ~U[2026-01-01 00:00:00.000000Z]
 
     test "takes a step per day" do
-      percents = for day <- 0..7, do: rollout_at(gui_release(), DateTime.add(@since, day, :day)).percent
+      percents =
+        for day <- 0..7, do: rollout_at(gui_release(), DateTime.add(@since, day, :day)).percent
 
       assert percents == [1, 2, 5, 10, 20, 50, 100, 100]
-      assert %{day: 0, percent: 1} = rollout_at(gui_release(), DateTime.add(@since, 86_399, :second))
+
+      assert %{day: 0, percent: 1} =
+               rollout_at(gui_release(), DateTime.add(@since, 86_399, :second))
+
       assert %{day: 9, percent: 100} = rollout_at(gui_release(), DateTime.add(@since, 9, :day))
     end
 
     test "is 0 before the release is available" do
-      assert rollout_at(gui_release(), DateTime.add(@since, -1, :second)) == %{day: nil, percent: 0, paused: false}
+      assert rollout_at(gui_release(), DateTime.add(@since, -1, :second)) == %{
+               day: nil,
+               percent: 0,
+               paused: false
+             }
     end
 
     test "stays at the current step while paused" do
       release = gui_release(rollout_paused_at: DateTime.add(@since, 2, :day))
 
-      assert rollout_at(release, DateTime.add(@since, 30, :day)) == %{day: 2, percent: 5, paused: true}
+      assert rollout_at(release, DateTime.add(@since, 30, :day)) == %{
+               day: 2,
+               percent: 5,
+               paused: true
+             }
     end
 
     test "counts from the start of the rollout clock" do
@@ -176,8 +198,17 @@ defmodule Portal.ComponentReleasesTest do
     test "counts a pause only from when the release is available" do
       release = gui_release(rollout_paused_at: DateTime.add(@since, -5, :day))
 
-      assert rollout_at(release, DateTime.add(@since, -1, :day)) == %{day: nil, percent: 0, paused: true}
-      assert rollout_at(release, DateTime.add(@since, 1, :day)) == %{day: 0, percent: 1, paused: true}
+      assert rollout_at(release, DateTime.add(@since, -1, :day)) == %{
+               day: nil,
+               percent: 0,
+               paused: true
+             }
+
+      assert rollout_at(release, DateTime.add(@since, 1, :day)) == %{
+               day: 0,
+               percent: 1,
+               paused: true
+             }
     end
   end
 
@@ -222,7 +253,10 @@ defmodule Portal.ComponentReleasesTest do
   end
 
   defp gui_release(attrs \\ []) do
-    struct!(%Portal.ComponentRelease{component: :gui, version: "1.0.0", available_since: @since}, attrs)
+    struct!(
+      %Portal.ComponentRelease{component: :gui, version: "1.0.0", available_since: @since},
+      attrs
+    )
   end
 
   describe "get_component_type/1" do
@@ -299,6 +333,12 @@ defmodule Portal.ComponentReleasesTest do
   defp all_releases, do: Portal.ComponentRelease |> Portal.Safe.unscoped() |> Portal.Safe.all()
 
   defp release(component, version, at \\ DateTime.utc_now()) do
-    %{component: component, version: version, available_since: at, inserted_at: at, updated_at: at}
+    %{
+      component: component,
+      version: version,
+      available_since: at,
+      inserted_at: at,
+      updated_at: at
+    }
   end
 end

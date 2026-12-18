@@ -13,7 +13,9 @@ defmodule PortalAPI.MetricsConfig do
 
   def render(%Account{} = account, %Device{} = device) do
     endpoint = Portal.Config.get_env(:portal, :otlp_metrics_ingest_url)
-    default_export_interval_secs = Portal.Config.fetch_env!(:portal, :otlp_metrics_export_interval_secs)
+
+    default_export_interval_secs =
+      Portal.Config.fetch_env!(:portal, :otlp_metrics_export_interval_secs)
 
     rules =
       if is_nil(endpoint) or not MetricsToken.enabled?(),
@@ -31,14 +33,21 @@ defmodule PortalAPI.MetricsConfig do
         |> Enum.reject(&is_nil/1)
         |> Enum.min(fn -> default_export_interval_secs end),
       patterns: patterns,
-      token: if(patterns != [], do: MetricsToken.mint(account, device, patterns, label_devices: label_devices))
+      token:
+        if(patterns != [],
+          do: MetricsToken.mint(account, device, patterns, label_devices: label_devices)
+        )
     }
   end
 
   @doc """
   Whether the change of a `Portal.MetricsRule` matched or matches `device` of `account`.
   """
-  def changed_for?(%Change{old_struct: old_rule, struct: rule}, %Account{} = account, %Device{} = device) do
+  def changed_for?(
+        %Change{old_struct: old_rule, struct: rule},
+        %Account{} = account,
+        %Device{} = device
+      ) do
     attributes = MetricsRule.attributes(account, device)
 
     Enum.any?([old_rule, rule], &(&1 && MetricsRule.matches?(&1, attributes)))

@@ -139,7 +139,8 @@ defmodule PortalWeb.Devices.Components do
           This component is up to date.
         </p>
         <p :if={@outdated?}>
-          A newer version <Navigation.website_link path="/changelog">{@latest}</Navigation.website_link> is available.
+          A newer version
+          <Navigation.website_link path="/changelog">{@latest}</Navigation.website_link> is available.
         </p>
       </:content>
     </Core.popover>
@@ -302,8 +303,10 @@ defmodule PortalWeb.Devices.Components do
           required
         />
         <p class="mt-1 text-xs text-subtle">
-          Used to reach this device directly through a
-          <Navigation.website_link path="/kb/concepts/resources" fragment="device-pools">device pool</Navigation.website_link>. Must be unique in the account.
+          Used to reach this device directly through a <Navigation.website_link
+            path="/kb/concepts/resources"
+            fragment="device-pools"
+          >device pool</Navigation.website_link>. Must be unique in the account.
         </p>
       </div>
     </div>
@@ -1241,7 +1244,11 @@ defmodule PortalWeb.Devices.Components do
     <section>
       <.section_heading title="Actions" />
       <div class="space-y-1.5">
-        <Core.popover :if={@action in [:attested_verify, :attested_unverify]} class="block" placement="left">
+        <Core.popover
+          :if={@action in [:attested_verify, :attested_unverify]}
+          class="block"
+          placement="left"
+        >
           <:target>
             <Form.action_button
               icon={attested_action_icon(@action)}
@@ -1304,7 +1311,11 @@ defmodule PortalWeb.Devices.Components do
         assigns.gateway_panel.legacy_token_ids
       )
 
-    revealed? = match?(%{gateway_id: id} when id == assigns.device.id, assigns.gateway_panel.rotated_gateway_token)
+    revealed? =
+      match?(
+        %{gateway_id: id} when id == assigns.device.id,
+        assigns.gateway_panel.rotated_gateway_token
+      )
 
     assigns = assign(assigns, action: action, revealed?: revealed?)
 
@@ -1342,7 +1353,8 @@ defmodule PortalWeb.Devices.Components do
         phx-click="confirm_delete_device"
         class="w-full flex items-center gap-2 px-3 py-2 rounded border border-error/20 text-xs text-error hover:bg-error-light transition-colors"
       >
-        <Core.icon name="ri-delete-bin-line" class="w-4 h-4 shrink-0" /> Delete {if @gateway?, do: "gateway", else: "device"}
+        <Core.icon name="ri-delete-bin-line" class="w-4 h-4 shrink-0" />
+        Delete {if @gateway?, do: "gateway", else: "device"}
       </button>
       <div
         :if={@confirm_delete_device}

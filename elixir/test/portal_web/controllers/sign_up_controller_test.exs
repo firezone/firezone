@@ -25,7 +25,9 @@ defmodule PortalWeb.SignUpControllerTest do
       conn = get(conn, ~p"/sign_up")
       attribution = get_session(conn, "website_attribution")
       {conn, browser_id} = {recycle(conn), conn.private.sign_up_browser_id}
-      token = sign_token(%{email: "newuser@example.com", website_attribution: attribution}, browser_id)
+
+      token =
+        sign_token(%{email: "newuser@example.com", website_attribution: attribution}, browser_id)
 
       conn = get(conn, ~p"/verify_sign_up?token=#{token}")
 
@@ -46,7 +48,8 @@ defmodule PortalWeb.SignUpControllerTest do
       token = sign_token(%{email: "scanned@example.com"}, browser_id)
 
       for _ <- 1..2 do
-        assert conn |> get(~p"/verify_sign_up?token=#{token}") |> redirected_to() == ~p"/sign_up/email"
+        assert conn |> get(~p"/verify_sign_up?token=#{token}") |> redirected_to() ==
+                 ~p"/sign_up/email"
       end
 
       refute Portal.Repo.get_by(Portal.Actor, email: "scanned@example.com")
@@ -57,7 +60,12 @@ defmodule PortalWeb.SignUpControllerTest do
 
       token =
         sign_token(
-          %{email: "early@example.com", company_name: "Early Corp", actor_name: "Early", sign_up_survey: %{}},
+          %{
+            email: "early@example.com",
+            company_name: "Early Corp",
+            actor_name: "Early",
+            sign_up_survey: %{}
+          },
           browser_id
         )
 
@@ -68,7 +76,9 @@ defmodule PortalWeb.SignUpControllerTest do
       refute Portal.Repo.get_by(Portal.Account, name: "Early Corp")
     end
 
-    test "sends a link opened in another browser to an explanation without storing it", %{conn: conn} do
+    test "sends a link opened in another browser to an explanation without storing it", %{
+      conn: conn
+    } do
       {_conn, browser_id} = sign_up_browser(conn)
       token = sign_token(%{email: "newuser@example.com"}, browser_id)
       {other_browser, _other_browser_id} = sign_up_browser(build_conn())
@@ -83,7 +93,11 @@ defmodule PortalWeb.SignUpControllerTest do
 
     test "treats a link that isn't bound to a browser as opened elsewhere", %{conn: conn} do
       {conn, _browser_id} = sign_up_browser(conn)
-      token = Phoenix.Token.sign(PortalWeb.Endpoint, @sign_up_token_salt, %{email: "newuser@example.com"})
+
+      token =
+        Phoenix.Token.sign(PortalWeb.Endpoint, @sign_up_token_salt, %{
+          email: "newuser@example.com"
+        })
 
       conn = get(conn, ~p"/verify_sign_up?token=#{token}")
 
@@ -114,7 +128,12 @@ defmodule PortalWeb.SignUpControllerTest do
       enable_follow_up_email()
       stub_stripe(email)
       attribution = %{"marketing_allowed" => true, "captured_at" => System.os_time(:second)}
-      conn = with_identity(conn, "email", email: email, website_attribution: %{"marketing" => attribution})
+
+      conn =
+        with_identity(conn, "email",
+          email: email,
+          website_attribution: %{"marketing" => attribution}
+        )
 
       conn =
         post(conn, ~p"/sign_up/email/complete", %{
@@ -144,12 +163,18 @@ defmodule PortalWeb.SignUpControllerTest do
 
       pool = Portal.Repo.get_by!(Portal.Resource, account_id: account.id, type: :device_pool)
       assert pool.name == "My devices"
-      assert pool.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.own_devices()
+
+      assert pool.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.own_devices()
+
       assert is_nil(pool.address)
       assert is_nil(pool.site_id)
 
       assert Portal.Repo.get_by!(Portal.Group, account_id: account.id, name: "Everyone")
-      owner_group = Portal.Repo.get_by!(Portal.Group, account_id: account.id, name: "Account owner")
+
+      owner_group =
+        Portal.Repo.get_by!(Portal.Group, account_id: account.id, name: "Account owner")
+
       assert owner_group.type == :static
 
       policy = Portal.Repo.get_by!(Portal.Policy, account_id: account.id, resource_id: pool.id)
@@ -162,7 +187,10 @@ defmodule PortalWeb.SignUpControllerTest do
              )
     end
 
-    test "links the website visitor to the new admin in product analytics", %{conn: conn, email: email} do
+    test "links the website visitor to the new admin in product analytics", %{
+      conn: conn,
+      email: email
+    } do
       test_pid = self()
 
       Req.Test.stub(__MODULE__, fn conn ->
@@ -202,7 +230,8 @@ defmodule PortalWeb.SignUpControllerTest do
     test "uses the agreed registration for the review held by the ops dashboard", %{email: email} do
       identity =
         SignUp.identity_from_session(%{
-          "idp_sign_up" => SignUp.email_session_identity(email, %{"marketing" => %{"marketing_allowed" => true}})
+          "idp_sign_up" =>
+            SignUp.email_session_identity(email, %{"marketing" => %{"marketing_allowed" => true}})
         })
 
       registration =
@@ -226,13 +255,22 @@ defmodule PortalWeb.SignUpControllerTest do
       assert claims.website_attribution == %{"marketing" => %{"marketing_allowed" => true}}
 
       stub_stripe(email)
-      assert {:ok, %{account: account}} = SignUp.complete_email_sign_up(claims, "test", {127, 0, 0, 1})
+
+      assert {:ok, %{account: account}} =
+               SignUp.complete_email_sign_up(claims, "test", {127, 0, 0, 1})
+
       assert account.name == "Identity Corp"
     end
 
     test "holds the sign-up for review and forgets the identity", %{conn: conn, email: email} do
-      Portal.Config.put_env_override(:portal, Portal.Workers.SignUpReviewRequest, approvers: ["alice@firezone.dev"])
-      Portal.Config.put_env_override(:portal, PortalWeb.SignUpReview, resolve_mx: fn _domain -> {:error, :nxdomain} end)
+      Portal.Config.put_env_override(:portal, Portal.Workers.SignUpReviewRequest,
+        approvers: ["alice@firezone.dev"]
+      )
+
+      Portal.Config.put_env_override(:portal, PortalWeb.SignUpReview,
+        resolve_mx: fn _domain -> {:error, :nxdomain} end
+      )
+
       conn = with_identity(conn, "email", email: email)
 
       conn = post(conn, ~p"/sign_up/email/complete", %{"registration" => @registration})
@@ -242,18 +280,31 @@ defmodule PortalWeb.SignUpControllerTest do
       refute Portal.Repo.get_by(Portal.Account, name: "Identity Corp")
 
       assert [job] = all_enqueued(worker: Portal.Workers.SignUpReviewRequest)
-      assert {:ok, %{registration: registration}} = PortalWeb.SignUpReview.decrypt_review(job.args["review"])
+
+      assert {:ok, %{registration: registration}} =
+               PortalWeb.SignUpReview.decrypt_review(job.args["review"])
+
       assert registration.email == email
       assert registration.company_name == "Identity Corp"
     end
 
     test "sends a blocked email domain back with the reason", %{conn: conn, email: email} do
-      Portal.Config.put_env_override(:portal, Portal.Workers.SignUpReviewRequest, approvers: ["alice@firezone.dev"])
+      Portal.Config.put_env_override(:portal, Portal.Workers.SignUpReviewRequest,
+        approvers: ["alice@firezone.dev"]
+      )
+
       Portal.Repo.insert!(%Portal.KnownMxDomain{domain: "disposable.test", verdict: :deny})
 
       Portal.Config.put_env_override(:portal, PortalWeb.SignUpReview,
         resolve_mx: fn _domain ->
-          record = :inet_dns.make_rr(domain: ~c"example.com", type: :mx, class: :in, data: {10, ~c"mx.disposable.test"})
+          record =
+            :inet_dns.make_rr(
+              domain: ~c"example.com",
+              type: :mx,
+              class: :in,
+              data: {10, ~c"mx.disposable.test"}
+            )
+
           {:ok, :inet_dns.make_msg(anlist: [record])}
         end
       )
@@ -302,9 +353,17 @@ defmodule PortalWeb.SignUpControllerTest do
       refute Portal.Repo.get_by(Portal.Account, name: "Identity Corp")
     end
 
-    test "rejects a Google identity on the email step and an email identity on the Google step", %{conn: conn} do
-      google = conn |> with_identity("google") |> post(~p"/sign_up/email/complete", %{"registration" => @registration})
-      email = conn |> with_identity("email") |> post(~p"/sign_up/google/complete", %{"registration" => @registration})
+    test "rejects a Google identity on the email step and an email identity on the Google step",
+         %{conn: conn} do
+      google =
+        conn
+        |> with_identity("google")
+        |> post(~p"/sign_up/email/complete", %{"registration" => @registration})
+
+      email =
+        conn
+        |> with_identity("email")
+        |> post(~p"/sign_up/google/complete", %{"registration" => @registration})
 
       assert redirected_to(google) == ~p"/sign_up/email"
       assert redirected_to(email) == ~p"/sign_up/google"
@@ -359,7 +418,9 @@ defmodule PortalWeb.SignUpControllerTest do
 
       tasks =
         for _ <- 1..2 do
-          Task.async(fn -> post(conn, ~p"/sign_up/email/complete", %{"registration" => @registration}) end)
+          Task.async(fn ->
+            post(conn, ~p"/sign_up/email/complete", %{"registration" => @registration})
+          end)
         end
 
       assert_receive {:stripe_customer_requested, first}, 5_000
@@ -384,7 +445,10 @@ defmodule PortalWeb.SignUpControllerTest do
       %{email: "owner-#{System.unique_integer([:positive])}@example.com"}
     end
 
-    test "creates the account with the verified email and signs the admin in", %{conn: conn, email: email} do
+    test "creates the account with the verified email and signs the admin in", %{
+      conn: conn,
+      email: email
+    } do
       stub_stripe(email)
       conn = with_identity(conn, "google", email: email)
 
@@ -511,7 +575,10 @@ defmodule PortalWeb.SignUpControllerTest do
   defp with_identity(conn, "email", attrs) do
     identity = %{
       "provider" => "email",
-      "email" => Keyword.get_lazy(attrs, :email, fn -> "owner-#{System.unique_integer([:positive])}@example.com" end),
+      "email" =>
+        Keyword.get_lazy(attrs, :email, fn ->
+          "owner-#{System.unique_integer([:positive])}@example.com"
+        end),
       "website_attribution" => Keyword.get(attrs, :website_attribution),
       "expires_at" => Keyword.get(attrs, :expires_at, System.os_time(:second) + 3600)
     }
@@ -522,7 +589,10 @@ defmodule PortalWeb.SignUpControllerTest do
   defp with_identity(conn, provider, attrs) do
     identity = %{
       "provider" => provider,
-      "email" => Keyword.get_lazy(attrs, :email, fn -> "owner-#{System.unique_integer([:positive])}@example.com" end),
+      "email" =>
+        Keyword.get_lazy(attrs, :email, fn ->
+          "owner-#{System.unique_integer([:positive])}@example.com"
+        end),
       "issuer" => "https://accounts.google.com",
       "idp_id" => "353690423699814251281",
       "name" => "Ada Lovelace",
@@ -546,7 +616,12 @@ defmodule PortalWeb.SignUpControllerTest do
              all_enqueued(worker: Portal.Workers.SignUpFollowUp)
              |> Enum.sort_by(& &1.scheduled_at, DateTime)
 
-    assert feedback_job.args == %{"account_id" => account.id, "actor_id" => actor.id, "stage" => "feedback"}
+    assert feedback_job.args == %{
+             "account_id" => account.id,
+             "actor_id" => actor.id,
+             "stage" => "feedback"
+           }
+
     assert job.args == %{"account_id" => account.id, "actor_id" => actor.id}
   end
 end

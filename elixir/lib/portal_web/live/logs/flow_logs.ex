@@ -496,16 +496,28 @@ defmodule PortalWeb.Logs.FlowLogs do
           <section :if={has_client_telemetry?(@selected_report.log)}>
             <LogComponents.section_heading label="Initiator device details" />
             <dl class="space-y-2.5">
-              <LogComponents.detail_row :if={@selected_report.log.initiator_client_version} label="Client">
+              <LogComponents.detail_row
+                :if={@selected_report.log.initiator_client_version}
+                label="Client"
+              >
                 <.detail_value value={@selected_report.log.initiator_client_version} />
               </LogComponents.detail_row>
-              <LogComponents.detail_row :if={@selected_report.log.initiator_device_os_name} label="Operating system">
+              <LogComponents.detail_row
+                :if={@selected_report.log.initiator_device_os_name}
+                label="Operating system"
+              >
                 <.detail_value value={os_label(@selected_report.log)} />
               </LogComponents.detail_row>
-              <LogComponents.detail_row :if={@selected_report.log.initiator_device_serial} label="Serial">
+              <LogComponents.detail_row
+                :if={@selected_report.log.initiator_device_serial}
+                label="Serial"
+              >
                 <.identifier value={@selected_report.log.initiator_device_serial} />
               </LogComponents.detail_row>
-              <LogComponents.detail_row :if={@selected_report.log.initiator_device_uuid} label="Device UUID">
+              <LogComponents.detail_row
+                :if={@selected_report.log.initiator_device_uuid}
+                label="Device UUID"
+              >
                 <.identifier value={@selected_report.log.initiator_device_uuid} />
               </LogComponents.detail_row>
               <LogComponents.detail_row
@@ -518,11 +530,12 @@ defmodule PortalWeb.Logs.FlowLogs do
                 :if={@selected_report.log.initiator_device_firebase_installation_id}
                 label="Firebase installation"
               >
-                <.identifier value={
-                  @selected_report.log.initiator_device_firebase_installation_id
-                } />
+                <.identifier value={@selected_report.log.initiator_device_firebase_installation_id} />
               </LogComponents.detail_row>
-              <LogComponents.detail_row :if={@selected_report.log.initiator_auth_provider_id} label="Auth provider ID">
+              <LogComponents.detail_row
+                :if={@selected_report.log.initiator_auth_provider_id}
+                label="Auth provider ID"
+              >
                 <.identifier value={@selected_report.log.initiator_auth_provider_id} />
               </LogComponents.detail_row>
             </dl>
@@ -710,8 +723,7 @@ defmodule PortalWeb.Logs.FlowLogs do
     <div id={@id} class="overflow-hidden rounded border border-border bg-surface">
       <div class="flex items-center justify-between gap-3 border-b border-border bg-raised px-4 py-2">
         <div class="flex items-center gap-2 text-xs font-medium text-body">
-          <Core.icon name="ri-route-line" class="h-3.5 w-3.5 text-brand" />
-          WireGuard path history
+          <Core.icon name="ri-route-line" class="h-3.5 w-3.5 text-brand" /> WireGuard path history
         </div>
         <Core.badge :if={@path_count > 0} type="neutral" size="xs">
           {@path_count} {if(@path_count == 1, do: "path", else: "paths")}
@@ -741,8 +753,7 @@ defmodule PortalWeb.Logs.FlowLogs do
               <span
                 :if={index < @path_count}
                 class="absolute left-1/2 top-6 -bottom-2 w-px -translate-x-1/2 bg-border"
-              >
-              </span>
+              ></span>
               <span class="relative z-10 inline-flex h-6 w-6 items-center justify-center rounded-full border border-brand/30 bg-brand-subtle font-mono text-[10px] font-semibold text-brand">
                 {index}
               </span>
@@ -965,7 +976,10 @@ defmodule PortalWeb.Logs.FlowLogs do
       result =
         query
         |> Safe.scoped(subject)
-        |> Safe.list_offset(__MODULE__, Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts()))
+        |> Safe.list_offset(
+          __MODULE__,
+          Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts())
+        )
 
       case result do
         {:ok, logs, metadata} -> {:ok, enrich(logs, subject), metadata}
@@ -1110,13 +1124,15 @@ defmodule PortalWeb.Logs.FlowLogs do
           where: candidate.responder_device_id == ^log.responder_device_id,
           where: candidate.resource_id == ^log.resource_id,
           where: candidate.protocol == ^log.protocol,
-          where: candidate.flow_start >= ^DateTime.add(selected_min, -@candidate_start_window_seconds),
+          where:
+            candidate.flow_start >= ^DateTime.add(selected_min, -@candidate_start_window_seconds),
           where: candidate.inner_src_ip == ^log.inner_src_ip,
           where: candidate.inner_src_port == ^log.inner_src_port,
           where: candidate.inner_dst_port == ^log.inner_dst_port,
           where:
             is_nil(candidate.flow_end) or
-              ^selected_min <= fragment("GREATEST(?, ?)", candidate.flow_start, candidate.flow_end),
+              ^selected_min <=
+                fragment("GREATEST(?, ?)", candidate.flow_start, candidate.flow_end),
           order_by:
             fragment(
               "abs(extract(epoch from (? - ?)))",
@@ -1166,8 +1182,13 @@ defmodule PortalWeb.Logs.FlowLogs do
         query,
         [flow_logs: candidate],
         candidate.flow_start <= ^latest_start and
-        fragment("LEAST(?, COALESCE(?, ?))", candidate.flow_start, candidate.flow_end, candidate.flow_start) <=
-          ^selected_max
+          fragment(
+            "LEAST(?, COALESCE(?, ?))",
+            candidate.flow_start,
+            candidate.flow_end,
+            candidate.flow_start
+          ) <=
+            ^selected_max
       )
     end
 

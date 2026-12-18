@@ -163,7 +163,8 @@ defmodule PortalAPI.Client.ChannelTest do
   defp fire_authorization_creation_timeout(channel_pid, resource_id) do
     send(
       channel_pid,
-      {:authorization_creation_timeout, resource_id, gateway_authorization_generation(channel_pid, resource_id)}
+      {:authorization_creation_timeout, resource_id,
+       gateway_authorization_generation(channel_pid, resource_id)}
     )
   end
 
@@ -428,10 +429,14 @@ defmodule PortalAPI.Client.ChannelTest do
       ]
 
       office_grant =
-        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: office_resource, policy: office_policy])
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
+          grant_attrs ++ [resource: office_resource, policy: office_policy]
+        )
 
       kept_grant =
-        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(grant_attrs ++ [resource: dns_resource, policy: dns_resource_policy])
+        Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
+          grant_attrs ++ [resource: dns_resource, policy: dns_resource_policy]
+        )
 
       subject = %{subject | context: %{subject.context | remote_ip: {198, 51, 100, 7}}}
       join_channel(client, subject)
@@ -569,11 +574,17 @@ defmodule PortalAPI.Client.ChannelTest do
       assert persisted.last_seen_at
     end
 
-    test "session logs preserve the subject's attestation snapshot", %{client: client, subject: subject} do
-      subject = Portal.Authentication.Subject.with_device(subject, %{
-        client | last_attested_device_serial: "SERIAL", last_attested_cert_issuer: <<0, 255>>,
-          last_attested_at: ~U[2026-09-01 00:00:00Z]
-      })
+    test "session logs preserve the subject's attestation snapshot", %{
+      client: client,
+      subject: subject
+    } do
+      subject =
+        Portal.Authentication.Subject.with_device(subject, %{
+          client
+          | last_attested_device_serial: "SERIAL",
+            last_attested_cert_issuer: <<0, 255>>,
+            last_attested_at: ~U[2026-09-01 00:00:00Z]
+        })
 
       join_channel(client, subject)
       assert_push "init", _init_payload
@@ -737,7 +748,12 @@ defmodule PortalAPI.Client.ChannelTest do
       client: client,
       subject: subject
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       metrics_rule_fixture(match: %{"device_type" => "gateway"})
       socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
       assert_push "init", init
@@ -753,7 +769,12 @@ defmodule PortalAPI.Client.ChannelTest do
       client: client,
       subject: subject
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       metrics_rule_fixture(match: %{"account_id" => account.id}, patterns: ["b"])
       socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
 
@@ -785,20 +806,46 @@ defmodule PortalAPI.Client.ChannelTest do
       assert JOSE.JWT.peek_payload(token).fields["metrics"] == ["a", "b"]
     end
 
-    test "labels the client and its actor when a rule targets the actor, at the shortest export interval", %{
-      account: account,
-      actor: actor,
-      client: client,
-      subject: subject
-    } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
-      metrics_rule_fixture(match: %{"account_id" => account.id}, patterns: ["b"], export_interval_secs: 30)
-      metrics_rule_fixture(match: %{"actor_id" => actor.id}, patterns: ["*"], export_interval_secs: 10)
-      metrics_rule_fixture(match: %{"device_id" => client.id}, patterns: ["c"], expires_at: DateTime.add(DateTime.utc_now(), -1, :day))
+    test "labels the client and its actor when a rule targets the actor, at the shortest export interval",
+         %{
+           account: account,
+           actor: actor,
+           client: client,
+           subject: subject
+         } do
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
+      metrics_rule_fixture(
+        match: %{"account_id" => account.id},
+        patterns: ["b"],
+        export_interval_secs: 30
+      )
+
+      metrics_rule_fixture(
+        match: %{"actor_id" => actor.id},
+        patterns: ["*"],
+        export_interval_secs: 10
+      )
+
+      metrics_rule_fixture(
+        match: %{"device_id" => client.id},
+        patterns: ["c"],
+        expires_at: DateTime.add(DateTime.utc_now(), -1, :day)
+      )
+
       join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
 
       assert_push "init", _init_payload
-      assert_push "metrics_config", %{export_interval_secs: 10, patterns: ["*", "b"], token: token}
+
+      assert_push "metrics_config", %{
+        export_interval_secs: 10,
+        patterns: ["*", "b"],
+        token: token
+      }
 
       claims = JOSE.JWT.peek_payload(token).fields
       assert claims["label_devices"] == true
@@ -812,7 +859,12 @@ defmodule PortalAPI.Client.ChannelTest do
       client: client,
       subject: subject
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       metrics_rule_fixture(match: %{"account_id" => account.id}, label_devices: true)
       join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
 
@@ -830,7 +882,12 @@ defmodule PortalAPI.Client.ChannelTest do
       client: client,
       subject: subject
     } do
-      Portal.Config.put_env_override(:portal, :otlp_metrics_ingest_url, "https://otlp.example.com/v1/metrics")
+      Portal.Config.put_env_override(
+        :portal,
+        :otlp_metrics_ingest_url,
+        "https://otlp.example.com/v1/metrics"
+      )
+
       socket = join_channel(client, subject, channel: PortalAPI.Client.V4.Channel)
       assert_push "init", _init_payload
       assert_push "metrics_config", %{token: nil}
@@ -846,7 +903,13 @@ defmodule PortalAPI.Client.ChannelTest do
       assert JOSE.JWT.peek_payload(token).fields["metrics"] == ["a"]
 
       updated = rule |> Ecto.Changeset.change(match: other.match) |> Repo.update!()
-      send(socket.channel_pid, %Changes.Change{lsn: 102, op: :update, old_struct: rule, struct: updated})
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: 102,
+        op: :update,
+        old_struct: rule,
+        struct: updated
+      })
 
       assert_push "metrics_config", %{token: nil, patterns: []}
 
@@ -1441,7 +1504,9 @@ defmodule PortalAPI.Client.ChannelTest do
       subject: subject,
       pg_scope: scope
     } do
-      socket = join_channel(client, subject, attestation: %{issuer: <<"issuer-der">>, serial: "AABBCC"})
+      socket =
+        join_channel(client, subject, attestation: %{issuer: <<"issuer-der">>, serial: "AABBCC"})
+
       assert_push "init", _init_payload
 
       restart_pg_scope(scope, fn ->
@@ -1601,11 +1666,12 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive :socket_drain
     end
 
-    test "disconnects at its first registration when the session certificate is already revoked", %{
-      account: account,
-      client: client,
-      subject: subject
-    } do
+    test "disconnects at its first registration when the session certificate is already revoked",
+         %{
+           account: account,
+           client: client,
+           subject: subject
+         } do
       Process.flag(:trap_exit, true)
       attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
 
@@ -1616,7 +1682,8 @@ defmodule PortalAPI.Client.ChannelTest do
         distribution_point: "http://crl.example.test/ca.crl"
       )
 
-      assert {:shutdown, _call} = catch_exit(join_channel(client, subject, attestation: attestation))
+      assert {:shutdown, _call} =
+               catch_exit(join_channel(client, subject, attestation: attestation))
 
       assert_push "disconnect", %{reason: "certificate_revoked"}
       assert_receive :socket_drain
@@ -1766,7 +1833,9 @@ defmodule PortalAPI.Client.ChannelTest do
     end
 
     test "a device with a key replaces its other connections", %{client: client, subject: subject} do
-      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+      client =
+        client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+
       :ok = PG.join(client.id)
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
@@ -1788,7 +1857,10 @@ defmodule PortalAPI.Client.ChannelTest do
       refute_push "disconnect", _payload
     end
 
-    test "a Client without a key replaces the same user's connection", %{client: client, subject: subject} do
+    test "a Client without a key replaces the same user's connection", %{
+      client: client,
+      subject: subject
+    } do
       :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
       :ok = PG.join(client.id)
       socket = join_channel(client, subject)
@@ -1825,7 +1897,10 @@ defmodule PortalAPI.Client.ChannelTest do
       refute_receive :duplicate_connection
     end
 
-    test "a replaced connection tells the Client why it closes", %{client: client, subject: subject} do
+    test "a replaced connection tells the Client why it closes", %{
+      client: client,
+      subject: subject
+    } do
       Process.flag(:trap_exit, true)
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
@@ -1836,7 +1911,10 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:EXIT, _pid, _reason}
     end
 
-    test "of two connections that replace each other, the newer stays", %{client: client, subject: subject} do
+    test "of two connections that replace each other, the newer stays", %{
+      client: client,
+      subject: subject
+    } do
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
@@ -1848,9 +1926,15 @@ defmodule PortalAPI.Client.ChannelTest do
       refute_push "disconnect", _payload
     end
 
-    test "a duplicate connection of a device with a key closes", %{client: client, subject: subject} do
+    test "a duplicate connection of a device with a key closes", %{
+      client: client,
+      subject: subject
+    } do
       Process.flag(:trap_exit, true)
-      client = client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+
+      client =
+        client |> Ecto.Changeset.change(key_hash: :crypto.strong_rand_bytes(32)) |> Repo.update!()
+
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
 
@@ -2098,6 +2182,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       refute_push "relays_presence", _payload
     end
+
     test "reports a relay disconnected after a later selection replaced it", %{
       client: client,
       subject: subject
@@ -2112,7 +2197,12 @@ defmodule PortalAPI.Client.ChannelTest do
       Portal.Presence.Relays.disconnect(relay1)
 
       relay1_id = relay1.id
-      assert_push "relays_presence", %{disconnected_ids: [^relay1_id], connected: [relay_view | _]}
+
+      assert_push "relays_presence", %{
+        disconnected_ids: [^relay1_id],
+        connected: [relay_view | _]
+      }
+
       assert relay_view.id == relay2.id
     end
 
@@ -2516,7 +2606,6 @@ defmodule PortalAPI.Client.ChannelTest do
     end
   end
 
-
   describe "handle_info/2 for change events" do
     test "ignores out of order %Change{}", %{client: client, subject: subject} do
       socket = join_channel(client, subject)
@@ -2556,12 +2645,18 @@ defmodule PortalAPI.Client.ChannelTest do
 
       state
       |> Changes.Consumer.on_begin(%Begin{final_lsn: {1, 400}})
-      |> Changes.Consumer.on_write(100, :delete, "memberships", %{
-        "id" => membership.id,
-        "account_id" => membership.account_id,
-        "actor_id" => membership.actor_id,
-        "group_id" => membership.group_id
-      }, nil)
+      |> Changes.Consumer.on_write(
+        100,
+        :delete,
+        "memberships",
+        %{
+          "id" => membership.id,
+          "account_id" => membership.account_id,
+          "actor_id" => membership.actor_id,
+          "group_id" => membership.group_id
+        },
+        nil
+      )
 
       assert_push "resource_deleted", ^dns_resource_id
     end
@@ -2963,7 +3058,14 @@ defmodule PortalAPI.Client.ChannelTest do
         )
 
       anchor = trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
+
+      policy_fixture(
+        account: account,
+        group: group,
+        resource: resource,
+        device_trust: :selected,
+        trust_anchor_ids: [anchor.id]
+      )
 
       membership =
         membership_fixture(
@@ -3008,7 +3110,14 @@ defmodule PortalAPI.Client.ChannelTest do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
       anchor = trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
+
+      policy_fixture(
+        account: account,
+        group: group,
+        resource: resource,
+        device_trust: :selected,
+        trust_anchor_ids: [anchor.id]
+      )
 
       membership_fixture(account: account, actor: actor, group: group)
 
@@ -3041,7 +3150,15 @@ defmodule PortalAPI.Client.ChannelTest do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
 
       anchor = trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
+
+      policy_fixture(
+        account: account,
+        group: group,
+        resource: resource,
+        device_trust: :selected,
+        trust_anchor_ids: [anchor.id]
+      )
+
       membership_fixture(account: account, actor: actor, group: group)
 
       socket = join_channel(client, subject, attested?: true, trust_anchor_ids: [anchor.id])
@@ -3922,7 +4039,11 @@ defmodule PortalAPI.Client.ChannelTest do
       send(socket.channel_pid, {:ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
       assert_push "gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
 
-      send(socket.channel_pid, {:invalidate_ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]})
+      send(
+        socket.channel_pid,
+        {:invalidate_ice_candidates, %{id: gateway.id, type: :gateway}, ["cand1"]}
+      )
+
       assert_push "invalidate_gateway_ice_candidates", %{gateway_id: _, candidates: ["cand1"]}
     end
 
@@ -3931,7 +4052,11 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "init", _
       source_client_id = Ecto.UUID.generate()
 
-      send(socket.channel_pid, {:ice_candidates, %{id: source_client_id, type: :client}, ["cand1"]})
+      send(
+        socket.channel_pid,
+        {:ice_candidates, %{id: source_client_id, type: :client}, ["cand1"]}
+      )
+
       assert_push "client_ice_candidates", payload
       assert payload == %{client_id: source_client_id, candidates: ["cand1"]}
 
@@ -3992,7 +4117,9 @@ defmodule PortalAPI.Client.ChannelTest do
         "gateway_id" => gateway.id
       })
 
-      assert_receive {:invalidate_ice_candidates, %{type: :client, id: client_id}, ^candidates}, 200
+      assert_receive {:invalidate_ice_candidates, %{type: :client, id: client_id}, ^candidates},
+                     200
+
       assert client_id == client.id
     end
   end
@@ -4138,14 +4265,21 @@ defmodule PortalAPI.Client.ChannelTest do
       target_actor = actor_fixture(account: account)
       target_client = client_fixture(account: account, actor: target_actor) |> fetch_device!()
       :ok = PG.register(target_client.id)
-      put_outbound_authorization(socket, outbound_policy_authorization(account, client, target_client.id))
+
+      put_outbound_authorization(
+        socket,
+        outbound_policy_authorization(account, client, target_client.id)
+      )
 
       push(socket, "invalidate_client_ice_candidates", %{
         "candidates" => candidates,
         "client_id" => target_client.id
       })
 
-      assert_receive {:invalidate_ice_candidates, %{type: :client, id: sending_client_id}, ^candidates}, 200
+      assert_receive {:invalidate_ice_candidates, %{type: :client, id: sending_client_id},
+                      ^candidates},
+                     200
+
       assert sending_client_id == client.id
     end
 
@@ -4275,12 +4409,14 @@ defmodule PortalAPI.Client.ChannelTest do
       subject: subject
     } do
       target_client = client_fixture(account: account) |> fetch_device!()
+
       Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
         account: account,
         actor: subject.actor,
         client: client,
         gateway: target_client
       )
+
       :ok = PG.register(target_client.id)
 
       socket = join_channel(client, subject)
@@ -4306,7 +4442,11 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client = client_fixture(account: account) |> fetch_device!()
       :ok = PG.register(target_client.id)
       pa = outbound_policy_authorization(account, client, target_client.id)
-      put_outbound_authorization(socket, %{pa | expires_at: DateTime.add(DateTime.utc_now(), -1, :second)})
+
+      put_outbound_authorization(socket, %{
+        pa
+        | expires_at: DateTime.add(DateTime.utc_now(), -1, :second)
+      })
 
       send(socket.channel_pid, :prune_authorizations_cache)
 
@@ -4360,7 +4500,6 @@ defmodule PortalAPI.Client.ChannelTest do
       refute_receive {:ice_candidates, %{type: :client, id: _}, _}
     end
   end
-
 
   describe "handle_in/3 create_flow" do
     test "uses authorization messages on the v2 channel", %{client: client, subject: subject} do
@@ -4593,7 +4732,13 @@ defmodule PortalAPI.Client.ChannelTest do
       assert authorization_expires_at == socket.assigns.subject.expires_at
       assert String.length(preshared_key) == 44
 
-      device_fields = [:device_serial, :device_uuid, :firebase_installation_id, :identifier_for_vendor]
+      device_fields = [
+        :device_serial,
+        :device_uuid,
+        :firebase_installation_id,
+        :identifier_for_vendor
+      ]
+
       assert Map.take(received_client, device_fields) == Map.take(client, device_fields)
     end
 
@@ -4609,10 +4754,24 @@ defmodule PortalAPI.Client.ChannelTest do
     } do
       resource = dns_resource_fixture(account: account, site: site, ip_stack: :ipv4_only)
       anchor = trust_anchor_fixture(account: account)
-      policy_fixture(account: account, group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
+
+      policy_fixture(
+        account: account,
+        group: group,
+        resource: resource,
+        device_trust: :selected,
+        trust_anchor_ids: [anchor.id]
+      )
 
       attested_until = DateTime.add(DateTime.utc_now(), 10, :second)
-      socket = join_channel(client, subject, attested?: true, attested_until: attested_until, trust_anchor_ids: [anchor.id])
+
+      socket =
+        join_channel(client, subject,
+          attested?: true,
+          attested_until: attested_until,
+          trust_anchor_ids: [anchor.id]
+        )
+
       assert_push "init", _init_payload
 
       :ok = Portal.Presence.Relays.connect(global_relay)
@@ -4704,11 +4863,15 @@ defmodule PortalAPI.Client.ChannelTest do
       Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
 
       refute_receive {:reject_access, %Portal.PolicyAuthorization{}}, 200
-      assert [_grant] = Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id))
+
+      assert [_grant] =
+               Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id))
     end
 
     test "rejects a grant whose policy is disabled before its flush", ctx do
-      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} =
+        ctx
+
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
       connect_flow_peers(ctx)
@@ -4723,7 +4886,9 @@ defmodule PortalAPI.Client.ChannelTest do
     end
 
     test "rejects a grant whose policy changed after the channel decided it", ctx do
-      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} = ctx
+      %{dns_resource: resource, dns_resource_policy: policy, client: client, subject: subject} =
+        ctx
+
       socket = join_channel(client, subject)
       assert_push "init", _init_payload
       connect_flow_peers(ctx)
@@ -4732,7 +4897,9 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:authorize, {_channel_pid, _ref}, _payload}, 500
 
       policy
-      |> Ecto.Changeset.change(conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}])
+      |> Ecto.Changeset.change(
+        conditions: [%{property: :remote_ip, operator: :is_in_cidr, values: ["192.0.2.0/24"]}]
+      )
       |> Repo.update!()
 
       Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
@@ -5040,7 +5207,9 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:authorize, {channel_pid, ref}, payload}
       assert is_binary(payload.responder_token)
 
-      assert {:ok, responder_claims, _account} = Portal.FlowLogToken.verify(payload.responder_token)
+      assert {:ok, responder_claims, _account} =
+               Portal.FlowLogToken.verify(payload.responder_token)
+
       assert responder_claims["uploads_enabled"] == true
       assert responder_claims["role"] == "responder"
       assert responder_claims["resource_type"] == Atom.to_string(resource.type)
@@ -5099,7 +5268,9 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:authorize, {channel_pid, ref}, payload}
       assert is_binary(payload.responder_token)
 
-      assert {:ok, responder_claims, _account} = Portal.FlowLogToken.verify(payload.responder_token)
+      assert {:ok, responder_claims, _account} =
+               Portal.FlowLogToken.verify(payload.responder_token)
+
       assert responder_claims["uploads_enabled"] == false
 
       send(
@@ -5773,7 +5944,6 @@ defmodule PortalAPI.Client.ChannelTest do
     end
   end
 
-
   describe "handle_in/3 prepare_connection" do
     test "returns error when resource is not found", %{client: client, subject: subject} do
       socket = join_channel(client, subject)
@@ -6399,8 +6569,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       send(
         channel_pid,
-        {:connect, socket_ref, Ecto.UUID.dump!(resource.id), gateway.public_key,
-         "DNS_RPL"}
+        {:connect, socket_ref, Ecto.UUID.dump!(resource.id), gateway.public_key, "DNS_RPL"}
       )
 
       assert_reply ref, :ok, %{
@@ -6746,8 +6915,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       send(
         channel_pid,
-        {:connect, socket_ref, Ecto.UUID.dump!(resource.id), gateway.public_key,
-         "FULL_RTC_SD"}
+        {:connect, socket_ref, Ecto.UUID.dump!(resource.id), gateway.public_key, "FULL_RTC_SD"}
       )
 
       assert_reply ref, :ok, %{
@@ -6958,11 +7126,12 @@ defmodule PortalAPI.Client.ChannelTest do
 
       push(socket, "broadcast_invalidated_ice_candidates", attrs)
 
-      assert_receive {:invalidate_ice_candidates, %{type: :client, id: client_id}, ^candidates}, 200
+      assert_receive {:invalidate_ice_candidates, %{type: :client, id: client_id}, ^candidates},
+                     200
+
       assert client.id == client_id
     end
   end
-
 
   describe "handle_in/3 create_flow for static_device_pool" do
     setup %{account: account, group: group, actor: actor, subject: subject} do
@@ -7073,7 +7242,9 @@ defmodule PortalAPI.Client.ChannelTest do
       assert is_list(target_payload.resource.filters)
       refute Map.has_key?(target_payload, :subject)
 
-      assert {:ok, claims, _account} = Portal.FlowLogToken.verify(target_payload.flow_logs_ingest_token)
+      assert {:ok, claims, _account} =
+               Portal.FlowLogToken.verify(target_payload.flow_logs_ingest_token)
+
       assert claims["role"] == "responder"
       assert claims["initiator_actor_id"] == subject.actor.id
       assert claims["initiator_actor_name"] == subject.actor.name
@@ -7624,14 +7795,20 @@ defmodule PortalAPI.Client.ChannelTest do
         "ipv4" => target_ip
       })
 
-      assert_push "client_device_access_authorized", %{resource_id: ^all_pool_id, ice_role: :controlling}
+      assert_push "client_device_access_authorized", %{
+        resource_id: ^all_pool_id,
+        ice_role: :controlling
+      }
 
       push(initiating_socket, "request_access", %{
         "resource_ids" => [own_pool.id, all_pool.id],
         "ipv4" => target_ip
       })
 
-      assert_push "client_device_access_authorized", %{resource_id: ^own_pool_id, ice_role: :controlling}
+      assert_push "client_device_access_authorized", %{
+        resource_id: ^own_pool_id,
+        ice_role: :controlling
+      }
     end
 
     test "denies with :forbidden when no named pool holds the device", %{
@@ -7664,7 +7841,11 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "client_device_access_denied", %{ipv4: ^target_ip, reason: :forbidden}
       refute_push "client_device_access_authorized", _
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
+
       assert_push "client_device_access_authorized", _
     end
 
@@ -7679,7 +7860,12 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client = client_fixture(account: account, actor: engineer) |> fetch_device!()
 
       target_subject =
-        subject_fixture(account: account, actor: engineer, type: :client, user_agent: "Mac OS/14 apple-client/1.5.16")
+        subject_fixture(
+          account: account,
+          actor: engineer,
+          type: :client,
+          user_agent: "Mac OS/14 apple-client/1.5.16"
+        )
 
       pool = actor_group_pool_resource_fixture(account: account, group: engineering)
       policy_fixture(account: account, group: group, resource: pool)
@@ -7693,15 +7879,26 @@ defmodule PortalAPI.Client.ChannelTest do
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
       pool_id = pool.id
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_id],
+        "ipv4" => target_ip
+      })
+
       assert_push "client_device_access_denied", %{ipv4: ^target_ip, reason: :forbidden}
 
       membership = membership_fixture(account: account, actor: engineer, group: engineering)
       send(target_socket.channel_pid, %Changes.Change{lsn: 100, op: :insert, struct: membership})
       :sys.get_state(target_socket.channel_pid)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_id], "ipv4" => target_ip})
-      assert_push "client_device_access_authorized", %{resource_id: ^pool_id, ice_role: :controlling}
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_id],
+        "ipv4" => target_ip
+      })
+
+      assert_push "client_device_access_authorized", %{
+        resource_id: ^pool_id,
+        ice_role: :controlling
+      }
     end
 
     test "denies once the target leaves the group", %{
@@ -7716,7 +7913,12 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client = client_fixture(account: account, actor: engineer) |> fetch_device!()
 
       target_subject =
-        subject_fixture(account: account, actor: engineer, type: :client, user_agent: "Mac OS/14 apple-client/1.5.16")
+        subject_fixture(
+          account: account,
+          actor: engineer,
+          type: :client,
+          user_agent: "Mac OS/14 apple-client/1.5.16"
+        )
 
       pool = actor_group_pool_resource_fixture(account: account, group: engineering)
       policy_fixture(account: account, group: group, resource: pool)
@@ -7730,13 +7932,29 @@ defmodule PortalAPI.Client.ChannelTest do
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
       pool_id = pool.id
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_id], "ipv4" => target_ip})
-      assert_push "client_device_access_authorized", %{resource_id: ^pool_id, ice_role: :controlling}
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_id],
+        "ipv4" => target_ip
+      })
 
-      send(target_socket.channel_pid, %Changes.Change{lsn: 101, op: :delete, old_struct: membership})
+      assert_push "client_device_access_authorized", %{
+        resource_id: ^pool_id,
+        ice_role: :controlling
+      }
+
+      send(target_socket.channel_pid, %Changes.Change{
+        lsn: 101,
+        op: :delete,
+        old_struct: membership
+      })
+
       :sys.get_state(target_socket.channel_pid)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_id],
+        "ipv4" => target_ip
+      })
+
       assert_push "client_device_access_denied", %{ipv4: ^target_ip, reason: :forbidden}
     end
 
@@ -7756,7 +7974,12 @@ defmodule PortalAPI.Client.ChannelTest do
       newcomer_client = client_fixture(account: account, actor: newcomer) |> fetch_device!()
 
       newcomer_subject =
-        subject_fixture(account: account, actor: newcomer, type: :client, user_agent: "Mac OS/14 apple-client/1.5.16")
+        subject_fixture(
+          account: account,
+          actor: newcomer,
+          type: :client,
+          user_agent: "Mac OS/14 apple-client/1.5.16"
+        )
 
       join_channel(newcomer_client, newcomer_subject)
       assert_push "init", _
@@ -7764,8 +7987,15 @@ defmodule PortalAPI.Client.ChannelTest do
       target_ip = Portal.Types.INET.to_string(newcomer_client.ipv4)
       pool_id = pool.id
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_id], "ipv4" => target_ip})
-      assert_push "client_device_access_authorized", %{resource_id: ^pool_id, ice_role: :controlling}
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_id],
+        "ipv4" => target_ip
+      })
+
+      assert_push "client_device_access_authorized", %{
+        resource_id: ^pool_id,
+        ice_role: :controlling
+      }
     end
 
     test "denies with :offline when the device is in a named pool but not connected", %{
@@ -7780,7 +8010,10 @@ defmodule PortalAPI.Client.ChannelTest do
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
       target_client_id = target_client.id
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
 
       assert_push "client_device_access_denied", %{
         client_id: ^target_client_id,
@@ -7805,9 +8038,14 @@ defmodule PortalAPI.Client.ChannelTest do
 
       stranger_ip = Portal.Types.INET.to_string(stranger.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool.id], "ipv4" => stranger_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool.id],
+        "ipv4" => stranger_ip
+      })
 
-      assert_push "client_device_access_denied", %{ipv4: ^stranger_ip, reason: :forbidden} = denied
+      assert_push "client_device_access_denied",
+                  %{ipv4: ^stranger_ip, reason: :forbidden} = denied
+
       refute Map.has_key?(denied, :client_id)
     end
 
@@ -7821,27 +8059,50 @@ defmodule PortalAPI.Client.ChannelTest do
 
       own_ip = Portal.Types.INET.to_string(client.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => own_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => own_ip
+      })
 
       assert_push "client_device_access_denied", %{ipv4: ^own_ip, reason: :forbidden}
     end
 
-    test "denies malformed requests", %{client: client, subject: subject, target_client: target_client} do
+    test "denies malformed requests", %{
+      client: client,
+      subject: subject,
+      target_client: target_client
+    } do
       initiating_socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
       assert_push "init", _
 
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
 
       push(initiating_socket, "request_access", %{"ipv4" => target_ip})
-      assert_push "client_device_access_denied", %{ipv4: ^target_ip, reason: :missing_resource_ids}
+
+      assert_push "client_device_access_denied", %{
+        ipv4: ^target_ip,
+        reason: :missing_resource_ids
+      }
 
       push(initiating_socket, "request_access", %{"resource_ids" => [], "ipv4" => target_ip})
-      assert_push "client_device_access_denied", %{ipv4: ^target_ip, reason: :missing_resource_ids}
+
+      assert_push "client_device_access_denied", %{
+        ipv4: ^target_ip,
+        reason: :missing_resource_ids
+      }
 
       push(initiating_socket, "request_access", %{"resource_ids" => ["nope"], "ipv4" => target_ip})
-      assert_push "client_device_access_denied", %{ipv4: ^target_ip, reason: :invalid_resource_ids}
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [Ecto.UUID.generate()], "ipv4" => "300.1.1.1"})
+      assert_push "client_device_access_denied", %{
+        ipv4: ^target_ip,
+        reason: :invalid_resource_ids
+      }
+
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [Ecto.UUID.generate()],
+        "ipv4" => "300.1.1.1"
+      })
+
       assert_push "client_device_access_denied", %{ipv4: "300.1.1.1", reason: :invalid_address}
     end
 
@@ -7874,7 +8135,10 @@ defmodule PortalAPI.Client.ChannelTest do
 
       stranger_ip = Portal.Types.INET.to_string(stranger.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => stranger_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => stranger_ip
+      })
 
       assert_push "client_device_access_denied", %{ipv4: ^stranger_ip, reason: :forbidden}
     end
@@ -7896,7 +8160,10 @@ defmodule PortalAPI.Client.ChannelTest do
       target_ipv6 = Portal.Types.INET.to_string(target_client.ipv6)
       target_client_id = target_client.id
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv6" => target_ipv6})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv6" => target_ipv6
+      })
 
       assert_push "client_device_access_authorized", %{
         client_id: ^target_client_id,
@@ -7932,7 +8199,9 @@ defmodule PortalAPI.Client.ChannelTest do
       # The target is the actor's own device and offline, so a pool holds it and the answer
       # needs one read. The stranger is online, so refusing it needs none. The unused address
       # matches nothing and needs one read. Only the refusals are padded.
-      {offline, offline_payload} = time_access(initiating_socket, pool_resource.id, target_client.ipv4)
+      {offline, offline_payload} =
+        time_access(initiating_socket, pool_resource.id, target_client.ipv4)
+
       {online_refusal, _} = time_access(initiating_socket, pool_resource.id, stranger.ipv4)
       {unused_refusal, _} = time_access(initiating_socket, pool_resource.id, "100.64.255.99")
 
@@ -7948,7 +8217,9 @@ defmodule PortalAPI.Client.ChannelTest do
       subject: subject,
       pool_resource: pool_resource
     } do
-      stranger = client_fixture(account: account, actor: actor_fixture(account: account)) |> fetch_device!()
+      stranger =
+        client_fixture(account: account, actor: actor_fixture(account: account))
+        |> fetch_device!()
 
       initiating_socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
       assert_push "init", _
@@ -7956,11 +8227,18 @@ defmodule PortalAPI.Client.ChannelTest do
       orphan_ip = "100.64.255.99"
       stranger_ip = Portal.Types.INET.to_string(stranger.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => orphan_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => orphan_ip
+      })
 
-      assert_push "client_device_access_denied", %{ipv4: ^orphan_ip, reason: :forbidden} = orphan_denial
+      assert_push "client_device_access_denied",
+                  %{ipv4: ^orphan_ip, reason: :forbidden} = orphan_denial
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => stranger_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => stranger_ip
+      })
 
       assert_push "client_device_access_denied", %{ipv4: ^stranger_ip} = stranger_denial
 
@@ -7983,7 +8261,10 @@ defmodule PortalAPI.Client.ChannelTest do
 
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
 
       assert_push "client_device_access_authorized", _
 
@@ -8048,7 +8329,10 @@ defmodule PortalAPI.Client.ChannelTest do
 
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
 
       assert_receive {:authorize, {_ack_to, _ref}, _allow_payload}, 500
 
@@ -8100,7 +8384,10 @@ defmodule PortalAPI.Client.ChannelTest do
 
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
 
       assert_receive {:authorize, {ack_to, ref}, _payload}, 500
 
@@ -8110,7 +8397,11 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client_name = target_client.name
       target_client_slug = target_client.slug
 
-      send(ack_to, {:authorized, ref, %{use_iceless: false, name: target_client_name, slug: target_client_slug}})
+      send(
+        ack_to,
+        {:authorized, ref,
+         %{use_iceless: false, name: target_client_name, slug: target_client_slug}}
+      )
 
       assert_push "client_device_access_authorized", %{
         client_id: ^target_client_id,
@@ -8148,7 +8439,11 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "init", _
 
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
 
       assert_receive {:authorize, {ack_to, ref}, _payload}, 500
       refute_push "client_device_access_authorized", _, 100
@@ -8189,7 +8484,9 @@ defmodule PortalAPI.Client.ChannelTest do
       target_subject: target_subject,
       pool_resource: pool_resource
     } do
-      target_socket = join_channel(target_client, target_subject, channel: PortalAPI.Client.V3.Channel)
+      target_socket =
+        join_channel(target_client, target_subject, channel: PortalAPI.Client.V3.Channel)
+
       assert_push "init", _
 
       ref = make_ref()
@@ -8274,7 +8571,10 @@ defmodule PortalAPI.Client.ChannelTest do
 
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
 
       assert_receive {:authorize, {ack_to, ref}, _payload}, 500
 
@@ -8285,7 +8585,12 @@ defmodule PortalAPI.Client.ChannelTest do
 
       refute_receive {:ice_candidates, %{type: :client, id: _}, _}, 200
 
-      send(ack_to, {:authorized, ref, %{use_iceless: false, name: target_client.name, slug: target_client.slug}})
+      send(
+        ack_to,
+        {:authorized, ref,
+         %{use_iceless: false, name: target_client.name, slug: target_client.slug}}
+      )
+
       assert_push "client_device_access_authorized", %{client_id: ^target_client_id}
 
       push(initiating_socket, "new_client_ice_candidates", %{
@@ -8333,7 +8638,13 @@ defmodule PortalAPI.Client.ChannelTest do
       })
 
       assert_receive {:authorize, {ack_to, ref}, _payload}, 500
-      send(ack_to, {:authorized, ref, %{use_iceless: false, name: target_client.name, slug: target_client.slug}})
+
+      send(
+        ack_to,
+        {:authorized, ref,
+         %{use_iceless: false, name: target_client.name, slug: target_client.slug}}
+      )
+
       assert_push "client_device_access_authorized", %{client_id: ^target_client_id}
 
       push(initiating_socket, "new_client_ice_candidates", %{
@@ -8350,7 +8661,8 @@ defmodule PortalAPI.Client.ChannelTest do
       Portal.Repo.delete!(policy)
       Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
 
-      assert_receive {:reject_access, %Portal.PolicyAuthorization{initiating_device_id: ^client_id}},
+      assert_receive {:reject_access,
+                      %Portal.PolicyAuthorization{initiating_device_id: ^client_id}},
                      500
 
       push(initiating_socket, "new_client_ice_candidates", %{
@@ -8390,7 +8702,10 @@ defmodule PortalAPI.Client.ChannelTest do
 
       target_ip = Portal.Types.INET.to_string(target_client.ipv4)
 
-      push(initiating_socket, "request_access", %{"resource_ids" => [pool_resource.id], "ipv4" => target_ip})
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => [pool_resource.id],
+        "ipv4" => target_ip
+      })
 
       assert_receive {:authorize, {_ack_to, ref}, _payload}, 500
 
@@ -8406,13 +8721,15 @@ defmodule PortalAPI.Client.ChannelTest do
     end
   end
 
-
   describe "device pools by control protocol" do
     setup %{account: account, group: group, subject: subject} do
       pool_resource = own_devices_pool_resource_fixture(account: account)
       policy_fixture(account: account, group: group, resource: pool_resource)
 
-      %{subject: put_user_agent(subject, "Mac OS/14 apple-client/1.5.16"), pool_resource: pool_resource}
+      %{
+        subject: put_user_agent(subject, "Mac OS/14 apple-client/1.5.16"),
+        pool_resource: pool_resource
+      }
     end
 
     test "reach clients on the v3 channel without their members", %{
@@ -8463,7 +8780,13 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert [] = Enum.filter(resources, &(&1.id == pool_id))
 
-      assert [%{id: ^listed_pool_id, type: :static_device_pool, devices: [%{client_id: ^member_id}]}] =
+      assert [
+               %{
+                 id: ^listed_pool_id,
+                 type: :static_device_pool,
+                 devices: [%{client_id: ^member_id}]
+               }
+             ] =
                Enum.filter(resources, &(&1.id == listed_pool_id))
     end
 
@@ -8622,7 +8945,8 @@ defmodule PortalAPI.Client.ChannelTest do
 
       push(socket, "resolve_device_domain", %{"domain" => domain})
 
-      assert_push "device_domain_resolved", payload = %{
+      assert_push "device_domain_resolved",
+                  payload = %{
                     domain: ^domain,
                     ipv4: ^target_ipv4,
                     ipv6: ^target_ipv6
@@ -8684,7 +9008,10 @@ defmodule PortalAPI.Client.ChannelTest do
 
       push(socket, "resolve_device_domain", %{"domain" => unknown_domain})
 
-      assert_push "device_domain_resolution_failed", %{domain: ^unknown_domain, reason: :not_found}
+      assert_push "device_domain_resolution_failed", %{
+        domain: ^unknown_domain,
+        reason: :not_found
+      }
     end
 
     @tag device_lookup_constant_time: 500
@@ -8703,7 +9030,9 @@ defmodule PortalAPI.Client.ChannelTest do
 
       reachable = time_push(socket, Portal.Device.fqdn(target_client), "device_domain_resolved")
       refused = time_push(socket, Portal.Device.fqdn(stranger), "device_domain_resolution_failed")
-      unknown = time_push(socket, "ghost.#{Portal.Device.domain()}", "device_domain_resolution_failed")
+
+      unknown =
+        time_push(socket, "ghost.#{Portal.Device.domain()}", "device_domain_resolution_failed")
 
       assert reachable < 400
       assert refused >= 450
@@ -8867,7 +9196,9 @@ defmodule PortalAPI.Client.ChannelTest do
       target_client: target_client,
       stranger: stranger
     } do
-      pool = device_pool_resource_fixture(account: account, name: "My Devices!", devices: [stranger])
+      pool =
+        device_pool_resource_fixture(account: account, name: "My Devices!", devices: [stranger])
+
       policy_fixture(account: account, group: group, resource: pool)
 
       socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
@@ -8974,7 +9305,9 @@ defmodule PortalAPI.Client.ChannelTest do
       seen_last = record_last_seen(Enum.at(devices, 4_000), now)
       seen_before = record_last_seen(Enum.at(devices, 2_000), DateTime.add(now, -1, :minute))
 
-      pool = device_pool_resource_fixture(account: account, name: "Crowded Pool", devices: devices)
+      pool =
+        device_pool_resource_fixture(account: account, name: "Crowded Pool", devices: devices)
+
       policy_fixture(account: account, group: group, resource: pool)
 
       socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
@@ -8984,7 +9317,11 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_push "device_domain_browsed", %{names: names, total: 4_097}
       assert length(names) == 4_096
-      assert Enum.take(names, 2) == [Portal.Device.fqdn(seen_last), Portal.Device.fqdn(seen_before)]
+
+      assert Enum.take(names, 2) == [
+               Portal.Device.fqdn(seen_last),
+               Portal.Device.fqdn(seen_before)
+             ]
     end
 
     @tag device_lookup_constant_time: 500
@@ -9009,7 +9346,6 @@ defmodule PortalAPI.Client.ChannelTest do
       assert nested >= 450
     end
   end
-
 
   describe "handle_in/3 no_relays" do
     test "sends relays_presence with 2 selected relays", %{
@@ -9210,7 +9546,9 @@ defmodule PortalAPI.Client.ChannelTest do
 
       gateway_id = gateway.id
 
-      assert_push "authorization_created", %{resource_id: ^resource_id, gateway_id: ^gateway_id} = created
+      assert_push "authorization_created",
+                  %{resource_id: ^resource_id, gateway_id: ^gateway_id} = created
+
       refute Map.has_key?(created, :ipv4)
     end
 
@@ -9224,7 +9562,14 @@ defmodule PortalAPI.Client.ChannelTest do
       gateway: gateway,
       gateway_token: gateway_token
     } do
-      wide = cidr_resource_fixture(account: account, site: site, address: "192.168.0.0/16", filters: [])
+      wide =
+        cidr_resource_fixture(
+          account: account,
+          site: site,
+          address: "192.168.0.0/16",
+          filters: []
+        )
+
       policy_fixture(account: account, group: group, resource: wide)
 
       socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
@@ -9246,7 +9591,10 @@ defmodule PortalAPI.Client.ChannelTest do
       resource_id = Ecto.UUID.generate()
       push(socket, "request_access", %{"resource_ids" => [resource_id]})
 
-      assert_push "authorization_creation_failed", %{reason: :not_found, resource_id: ^resource_id}
+      assert_push "authorization_creation_failed", %{
+        reason: :not_found,
+        resource_id: ^resource_id
+      }
     end
 
     test "fails with :offline when no gateway serves the resource", %{
@@ -9280,10 +9628,17 @@ defmodule PortalAPI.Client.ChannelTest do
       pool_id = pool.id
       push(socket, "request_access", %{"resource_ids" => [pool_id]})
 
-      assert_push "authorization_creation_failed", %{reason: :missing_address, resource_id: ^pool_id}
+      assert_push "authorization_creation_failed", %{
+        reason: :missing_address,
+        resource_id: ^pool_id
+      }
     end
 
-    test "is ignored on the v2 channel", %{client: client, subject: subject, cidr_resource: cidr_resource} do
+    test "is ignored on the v2 channel", %{
+      client: client,
+      subject: subject,
+      cidr_resource: cidr_resource
+    } do
       socket = join_channel(client, subject, channel: PortalAPI.Client.V2.Channel)
       assert_push "init", _
 
@@ -9373,7 +9728,6 @@ defmodule PortalAPI.Client.ChannelTest do
 
       refute_push "reject_access", _
     end
-
   end
 
   describe "handle_in/3 for unknown message" do
@@ -9718,7 +10072,13 @@ defmodule PortalAPI.Client.ChannelTest do
   describe "join/3 with a gateway in a listed pool" do
     test "lists no gateway", %{account: account, client: client, group: group, subject: subject} do
       subject = put_user_agent(subject, "Mac OS/14 apple-client/1.5.16")
-      pool_resource = device_pool_resource_fixture(account: account, devices: [gateway_fixture(account: account)])
+
+      pool_resource =
+        device_pool_resource_fixture(
+          account: account,
+          devices: [gateway_fixture(account: account)]
+        )
+
       policy_fixture(account: account, group: group, resource: pool_resource)
 
       join_channel(client, subject)
@@ -10463,6 +10823,7 @@ defmodule PortalAPI.Client.ChannelTest do
       refute Process.alive?(channel_pid)
     end
   end
+
   describe "handle_info/2 for posture row changes" do
     alias Portal.Changes.Hooks
 
@@ -10473,13 +10834,28 @@ defmodule PortalAPI.Client.ChannelTest do
       membership_fixture(account: account, actor: actor, group: group)
 
       subject =
-        subject_fixture(account: account, actor: actor, type: :client, user_agent: "Linux/24.04 connlib/1.3.0")
+        subject_fixture(
+          account: account,
+          actor: actor,
+          type: :client,
+          user_agent: "Linux/24.04 connlib/1.3.0"
+        )
 
-      client = client_fixture(account: account, actor: actor, device_serial: "POSTURE-SER") |> fetch_device!()
+      client =
+        client_fixture(account: account, actor: actor, device_serial: "POSTURE-SER")
+        |> fetch_device!()
+
       resource = resource_fixture(account: account, site: site_fixture(account: account))
       provider = Portal.IntuneFixtures.intune_posture_provider_fixture(account: account)
 
-      %{account: account, group: group, subject: subject, client: client, resource: resource, provider: provider}
+      %{
+        account: account,
+        group: group,
+        subject: subject,
+        client: client,
+        resource: resource,
+        provider: provider
+      }
     end
 
     defp wal(row) do
@@ -10503,7 +10879,12 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(ctx.client, ctx.subject)
       assert_push "init", %{resources: []}
 
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "POSTURE-SER")
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "POSTURE-SER"
+        )
+
       :ok = Hooks.IntuneDevices.on_insert(1, wal(row))
 
       assert_push "resource_created_or_updated", %{id: resource_id}
@@ -10517,12 +10898,20 @@ defmodule PortalAPI.Client.ChannelTest do
 
     test "a row that stops satisfying a posture removes the resource", ctx do
       compliant_policy(ctx)
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "POSTURE-SER")
+
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "POSTURE-SER"
+        )
+
       join_channel(ctx.client, ctx.subject, posture: %{intune: [row]})
       assert_push "init", %{resources: [%{id: resource_id}]}
       assert resource_id == ctx.resource.id
 
-      noncompliant = row |> Ecto.Changeset.change(compliance_state: "noncompliant") |> Portal.Repo.update!()
+      noncompliant =
+        row |> Ecto.Changeset.change(compliance_state: "noncompliant") |> Portal.Repo.update!()
+
       :ok = Hooks.IntuneDevices.on_update(2, wal(row), wal(noncompliant))
 
       assert_push "resource_deleted", ^resource_id
@@ -10572,8 +10961,15 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(ctx.client, ctx.subject, posture: %{intune: [intune_row]})
       assert_push "init", _
 
-      relinked = intune_row |> Ecto.Changeset.change(entra_device_id: "entra-2") |> Portal.Repo.update!()
-      send(socket.channel_pid, %Changes.Change{lsn: 4, op: :update, old_struct: intune_row, struct: relinked})
+      relinked =
+        intune_row |> Ecto.Changeset.change(entra_device_id: "entra-2") |> Portal.Repo.update!()
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: 4,
+        op: :update,
+        old_struct: intune_row,
+        struct: relinked
+      })
 
       assert %{assigns: %{client: %{posture: %{intune: [%{entra_device_id: "entra-2"}]}}}} =
                :sys.get_state(socket.channel_pid)
@@ -10581,7 +10977,13 @@ defmodule PortalAPI.Client.ChannelTest do
 
     test "reads the rows again when it joins", ctx do
       compliant_policy(ctx)
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "POSTURE-SER")
+
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "POSTURE-SER"
+        )
+
       row |> Ecto.Changeset.change(compliance_state: "noncompliant") |> Portal.Repo.update!()
 
       join_channel(ctx.client, ctx.subject, posture: %{intune: [row]})
@@ -10594,7 +10996,12 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(ctx.client, ctx.subject)
       assert_push "init", %{resources: []}
 
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "SOMEONE-ELSE")
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "SOMEONE-ELSE"
+        )
+
       :ok = Hooks.IntuneDevices.on_insert(6, wal(row))
 
       refute_push "resource_created_or_updated", _
@@ -10603,30 +11010,62 @@ defmodule PortalAPI.Client.ChannelTest do
 
     test "disabling a provider drops its rows, enabling it brings them back", ctx do
       compliant_policy(ctx)
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "POSTURE-SER")
+
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "POSTURE-SER"
+        )
+
       socket = join_channel(ctx.client, ctx.subject, posture: %{intune: [row]})
       assert_push "init", %{resources: [%{id: resource_id}]}
       assert resource_id == ctx.resource.id
 
       disabled = ctx.provider |> Ecto.Changeset.change(is_disabled: true) |> Portal.Repo.update!()
-      send(socket.channel_pid, %Changes.Change{lsn: 7, op: :update, old_struct: ctx.provider, struct: disabled})
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: 7,
+        op: :update,
+        old_struct: ctx.provider,
+        struct: disabled
+      })
 
       assert_push "resource_deleted", ^resource_id
       assert %{assigns: %{client: %{posture: %{}}}} = :sys.get_state(socket.channel_pid)
 
       enabled = disabled |> Ecto.Changeset.change(is_disabled: false) |> Portal.Repo.update!()
-      send(socket.channel_pid, %Changes.Change{lsn: 8, op: :update, old_struct: disabled, struct: enabled})
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: 8,
+        op: :update,
+        old_struct: disabled,
+        struct: enabled
+      })
 
       assert_push "resource_created_or_updated", %{id: ^resource_id}
     end
 
     test "a provider update that leaves it enabled is ignored", ctx do
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "POSTURE-SER")
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "POSTURE-SER"
+        )
+
       socket = join_channel(ctx.client, ctx.subject, posture: %{intune: [row]})
       assert_push "init", _
 
-      synced = ctx.provider |> Ecto.Changeset.change(synced_at: DateTime.utc_now()) |> Portal.Repo.update!()
-      send(socket.channel_pid, %Changes.Change{lsn: 9, op: :update, old_struct: ctx.provider, struct: synced})
+      synced =
+        ctx.provider
+        |> Ecto.Changeset.change(synced_at: DateTime.utc_now())
+        |> Portal.Repo.update!()
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: 9,
+        op: :update,
+        old_struct: ctx.provider,
+        struct: synced
+      })
 
       :sys.get_state(socket.channel_pid)
       refute_push "resource_deleted", _
@@ -10654,7 +11093,10 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "init", %{resources: [%{id: resource_id}]}
       assert resource_id == ctx.resource.id
 
-      Portal.Config.put_env_override(:portal, :current_time_fn, fn -> DateTime.add(now, 2, :hour) end)
+      Portal.Config.put_env_override(:portal, :current_time_fn, fn ->
+        DateTime.add(now, 2, :hour)
+      end)
+
       send(socket.channel_pid, :recompute_authorized_resources)
 
       assert_push "resource_deleted", ^resource_id
@@ -10662,22 +11104,43 @@ defmodule PortalAPI.Client.ChannelTest do
 
     test "account entitlement changes refresh posture without reconnecting", ctx do
       compliant_policy(ctx)
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "POSTURE-SER")
+
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "POSTURE-SER"
+        )
+
       socket = join_channel(ctx.client, ctx.subject, posture: %{intune: [row]})
       assert_push "init", %{resources: [%{id: resource_id}]}
       assert resource_id == ctx.resource.id
 
       disabled = Portal.DevicePostureFixtures.disable_device_posture(ctx.account)
-      send(socket.channel_pid, %Changes.Change{lsn: 10, op: :update, old_struct: ctx.account, struct: disabled})
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: 10,
+        op: :update,
+        old_struct: ctx.account,
+        struct: disabled
+      })
 
       assert_push "resource_deleted", ^resource_id
       assert %{assigns: %{client: %{posture: %{}}}} = :sys.get_state(socket.channel_pid)
 
-      enabled = disabled |> Ecto.Changeset.change(features: ctx.account.features) |> Repo.update!()
-      send(socket.channel_pid, %Changes.Change{lsn: 11, op: :update, old_struct: disabled, struct: enabled})
+      enabled =
+        disabled |> Ecto.Changeset.change(features: ctx.account.features) |> Repo.update!()
+
+      send(socket.channel_pid, %Changes.Change{
+        lsn: 11,
+        op: :update,
+        old_struct: disabled,
+        struct: enabled
+      })
 
       assert_push "resource_created_or_updated", %{id: ^resource_id}
-      assert %{assigns: %{client: %{posture: %{intune: [_]}}}} = :sys.get_state(socket.channel_pid)
+
+      assert %{assigns: %{client: %{posture: %{intune: [_]}}}} =
+               :sys.get_state(socket.channel_pid)
     end
 
     test "rows are ignored while the feature is off", ctx do
@@ -10687,7 +11150,12 @@ defmodule PortalAPI.Client.ChannelTest do
       socket = join_channel(ctx.client, ctx.subject)
       assert_push "init", %{resources: []}
 
-      row = Portal.IntuneFixtures.intune_device_fixture(provider: ctx.provider, serial_number: "POSTURE-SER")
+      row =
+        Portal.IntuneFixtures.intune_device_fixture(
+          provider: ctx.provider,
+          serial_number: "POSTURE-SER"
+        )
+
       :ok = Hooks.IntuneDevices.on_insert(5, wal(row))
 
       refute_push "resource_created_or_updated", _
@@ -10815,9 +11283,13 @@ defmodule PortalAPI.Client.ChannelTest do
     resource_id = resource.id
 
     assert_receive {:reject_access,
-                    %Portal.PolicyAuthorization{initiating_device_id: ^client_id, resource_id: ^resource_id}},
+                    %Portal.PolicyAuthorization{
+                      initiating_device_id: ^client_id,
+                      resource_id: ^resource_id
+                    }},
                    500
 
-    assert Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id)) == []
+    assert Repo.all(from(a in Portal.PolicyAuthorization, where: a.account_id == ^account.id)) ==
+             []
   end
 end

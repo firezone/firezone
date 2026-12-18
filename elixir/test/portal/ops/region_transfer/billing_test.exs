@@ -17,7 +17,11 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     Portal.Config.put_env_override(:data_residency_region, :us)
 
     account =
-      account_fixture(%{metadata: %{stripe: %{customer_id: @customer_id, product_name: "Team", subscription_id: "sub_us"}}})
+      account_fixture(%{
+        metadata: %{
+          stripe: %{customer_id: @customer_id, product_name: "Team", subscription_id: "sub_us"}
+        }
+      })
 
     admin_actor_fixture(account: account)
     renews_at = System.os_time(:second) + 10 * 86_400
@@ -36,7 +40,11 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       "items" => %{
         "has_more" => false,
         "data" => [
-          %{"id" => "si_us", "quantity" => 7, "price" => price("price_us_team", "usd", "prod_us_team")}
+          %{
+            "id" => "si_us",
+            "quantity" => 7,
+            "price" => price("price_us_team", "usd", "prod_us_team")
+          }
         ]
       }
     }
@@ -53,7 +61,8 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     }
   end
 
-  defp paid_up(ctx), do: stub_source_stripe(ctx, invoices: [%{"id" => "in_paid", "status" => "paid"}])
+  defp paid_up(ctx),
+    do: stub_source_stripe(ctx, invoices: [%{"id" => "in_paid", "status" => "paid"}])
 
   defp initiate!(account) do
     capture_io(fn -> {:ok, _manifest} = RegionTransfer.initiate(account.id, confirm: false) end)
@@ -71,9 +80,15 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
 
   describe "initiate/2" do
     test "refuses while the customer owes anything", %{account: account, store: store} = ctx do
-      stub_source_stripe(ctx, invoices: [%{"id" => "in_sent", "status" => "open", "collection_method" => "send_invoice"}])
+      stub_source_stripe(ctx,
+        invoices: [
+          %{"id" => "in_sent", "status" => "open", "collection_method" => "send_invoice"}
+        ]
+      )
 
-      assert {:error, {:billing_outstanding, ["in_sent"]}} = RegionTransfer.initiate(account.id, confirm: false)
+      assert {:error, {:billing_outstanding, ["in_sent"]}} =
+               RegionTransfer.initiate(account.id, confirm: false)
+
       refute reload(account).is_disabled
       assert Agent.get(store, & &1) == %{}
     end
@@ -85,23 +100,37 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       refute reload(account).is_disabled
     end
 
-    test "exports the account and cancels its subscription at period end", %{account: account, stripe: stripe} = ctx do
+    test "exports the account and cancels its subscription at period end",
+         %{account: account, stripe: stripe} = ctx do
       paid_up(ctx)
 
-      output = capture_io(fn -> assert {:ok, _manifest} = RegionTransfer.initiate(account.id, confirm: false) end)
+      output =
+        capture_io(fn ->
+          assert {:ok, _manifest} = RegionTransfer.initiate(account.id, confirm: false)
+        end)
+
       assert output =~ "copy Stripe customer #{@customer_id}"
 
       account = reload(account)
       assert account.is_disabled
-      assert %{"status" => "exported", "cancel_scheduled" => ["sub_us"]} = account.metadata.region_transfer
-      assert [{_key, %{"cancel_at_period_end" => "true"}}] = posts(stripe, "/v1/subscriptions/sub_us")
+
+      assert %{"status" => "exported", "cancel_scheduled" => ["sub_us"]} =
+               account.metadata.region_transfer
+
+      assert [{_key, %{"cancel_at_period_end" => "true"}}] =
+               posts(stripe, "/v1/subscriptions/sub_us")
     end
 
     test "runs again after the cancel was scheduled", %{account: account} = ctx do
       paid_up(ctx)
       initiate!(account)
 
-      scheduled = Map.merge(ctx.source_subscription, %{"cancel_at_period_end" => true, "cancel_at" => ctx.renews_at})
+      scheduled =
+        Map.merge(ctx.source_subscription, %{
+          "cancel_at_period_end" => true,
+          "cancel_at" => ctx.renews_at
+        })
+
       stub_source_stripe(%{ctx | source_subscription: scheduled}, invoices: [])
       initiate!(account)
 
@@ -112,10 +141,15 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
   end
 
   describe "complete/2" do
-    test "imports, moves billing and enables the account", %{account: account, stripe: stripe} = ctx do
+    test "imports, moves billing and enables the account",
+         %{account: account, stripe: stripe} = ctx do
       move_to_eu(ctx)
 
-      output = capture_io(fn -> assert {:ok, _enabled} = RegionTransfer.complete(account.id, confirm: false) end)
+      output =
+        capture_io(fn ->
+          assert {:ok, _enabled} = RegionTransfer.complete(account.id, confirm: false)
+        end)
+
       assert output =~ "7 x Team (price_eu_team"
 
       [{key, params}] = posts(stripe, "/v1/subscriptions")
@@ -137,9 +171,16 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
 
     test "finds a copied customer that got a new ID", %{account: account, stripe: stripe} = ctx do
       copied = customer("cus_copied", %{"account_id" => account.id})
-      move_to_eu(ctx, customer: :missing, search: [copied], responses: %{"/v1/customers/cus_copied" => copied})
 
-      capture_io(fn -> assert {:ok, _account} = RegionTransfer.complete(account.id, confirm: false) end)
+      move_to_eu(ctx,
+        customer: :missing,
+        search: [copied],
+        responses: %{"/v1/customers/cus_copied" => copied}
+      )
+
+      capture_io(fn ->
+        assert {:ok, _account} = RegionTransfer.complete(account.id, confirm: false)
+      end)
 
       assert [{_key, %{"customer" => "cus_copied"}}] = posts(stripe, "/v1/subscriptions")
       assert reload(account).metadata.stripe.customer_id == "cus_copied"
@@ -148,7 +189,11 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     test "creates a customer when none was copied", %{account: account, stripe: stripe} = ctx do
       move_to_eu(ctx, customer: :missing)
 
-      output = capture_io(fn -> assert {:ok, _account} = RegionTransfer.complete(account.id, confirm: false) end)
+      output =
+        capture_io(fn ->
+          assert {:ok, _account} = RegionTransfer.complete(account.id, confirm: false)
+        end)
+
       assert output =~ "a new customer"
       assert output =~ "no payment method"
 
@@ -162,13 +207,23 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     test "asks which customer when more than one names the account", %{account: account} = ctx do
       a = customer("cus_a", %{"account_id" => account.id})
       b = customer("cus_b", %{"account_id" => account.id})
-      move_to_eu(ctx, customer: :missing, search: [a, b], responses: %{"/v1/customers/cus_b" => b})
+
+      move_to_eu(ctx,
+        customer: :missing,
+        search: [a, b],
+        responses: %{"/v1/customers/cus_b" => b}
+      )
 
       capture_io(fn ->
-        assert {:error, {:multiple_customers, ["cus_a", "cus_b"]}} = RegionTransfer.complete(account.id, confirm: false)
+        assert {:error, {:multiple_customers, ["cus_a", "cus_b"]}} =
+                 RegionTransfer.complete(account.id, confirm: false)
       end)
 
-      capture_io(fn -> assert {:ok, _account} = RegionTransfer.complete(account.id, confirm: false, customer: "cus_b") end)
+      capture_io(fn ->
+        assert {:ok, _account} =
+                 RegionTransfer.complete(account.id, confirm: false, customer: "cus_b")
+      end)
+
       assert reload(account).metadata.stripe.customer_id == "cus_b"
     end
 
@@ -177,14 +232,18 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       move_to_eu(ctx, prices: [eur])
 
       capture_io(fn ->
-        assert {:error, {:price_mapping_required, "price_us_team", []}} = RegionTransfer.complete(account.id, confirm: false)
+        assert {:error, {:price_mapping_required, "price_us_team", []}} =
+                 RegionTransfer.complete(account.id, confirm: false)
       end)
 
       assert reload(account).is_disabled
 
       capture_io(fn ->
         assert {:ok, _account} =
-                 RegionTransfer.complete(account.id, confirm: false, price_map: %{"price_us_team" => "price_eu_team"})
+                 RegionTransfer.complete(account.id,
+                   confirm: false,
+                   price_map: %{"price_us_team" => "price_eu_team"}
+                 )
       end)
 
       refute reload(account).is_disabled
@@ -192,14 +251,17 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
   end
 
   describe "rollback/2" do
-    test "renews the subscription again and enables the account", %{account: account, stripe: stripe} = ctx do
+    test "renews the subscription again and enables the account",
+         %{account: account, stripe: stripe} = ctx do
       paid_up(ctx)
       initiate!(account)
 
       assert {:ok, enabled} = RegionTransfer.rollback(account.id, confirm: false)
       refute enabled.is_disabled
       refute Map.has_key?(reload(account).metadata.region_transfer, "cancel_scheduled")
-      assert [_scheduled, {_key, %{"cancel_at_period_end" => "false"}}] = posts(stripe, "/v1/subscriptions/sub_us")
+
+      assert [_scheduled, {_key, %{"cancel_at_period_end" => "false"}}] =
+               posts(stripe, "/v1/subscriptions/sub_us")
     end
   end
 
@@ -210,14 +272,29 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       %{account: pending_transfer(ctx)}
     end
 
-    test "finds the subscription of an earlier run instead of creating another", %{account: account, stripe: stripe} do
-      capture_io(fn -> assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false) end)
-      capture_io(fn -> assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false) end)
+    test "finds the subscription of an earlier run instead of creating another", %{
+      account: account,
+      stripe: stripe
+    } do
+      capture_io(fn ->
+        assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false)
+      end)
+
+      capture_io(fn ->
+        assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false)
+      end)
+
       assert length(posts(stripe, "/v1/subscriptions")) == 1
     end
 
     test "refuses a subscription it did not create", %{account: account, stripe: stripe} do
-      Agent.update(stripe, &%{&1 | subscriptions: [%{"id" => "sub_other", "metadata" => %{}, "items" => %{"data" => []}}]})
+      Agent.update(
+        stripe,
+        &%{
+          &1
+          | subscriptions: [%{"id" => "sub_other", "metadata" => %{}, "items" => %{"data" => []}}]
+        }
+      )
 
       capture_io(fn ->
         assert {:error, {:destination_subscription_conflict, "sub_other"}} =
@@ -226,38 +303,56 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     end
 
     test "refuses a copied customer of another account", %{account: account} = ctx do
-      stub_destination_stripe(ctx, customer: customer(@customer_id, %{"account_id" => Ecto.UUID.generate()}))
+      stub_destination_stripe(ctx,
+        customer: customer(@customer_id, %{"account_id" => Ecto.UUID.generate()})
+      )
 
-      assert {:error, {:customer_account_mismatch, @customer_id}} = RegionTransfer.plan_billing(account.id)
+      assert {:error, {:customer_account_mismatch, @customer_id}} =
+               RegionTransfer.plan_billing(account.id)
     end
 
     test "stops on unsettled invoices", %{account: account} do
       put_snapshot(account, &Map.put(&1, "unsettled_invoice_ids", ["in_open"]))
 
-      assert {:error, {:unsettled_invoices, ["in_open"]}} = RegionTransfer.plan_billing(account.id)
+      assert {:error, {:unsettled_invoices, ["in_open"]}} =
+               RegionTransfer.plan_billing(account.id)
     end
 
-    test "uses the new ID of a payment method set on the subscription", %{account: account, stripe: stripe} do
+    test "uses the new ID of a payment method set on the subscription", %{
+      account: account,
+      stripe: stripe
+    } do
       put_snapshot(account, fn snapshot ->
-        update_in(snapshot, ["subscriptions", Access.at(0)], &Map.put(&1, "default_payment_method", "pm_old"))
+        update_in(
+          snapshot,
+          ["subscriptions", Access.at(0)],
+          &Map.put(&1, "default_payment_method", "pm_old")
+        )
       end)
 
       assert capture_io(fn -> RegionTransfer.plan_billing(account.id) end) =~ "no payment method"
 
       capture_io(fn ->
         assert {:ok, _id} =
-                 RegionTransfer.migrate_billing(account.id, confirm: false, payment_method_map: %{"pm_old" => "pm_new"})
+                 RegionTransfer.migrate_billing(account.id,
+                   confirm: false,
+                   payment_method_map: %{"pm_old" => "pm_new"}
+                 )
       end)
 
-      assert [{_key, %{"default_payment_method" => "pm_new"}}] = posts(stripe, "/v1/subscriptions")
+      assert [{_key, %{"default_payment_method" => "pm_new"}}] =
+               posts(stripe, "/v1/subscriptions")
     end
 
-    test "keeps a real trial a trial until the same date", %{account: account, stripe: stripe} = ctx do
+    test "keeps a real trial a trial until the same date",
+         %{account: account, stripe: stripe} = ctx do
       put_snapshot(account, fn snapshot ->
         update_in(snapshot, ["subscriptions", Access.at(0)], &Map.put(&1, "status", "trialing"))
       end)
 
-      capture_io(fn -> assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false) end)
+      capture_io(fn ->
+        assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false)
+      end)
 
       [{_key, params}] = posts(stripe, "/v1/subscriptions")
       refute Map.has_key?(params, "billing_cycle_anchor")
@@ -265,7 +360,9 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     end
 
     test "moves invoice billing", %{account: account, stripe: stripe} = ctx do
-      stub_destination_stripe(ctx, customer: customer(@customer_id, %{"account_id" => account.id}, nil))
+      stub_destination_stripe(ctx,
+        customer: customer(@customer_id, %{"account_id" => account.id}, nil)
+      )
 
       put_snapshot(account, fn snapshot ->
         update_in(snapshot, ["subscriptions", Access.at(0)], fn subscription ->
@@ -273,12 +370,19 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
             "collection_method" => "send_invoice",
             "days_until_due" => 30,
             "description" => "PO 1234",
-            "payment_settings" => %{"payment_method_types" => ["customer_balance"], "payment_method_options" => nil}
+            "payment_settings" => %{
+              "payment_method_types" => ["customer_balance"],
+              "payment_method_options" => nil
+            }
           })
         end)
       end)
 
-      output = capture_io(fn -> assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false) end)
+      output =
+        capture_io(fn ->
+          assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false)
+        end)
+
       refute output =~ "no payment method"
 
       [{_key, params}] = posts(stripe, "/v1/subscriptions")
@@ -289,24 +393,42 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       refute Map.has_key?(params, "payment_behavior")
     end
 
-    test "carries a coupon over to the one with the same name and terms", %{account: account, stripe: stripe} = ctx do
-      free = %{"name" => "Customer staging environment", "percent_off" => 100.0, "amount_off" => nil, "duration" => "forever", "duration_in_months" => nil, "valid" => true}
+    test "carries a coupon over to the one with the same name and terms",
+         %{account: account, stripe: stripe} = ctx do
+      free = %{
+        "name" => "Customer staging environment",
+        "percent_off" => 100.0,
+        "amount_off" => nil,
+        "duration" => "forever",
+        "duration_in_months" => nil,
+        "valid" => true
+      }
 
       stub_destination_stripe(ctx,
         customer: customer(@customer_id, %{"account_id" => account.id}, nil),
         responses: %{
           "/v1/coupons" =>
-            list([Map.merge(free, %{"id" => "coupon_eu_free"}), Map.merge(free, %{"id" => "coupon_eu_half", "percent_off" => 50.0})])
+            list([
+              Map.merge(free, %{"id" => "coupon_eu_free"}),
+              Map.merge(free, %{"id" => "coupon_eu_half", "percent_off" => 50.0})
+            ])
         }
       )
 
       put_snapshot(account, fn snapshot ->
         update_in(snapshot, ["subscriptions", Access.at(0)], fn subscription ->
-          Map.merge(subscription, %{"discount" => %{"id" => "di_us", "coupon" => Map.put(free, "id", "coupon_us_free")}, "discounts" => ["di_us"]})
+          Map.merge(subscription, %{
+            "discount" => %{"id" => "di_us", "coupon" => Map.put(free, "id", "coupon_us_free")},
+            "discounts" => ["di_us"]
+          })
         end)
       end)
 
-      output = capture_io(fn -> assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false) end)
+      output =
+        capture_io(fn ->
+          assert {:ok, "sub_eu_1"} = RegionTransfer.migrate_billing(account.id, confirm: false)
+        end)
+
       assert output =~ "Coupon Customer staging environment (coupon_eu_free)"
       refute output =~ "no payment method"
       assert [{_key, %{"coupon" => "coupon_eu_free"}}] = posts(stripe, "/v1/subscriptions")
@@ -314,19 +436,35 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
 
     test "needs a coupon map when no coupon matches", %{account: account} = ctx do
       stub_destination_stripe(ctx, responses: %{"/v1/coupons" => list([])})
-      coupon = %{"id" => "coupon_us", "name" => "Legacy", "percent_off" => 10.0, "duration" => "forever", "valid" => true}
+
+      coupon = %{
+        "id" => "coupon_us",
+        "name" => "Legacy",
+        "percent_off" => 10.0,
+        "duration" => "forever",
+        "valid" => true
+      }
 
       put_snapshot(account, fn snapshot ->
-        update_in(snapshot, ["subscriptions", Access.at(0)], &Map.merge(&1, %{"discount" => %{"coupon" => coupon}, "discounts" => ["di_us"]}))
+        update_in(
+          snapshot,
+          ["subscriptions", Access.at(0)],
+          &Map.merge(&1, %{"discount" => %{"coupon" => coupon}, "discounts" => ["di_us"]})
+        )
       end)
 
-      assert {:error, {:coupon_mapping_required, "coupon_us", []}} = RegionTransfer.plan_billing(account.id)
+      assert {:error, {:coupon_mapping_required, "coupon_us", []}} =
+               RegionTransfer.plan_billing(account.id)
 
-      stub_destination_stripe(ctx, responses: %{"/v1/coupons" => list([Map.put(coupon, "id", "coupon_eu")])})
+      stub_destination_stripe(ctx,
+        responses: %{"/v1/coupons" => list([Map.put(coupon, "id", "coupon_eu")])}
+      )
 
       capture_io(fn ->
         assert {:ok, %{"params" => %{"coupon" => "coupon_eu"}}} =
-                 RegionTransfer.plan_billing(account.id, coupon_map: %{"coupon_us" => "coupon_eu"})
+                 RegionTransfer.plan_billing(account.id,
+                   coupon_map: %{"coupon_us" => "coupon_eu"}
+                 )
       end)
     end
 
@@ -334,49 +472,80 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       coupon = %{"id" => "coupon_us", "duration" => "repeating", "duration_in_months" => 3}
 
       put_snapshot(account, fn snapshot ->
-        update_in(snapshot, ["subscriptions", Access.at(0)], &Map.merge(&1, %{"discount" => %{"coupon" => coupon}, "discounts" => ["di_us"]}))
+        update_in(
+          snapshot,
+          ["subscriptions", Access.at(0)],
+          &Map.merge(&1, %{"discount" => %{"coupon" => coupon}, "discounts" => ["di_us"]})
+        )
       end)
 
-      assert {:error, {:coupon_requires_review, "coupon_us"}} = RegionTransfer.plan_billing(account.id)
+      assert {:error, {:coupon_requires_review, "coupon_us"}} =
+               RegionTransfer.plan_billing(account.id)
     end
 
     test "refuses invoice settings of the source Stripe account", %{account: account} do
       put_snapshot(account, fn snapshot ->
         update_in(snapshot, ["subscriptions", Access.at(0)], fn subscription ->
-          Map.put(subscription, "invoice_settings", %{"account_tax_ids" => ["txi_us"], "issuer" => %{"type" => "self"}})
+          Map.put(subscription, "invoice_settings", %{
+            "account_tax_ids" => ["txi_us"],
+            "issuer" => %{"type" => "self"}
+          })
         end)
       end)
 
-      assert {:error, {:subscription_requires_review, "sub_us"}} = RegionTransfer.plan_billing(account.id)
+      assert {:error, {:subscription_requires_review, "sub_us"}} =
+               RegionTransfer.plan_billing(account.id)
     end
   end
 
   describe "enable/2" do
     test "refuses a transfer that did not record the billing", %{account: account} do
-      account |> Ecto.Changeset.change(is_disabled: true, disabled_reason: "Region transfer in progress") |> Repo.update!()
+      account
+      |> Ecto.Changeset.change(is_disabled: true, disabled_reason: "Region transfer in progress")
+      |> Repo.update!()
 
-      assert {:error, :billing_snapshot_missing} = RegionTransfer.enable(account.id, confirm: false)
-      assert {:ok, _account} = RegionTransfer.enable(account.id, confirm: false, billing: :skip, notify: false)
+      assert {:error, :billing_snapshot_missing} =
+               RegionTransfer.enable(account.id, confirm: false)
+
+      assert {:ok, _account} =
+               RegionTransfer.enable(account.id, confirm: false, billing: :skip, notify: false)
     end
   end
 
   describe "billing webhooks during a transfer" do
     setup %{account: account} do
-      account |> Ecto.Changeset.change(is_disabled: true, disabled_reason: "Region transfer in progress") |> Repo.update!()
+      account
+      |> Ecto.Changeset.change(is_disabled: true, disabled_reason: "Region transfer in progress")
+      |> Repo.update!()
+
       :ok
     end
 
     test "do not end it", %{account: account} do
       {product, _price, subscription} = Stripe.build_all(:team, @customer_id, 5)
       customer = Stripe.build_customer(id: @customer_id, metadata: %{"account_id" => account.id})
-      Stripe.stub(Stripe.fetch_customer_endpoint(customer) ++ Stripe.fetch_product_endpoint(product))
 
-      assert {:ok, _event} = EventHandler.handle_event(Stripe.build_event("customer.subscription.created", subscription))
-      assert %{is_disabled: true, disabled_reason: "Region transfer in progress"} = reload(account)
+      Stripe.stub(
+        Stripe.fetch_customer_endpoint(customer) ++ Stripe.fetch_product_endpoint(product)
+      )
+
+      assert {:ok, _event} =
+               EventHandler.handle_event(
+                 Stripe.build_event("customer.subscription.created", subscription)
+               )
+
+      assert %{is_disabled: true, disabled_reason: "Region transfer in progress"} =
+               reload(account)
 
       deleted = Map.put(subscription, "status", "canceled")
-      assert {:ok, _event} = EventHandler.handle_event(Stripe.build_event("customer.subscription.deleted", deleted))
-      assert %{is_disabled: true, disabled_reason: "Region transfer in progress"} = reload(account)
+
+      assert {:ok, _event} =
+               EventHandler.handle_event(
+                 Stripe.build_event("customer.subscription.deleted", deleted)
+               )
+
+      assert %{is_disabled: true, disabled_reason: "Region transfer in progress"} =
+               reload(account)
     end
   end
 
@@ -385,7 +554,13 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       "source_region" => "us",
       "source_stripe_account_id" => @source_account,
       "customer" => customer(@customer_id, %{"account_id" => account.id}),
-      "subscriptions" => [put_in(subscription, ["items", "data", Access.at(0), "price", "product"], product("prod_us_team"))],
+      "subscriptions" => [
+        put_in(
+          subscription,
+          ["items", "data", Access.at(0), "price", "product"],
+          product("prod_us_team")
+        )
+      ],
       "unsettled_invoice_ids" => [],
       "open_invoice_ids" => [],
       "pending_invoice_item_ids" => []
@@ -409,14 +584,25 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     |> Repo.update!()
   end
 
-  defp stub_source_stripe(%{account: account, stripe: stripe, source_subscription: subscription}, opts) do
+  defp stub_source_stripe(
+         %{account: account, stripe: stripe, source_subscription: subscription},
+         opts
+       ) do
     stub_stripe(stripe, %{
       "/v1/account" => %{"id" => @source_account},
       "/v1/customers/#{@customer_id}" => customer(@customer_id, %{"account_id" => account.id}),
       "/v1/subscriptions" => list([subscription]),
       "/v1/products/prod_us_team" => product("prod_us_team"),
       "/v1/invoices" =>
-        list(Keyword.get(opts, :invoices, [%{"id" => "in_paid", "status" => "paid", "collection_method" => "charge_automatically"}])),
+        list(
+          Keyword.get(opts, :invoices, [
+            %{
+              "id" => "in_paid",
+              "status" => "paid",
+              "collection_method" => "charge_automatically"
+            }
+          ])
+        ),
       "/v1/invoiceitems" => list([])
     })
   end
@@ -424,8 +610,10 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
   defp stub_destination_stripe(%{account: account, stripe: stripe}, opts \\ []) do
     responses = %{
       "/v1/account" => %{"id" => @destination_account},
-      "/v1/customers/#{@customer_id}" => Keyword.get(opts, :customer, customer(@customer_id, %{"account_id" => account.id})),
-      "/v1/prices" => list(Keyword.get(opts, :prices, [price("price_eu_team", "eur", "prod_test_team")])),
+      "/v1/customers/#{@customer_id}" =>
+        Keyword.get(opts, :customer, customer(@customer_id, %{"account_id" => account.id})),
+      "/v1/prices" =>
+        list(Keyword.get(opts, :prices, [price("price_eu_team", "eur", "prod_test_team")])),
       "/v1/products/prod_test_team" => Stripe.build_product(id: "prod_test_team", name: "Team"),
       "/v1/customers/search" => list(Keyword.get(opts, :search, []))
     }
@@ -440,7 +628,14 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       key = get_req_header(conn, "idempotency-key")
 
       Agent.update(stripe, fn state ->
-        request = %{method: conn.method, path: conn.request_path, query: conn.query_string, body: body, key: key}
+        request = %{
+          method: conn.method,
+          path: conn.request_path,
+          query: conn.query_string,
+          body: body,
+          key: key
+        }
+
         %{state | requests: state.requests ++ [request]}
       end)
 
@@ -448,7 +643,12 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     end)
   end
 
-  defp respond(%{method: "POST", request_path: "/v1/subscriptions"} = conn, stripe, responses, params) do
+  defp respond(
+         %{method: "POST", request_path: "/v1/subscriptions"} = conn,
+         stripe,
+         responses,
+         params
+       ) do
     price = responses["/v1/prices"]["data"] |> Enum.find(&(&1["id"] == params["items[0][price]"]))
 
     subscription =
@@ -458,12 +658,20 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
           "customer" => params["customer"],
           "status" => if(params["trial_end"], do: "trialing", else: "active"),
           "trial_end" => params["trial_end"] && String.to_integer(params["trial_end"]),
-          "current_period_end" => String.to_integer(params["billing_cycle_anchor"] || params["trial_end"]),
+          "current_period_end" =>
+            String.to_integer(params["billing_cycle_anchor"] || params["trial_end"]),
           "metadata" =>
-            for({"metadata[" <> key, value} <- params, into: %{}, do: {String.trim_trailing(key, "]"), value}),
+            for(
+              {"metadata[" <> key, value} <- params,
+              into: %{},
+              do: {String.trim_trailing(key, "]"), value}
+            ),
           "items" => %{
             "data" => [
-              %{"quantity" => String.to_integer(params["items[0][quantity]"]), "price" => %{price | "product" => "prod_test_team"}}
+              %{
+                "quantity" => String.to_integer(params["items[0][quantity]"]),
+                "price" => %{price | "product" => "prod_test_team"}
+              }
             ]
           }
         }
@@ -474,11 +682,27 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
     Req.Test.json(conn, subscription)
   end
 
-  defp respond(%{method: "POST", request_path: "/v1/customers"} = conn, _stripe, _responses, params) do
-    Req.Test.json(conn, Map.merge(customer("cus_created", %{}, nil), %{"name" => params["name"], "email" => params["email"]}))
+  defp respond(
+         %{method: "POST", request_path: "/v1/customers"} = conn,
+         _stripe,
+         _responses,
+         params
+       ) do
+    Req.Test.json(
+      conn,
+      Map.merge(customer("cus_created", %{}, nil), %{
+        "name" => params["name"],
+        "email" => params["email"]
+      })
+    )
   end
 
-  defp respond(%{method: "GET", request_path: "/v1/subscriptions"} = conn, stripe, responses, _params) do
+  defp respond(
+         %{method: "GET", request_path: "/v1/subscriptions"} = conn,
+         stripe,
+         responses,
+         _params
+       ) do
     case Agent.get(stripe, & &1.subscriptions) do
       [] -> Req.Test.json(conn, responses["/v1/subscriptions"] || list([]))
       created -> Req.Test.json(conn, list(created))
@@ -498,16 +722,24 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
       {:ok, %{"object" => "list", "data" => data} = response} when status not in [nil, "all"] ->
         Req.Test.json(conn, %{response | "data" => Enum.filter(data, &(&1["status"] == status))})
 
-      {:ok, :missing} -> conn |> put_status(404) |> Req.Test.json(%{"error" => %{"code" => "resource_missing"}})
-      {:ok, response} -> Req.Test.json(conn, response)
-      :error -> conn |> put_status(404) |> Req.Test.json(%{"error" => %{"message" => "no stub for #{path}"}})
+      {:ok, :missing} ->
+        conn |> put_status(404) |> Req.Test.json(%{"error" => %{"code" => "resource_missing"}})
+
+      {:ok, response} ->
+        Req.Test.json(conn, response)
+
+      :error ->
+        conn
+        |> put_status(404)
+        |> Req.Test.json(%{"error" => %{"message" => "no stub for #{path}"}})
     end
   end
 
   defp requests(stripe), do: Agent.get(stripe, & &1.requests)
 
   defp posts(stripe, path) do
-    for %{method: "POST", path: ^path} = request <- requests(stripe), do: {request.key, URI.decode_query(request.body)}
+    for %{method: "POST", path: ^path} = request <- requests(stripe),
+        do: {request.key, URI.decode_query(request.body)}
   end
 
   defp list(data), do: %{"object" => "list", "has_more" => false, "data" => data}
@@ -568,5 +800,4 @@ defmodule Portal.Ops.RegionTransfer.BillingTest do
 
     store
   end
-
 end

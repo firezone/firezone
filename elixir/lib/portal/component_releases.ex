@@ -63,12 +63,16 @@ defmodule Portal.ComponentReleases do
   end
 
   @doc "Pauses the rollout of the component's release. Does nothing if paused or at 100 percent."
-  @spec pause_rollout(ComponentRelease.component(), DateTime.t()) :: {:ok, ComponentRelease.t()} | {:error, :not_found}
-  def pause_rollout(component, now \\ DateTime.utc_now()), do: change_rollout(component, now, &pause/2)
+  @spec pause_rollout(ComponentRelease.component(), DateTime.t()) ::
+          {:ok, ComponentRelease.t()} | {:error, :not_found}
+  def pause_rollout(component, now \\ DateTime.utc_now()),
+    do: change_rollout(component, now, &pause/2)
 
   @doc "Resumes the paused rollout of the component's release. Does nothing if not paused."
-  @spec resume_rollout(ComponentRelease.component(), DateTime.t()) :: {:ok, ComponentRelease.t()} | {:error, :not_found}
-  def resume_rollout(component, now \\ DateTime.utc_now()), do: change_rollout(component, now, &resume/2)
+  @spec resume_rollout(ComponentRelease.component(), DateTime.t()) ::
+          {:ok, ComponentRelease.t()} | {:error, :not_found}
+  def resume_rollout(component, now \\ DateTime.utc_now()),
+    do: change_rollout(component, now, &resume/2)
 
   defp change_rollout(component, now, changes) do
     with %ComponentRelease{} = release <- get_release(component) || {:error, :not_found} do
@@ -107,11 +111,17 @@ defmodule Portal.ComponentReleases do
       %{day: nil, percent: 0, paused: paused}
     else
       day = div(DateTime.diff(until, started_at(release)), 86_400)
-      %{day: day, percent: Enum.at(@rollout_steps, day, List.last(@rollout_steps)), paused: paused}
+
+      %{
+        day: day,
+        percent: Enum.at(@rollout_steps, day, List.last(@rollout_steps)),
+        paused: paused
+      }
     end
   end
 
-  defp started_at(%ComponentRelease{} = release), do: release.rollout_started_at || release.available_since
+  defp started_at(%ComponentRelease{} = release),
+    do: release.rollout_started_at || release.available_since
 
   # A pause only counts from `available_since`.
   defp paused_since(%ComponentRelease{} = release),
@@ -125,7 +135,8 @@ defmodule Portal.ComponentReleases do
   The newest release for the client's platform, or with `released_before`,
   the newest one published at or before that moment.
   """
-  def client_version(%Device{type: type} = client, released_before \\ nil) when type != :gateway do
+  def client_version(%Device{type: type} = client, released_before \\ nil)
+      when type != :gateway do
     client
     |> get_component_type()
     |> component_version(released_before)
@@ -184,7 +195,9 @@ defmodule Portal.ComponentReleases do
   defp newest(releases, nil), do: releases |> Enum.map(&elem(&1, 0)) |> Enum.max(Version)
 
   defp newest(releases, %DateTime{} = released_before) do
-    case Enum.filter(releases, fn {_version, at} -> DateTime.compare(at, released_before) != :gt end) do
+    case Enum.filter(releases, fn {_version, at} ->
+           DateTime.compare(at, released_before) != :gt
+         end) do
       [] -> releases |> Enum.map(&elem(&1, 0)) |> Enum.min(Version)
       released -> newest(released, nil)
     end
