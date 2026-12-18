@@ -374,12 +374,13 @@ impl Io {
         &mut self,
         to: SocketAddr,
         from: SocketAddr,
+        max_len: dns_types::MaxUdpResponseLen,
         message: dns_types::Response,
     ) -> io::Result<()> {
         self.udp_dns_server
             .get_mut(&from)
             .ok_or(io::Error::other("No DNS server"))?
-            .send_response(to, message)
+            .send_response(to, max_len, message)
     }
 
     pub(crate) fn send_tcp_dns_response(

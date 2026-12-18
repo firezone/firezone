@@ -12,6 +12,12 @@ version = "wix3141rtm"
 asset_pattern = "wix314-binaries.zip"
 os = ["windows"]
 
+# Packages the `.msi` for Intune. It has no release assets, so it comes from the commit of v1.8.7.
+[tools."http:IntuneWinAppUtil"]
+version = "1.8.7"
+url = "https://raw.githubusercontent.com/microsoft/Microsoft-Win32-Content-Prep-Tool/1d6cfcbdf8c28edc596337031f74df951f38f718/IntuneWinAppUtil.exe"
+os = ["windows"]
+
 # Submits the winget manifests in `_winget.yml`.
 [tools."github:russellbanks/Komac"]
 version = "2.17.2"

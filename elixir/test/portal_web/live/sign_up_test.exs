@@ -412,6 +412,100 @@ defmodule PortalWeb.SignUpTest do
     end
   end
 
+  describe "Stripe plan at sign-up" do
+    setup do
+      email = "plan-#{System.unique_integer([:positive])}@example.com"
+      trial_end = System.os_time(:second) + 30 * 24 * 3600
+
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_plan", 1)
+      subscription = %{subscription | "status" => "trialing", "trial_end" => trial_end}
+
+      %{email: email, product: product, subscription: subscription, trial_end: trial_end}
+    end
+
+    test "inserts the account with the plan of its new subscription", %{conn: conn} = ctx do
+      Stripe.stub([
+        {"POST", "/v1/customers", 200, Stripe.customer_object("cus_plan", "Plan Corp", ctx.email)},
+        {"POST", "/v1/subscriptions", 200, ctx.subscription}
+        | Stripe.fetch_product_endpoint(ctx.product)
+      ])
+
+      account = sign_up_with_email(conn, ctx.email, "Plan Corp")
+
+      assert account.metadata.stripe.customer_id == "cus_plan"
+      assert account.metadata.stripe.billing_email == ctx.email
+      assert account.metadata.stripe.subscription_id == ctx.subscription["id"]
+      assert account.metadata.stripe.product_name == "Starter"
+      assert account.metadata.stripe.subscription_status == "trialing"
+      assert DateTime.to_unix(account.metadata.stripe.trial_ends_at) == ctx.trial_end
+      assert account.metadata.stripe.add_ons == []
+
+      assert account.limits.users_count == 6
+      assert account.limits.sites_count == 10
+      assert account.limits.service_accounts_count == 10
+      assert account.limits.account_admin_users_count == 1
+      assert is_nil(account.limits.monthly_active_users_count)
+      refute account.is_disabled
+    end
+
+    test "a subscription webhook after sign-up changes nothing", %{conn: conn} = ctx do
+      customer = Stripe.customer_object("cus_plan", "Plan Corp", ctx.email)
+
+      Stripe.stub([
+        {"POST", "/v1/customers", 200, customer},
+        {"POST", "/v1/subscriptions", 200, ctx.subscription}
+        | Stripe.fetch_product_endpoint(ctx.product)
+      ])
+
+      account = sign_up_with_email(conn, ctx.email, "Plan Corp")
+
+      customer = put_in(customer, ["metadata"], %{"account_id" => account.id})
+      event = Stripe.build_event("customer.subscription.created", ctx.subscription)
+
+      Stripe.stub(Stripe.fetch_customer_endpoint(customer) ++ Stripe.fetch_product_endpoint(ctx.product))
+
+      assert {:ok, _event} = Portal.Billing.EventHandler.handle_event(event)
+      assert Portal.Billing.Stripe.ProcessedEvents.event_processed?(event["id"])
+
+      updated = Portal.Repo.get!(Portal.Account, account.id)
+      assert updated.metadata == account.metadata
+      assert updated.limits == account.limits
+      assert updated.features == account.features
+      assert updated.is_disabled == account.is_disabled
+    end
+
+    test "still signs up when the plan cannot be built, leaving it to the webhook", %{conn: conn} = ctx do
+      Stripe.stub([
+        {"POST", "/v1/customers", 200, Stripe.customer_object("cus_plan", "Plan Corp", ctx.email)},
+        {"POST", "/v1/subscriptions", 200, ctx.subscription},
+        {"GET", "/v1/products/#{ctx.product["id"]}", 500, %{"error" => "Server error"}}
+      ])
+
+      {account, log} =
+        ExUnit.CaptureLog.with_log(fn -> sign_up_with_email(conn, ctx.email, "Plan Corp") end)
+
+      assert log =~ "Cannot apply Stripe subscription at sign-up; waiting for webhook"
+
+      assert account.metadata.stripe.customer_id == "cus_plan"
+      assert account.metadata.stripe.billing_email == ctx.email
+      assert account.metadata.stripe.subscription_id == ctx.subscription["id"]
+      assert is_nil(account.metadata.stripe.product_name)
+      assert is_nil(account.metadata.stripe.subscription_status)
+      assert is_nil(account.limits.users_count)
+    end
+
+    test "inserts the account with only the billing email when billing is disabled", %{conn: conn} = ctx do
+      Portal.Config.put_env_override(Portal.Billing, enabled: false)
+
+      account = sign_up_with_email(conn, ctx.email, "Plan Corp")
+
+      assert account.metadata.stripe.billing_email == ctx.email
+      assert is_nil(account.metadata.stripe.customer_id)
+      assert is_nil(account.metadata.stripe.subscription_id)
+      assert is_nil(account.metadata.stripe.product_name)
+    end
+  end
+
   describe "google action" do
     test "visiting without a Google session shows error state", %{conn: conn} do
       {:ok, _lv, html} = live(conn, ~p"/sign_up/google")
@@ -1506,6 +1600,21 @@ defmodule PortalWeb.SignUpTest do
   end
   # Submits the identity form, which the LiveView validates before the browser posts it to
   # PortalWeb.SignUpController.
+  defp sign_up_with_email(conn, email, account_name) do
+    conn = with_email_identity(conn, email: email)
+    {:ok, lv, _html} = live(conn, ~p"/sign_up/email")
+
+    conn =
+      submit_identity_form(lv, conn, "email", %{
+        account: %{name: account_name},
+        actor: %{name: "Plan Admin"},
+        sign_up_survey: @survey
+      })
+
+    assert redirected_to(conn) =~ "/sites"
+    Portal.Repo.get_by!(Portal.Account, name: account_name)
+  end
+
   defp submit_identity_form(lv, conn, provider, registration) do
     form = form(lv, "##{provider}-sign-up-form", registration: registration)
     render_submit(form)

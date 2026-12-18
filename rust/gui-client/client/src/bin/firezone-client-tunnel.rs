@@ -26,6 +26,10 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
+    if cli.debug_update_check {
+        service::enable_debug_update_check();
+    }
+
     match cli.command {
         Cmd::Install => service::install(),
         Cmd::Run => service::run(cli.log_dir, cli.dns_control),
@@ -56,6 +60,11 @@ pub struct Cli {
     #[cfg(target_os = "macos")]
     #[arg(long, env = "FIREZONE_DNS_CONTROL", default_value = "none")]
     dns_control: DnsControlMethod,
+
+    /// Pretend to be version 1.0.0, check for updates right away and every 30 seconds,
+    /// and install a downloaded update at startup regardless of uptime.
+    #[arg(long, hide = true)]
+    debug_update_check: bool,
 
     /// File logging directory. Should be a path that's writeable by the current user.
     #[arg(short, long, env = "LOG_DIR")]

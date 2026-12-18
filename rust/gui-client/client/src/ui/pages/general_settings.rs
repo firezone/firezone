@@ -204,6 +204,21 @@ impl Component for GeneralSettings {
                 },
             ),
         ];
+        let updates = saved.install_updates.map(|install_updates| {
+            section(
+                "Updates",
+                card([toggle_row(
+                    "Install updates automatically",
+                    install_updates,
+                    saved.install_updates_is_managed,
+                    |value| ClientSettingsForm {
+                        install_updates: Some(value),
+                        ..Default::default()
+                    },
+                )]),
+                saved.install_updates_is_managed.then(managed_notice),
+            )
+        });
         let any_managed = saved.account_slug_is_managed
             || urls_managed
             || saved.start_on_login_is_managed
@@ -228,6 +243,7 @@ impl Component for GeneralSettings {
                         card(startup),
                         any_managed.then(managed_notice),
                     ))
+                    .maybe_child(updates)
                     .child(
                         rect()
                             .width(Size::fill())
@@ -273,6 +289,8 @@ fn not_loaded() -> GeneralSettingsViewModel {
         auth_url_is_managed: false,
         api_url: String::new(),
         api_url_is_managed: false,
+        install_updates: None,
+        install_updates_is_managed: false,
         custom_auth_url: String::new(),
         custom_api_url: String::new(),
         signed_in_with: None,

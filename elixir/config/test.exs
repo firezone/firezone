@@ -296,18 +296,17 @@ config :portal, :gateway_session_queue, enabled: false
 config :portal, :policy_authorization_queue, enabled: false
 config :portal, :revocation_endpoint_queue, enabled: false
 
-config :portal, Portal.OSReleases, reload_every: false
-
 config :portal, Portal.OSReleases.Sync,
   req_opts: [
     plug: {Req.Test, Portal.OSReleases.Sync},
     retry: false
   ]
 
-config :portal, Portal.ComponentVersions,
-  fetch_from_url: false,
+config :portal, Portal.TableCache, enabled: false
+
+config :portal, Portal.ComponentReleases,
   req_opts: [
-    plug: {Req.Test, Portal.ComponentVersions},
+    plug: {Req.Test, Portal.ComponentReleases},
     retry: false
   ],
   versions: [

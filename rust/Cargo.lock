@@ -2484,6 +2484,7 @@ dependencies = [
  "domain",
  "hex-literal",
  "http",
+ "ip-packet",
  "serde",
  "thiserror 2.0.21",
  "tracing",
@@ -3050,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "firezone-headless-client"
-version = "1.6.0"
+version = "1.5.18"
 dependencies = [
  "anyhow-ext",
  "async-runtime",
@@ -6460,6 +6461,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "derive_more",
+ "fast-random-state",
+ "ip-packet",
  "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",

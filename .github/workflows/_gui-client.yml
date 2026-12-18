@@ -137,6 +137,21 @@ jobs:
         working-directory: ./rust
         run: dbus-run-session -- cargo run -p gui-smoke-test -- tray-screenshot --submenu "Lab hardware" --output gui-client/screenshots/gnome-tray-menu-device-pool-light.png
         timeout-minutes: 5
+      # Last, because it leaves the latest release installed and its Tunnel service running.
+      - name: Tunnel service installs the latest release
+        if: runner.os == 'Windows'
+        working-directory: ./rust
+        run: cargo run -p gui-smoke-test -- installs-update
+        timeout-minutes: 15
+      - name: Dump the update logs
+        if: failure() && runner.os == 'Windows'
+        run: |
+          Get-Content "$env:TEMP\firezone-installs-update-download.log" -ErrorAction Continue
+          Get-Content "$env:TEMP\firezone-installs-update-install.log" -ErrorAction Continue
+          Get-Content "$env:ProgramData\dev.firezone.client\data\logs\msiexec.*.log" -ErrorAction Continue
+          Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" | Format-List ProcessId, ParentProcessId, CreationDate, CommandLine
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='MsiInstaller'} -MaxEvents 30 -ErrorAction Continue | Format-List TimeCreated, Id, Message
+        shell: pwsh
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ always() && (steps.windows-tray.outcome == 'success' || steps.windows-tray-device-pool.outcome == 'success' || steps.gnome-tray.outcome == 'success' || steps.gnome-tray-device-pool.outcome == 'success') }}
         with:
@@ -355,6 +370,106 @@ jobs:
             --file "${{ env.BINARY_DEST_PATH }}.rpm" \
             --overwrite true \
             --no-progress
+
+  # One package for both architectures, so Intune needs a single app per release.
+  package-intune:
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write # for attaching the package to the release
+      id-token: write # OIDC auth
+      security-events: write # for Trivy SARIF upload in setup-mise
+    env:
+      # mark:next-gui-version
+      FIREZONE_GUI_VERSION: 1.5.24
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}_*-msi
+          merge-multiple: true
+          path: ${{ runner.temp }}/msi
+      - uses: $/.github/actions/setup-mise
+        with:
+          install_args: --cd rust/gui-client
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MISE_ENABLE_TOOLS: http:IntuneWinAppUtil
+      - name: Stage package content
+        shell: pwsh
+        run: |
+          $staging = New-Item -ItemType Directory "$env:RUNNER_TEMP\intune"
+          $msi = "$env:RUNNER_TEMP\msi\firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION"
+          Copy-Item "${msi}_x86_64.msi" "$staging\firezone-x64.msi"
+          Copy-Item "${msi}_aarch64.msi" "$staging\firezone-arm64.msi"
+          Copy-Item intune\install.cmd, intune\uninstall.cmd $staging
+      # Intune runs the commands from a 32-bit process, so this does too.
+      - name: Test install.cmd and uninstall.cmd
+        shell: pwsh
+        run: |
+          $cmd = "$env:SystemRoot\SysWOW64\cmd.exe"
+          $exe = "$env:ProgramFiles\Firezone\Firezone.exe"
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd"
+          if ($LASTEXITCODE -ne 87) { throw "install.cmd without arguments exited with $LASTEXITCODE" }
+          if (Test-Path $exe) { throw "install.cmd without arguments installed $exe" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /autoupdates /managedupdates
+          if ($LASTEXITCODE -ne 87) { throw "install.cmd with both switches exited with $LASTEXITCODE" }
+          if (Test-Path $exe) { throw "install.cmd with both switches installed $exe" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /autoupdates
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd /autoupdates exited with $LASTEXITCODE" }
+          if (-not (Test-Path $exe)) { throw "$exe is missing after install.cmd /autoupdates" }
+          $policy = "HKLM:\Software\Policies\Firezone"
+          if ((Get-ItemProperty $policy).checkForUpdates -ne 1) { throw "checkForUpdates is not 1 after install.cmd /autoupdates" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\uninstall.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited with $LASTEXITCODE" }
+          if (Test-Path $exe) { throw "$exe is still present after uninstall.cmd" }
+          if ($null -ne (Get-ItemProperty $policy -ErrorAction SilentlyContinue).checkForUpdates) { throw "checkForUpdates is still set after uninstall.cmd" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\install.cmd" /managedupdates
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd /managedupdates exited with $LASTEXITCODE" }
+          if ((Get-ItemProperty $policy).checkForUpdates -ne 0) { throw "checkForUpdates is not 0 after install.cmd /managedupdates" }
+          & $cmd /c "$env:RUNNER_TEMP\intune\uninstall.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "uninstall.cmd exited with $LASTEXITCODE" }
+          if ($null -ne (Get-ItemProperty $policy -ErrorAction SilentlyContinue).checkForUpdates) { throw "checkForUpdates is still set after uninstall.cmd" }
+      - name: Package for Intune
+        shell: pwsh
+        run: |
+          mise exec -- IntuneWinAppUtil -c "$env:RUNNER_TEMP\intune" -s install.cmd -o $env:RUNNER_TEMP -q
+          if ($LASTEXITCODE -ne 0) { throw "IntuneWinAppUtil.exe exited with $LASTEXITCODE" }
+          $package = "$PWD\firezone-client-gui-windows_$env:FIREZONE_GUI_VERSION.intunewin"
+          Move-Item "$env:RUNNER_TEMP\install.intunewin" $package
+          # Intune prefills the app's name and description from this, which defaults to the setup file's name.
+          Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::Open($package, 'Update')
+          try {
+            $path = 'IntuneWinPackage/Metadata/Detection.xml'
+            $entry = $zip.GetEntry($path)
+            $reader = [System.IO.StreamReader]::new($entry.Open())
+            $xml = [xml]$reader.ReadToEnd()
+            $reader.Close()
+            if ($xml.ApplicationInfo.Name -ne 'install.cmd') { throw "Unexpected name in Detection.xml: $($xml.ApplicationInfo.Name)" }
+            $xml.ApplicationInfo.Name = 'Firezone'
+            $entry.Delete()
+            $writer = $zip.CreateEntry($path).Open()
+            $xml.Save($writer)
+            $writer.Close()
+          } finally {
+            $zip.Dispose()
+          }
+      - name: Upload Intune package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}-intunewin
+          path: rust/gui-client/firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}.intunewin
+          if-no-files-found: error
+      - name: Upload Release Assets
+        if: "${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_NAME: gui-client-${{ env.FIREZONE_GUI_VERSION }}
+          ARTIFACT_PATH: firezone-client-gui-windows_${{ env.FIREZONE_GUI_VERSION }}.intunewin
+        shell: bash
+        run: ../../scripts/upload/github-release.sh
 
   install-windows:
     name: install-${{ matrix.runs-on }}

@@ -7,7 +7,8 @@
 #[cfg(target_os = "windows")]
 mod mdm_migration;
 mod ui;
-pub mod updates;
+#[cfg(target_os = "windows")]
+mod updates;
 mod uptime;
 mod view;
 

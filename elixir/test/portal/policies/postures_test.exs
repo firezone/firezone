@@ -28,7 +28,7 @@ defmodule Portal.Policies.PosturesTest do
 
   describe "cast/1 grammar" do
     test "@latest is only for the Client version" do
-      assert %Postures{expr: %Leaf{parsed: :latest}} =
+      assert %Postures{expr: %Leaf{parsed: {:latest, 0}}} =
                cast!(%{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest"})
 
       assert cast_error(%{"field" => "intune.os_version", "op" => "gte", "value" => "@latest"}) =~
@@ -36,6 +36,21 @@ defmodule Portal.Policies.PosturesTest do
 
       assert cast_error(%{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@newest"}) =~
                "value: unknown macro @newest"
+    end
+
+    test "@latest-Nd takes from 0 to 90 days" do
+      for {value, days} <- [{"@latest-0d", 0}, {"@latest-7d", 7}, {"@latest-90d", 90}] do
+        assert %Postures{expr: %Leaf{parsed: {:latest, ^days}, value: ^value}} =
+                 cast!(%{"field" => "firezone.last_seen_version", "op" => "gte", "value" => value})
+      end
+
+      for value <- ["@latest-91d", "@latest-100d", "@latest-7", "@latest-d", "@latest-7h", "@latest-+7d", "@latest7d"] do
+        assert cast_error(%{"field" => "firezone.last_seen_version", "op" => "gte", "value" => value}) =~
+                 "value: unknown macro #{value}"
+      end
+
+      assert cast_error(%{"field" => "intune.os_version", "op" => "gte", "value" => "@latest-7d"}) =~
+               "value: unknown macro @latest-7d"
     end
 
     test "nil and an existing tree pass through" do

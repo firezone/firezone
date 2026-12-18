@@ -5,11 +5,13 @@
 //! Individual data points are differentiated through attributes instead.
 
 mod dropped_packets;
+mod flow_handshakes;
 mod packet_count;
 
 pub use dropped_packets::{
     Direction, DropReason, DroppedPacket, DroppedPackets, Interface, Transport,
 };
+pub use flow_handshakes::FlowHandshakes;
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
@@ -320,6 +322,20 @@ pub fn dns_lookup_duration() -> Histogram<f64> {
         .with_unit("s")
         .with_boundaries(vec![
             0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
+        ])
+        .build()
+}
+
+/// Time between two answers the DNS cache served for the same name and type, as a fraction of the entry's TTL.
+///
+/// A re-query burst suggests that whatever answer we sent back to the caller was not accepted.
+pub fn dns_cache_requery_interval() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.dns.cache.requery.interval")
+        .with_description("Time since a cached answer was last served, as a fraction of its TTL.")
+        .with_unit("1")
+        .with_boundaries(vec![
+            0.00001, 0.0001, 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0,
         ])
         .build()
 }

@@ -485,6 +485,8 @@ fn general_settings() -> GeneralSettingsViewModel {
         auth_url_is_managed: false,
         api_url: "wss://api.firezone.dev/".to_owned(),
         api_url_is_managed: false,
+        install_updates: None,
+        install_updates_is_managed: false,
         custom_auth_url: "https://app.firezone.dev/".to_owned(),
         custom_api_url: "wss://api.firezone.dev/".to_owned(),
         signed_in_with: None,

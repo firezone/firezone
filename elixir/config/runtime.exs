@@ -457,6 +457,9 @@ if config_env() == :prod do
     # Refresh the operating system release feeds daily
     {"30 4 * * *", Portal.OSReleases.Sync},
 
+    # Refresh the Firezone component versions every 5 minutes
+    {"*/5 * * * *", Portal.ComponentReleases.Sync},
+
     # Delete expired tokens every 5 minutes
     {"*/5 * * * *", Portal.Workers.DeleteExpiredClientTokens},
 

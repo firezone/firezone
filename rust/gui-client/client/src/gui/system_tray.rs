@@ -11,8 +11,6 @@ use std::collections::HashSet;
 use tunnel_proto::dns::DEVICE_DOMAIN;
 use url::Url;
 
-use crate::updates::Release;
-
 /// `builder::Icon` is the icon shown *inside* a menu item (e.g. Site status),
 /// distinct from the tray `Icon` defined in this module.
 pub(crate) use builder::Icon as MenuItemIcon;
@@ -66,7 +64,6 @@ const LOGO_BASE: &[u8] = include_bytes!("../../icons/tray/Logo.png");
 const LOGO_GREY_BASE: &[u8] = include_bytes!("../../icons/tray/Logo grey.png");
 const BUSY_LAYER: &[u8] = include_bytes!("../../icons/tray/Busy layer.png");
 const SIGNED_OUT_LAYER: &[u8] = include_bytes!("../../icons/tray/Signed out layer.png");
-const UPDATE_READY_LAYER: &[u8] = include_bytes!("../../icons/tray/Update ready layer.png");
 
 const QUIT_TEXT_SIGNED_OUT: &str = "Quit Firezone";
 
@@ -99,37 +96,31 @@ const TOOLTIP: &str = "Firezone";
 ///
 /// Shared by both tray backends.
 pub(crate) fn compose_icon(that: &Icon) -> Image {
-    let layers = match that.base {
-        IconBase::Busy => &[LOGO_GREY_BASE, BUSY_LAYER][..],
-        IconBase::SignedIn => &[LOGO_BASE][..],
-        IconBase::SignedOut => &[LOGO_GREY_BASE, SIGNED_OUT_LAYER][..],
+    let layers = match that {
+        Icon::Busy => &[LOGO_GREY_BASE, BUSY_LAYER][..],
+        Icon::SignedIn => &[LOGO_BASE][..],
+        Icon::SignedOut => &[LOGO_GREY_BASE, SIGNED_OUT_LAYER][..],
     }
     .iter()
-    .copied()
-    .chain(that.update_ready.then_some(UPDATE_READY_LAYER));
+    .copied();
     compositor::compose(layers).expect("PNG decoding should always succeed for baked-in PNGs")
 }
 
 /// Maps an [`AppState`] to the tray [`Icon`] that represents it.
 pub(crate) fn icon_from_state(state: &AppState) -> Icon {
-    let base = match &state.connlib {
+    match &state.connlib {
         ConnlibState::Loading
         | ConnlibState::Quitting
         | ConnlibState::WaitingForBrowser
         | ConnlibState::WaitingForPortal
-        | ConnlibState::WaitingForTunnel => IconBase::Busy,
-        ConnlibState::SignedOut => IconBase::SignedOut,
-        ConnlibState::SignedIn { .. } => IconBase::SignedIn,
-    };
-    Icon {
-        base,
-        update_ready: state.release.is_some(),
+        | ConnlibState::WaitingForTunnel => Icon::Busy,
+        ConnlibState::SignedOut => Icon::SignedOut,
+        ConnlibState::SignedIn { .. } => Icon::SignedIn,
     }
 }
 
 pub struct AppState {
     pub connlib: ConnlibState,
-    pub release: Option<Release>,
     pub hide_admin_portal_menu_item: bool,
     pub support_url: Option<Url>,
 }
@@ -138,7 +129,6 @@ impl Default for AppState {
     fn default() -> AppState {
         AppState {
             connlib: ConnlibState::Loading,
-            release: None,
             hide_admin_portal_menu_item: false,
             support_url: None,
         }
@@ -166,7 +156,6 @@ impl AppState {
             ConnlibState::WaitingForTunnel => signing_in("Raising tunnel..."),
         };
         menu.add_bottom_section(
-            self.release,
             quit_text,
             !self.hide_admin_portal_menu_item,
             self.support_url,
@@ -248,35 +237,18 @@ impl SignedIn {
     }
 }
 
-#[derive(Clone, PartialEq)]
-pub struct Icon {
-    pub base: IconBase,
-    pub update_ready: bool,
-}
-
-/// Generic icon for unusual terminating cases like if the Tunnel service stops running
-pub(crate) fn icon_terminating() -> Icon {
-    Icon {
-        base: IconBase::SignedOut,
-        update_ready: false,
-    }
-}
-
-#[derive(Clone, PartialEq)]
-pub enum IconBase {
+#[derive(Clone, Default, PartialEq)]
+pub enum Icon {
     /// Must be equivalent to the default app icon, since we assume this is set when we start
+    #[default]
     Busy,
     SignedIn,
     SignedOut,
 }
 
-impl Default for Icon {
-    fn default() -> Self {
-        Self {
-            base: IconBase::Busy,
-            update_ready: false,
-        }
-    }
+/// Generic icon for unusual terminating cases like if the Tunnel service stops running
+pub(crate) fn icon_terminating() -> Icon {
+    Icon::SignedOut
 }
 
 fn signed_in(signed_in: &SignedIn) -> Menu {
@@ -410,18 +382,11 @@ impl Menu {
     /// Appends things that always show, like About, Settings, Help, Quit, etc.
     pub(crate) fn add_bottom_section(
         mut self,
-        release: Option<Release>,
         quit_text: &str,
         show_admin_portal_url: bool,
         support_url: Option<Url>,
     ) -> Self {
         self = self.separator();
-        if let Some(release) = release {
-            self = self.item(
-                Event::Url(release.download_url),
-                format!("Download Firezone {}...", release.version),
-            )
-        }
 
         let mut item = self.item(Event::ShowWindow(Window::About), "About Firezone");
 
@@ -489,7 +454,6 @@ mod tests {
                 resources,
                 internet_resource_enabled,
             }),
-            release: None,
             hide_admin_portal_menu_item: false,
             support_url: None,
         }
@@ -610,7 +574,7 @@ mod tests {
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(RESOURCES)
-            .add_bottom_section(None, DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
+            .add_bottom_section(DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
 
         assert_eq!(
             actual,
@@ -630,7 +594,7 @@ mod tests {
             .item(Event::SignOut, SIGN_OUT)
             .separator()
             .disabled(RESOURCES)
-            .add_bottom_section(None, DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
+            .add_bottom_section(DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
 
         assert_eq!(
             actual,
@@ -703,7 +667,7 @@ mod tests {
                     .copyable("test")
                     .copyable_with_icon(ALL_GATEWAYS_OFFLINE, MenuItemIcon::Red),
             )
-            .add_bottom_section(None, DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
+            .add_bottom_section(DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
 
         assert_eq!(
             actual,
@@ -787,7 +751,7 @@ mod tests {
                         .copyable_with_icon(NO_ACTIVITY, MenuItemIcon::Grey),
                 ),
             )
-            .add_bottom_section(None, DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
+            .add_bottom_section(DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
 
         assert_eq!(
             actual,
@@ -869,7 +833,7 @@ mod tests {
                     .copyable("test")
                     .copyable_with_icon(ALL_GATEWAYS_OFFLINE, MenuItemIcon::Red),
             )
-            .add_bottom_section(None, DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
+            .add_bottom_section(DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
 
         assert_eq!(
             actual,
@@ -932,7 +896,7 @@ mod tests {
                 ),
             )
             .add_submenu("QA Pool", Menu::default().disabled(NO_CONNECTED_DEVICES))
-            .add_bottom_section(None, DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
+            .add_bottom_section(DISCONNECT_AND_QUIT, true, None); // Skip testing the bottom section, it's simple
 
         assert_eq!(
             actual,

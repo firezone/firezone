@@ -1259,6 +1259,8 @@ defmodule PortalWeb.SignUp do
     |> put_change(:key, Portal.Account.new_key())
     |> put_default_config()
     |> cast_embed(:metadata)
+    |> cast_embed(:limits)
+    |> cast_embed(:features)
     |> validate_required([:name, :legal_name, :slug, :key])
     |> Portal.Account.changeset()
   end
@@ -1325,7 +1327,7 @@ defmodule PortalWeb.SignUp do
            registration.account.name,
            registration.email
          ) do
-      {:ok, stripe_info} ->
+      {:ok, billing_attrs} ->
         changeset_fns = %{
           account: &create_account_changeset/1,
           everyone_group: &create_everyone_group_changeset/1,
@@ -1341,7 +1343,7 @@ defmodule PortalWeb.SignUp do
         Database.register_account(
           registration,
           account_id,
-          stripe_info,
+          billing_attrs,
           changeset_fns,
           user_agent,
           real_ip
@@ -1705,28 +1707,26 @@ defmodule PortalWeb.SignUp do
 
     # OTP 28 dialyzer is stricter about opaque types (MapSet) inside Ecto.Multi
     @dialyzer {:no_opaque, [register_account: 6, create_provider: 4]}
-    @spec register_account(any(), String.t(), any(), map(), any(), any()) ::
+    @spec register_account(any(), String.t(), map(), map(), any(), any()) ::
             {:ok, map()} | {:error, atom(), any(), map()}
     def register_account(
           registration,
           account_id,
-          stripe_info,
+          billing_attrs,
           changeset_fns,
           user_agent,
           real_ip
         ) do
-      stripe_metadata = stripe_info || %{billing_email: registration.email}
+      {metadata, billing_attrs} = Map.pop(billing_attrs, :metadata, %{})
 
       Ecto.Multi.new()
       |> Ecto.Multi.run(:account, fn _repo, _changes ->
-        attrs = %{
-          id: account_id,
-          name: registration.account.name,
-          metadata: %{
-            stripe: stripe_metadata,
-            marketing_attribution: registration[:marketing_attribution]
-          }
-        }
+        attrs =
+          Map.merge(billing_attrs, %{
+            id: account_id,
+            name: registration.account.name,
+            metadata: Map.put(metadata, :marketing_attribution, registration[:marketing_attribution])
+          })
 
         insert_account_with_key_retry(attrs, changeset_fns.account)
       end)

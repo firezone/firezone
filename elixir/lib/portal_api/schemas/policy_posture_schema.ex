@@ -76,7 +76,7 @@ defmodule PortalAPI.Schemas.Policy.PostureLeaf do
     boolean: %Schema{type: :boolean},
     integer: %Schema{type: :integer},
     float: %Schema{type: :number},
-    version: %Schema{type: :string, maxLength: 1024, description: "Segment-wise version, or @latest for firezone.last_seen_version only"},
+    version: %Schema{type: :string, maxLength: 1024, description: "Segment-wise version, or @latest or @latest-Nd (N from 0 to 90) for firezone.last_seen_version only"},
     datetime: %Schema{type: :string, format: :"date-time", maxLength: 1024},
     string_array: @string
   }
@@ -141,7 +141,7 @@ defmodule PortalAPI.Schemas.Policy.PostureLeaf do
     Value length limits are enforced in bytes by the policy parser, including
     each string in a list. The parser additionally checks regex syntax,
     versions, CIDR address families, positive durations, and the `@latest`
-    macro. See PolicyPostureNode for platform and missing-data semantics.
+    and `@latest-Nd` macros. See PolicyPostureNode for platform and missing-data semantics.
     """,
     type: :object,
     oneOf: @variants,

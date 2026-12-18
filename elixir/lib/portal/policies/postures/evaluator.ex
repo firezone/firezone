@@ -12,7 +12,7 @@ defmodule Portal.Policies.Postures.Evaluator do
   holding, which the caller folds into the authorization's expiry.
   """
 
-  alias Portal.{ComponentVersions, Device}
+  alias Portal.{ComponentReleases, Device}
   alias Portal.Policies.Postures
   alias Portal.Policies.Postures.{And, Fields, Leaf, Not, Or}
 
@@ -119,7 +119,7 @@ defmodule Portal.Policies.Postures.Evaluator do
 
   defp evaluate_node(%Leaf{provider: :firezone} = leaf, device, now) do
     leaf
-    |> resolve_macro(device)
+    |> resolve_macro(device, now)
     |> evaluate_leaf(field_value(leaf.field, device, device), now)
   end
 
@@ -173,15 +173,17 @@ defmodule Portal.Policies.Postures.Evaluator do
   defp earliest(other, nil), do: other
   defp earliest(left, right), do: Enum.min([left, right], DateTime)
 
-  defp resolve_macro(%Leaf{parsed: :latest} = leaf, %Device{type: :gateway}) do
-    %{leaf | parsed: Postures.parse_version(ComponentVersions.gateway_version())}
+  defp resolve_macro(%Leaf{parsed: {:latest, days}} = leaf, device, now) do
+    released_before = DateTime.add(now, -days, :day)
+    %{leaf | parsed: Postures.parse_version(latest_version(device, released_before))}
   end
 
-  defp resolve_macro(%Leaf{parsed: :latest} = leaf, device) do
-    %{leaf | parsed: Postures.parse_version(ComponentVersions.client_version(device))}
-  end
+  defp resolve_macro(leaf, _device, _now), do: leaf
 
-  defp resolve_macro(leaf, _device), do: leaf
+  defp latest_version(%Device{type: :gateway}, released_before),
+    do: ComponentReleases.component_version(:gateway, released_before)
+
+  defp latest_version(device, released_before), do: ComponentReleases.client_version(device, released_before)
 
   defp field_value(:enrolled, row, _device), do: not is_nil(row)
   defp field_value(:os_up_to_date, nil, _device), do: nil

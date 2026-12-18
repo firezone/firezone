@@ -97,7 +97,7 @@ fn handle(request: Request<Incoming>, answer: Ipv4Addr) -> Response<Full<Bytes>>
     let message = ResponseBuilder::for_query(&query, ResponseCode::NOERROR)
         .with_records(record)
         .build()
-        .into_bytes(u16::MAX);
+        .into_tcp_bytes();
 
     let mut response = Response::new(Full::new(Bytes::from(message)));
     response.headers_mut().insert(
