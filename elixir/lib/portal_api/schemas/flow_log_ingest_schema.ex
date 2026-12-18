@@ -72,6 +72,7 @@ defmodule PortalAPI.Schemas.FlowLogIngest do
         outers: %Schema{
           type: :array,
           minItems: 1,
+          maxItems: 16,
           description: "Ordered outer transport paths accumulated over the flow's lifetime.",
           items: @outer
         },
