@@ -218,6 +218,7 @@ config :portal, Portal.Changes.Consumer,
     relay_tokens
     portal_sessions
     trust_anchor_certificates
+    component_releases
   ],
   # Allow up to 60 seconds of lag before alerting
   warning_threshold: :timer.seconds(60),

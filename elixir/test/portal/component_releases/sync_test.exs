@@ -54,7 +54,7 @@ defmodule Portal.ComponentReleases.SyncTest do
            }
   end
 
-  test "stores the time GitHub published each release" do
+  test "stores the time each release was published" do
     stub_releases([
       release("gateway-1.4.18", published_at: "2026-12-01T10:00:00Z"),
       release("gateway-1.4.19", published_at: "2026-12-08T12:30:00Z")
@@ -81,7 +81,7 @@ defmodule Portal.ComponentReleases.SyncTest do
     assert versions() == %{gateway: ["1.4.18", "1.4.19"], gui: ["1.5.8", "1.5.9"]}
   end
 
-  test "keeps the stored releases when GitHub fails" do
+  test "keeps the stored releases when the fetch fails" do
     stub_releases([release("gateway-1.4.18")])
     assert :ok = perform_job(ComponentReleases.Sync, %{})
 

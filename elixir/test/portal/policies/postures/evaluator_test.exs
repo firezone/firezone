@@ -1,5 +1,5 @@
 defmodule Portal.Policies.Postures.EvaluatorTest do
-  use ExUnit.Case, async: true
+  use Portal.DataCase, async: true
 
   alias Portal.Device
   alias Portal.Policies.Postures
