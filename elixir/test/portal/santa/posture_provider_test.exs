@@ -30,7 +30,11 @@ defmodule Portal.Santa.PostureProviderTest do
       |> PostureProvider.changeset()
 
     refute changeset.valid?
-    assert "must be a Workshop tenant URL, such as https://acme.workshop.cloud" in errors_on(changeset).api_url
+
+    assert "must be a Workshop tenant URL, such as https://acme.workshop.cloud" in errors_on(
+             changeset
+           ).api_url
+
     assert "must be a Workshop API key beginning with npsws_sk_" in errors_on(changeset).api_key
   end
 end

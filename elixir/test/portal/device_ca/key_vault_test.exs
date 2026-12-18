@@ -29,14 +29,22 @@ defmodule Portal.DeviceCA.KeyVaultTest do
     %{public_key: {{:ECPoint, point}, parameters}, private_key: private_key}
   end
 
-  test "creates a CA whose key stays in the vault", %{public_key: public_key, private_key: private_key} do
+  test "creates a CA whose key stays in the vault", %{
+    public_key: public_key,
+    private_key: private_key
+  } do
     account = account_fixture()
     key_id = "#{@vault_url}/keys/device-ca-#{account.id}/v1"
     test_pid = self()
 
     Req.Test.stub(DeviceCA.KeyVault, fn conn ->
       {:ok, body, conn} = read_body(conn)
-      send(test_pid, {conn.method, conn.request_path, Jason.decode!(body), get_req_header(conn, "authorization")})
+
+      send(
+        test_pid,
+        {conn.method, conn.request_path, Jason.decode!(body),
+         get_req_header(conn, "authorization")}
+      )
 
       case conn.request_path do
         "/keys/device-ca-" <> _rest = path ->
@@ -46,7 +54,11 @@ defmodule Portal.DeviceCA.KeyVaultTest do
             })
           else
             digest = Base.url_decode64!(Jason.decode!(body)["value"], padding: false)
-            Req.Test.json(conn, %{"kid" => key_id, "value" => b64(raw_signature(digest, private_key))})
+
+            Req.Test.json(conn, %{
+              "kid" => key_id,
+              "value" => b64(raw_signature(digest, private_key))
+            })
           end
       end
     end)
@@ -67,7 +79,10 @@ defmodule Portal.DeviceCA.KeyVaultTest do
     assert_received {"POST", ^sign_path, %{"alg" => "ES384"}, ["Bearer vault-token"]}
   end
 
-  test "deletes the new key when the account is gone", %{public_key: public_key, private_key: private_key} do
+  test "deletes the new key when the account is gone", %{
+    public_key: public_key,
+    private_key: private_key
+  } do
     account_id = Ecto.UUID.generate()
     key_id = "#{@vault_url}/keys/device-ca-#{account_id}/v1"
     test_pid = self()
@@ -85,7 +100,11 @@ defmodule Portal.DeviceCA.KeyVaultTest do
 
         true ->
           digest = Base.url_decode64!(Jason.decode!(body)["value"], padding: false)
-          Req.Test.json(conn, %{"kid" => key_id, "value" => b64(raw_signature(digest, private_key))})
+
+          Req.Test.json(conn, %{
+            "kid" => key_id,
+            "value" => b64(raw_signature(digest, private_key))
+          })
       end
     end)
 
@@ -126,7 +145,10 @@ defmodule Portal.DeviceCA.KeyVaultTest do
 
     log =
       capture_log(fn ->
-        assert DeviceCA.KeyVault.sign(%{key_id: "#{@vault_url}/keys/a/1"}, :crypto.hash(:sha384, "")) ==
+        assert DeviceCA.KeyVault.sign(
+                 %{key_id: "#{@vault_url}/keys/a/1"},
+                 :crypto.hash(:sha384, "")
+               ) ==
                  {:error, :throttled}
       end)
 
@@ -136,7 +158,9 @@ defmodule Portal.DeviceCA.KeyVaultTest do
   end
 
   test "signs again at once when the pooled connection was already closed" do
-    {:ECPrivateKey, _, _, _, _, _} = private_key = :public_key.generate_key({:namedCurve, :secp384r1})
+    {:ECPrivateKey, _, _, _, _, _} =
+      private_key = :public_key.generate_key({:namedCurve, :secp384r1})
+
     digest = :crypto.hash(:sha384, "tbs")
     test_pid = self()
     Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [retry: :transient])
@@ -160,7 +184,10 @@ defmodule Portal.DeviceCA.KeyVaultTest do
 
   test "reaches the vault at a private address" do
     Portal.Config.delete_env_override(:portal, DeviceCA.KeyVault, [:req_opts, :plug])
-    Portal.Config.merge_env_override(DeviceCA.KeyVault, req_opts: [adapter: __MODULE__.OptionsAdapter])
+
+    Portal.Config.merge_env_override(DeviceCA.KeyVault,
+      req_opts: [adapter: __MODULE__.OptionsAdapter]
+    )
 
     assert DeviceCA.delete_key(Ecto.UUID.generate()) == :ok
     assert_received {:allow_private_ips, true}
@@ -169,7 +196,10 @@ defmodule Portal.DeviceCA.KeyVaultTest do
   test "never sends the token outside the vault" do
     Req.Test.stub(DeviceCA.KeyVault, fn _conn -> flunk("unexpected request") end)
 
-    assert DeviceCA.KeyVault.sign(%{key_id: "https://other.example.test/keys/a/1"}, :crypto.hash(:sha384, "")) ==
+    assert DeviceCA.KeyVault.sign(
+             %{key_id: "https://other.example.test/keys/a/1"},
+             :crypto.hash(:sha384, "")
+           ) ==
              {:error, :key_outside_vault}
   end
 
@@ -198,7 +228,8 @@ defmodule Portal.DeviceCA.KeyVaultTest do
 
   defp b64(value), do: Base.url_encode64(value, padding: false)
 
-  defp public_key_of({:ECPrivateKey, _, _, parameters, point, _}), do: {{:ECPoint, point}, parameters}
+  defp public_key_of({:ECPrivateKey, _, _, parameters, point, _}),
+    do: {{:ECPoint, point}, parameters}
 
   defp jwk(key_id, {{:ECPoint, <<4, x::binary-size(48), y::binary-size(48)>>}, _parameters}),
     do: %{"kid" => key_id, "kty" => "EC", "crv" => "P-384", "x" => b64(x), "y" => b64(y)}
@@ -206,7 +237,10 @@ defmodule Portal.DeviceCA.KeyVaultTest do
   # The vault returns r and s side by side, not DER encoded.
   defp raw_signature(digest, private_key) do
     {:"ECDSA-Sig-Value", r, s} =
-      :public_key.der_decode(:"ECDSA-Sig-Value", :public_key.sign({:digest, digest}, :sha384, private_key))
+      :public_key.der_decode(
+        :"ECDSA-Sig-Value",
+        :public_key.sign({:digest, digest}, :sha384, private_key)
+      )
 
     <<r::unsigned-size(384), s::unsigned-size(384)>>
   end

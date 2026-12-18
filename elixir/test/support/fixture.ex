@@ -43,5 +43,4 @@ defmodule Portal.Fixture do
     |> Enum.filter(&String.contains?(&1, marker))
     |> Enum.join("\n")
   end
-
 end

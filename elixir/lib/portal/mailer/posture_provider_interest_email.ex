@@ -16,7 +16,8 @@ defmodule Portal.Mailer.PostureProviderInterestEmail do
           address -> address
         end
 
-      _ -> nil
+      _ ->
+        nil
     end
   end
 

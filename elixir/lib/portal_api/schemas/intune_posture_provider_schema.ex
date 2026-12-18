@@ -6,8 +6,7 @@ defmodule PortalAPI.Schemas.IntunePostureProvider do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Intune.PostureProvider,
-             internal: [:error_email_count]}
+             for: Portal.Intune.PostureProvider, internal: [:error_email_count]}
     OpenApiSpex.schema(%{
       title: "IntunePostureProvider",
       description: "Microsoft Intune posture provider",
@@ -44,8 +43,8 @@ defmodule PortalAPI.Schemas.IntunePostureProvider do
       ]
     })
 
-    def map(%Portal.Intune.PostureProvider{posture_provider: %{name: name}}, _map), do: %{type: "intune", name: name}
-
+    def map(%Portal.Intune.PostureProvider{posture_provider: %{name: name}}, _map),
+      do: %{type: "intune", name: name}
   end
 
   defmodule UpdateRequest do

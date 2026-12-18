@@ -80,7 +80,10 @@ defmodule Portal.Ops.RegionTransferTest do
       [email] = collect_queued_emails(account.id)
       assert email.subject == "Firezone Account Transfer in Progress"
       assert email.text_body =~ "moved to the European Union region"
-      assert email.text_body =~ "every session, Gateway token, service account token, and API token is invalid"
+
+      assert email.text_body =~
+               "every session, Gateway token, service account token, and API token is invalid"
+
       assert email.text_body =~ "MCP clients have to be reconnected"
       assert email.text_body =~ "Windows and Linux 1.5.20 or later switch to the new region"
       assert Enum.map(email.bcc, fn {_name, address} -> address end) == [actor.email]
@@ -104,7 +107,9 @@ defmodule Portal.Ops.RegionTransferTest do
     test "refuses an account disabled for another reason", %{account: account, store: store} do
       account |> Ecto.Changeset.change(is_disabled: true, disabled_reason: "Stripe") |> update!()
 
-      assert {:error, {:account_disabled, "Stripe"}} = RegionTransfer.export(account.id, confirm: false)
+      assert {:error, {:account_disabled, "Stripe"}} =
+               RegionTransfer.export(account.id, confirm: false)
+
       assert Agent.get(store, & &1) == %{}
       assert fetch_account(account.id).disabled_reason == "Stripe"
     end
@@ -138,9 +143,16 @@ defmodule Portal.Ops.RegionTransferTest do
     test "refuses a manifest from another schema version", %{account: account, store: store} do
       delete!(account)
       manifest = store |> blob(account.id, "manifest.json") |> Jason.decode!()
-      put_blob(store, account.id, "manifest.json", Jason.encode!(%{manifest | "schema_version" => 1}))
 
-      assert {:error, {:schema_version_mismatch, exported: 1, local: _local}} = RegionTransfer.import(account.id)
+      put_blob(
+        store,
+        account.id,
+        "manifest.json",
+        Jason.encode!(%{manifest | "schema_version" => 1})
+      )
+
+      assert {:error, {:schema_version_mismatch, exported: 1, local: _local}} =
+               RegionTransfer.import(account.id)
     end
 
     test "rolls back when a file does not match its checksum", %{account: account, store: store} do
@@ -148,7 +160,8 @@ defmodule Portal.Ops.RegionTransferTest do
       put_blob(store, account.id, "devices.copy", "")
 
       capture_io(fn ->
-        assert {:error, {:checksum_mismatch, "devices"}} = RegionTransfer.import(account.id, confirm: false)
+        assert {:error, {:checksum_mismatch, "devices"}} =
+                 RegionTransfer.import(account.id, confirm: false)
       end)
 
       refute fetch_account(account.id)
@@ -206,7 +219,10 @@ defmodule Portal.Ops.RegionTransferTest do
       assert is_nil(enabled.disabled_reason)
 
       assert email =
-               Enum.find(collect_queued_emails(account.id), &(&1.subject == "Firezone Account Transfer Complete"))
+               Enum.find(
+                 collect_queued_emails(account.id),
+                 &(&1.subject == "Firezone Account Transfer Complete")
+               )
 
       assert email.text_body =~ "now in the European Union region"
       assert email.text_body =~ "Create new service account tokens for your headless Clients."
@@ -220,12 +236,20 @@ defmodule Portal.Ops.RegionTransferTest do
     test "copies the suppressed addresses of the account's actors" do
       account = account_fixture()
       actor = admin_actor_fixture(account: account)
-      suppression = insert!(%Portal.EmailSuppression{email: Portal.EmailSuppression.normalize_email(actor.email)})
+
+      suppression =
+        insert!(%Portal.EmailSuppression{
+          email: Portal.EmailSuppression.normalize_email(actor.email)
+        })
+
       capture_io(fn -> {:ok, _manifest} = RegionTransfer.export(account.id, confirm: false) end)
       delete!(account)
       delete!(suppression)
 
-      capture_io(fn -> assert {:ok, _manifest} = RegionTransfer.import(account.id, confirm: false) end)
+      capture_io(fn ->
+        assert {:ok, _manifest} = RegionTransfer.import(account.id, confirm: false)
+      end)
+
       assert Repo.get_by(Portal.EmailSuppression, email: suppression.email)
     end
 
@@ -245,7 +269,10 @@ defmodule Portal.Ops.RegionTransferTest do
       assert {:error, {:not_in_transfer, nil}} = RegionTransfer.enable(account.id, confirm: false)
 
       account |> Ecto.Changeset.change(is_disabled: true, disabled_reason: "Stripe") |> update!()
-      assert {:error, {:not_in_transfer, "Stripe"}} = RegionTransfer.enable(account.id, confirm: false)
+
+      assert {:error, {:not_in_transfer, "Stripe"}} =
+               RegionTransfer.enable(account.id, confirm: false)
+
       assert fetch_account(account.id).is_disabled
     end
 
@@ -295,7 +322,8 @@ defmodule Portal.Ops.RegionTransferTest do
     store
   end
 
-  defp blob(store, account_id, name), do: Agent.get(store, &Map.get(&1, "/transfers/#{account_id}/#{name}"))
+  defp blob(store, account_id, name),
+    do: Agent.get(store, &Map.get(&1, "/transfers/#{account_id}/#{name}"))
 
   defp put_blob(store, account_id, name, body),
     do: Agent.update(store, &Map.put(&1, "/transfers/#{account_id}/#{name}", body))
@@ -303,10 +331,15 @@ defmodule Portal.Ops.RegionTransferTest do
   defp row_counts(account_id) do
     id = Ecto.UUID.dump!(account_id)
 
-    Map.new(~w(actors devices groups memberships policies resources site_devices sites), fn table ->
-      %{rows: [[count]]} = Repo.query!(~s[SELECT count(*) FROM "#{table}" WHERE account_id = $1], [id])
-      {table, count}
-    end)
+    Map.new(
+      ~w(actors devices groups memberships policies resources site_devices sites),
+      fn table ->
+        %{rows: [[count]]} =
+          Repo.query!(~s[SELECT count(*) FROM "#{table}" WHERE account_id = $1], [id])
+
+        {table, count}
+      end
+    )
   end
 
   defp fetch_device(id), do: Repo.get_by!(Portal.Device, id: id)

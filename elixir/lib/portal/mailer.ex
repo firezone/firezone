@@ -167,8 +167,11 @@ defmodule Portal.Mailer do
 
   defp put_batch_idempotency_key(%Email{} = email, 0), do: email
 
-  defp put_batch_idempotency_key(%Email{provider_options: %{idempotency_key: key}} = email, index),
-    do: Email.put_provider_option(email, :idempotency_key, "#{key}-#{index}")
+  defp put_batch_idempotency_key(
+         %Email{provider_options: %{idempotency_key: key}} = email,
+         index
+       ),
+       do: Email.put_provider_option(email, :idempotency_key, "#{key}-#{index}")
 
   defp put_batch_idempotency_key(%Email{} = email, _index), do: email
 
@@ -346,8 +349,11 @@ defmodule Portal.Mailer do
     recipients
     |> List.wrap()
     |> Enum.reject(fn
-      {_name, address} -> EmailSuppression.normalize_email(address) in suppressed_emails
-      address when is_binary(address) -> EmailSuppression.normalize_email(address) in suppressed_emails
+      {_name, address} ->
+        EmailSuppression.normalize_email(address) in suppressed_emails
+
+      address when is_binary(address) ->
+        EmailSuppression.normalize_email(address) in suppressed_emails
     end)
   end
 

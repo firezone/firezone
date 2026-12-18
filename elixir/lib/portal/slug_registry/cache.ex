@@ -15,7 +15,8 @@ defmodule Portal.SlugRegistry.Cache do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @spec lookup(String.t()) :: {:ok, Portal.SlugRegistry.entry()} | :not_found | {:error, :unavailable}
+  @spec lookup(String.t()) ::
+          {:ok, Portal.SlugRegistry.entry()} | :not_found | {:error, :unavailable}
   def lookup(slug) do
     now = System.monotonic_time(:millisecond)
 

@@ -117,19 +117,36 @@ defmodule Portal.Changes.Hooks.ResourcesTest do
       pool = device_pool_resource_fixture(account: account, devices: [own, stranger])
       other_pool = device_pool_resource_fixture(account: account, devices: [own])
 
-      own_pa = policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: own)
+      own_pa =
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: own
+        )
 
       stranger_pa =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: stranger)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: stranger
+        )
 
       other_pa =
-        policy_authorization_fixture(account: account, resource: other_pool, client: initiator, gateway: own)
+        policy_authorization_fixture(
+          account: account,
+          resource: other_pool,
+          client: initiator,
+          gateway: own
+        )
 
       old_data = %{
         "id" => pool.id,
         "account_id" => account.id,
         "type" => "device_pool",
-        "device_membership_criteria" => DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
+        "device_membership_criteria" =>
+          DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
       }
 
       data =
@@ -158,26 +175,44 @@ defmodule Portal.Changes.Hooks.ResourcesTest do
       other_pool = device_pool_resource_fixture(account: account, devices: [staying])
 
       staying_pa =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: staying)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: staying
+        )
 
       leaving_pa =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: leaving)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: leaving
+        )
 
       other_pa =
-        policy_authorization_fixture(account: account, resource: other_pool, client: initiator, gateway: staying)
+        policy_authorization_fixture(
+          account: account,
+          resource: other_pool,
+          client: initiator,
+          gateway: staying
+        )
 
       old_data = %{
         "id" => pool.id,
         "account_id" => account.id,
         "type" => "device_pool",
-        "device_membership_criteria" => DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
+        "device_membership_criteria" =>
+          DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
       }
 
       data =
         Map.put(
           old_data,
           "device_membership_criteria",
-          DeviceMembershipCriteria.to_map(DeviceMembershipCriteria.devices([staying.id, joining.id]))
+          DeviceMembershipCriteria.to_map(
+            DeviceMembershipCriteria.devices([staying.id, joining.id])
+          )
         )
 
       assert :ok = on_update(0, old_data, data)
@@ -195,20 +230,28 @@ defmodule Portal.Changes.Hooks.ResourcesTest do
       pool = device_pool_resource_fixture(account: account, devices: [staying])
 
       staying_pa =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: staying)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: staying
+        )
 
       old_data = %{
         "id" => pool.id,
         "account_id" => account.id,
         "type" => "device_pool",
-        "device_membership_criteria" => DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
+        "device_membership_criteria" =>
+          DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
       }
 
       data =
         Map.put(
           old_data,
           "device_membership_criteria",
-          DeviceMembershipCriteria.to_map(DeviceMembershipCriteria.devices([staying.id, joining.id]))
+          DeviceMembershipCriteria.to_map(
+            DeviceMembershipCriteria.devices([staying.id, joining.id])
+          )
         )
 
       assert :ok = on_update(0, old_data, data)
@@ -223,13 +266,19 @@ defmodule Portal.Changes.Hooks.ResourcesTest do
       pool = device_pool_resource_fixture(account: account, devices: [staying, leaving])
 
       staying_pa =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: staying)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: staying
+        )
 
       old_data = %{
         "id" => pool.id,
         "account_id" => account.id,
         "type" => "device_pool",
-        "device_membership_criteria" => DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
+        "device_membership_criteria" =>
+          DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
       }
 
       data =
@@ -253,13 +302,19 @@ defmodule Portal.Changes.Hooks.ResourcesTest do
       pool = actor_group_pool_resource_fixture(account: account, group: group)
 
       authorization =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: member)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: member
+        )
 
       old_data = %{
         "id" => pool.id,
         "account_id" => account.id,
         "type" => "device_pool",
-        "device_membership_criteria" => DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
+        "device_membership_criteria" =>
+          DeviceMembershipCriteria.to_map(pool.device_membership_criteria)
       }
 
       data =

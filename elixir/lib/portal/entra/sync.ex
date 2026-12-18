@@ -113,8 +113,14 @@ defmodule Portal.Entra.Sync do
     |> Entra.Avatars.new()
     |> Oban.insert()
     |> case do
-      {:ok, _job} -> :ok
-      {:error, reason} -> Logger.warning("Failed to queue profile photo sync", entra_directory_id: directory.id, reason: inspect(reason))
+      {:ok, _job} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Failed to queue profile photo sync",
+          entra_directory_id: directory.id,
+          reason: inspect(reason)
+        )
     end
 
     {:ok, _job} =
@@ -166,7 +172,8 @@ defmodule Portal.Entra.Sync do
 
   def issuer(directory), do: "https://login.microsoftonline.com/#{directory.tenant_id}/v2.0"
 
-  def get_directory(account_id, directory_id), do: Database.get_directory(account_id, directory_id)
+  def get_directory(account_id, directory_id),
+    do: Database.get_directory(account_id, directory_id)
 
   def get_access_token!(directory) do
     Logger.debug("Getting access token", entra_directory_id: directory.id)
@@ -531,7 +538,12 @@ defmodule Portal.Entra.Sync do
 
         _ ->
           {members, identities} = fetch_group_members(directory, access_token, root, group_id)
-          staged = %{staged | identities: Enum.into(identities, staged.identities, &{&1.idp_id, &1})}
+
+          staged = %{
+            staged
+            | identities: Enum.into(identities, staged.identities, &{&1.idp_id, &1})
+          }
+
           {members, staged, Map.put(fetched, group_id, members)}
       end
 
@@ -710,7 +722,13 @@ defmodule Portal.Entra.Sync do
           Portal.Changeset.valid_email?(user[directory.email_field]),
           do: id
 
-    owned = DirectorySync.owned_idp_ids(directory.account_id, issuer(directory), directory.id, inactive_ids)
+    owned =
+      DirectorySync.owned_idp_ids(
+        directory.account_id,
+        issuer(directory),
+        directory.id,
+        inactive_ids
+      )
 
     for {user, state} <- users,
         state == :active or (state == :inactive and MapSet.member?(owned, user["id"])),
@@ -781,11 +799,26 @@ defmodule Portal.Entra.Sync do
     # grants without the nesting that names their source, so no notification
     # could revoke them, or a parent that has forgotten a child whose stale
     # members it still holds.
-    def commit_group_walk(account_id, issuer, directory_id, synced_at, group_idp_id, batches, nested_ids) do
+    def commit_group_walk(
+          account_id,
+          issuer,
+          directory_id,
+          synced_at,
+          group_idp_id,
+          batches,
+          nested_ids
+        ) do
       Safe.unscoped()
       |> Safe.transaction(fn ->
         with :ok <-
-               insert_memberships(account_id, issuer, directory_id, synced_at, group_idp_id, batches) do
+               insert_memberships(
+                 account_id,
+                 issuer,
+                 directory_id,
+                 synced_at,
+                 group_idp_id,
+                 batches
+               ) do
           update_nested_groups(account_id, directory_id, group_idp_id, nested_ids)
 
           deleted =

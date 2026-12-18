@@ -238,6 +238,7 @@ defmodule Portal.Google.APIClientTest do
 
       Req.Test.expect(APIClient, fn conn ->
         assert conn.request_path == "/token"
+
         Req.Test.json(conn, %{
           "access_token" => "key-backed-access-token",
           "expires_in" => 3600
@@ -1095,8 +1096,18 @@ defmodule Portal.Google.APIClientTest do
         Req.Test.json(conn, %{
           "users" => [
             google_api_user_fixture(%{"id" => "user1", "primaryEmail" => "user1@example.com"}),
-            %{"id" => "user2", "primaryEmail" => "user2@example.com", "suspended" => true, "archived" => false},
-            %{"id" => "user3", "primaryEmail" => "user3@example.com", "archived" => true, "suspended" => false}
+            %{
+              "id" => "user2",
+              "primaryEmail" => "user2@example.com",
+              "suspended" => true,
+              "archived" => false
+            },
+            %{
+              "id" => "user3",
+              "primaryEmail" => "user3@example.com",
+              "archived" => true,
+              "suspended" => false
+            }
           ]
         })
       end)
@@ -1514,7 +1525,10 @@ defmodule Portal.Google.APIClientTest do
               build_batch_body(boundary, [
                 {"HTTP/1.1 200 OK",
                  JSON.encode!(
-                   google_api_user_fixture(%{"id" => "user1", "primaryEmail" => "user1@example.com"})
+                   google_api_user_fixture(%{
+                     "id" => "user1",
+                     "primaryEmail" => "user1@example.com"
+                   })
                  )}
               ])
 

@@ -42,7 +42,8 @@ defmodule PortalAPI.MCP.Dispatch do
         {:error, "missing required argument(s): type"}
 
       {_type, _arguments} ->
-        {:error, "`type` must be one of: #{variants |> Map.keys() |> Enum.sort() |> Enum.join(", ")}"}
+        {:error,
+         "`type` must be one of: #{variants |> Map.keys() |> Enum.sort() |> Enum.join(", ")}"}
     end
   end
 
@@ -68,7 +69,11 @@ defmodule PortalAPI.MCP.Dispatch do
 
   defp call_variant({variant, names}, arguments, conn) do
     with :ok <- validate_grouped_arguments(names, arguments) do
-      call(variant, Map.new(arguments, fn {name, value} -> {Map.fetch!(names, name), value} end), conn)
+      call(
+        variant,
+        Map.new(arguments, fn {name, value} -> {Map.fetch!(names, name), value} end),
+        conn
+      )
     end
   end
 
@@ -89,7 +94,8 @@ defmodule PortalAPI.MCP.Dispatch do
 
   defp validate_fields(_tool, nil), do: :ok
 
-  defp validate_fields(%Tool{response_fields: known}, fields) when is_list(fields) and fields != [] do
+  defp validate_fields(%Tool{response_fields: known}, fields)
+       when is_list(fields) and fields != [] do
     case Enum.reject(fields, &(&1 in known)) do
       [] ->
         :ok
@@ -113,7 +119,9 @@ defmodule PortalAPI.MCP.Dispatch do
 
   defp select_fields(body, _status, _fields), do: body
 
-  defp take_fields(records, keep) when is_list(records), do: Enum.map(records, &take_fields(&1, keep))
+  defp take_fields(records, keep) when is_list(records),
+    do: Enum.map(records, &take_fields(&1, keep))
+
   defp take_fields(record, keep) when is_map(record), do: Map.take(record, keep)
   defp take_fields(value, _keep), do: value
 
@@ -239,7 +247,11 @@ defmodule PortalAPI.MCP.Dispatch do
 
   defp build_path(%Tool{} = tool, arguments) do
     Enum.reduce(tool.path_params, tool.path_template, fn name, path ->
-      String.replace(path, "{#{name}}", arguments |> Map.fetch!(name) |> to_string() |> URI.encode_www_form())
+      String.replace(
+        path,
+        "{#{name}}",
+        arguments |> Map.fetch!(name) |> to_string() |> URI.encode_www_form()
+      )
     end)
   end
 

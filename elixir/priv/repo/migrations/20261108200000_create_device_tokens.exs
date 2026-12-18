@@ -29,7 +29,11 @@ defmodule Portal.Repo.Migrations.CreateDeviceTokens do
       # silently taking its tokens with it.
       add(
         :actor_id,
-        references(:actors, with: [account_id: :account_id], type: :binary_id, on_delete: :nothing),
+        references(:actors,
+          with: [account_id: :account_id],
+          type: :binary_id,
+          on_delete: :nothing
+        ),
         null: false
       )
 
@@ -46,12 +50,20 @@ defmodule Portal.Repo.Migrations.CreateDeviceTokens do
       # devices that first connect with it in the site.
       add(
         :device_id,
-        references(:devices, with: [account_id: :account_id], type: :binary_id, on_delete: :delete_all)
+        references(:devices,
+          with: [account_id: :account_id],
+          type: :binary_id,
+          on_delete: :delete_all
+        )
       )
 
       add(
         :site_id,
-        references(:sites, with: [account_id: :account_id], type: :binary_id, on_delete: :delete_all)
+        references(:sites,
+          with: [account_id: :account_id],
+          type: :binary_id,
+          on_delete: :delete_all
+        )
       )
 
       add(:secret_salt, :string, null: false)
@@ -84,7 +96,9 @@ defmodule Portal.Repo.Migrations.CreateDeviceTokens do
     )
 
     create_if_not_exists(
-      index(:device_tokens, [:account_id, :auth_provider_id], where: "auth_provider_id IS NOT NULL")
+      index(:device_tokens, [:account_id, :auth_provider_id],
+        where: "auth_provider_id IS NOT NULL"
+      )
     )
 
     create_if_not_exists(index(:device_tokens, [:rotated_at], where: "rotated_at IS NOT NULL"))

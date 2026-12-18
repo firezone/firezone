@@ -377,7 +377,10 @@ defmodule Portal.Billing.EventHandlerTest do
         Portal.Repo.get_by!(Portal.Resource, account_id: account.id, type: :device_pool)
 
       assert pool.name == "My devices"
-      assert pool.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.own_devices()
+
+      assert pool.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.own_devices()
+
       assert is_nil(pool.address)
 
       assert Portal.Repo.get_by!(Portal.Group, account_id: account.id, name: "Everyone")
@@ -471,6 +474,7 @@ defmodule Portal.Billing.EventHandlerTest do
                  limit: "adhoc_service_accounts_count"
                }
              ] = updated.metadata.stripe.add_ons
+
       assert updated.limits.monthly_active_users_count == 100
     end
 
@@ -572,7 +576,10 @@ defmodule Portal.Billing.EventHandlerTest do
       assert Portal.Repo.get!(Portal.Account, account.id).is_disabled == false
     end
 
-    test "leaves the staff-set unified_devices flag alone", %{account: account, customer: customer} do
+    test "leaves the staff-set unified_devices flag alone", %{
+      account: account,
+      customer: customer
+    } do
       account = put_unified_devices(account, true)
       assert account.metadata.stripe.customer_id == "cus_existing123"
 
@@ -585,12 +592,17 @@ defmodule Portal.Billing.EventHandlerTest do
       )
 
       assert {:ok, _event} =
-               EventHandler.handle_event(Stripe.build_event("customer.subscription.updated", subscription))
+               EventHandler.handle_event(
+                 Stripe.build_event("customer.subscription.updated", subscription)
+               )
 
-      assert {:ok, _event} = EventHandler.handle_event(Stripe.build_event("customer.updated", customer))
+      assert {:ok, _event} =
+               EventHandler.handle_event(Stripe.build_event("customer.updated", customer))
 
       assert {:ok, _account} =
-               Database.update_account_by_id(account.id, %{metadata: %{stripe: %{customer_id: "cus_other"}}})
+               Database.update_account_by_id(account.id, %{
+                 metadata: %{stripe: %{customer_id: "cus_other"}}
+               })
 
       updated = Portal.Repo.get!(Portal.Account, account.id)
       assert updated.metadata.unified_devices == true

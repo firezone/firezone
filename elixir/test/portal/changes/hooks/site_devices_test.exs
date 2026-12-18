@@ -25,7 +25,14 @@ defmodule Portal.Changes.Hooks.SiteDevicesTest do
   test "broadcasts an updated row", %{data: data} do
     new_data = Map.put(data, "site_id", Ecto.UUID.generate())
     assert :ok == on_update(2, data, new_data)
-    assert_receive %Change{op: :update, lsn: 2, old_struct: %SiteDevice{} = old, struct: %SiteDevice{} = new}
+
+    assert_receive %Change{
+      op: :update,
+      lsn: 2,
+      old_struct: %SiteDevice{} = old,
+      struct: %SiteDevice{} = new
+    }
+
     assert old.site_id == data["site_id"]
     assert new.site_id == new_data["site_id"]
   end

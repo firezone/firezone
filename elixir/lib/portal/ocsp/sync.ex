@@ -25,11 +25,12 @@ defmodule Portal.Ocsp.Sync do
 
   @impl Oban.Worker
   def perform(%Oban.Job{
-        args: %{
-          "account_id" => account_id,
-          "issuer" => encoded_issuer,
-          "distribution_point" => distribution_point
-        } = args
+        args:
+          %{
+            "account_id" => account_id,
+            "issuer" => encoded_issuer,
+            "distribution_point" => distribution_point
+          } = args
       }) do
     with {:ok, issuer} <- Base.decode64(encoded_issuer),
          %{ocsp_is_disabled: false} = endpoint <-

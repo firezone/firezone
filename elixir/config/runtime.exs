@@ -8,7 +8,10 @@ otlp_auth =
     {:headers, Portal.Config.env_var_to_config!(:otel_exporter_otlp_headers)}
 
 if otlp_auth == :azure_managed_identity and
-     Enum.any?([otlp_metrics_endpoint, otlp_traces_endpoint], &(&1 && URI.parse(&1).scheme == "http")) do
+     Enum.any?(
+       [otlp_metrics_endpoint, otlp_traces_endpoint],
+       &(&1 && URI.parse(&1).scheme == "http")
+     ) do
   raise "OTLP_METRICS_ENDPOINT and OTLP_TRACES_ENDPOINT must use https when OTLP_AUTH is azure-managed-identity"
 end
 
@@ -19,8 +22,7 @@ if config_env() == :prod do
   ##### Portal ##################
   ###############################
 
-  config :portal, Portal.Azure.ManagedIdentity,
-    client_id: env_var_to_config!(:azure_client_id)
+  config :portal, Portal.Azure.ManagedIdentity, client_id: env_var_to_config!(:azure_client_id)
 
   if env_var_to_config!(:database_entra_auth) && !env_var_to_config(:azure_client_id) do
     raise "AZURE_CLIENT_ID must be set when DATABASE_ENTRA_AUTH is enabled"
@@ -126,7 +128,8 @@ if config_env() == :prod do
       env_var_to_config!(:database_entra_auth) ->
         [
           {:configure,
-           {Portal.Azure.ManagedIdentity, :put_database_token, [env_var_to_config(:ops_azure_client_id)]}}
+           {Portal.Azure.ManagedIdentity, :put_database_token,
+            [env_var_to_config(:ops_azure_client_id)]}}
         ]
 
       env_var_to_config(:ops_database_password) ->
@@ -223,7 +226,10 @@ if config_env() == :prod do
     applications: [
       entra: [client_id: env_var_to_config!(:entra_sync_client_id), client_secret: nil],
       intune: [client_id: env_var_to_config!(:intune_sync_client_id), client_secret: nil],
-      windows_updates: [client_id: env_var_to_config!(:windows_updates_client_id), client_secret: nil]
+      windows_updates: [
+        client_id: env_var_to_config!(:windows_updates_client_id),
+        client_secret: nil
+      ]
     ]
 
   # Defender for Endpoint uses its own app registration, granted Machine.Read.All
@@ -281,6 +287,7 @@ if config_env() == :prod do
   config :portal, data_residency_region: env_var_to_config!(:data_residency_region)
 
   config :portal, slug_registry_table_url: env_var_to_config!(:slug_registry_table_url)
+
   config :portal,
     device_ca_key_storage: env_var_to_config!(:device_ca_key_storage),
     device_ca_key_vault_url: env_var_to_config!(:device_ca_key_vault_url)
@@ -520,8 +527,8 @@ if config_env() == :prod do
       ocsp_sync: 5,
       entra_scheduler: 1,
       entra_sync: 5,
-    entra_subscriptions: 1,
-    entra_webhook: 5,
+      entra_subscriptions: 1,
+      entra_webhook: 5,
       intune_scheduler: 1,
       intune_sync: 5,
       iru_scheduler: 1,
@@ -617,7 +624,8 @@ if config_env() == :prod do
 
   config :portal,
          Portal.Endpoint,
-         public_http ++ public_https ++
+         public_http ++
+           public_https ++
            [
              url: [scheme: "https", host: web_external_url_host, port: 443],
              secret_key_base: env_var_to_config!(:secret_key_base)
@@ -838,7 +846,10 @@ if config_env() == :prod do
     config :opentelemetry,
       processors: [
         {:otel_batch_processor,
-         %{exporter: {Portal.OTLP.TracesExporter, %{endpoint: otlp_traces_endpoint, auth: otlp_auth}}}}
+         %{
+           exporter:
+             {Portal.OTLP.TracesExporter, %{endpoint: otlp_traces_endpoint, auth: otlp_auth}}
+         }}
       ]
   end
 
@@ -848,8 +859,10 @@ if config_env() == :prod do
   config :portal, Portal.Analytics.GoogleAds,
     customer_id: env_var_to_config(:google_ads_customer_id),
     login_customer_id: env_var_to_config(:google_ads_login_customer_id),
-    registration_conversion_action_id: env_var_to_config(:google_ads_registration_conversion_action_id),
-    subscription_conversion_action_id: env_var_to_config(:google_ads_subscription_conversion_action_id),
+    registration_conversion_action_id:
+      env_var_to_config(:google_ads_registration_conversion_action_id),
+    subscription_conversion_action_id:
+      env_var_to_config(:google_ads_subscription_conversion_action_id),
     service_account_email: env_var_to_config(:google_ads_service_account_email),
     workload_identity_provider: env_var_to_config(:google_ads_workload_identity_provider),
     workload_identity_audience: env_var_to_config(:google_ads_workload_identity_audience),
@@ -949,7 +962,8 @@ readers =
         module: :otel_metric_reader,
         config: %{
           export_interval_ms: 30_000,
-          exporter: {Portal.OTLP.MetricsExporter, %{endpoint: otlp_metrics_endpoint, auth: otlp_auth}}
+          exporter:
+            {Portal.OTLP.MetricsExporter, %{endpoint: otlp_metrics_endpoint, auth: otlp_auth}}
         }
       }
     ]

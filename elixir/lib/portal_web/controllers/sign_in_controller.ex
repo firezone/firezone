@@ -60,7 +60,8 @@ defmodule PortalWeb.SignInController do
     end
   end
 
-  defp client_callback_url("https", params), do: url(~p"/sign_in/client_callback") <> "#" <> params
+  defp client_callback_url("https", params),
+    do: url(~p"/sign_in/client_callback") <> "#" <> params
 
   defp client_callback_url(_callback, params) do
     {scheme, url} =

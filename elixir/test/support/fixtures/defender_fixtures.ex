@@ -42,7 +42,8 @@ defmodule Portal.DefenderFixtures do
     device_attrs = %{
       account_id: provider.account_id,
       posture_provider_id: provider.id,
-      defender_id: Map.get(attrs, :defender_id, Base.encode16(:crypto.strong_rand_bytes(20), case: :lower)),
+      defender_id:
+        Map.get(attrs, :defender_id, Base.encode16(:crypto.strong_rand_bytes(20), case: :lower)),
       computer_dns_name: Map.get(attrs, :computer_dns_name, "machine#{unique}.contoso.com"),
       entra_device_id: Map.get(attrs, :entra_device_id, Ecto.UUID.generate()),
       entra_joined: Map.get(attrs, :entra_joined, true),
@@ -64,8 +65,7 @@ defmodule Portal.DefenderFixtures do
       ip_addresses: Map.get(attrs, :ip_addresses),
       first_seen_at: Map.get(attrs, :first_seen_at),
       last_seen_at: Map.get(attrs, :last_seen_at),
-      synced_at:
-        Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
+      synced_at: Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
     }
 
     %Portal.Defender.Device{}

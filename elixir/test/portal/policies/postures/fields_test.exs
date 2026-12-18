@@ -62,7 +62,15 @@ defmodule Portal.Policies.Postures.FieldsTest do
   end
 
   test "providers/0 lists firezone and every mirror" do
-    assert Fields.providers() == [:firezone, :intune, :iru, :defender, :santa, :sentinelone, :sophos]
+    assert Fields.providers() == [
+             :firezone,
+             :intune,
+             :iru,
+             :defender,
+             :santa,
+             :sentinelone,
+             :sophos
+           ]
   end
 
   test "types/0 lists every semantic type and each has operators" do
@@ -86,7 +94,8 @@ defmodule Portal.Policies.Postures.FieldsTest do
   end
 
   @dropped %{
-    intune: ~w[device_action_results attestation_content_namespace_url attestation_last_update_date_time]a,
+    intune:
+      ~w[device_action_results attestation_content_namespace_url attestation_last_update_date_time]a,
     iru: [],
     defender: ~w[merged_into_machine_id]a,
     santa: ~w[id tags_locked tags_truncated primary_user_locked]a,
@@ -126,7 +135,8 @@ defmodule Portal.Policies.Postures.FieldsTest do
     assert firezone.ipv6 == :ipv6
     assert firezone.last_attested_at == :datetime
 
-    for column <- ~w[last_seen_remote_ip last_seen_remote_ip_location_region verified_at psk_base
+    for column <-
+          ~w[last_seen_remote_ip last_seen_remote_ip_location_region verified_at psk_base
                      public_key last_attested_cert_issuer firebase_installation_id enrolled attested]a do
       refute Map.has_key?(firezone, column)
     end
@@ -177,7 +187,9 @@ defmodule Portal.Policies.Postures.FieldsTest do
   end
 
   test "fetch_field/2 resolves a field with its type" do
-    assert Fields.fetch_field(:intune, "compliance_state") == {:ok, :compliance_state, :enum_string}
+    assert Fields.fetch_field(:intune, "compliance_state") ==
+             {:ok, :compliance_state, :enum_string}
+
     assert Fields.fetch_field(:intune, "intune_id") == {:ok, :intune_id, :string}
     assert Fields.fetch_field(:firezone, "hostname") == {:ok, :hostname, :string}
     assert Fields.fetch_field(:intune, "account_id") == :error
@@ -202,7 +214,17 @@ defmodule Portal.Policies.Postures.FieldsTest do
     assert Fields.operators(:ipv6) == Fields.operators(:ip)
     assert :contains_all_of in Fields.operators(:string_array)
     assert Fields.operators(:json) == [:is_empty, :is_not_empty, :exists, :does_not_exist]
-    assert Fields.operators(:version) == [:is, :is_not, :gt, :gte, :lt, :lte, :exists, :does_not_exist]
+
+    assert Fields.operators(:version) == [
+             :is,
+             :is_not,
+             :gt,
+             :gte,
+             :lt,
+             :lte,
+             :exists,
+             :does_not_exist
+           ]
   end
 
   describe "Classifier.classify!/2" do
@@ -219,7 +241,11 @@ defmodule Portal.Policies.Postures.FieldsTest do
     end
 
     test "maps every supported column type" do
-      assert Classifier.classify!(Mapped, excluded: [], enum_string: [:label], version: [:release]) == %{
+      assert Classifier.classify!(Mapped,
+               excluded: [],
+               enum_string: [:label],
+               version: [:release]
+             ) == %{
                text: :string,
                flag: :boolean,
                count: :integer,

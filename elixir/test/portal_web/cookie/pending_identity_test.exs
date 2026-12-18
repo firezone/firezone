@@ -71,7 +71,8 @@ defmodule PortalWeb.Cookie.PendingIdentityTest do
         |> PendingIdentity.put(cookie)
         |> recycle_conn(pending_identity_id)
 
-      assert PendingIdentity.fetch_state(conn) == Map.put(params, "pending_identity_id", pending_identity_id)
+      assert PendingIdentity.fetch_state(conn) ==
+               Map.put(params, "pending_identity_id", pending_identity_id)
     end
 
     test "returns empty map when cookie is not present", %{conn: conn} do

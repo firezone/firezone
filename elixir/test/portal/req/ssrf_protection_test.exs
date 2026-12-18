@@ -89,9 +89,7 @@ defmodule Portal.Req.SSRFProtectionTest do
     end
 
     request =
-      protected_request("https://[2606:4700:4700::1111]:8443/events", adapter,
-        resolver: resolver
-      )
+      protected_request("https://[2606:4700:4700::1111]:8443/events", adapter, resolver: resolver)
 
     assert {:ok, %Req.Response{status: 204}} = Req.get(request)
     assert_receive {:request, pinned_request}
@@ -115,7 +113,9 @@ defmodule Portal.Req.SSRFProtectionTest do
 
   test "fails closed when a hostname has no DNS answers" do
     resolver = fn _host, _family -> {:error, :nxdomain} end
-    request = protected_request("https://missing.example.com", unreachable_adapter(), resolver: resolver)
+
+    request =
+      protected_request("https://missing.example.com", unreachable_adapter(), resolver: resolver)
 
     assert {:error, %UnsafeURLError{reason: :nxdomain}} = Req.get(request)
   end

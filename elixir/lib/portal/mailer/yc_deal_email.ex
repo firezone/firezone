@@ -25,7 +25,9 @@ defmodule Portal.Mailer.YCDealEmail do
       {"Get an expert in your corner.",
        ["Book your free one-hour security review: ", {:link, @booking_url, @booking_url}]},
       {"Rep the brand.",
-       ["Claim your T-shirt and sticker pack under Settings → Account → Request swag (US shipping only)."]}
+       [
+         "Claim your T-shirt and sticker pack under Settings → Account → Request swag (US shipping only)."
+       ]}
     ]
 
     intro = [
@@ -34,7 +36,8 @@ defmodule Portal.Mailer.YCDealEmail do
       "Here's how to claim your perks:"
     ]
 
-    outro = "The code works once and expires on #{expires_on}. Questions? Just reply to this email."
+    outro =
+      "The code works once and expires on #{expires_on}. Questions? Just reply to this email."
 
     default_email()
     |> to(email)
@@ -48,7 +51,9 @@ defmodule Portal.Mailer.YCDealEmail do
     numbered =
       steps
       |> Enum.with_index(1)
-      |> Enum.map(fn {{title, parts}, index} -> "#{index}. #{title} #{Enum.map_join(parts, &text/1)}" end)
+      |> Enum.map(fn {{title, parts}, index} ->
+        "#{index}. #{title} #{Enum.map_join(parts, &text/1)}"
+      end)
 
     Enum.join(intro ++ numbered ++ [outro], "\n\n") <> "\n"
   end

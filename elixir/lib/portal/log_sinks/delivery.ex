@@ -183,7 +183,14 @@ defmodule Portal.LogSinks.Delivery do
   # configuration only the admin can fix becomes an ordinary transient sink
   # error instead: 24 hours of grace, then the sink disables and
   # notification emails go out.
-  defp handle_rejected_chunk(sink, adapter, cursor, [{seq, _time, json}] = _chunk, response, reason) do
+  defp handle_rejected_chunk(
+         sink,
+         adapter,
+         cursor,
+         [{seq, _time, json}] = _chunk,
+         response,
+         reason
+       ) do
     case rejection_origin(sink, adapter, response) do
       :customer ->
         {:error, {:retriable, response}}
@@ -367,52 +374,52 @@ defmodule Portal.LogSinks.Delivery do
   defp render_event(:change, log, _batch_floor) do
     [
       {epoch(log.timestamp),
-     %{
-       type: "change",
-       log_id: log.log_id,
-       timestamp: log.timestamp,
-       object: log.object,
-       operation: log.operation,
-       before: log.before,
-       after: log.after,
-       subject: log.subject
-     }}
+       %{
+         type: "change",
+         log_id: log.log_id,
+         timestamp: log.timestamp,
+         object: log.object,
+         operation: log.operation,
+         before: log.before,
+         after: log.after,
+         subject: log.subject
+       }}
     ]
   end
 
   defp render_event(:session, log, _batch_floor) do
     [
       {epoch(log.timestamp),
-     %{
-       type: "session",
-       log_id: log.log_id,
-       timestamp: log.timestamp,
-       context: log.context,
-       subject: log.subject
-     }}
+       %{
+         type: "session",
+         log_id: log.log_id,
+         timestamp: log.timestamp,
+         context: log.context,
+         subject: log.subject
+       }}
     ]
   end
 
   defp render_event(:api_request, log, _batch_floor) do
     [
       {epoch(log.inserted_at),
-     %{
-       type: "api_request",
-       log_id: log.log_id,
-       timestamp: log.inserted_at,
-       actor_id: log.actor_id,
-       api_token_id: log.api_token_id,
-       method: log.method,
-       path: log.path,
-       content_length: log.content_length,
-       request_id: log.request_id,
-       user_agent: log.user_agent,
-       ip: log.ip,
-       ip_region: log.ip_region,
-       ip_city: log.ip_city,
-       ip_lat: log.ip_lat,
-       ip_lon: log.ip_lon
-     }}
+       %{
+         type: "api_request",
+         log_id: log.log_id,
+         timestamp: log.inserted_at,
+         actor_id: log.actor_id,
+         api_token_id: log.api_token_id,
+         method: log.method,
+         path: log.path,
+         content_length: log.content_length,
+         request_id: log.request_id,
+         user_agent: log.user_agent,
+         ip: log.ip,
+         ip_region: log.ip_region,
+         ip_city: log.ip_city,
+         ip_lat: log.ip_lat,
+         ip_lon: log.ip_lon
+       }}
     ]
   end
 
@@ -658,7 +665,10 @@ defmodule Portal.LogSinks.Delivery do
     # committed at all if their transaction was in flight when the cursor was
     # seeded. Complete only once nothing remains without the lag guard AND
     # the cursor has existed for a full lag window, so late writers landed.
-    def maybe_complete_backfill(%LogSinkCursor{phase: :backfill, completed_at: nil} = cursor, lag_seconds) do
+    def maybe_complete_backfill(
+          %LogSinkCursor{phase: :backfill, completed_at: nil} = cursor,
+          lag_seconds
+        ) do
       if backfill_drained?(cursor) and older_than_lag?(cursor, lag_seconds) do
         now = DateTime.utc_now()
 

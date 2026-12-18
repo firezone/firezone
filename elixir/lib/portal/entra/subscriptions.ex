@@ -80,7 +80,8 @@ defmodule Portal.Entra.Subscriptions do
   Fetches a directory that is enabled, verified, and on an account with the
   `idp_sync` feature. Nil otherwise.
   """
-  def get_directory(account_id, directory_id), do: Database.get_directory(account_id, directory_id)
+  def get_directory(account_id, directory_id),
+    do: Database.get_directory(account_id, directory_id)
 
   @doc """
   Returns the URL Graph posts change and lifecycle notifications to.
@@ -176,8 +177,10 @@ defmodule Portal.Entra.Subscriptions do
   defp delete_subscriptions(access_token, ids) do
     failed =
       Enum.reject(ids, fn id ->
-        match?({:ok, %Req.Response{status: status}} when status in [204, 404],
-               APIClient.delete_subscription(access_token, id))
+        match?(
+          {:ok, %Req.Response{status: status}} when status in [204, 404],
+          APIClient.delete_subscription(access_token, id)
+        )
       end)
 
     if failed == [] do

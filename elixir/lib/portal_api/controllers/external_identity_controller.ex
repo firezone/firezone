@@ -14,7 +14,11 @@ defmodule PortalAPI.ExternalIdentityController do
     summary: "List External Identities for an Actor",
     parameters: [
       actor_id: [in: :path, description: "Actor ID", type: :string],
-      limit: [in: :query, description: "Limit External Identities returned", schema: PortalAPI.Pagination.limit_schema()],
+      limit: [
+        in: :query,
+        description: "Limit External Identities returned",
+        schema: PortalAPI.Pagination.limit_schema()
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string]
     ],
     responses:
@@ -88,7 +92,8 @@ defmodule PortalAPI.ExternalIdentityController do
   # coveralls-ignore-start - OpenApiSpex operation specs are compile-time, not executable
   operation :delete,
     summary: "Delete an External Identity",
-    description: "Deletes an External Identity. Identities of admins can only be deleted in the portal.",
+    description:
+      "Deletes an External Identity. Identities of admins can only be deleted in the portal.",
     parameters: [
       actor_id: [
         in: :path,
@@ -169,7 +174,8 @@ defmodule PortalAPI.ExternalIdentityController do
       result =
         from(ei in ExternalIdentity,
           as: :external_identities,
-          where: ei.id == ^id and ei.actor_id == ^actor_id and ei.account_id == ^subject.account.id
+          where:
+            ei.id == ^id and ei.actor_id == ^actor_id and ei.account_id == ^subject.account.id
         )
         |> join(:left, [external_identities: ei], iss in Portal.ExternalIdentitySyncState,
           on: iss.external_identity_id == ei.id and iss.account_id == ei.account_id,

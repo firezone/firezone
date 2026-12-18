@@ -89,6 +89,10 @@ defmodule Portal.Repo.Migrations.MergeDuplicateClients do
   end
 
   def down do
-    drop(index(:devices, [:account_id, :firezone_id], name: :devices_account_id_client_firezone_id_index))
+    drop(
+      index(:devices, [:account_id, :firezone_id],
+        name: :devices_account_id_client_firezone_id_index
+      )
+    )
   end
 end

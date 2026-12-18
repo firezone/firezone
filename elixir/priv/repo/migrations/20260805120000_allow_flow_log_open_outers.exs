@@ -12,11 +12,7 @@ defmodule Portal.Repo.Migrations.AllowFlowLogOpenOuters do
   defp replace_constraint(check) do
     drop(constraint(:flow_logs, :flow_logs_outers_match_flow_state))
 
-    create(
-      constraint(:flow_logs, :flow_logs_outers_match_flow_state,
-        check: check
-      )
-    )
+    create(constraint(:flow_logs, :flow_logs_outers_match_flow_state, check: check))
   end
 
   defp open_outers_check do

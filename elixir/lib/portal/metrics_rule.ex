@@ -49,7 +49,8 @@ defmodule Portal.MetricsRule do
   defp validate_labelling(changeset) do
     match = get_field(changeset, :match) || %{}
 
-    if get_field(changeset, :label_devices) and not Enum.any?(@labelling_attributes, &Map.has_key?(match, &1)) do
+    if get_field(changeset, :label_devices) and
+         not Enum.any?(@labelling_attributes, &Map.has_key?(match, &1)) do
       add_error(changeset, :label_devices, "requires matching an account, actor or device")
     else
       changeset

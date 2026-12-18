@@ -118,7 +118,9 @@ defmodule Portal.Crypto.X509Test do
 
     test "reads the serial number" do
       assert {:ok, cert} = X509.decode_der_certificate(sample_cert_der())
-      assert X509.serial_number(cert) == 42_095_695_342_393_971_666_742_022_583_967_287_377_743_815_197
+
+      assert X509.serial_number(cert) ==
+               42_095_695_342_393_971_666_742_022_583_967_287_377_743_815_197
     end
 
     test "reads the X.509 version" do
