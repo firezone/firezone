@@ -742,7 +742,7 @@ defmodule PortalWeb.OAuthControllerTest do
       assert client.logo_data == png
     end
 
-    test "records the address the metadata document was served from", %{
+    test "records the checked address the metadata document was served from", %{
       conn: conn,
       account: account,
       actor: actor
@@ -762,7 +762,7 @@ defmodule PortalWeb.OAuthControllerTest do
       |> get(~p"/#{account}/oauth/authorize?#{authorize_params(%{client_id: client_id})}")
 
       client = Portal.Repo.get_by!(Portal.OAuthClient, client_id: client_id)
-      assert %Postgrex.INET{address: {127, 0, 0, 1}} in client.resolved_ips
+      assert client.resolved_ips == [%Postgrex.INET{address: {8, 8, 8, 8}}]
     end
 
     test "refreshes where the document was served from when it is fetched again", %{
@@ -792,8 +792,7 @@ defmodule PortalWeb.OAuthControllerTest do
       |> get(~p"/#{account}/oauth/authorize?#{authorize_params(%{client_id: client_id})}")
 
       client = Portal.Repo.get_by!(Portal.OAuthClient, client_id: client_id)
-      assert %Postgrex.INET{address: {127, 0, 0, 1}} in client.resolved_ips
-      refute %Postgrex.INET{address: {203, 0, 113, 9}} in client.resolved_ips
+      assert client.resolved_ips == [%Postgrex.INET{address: {8, 8, 8, 8}}]
       assert client.resolved_ip_location_city != "Nowhere"
     end
 
