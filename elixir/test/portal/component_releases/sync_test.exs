@@ -68,7 +68,7 @@ defmodule Portal.ComponentReleases.SyncTest do
            }
   end
 
-  test "keeps the stored releases of a component without a published release" do
+  test "keeps stored releases that are no longer listed" do
     stub_releases([release("gateway-1.4.18")])
     assert :ok = perform_job(ComponentReleases.Sync, %{})
 
@@ -78,7 +78,7 @@ defmodule Portal.ComponentReleases.SyncTest do
     stub_releases([release("gui-client-1.5.9")])
     assert :ok = perform_job(ComponentReleases.Sync, %{})
 
-    assert %{gateway: ["1.4.19"], gui: ["1.5.9"]} = versions()
+    assert versions() == %{gateway: ["1.4.18", "1.4.19"], gui: ["1.5.8", "1.5.9"]}
   end
 
   test "keeps the stored releases when GitHub fails" do

@@ -193,7 +193,7 @@
         let err = OSSystemExtensionError(code)
         return err.userMessage()
       default:
-        return "\(self)"
+        return (self as Error as? LocalizedError)?.errorDescription ?? "\(self)"
       }
     }
   }
