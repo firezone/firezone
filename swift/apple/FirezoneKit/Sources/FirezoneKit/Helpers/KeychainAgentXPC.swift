@@ -32,17 +32,6 @@
   public final class KeychainAgentServer: NSObject, NSXPCListenerDelegate, KeychainAgentXPC,
     @unchecked Sendable
   {
-    private struct Agent {
-      let connection: NSXPCConnection
-      let userID: uid_t
-      var isActive = false
-    }
-
-    private struct State {
-      var agents: [ObjectIdentifier: Agent] = [:]
-      var active: ObjectIdentifier?
-    }
-
     private let listener: NSXPCListener
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
@@ -61,7 +50,7 @@
 
     /// The user of the login session on the console, if its agent is connected.
     public var activeUserID: uid_t? {
-      state.withLockUnchecked { state in state.active.flatMap { state.agents[$0]?.userID } }
+      state.withLockUnchecked { $0.activeUserID }
     }
 
     /// The token of the user on the console, `nil` if they have none.
@@ -93,7 +82,10 @@
       connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
       connection.invalidationHandler = { [weak self] in
         Log.info("Keychain agent of uid \(userID) disconnected")
-        self?.update(id) { $0 = nil }
+        self?.update { state in
+          state.agents[id] = nil
+          if state.active == id { state.active = nil }
+        }
       }
       state.withLockUnchecked { $0.agents[id] = Agent(connection: connection, userID: userID) }
       Log.info("Keychain agent of uid \(userID) connected")
@@ -107,23 +99,24 @@
       Log.info(
         "Keychain agent of uid \(connection.effectiveUserIdentifier) reports its session "
           + (active ? "active" : "inactive"))
-      update(ObjectIdentifier(connection)) { $0?.isActive = active }
-    }
-
-    /// Applies `change` to an agent and picks the active one again. The agent that
-    /// reported active last wins, because during a user switch the new session can
-    /// become active before the old one resigns.
-    private func update(_ id: ObjectIdentifier, _ change: (inout Agent?) -> Void) {
-      let (changed, userID) = state.withLockUnchecked { state in
-        let before = state.active.flatMap { state.agents[$0]?.userID }
-        change(&state.agents[id])
-        if state.agents[id]?.isActive == true {
+      let id = ObjectIdentifier(connection)
+      update { state in
+        if active {
           state.active = id
         } else if state.active == id {
-          state.active = state.agents.first { $0.value.isActive }?.key
+          state.active = nil
         }
-        let after = state.active.flatMap { state.agents[$0]?.userID }
-        return (before != after, after)
+      }
+    }
+
+    /// One agent at most is active: the last to report active, until it reports
+    /// inactive or disconnects. During a user switch the new session can become
+    /// active before the old one resigns, so a resignation only clears its own slot.
+    private func update(_ change: (inout State) -> Void) {
+      let (changed, userID) = state.withLockUnchecked { state in
+        let before = state.activeUserID
+        change(&state)
+        return (before != state.activeUserID, state.activeUserID)
       }
       guard changed else { return }
       Log.info(userID.map { "Active login session: uid \($0)" } ?? "No active login session")
@@ -157,6 +150,18 @@
 
     private func activeConnection() -> NSXPCConnection? {
       state.withLockUnchecked { state in state.active.flatMap { state.agents[$0]?.connection } }
+    }
+
+    private struct Agent {
+      let connection: NSXPCConnection
+      let userID: uid_t
+    }
+
+    private struct State {
+      var agents: [ObjectIdentifier: Agent] = [:]
+      var active: ObjectIdentifier?
+
+      var activeUserID: uid_t? { active.flatMap { agents[$0]?.userID } }
     }
   }
 

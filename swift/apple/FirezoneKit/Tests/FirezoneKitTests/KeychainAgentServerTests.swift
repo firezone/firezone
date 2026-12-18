@@ -12,28 +12,46 @@
 
   @Suite("Keychain agent server", .timeLimit(.minutes(1)))
   struct KeychainAgentServerTests {
-    @Test("The agent that reported active last is the active one")
-    func activeAgent() async throws {
+    @Test("A new session that becomes active before the old one resigns stays active")
+    func activeBeforeResign() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
       defer { listener.invalidate() }
 
-      let first = connect(to: listener)
-      let second = connect(to: listener)
+      let old = connect(to: listener)
+      let new = connect(to: listener)
       #expect(server.activeUserID == nil)
 
-      try await setActive(true, on: first)
+      try await setActive(true, on: old)
+      try await setActive(true, on: new)
+      try await setActive(false, on: old)
       #expect(server.activeUserID == getuid())
 
-      try await setActive(true, on: second)
-      try await setActive(false, on: second)
-      #expect(server.activeUserID == getuid())
-
-      try await setActive(false, on: first)
+      try await setActive(false, on: new)
       #expect(server.activeUserID == nil)
 
-      first.invalidate()
-      second.invalidate()
+      old.invalidate()
+      new.invalidate()
+    }
+
+    @Test("A new session that becomes active after the old one resigns is active")
+    func resignBeforeActive() async throws {
+      let listener = NSXPCListener.anonymous()
+      let server = KeychainAgentServer(listener: listener)
+      defer { listener.invalidate() }
+
+      let old = connect(to: listener)
+      let new = connect(to: listener)
+
+      try await setActive(true, on: old)
+      try await setActive(false, on: old)
+      #expect(server.activeUserID == nil)
+
+      try await setActive(true, on: new)
+      #expect(server.activeUserID == getuid())
+
+      old.invalidate()
+      new.invalidate()
     }
 
     @Test("An agent that disconnects is no longer active")
