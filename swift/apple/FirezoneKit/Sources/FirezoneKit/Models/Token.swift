@@ -58,6 +58,8 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     public static func deleteFromSystemKeychain() throws { try deleteItem() }
   #endif
 
+  // TODO: Remove this migration code once most users have signed in with a version
+  // that keeps the token in the shared group.
   #if os(iOS)
     /// The tunnel's own item of older versions.
     public static func loadFromLegacyTunnelKeychain() throws -> Token? { try loadItem() }
