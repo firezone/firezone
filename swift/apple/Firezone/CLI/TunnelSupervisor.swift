@@ -10,8 +10,8 @@ import NetworkExtension
 
 /// Follows a tunnel that was just started, and says why when it doesn't come up.
 ///
-/// A tunnel that stops for want of a token ends the wait saying how to supply one,
-/// since there is no way to ask for it here.
+/// A tunnel that stops for want of a valid token ends the wait saying how to supply
+/// one, since there is no way to ask for it here.
 @MainActor
 struct TunnelWatcher {
   /// A tunnel that is not up, ahead of working out what to say about it.
@@ -26,7 +26,7 @@ struct TunnelWatcher {
   private static let portalPollInterval: Duration = .milliseconds(250)
 
   let session: any TunnelSessionProtocol
-  let noTokenAdvice: String
+  let signInInstructions: String
 
   /// Returns once the tunnel is connected, throws with the reason it never got there.
   func waitUntilConnected() async throws {
@@ -149,7 +149,7 @@ struct TunnelWatcher {
         return CLIError("Timed out waiting for the tunnel to connect.")
       }
 
-      return CLIError(noTokenAdvice)
+      return CLIError("No token found. \(signInInstructions)")
 
     case .invalidConfiguration:
       // The profile or the system extension went away. Nothing is going to bring it
@@ -160,12 +160,22 @@ struct TunnelWatcher {
       let error = await lastDisconnectError()
 
       if let error, PacketTunnelProviderError.isCredentialNotConfigured(error) {
-        return CLIError(noTokenAdvice)
+        return CLIError("No token found. \(signInInstructions)")
       }
 
-      announce(disconnect: error)
+      guard let error else {
+        Log.info("Tunnel disconnected externally, shutting down")
+        return CLIError("Tunnel disconnected")
+      }
 
-      return error ?? CLIError("Tunnel disconnected")
+      let nsError = error as NSError
+      if nsError.domain == ConnlibError.errorDomain,
+        nsError.code == ConnlibError.Code.sessionExpired.rawValue
+      {
+        return CLIError("\(error.localizedDescription)\n\n\(signInInstructions)")
+      }
+
+      return error
     }
   }
 
@@ -191,27 +201,6 @@ struct TunnelWatcher {
   private func lastDisconnectError() async -> (any Error)? {
     await withCheckedContinuation { continuation in
       session.fetchLastDisconnectError { continuation.resume(returning: $0) }
-    }
-  }
-
-  private func announce(disconnect error: (any Error)?) {
-    guard let error else {
-      Log.info("Tunnel disconnected externally, shutting down")
-      return
-    }
-
-    let nsError = error as NSError
-    guard nsError.domain == ConnlibError.errorDomain,
-      let code = ConnlibError.Code(rawValue: nsError.code),
-      let reason = nsError.userInfo["reason"] as? String
-    else {
-      Log.warning("Tunnel disconnected: \(error)")
-      return
-    }
-
-    switch code {
-    case .sessionExpired: Log.warning("Authentication failed: \(reason)")
-    case .disconnected: Log.warning("Tunnel disconnected: \(reason)")
     }
   }
 }
