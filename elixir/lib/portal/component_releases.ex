@@ -5,105 +5,42 @@ defmodule Portal.ComponentReleases do
   The published releases of each Firezone component.
 
   Releases are stored in `component_releases`, refreshed by
-  `Portal.ComponentReleases.Sync`, and mirrored into an ETS table on every
-  node. Until the table has rows for a component, its version comes from config.
-
-  The mirror also holds the encoded body of `GET /releases`, built once per
-  reload, so serving it is one ETS lookup.
+  `Portal.ComponentReleases.Sync`, and cached on every node by
+  `Portal.TableCache` with the newest version of each component. Until the
+  table has rows for a component, its version comes from config.
 
   The newest `gui` release rolls out to #{inspect(@rollout_steps)} percent of
   devices, one step per day of active rollout. Time spent paused does not
   count, so a paused rollout stays at its current step. Each release has its
   own rollout, stored on its row as the start of its rollout clock and the
   moment it was paused. Resuming moves the start forward by the time
-  paused. `GET /releases` serves the percentage as of the last reload.
+  paused. The percentage changes without a write to the table, so
+  `GET /releases` computes it on each request from the cached release.
   """
 
-  use GenServer
-
   alias __MODULE__.Database
-  alias Portal.{ComponentRelease, Device}
+  alias Portal.{ComponentRelease, Device, TableCache}
 
-  @table __MODULE__.ETS
-  @reload_every :timer.minutes(1)
+  @cache __MODULE__.Cache
   @components ~w[apple android gui headless gateway]a
-  @reload_topic "component_releases"
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
-
-  # `reload_every: false` leaves the mirror empty, which the test environment
-  # needs: this process has no database sandbox to read through.
-  @impl true
-  def init(opts) do
-    :ets.new(@table, [:named_table, :set, :public, read_concurrency: true])
-    :ok = Portal.PubSub.subscribe(@reload_topic)
-
-    interval =
-      case Keyword.get(opts, :reload_every, Portal.Config.get_env(:portal, __MODULE__, [])[:reload_every]) do
-        nil -> @reload_every
-        interval -> interval
-      end
-
-    if interval do
-      send(self(), :reload)
-    end
-
-    {:ok, %{interval: interval}}
-  end
-
-  @impl true
-  def handle_info(:reload, %{interval: false} = state), do: {:noreply, state}
-
-  def handle_info(:reload, state) do
-    refresh()
-    Process.send_after(self(), :reload, state.interval)
-    {:noreply, state}
-  end
-
-  @doc "Asks the mirror on every connected node to reload from the database now."
-  @spec reload() :: :ok
-  def reload, do: Portal.PubSub.broadcast(@reload_topic, :reload)
-
-  # Rows are overwritten in place, so a reader never sees the mirror empty.
-  # No component loses its releases, so no key goes stale.
-  @doc "Reloads the ETS mirror from the database, in the caller's process."
-  @spec refresh(:ets.table()) :: :ok
-  def refresh(table \\ @table) do
-    releases = Database.list()
-
-    rows =
-      releases
-      |> Enum.group_by(& &1.component, &{&1.version, &1.available_since})
-      |> Enum.to_list()
-
-    gui_rollout =
-      case newest_release(releases, :gui) do
-        nil -> 0
-        release -> rollout_at(release, DateTime.utc_now()).percent
-      end
-
-    :ets.insert(table, rows)
-    :ets.insert(table, {:json, encode_latest(table, gui_rollout)})
-    :ok
-  end
+  def child_spec(_opts), do: TableCache.child_spec(name: @cache, table: "component_releases")
 
   @doc """
   The JSON body of `GET /releases`: the newest version of each component, and
   the percentage of GUI Clients that should update to the newest `gui` version.
   """
-  @spec latest_json(:ets.table()) :: binary()
-  def latest_json(table \\ @table) do
-    case :ets.lookup(table, :json) do
-      [{:json, json}] -> json
-      [] -> encode_latest(table, 0)
-    end
-  end
+  @spec latest_json() :: binary()
+  def latest_json do
+    %{versions: versions, gui: gui} = cached()
 
-  defp encode_latest(table, gui_rollout) do
-    @components
-    |> Map.new(&{&1, component_version(&1, nil, table)})
-    |> Map.put(:gui_rollout, gui_rollout)
-    |> JSON.encode!()
+    gui_rollout =
+      case gui do
+        nil -> 0
+        release -> rollout_at(release, DateTime.utc_now()).percent
+      end
+
+    versions |> Map.put(:gui_rollout, gui_rollout) |> JSON.encode!()
   end
 
   @doc "Stores new releases and updates the publication time of stored ones."
@@ -130,10 +67,8 @@ defmodule Portal.ComponentReleases do
   def resume_rollout(component, now \\ DateTime.utc_now()), do: change_rollout(component, now, &resume/2)
 
   defp change_rollout(component, now, changes) do
-    with %ComponentRelease{} = release <- get_release(component) || {:error, :not_found},
-         {:ok, release} <- Database.put_rollout(release, changes.(release, now)) do
-      reload()
-      {:ok, release}
+    with %ComponentRelease{} = release <- get_release(component) || {:error, :not_found} do
+      Database.put_rollout(release, changes.(release, now))
     end
   end
 
@@ -194,26 +129,8 @@ defmodule Portal.ComponentReleases do
 
   # A component whose stored releases are all newer than `released_before`
   # resolves to its oldest one.
-  def component_version(component, released_before \\ nil, table \\ @table) do
-    case :ets.lookup(table, component) do
-      [{_component, releases}] -> newest(releases, released_before)
-      [] -> configured_version(component)
-    end
-  end
-
-  defp newest(releases, nil), do: releases |> Enum.map(&elem(&1, 0)) |> Enum.max(Version)
-
-  defp newest(releases, %DateTime{} = released_before) do
-    case Enum.filter(releases, fn {_version, at} -> DateTime.compare(at, released_before) != :gt end) do
-      [] -> releases |> Enum.map(&elem(&1, 0)) |> Enum.min(Version)
-      released -> newest(released, nil)
-    end
-  end
-
-  defp configured_version(component) do
-    Portal.Config.get_env(:portal, __MODULE__, [])
-    |> Keyword.get(:versions, [])
-    |> Keyword.get(component, "0.0.0")
+  def component_version(component, released_before \\ nil) do
+    version(cached().releases, component, released_before)
   end
 
   def get_component_type(%Device{
@@ -241,6 +158,37 @@ defmodule Portal.ComponentReleases do
       String.starts_with?(user_agent, "Android") -> :android
       true -> :gui
     end
+  end
+
+  defp cached, do: TableCache.get(@cache, &load/0)
+
+  defp load do
+    stored = Database.list()
+    releases = Enum.group_by(stored, & &1.component, &{&1.version, &1.available_since})
+    versions = Map.new(@components, &{&1, version(releases, &1, nil)})
+    %{releases: releases, versions: versions, gui: newest_release(stored, :gui)}
+  end
+
+  defp version(releases, component, released_before) do
+    case Map.fetch(releases, component) do
+      {:ok, component_releases} -> newest(component_releases, released_before)
+      :error -> configured_version(component)
+    end
+  end
+
+  defp newest(releases, nil), do: releases |> Enum.map(&elem(&1, 0)) |> Enum.max(Version)
+
+  defp newest(releases, %DateTime{} = released_before) do
+    case Enum.filter(releases, fn {_version, at} -> DateTime.compare(at, released_before) != :gt end) do
+      [] -> releases |> Enum.map(&elem(&1, 0)) |> Enum.min(Version)
+      released -> newest(released, nil)
+    end
+  end
+
+  defp configured_version(component) do
+    Portal.Config.get_env(:portal, __MODULE__, [])
+    |> Keyword.get(:versions, [])
+    |> Keyword.get(component, "0.0.0")
   end
 
   defmodule Database do

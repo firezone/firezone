@@ -9,92 +9,44 @@ defmodule Portal.OSReleases do
   latest.
 
   The releases live in the `os_releases` table, refreshed daily by
-  `Portal.OSReleases.Sync`, and are mirrored into an ETS table on every node so
-  a posture evaluation never touches the database. Each node reloads the mirror
-  on a timer; the node that ran the sync reloads it at once.
+  `Portal.OSReleases.Sync`, and are cached on every node by `Portal.TableCache`
+  so a posture evaluation reads the database only after the table changes.
   """
 
-  use GenServer
-
   alias __MODULE__.Database
-  alias Portal.{Defender, Intune, Iru, OSRelease, Santa, SentinelOne, Sophos}
+  alias Portal.{Defender, Intune, Iru, OSRelease, Santa, SentinelOne, Sophos, TableCache}
   alias Portal.Policies.Postures
 
-  @table __MODULE__.ETS
-  @reload_every :timer.minutes(10)
+  @cache __MODULE__.Cache
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
-
-  # `reload_every: false` leaves the mirror empty and untouched, which the test
-  # environment needs: this process has no database sandbox to read through.
-  @impl true
-  def init(opts) do
-    :ets.new(@table, [:named_table, :set, :public, read_concurrency: true])
-
-    interval =
-      case Keyword.get(opts, :reload_every, Portal.Config.get_env(:portal, __MODULE__, [])[:reload_every]) do
-        nil -> @reload_every
-        interval -> interval
-      end
-
-    if interval do
-      send(self(), :reload)
-    end
-
-    {:ok, %{interval: interval}}
-  end
-
-  @impl true
-  def handle_info(:reload, %{interval: false} = state), do: {:noreply, state}
-
-  def handle_info(:reload, state) do
-    refresh()
-    Process.send_after(self(), :reload, state.interval)
-    {:noreply, state}
-  end
+  def child_spec(_opts), do: TableCache.child_spec(name: @cache, table: "os_releases")
 
   @doc "Replaces one operating system's release lines with a freshly fetched set."
   @spec replace(OSRelease.os(), [map()]) :: {non_neg_integer(), nil}
   def replace(os, rows), do: Database.replace(os, rows)
 
-  @doc "Asks the mirror on this node to reload from the database now."
-  @spec reload() :: :ok
-  def reload do
-    send(__MODULE__, :reload)
-    :ok
-  end
-
-  @doc "Reloads the ETS mirror from the database, in the caller's process."
-  @spec refresh(:ets.table()) :: :ok
-  def refresh(table \\ @table) do
-    rows = for release <- Database.list(), do: {{release.os, release.line}, release}
-    :ets.delete_all_objects(table)
-    :ets.insert(table, rows)
-    :ok
-  end
-
   @doc """
   Whether a provider row describes a device on the newest release of a
   supported line. `nil` when the row carries no OS version this can judge.
   """
-  @spec row_up_to_date?(struct(), :ets.table(), Date.t()) :: boolean() | nil
-  def row_up_to_date?(row, table \\ @table, today \\ Date.utc_today()) when is_struct(row) do
+  @spec row_up_to_date?(struct(), Date.t()) :: boolean() | nil
+  def row_up_to_date?(row, today \\ Date.utc_today()) when is_struct(row) do
     case os_and_version(row) do
       {:android, %Date{} = patch_level} -> Date.compare(patch_level, latest_android_bulletin(today)) != :lt
-      {os, version} when is_binary(version) -> up_to_date?(os, version, table)
+      {os, version} when is_binary(version) -> up_to_date?(os, version)
       _unknown -> nil
     end
   end
 
-  @spec up_to_date?(OSRelease.os(), String.t(), :ets.table()) :: boolean() | nil
-  def up_to_date?(os, version, table \\ @table) do
+  @spec up_to_date?(OSRelease.os(), String.t()) :: boolean() | nil
+  def up_to_date?(os, version) do
     segments = Postures.parse_version(version)
 
     with line when is_binary(line) <- line_for(os, segments),
-         [{_key, release}] <- :ets.lookup(table, {os, line}) do
+         {:ok, release} <- Map.fetch(releases(), {os, line}) do
       release.supported and Postures.compare_versions(segments, Postures.parse_version(release.latest_version)) != :lt
     else
-      [] -> false
+      :error -> false
       nil -> nil
     end
   end
@@ -118,6 +70,10 @@ defmodule Portal.OSReleases do
   def line_for(:linux, [major, minor | _rest]), do: "#{major}.#{minor}"
   def line_for(os, [major | _rest]) when os in [:macos, :ios], do: Integer.to_string(major)
   def line_for(_os, _segments), do: nil
+
+  defp releases, do: TableCache.get(@cache, &load/0)
+
+  defp load, do: Map.new(Database.list(), &{{&1.os, &1.line}, &1})
 
   defp os_and_version(%Intune.Device{operating_system: os, android_security_patch_level: patch_level} = row) do
     case apple_or_other(os) do

@@ -43,7 +43,7 @@ defmodule Portal.OSReleases.Sync do
       store(os, fetch.(now))
     end
 
-    OSReleases.reload()
+    :ok
   end
 
   defp store(os, {:ok, rows}) when rows != [] do

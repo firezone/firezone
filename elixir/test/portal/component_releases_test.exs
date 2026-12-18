@@ -3,35 +3,25 @@ defmodule Portal.ComponentReleasesTest do
   import Portal.ComponentReleases
   alias Portal.ComponentReleases
 
-  describe "component_version/3" do
-    setup do
-      table = :ets.new(:component_releases, [:set, :public])
-      on_exit(fn -> if :ets.info(table) != :undefined, do: :ets.delete(table) end)
-      %{table: table}
+  describe "component_version/2" do
+    test "falls back to config while no releases are stored" do
+      assert component_version(:gateway) == "1.0.0"
+      assert component_version(:gateway, DateTime.utc_now()) == "1.0.0"
     end
 
-    test "falls back to config while no releases are stored", %{table: table} do
-      :ok = ComponentReleases.refresh(table)
-
-      assert component_version(:gateway, nil, table) == "1.0.0"
-      assert component_version(:gateway, DateTime.utc_now(), table) == "1.0.0"
-    end
-
-    test "is the newest stored version of the component", %{table: table} do
+    test "is the newest stored version of the component" do
       ComponentReleases.upsert([
           release(:apple, "1.5.10"),
           release(:apple, "1.5.9"),
           release(:gateway, "1.4.18")
         ])
 
-      :ok = ComponentReleases.refresh(table)
-
-      assert component_version(:apple, nil, table) == "1.5.10"
-      assert component_version(:gateway, nil, table) == "1.4.18"
-      assert component_version(:gui, nil, table) == "1.0.0"
+      assert component_version(:apple) == "1.5.10"
+      assert component_version(:gateway) == "1.4.18"
+      assert component_version(:gui) == "1.0.0"
     end
 
-    test "is the newest version published at or before the given moment", %{table: table} do
+    test "is the newest version published at or before the given moment" do
       ComponentReleases.upsert([
           release(:apple, "1.5.8", ~U[2026-01-01 00:00:00.000000Z]),
           release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
@@ -39,42 +29,30 @@ defmodule Portal.ComponentReleasesTest do
           release(:apple, "1.5.11", ~U[2026-01-20 00:00:00.000000Z])
         ])
 
-      :ok = ComponentReleases.refresh(table)
-
-      assert component_version(:apple, ~U[2026-01-12 00:00:00.000000Z], table) == "1.5.10"
-      assert component_version(:apple, ~U[2026-01-10 00:00:00.000000Z], table) == "1.5.10"
-      assert component_version(:apple, ~U[2026-01-09 23:59:59.000000Z], table) == "1.5.9"
-      assert component_version(:apple, ~U[2026-02-01 00:00:00.000000Z], table) == "1.5.11"
+      assert component_version(:apple, ~U[2026-01-12 00:00:00.000000Z]) == "1.5.10"
+      assert component_version(:apple, ~U[2026-01-10 00:00:00.000000Z]) == "1.5.10"
+      assert component_version(:apple, ~U[2026-01-09 23:59:59.000000Z]) == "1.5.9"
+      assert component_version(:apple, ~U[2026-02-01 00:00:00.000000Z]) == "1.5.11"
     end
 
-    test "is the oldest stored version when every release is newer than the given moment", %{table: table} do
+    test "is the oldest stored version when every release is newer than the given moment" do
       ComponentReleases.upsert([
           release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
           release(:apple, "1.5.9", ~U[2026-01-05 00:00:00.000000Z])
         ])
 
-      :ok = ComponentReleases.refresh(table)
-
-      assert component_version(:apple, ~U[2026-01-01 00:00:00.000000Z], table) == "1.5.9"
+      assert component_version(:apple, ~U[2026-01-01 00:00:00.000000Z]) == "1.5.9"
     end
   end
 
-  describe "latest_json/1" do
-    setup do
-      table = :ets.new(:component_releases, [:set, :public])
-      on_exit(fn -> if :ets.info(table) != :undefined, do: :ets.delete(table) end)
-      %{table: table}
-    end
-
-    test "is the newest version of each component, from config where none is stored", %{table: table} do
+  describe "latest_json/0" do
+    test "is the newest version of each component, from config where none is stored" do
       ComponentReleases.upsert([
           release(:apple, "1.5.10", ~U[2026-01-10 00:00:00.000000Z]),
           release(:apple, "1.5.11", ~U[2026-01-20 00:00:00.000000Z])
         ])
 
-      :ok = ComponentReleases.refresh(table)
-
-      assert JSON.decode!(latest_json(table)) == %{
+      assert JSON.decode!(latest_json()) == %{
                "apple" => "1.5.11",
                "android" => "1.0.0",
                "gui" => "1.0.0",
@@ -84,18 +62,19 @@ defmodule Portal.ComponentReleasesTest do
              }
     end
 
-    test "has the rollout of the newest gui release", %{table: table} do
+    test "has the rollout of the newest gui release" do
       ComponentReleases.upsert([
           release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -9, :day)),
           release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), -2, :day))
         ])
 
-      :ok = ComponentReleases.refresh(table)
-      assert %{"gui" => "1.1.0", "gui_rollout" => 5} = JSON.decode!(latest_json(table))
+      assert %{"gui" => "1.1.0", "gui_rollout" => 5} = JSON.decode!(latest_json())
     end
 
-    test "is built from config before the first reload", %{table: table} do
-      assert %{"gateway" => "1.0.0", "gui_rollout" => 0} = JSON.decode!(latest_json(table))
+    test "has no rollout before the newest gui release is available" do
+      ComponentReleases.upsert([release(:gui, "1.1.0", DateTime.add(DateTime.utc_now(), 1, :day))])
+
+      assert %{"gui_rollout" => 0} = JSON.decode!(latest_json())
     end
   end
 

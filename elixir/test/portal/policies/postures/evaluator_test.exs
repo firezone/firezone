@@ -1,5 +1,5 @@
 defmodule Portal.Policies.Postures.EvaluatorTest do
-  use ExUnit.Case, async: true
+  use Portal.DataCase, async: true
 
   alias Portal.Device
   alias Portal.Policies.Postures
@@ -348,9 +348,8 @@ defmodule Portal.Policies.Postures.EvaluatorTest do
   end
 
   describe "evaluate/3 os_up_to_date" do
-    test "asks the OS release mirror about the row" do
-      release = %Portal.OSRelease{os: :macos, line: "777", latest_version: "777.2.1", supported: true, fetched_at: @now}
-      :ets.insert(Portal.OSReleases.ETS, {{:macos, "777"}, release})
+    test "asks the OS releases about the row" do
+      Repo.insert!(%Portal.OSRelease{os: :macos, line: "777", latest_version: "777.2.1", supported: true, fetched_at: DateTime.utc_now()})
 
       current = struct!(Portal.Santa.Device, os_version: "777.2.1")
       behind = struct!(Portal.Santa.Device, os_version: "777.2.0")
