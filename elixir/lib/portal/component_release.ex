@@ -16,18 +16,16 @@ defmodule Portal.ComponentRelease do
           component: component(),
           version: String.t(),
           available_since: DateTime.t(),
-          rollout_paused_at: DateTime.t() | nil,
-          rollout_paused_seconds: non_neg_integer(),
-          released_to_all: boolean()
+          rollout_started_at: DateTime.t() | nil,
+          rollout_paused_at: DateTime.t() | nil
         }
 
   schema "component_releases" do
     field :component, Ecto.Enum, values: ~w[apple android gui headless gateway]a, primary_key: true
     field :version, :string, primary_key: true
     field :available_since, :utc_datetime_usec
+    field :rollout_started_at, :utc_datetime_usec, virtual: true
     field :rollout_paused_at, :utc_datetime_usec, virtual: true
-    field :rollout_paused_seconds, :integer, virtual: true, default: 0
-    field :released_to_all, :boolean, virtual: true, default: false
 
     timestamps()
   end
