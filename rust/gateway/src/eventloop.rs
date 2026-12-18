@@ -8,7 +8,7 @@ use clock::Clock;
 use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
-use hickory_resolver::proto::rr::{Name, RecordType};
+use hickory_resolver::proto::rr::RecordType;
 use portal_socket::{PortalSocket, PublicKeyParam};
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
@@ -686,20 +686,10 @@ async fn resolve_record(
     record_type: RecordType,
     timeout: Duration,
 ) -> Vec<IpAddr> {
-    let mut name = match Name::from_ascii(domain.to_string()) {
-        Ok(name) => name,
-        Err(e) => {
-            tracing::debug!(%domain, "Invalid domain name: {e}");
-
-            return Vec::new();
-        }
-    };
-
-    // Resource domains are absolute: the system's search domains must not apply to them.
-    name.set_fqdn(true);
-
     let started_at = Instant::now();
-    let Ok(result) = tokio::time::timeout(timeout, resolver.lookup(name, record_type)).await else {
+    let Ok(result) =
+        tokio::time::timeout(timeout, resolver.lookup(domain.to_string(), record_type)).await
+    else {
         tracing::debug!(%domain, %record_type, "DNS lookup timed out");
 
         return Vec::new();
@@ -837,56 +827,33 @@ async fn resolve_portal_host_ips(resolver: &TokioResolver, host: String) -> Vec<
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
-    use std::sync::Mutex;
 
     use hickory_resolver::config::{NameServerConfig, ResolverConfig};
     use hickory_resolver::net::runtime::TokioRuntimeProvider;
     use hickory_resolver::proto::op::{Message, OpCode, ResponseCode};
     use hickory_resolver::proto::rr::rdata::A;
-    use hickory_resolver::proto::rr::{RData, Record};
+    use hickory_resolver::proto::rr::{Name, RData, Record};
     use tokio::net::UdpSocket;
 
     use super::*;
 
     const RESOURCE: &str = "download.httpbin.";
+    const SEARCHED_RESOURCE: &str = "intranet.search.test.";
     const RESOURCE_IP: Ipv4Addr = Ipv4Addr::new(172, 21, 0, 101);
 
     #[tokio::test]
-    async fn does_not_append_search_domains_to_resources() {
-        let (resolver, queries) = stub_resolver(None).await;
-        let domain = DomainName::vec_from_str("download.httpbin").unwrap();
+    async fn resolves_short_names_through_search_domains() {
+        let resolver = stub_resolver(None).await;
+        let domain = DomainName::vec_from_str("intranet").unwrap();
 
-        let ipv4 = resolve_record(
-            &resolver,
-            &histogram(),
-            &domain,
-            RecordType::A,
-            DNS_RECORD_TIMEOUT,
-        )
-        .await;
-        let ipv6 = resolve_record(
-            &resolver,
-            &histogram(),
-            &domain,
-            RecordType::AAAA,
-            DNS_RECORD_TIMEOUT,
-        )
-        .await;
+        let ips = resolve_ips(&resolver, &histogram(), &domain, DNS_RECORD_TIMEOUT).await;
 
-        assert_eq!(ipv4, vec![IpAddr::V4(RESOURCE_IP)]);
-        assert!(ipv6.is_empty());
-        assert_eq!(
-            *queries.lock().unwrap(),
-            vec![
-                (RESOURCE.to_owned(), RecordType::A),
-                (RESOURCE.to_owned(), RecordType::AAAA)
-            ]
-        );
+        assert_eq!(ips, vec![IpAddr::V4(RESOURCE_IP)]);
     }
 
     #[tokio::test]
     async fn returns_ipv4_when_ipv6_lookup_stalls() {
-        let (resolver, _) = stub_resolver(Some(RecordType::AAAA)).await;
+        let resolver = stub_resolver(Some(RecordType::AAAA)).await;
         let domain = DomainName::vec_from_str("download.httpbin").unwrap();
 
         let ips = tokio::time::timeout(
@@ -906,57 +873,45 @@ mod tests {
     }
 
     /// Starts a DNS server on localhost that answers `A` for [`RESOURCE`] and
-    /// nothing else, and a resolver that uses it with `search.test` as search domain.
+    /// [`SEARCHED_RESOURCE`] and nothing else, and a resolver that uses it with
+    /// `search.test` as search domain.
     ///
     /// Queries of type `unanswered` get no response at all.
-    async fn stub_resolver(
-        unanswered: Option<RecordType>,
-    ) -> (TokioResolver, Arc<Mutex<Vec<(String, RecordType)>>>) {
+    async fn stub_resolver(unanswered: Option<RecordType>) -> TokioResolver {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = socket.local_addr().unwrap().port();
-        let queries = Arc::new(Mutex::new(Vec::new()));
 
-        tokio::spawn({
-            let queries = queries.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 512];
 
-            async move {
-                let mut buf = [0u8; 512];
+            loop {
+                let (len, from) = socket.recv_from(&mut buf).await.unwrap();
+                let request = Message::from_vec(&buf[..len]).unwrap();
+                let query = request.queries[0].clone();
 
-                loop {
-                    let (len, from) = socket.recv_from(&mut buf).await.unwrap();
-                    let request = Message::from_vec(&buf[..len]).unwrap();
-                    let query = request.queries[0].clone();
-                    let name = query.name().to_string();
-
-                    queries
-                        .lock()
-                        .unwrap()
-                        .push((name.clone(), query.query_type()));
-
-                    if Some(query.query_type()) == unanswered {
-                        continue;
-                    }
-
-                    let mut response = Message::response(request.metadata.id, OpCode::Query);
-                    response.add_query(query.clone());
-
-                    match (name.as_str(), query.query_type()) {
-                        (RESOURCE, RecordType::A) => {
-                            response.add_answer(Record::from_rdata(
-                                query.name().clone(),
-                                60,
-                                RData::A(A(RESOURCE_IP)),
-                            ));
-                        }
-                        (RESOURCE, _) => {}
-                        _ => response.metadata.response_code = ResponseCode::NXDomain,
-                    }
-
-                    socket
-                        .send_to(&response.to_vec().unwrap(), from)
-                        .await
-                        .unwrap();
+                if Some(query.query_type()) == unanswered {
+                    continue;
                 }
+
+                let mut response = Message::response(request.metadata.id, OpCode::Query);
+                response.add_query(query.clone());
+
+                match (query.name().to_string().as_str(), query.query_type()) {
+                    (RESOURCE | SEARCHED_RESOURCE, RecordType::A) => {
+                        response.add_answer(Record::from_rdata(
+                            query.name().clone(),
+                            60,
+                            RData::A(A(RESOURCE_IP)),
+                        ));
+                    }
+                    (RESOURCE | SEARCHED_RESOURCE, _) => {}
+                    _ => response.metadata.response_code = ResponseCode::NXDomain,
+                }
+
+                socket
+                    .send_to(&response.to_vec().unwrap(), from)
+                    .await
+                    .unwrap();
             }
         });
 
@@ -968,10 +923,8 @@ mod tests {
             vec![Name::from_ascii("search.test.").unwrap()],
             vec![name_server],
         );
-        let resolver = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default())
+        TokioResolver::builder_with_config(config, TokioRuntimeProvider::default())
             .build()
-            .unwrap();
-
-        (resolver, queries)
+            .unwrap()
     }
 }
