@@ -37,7 +37,7 @@ defmodule Portal.ComponentReleases do
       send(self(), :reload)
     end
 
-    {:ok, %{interval: interval}}
+    {:ok, %{interval: interval, timer: nil}}
   end
 
   @impl true
@@ -45,8 +45,8 @@ defmodule Portal.ComponentReleases do
 
   def handle_info(:reload, state) do
     refresh()
-    Process.send_after(self(), :reload, state.interval)
-    {:noreply, state}
+    if state.timer, do: Process.cancel_timer(state.timer)
+    {:noreply, %{state | timer: Process.send_after(self(), :reload, state.interval)}}
   end
 
   @doc "Asks the mirror on this node to reload from the database now."
