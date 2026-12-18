@@ -971,6 +971,12 @@ defmodule Portal.Config.Definitions do
   defconfig(:github_oauth_client_id, :string, default: nil)
   defconfig(:github_oauth_client_secret, :string, default: nil, sensitive: true)
 
+  @doc """
+  GitHub token the release sync sends to the GitHub API to raise its rate
+  limit. Requests are unauthenticated while unset.
+  """
+  defconfig(:github_releases_token, :string, default: nil, sensitive: true)
+
   defconfig(:entra_sync_client_id, :string, default: @entra_sync_client_id)
   defconfig(:intune_sync_client_id, :string, default: @intune_sync_client_id)
   defconfig(:windows_updates_client_id, :string, default: @windows_updates_client_id)
