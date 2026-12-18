@@ -109,7 +109,7 @@ public final class Store: ObservableObject {
   /// The app-side log directory; nil when the app group container is unavailable.
   private let logDirectory: URL?
 
-  /// Keeps the signed-in user's token where the tunnel loads it from; `nil` deletes it.
+  /// Keep the signed-in user's token where the tunnel loads it from.
   private let saveToken: @MainActor (Token) throws -> Void
   private let deleteToken: @MainActor () throws -> Void
 
