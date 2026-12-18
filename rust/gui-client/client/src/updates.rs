@@ -15,17 +15,25 @@ const RELEASES_URL: &str = "https://rest-api.firezone.dev/releases";
 struct ApiReleasesResponse {
     gui: Version,
     /// Percentage of devices that should update to `gui`.
-    #[serde(default, deserialize_with = "u8_from_str")]
+    #[serde(default, deserialize_with = "u8_from_number_or_string")]
     gui_rollout: u8,
 }
 
-fn u8_from_str<'de, D>(deserializer: D) -> Result<u8, D::Error>
+fn u8_from_number_or_string<'de, D>(deserializer: D) -> Result<u8, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    String::deserialize(deserializer)?
-        .parse()
-        .map_err(serde::de::Error::custom)
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumberOrString {
+        Number(u8),
+        String(String),
+    }
+
+    match NumberOrString::deserialize(deserializer)? {
+        NumberOrString::Number(n) => Ok(n),
+        NumberOrString::String(s) => s.parse().map_err(serde::de::Error::custom),
+    }
 }
 
 /// Checks for newer releases on a schedule.
@@ -404,6 +412,11 @@ mod tests {
     #[test]
     fn api_releases_response_rollout_parsing() {
         let json_str = r#"{"gui":"1.5.9","gui_rollout":"25"}"#;
+        let response: ApiReleasesResponse = serde_json::from_str(json_str).unwrap();
+
+        assert_eq!(response.gui_rollout, 25);
+
+        let json_str = r#"{"gui":"1.5.9","gui_rollout":25}"#;
         let response: ApiReleasesResponse = serde_json::from_str(json_str).unwrap();
 
         assert_eq!(response.gui_rollout, 25);
