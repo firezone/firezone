@@ -233,8 +233,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         if let active = try keychainAgents.activeToken() {
           return (active.token, .user(active.userID))
         }
-      } catch {
+      } catch let error as KeychainAgentError {
         Log.warning("No token from the user on the console: \(error)")
+      } catch {
+        Log.error(error)
       }
       do {
         return try Token.loadFromSystemKeychain().map { ($0, .machine) }

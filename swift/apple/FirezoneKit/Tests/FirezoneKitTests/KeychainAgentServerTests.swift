@@ -116,10 +116,10 @@
 
     init(token: Token?) { stored = token }
 
-    func loadToken(reply: @escaping @Sendable (Data?) -> Void) {
-      reply(stored.flatMap { try? PropertyListEncoder().encode($0) })
+    func loadToken(reply: @escaping @Sendable (Data?, NSError?) -> Void) {
+      reply(stored.flatMap { try? PropertyListEncoder().encode($0) }, nil)
     }
 
-    func deleteToken(reply: @escaping @Sendable (Bool) -> Void) { reply(true) }
+    func deleteToken(reply: @escaping @Sendable (NSError?) -> Void) { reply(nil) }
   }
 #endif

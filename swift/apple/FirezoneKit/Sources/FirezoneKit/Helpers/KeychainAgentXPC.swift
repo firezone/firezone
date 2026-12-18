@@ -18,10 +18,10 @@
   }
 
   /// Exported by the keychain agent to the extension: the token in the keychain of the
-  /// agent's user, encoded as a property list.
+  /// agent's user, encoded as a property list, or the keychain error.
   @objc public protocol KeychainAgentTokenXPC {
-    func loadToken(reply: @escaping @Sendable (Data?) -> Void)
-    func deleteToken(reply: @escaping @Sendable (Bool) -> Void)
+    func loadToken(reply: @escaping @Sendable (Data?, NSError?) -> Void)
+    func deleteToken(reply: @escaping @Sendable (NSError?) -> Void)
   }
 
   public enum KeychainAgentError: Error {
@@ -59,7 +59,10 @@
     /// The token of the user on the console and who they are, `nil` if they have none.
     public func activeToken() throws -> (token: Token, userID: uid_t)? {
       let agent = try waitForActiveAgent()
-      let encoded = try call(agent.connection) { $0.loadToken(reply: $1) }
+      let (encoded, error) = try call(agent.connection) { agent, reply in
+        agent.loadToken { reply(($0, $1)) }
+      }
+      if let error { throw error }
       let token = try encoded.map { try PropertyListDecoder().decode(Token.self, from: $0) }
       return token.map { ($0, agent.userID) }
     }
@@ -70,9 +73,7 @@
         state.agents.values.first { $0.userID == userID }?.connection
       }
       guard let connection else { throw KeychainAgentError.userNotConnected }
-      guard try call(connection, { $0.deleteToken(reply: $1) }) else {
-        throw KeychainAgentError.agentFailed
-      }
+      if let error = try call(connection, { $0.deleteToken(reply: $1) }) { throw error }
     }
 
     public func listener(

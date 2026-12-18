@@ -92,26 +92,36 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
 
 /// Loads and deletes the token in the keychain of the user this agent runs as, for the tunnel.
 final class UserKeychainService: NSObject, KeychainAgentTokenXPC {
-  func loadToken(reply: @escaping @Sendable (Data?) -> Void) {
+  func loadToken(reply: @escaping @Sendable (Data?, NSError?) -> Void) {
     do {
       let token = try Token.loadFromUserKeychain()
       Log.info("The tunnel asked for the token, " + (token == nil ? "there is none" : "found it"))
-      reply(try token.map { try PropertyListEncoder().encode($0) })
+      reply(try token.map { try PropertyListEncoder().encode($0) }, nil)
     } catch {
       Log.error(error)
-      reply(nil)
+      reply(nil, Self.replyError(error))
     }
   }
 
-  func deleteToken(reply: @escaping @Sendable (Bool) -> Void) {
+  func deleteToken(reply: @escaping @Sendable (NSError?) -> Void) {
     do {
       try Token.deleteFromUserKeychain()
       Log.info("Deleted the token at the tunnel's request")
-      reply(true)
+      reply(nil)
     } catch {
       Log.error(error)
-      reply(false)
+      reply(Self.replyError(error))
     }
+  }
+
+  /// Keeps the keychain status as the code, which a bridged `KeychainError` would lose.
+  private static func replyError(_ error: any Error) -> NSError {
+    guard case KeychainError.appleSecError(let call, let status) = error else {
+      return error as NSError
+    }
+    return NSError(
+      domain: NSOSStatusErrorDomain, code: Int(status),
+      userInfo: [NSLocalizedDescriptionKey: "\(call) returned \(status)"])
   }
 }
 
