@@ -60,7 +60,7 @@
           """
 
       @unknown default:
-        return (self as Error as? LocalizedError)?.errorDescription ?? "\(self)"
+        return "\(self)"
       }
     }
   }
@@ -171,7 +171,7 @@
         return nil
 
       @unknown default:
-        return (self as Error as? LocalizedError)?.errorDescription ?? "\(self)"
+        return "\(self)"
       }
     }
   }
