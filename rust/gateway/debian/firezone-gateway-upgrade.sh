@@ -15,7 +15,7 @@ if [ -z "$latest" ]; then
     exit 1
 fi
 
-rollout=$(sed -n 's/.*"gateway_rollout":\([0-9]*\).*/\1/p' <<<"$releases")
+rollout=$(sed -n 's/.*"gateway_rollout":"\([0-9]*\)".*/\1/p' <<<"$releases")
 rollout="${rollout:-0}"
 
 installed=$(dpkg-query --showformat='${Version}' --show firezone-gateway)

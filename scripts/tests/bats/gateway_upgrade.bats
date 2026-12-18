@@ -40,7 +40,7 @@ MOCK
 
 # The bucket of `derived-id` for 1.6.7 is 10.
 @test "gateway upgrade: installs the exact version when in the rollout" {
-    printf '{"gateway":"1.6.7","gui":"1.5.23","gateway_rollout":11}' >"$RELEASES_BODY"
+    printf '{"gateway":"1.6.7","gui":"1.5.23","gateway_rollout":"11"}' >"$RELEASES_BODY"
 
     run bash "$UPGRADE"
     [ "$status" -eq 0 ]
@@ -49,7 +49,7 @@ MOCK
 }
 
 @test "gateway upgrade: skips when outside the rollout" {
-    printf '{"gateway":"1.6.7","gateway_rollout":10}' >"$RELEASES_BODY"
+    printf '{"gateway":"1.6.7","gateway_rollout":"10"}' >"$RELEASES_BODY"
 
     run bash "$UPGRADE"
     [ "$status" -eq 0 ]
@@ -59,7 +59,7 @@ MOCK
 }
 
 @test "gateway upgrade: does not upgrade without a rollout field" {
-    printf '{"gateway":"1.6.7","gui_rollout":100}' >"$RELEASES_BODY"
+    printf '{"gateway":"1.6.7","gui_rollout":"100"}' >"$RELEASES_BODY"
 
     run bash "$UPGRADE"
     [ "$status" -eq 0 ]
@@ -69,7 +69,7 @@ MOCK
 
 @test "gateway upgrade: does nothing when up to date" {
     export INSTALLED_VERSION="1.6.7"
-    printf '{"gateway":"1.6.7","gateway_rollout":100}' >"$RELEASES_BODY"
+    printf '{"gateway":"1.6.7","gateway_rollout":"100"}' >"$RELEASES_BODY"
 
     run bash "$UPGRADE"
     [ "$status" -eq 0 ]
@@ -79,7 +79,7 @@ MOCK
 
 @test "gateway upgrade: does nothing when installed version is newer" {
     export INSTALLED_VERSION="1.6.10"
-    printf '{"gateway":"1.6.7","gateway_rollout":100}' >"$RELEASES_BODY"
+    printf '{"gateway":"1.6.7","gateway_rollout":"100"}' >"$RELEASES_BODY"
 
     run bash "$UPGRADE"
     [ "$status" -eq 0 ]
@@ -92,7 +92,7 @@ MOCK
     for case in "derived-id 1.6.7 10" "a1b2c3 1.6.8 84" "00000000000000000000000000000000 2.0.0 75"; do
         read -r id version bucket <<<"$case"
         printf '{"id":"%s"}' "$id" >"$FIREZONE_GATEWAY_STATE_DIR/gateway_id"
-        printf '{"gateway":"%s","gateway_rollout":0}' "$version" >"$RELEASES_BODY"
+        printf '{"gateway":"%s","gateway_rollout":"0"}' "$version" >"$RELEASES_BODY"
 
         run bash "$UPGRADE"
         [ "$status" -eq 0 ]
