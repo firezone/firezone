@@ -498,12 +498,9 @@ defmodule Portal.Telemetry do
   end
 
   defp connected_socket_counts do
-    for {path, handler, _opts} <- PortalAPI.Endpoint.__sockets__() do
-      {type, version} =
-        case String.split(path, "/", trim: true) do
-          [type] -> {type, "1"}
-          [type, "v" <> version] -> {type, version}
-        end
+    for {"/" <> path, handler, _opts} <- PortalAPI.Endpoint.__sockets__() do
+      [type | _version] = String.split(path, "/")
+      version = handler |> PortalAPI.Sockets.protocol_version() |> to_string()
 
       {type, version, connected_count(handler)}
     end
