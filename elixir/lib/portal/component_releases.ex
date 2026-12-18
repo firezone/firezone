@@ -13,11 +13,10 @@ defmodule Portal.ComponentReleases do
 
   The newest `gui` release rolls out to #{inspect(@rollout_steps)} percent of
   devices, one step per day of active rollout. Time spent paused does not
-  count, so a paused rollout stays at its current step. Releasing to all jumps
-  to 100 percent. Each release has its own rollout, stored in
-  `component_rollouts` as the start of its rollout clock and the moment it was
-  paused. Resuming moves the start forward by the time paused. `GET /releases`
-  serves the percentage as of the last reload.
+  count, so a paused rollout stays at its current step. Each release has its
+  own rollout, stored in `component_rollouts` as the start of its rollout clock
+  and the moment it was paused. Resuming moves the start forward by the time
+  paused. `GET /releases` serves the percentage as of the last reload.
   """
 
   use GenServer
@@ -130,13 +129,6 @@ defmodule Portal.ComponentReleases do
   @spec resume_rollout(ComponentRelease.component(), DateTime.t()) :: {:ok, ComponentRelease.t()} | {:error, :not_found}
   def resume_rollout(component, now \\ DateTime.utc_now()), do: change_rollout(component, now, &resume/2)
 
-  @doc """
-  Rolls the component's release out to all devices, ending a pause. Does
-  nothing if at 100 percent, or before the release is available.
-  """
-  @spec release_to_all(ComponentRelease.component(), DateTime.t()) :: {:ok, ComponentRelease.t()} | {:error, :not_found}
-  def release_to_all(component, now \\ DateTime.utc_now()), do: change_rollout(component, now, &release/2)
-
   defp change_rollout(component, now, changes) do
     with %ComponentRelease{} = release <- get_release(component) || {:error, :not_found},
          {:ok, release} <- Database.put_rollout(release, changes.(release, now)) do
@@ -158,14 +150,6 @@ defmodule Portal.ComponentReleases do
     %{rollout_started_at: DateTime.add(started_at(release), paused), rollout_paused_at: nil}
   end
 
-  defp release(%ComponentRelease{} = release, now) do
-    case rollout_at(release, now) do
-      %{day: nil} -> %{}
-      %{percent: 100} -> %{}
-      _rollout -> %{rollout_started_at: DateTime.add(now, -(length(@rollout_steps) - 1), :day), rollout_paused_at: nil}
-    end
-  end
-
   @doc """
   The rollout of the release at `now`: the whole days of active rollout (`nil`
   before `available_since`), the percentage of devices, and whether it is
@@ -179,12 +163,11 @@ defmodule Portal.ComponentReleases do
   def rollout_at(%ComponentRelease{} = release, now) do
     paused = not is_nil(release.rollout_paused_at)
     until = if paused, do: paused_since(release), else: now
-    active_seconds = DateTime.diff(until, started_at(release))
 
-    if DateTime.before?(now, release.available_since) or active_seconds < 0 do
+    if DateTime.before?(now, release.available_since) do
       %{day: nil, percent: 0, paused: paused}
     else
-      day = div(active_seconds, 86_400)
+      day = div(DateTime.diff(until, started_at(release)), 86_400)
       %{day: day, percent: Enum.at(@rollout_steps, day, List.last(@rollout_steps)), paused: paused}
     end
   end

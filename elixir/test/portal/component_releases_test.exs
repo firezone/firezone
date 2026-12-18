@@ -97,10 +97,6 @@ defmodule Portal.ComponentReleasesTest do
 
       :ok = ComponentReleases.refresh(table)
       assert %{"gui" => "1.1.0", "gui_rollout" => 5} = JSON.decode!(latest_json(table))
-
-      {:ok, _release} = ComponentReleases.release_to_all(:gui)
-      :ok = ComponentReleases.refresh(table)
-      assert %{"gui_rollout" => 100} = JSON.decode!(latest_json(table))
     end
 
     test "is built from config before the first reload", %{table: table} do
@@ -134,7 +130,7 @@ defmodule Portal.ComponentReleasesTest do
     end
   end
 
-  describe "pause_rollout/1, resume_rollout/1 and release_to_all/1" do
+  describe "pause_rollout/1 and resume_rollout/1" do
     test "pause and resume, doing nothing when repeated" do
       {:ok, _result} = ComponentReleases.replace([release(:gui, "1.0.0", DateTime.add(DateTime.utc_now(), -1, :day))])
 
@@ -147,22 +143,9 @@ defmodule Portal.ComponentReleasesTest do
       assert {:ok, %{rollout_paused_at: nil, rollout_started_at: ^started_at}} = ComponentReleases.resume_rollout(:gui)
     end
 
-    test "release to all ends a pause, and then neither pauses nor releases again" do
-      {:ok, _result} = ComponentReleases.replace([release(:gui, "1.0.0")])
-      {:ok, _release} = ComponentReleases.pause_rollout(:gui)
-
-      assert {:ok, %{rollout_paused_at: nil, rollout_started_at: started_at} = release} =
-               ComponentReleases.release_to_all(:gui)
-
-      assert %{percent: 100, paused: false} = rollout_at(release, DateTime.utc_now())
-      assert {:ok, %{rollout_paused_at: nil}} = ComponentReleases.pause_rollout(:gui)
-      assert {:ok, %{rollout_started_at: ^started_at}} = ComponentReleases.release_to_all(:gui)
-    end
-
     test "need a stored release" do
       assert ComponentReleases.pause_rollout(:gui) == {:error, :not_found}
       assert ComponentReleases.resume_rollout(:gui) == {:error, :not_found}
-      assert ComponentReleases.release_to_all(:gui) == {:error, :not_found}
     end
   end
 
@@ -199,13 +182,6 @@ defmodule Portal.ComponentReleasesTest do
       assert rollout_at(release, DateTime.add(@since, -1, :day)) == %{day: nil, percent: 0, paused: true}
       assert rollout_at(release, DateTime.add(@since, 1, :day)) == %{day: 0, percent: 1, paused: true}
     end
-
-    test "is 0 before the release is available, whatever the start" do
-      release = gui_release(rollout_started_at: DateTime.add(@since, -6, :day))
-
-      assert %{day: nil, percent: 0} = rollout_at(release, DateTime.add(@since, -1, :second))
-      assert %{day: 6, percent: 100} = rollout_at(release, @since)
-    end
   end
 
   describe "pausing and resuming" do
@@ -241,18 +217,8 @@ defmodule Portal.ComponentReleasesTest do
       assert %{day: 0, percent: 1} = rollout_at(release, at(1))
     end
 
-    test "release to all ends a pause at 100 percent" do
-      {:ok, _release} = ComponentReleases.pause_rollout(:gui, at(1))
-      {:ok, release} = ComponentReleases.release_to_all(:gui, at(3))
-
-      assert release.rollout_paused_at == nil
-      assert %{day: 6, percent: 100} = rollout_at(release, at(3))
-      assert {:ok, %{rollout_paused_at: nil}} = ComponentReleases.pause_rollout(:gui, at(4))
-    end
-
-    test "release to all does nothing before the release is available" do
-      assert {:ok, %{rollout_started_at: nil} = release} = ComponentReleases.release_to_all(:gui, at(-1))
-      assert %{day: nil, percent: 0} = rollout_at(release, at(-1))
+    test "does not pause at 100 percent" do
+      assert {:ok, %{rollout_paused_at: nil}} = ComponentReleases.pause_rollout(:gui, at(6))
     end
 
     defp at(days), do: DateTime.add(@since, days, :day)
