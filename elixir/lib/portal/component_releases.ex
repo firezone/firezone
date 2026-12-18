@@ -29,6 +29,8 @@ defmodule Portal.ComponentReleases do
   @doc """
   The JSON body of `GET /releases`: the newest version of each component, and
   the percentage of GUI Clients that should update to the newest `gui` version.
+  Every value is a string, because Apple Clients decode the body as a map of
+  strings.
   """
   @spec latest_json() :: binary()
   def latest_json do
@@ -36,8 +38,8 @@ defmodule Portal.ComponentReleases do
 
     gui_rollout =
       case gui do
-        nil -> 0
-        release -> rollout_at(release, DateTime.utc_now()).percent
+        nil -> "0"
+        release -> Integer.to_string(rollout_at(release, DateTime.utc_now()).percent)
       end
 
     versions |> Map.put(:gui_rollout, gui_rollout) |> JSON.encode!()
