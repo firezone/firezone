@@ -6,6 +6,7 @@
 
 #if os(macOS)
   import Foundation
+  import SystemConfiguration
   import os
 
   // TODO: Make the reply-block methods of both protocols `async` once the minimum is macOS 14.
@@ -125,16 +126,27 @@
     }
 
     /// The agent on the console. At login, the tunnel can start before the agent has
-    /// connected, so it gets a few seconds to do so.
+    /// connected, so it gets a few seconds to do so, unless nobody is on the console.
     private func waitForActiveAgent() throws -> Agent {
       let deadline = ContinuousClock.now + .seconds(5)
       var agent = activeAgent()
+      if agent == nil, !Self.someoneIsOnConsole() {
+        throw KeychainAgentError.noActiveSession
+      }
       while agent == nil, ContinuousClock.now < deadline {
         Thread.sleep(forTimeInterval: 0.1)
         agent = activeAgent()
       }
       guard let agent else { throw KeychainAgentError.noActiveSession }
       return agent
+    }
+
+    /// Whether a user, rather than the login window or nobody, is on the console.
+    private static func someoneIsOnConsole() -> Bool {
+      guard let user = SCDynamicStoreCopyConsoleUser(nil, nil, nil) as String? else {
+        return false
+      }
+      return user != "loginwindow"
     }
 
     /// Calls an agent and waits for its reply.

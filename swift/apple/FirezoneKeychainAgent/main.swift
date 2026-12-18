@@ -66,7 +66,7 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
     connection.invalidate()
     Log.debug("Connection to the tunnel closed, reconnecting in \(retryDelay)")
     let delay = retryDelay
-    retryDelay = min(retryDelay * 2, .seconds(10))
+    retryDelay = min(retryDelay * 2, .seconds(1))
     Task {
       try? await Task.sleep(for: delay)
       connect()
