@@ -30,7 +30,6 @@ if [ -z "$id" ]; then
     exit 1
 fi
 
-# Same bucketing as the GUI Client: the first two bytes of the hash, big-endian, modulo 100.
 hash=$(printf '%s/%s' "$id" "$latest" | sha256sum)
 bucket=$((16#${hash:0:4} % 100))
 
