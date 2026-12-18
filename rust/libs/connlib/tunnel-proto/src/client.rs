@@ -586,6 +586,8 @@ impl ClientState {
             }
         };
 
+        self.flow_handshakes.handle_outbound(&packet, now);
+
         let internet_resource = self.active_internet_resource().map(|resource| resource.id);
         let mut flow = self.flow_tracker.begin_tun_packet(&packet, now);
 
@@ -734,8 +736,6 @@ impl ClientState {
             return Ok(None);
         };
 
-        self.flow_handshakes.handle_outbound(&packet, now);
-
         Ok(Some(TunBatch::new(key, None, tunnel, flow, packet)))
     }
 
@@ -812,7 +812,6 @@ impl ClientState {
         let flow = self.flow_tracker.begin_network_packet(local, from, now);
 
         flow_tracker::record_decrypted_packet(&packet);
-        self.flow_handshakes.handle_inbound(&packet, now);
 
         if matches!(pid, ClientOrGatewayId::Gateway(_)) && self.udp_dns_client.accepts(&packet) {
             self.udp_dns_client.handle_inbound(packet);
@@ -935,6 +934,8 @@ impl ClientState {
                 packet
             }
         };
+
+        self.flow_handshakes.handle_inbound(&packet, now);
 
         let decision = key.map(|key| Decision {
             key,
