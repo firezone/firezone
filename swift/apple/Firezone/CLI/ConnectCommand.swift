@@ -105,7 +105,7 @@ extension FirezoneCLI {
 
       if var supplied {
         supplied.signInSettings = signIn
-        try Token.saveForUser(supplied)
+        try Token.saveToUserKeychain(supplied)
         try IPCClient.start(session: session, identityReference: nil)
       } else {
         try IPCClient.start(session: session)

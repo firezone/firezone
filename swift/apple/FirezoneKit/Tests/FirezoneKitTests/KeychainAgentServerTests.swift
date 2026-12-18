@@ -116,7 +116,7 @@
 
     init(token: Token?) { stored = token }
 
-    func token(reply: @escaping @Sendable (Data?) -> Void) {
+    func loadToken(reply: @escaping @Sendable (Data?) -> Void) {
       reply(stored.flatMap { try? PropertyListEncoder().encode($0) })
     }
 

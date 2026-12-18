@@ -19,7 +19,7 @@ import FirezoneKit
 final class KeychainAgent: NSObject, NSApplicationDelegate {
   private static let initialRetryDelay: Duration = .milliseconds(200)
 
-  private let token = UserToken()
+  private let keychainService = UserKeychainService()
   private var connection: NSXPCConnection?
   private var retryDelay = initialRetryDelay
   private var isActive = KeychainAgent.sessionIsOnConsole()
@@ -46,7 +46,7 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
   }
 
   private func connect() {
-    let connection = keychainAgentConnection(exporting: token)
+    let connection = keychainAgentConnection(exporting: keychainService)
     let id = ObjectIdentifier(connection)
     // The extension may not be running yet, or may be replaced or restart. A new
     // connection reports the current state again.
@@ -90,11 +90,11 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
   }
 }
 
-/// The token in the keychain of the user this agent runs as.
-final class UserToken: NSObject, KeychainAgentTokenXPC {
-  func token(reply: @escaping @Sendable (Data?) -> Void) {
+/// Loads and deletes the token in the keychain of the user this agent runs as, for the tunnel.
+final class UserKeychainService: NSObject, KeychainAgentTokenXPC {
+  func loadToken(reply: @escaping @Sendable (Data?) -> Void) {
     do {
-      let token = try Token.loadForUser()
+      let token = try Token.loadFromUserKeychain()
       Log.info("The tunnel asked for the token, " + (token == nil ? "there is none" : "found it"))
       reply(try token.map { try PropertyListEncoder().encode($0) })
     } catch {
@@ -105,7 +105,7 @@ final class UserToken: NSObject, KeychainAgentTokenXPC {
 
   func deleteToken(reply: @escaping @Sendable (Bool) -> Void) {
     do {
-      try Token.deleteForUser()
+      try Token.deleteFromUserKeychain()
       Log.info("Deleted the token at the tunnel's request")
       reply(true)
     } catch {

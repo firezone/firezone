@@ -8,6 +8,8 @@
   import Foundation
   import os
 
+  // TODO: Make the reply-block methods of both protocols `async` once the minimum is macOS 14.
+
   /// Exported by the extension to the keychain agent, which runs once in every login session.
   @objc public protocol KeychainAgentXPC {
     /// Reports whether the agent's login session is the one on the console.
@@ -17,7 +19,7 @@
   /// Exported by the keychain agent to the extension: the token in the keychain of the
   /// agent's user, encoded as a property list.
   @objc public protocol KeychainAgentTokenXPC {
-    func token(reply: @escaping @Sendable (Data?) -> Void)
+    func loadToken(reply: @escaping @Sendable (Data?) -> Void)
     func deleteToken(reply: @escaping @Sendable (Bool) -> Void)
   }
 
@@ -56,7 +58,7 @@
     /// The token of the user on the console and who they are, `nil` if they have none.
     public func activeToken() throws -> (token: Token, userID: uid_t)? {
       let agent = try waitForActiveAgent()
-      let encoded = try call(agent.connection) { $0.token(reply: $1) }
+      let encoded = try call(agent.connection) { $0.loadToken(reply: $1) }
       let token = try encoded.map { try PropertyListDecoder().decode(Token.self, from: $0) }
       return token.map { ($0, agent.userID) }
     }

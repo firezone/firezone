@@ -51,30 +51,27 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     }
   }
 
-  public static func delete() throws {
+  /// Deletes the System keychain item on macOS, a token provisioned for the whole machine,
+  /// or on iOS the tunnel's own item of older versions.
+  public static func deleteFromSystemKeychain() throws {
     guard let tokenRef = Keychain.search(query: query)
     else { return }
 
     try Keychain.delete(persistentRef: tokenRef)
   }
 
-  // Attempt to load token from Keychain
-  public static func load() throws -> Token? {
-
+  /// Loads the System keychain item on macOS, or on iOS the tunnel's own item of older versions.
+  public static func loadFromSystemKeychain() throws -> Token? {
     guard let tokenRef = Keychain.search(query: query)
     else { return nil }
 
     return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
   }
-}
 
-/// The token of the signed-in user, in the keychain access group named after the app group:
-/// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
-/// keychain agent of the same macOS user. `load()` and `delete()` reach the System keychain
-/// item on macOS, a token provisioned for the whole machine, and on iOS the tunnel's own
-/// item of older versions.
-extension Token {
-  private static var userQuery: [CFString: Any] {
+  /// The token of the signed-in user, in the keychain access group named after the app group:
+  /// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
+  /// keychain agent of the same macOS user.
+  private static var userKeychainQuery: [CFString: Any] {
     query.merging([
       kSecClass: kSecClassGenericPassword,
       kSecUseDataProtectionKeychain: true,
@@ -83,11 +80,11 @@ extension Token {
   }
 
   /// Replaces the signed-in user's token with `token`, or deletes it for `nil`.
-  public static func saveForUser(_ token: Token?) throws {
-    try deleteForUser()
+  public static func saveToUserKeychain(_ token: Token?) throws {
+    try deleteFromUserKeychain()
     guard let token else { return }
 
-    var query = userQuery
+    var query = userKeychainQuery
     query[kSecValueData] = token.data
     query[kSecAttrGeneric] = try token.signInSettings.map {
       try PropertyListEncoder().encode($0)
@@ -98,8 +95,8 @@ extension Token {
     }
   }
 
-  public static func loadForUser() throws -> Token? {
-    var query = userQuery
+  public static func loadFromUserKeychain() throws -> Token? {
+    var query = userKeychainQuery
     query[kSecReturnData] = true
     query[kSecReturnAttributes] = true
     var result: CFTypeRef?
@@ -111,8 +108,8 @@ extension Token {
     return try Token(keychainAttributes: attributes)
   }
 
-  public static func deleteForUser() throws {
-    let status = SecItemDelete(userQuery as CFDictionary)
+  public static func deleteFromUserKeychain() throws {
+    let status = SecItemDelete(userKeychainQuery as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
     }
