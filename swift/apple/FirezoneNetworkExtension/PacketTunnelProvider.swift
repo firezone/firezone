@@ -123,25 +123,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       return
     }
 
-    let signInSettings: SignInSettings
-    do {
-      if let savedSettings = token.signInSettings {
-        signInSettings = savedSettings
-      } else {
-        signInSettings = SignInSettings(
-          accountSlug: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.accountSlug)
-            ?? ConfigurationDefaults.accountSlug,
-          authURL: providerConfiguration[Configuration.Keys.authURL]
-            ?? ConfigurationDefaults.authURL,
-          apiURL: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.apiURL)
-            ?? ConfigurationDefaults.apiURL
-        )
-      }
-    } catch {
-      Log.error(error)
-      completionHandler(PacketTunnelProviderError.providerConfigurationIsInvalid)
-      return
-    }
+    let signInSettings =
+      token.signInSettings
+      ?? SignInSettings(
+        accountSlug: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.accountSlug)
+          ?? ConfigurationDefaults.accountSlug,
+        authURL: providerConfiguration[Configuration.Keys.authURL]
+          ?? ConfigurationDefaults.authURL,
+        apiURL: providerConfiguration.withMDMOverride(forKey: Configuration.Keys.apiURL)
+          ?? ConfigurationDefaults.apiURL
+      )
     let profileIsManaged =
       (protocolConfiguration as? NETunnelProviderProtocol)?.isManagedProfile ?? false
     if signInSettings.differsFromManaged(
