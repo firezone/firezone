@@ -143,6 +143,20 @@ defmodule Portal.Req.SSRFProtectionTest do
     assert pinned_request.options[:connect_options][:hostname] == "logs.example.com"
   end
 
+  test "records the checked address on the response" do
+    resolver = fn
+      ~c"logs.example.com", :inet -> {:ok, [{8, 8, 8, 8}]}
+      ~c"logs.example.com", :inet6 -> {:error, :nxdomain}
+    end
+
+    adapter = fn request -> {request, Req.Response.new(status: 204)} end
+
+    request = protected_request("https://logs.example.com", adapter, resolver: resolver)
+
+    assert {:ok, response} = Req.get(request)
+    assert Req.Response.get_private(response, :ssrf_protection_address) == {8, 8, 8, 8}
+  end
+
   # The other pinning tests stub the adapter, so they never reach the tagged
   # Finch pool. No loopback address passes the public-address check, so this
   # routes Req's real Finch adapter over a UNIX socket instead.
