@@ -554,6 +554,16 @@ impl ClientState {
         packet: IpPacket,
         now: Timestamp,
     ) -> Result<Option<TunBatch<'_, ClientOrGatewayId>>> {
+        self.flow_handshakes.handle_outbound(&packet, now);
+
+        self.route_ip_packet(packet, now)
+    }
+
+    fn route_ip_packet(
+        &mut self,
+        packet: IpPacket,
+        now: Timestamp,
+    ) -> Result<Option<TunBatch<'_, ClientOrGatewayId>>> {
         if packet.is_fz_p2p_control() {
             tracing::warn!("Packet matches heuristics of FZ p2p control protocol");
         }
@@ -585,8 +595,6 @@ impl ClientState {
                 return Ok(None);
             }
         };
-
-        self.flow_handshakes.handle_outbound(&packet, now);
 
         let internet_resource = self.active_internet_resource().map(|resource| resource.id);
         let mut flow = self.flow_tracker.begin_tun_packet(&packet, now);
@@ -742,7 +750,7 @@ impl ClientState {
     /// Feed an internally-produced or previously-buffered IP packet through normal TUN routing
     /// and flow tracking, queueing the resulting datagram.
     fn handle_out_of_band_ip_packet(&mut self, packet: IpPacket, now: Timestamp) -> Result<()> {
-        let Some(batch) = self.handle_tun_input(packet, now)? else {
+        let Some(batch) = self.route_ip_packet(packet, now)? else {
             return Ok(());
         };
         let (encapsulation, packets) = batch.finish()?;
@@ -934,8 +942,6 @@ impl ClientState {
                 packet
             }
         };
-
-        self.flow_handshakes.handle_inbound(&packet, now);
 
         let decision = key.map(|key| Decision {
             key,

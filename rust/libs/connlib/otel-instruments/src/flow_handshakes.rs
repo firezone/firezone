@@ -3,32 +3,29 @@ use std::{
     net::IpAddr,
 };
 
+use fast_random_state::FastRandomState;
 use ip_packet::{IpPacket, TcpFlags};
 use jiff::{SignedDuration, Timestamp};
 use opentelemetry::{KeyValue, metrics::Histogram};
 use smallvec::SmallVec;
 
-/// Records how the host answers the TCP and QUIC handshake answers delivered to it through the TUN device.
+/// Records how many times the host retransmitted the opening packet of a TCP or QUIC flow before its handshake completed.
 ///
-/// For TCP (`network.transport=tcp`), the host opens with a SYN, we deliver the SYN-ACK and the host acknowledges it with an ACK.
-/// For QUIC (`network.transport=quic`), the host opens with an Initial, we deliver the server's Initial or Retry and the host acknowledges it
-/// by addressing its next long-header packet to the server's connection ID (RFC 9000 section 7.2).
-///
-/// The clock starts when the answer is delivered. A host that sends its SYN or Initial again instead records `error.type=retransmit`;
-/// one that does neither before the timeout records `error.type=timeout` and the timeout itself.
+/// A TCP flow opens with a SYN and completes with the host's first segment without SYN.
+/// A QUIC flow opens with a client Initial and completes with a short-header packet or a long-header packet
+/// addressed to a connection ID other than the original one (RFC 9000 section 7.2).
 pub struct FlowHandshakes {
-    histogram: Histogram<f64>,
-    handshakes: Handshakes,
+    histogram: Histogram<u64>,
+    flows: HashMap<Key, Handshake, FastRandomState>,
 }
 
 const TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 const MAX_TRACKED: usize = 1024;
 
-/// How long after delivering an answer a repeated request is taken to have been sent before the host saw the answer.
-///
-/// This covers the time between the host writing a packet and us reading it from the TUN device.
-const GRACE: SignedDuration = SignedDuration::from_millis(10);
+/// Opening packets sent within this time of the previous one belong to the same flight, e.g. a ClientHello spanning two QUIC Initials.
+const BURST: SignedDuration = SignedDuration::from_millis(50);
 
+const QUIC_LONG_HEADER: u8 = 0x80;
 const QUIC_V1: u32 = 0x0000_0001;
 const QUIC_V2: u32 = 0x6b33_43cf;
 const QUIC_MAX_CID_LEN: usize = 20;
@@ -38,85 +35,118 @@ impl FlowHandshakes {
     pub fn new() -> Self {
         Self {
             histogram: crate::connlib_meter()
-                .f64_histogram("connlib.network.flow.handshake.duration")
+                .u64_histogram("connlib.network.flow.handshake.retransmits")
                 .with_description(
-                    "Time from delivering a handshake answer to the TUN device until the host acknowledges it, repeats its request or times out.",
+                    "How many times the host retransmitted the opening packet of a flow before its handshake completed.",
                 )
-                .with_unit("s")
-                .with_boundaries(vec![
-                    0.00001, 0.000025, 0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005,
-                    0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
-                ])
+                .with_unit("{retransmit}")
+                .with_boundaries(vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0])
                 .build(),
-            handshakes: Handshakes::default(),
+            flows: HashMap::default(),
         }
     }
 
     /// Handles a packet read from the TUN device.
+    #[inline]
     pub fn handle_outbound(&mut self, packet: &IpPacket, now: Timestamp) {
-        let Some(measurement) = self.handshakes.on_sent(packet, now) else {
+        if self.flows.is_empty() && !may_open(packet) {
             return;
-        };
+        }
 
-        record(&self.histogram, measurement);
-    }
-
-    /// Handles a packet about to be written to the TUN device.
-    pub fn handle_inbound(&mut self, packet: &IpPacket, now: Timestamp) {
-        self.handshakes.on_delivered(packet, now);
-    }
-
-    /// Records the answers the host did not acknowledge before the timeout.
-    pub fn handle_timeout(&mut self, now: Timestamp) {
-        for measurement in self.handshakes.expire(now) {
-            record(&self.histogram, measurement);
+        if let Some((key, retransmits)) = self.sent(packet, now) {
+            record(&self.histogram, key, retransmits, None);
         }
     }
-}
 
-fn record(histogram: &Histogram<f64>, measurement: Measurement) {
-    let network_transport = KeyValue::new("network.transport", measurement.transport.as_str());
-    let network_type = KeyValue::new("network.type", measurement.network_type);
-    let seconds = measurement.duration.as_secs_f64().max(0.0);
+    /// Records the handshakes that did not complete before the timeout.
+    pub fn handle_timeout(&mut self, now: Timestamp) {
+        for (key, handshake) in self
+            .flows
+            .extract_if(|_, handshake| now.duration_since(handshake.started) >= TIMEOUT)
+        {
+            record(&self.histogram, key, handshake.retransmits, Some("timeout"));
+        }
+    }
 
-    match measurement.error_type {
-        None => histogram.record(seconds, &[network_transport, network_type]),
-        Some(error_type) => histogram.record(
-            seconds,
-            &[
-                network_transport,
-                network_type,
-                KeyValue::new("error.type", error_type),
-            ],
-        ),
+    fn sent(&mut self, packet: &IpPacket, now: Timestamp) -> Option<(Key, u64)> {
+        let (key, sent) = parse(packet)?;
+        let is_full = self.flows.len() >= MAX_TRACKED;
+
+        let mut entry = match self.flows.entry(key) {
+            Entry::Vacant(_) if is_full => return None,
+            Entry::Vacant(vacant) => {
+                if let Sent::Opening { id } = sent {
+                    vacant.insert(Handshake::new(id, now));
+                }
+
+                return None;
+            }
+            Entry::Occupied(entry) => entry,
+        };
+        let handshake = entry.get_mut();
+
+        match sent {
+            Sent::Opening { id } if id == handshake.id => {
+                if now.duration_since(handshake.last_sent) >= BURST {
+                    handshake.retransmits += 1;
+                }
+                handshake.last_sent = now;
+            }
+            Sent::Opening { id } if key.transport == Transport::Tcp => {
+                *handshake = Handshake::new(id, now);
+            }
+            Sent::LongHeader { dcid } if dcid == handshake.id.as_slice() => {}
+            Sent::Opening { .. } | Sent::LongHeader { .. } | Sent::Other => {
+                return Some((key, entry.remove().retransmits));
+            }
+        }
+
+        None
     }
 }
 
-#[derive(Debug, PartialEq)]
-struct Measurement {
-    transport: Transport,
-    duration: SignedDuration,
+fn record(
+    histogram: &Histogram<u64>,
+    key: Key,
+    retransmits: u64,
     error_type: Option<&'static str>,
-    network_type: &'static str,
+) {
+    let transport = match key.transport {
+        Transport::Tcp => "tcp",
+        Transport::Quic => "quic",
+    };
+    let network_type = if key.src.is_ipv4() { "ipv4" } else { "ipv6" };
+    let attributes = [
+        KeyValue::new("network.transport", transport),
+        KeyValue::new("network.type", network_type),
+        KeyValue::new("error.type", error_type.unwrap_or_default()),
+    ];
+    let len = if error_type.is_some() { 3 } else { 2 };
+
+    histogram.record(retransmits, &attributes[..len]);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Whether `packet` is a TCP SYN or a UDP datagram that looks like a QUIC long header.
+#[inline]
+fn may_open(packet: &IpPacket) -> bool {
+    match packet.as_udp() {
+        Some(udp) => udp
+            .payload()
+            .first()
+            .is_some_and(|first| first & QUIC_LONG_HEADER != 0),
+        None => packet
+            .tcp_flags()
+            .is_some_and(|flags| flags.contains(TcpFlags::SYN)),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Transport {
     Tcp,
     Quic,
 }
 
-impl Transport {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Transport::Tcp => "tcp",
-            Transport::Quic => "quic",
-        }
-    }
-}
-
-/// Identifies a handshake in the direction of the host's packets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
     transport: Transport,
     src: IpAddr,
@@ -125,344 +155,101 @@ struct Key {
     dst_port: u16,
 }
 
-impl Key {
-    fn measurement(
-        &self,
-        duration: SignedDuration,
-        error_type: Option<&'static str>,
-    ) -> Measurement {
-        Measurement {
-            transport: self.transport,
-            duration,
-            error_type,
-            network_type: match self.src {
-                IpAddr::V4(_) => "ipv4",
-                IpAddr::V6(_) => "ipv6",
-            },
-        }
-    }
-}
-
-type ConnectionId = SmallVec<[u8; QUIC_MAX_CID_LEN]>;
-
-/// The packet the host opens a handshake with.
-#[derive(Debug, PartialEq, Eq)]
-enum Request {
-    /// A TCP SYN with its initial sequence number.
-    Tcp { isn: u32 },
-    /// A QUIC client Initial with its source and destination connection IDs.
-    Quic {
-        scid: ConnectionId,
-        dcid: ConnectionId,
-    },
-}
-
-/// What the host's acknowledgement of a delivered answer refers to.
-enum Response {
-    /// The initial sequence number of the SYN-ACK.
-    Tcp { isn: u32 },
-    /// The source connection ID of the server's Initial or Retry.
-    Quic { scid: ConnectionId },
-}
-
 struct Handshake {
-    request: Request,
-    stage: Stage,
+    /// The ISN of the SYN or the original destination connection ID of the Initial.
+    id: OpeningId,
+    started: Timestamp,
+    last_sent: Timestamp,
+    retransmits: u64,
 }
 
-enum Stage {
-    Requested { at: Timestamp },
-    Answered { response: Response, at: Timestamp },
-}
-
-#[derive(Default)]
-struct Handshakes {
-    by_key: HashMap<Key, Handshake>,
-}
-
-impl Handshakes {
-    fn on_sent(&mut self, packet: &IpPacket, now: Timestamp) -> Option<Measurement> {
-        let (key, sent) = Sent::parse(packet)?;
-        let request = sent.request();
-        if self.by_key.is_empty() && request.is_none() {
-            return None;
-        }
-        let is_full = self.by_key.len() >= MAX_TRACKED;
-
-        let mut handshake = match self.by_key.entry(key) {
-            Entry::Vacant(_) if is_full => return None,
-            Entry::Vacant(vacant) => {
-                vacant.insert(Handshake {
-                    request: request?,
-                    stage: Stage::Requested { at: now },
-                });
-                return None;
-            }
-            Entry::Occupied(handshake) => handshake,
-        };
-
-        match (&handshake.get().stage, request) {
-            (Stage::Answered { response, at }, _) if sent.acknowledges(response) => {
-                let duration = now.duration_since(*at);
-                handshake.remove();
-
-                Some(key.measurement(duration, None))
-            }
-            (Stage::Answered { at, .. }, Some(request))
-                if request == handshake.get().request && now.duration_since(*at) < GRACE =>
-            {
-                None
-            }
-            (Stage::Answered { at, .. }, Some(request)) if request == handshake.get().request => {
-                let duration = now.duration_since(*at);
-                handshake.get_mut().stage = Stage::Requested { at: now };
-
-                Some(key.measurement(duration, Some("retransmit")))
-            }
-            (Stage::Requested { .. }, Some(request)) if request == handshake.get().request => None,
-            (_, Some(request)) => {
-                handshake.insert(Handshake {
-                    request,
-                    stage: Stage::Requested { at: now },
-                });
-
-                None
-            }
-            (_, None) => None,
+impl Handshake {
+    fn new(id: OpeningId, now: Timestamp) -> Self {
+        Self {
+            id,
+            started: now,
+            last_sent: now,
+            retransmits: 0,
         }
     }
-
-    fn on_delivered(&mut self, packet: &IpPacket, now: Timestamp) {
-        if self.by_key.is_empty() {
-            return;
-        }
-        let Some((key, answer)) = Answer::parse(packet) else {
-            return;
-        };
-        let Some(handshake) = self.by_key.get_mut(&key) else {
-            return;
-        };
-
-        match handshake.stage {
-            Stage::Requested { .. } => {
-                let Some(response) = answer.response_to(&handshake.request) else {
-                    return;
-                };
-
-                handshake.stage = Stage::Answered { response, at: now };
-            }
-            Stage::Answered { .. } => {}
-        }
-    }
-
-    fn expire(&mut self, now: Timestamp) -> impl Iterator<Item = Measurement> + '_ {
-        self.by_key
-            .extract_if(move |_, handshake| match handshake.stage {
-                Stage::Requested { at } => now.duration_since(at) >= TIMEOUT,
-                Stage::Answered { at, .. } => now.duration_since(at) >= TIMEOUT,
-            })
-            .filter_map(|(key, handshake)| match handshake.stage {
-                Stage::Requested { .. } => None,
-                Stage::Answered { .. } => Some(key.measurement(TIMEOUT, Some("timeout"))),
-            })
-    }
 }
 
-/// A packet the host sent that may open a handshake or acknowledge an answer.
+type OpeningId = SmallVec<[u8; QUIC_MAX_CID_LEN]>;
+
 enum Sent<'a> {
-    Syn {
-        isn: u32,
-    },
-    Ack {
-        ack: u32,
-    },
-    Quic {
-        initial: bool,
-        dcid: &'a [u8],
-        scid: &'a [u8],
-    },
-}
-
-impl<'a> Sent<'a> {
-    fn parse(packet: &'a IpPacket) -> Option<(Key, Self)> {
-        if let Some(udp) = packet.as_udp() {
-            let (kind, dcid, scid) = quic_long_header(udp.payload())?;
-            let key = Key {
-                transport: Transport::Quic,
-                src: packet.source(),
-                dst: packet.destination(),
-                src_port: udp.source_port(),
-                dst_port: udp.destination_port(),
-            };
-            let initial = match kind {
-                LongHeader::Initial => true,
-                LongHeader::Retry => false,
-                LongHeader::Other => false,
-            };
-
-            return Some((
-                key,
-                Sent::Quic {
-                    initial,
-                    dcid,
-                    scid,
-                },
-            ));
-        }
-
-        let flags = packet.tcp_flags()? & (TcpFlags::SYN | TcpFlags::ACK | TcpFlags::RST);
-        let tcp = packet.as_tcp()?;
-        let sent = match flags {
-            f if f == TcpFlags::SYN => Sent::Syn {
-                isn: tcp.sequence_number(),
-            },
-            f if f == TcpFlags::ACK => Sent::Ack {
-                ack: tcp.acknowledgment_number(),
-            },
-            _ => return None,
-        };
-        let key = Key {
-            transport: Transport::Tcp,
-            src: packet.source(),
-            dst: packet.destination(),
-            src_port: tcp.source_port(),
-            dst_port: tcp.destination_port(),
-        };
-
-        Some((key, sent))
-    }
-
-    fn request(&self) -> Option<Request> {
-        match self {
-            Sent::Syn { isn } => Some(Request::Tcp { isn: *isn }),
-            Sent::Ack { .. } => None,
-            Sent::Quic {
-                initial: true,
-                dcid,
-                scid,
-            } => Some(Request::Quic {
-                scid: SmallVec::from_slice(scid),
-                dcid: SmallVec::from_slice(dcid),
-            }),
-            Sent::Quic { initial: false, .. } => None,
-        }
-    }
-
-    fn acknowledges(&self, response: &Response) -> bool {
-        match (self, response) {
-            (Sent::Ack { ack }, Response::Tcp { isn }) => *ack == isn.wrapping_add(1),
-            (Sent::Quic { dcid, .. }, Response::Quic { scid }) => *dcid == scid.as_slice(),
-            (Sent::Syn { .. }, _) | (Sent::Ack { .. }, _) | (Sent::Quic { .. }, _) => false,
-        }
-    }
-}
-
-/// A packet answering the host's request: a TCP SYN-ACK or a QUIC server Initial or Retry.
-enum Answer<'a> {
-    SynAck { isn: u32, ack: u32 },
-    Quic { dcid: &'a [u8], scid: &'a [u8] },
-}
-
-impl<'a> Answer<'a> {
-    /// Parses `packet` and returns it with the [`Key`] of the handshake it answers.
-    fn parse(packet: &'a IpPacket) -> Option<(Key, Self)> {
-        if let Some(udp) = packet.as_udp() {
-            let (kind, dcid, scid) = quic_long_header(udp.payload())?;
-            match kind {
-                LongHeader::Initial => {}
-                LongHeader::Retry => {}
-                LongHeader::Other => return None,
-            }
-            let key = Key {
-                transport: Transport::Quic,
-                src: packet.destination(),
-                dst: packet.source(),
-                src_port: udp.destination_port(),
-                dst_port: udp.source_port(),
-            };
-
-            return Some((key, Answer::Quic { dcid, scid }));
-        }
-
-        let flags = packet.tcp_flags()? & (TcpFlags::SYN | TcpFlags::ACK | TcpFlags::RST);
-        if flags != TcpFlags::SYN | TcpFlags::ACK {
-            return None;
-        }
-        let tcp = packet.as_tcp()?;
-        let key = Key {
-            transport: Transport::Tcp,
-            src: packet.destination(),
-            dst: packet.source(),
-            src_port: tcp.destination_port(),
-            dst_port: tcp.source_port(),
-        };
-
-        Some((
-            key,
-            Answer::SynAck {
-                isn: tcp.sequence_number(),
-                ack: tcp.acknowledgment_number(),
-            },
-        ))
-    }
-
-    fn response_to(&self, request: &Request) -> Option<Response> {
-        match (self, request) {
-            (Answer::SynAck { isn, ack }, Request::Tcp { isn: request })
-                if *ack == request.wrapping_add(1) =>
-            {
-                Some(Response::Tcp { isn: *isn })
-            }
-            (Answer::Quic { dcid, scid }, Request::Quic { scid: request, .. })
-                if *dcid == request.as_slice() =>
-            {
-                Some(Response::Quic {
-                    scid: SmallVec::from_slice(scid),
-                })
-            }
-            (Answer::SynAck { .. }, _) | (Answer::Quic { .. }, _) => None,
-        }
-    }
-}
-
-enum LongHeader {
-    Initial,
-    Retry,
+    /// A TCP SYN without ACK or a QUIC Initial.
+    Opening { id: OpeningId },
+    /// Any other QUIC long-header packet.
+    LongHeader { dcid: &'a [u8] },
+    /// Any other TCP segment or a QUIC short-header packet.
     Other,
 }
 
-/// Parses a QUIC v1 or v2 long header (RFC 9000 section 17.2, RFC 9369) up to the destination and source connection IDs.
-///
-/// The fixed bit is not checked because RFC 9287 allows greasing it.
-fn quic_long_header(payload: &[u8]) -> Option<(LongHeader, &[u8], &[u8])> {
-    let (&first, rest) = payload.split_first()?;
-    if first & 0x80 == 0 {
-        return None;
-    }
-    let (version, rest) = rest.split_first_chunk::<4>()?;
-    let kind = match (u32::from_be_bytes(*version), (first >> 4) & 0x03) {
-        (QUIC_V1, 0) => LongHeader::Initial,
-        (QUIC_V1, 3) => LongHeader::Retry,
-        (QUIC_V1, _) => LongHeader::Other,
-        (QUIC_V2, 1) => LongHeader::Initial,
-        (QUIC_V2, 0) => LongHeader::Retry,
-        (QUIC_V2, _) => LongHeader::Other,
-        _ => return None,
-    };
-    let (dcid, rest) = connection_id(rest)?;
-    let (scid, _) = connection_id(rest)?;
+fn parse(packet: &IpPacket) -> Option<(Key, Sent<'_>)> {
+    let (transport, src_port, dst_port, sent) = match packet.as_udp() {
+        Some(udp) => (
+            Transport::Quic,
+            udp.source_port(),
+            udp.destination_port(),
+            parse_quic(udp.payload())?,
+        ),
+        None => {
+            let tcp = packet.as_tcp()?;
+            let sent = if packet.tcp_flags()? & (TcpFlags::SYN | TcpFlags::ACK) == TcpFlags::SYN {
+                Sent::Opening {
+                    id: SmallVec::from_slice(&tcp.sequence_number().to_be_bytes()),
+                }
+            } else {
+                Sent::Other
+            };
 
-    Some((kind, dcid, scid))
+            (
+                Transport::Tcp,
+                tcp.source_port(),
+                tcp.destination_port(),
+                sent,
+            )
+        }
+    };
+    let key = Key {
+        transport,
+        src: packet.source(),
+        dst: packet.destination(),
+        src_port,
+        dst_port,
+    };
+
+    Some((key, sent))
 }
 
-fn connection_id(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (&len, rest) = bytes.split_first()?;
+/// Parses the header of a QUIC v1 or v2 packet (RFC 9000 section 17, RFC 9369) up to the destination connection ID.
+///
+/// The fixed bit is not checked because RFC 9287 allows greasing it.
+fn parse_quic(payload: &[u8]) -> Option<Sent<'_>> {
+    let (&first, rest) = payload.split_first()?;
+    if first & QUIC_LONG_HEADER == 0 {
+        return Some(Sent::Other);
+    }
+    let (version, rest) = rest.split_first_chunk::<4>()?;
+    let initial = match u32::from_be_bytes(*version) {
+        QUIC_V1 => 0,
+        QUIC_V2 => 1,
+        _ => return None,
+    };
+    let (&len, rest) = rest.split_first()?;
     let len = usize::from(len);
     if len > QUIC_MAX_CID_LEN {
         return None;
     }
+    let dcid = rest.get(..len)?;
 
-    rest.split_at_checked(len)
+    if (first >> 4) & 0x03 == initial {
+        Some(Sent::Opening {
+            id: SmallVec::from_slice(dcid),
+        })
+    } else {
+        Some(Sent::LongHeader { dcid })
+    }
 }
 
 #[cfg(test)]
@@ -473,176 +260,117 @@ mod tests {
 
     const CLIENT: Ipv4Addr = Ipv4Addr::new(100, 64, 0, 1);
     const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
-    const ISN: u32 = 1000;
-    const SERVER_ISN: u32 = 7000;
-    const CLIENT_CID: &[u8] = &[1, 2, 3, 4];
-    const ORIGINAL_DCID: &[u8] = &[9, 9, 9, 9, 9, 9, 9, 9];
-    const SERVER_CID: &[u8] = &[5, 6, 7, 8, 9, 10, 11, 12];
-    const RETRY_CID: &[u8] = &[13, 14, 15, 16];
-    const V1_INITIAL: u8 = 0xc0;
-    const V1_HANDSHAKE: u8 = 0xe0;
-    const V1_RETRY: u8 = 0xf0;
-    const V2_INITIAL: u8 = 0xd0;
-    const V2_HANDSHAKE: u8 = 0xf0;
+    const ORIGINAL: &[u8] = &[9; 8];
+    const CHOSEN: &[u8] = &[5; 8];
 
     #[test]
-    fn tcp_ack_acknowledges_syn_ack() {
-        let mut handshakes = Handshakes::default();
-
-        handshakes.on_sent(&syn(ISN), at(0));
-        handshakes.on_delivered(&syn_ack(SERVER_ISN, ISN + 1), at(25));
-        let wrong_ack = handshakes.on_sent(&ack(SERVER_ISN + 2), at(25));
-        let measurement = handshakes.on_sent(&ack(SERVER_ISN + 1), at(26));
-
-        assert_eq!(wrong_ack, None);
-        assert_eq!(measurement, Some(tcp(1, None)));
+    fn tcp_without_retransmit() {
+        assert_eq!(run([(0, syn(1)), (10, ack())]), [0]);
     }
 
     #[test]
-    fn repeated_syn_after_grace_is_retransmit() {
-        let mut handshakes = Handshakes::default();
-
-        handshakes.on_sent(&syn(ISN), at(0));
-        handshakes.on_delivered(&syn_ack(SERVER_ISN, ISN + 1), at(25));
-        let measurement = handshakes.on_sent(&syn(ISN), at(1000));
-
-        assert_eq!(measurement, Some(tcp(975, Some("retransmit"))));
+    fn tcp_with_two_retransmits() {
+        assert_eq!(
+            run([(0, syn(1)), (1000, syn(1)), (3000, syn(1)), (3010, ack())]),
+            [2]
+        );
     }
 
     #[test]
-    fn repeated_syn_within_grace_is_ignored() {
-        let mut handshakes = Handshakes::default();
-
-        handshakes.on_sent(&syn(ISN), at(0));
-        handshakes.on_delivered(&syn_ack(SERVER_ISN, ISN + 1), at(25));
-        let repeat = handshakes.on_sent(&syn(ISN), at(30));
-        let measurement = handshakes.on_sent(&ack(SERVER_ISN + 1), at(31));
-
-        assert_eq!(repeat, None);
-        assert_eq!(measurement, Some(tcp(6, None)));
+    fn tcp_syn_with_new_isn_starts_over() {
+        assert_eq!(run([(0, syn(1)), (1000, syn(2)), (1010, ack())]), [0]);
     }
 
     #[test]
-    fn repeated_syn_before_answer_keeps_handshake() {
-        let mut handshakes = Handshakes::default();
+    fn quic_initials_within_burst_are_one_send() {
+        let initial = || quic(0xc0, QUIC_V1, ORIGINAL);
 
-        handshakes.on_sent(&syn(ISN), at(0));
-        handshakes.on_sent(&syn(ISN), at(1000));
-        handshakes.on_delivered(&syn_ack(SERVER_ISN, ISN + 1), at(1010));
-        let measurement = handshakes.on_sent(&ack(SERVER_ISN + 1), at(1011));
-
-        assert_eq!(measurement, Some(tcp(1, None)));
+        assert_eq!(
+            run([(0, initial()), (1, initial()), (30, short_header())]),
+            [0]
+        );
     }
 
     #[test]
-    fn unacknowledged_answer_times_out() {
-        let mut handshakes = Handshakes::default();
+    fn quic_initial_after_burst_is_retransmit() {
+        let initial = || quic(0xc0, QUIC_V1, ORIGINAL);
 
-        handshakes.on_sent(&syn(ISN), at(0));
-        handshakes.on_delivered(&syn_ack(SERVER_ISN, ISN + 1), at(25));
-        let before = handshakes.expire(at(30_024)).collect::<Vec<_>>();
-        let after = handshakes.expire(at(30_025)).collect::<Vec<_>>();
-        let late_ack = handshakes.on_sent(&ack(SERVER_ISN + 1), at(30_026));
-
-        assert_eq!(before, vec![]);
-        assert_eq!(after, vec![tcp(30_000, Some("timeout"))]);
-        assert_eq!(late_ack, None);
+        assert_eq!(
+            run([
+                (0, initial()),
+                (1, initial()),
+                (300, initial()),
+                (301, initial()),
+                (320, quic(0xc0, QUIC_V1, CHOSEN)),
+            ]),
+            [1]
+        );
     }
 
     #[test]
-    fn unanswered_request_expires_without_measurement() {
-        let mut handshakes = Handshakes::default();
+    fn quic_completes_with_new_dcid_or_short_header() {
+        let v1_handshake = run([
+            (0, quic(0xc0, QUIC_V1, ORIGINAL)),
+            (30, quic(0xe0, QUIC_V1, CHOSEN)),
+        ]);
+        let v2_handshake = run([
+            (0, quic(0xd0, QUIC_V2, ORIGINAL)),
+            (30, quic(0xf0, QUIC_V2, CHOSEN)),
+        ]);
+        let short_header = run([(0, quic(0xc0, QUIC_V1, ORIGINAL)), (30, short_header())]);
 
-        handshakes.on_sent(&syn(ISN), at(0));
-        let expired = handshakes.expire(at(30_000)).collect::<Vec<_>>();
-
-        assert_eq!(expired, vec![]);
-        assert!(handshakes.by_key.is_empty());
+        assert_eq!([v1_handshake, v2_handshake, short_header], [[0], [0], [0]]);
     }
 
     #[test]
-    fn quic_v1_packet_to_server_cid_acknowledges_initial() {
-        let mut handshakes = Handshakes::default();
-
-        handshakes.on_sent(&client_quic(V1_INITIAL, QUIC_V1, ORIGINAL_DCID), at(0));
-        handshakes.on_delivered(&server_quic(V1_INITIAL, QUIC_V1, SERVER_CID), at(25));
-        let measurement = handshakes.on_sent(&client_quic(V1_INITIAL, QUIC_V1, SERVER_CID), at(27));
-
-        assert_eq!(measurement, Some(quic(2, None)));
+    fn quic_0rtt_to_original_dcid_is_ignored() {
+        assert_eq!(
+            run([
+                (0, quic(0xc0, QUIC_V1, ORIGINAL)),
+                (1, quic(0xd0, QUIC_V1, ORIGINAL)),
+                (500, quic(0xd0, QUIC_V1, ORIGINAL)),
+                (510, short_header()),
+            ]),
+            [0]
+        );
     }
 
     #[test]
-    fn quic_v2_packet_to_server_cid_acknowledges_initial() {
-        let mut handshakes = Handshakes::default();
+    fn incomplete_handshake_times_out() {
+        let mut handshakes = FlowHandshakes::new();
+        handshakes.sent(&syn(1), at(0));
+        handshakes.sent(&syn(1), at(1000));
 
-        handshakes.on_sent(&client_quic(V2_INITIAL, QUIC_V2, ORIGINAL_DCID), at(0));
-        handshakes.on_delivered(&server_quic(V2_HANDSHAKE, QUIC_V2, SERVER_CID), at(20));
-        handshakes.on_delivered(&server_quic(V2_INITIAL, QUIC_V2, SERVER_CID), at(25));
-        let measurement =
-            handshakes.on_sent(&client_quic(V2_HANDSHAKE, QUIC_V2, SERVER_CID), at(27));
-
-        assert_eq!(measurement, Some(quic(2, None)));
+        handshakes.handle_timeout(at(29_999));
+        assert_eq!(handshakes.flows.len(), 1);
+        handshakes.handle_timeout(at(30_000));
+        assert!(handshakes.flows.is_empty());
     }
 
     #[test]
-    fn quic_initial_to_retry_cid_acknowledges_retry() {
-        let mut handshakes = Handshakes::default();
-
-        handshakes.on_sent(&client_quic(V1_INITIAL, QUIC_V1, ORIGINAL_DCID), at(0));
-        handshakes.on_delivered(&server_quic(V1_RETRY, QUIC_V1, RETRY_CID), at(25));
-        let measurement = handshakes.on_sent(&client_quic(V1_INITIAL, QUIC_V1, RETRY_CID), at(26));
-
-        assert_eq!(measurement, Some(quic(1, None)));
-    }
-
-    #[test]
-    fn quic_initial_to_original_dcid_after_grace_is_retransmit() {
-        let mut handshakes = Handshakes::default();
-
-        handshakes.on_sent(&client_quic(V1_INITIAL, QUIC_V1, ORIGINAL_DCID), at(0));
-        handshakes.on_delivered(&server_quic(V1_INITIAL, QUIC_V1, SERVER_CID), at(25));
-        let measurement =
-            handshakes.on_sent(&client_quic(V1_INITIAL, QUIC_V1, ORIGINAL_DCID), at(325));
-
-        assert_eq!(measurement, Some(quic(300, Some("retransmit"))));
-    }
-
-    #[test]
-    fn unrelated_short_header_and_malformed_packets_are_ignored() {
-        let mut handshakes = Handshakes::default();
-        let initial = quic_payload(V1_INITIAL, QUIC_V1, ORIGINAL_DCID, CLIENT_CID);
-        let mut too_long_cid = initial.clone();
+    fn unrelated_and_malformed_packets_are_ignored() {
+        let mut too_long_cid = quic_payload(0xc0, QUIC_V1, ORIGINAL);
         too_long_cid[5] = 21;
+        let truncated = &quic_payload(0xc0, QUIC_V1, ORIGINAL)[..10];
+        let unknown_version = quic_payload(0xc0, 2, ORIGINAL);
 
-        handshakes.on_sent(&client_quic(V1_INITIAL, QUIC_V1, ORIGINAL_DCID), at(0));
-        handshakes.on_delivered(&server_quic(V1_INITIAL, QUIC_V1, SERVER_CID), at(25));
-        let measurements = [
-            client_udp(&[0x40, 5, 6, 7, 8, 9, 10, 11, 12]),
-            client_udp(&initial[..initial.len() - 1]),
-            client_udp(&too_long_cid),
-            client_quic(V1_HANDSHAKE, QUIC_V1, RETRY_CID),
-            ack(SERVER_ISN + 1),
-        ]
-        .map(|packet| handshakes.on_sent(&packet, at(26)));
+        assert!(run([(0, ack()), (0, short_header())]).is_empty());
+        for payload in [&too_long_cid[..], truncated, &unknown_version, &[]] {
+            assert!(run([(0, udp(payload)), (1, short_header())]).is_empty());
+        }
 
-        assert_eq!(measurements, [None, None, None, None, None]);
-        assert_eq!(handshakes.by_key.len(), 1);
+        let other_port = tcp(50001, 1, true);
+        assert!(run([(0, syn(1)), (1, other_port)]).is_empty());
     }
 
-    fn tcp(millis: i64, error_type: Option<&'static str>) -> Measurement {
-        Measurement {
-            transport: Transport::Tcp,
-            duration: SignedDuration::from_millis(millis),
-            error_type,
-            network_type: "ipv4",
-        }
-    }
+    fn run<const N: usize>(packets: [(i64, IpPacket); N]) -> Vec<u64> {
+        let mut handshakes = FlowHandshakes::new();
 
-    fn quic(millis: i64, error_type: Option<&'static str>) -> Measurement {
-        Measurement {
-            transport: Transport::Quic,
-            ..tcp(millis, error_type)
-        }
+        packets
+            .into_iter()
+            .filter_map(|(millis, packet)| handshakes.sent(&packet, at(millis)))
+            .map(|(_, retransmits)| retransmits)
+            .collect()
     }
 
     fn at(millis: i64) -> Timestamp {
@@ -650,87 +378,43 @@ mod tests {
     }
 
     fn syn(isn: u32) -> IpPacket {
-        let flags = ip_packet::make::TcpFlags {
-            syn: true,
-            ..Default::default()
-        };
-
-        tcp_packet(CLIENT, SERVER, isn, 0, flags)
+        tcp(50000, isn, false)
     }
 
-    fn ack(ack: u32) -> IpPacket {
-        let flags = ip_packet::make::TcpFlags {
-            ack: true,
-            ..Default::default()
-        };
-
-        tcp_packet(CLIENT, SERVER, ISN + 1, ack, flags)
+    fn ack() -> IpPacket {
+        tcp(50000, 2, true)
     }
 
-    fn syn_ack(isn: u32, ack: u32) -> IpPacket {
+    fn tcp(port: u16, seq: u32, ack: bool) -> IpPacket {
         let flags = ip_packet::make::TcpFlags {
-            syn: true,
-            ack: true,
+            syn: !ack,
+            ack,
             rst: false,
         };
 
-        tcp_packet(SERVER, CLIENT, isn, ack, flags)
+        ip_packet::make::tcp_packet_with_options(CLIENT, SERVER, port, 443, seq, flags, &[], &[])
+            .expect("valid TCP packet")
     }
 
-    /// Builds a TCP packet between the client's and the server's port; `make::tcp_packet_with_options` can't set the acknowledgment number.
-    fn tcp_packet(
-        src: Ipv4Addr,
-        dst: Ipv4Addr,
-        seq: u32,
-        ack: u32,
-        flags: ip_packet::make::TcpFlags,
-    ) -> IpPacket {
-        const ACK_OFFSET: usize = 20 + 8;
-
-        let (sport, dport) = if src == CLIENT {
-            (50000, 443)
-        } else {
-            (443, 50000)
-        };
-        let packet =
-            ip_packet::make::tcp_packet_with_options(src, dst, sport, dport, seq, flags, &[], &[])
-                .expect("valid TCP packet");
-
-        let len = packet.packet().len();
-        let mut buf = ip_packet::packet_buffer();
-        buf[..len].copy_from_slice(packet.packet());
-        buf[ACK_OFFSET..ACK_OFFSET + 4].copy_from_slice(&ack.to_be_bytes());
-
-        IpPacket::new(buf, len).expect("valid TCP packet")
+    fn quic(first: u8, version: u32, dcid: &[u8]) -> IpPacket {
+        udp(&quic_payload(first, version, dcid))
     }
 
-    fn client_quic(first: u8, version: u32, dcid: &[u8]) -> IpPacket {
-        client_udp(&quic_payload(first, version, dcid, CLIENT_CID))
+    fn short_header() -> IpPacket {
+        udp(&[0x40, 5, 5, 5, 5, 5, 5, 5, 5])
     }
 
-    fn server_quic(first: u8, version: u32, scid: &[u8]) -> IpPacket {
-        ip_packet::make::udp_packet(
-            SERVER,
-            CLIENT,
-            443,
-            50000,
-            &quic_payload(first, version, CLIENT_CID, scid),
-        )
-        .expect("valid UDP packet")
-    }
-
-    fn client_udp(payload: &[u8]) -> IpPacket {
+    fn udp(payload: &[u8]) -> IpPacket {
         ip_packet::make::udp_packet(CLIENT, SERVER, 50000, 443, payload).expect("valid UDP packet")
     }
 
-    fn quic_payload(first: u8, version: u32, dcid: &[u8], scid: &[u8]) -> Vec<u8> {
+    fn quic_payload(first: u8, version: u32, dcid: &[u8]) -> Vec<u8> {
         [
             &[first][..],
             &version.to_be_bytes(),
             &[dcid.len() as u8],
             dcid,
-            &[scid.len() as u8],
-            scid,
+            &[4, 1, 2, 3, 4],
         ]
         .concat()
     }
