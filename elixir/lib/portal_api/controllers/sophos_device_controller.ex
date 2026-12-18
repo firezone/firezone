@@ -15,7 +15,9 @@ defmodule PortalAPI.SophosDeviceController do
       conn
     else
       conn
-      |> Error.handle({:error, :forbidden, reason: "This feature is not enabled for your account."})
+      |> Error.handle(
+        {:error, :forbidden, reason: "This feature is not enabled for your account."}
+      )
       |> Plug.Conn.halt()
     end
   end
@@ -24,7 +26,11 @@ defmodule PortalAPI.SophosDeviceController do
   operation :index,
     summary: "List synced Sophos devices",
     parameters: [
-      limit: [in: :query, description: "Limit devices returned", schema: PortalAPI.Pagination.limit_schema()],
+      limit: [
+        in: :query,
+        description: "Limit devices returned",
+        schema: PortalAPI.Pagination.limit_schema()
+      ],
       page_cursor: [in: :query, description: "Next/previous page cursor", type: :string]
     ],
     responses:
@@ -47,8 +53,7 @@ defmodule PortalAPI.SophosDeviceController do
     responses:
       [
         ok:
-          {"Sophos device response", "application/json",
-           PortalAPI.Schemas.SophosDevice.Response}
+          {"Sophos device response", "application/json", PortalAPI.Schemas.SophosDevice.Response}
       ] ++
         ProblemDetails.responses([
           :bad_request,

@@ -35,6 +35,8 @@ defmodule Portal.Repo.Migrations.NormalizeAccountsTimestamps do
     execute("SET LOCAL timezone TO 'UTC'")
     execute("SET LOCAL lock_timeout TO '5s'")
 
-    execute(~s|ALTER TABLE "accounts" ALTER COLUMN "disabled_at" TYPE #{target_type}, ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "lock_enabled_at" TYPE #{target_type}, ALTER COLUMN "scheduled_deletion_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}, ALTER COLUMN "warning_last_sent_at" TYPE #{target_type}|)
+    execute(
+      ~s|ALTER TABLE "accounts" ALTER COLUMN "disabled_at" TYPE #{target_type}, ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "lock_enabled_at" TYPE #{target_type}, ALTER COLUMN "scheduled_deletion_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}, ALTER COLUMN "warning_last_sent_at" TYPE #{target_type}|
+    )
   end
 end

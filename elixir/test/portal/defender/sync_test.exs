@@ -117,7 +117,9 @@ defmodule Portal.Defender.SyncTest do
 
     machines =
       Enum.map(1..1001, fn n ->
-        defender_api_machine_fixture(%{"id" => "machine-#{String.pad_leading(to_string(n), 4, "0")}"})
+        defender_api_machine_fixture(%{
+          "id" => "machine-#{String.pad_leading(to_string(n), 4, "0")}"
+        })
       end)
 
     stub_machines(machines)

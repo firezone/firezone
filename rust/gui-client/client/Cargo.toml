@@ -101,7 +101,6 @@ parking_lot = { workspace = true }
 png = { workspace = true } # `png` is mostly free since we already need it for Tauri
 portal-socket = { workspace = true }
 rand = { workspace = true }
-reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 rfd = { workspace = true }
 rustls = { workspace = true }
 sadness-generator = { workspace = true }
@@ -124,7 +123,7 @@ tauri-utils = { workspace = true }
 telemetry = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["signal", "time", "macros", "rt", "rt-multi-thread"] }
-tokio-stream = { workspace = true }
+tokio-stream = { workspace = true, features = ["sync"] }
 tokio-util = { workspace = true, features = ["codec"] }
 tracing = { workspace = true }
 tracing-log = { workspace = true }
@@ -155,6 +154,7 @@ mimalloc = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 admx-macro = { workspace = true }
 mimalloc = { workspace = true }
+reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 windows-native-keyring-store = { workspace = true }
 windows-security = { workspace = true }
 windows-service = { workspace = true }
@@ -175,8 +175,15 @@ features = [
     # the crypto feature, separate from `WinTrust` itself.
     "Win32_Security_WinTrust",
     "Win32_Security_Cryptography",
+    # `WTHelperProvDataFromStateData` to read the signer of a downloaded MSI.
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    # `MsiOpenDatabaseW` to read the properties of a downloaded MSI.
+    "Win32_System_ApplicationInstallationAndServicing",
     # IPC system
     "Win32_System_Pipes",
+    # `GetTickCount64` to install updates right after booting.
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     # `ProcessIdToSessionId` for the GUI-pipe cross-session check.
     "Win32_System_RemoteDesktop",

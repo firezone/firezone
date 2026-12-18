@@ -159,7 +159,10 @@ defmodule Portal.Req.SSRFProtection do
   defp pin_request(%Req.Request{} = request, address) do
     original_host = request.url.host
     address_string = address |> :inet.ntoa() |> to_string()
-    connect_options = Keyword.put(request.options[:connect_options] || [], :hostname, original_host)
+
+    connect_options =
+      Keyword.put(request.options[:connect_options] || [], :hostname, original_host)
+
     inet6? = tuple_size(address) == 8
 
     request

@@ -24,7 +24,8 @@ defmodule Portal.MetricsToken do
   Mints a token for `device` of `account` allowing the metrics matching `patterns`.
   """
   @spec mint(Account.t(), Device.t(), [String.t()], label_devices: boolean()) :: String.t()
-  def mint(%Account{} = account, %Device{} = device, patterns, opts \\ []) when is_list(patterns) do
+  def mint(%Account{} = account, %Device{} = device, patterns, opts \\ [])
+      when is_list(patterns) do
     now = DateTime.utc_now() |> DateTime.to_unix()
 
     claims =

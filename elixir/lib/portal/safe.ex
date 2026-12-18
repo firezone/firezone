@@ -442,12 +442,14 @@ defmodule Portal.Safe do
 
   # Mutation operations
   @spec insert(Scoped.t() | Unscoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
+          {:ok, Ecto.Schema.t()}
+          | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def insert(%Scoped{} = scoped), do: insert(scoped, [])
   def insert(%Unscoped{} = unscoped), do: insert(unscoped, [])
 
   @spec insert(Scoped.t() | Unscoped.t() | Portal.Repo, Keyword.t() | Ecto.Changeset.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
+          {:ok, Ecto.Schema.t()}
+          | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def insert(%Scoped{subject: subject, queryable: %Ecto.Changeset{} = changeset}, opts) do
     changeset = %{changeset | action: :insert}
     schema = get_schema_module(changeset.data)
@@ -494,7 +496,8 @@ defmodule Portal.Safe do
     |> Repo.insert(opts)
   end
 
-  def insert(repo, changeset_or_struct) when repo == Repo, do: insert(repo, changeset_or_struct, [])
+  def insert(repo, changeset_or_struct) when repo == Repo,
+    do: insert(repo, changeset_or_struct, [])
 
   @spec insert(Portal.Repo, Ecto.Schema.t() | Ecto.Changeset.t(), Keyword.t()) ::
           {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t()}
@@ -513,7 +516,8 @@ defmodule Portal.Safe do
   end
 
   @spec update(Scoped.t()) ::
-          {:ok, Ecto.Schema.t()} | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
+          {:ok, Ecto.Schema.t()}
+          | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required}
   def update(%Scoped{subject: subject, queryable: %Ecto.Changeset{} = changeset}) do
     changeset = %{changeset | action: :update}
     schema = get_schema_module(changeset.data)
@@ -553,7 +557,8 @@ defmodule Portal.Safe do
   end
 
   @spec update_all(Scoped.t(), Keyword.t()) ::
-          {non_neg_integer(), nil | [term()]} | {:error, :unauthorized | :reauthentication_required}
+          {non_neg_integer(), nil | [term()]}
+          | {:error, :unauthorized | :reauthentication_required}
   def update_all(
         %Scoped{
           subject: %Subject{account: %{id: account_id}} = subject,
@@ -565,17 +570,17 @@ defmodule Portal.Safe do
 
     with :ok <- permit(:update_all, schema, subject),
          {:ok, changes} <- check_sensitive_changes(:update_all, {schema, updates}, subject) do
-        {:ok, result} =
-          Repo.transact(fn ->
-            emit_subject_message(subject)
+      {:ok, result} =
+        Repo.transact(fn ->
+          emit_subject_message(subject)
 
-            filtered_query = apply_account_filter(queryable, schema, account_id)
+          filtered_query = apply_account_filter(queryable, schema, account_id)
 
-            {:ok,
-             filtered_query
-             |> Repo.update_all(updates)
-             |> notify_sensitive_changes(changes, subject)}
-          end)
+          {:ok,
+           filtered_query
+           |> Repo.update_all(updates)
+           |> notify_sensitive_changes(changes, subject)}
+        end)
 
       result
     end
@@ -589,7 +594,8 @@ defmodule Portal.Safe do
   @spec delete(Scoped.t()) ::
           {:ok, Ecto.Schema.t()}
           | {:error, Ecto.Changeset.t() | :unauthorized | :reauthentication_required | :not_found}
-  def delete(%Scoped{queryable: %Portal.Actor{type: :legacy_gateway}}), do: {:error, :unauthorized}
+  def delete(%Scoped{queryable: %Portal.Actor{type: :legacy_gateway}}),
+    do: {:error, :unauthorized}
 
   def delete(%Scoped{queryable: %Ecto.Changeset{data: %Portal.Actor{type: :legacy_gateway}}}),
     do: {:error, :unauthorized}
@@ -683,16 +689,17 @@ defmodule Portal.Safe do
 
     with :ok <- permit(:delete_all, schema, subject),
          {:ok, changes} <- check_sensitive_changes(:delete_all, schema, subject) do
-        {:ok, result} =
-          Repo.transact(fn ->
-            emit_subject_message(subject)
+      {:ok, result} =
+        Repo.transact(fn ->
+          emit_subject_message(subject)
 
-            filtered_query = apply_account_filter(queryable, schema, account_id)
-            {:ok,
-             filtered_query
-             |> Repo.delete_all(opts)
-             |> notify_sensitive_changes(changes, subject)}
-          end)
+          filtered_query = apply_account_filter(queryable, schema, account_id)
+
+          {:ok,
+           filtered_query
+           |> Repo.delete_all(opts)
+           |> notify_sensitive_changes(changes, subject)}
+        end)
 
       result
     end
@@ -947,29 +954,50 @@ defmodule Portal.Safe do
   def permit(_action, Portal.Entra.Directory, :account_admin_user), do: :ok
   def permit(:read, Portal.Entra.Directory, :api_client), do: :ok
   def permit(_action, Portal.PostureProvider, :account_admin_user), do: :ok
-  def permit(action, Portal.PostureProvider, :api_client) when action in [:read, :update, :delete], do: :ok
+
+  def permit(action, Portal.PostureProvider, :api_client)
+      when action in [:read, :update, :delete], do: :ok
+
   def permit(_action, Portal.Intune.PostureProvider, :account_admin_user), do: :ok
-  def permit(action, Portal.Intune.PostureProvider, :api_client) when action in [:read, :update], do: :ok
+
+  def permit(action, Portal.Intune.PostureProvider, :api_client) when action in [:read, :update],
+    do: :ok
+
   def permit(:read, Portal.Intune.Device, :account_admin_user), do: :ok
   def permit(:read, Portal.Intune.Device, :api_client), do: :ok
   def permit(_action, Portal.Iru.PostureProvider, :account_admin_user), do: :ok
-  def permit(action, Portal.Iru.PostureProvider, :api_client) when action in [:read, :update], do: :ok
+
+  def permit(action, Portal.Iru.PostureProvider, :api_client) when action in [:read, :update],
+    do: :ok
+
   def permit(:read, Portal.Iru.Device, :account_admin_user), do: :ok
   def permit(:read, Portal.Iru.Device, :api_client), do: :ok
   def permit(_action, Portal.Defender.PostureProvider, :account_admin_user), do: :ok
-  def permit(action, Portal.Defender.PostureProvider, :api_client) when action in [:read, :update], do: :ok
+
+  def permit(action, Portal.Defender.PostureProvider, :api_client)
+      when action in [:read, :update], do: :ok
+
   def permit(:read, Portal.Defender.Device, :account_admin_user), do: :ok
   def permit(:read, Portal.Defender.Device, :api_client), do: :ok
   def permit(_action, Portal.Santa.PostureProvider, :account_admin_user), do: :ok
-  def permit(action, Portal.Santa.PostureProvider, :api_client) when action in [:read, :update], do: :ok
+
+  def permit(action, Portal.Santa.PostureProvider, :api_client) when action in [:read, :update],
+    do: :ok
+
   def permit(:read, Portal.Santa.Device, :account_admin_user), do: :ok
   def permit(:read, Portal.Santa.Device, :api_client), do: :ok
   def permit(_action, Portal.SentinelOne.PostureProvider, :account_admin_user), do: :ok
-  def permit(action, Portal.SentinelOne.PostureProvider, :api_client) when action in [:read, :update], do: :ok
+
+  def permit(action, Portal.SentinelOne.PostureProvider, :api_client)
+      when action in [:read, :update], do: :ok
+
   def permit(:read, Portal.SentinelOne.Device, :account_admin_user), do: :ok
   def permit(:read, Portal.SentinelOne.Device, :api_client), do: :ok
   def permit(_action, Portal.Sophos.PostureProvider, :account_admin_user), do: :ok
-  def permit(action, Portal.Sophos.PostureProvider, :api_client) when action in [:read, :update], do: :ok
+
+  def permit(action, Portal.Sophos.PostureProvider, :api_client) when action in [:read, :update],
+    do: :ok
+
   def permit(:read, Portal.Sophos.Device, :account_admin_user), do: :ok
   def permit(:read, Portal.Sophos.Device, :api_client), do: :ok
   def permit(_action, Portal.Google.Directory, :account_admin_user), do: :ok
@@ -1115,7 +1143,11 @@ defmodule Portal.Safe do
   # last hour. The changes it makes are returned so the admins can be told about
   # them once the write succeeds. Other credentials never sign in to the portal,
   # so their changes are neither held back nor notified.
-  defp check_sensitive_changes(action, write, %Subject{credential: %Credential.PortalSession{}} = subject) do
+  defp check_sensitive_changes(
+         action,
+         write,
+         %Subject{credential: %Credential.PortalSession{}} = subject
+       ) do
     changes = sensitive_changes(action, write)
 
     if changes != [] and Subject.reauthentication_required?(subject) do
@@ -1132,7 +1164,8 @@ defmodule Portal.Safe do
     result
   end
 
-  defp notify_sensitive_changes({rows, _returned} = result, changes, subject) when is_integer(rows) do
+  defp notify_sensitive_changes({rows, _returned} = result, changes, subject)
+       when is_integer(rows) do
     enqueue_sensitive_changes(changes, rows, subject)
     result
   end
@@ -1159,12 +1192,17 @@ defmodule Portal.Safe do
   end
 
   defp sensitive_changes(action, %schema{} = struct),
-    do: for(notification <- sensitive_notifications(action, schema, struct), do: {notification, verb(action), 1})
+    do:
+      for(
+        notification <- sensitive_notifications(action, schema, struct),
+        do: {notification, verb(action), 1}
+      )
 
   defp sensitive_changes(:insert_all, {schema, entries}) when is_list(entries) do
     entries
     |> Enum.flat_map(fn entry ->
-      for notification <- sensitive_notifications(:insert_all, schema, entry), do: {notification, :created, 1}
+      for notification <- sensitive_notifications(:insert_all, schema, entry),
+          do: {notification, :created, 1}
     end)
     |> group_changes()
   end
@@ -1176,14 +1214,23 @@ defmodule Portal.Safe do
     do: all_rows_changes(action, schema, nil)
 
   defp all_rows_changes(action, schema, write),
-    do: for(notification <- sensitive_notifications(action, schema, write), do: {notification, verb(action), :all})
+    do:
+      for(
+        notification <- sensitive_notifications(action, schema, write),
+        do: {notification, verb(action), :all}
+      )
 
   defp changeset_changes(%Ecto.Changeset{data: %schema{}} = changeset, action) do
-    own = for notification <- sensitive_notifications(action, schema, changeset), do: {notification, verb(action), 1}
+    own =
+      for notification <- sensitive_notifications(action, schema, changeset),
+          do: {notification, verb(action), 1}
+
     own ++ Enum.flat_map(changeset.changes, fn {_field, value} -> nested_changes(value) end)
   end
 
-  defp nested_changes(%Ecto.Changeset{action: action} = changeset), do: changeset_changes(changeset, action)
+  defp nested_changes(%Ecto.Changeset{action: action} = changeset),
+    do: changeset_changes(changeset, action)
+
   defp nested_changes(values) when is_list(values), do: Enum.flat_map(values, &nested_changes/1)
   defp nested_changes(_value), do: []
 
@@ -1197,8 +1244,9 @@ defmodule Portal.Safe do
   defp verb(action) when action in [:delete, :delete_all, :replace], do: :deleted
   defp verb(_action), do: :updated
 
-  defp sensitive_notifications(_action, schema, _write) when is_map_key(@sensitive_schemas, schema),
-    do: [Map.fetch!(@sensitive_schemas, schema)]
+  defp sensitive_notifications(_action, schema, _write)
+       when is_map_key(@sensitive_schemas, schema),
+       do: [Map.fetch!(@sensitive_schemas, schema)]
 
   defp sensitive_notifications(action, schema, _write)
        when action in [:insert, :insert_all] and is_map_key(@sensitive_inserts, schema),
@@ -1208,7 +1256,8 @@ defmodule Portal.Safe do
        when action in [:update, :update_all] and is_map_key(@sensitive_updates, schema),
        do: [Map.fetch!(@sensitive_updates, schema)]
 
-  defp sensitive_notifications(action, Portal.DeviceToken, write) when action in [:insert, :insert_all] do
+  defp sensitive_notifications(action, Portal.DeviceToken, write)
+       when action in [:insert, :insert_all] do
     if is_nil(write_value(write, :site_id)) and is_nil(write_value(write, :device_id)),
       do: [:service_account_tokens],
       else: [:gateway_tokens]
@@ -1235,7 +1284,8 @@ defmodule Portal.Safe do
       else: [:account_deletion]
   end
 
-  defp sensitive_notifications(action, Portal.Actor, write) when action in [:insert, :insert_all] do
+  defp sensitive_notifications(action, Portal.Actor, write)
+       when action in [:insert, :insert_all] do
     if admin_type?(write_value(write, :type)), do: [:admins], else: []
   end
 
@@ -1251,7 +1301,9 @@ defmodule Portal.Safe do
 
   defp admin_type?(type), do: type in [:account_admin_user, "account_admin_user"]
 
-  defp write_value(%Ecto.Changeset{} = changeset, key), do: Ecto.Changeset.get_field(changeset, key)
+  defp write_value(%Ecto.Changeset{} = changeset, key),
+    do: Ecto.Changeset.get_field(changeset, key)
+
   defp write_value(entry, key) when is_map(entry), do: Map.get(entry, key)
   defp write_value(entry, key) when is_list(entry), do: Keyword.get(entry, key)
   defp write_value(_entry, _key), do: nil

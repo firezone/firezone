@@ -44,7 +44,9 @@ defmodule PortalWeb.Policies.Postures do
 
     case policy do
       %Portal.Policy{} ->
-        new(availability(account), policy.postures,
+        new(
+          availability(account),
+          policy.postures,
           [device_trust: policy.device_trust, trust_anchor_ids: policy.trust_anchor_ids] ++ opts
         )
 
@@ -105,17 +107,22 @@ defmodule PortalWeb.Policies.Postures do
 
   @doc "Whether what would be saved differs from what the policy holds."
   @spec dirty?(t()) :: boolean()
-  def dirty?(%{tab: :json} = state), do: not is_nil(state.json_error) or decode(state.json_text) != {:ok, state.saved}
+  def dirty?(%{tab: :json} = state),
+    do: not is_nil(state.json_error) or decode(state.json_text) != {:ok, state.saved}
+
   def dirty?(state), do: state.wire != state.saved
 
   @spec handle_event(String.t(), map(), t()) :: t()
   def handle_event("postures_tab", %{"tab" => "json"}, state) do
-    if state.json_error, do: %{state | tab: :json}, else: %{state | tab: :json, json_text: pretty(state.wire)}
+    if state.json_error,
+      do: %{state | tab: :json},
+      else: %{state | tab: :json, json_text: pretty(state.wire)}
   end
 
   def handle_event("postures_tab", %{"tab" => "simple"}, state), do: %{state | tab: :simple}
 
-  def handle_event("postures_json_change", %{"_postures_json" => text}, state) when is_binary(text) do
+  def handle_event("postures_json_change", %{"_postures_json" => text}, state)
+      when is_binary(text) do
     validate(%{state | json_text: text})
   end
 
@@ -150,9 +157,14 @@ defmodule PortalWeb.Policies.Postures do
 
   def handle_event("postures_toggle_trust_anchor", %{"id" => id}, state) do
     cond do
-      id in state.trust_anchor_ids -> %{state | trust_anchor_ids: List.delete(state.trust_anchor_ids, id)}
-      Enum.any?(state.trust_anchors, &(&1.id == id)) -> %{state | trust_anchor_ids: state.trust_anchor_ids ++ [id]}
-      true -> state
+      id in state.trust_anchor_ids ->
+        %{state | trust_anchor_ids: List.delete(state.trust_anchor_ids, id)}
+
+      Enum.any?(state.trust_anchors, &(&1.id == id)) ->
+        %{state | trust_anchor_ids: state.trust_anchor_ids ++ [id]}
+
+      true ->
+        state
     end
   end
 
@@ -197,7 +209,11 @@ defmodule PortalWeb.Policies.Postures do
   def unconnected_providers(state) do
     if checks(state) == :custom do
       referenced = provider_types(state.wire)
-      Enum.filter(Fields.providers(), &(&1 != :firezone and &1 in referenced and &1 not in state.connected))
+
+      Enum.filter(
+        Fields.providers(),
+        &(&1 != :firezone and &1 in referenced and &1 not in state.connected)
+      )
     else
       []
     end
@@ -213,8 +229,13 @@ defmodule PortalWeb.Policies.Postures do
   end
 
   defp provider_types(%{"not" => node}), do: provider_types(node)
-  defp provider_types(%{"and" => nodes}) when is_list(nodes), do: Enum.flat_map(nodes, &provider_types/1)
-  defp provider_types(%{"or" => nodes}) when is_list(nodes), do: Enum.flat_map(nodes, &provider_types/1)
+
+  defp provider_types(%{"and" => nodes}) when is_list(nodes),
+    do: Enum.flat_map(nodes, &provider_types/1)
+
+  defp provider_types(%{"or" => nodes}) when is_list(nodes),
+    do: Enum.flat_map(nodes, &provider_types/1)
+
   defp provider_types(_node), do: []
 
   @doc "Pretty JSON for a wire map, with leaf keys in reading order."
@@ -273,18 +294,29 @@ defmodule PortalWeb.Policies.Postures do
   defp leading(text), do: byte_size(text) - byte_size(String.trim_leading(text))
 
   defp syntax_message({:unexpected_end, _offset}), do: "unexpected end of input"
-  defp syntax_message({:invalid_byte, _offset, byte}), do: "unexpected character #{inspect(<<byte>>)}"
-  defp syntax_message({:unexpected_sequence, _offset, bytes}), do: "invalid sequence #{inspect(bytes)}"
 
-  defp syntax_span(text, {:unexpected_end, _offset}), do: char_span(text, max(byte_size(text) - 1, 0), 1)
-  defp syntax_span(text, {:invalid_byte, offset, _byte}), do: char_span(text, offset + leading(text), 1)
-  defp syntax_span(text, {:unexpected_sequence, offset, bytes}), do: char_span(text, offset + leading(text), byte_size(bytes))
+  defp syntax_message({:invalid_byte, _offset, byte}),
+    do: "unexpected character #{inspect(<<byte>>)}"
+
+  defp syntax_message({:unexpected_sequence, _offset, bytes}),
+    do: "invalid sequence #{inspect(bytes)}"
+
+  defp syntax_span(text, {:unexpected_end, _offset}),
+    do: char_span(text, max(byte_size(text) - 1, 0), 1)
+
+  defp syntax_span(text, {:invalid_byte, offset, _byte}),
+    do: char_span(text, offset + leading(text), 1)
+
+  defp syntax_span(text, {:unexpected_sequence, offset, bytes}),
+    do: char_span(text, offset + leading(text), byte_size(bytes))
 
   # The browser counts characters, the decoder counts bytes.
   defp char_span(text, start, length) do
     start = min(start, byte_size(text))
     length = min(length, byte_size(text) - start)
-    {String.length(binary_part(text, 0, start)), max(String.length(binary_part(text, start, length)), 1)}
+
+    {String.length(binary_part(text, 0, start)),
+     max(String.length(binary_part(text, start, length)), 1)}
   end
 
   defp pretty_node(map, _indent) when is_map(map) and map_size(map) == 0, do: "{}"
@@ -293,7 +325,9 @@ defmodule PortalWeb.Policies.Postures do
     members =
       map
       |> Enum.sort_by(fn {key, _value} -> key_rank(key) end)
-      |> Enum.map(fn {key, value} -> [pad(indent + 1), JSON.encode!(key), ": ", pretty_node(value, indent + 1)] end)
+      |> Enum.map(fn {key, value} ->
+        [pad(indent + 1), JSON.encode!(key), ": ", pretty_node(value, indent + 1)]
+      end)
       |> Enum.intersperse(",\n")
 
     ["{\n", members, "\n", pad(indent), "}"]
@@ -305,7 +339,11 @@ defmodule PortalWeb.Policies.Postures do
     if Enum.all?(list, &(not is_map(&1) and not is_list(&1))) do
       ["[", Enum.map_join(list, ", ", &JSON.encode!/1), "]"]
     else
-      items = list |> Enum.map(&[pad(indent + 1), pretty_node(&1, indent + 1)]) |> Enum.intersperse(",\n")
+      items =
+        list
+        |> Enum.map(&[pad(indent + 1), pretty_node(&1, indent + 1)])
+        |> Enum.intersperse(",\n")
+
       ["[\n", items, "\n", pad(indent), "]"]
     end
   end

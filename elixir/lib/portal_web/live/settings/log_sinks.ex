@@ -57,7 +57,8 @@ defmodule PortalWeb.Settings.LogSinks do
     Datadog.LogSink => @common_fields ++ ~w[site api_key tags]a,
     NewRelic.LogSink => @common_fields ++ ~w[region license_key]a,
     Elastic.LogSink => @common_fields ++ ~w[endpoint_url api_key data_stream]a,
-    Sentinel.LogSink => @common_fields ++ ~w[tenant_id ingestion_endpoint dcr_immutable_id stream_name]a,
+    Sentinel.LogSink =>
+      @common_fields ++ ~w[tenant_id ingestion_endpoint dcr_immutable_id stream_name]a,
     S3.LogSink => @common_fields ++ ~w[bucket region role_arn key_prefix]a,
     QRadar.LogSink => @common_fields ++ ~w[endpoint_url auth_header]a,
     HTTP.LogSink => @common_fields ++ ~w[endpoint_url bearer_token batch_max_events]a
@@ -398,7 +399,7 @@ defmodule PortalWeb.Settings.LogSinks do
           </div>
         </div>
 
-    <!-- Add Log Sink Panel -->
+        <!-- Add Log Sink Panel -->
         <div
           id="add-log-sink-panel"
           class={[
@@ -538,7 +539,7 @@ defmodule PortalWeb.Settings.LogSinks do
             </div>
           </div>
 
-    <!-- New Log Sink Form -->
+          <!-- New Log Sink Form -->
           <div
             :if={@live_action == :new and assigns[:form] != nil}
             class="flex flex-col h-full overflow-hidden"
@@ -563,7 +564,14 @@ defmodule PortalWeb.Settings.LogSinks do
               <Form.icon_button icon="ri-close-line" title="Close (Esc)" phx-click="close_panel" />
             </div>
             <div class="flex-1 overflow-y-auto px-5 py-4">
-              <.sink_form form={@form} type={@type} live_action={@live_action} account={@account} sentinel_setup_tab={@sentinel_setup_tab} s3_setup_tab={@s3_setup_tab} />
+              <.sink_form
+                form={@form}
+                type={@type}
+                live_action={@live_action}
+                account={@account}
+                sentinel_setup_tab={@sentinel_setup_tab}
+                s3_setup_tab={@s3_setup_tab}
+              />
             </div>
             <Form.panel_footer>
               <p :if={@submit_failed?} class="mr-auto text-xs text-error">
@@ -584,7 +592,7 @@ defmodule PortalWeb.Settings.LogSinks do
           </div>
         </div>
 
-    <!-- Edit Log Sink Panel -->
+        <!-- Edit Log Sink Panel -->
         <div
           id="edit-log-sink-panel"
           class={[
@@ -609,7 +617,14 @@ defmodule PortalWeb.Settings.LogSinks do
               <Core.flash :if={assigns[:sink] && @sink.error_message} kind={:error} class="mb-4">
                 {@sink.error_message}
               </Core.flash>
-              <.sink_form form={@form} type={@type} live_action={@live_action} account={@account} sentinel_setup_tab={@sentinel_setup_tab} s3_setup_tab={@s3_setup_tab} />
+              <.sink_form
+                form={@form}
+                type={@type}
+                live_action={@live_action}
+                account={@account}
+                sentinel_setup_tab={@sentinel_setup_tab}
+                s3_setup_tab={@s3_setup_tab}
+              />
             </div>
             <Form.panel_footer>
               <p :if={@submit_failed?} class="mr-auto text-xs text-error">
@@ -800,92 +815,92 @@ defmodule PortalWeb.Settings.LogSinks do
             </div>
           </td>
         <% true -> %>
-      <td class="px-6 py-3 w-28">
-        <.sink_status_badge sink={@sink} />
-      </td>
-      <td class="px-6 py-3 w-48">
-        <span class="text-sm text-body font-mono truncate block" title={sink_destination(@sink)}>
-          {sink_destination(@sink)}
-        </span>
-      </td>
-      <td class="px-6 py-3 w-28 text-sm text-heading tabular-nums">
-        {delivered_count(@sink)}
-      </td>
-      <td class="px-6 py-3 w-28 text-xs text-body tabular-nums">
-        {backfill_status(@sink)}
-      </td>
-      <td class="px-6 py-3 w-40">
-        <%= if last_delivery_at(@sink) do %>
-          <span class="text-xs text-body">
-            <Core.relative_datetime datetime={last_delivery_at(@sink)} />
-          </span>
-        <% else %>
-          <span class="text-xs text-subtle">Never</span>
-        <% end %>
-      </td>
-      <td class="px-6 py-3 w-14">
-        <div class="flex justify-end">
-          <Core.actions_dropdown
-            open={@open_sink_actions_id == @sink.id}
-            close_event="close_sink_actions"
-            phx-click="toggle_sink_actions"
-            phx-value-id={@sink.id}
-          >
-            <Navigation.link
-              patch={~p"/#{@account}/settings/log_sinks/#{@type}/#{@sink.id}/edit"}
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
-            >
-              <Core.icon name="ri-pencil-line" class="w-3.5 h-3.5 shrink-0" /> Edit
-            </Navigation.link>
-            <button
-              type="button"
-              phx-click="sync_sink"
-              phx-value-id={@sink.id}
-              disabled={@sink.is_disabled}
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Core.icon name="ri-loop-left-line" class="w-3.5 h-3.5 shrink-0" /> Deliver Now
-            </button>
-            <div class="my-1 border-t border-border"></div>
-            <Navigation.link
-              :if={@sink.is_disabled and @sink.disabled_reason == "Sync error"}
-              patch={~p"/#{@account}/settings/log_sinks/#{@type}/#{@sink.id}/edit"}
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
-            >
-              <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" />
-              Re-verify to enable
-            </Navigation.link>
-            <button
-              :if={not (@sink.is_disabled and @sink.disabled_reason == "Sync error")}
-              type="button"
-              phx-click="request_confirm"
-              phx-value-id={@sink.id}
-              phx-value-action="toggle"
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
-            >
-              <Core.icon
-                name={
-                  if @sink.is_disabled,
-                    do: "ri-play-circle-line",
-                    else: "ri-pause-circle-line"
-                }
-                class="w-3.5 h-3.5 shrink-0"
-              />
-              {if @sink.is_disabled, do: "Enable", else: "Disable"}
-            </button>
-            <div class="my-1 border-t border-border"></div>
-            <button
-              type="button"
-              phx-click="request_confirm"
-              phx-value-id={@sink.id}
-              phx-value-action="delete"
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-error"
-            >
-              <Core.icon name="ri-delete-bin-line" class="w-3.5 h-3.5 shrink-0" /> Delete
-            </button>
-          </Core.actions_dropdown>
-        </div>
-      </td>
+          <td class="px-6 py-3 w-28">
+            <.sink_status_badge sink={@sink} />
+          </td>
+          <td class="px-6 py-3 w-48">
+            <span class="text-sm text-body font-mono truncate block" title={sink_destination(@sink)}>
+              {sink_destination(@sink)}
+            </span>
+          </td>
+          <td class="px-6 py-3 w-28 text-sm text-heading tabular-nums">
+            {delivered_count(@sink)}
+          </td>
+          <td class="px-6 py-3 w-28 text-xs text-body tabular-nums">
+            {backfill_status(@sink)}
+          </td>
+          <td class="px-6 py-3 w-40">
+            <%= if last_delivery_at(@sink) do %>
+              <span class="text-xs text-body">
+                <Core.relative_datetime datetime={last_delivery_at(@sink)} />
+              </span>
+            <% else %>
+              <span class="text-xs text-subtle">Never</span>
+            <% end %>
+          </td>
+          <td class="px-6 py-3 w-14">
+            <div class="flex justify-end">
+              <Core.actions_dropdown
+                open={@open_sink_actions_id == @sink.id}
+                close_event="close_sink_actions"
+                phx-click="toggle_sink_actions"
+                phx-value-id={@sink.id}
+              >
+                <Navigation.link
+                  patch={~p"/#{@account}/settings/log_sinks/#{@type}/#{@sink.id}/edit"}
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
+                >
+                  <Core.icon name="ri-pencil-line" class="w-3.5 h-3.5 shrink-0" /> Edit
+                </Navigation.link>
+                <button
+                  type="button"
+                  phx-click="sync_sink"
+                  phx-value-id={@sink.id}
+                  disabled={@sink.is_disabled}
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Core.icon name="ri-loop-left-line" class="w-3.5 h-3.5 shrink-0" /> Deliver Now
+                </button>
+                <div class="my-1 border-t border-border"></div>
+                <Navigation.link
+                  :if={@sink.is_disabled and @sink.disabled_reason == "Sync error"}
+                  patch={~p"/#{@account}/settings/log_sinks/#{@type}/#{@sink.id}/edit"}
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
+                >
+                  <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" />
+                  Re-verify to enable
+                </Navigation.link>
+                <button
+                  :if={not (@sink.is_disabled and @sink.disabled_reason == "Sync error")}
+                  type="button"
+                  phx-click="request_confirm"
+                  phx-value-id={@sink.id}
+                  phx-value-action="toggle"
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
+                >
+                  <Core.icon
+                    name={
+                      if @sink.is_disabled,
+                        do: "ri-play-circle-line",
+                        else: "ri-pause-circle-line"
+                    }
+                    class="w-3.5 h-3.5 shrink-0"
+                  />
+                  {if @sink.is_disabled, do: "Enable", else: "Disable"}
+                </button>
+                <div class="my-1 border-t border-border"></div>
+                <button
+                  type="button"
+                  phx-click="request_confirm"
+                  phx-value-id={@sink.id}
+                  phx-value-action="delete"
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-error"
+                >
+                  <Core.icon name="ri-delete-bin-line" class="w-3.5 h-3.5 shrink-0" /> Delete
+                </button>
+              </Core.actions_dropdown>
+            </div>
+          </td>
       <% end %>
     </tr>
     """
@@ -972,8 +987,7 @@ defmodule PortalWeb.Settings.LogSinks do
             required
           />
           <p class="mt-1 text-xs text-subtle">
-            The base URL of your Splunk HTTP Event Collector, e.g.
-            <code class="text-xs">https://http-inputs-acme.splunkcloud.com</code>.
+            The base URL of your Splunk HTTP Event Collector, e.g. <code class="text-xs">https://http-inputs-acme.splunkcloud.com</code>.
           </p>
         </div>
 
@@ -1053,10 +1067,8 @@ defmodule PortalWeb.Settings.LogSinks do
             data-1p-ignore
           />
           <p class="mt-1 text-xs text-subtle">
-            Optional. Comma-separated tags added to every event, e.g.
-            <code class="text-xs">env:prod,team:secops</code>. A
-            <code class="text-xs">stream:&lt;stream&gt;</code>
-            tag is always included.
+            Optional. Comma-separated tags added to every event, e.g. <code class="text-xs">env:prod,team:secops</code>. A
+            <code class="text-xs">stream:&lt;stream&gt;</code> tag is always included.
           </p>
         </div>
 
@@ -1103,8 +1115,7 @@ defmodule PortalWeb.Settings.LogSinks do
             required
           />
           <p class="mt-1 text-xs text-subtle">
-            Your cluster's Elasticsearch endpoint, e.g.
-            <code class="text-xs">https://my-deployment.es.us-east-1.aws.elastic-cloud.com</code>.
+            Your cluster's Elasticsearch endpoint, e.g. <code class="text-xs">https://my-deployment.es.us-east-1.aws.elastic-cloud.com</code>.
             OpenSearch and other compatible clusters work too.
           </p>
         </div>
@@ -1186,7 +1197,13 @@ defmodule PortalWeb.Settings.LogSinks do
           </p>
           <div class="flex border-b border-border mb-3" role="tablist">
             <button
-              :for={{tab, label, icon} <- [{"portal", "Azure Portal", "ri-window-line"}, {"cli", "Azure CLI", "ri-terminal-line"}, {"terraform", "Terraform", "ri-stack-line"}]}
+              :for={
+                {tab, label, icon} <- [
+                  {"portal", "Azure Portal", "ri-window-line"},
+                  {"cli", "Azure CLI", "ri-terminal-line"},
+                  {"terraform", "Terraform", "ri-stack-line"}
+                ]
+              }
               type="button"
               role="tab"
               phx-click="sentinel_setup_tab"
@@ -1208,10 +1225,9 @@ defmodule PortalWeb.Settings.LogSinks do
           >
             <li>
               You need a Log Analytics workspace: use the one Microsoft Sentinel is enabled
-              on. If you don't have one yet, search for
-              <strong>Log Analytics workspaces</strong> in the Azure portal and create one,
-              then search for <strong>Microsoft Sentinel</strong>, choose
-              <strong>Create</strong>, and add it to that workspace.
+              on. If you don't have one yet, search for <strong>Log Analytics workspaces</strong>
+              in the Azure portal and create one,
+              then search for <strong>Microsoft Sentinel</strong>, choose <strong>Create</strong>, and add it to that workspace.
             </li>
             <li>
               Search for <strong>Data collection endpoints</strong> in the Azure portal and
@@ -1219,13 +1235,11 @@ defmodule PortalWeb.Settings.LogSinks do
               this endpoint.
             </li>
             <li>
-              Open your workspace and go to <strong>Settings &rarr; Tables</strong>. Choose
-              <strong>Create &rarr; New custom log (DCR-based)</strong>. Name the table
-              <code class="text-xs">FirezoneLogs</code>, choose
-              <strong>Create a new data collection rule</strong> and give it a name (e.g.
-              <code class="text-xs">firezone-logs</code>), and select the data collection
-              endpoint from the previous step. On the
-              <strong>Schema and transformation</strong> step, upload
+              Open your workspace and go to <strong>Settings &rarr; Tables</strong>. Choose <strong>Create &rarr; New custom log (DCR-based)</strong>. Name the table <code class="text-xs">FirezoneLogs</code>, choose
+              <strong>Create a new data collection rule</strong>
+              and give it a name (e.g. <code class="text-xs">firezone-logs</code>), and select the data collection
+              endpoint from the previous step. On the <strong>Schema and transformation</strong>
+              step, upload
               <a
                 href={~p"/downloads/firezone-sentinel-sample.json"}
                 download
@@ -1237,18 +1251,17 @@ defmodule PortalWeb.Settings.LogSinks do
             </li>
             <li>
               Search for <strong>Data collection rules</strong>, open the rule you just
-              created, and go to <strong>Access control (IAM)</strong>. Choose
-              <strong>Add &rarr; Add role assignment</strong>, select the
-              <strong>Monitoring Metrics Publisher</strong> role, then under
-              <strong>Members</strong> choose <strong>User, group, or service principal</strong>
+              created, and go to <strong>Access control (IAM)</strong>. Choose <strong>Add &rarr; Add role assignment</strong>, select the
+              <strong>Monitoring Metrics Publisher</strong>
+              role, then under <strong>Members</strong>
+              choose <strong>User, group, or service principal</strong>
               and select the <strong>Firezone Sentinel Log Ingestion</strong> application
               (created by the admin consent above). Review and assign. The assignment can
               take up to 30 minutes to take effect.
             </li>
             <li>
               Fill in the fields below. Each field's hint says where to find its value in
-              the Azure portal; if you followed these steps, the stream name is
-              <code class="text-xs">Custom-FirezoneLogs_CL</code>.
+              the Azure portal; if you followed these steps, the stream name is <code class="text-xs">Custom-FirezoneLogs_CL</code>.
             </li>
           </ol>
           <div :if={@sentinel_setup_tab == "cli"}>
@@ -1258,17 +1271,20 @@ defmodule PortalWeb.Settings.LogSinks do
               do. Set the variables for your environment, then run the script with the Azure
               CLI logged into your subscription. It prints the values for the fields below.
             </p>
-            <Core.code_block id="sentinel-setup-cli" class="rounded text-xs">{sentinel_cli_snippet()}</Core.code_block>
+            <Core.code_block id="sentinel-setup-cli" class="rounded text-xs">
+              {sentinel_cli_snippet()}
+            </Core.code_block>
           </div>
           <div :if={@sentinel_setup_tab == "terraform"}>
             <p class="text-xs text-subtle mb-2">
               Assumes an existing Log Analytics workspace and requires the azurerm, azuread,
               and azapi providers. The outputs are the values for the fields below.
             </p>
-            <Core.code_block id="sentinel-setup-terraform" class="rounded text-xs">{sentinel_terraform_snippet()}</Core.code_block>
+            <Core.code_block id="sentinel-setup-terraform" class="rounded text-xs">
+              {sentinel_terraform_snippet()}
+            </Core.code_block>
           </div>
         </div>
-
 
         <div :if={@type == "sentinel"}>
           <label
@@ -1287,8 +1303,7 @@ defmodule PortalWeb.Settings.LogSinks do
           />
           <p class="mt-1 text-xs text-subtle">
             The <strong>Logs Ingestion</strong> URI shown on your data collection endpoint's
-            Overview page, e.g.
-            <code class="text-xs">https://my-dce-abcd.eastus-1.ingest.monitor.azure.com</code>.
+            Overview page, e.g. <code class="text-xs">https://my-dce-abcd.eastus-1.ingest.monitor.azure.com</code>.
           </p>
         </div>
 
@@ -1309,8 +1324,7 @@ defmodule PortalWeb.Settings.LogSinks do
           />
           <p class="mt-1 text-xs text-subtle">
             The <strong>Immutable Id</strong> shown on the data collection rule's Overview
-            page (also in its <strong>JSON View</strong>), e.g.
-            <code class="text-xs">dcr-0123456789abcdef0123456789abcdef</code>.
+            page (also in its <strong>JSON View</strong>), e.g. <code class="text-xs">dcr-0123456789abcdef0123456789abcdef</code>.
           </p>
         </div>
 
@@ -1327,10 +1341,8 @@ defmodule PortalWeb.Settings.LogSinks do
             required
           />
           <p class="mt-1 text-xs text-subtle">
-            The DCR's input stream, listed in its <strong>JSON View</strong> under
-            <code class="text-xs">streamDeclarations</code>. The Azure portal wizard names it
-            <code class="text-xs">Custom-&lt;table&gt;_CL</code>, e.g.
-            <code class="text-xs">Custom-FirezoneLogs_CL</code>.
+            The DCR's input stream, listed in its <strong>JSON View</strong>
+            under <code class="text-xs">streamDeclarations</code>. The Azure portal wizard names it <code class="text-xs">Custom-&lt;table&gt;_CL</code>, e.g. <code class="text-xs">Custom-FirezoneLogs_CL</code>.
           </p>
         </div>
 
@@ -1343,7 +1355,13 @@ defmodule PortalWeb.Settings.LogSinks do
           </p>
           <div class="flex border-b border-border mb-3" role="tablist">
             <button
-              :for={{tab, label, icon} <- [{"console", "AWS Console", "ri-window-line"}, {"cli", "AWS CLI", "ri-terminal-line"}, {"terraform", "Terraform", "ri-stack-line"}]}
+              :for={
+                {tab, label, icon} <- [
+                  {"console", "AWS Console", "ri-window-line"},
+                  {"cli", "AWS CLI", "ri-terminal-line"},
+                  {"terraform", "Terraform", "ri-stack-line"}
+                ]
+              }
               type="button"
               role="tab"
               phx-click="s3_setup_tab"
@@ -1369,12 +1387,12 @@ defmodule PortalWeb.Settings.LogSinks do
             </li>
             <li>
               In IAM under <strong>Roles</strong>, choose
-              <strong>Create role &rarr; Custom trust policy</strong> and paste:
+              <strong>Create role &rarr; Custom trust policy</strong>
+              and paste:
               <div class="mt-2 mb-1">
                 <JSONView.json_view id="s3-trust-policy" value={trust_policy(@form)} />
               </div>
-              Continue without adding permissions and give the role a name, e.g.
-              <code class="text-xs">firezone-logs</code>.
+              Continue without adding permissions and give the role a name, e.g. <code class="text-xs">firezone-logs</code>.
             </li>
             <li>
               On the new role, choose
@@ -1394,14 +1412,18 @@ defmodule PortalWeb.Settings.LogSinks do
               Set the variables, then run the script with the AWS CLI logged into your
               account. It prints the Role ARN for the field below.
             </p>
-            <Core.code_block id="s3-setup-cli" class="rounded text-xs">{s3_cli_snippet(@form)}</Core.code_block>
+            <Core.code_block id="s3-setup-cli" class="rounded text-xs">
+              {s3_cli_snippet(@form)}
+            </Core.code_block>
           </div>
           <div :if={@s3_setup_tab == "terraform"}>
             <p class="text-xs text-subtle mb-2">
               Requires the aws provider; the bucket is created in the provider's region.
               The output is the Role ARN for the field below.
             </p>
-            <Core.code_block id="s3-setup-terraform" class="rounded text-xs">{s3_terraform_snippet(@form)}</Core.code_block>
+            <Core.code_block id="s3-setup-terraform" class="rounded text-xs">
+              {s3_terraform_snippet(@form)}
+            </Core.code_block>
           </div>
         </div>
 
@@ -1469,8 +1491,7 @@ defmodule PortalWeb.Settings.LogSinks do
             data-1p-ignore
           />
           <p class="mt-1 text-xs text-subtle">
-            Optional. A prefix added to every object key, e.g.
-            <code class="text-xs">firezone/logs</code>.
+            Optional. A prefix added to every object key, e.g. <code class="text-xs">firezone/logs</code>.
           </p>
         </div>
 
@@ -1493,19 +1514,20 @@ defmodule PortalWeb.Settings.LogSinks do
           </p>
           <ol class="list-decimal ml-4 space-y-1.5 text-xs text-subtle">
             <li>
-              In QRadar, open the <strong>Admin</strong> tab, choose
-              <strong>Log Sources</strong>, and add a log source with the
+              In QRadar, open the <strong>Admin</strong>
+              tab, choose <strong>Log Sources</strong>, and add a log source with the
               <strong>HTTP Receiver</strong> protocol. On QRadar on Cloud, the receiver
               runs on your data gateway.
             </li>
             <li>
-              Set <strong>Communication Type</strong> to HTTPs, pick a
-              <strong>Listen Port</strong> (the default is
-              <code class="text-xs">12469</code>), set
-              <strong>Message Pattern</strong> to
-              <code class="text-xs">{~S|\{"type":"|}</code> so each event in a delivery
-              is parsed separately, and raise <strong>Max Payload Length</strong> to
-              <code class="text-xs">32767</code> so large events are not split.
+              Set <strong>Communication Type</strong>
+              to HTTPs, pick a <strong>Listen Port</strong>
+              (the default is <code class="text-xs">12469</code>), set
+              <strong>Message Pattern</strong>
+              to <code class="text-xs">{~S|\{"type":"|}</code>
+              so each event in a delivery
+              is parsed separately, and raise <strong>Max Payload Length</strong>
+              to <code class="text-xs">32767</code> so large events are not split.
             </li>
             <li>
               Deploy the changes and allow inbound HTTPS from the internet to the listen
@@ -1529,8 +1551,7 @@ defmodule PortalWeb.Settings.LogSinks do
             required
           />
           <p class="mt-1 text-xs text-subtle">
-            The public HTTPS URL of the HTTP Receiver, including its listen port, e.g.
-            <code class="text-xs">https://qradar.example.com:12469</code>.
+            The public HTTPS URL of the HTTP Receiver, including its listen port, e.g. <code class="text-xs">https://qradar.example.com:12469</code>.
           </p>
         </div>
 
@@ -1578,8 +1599,7 @@ defmodule PortalWeb.Settings.LogSinks do
             required
           />
           <p class="mt-1 text-xs text-subtle">
-            The HTTPS URL to POST log batches to, e.g.
-            <code class="text-xs">https://logs.example.com/ingest</code>.
+            The HTTPS URL to POST log batches to, e.g. <code class="text-xs">https://logs.example.com/ingest</code>.
           </p>
         </div>
 
@@ -2379,7 +2399,10 @@ defmodule PortalWeb.Settings.LogSinks do
     |> String.replace("FIREZONE_AWS_ACCOUNT_ID", S3.APIClient.aws_account_id())
     |> String.replace("SINK_EXTERNAL_ID", get_field(form.source, :external_id) || "")
     |> String.replace("SINK_BUCKET", bucket)
-    |> String.replace("SINK_OBJECTS_PATTERN", s3_objects_pattern(get_field(form.source, :key_prefix)))
+    |> String.replace(
+      "SINK_OBJECTS_PATTERN",
+      s3_objects_pattern(get_field(form.source, :key_prefix))
+    )
   end
 
   defp delivered_count(sink) do
@@ -2439,8 +2462,7 @@ defmodule PortalWeb.Settings.LogSinks do
 
     cond do
       new_disabled_state == false && sink.disabled_reason == "Sync error" ->
-        {:noreply,
-         put_flash(socket, :error, "Edit and save this log sink to enable it.")}
+        {:noreply, put_flash(socket, :error, "Edit and save this log sink to enable it.")}
 
       new_disabled_state == false && not account.features.log_sinks ->
         {:noreply,
@@ -2468,8 +2490,9 @@ defmodule PortalWeb.Settings.LogSinks do
     end
   end
 
-  defp stale_event?(event, %{live_action: action}) when event in @form_events and action not in [:new, :edit],
-    do: true
+  defp stale_event?(event, %{live_action: action})
+       when event in @form_events and action not in [:new, :edit],
+       do: true
 
   defp stale_event?(_event, _assigns), do: false
 
@@ -2534,15 +2557,17 @@ defmodule PortalWeb.Settings.LogSinks do
       stats =
         from(c in Portal.LogSinkCursor,
           group_by: c.log_sink_id,
-          select: {c.log_sink_id,
-           %{
-             delivered: type(sum(c.synced_count), :integer),
-             last_synced_at: max(c.last_synced_at),
-             backfill_total: type(filter(sum(c.backfill_total), c.phase == :backfill), :integer),
-             backfill_delivered:
-               type(filter(sum(c.synced_count), c.phase == :backfill), :integer),
-             pending_backfills: filter(count(), c.phase == :backfill and is_nil(c.completed_at))
-           }}
+          select:
+            {c.log_sink_id,
+             %{
+               delivered: type(sum(c.synced_count), :integer),
+               last_synced_at: max(c.last_synced_at),
+               backfill_total:
+                 type(filter(sum(c.backfill_total), c.phase == :backfill), :integer),
+               backfill_delivered:
+                 type(filter(sum(c.synced_count), c.phase == :backfill), :integer),
+               pending_backfills: filter(count(), c.phase == :backfill and is_nil(c.completed_at))
+             }}
         )
         |> Safe.scoped(subject)
         |> Safe.all()

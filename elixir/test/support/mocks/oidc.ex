@@ -189,7 +189,8 @@ defmodule PortalWeb.Mocks.OIDC do
     # Match paths by suffix to support per-test unique endpoints (e.g., /024530/.well-known/openid-configuration)
     cond do
       String.ends_with?(conn.request_path, "/.well-known/openid-configuration") ->
-        overrides = get_from_test_process(test_pid, :oidc_mock_discovery_document_overrides) || %{}
+        overrides =
+          get_from_test_process(test_pid, :oidc_mock_discovery_document_overrides) || %{}
 
         endpoint
         |> discovery_document()

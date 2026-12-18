@@ -288,7 +288,8 @@ defmodule Portal.Okta.APIClient do
   @doc """
   Reads one group.
   """
-  @spec get_group(t(), String.t(), String.t()) :: {:ok, Req.Response.t()} | {:error, Exception.t()}
+  @spec get_group(t(), String.t(), String.t()) ::
+          {:ok, Req.Response.t()} | {:error, Exception.t()}
   def get_group(client, access_token, group_id) do
     new_request(client, access_token)
     |> Req.merge(url: "#{@groups_path}/#{group_id}")

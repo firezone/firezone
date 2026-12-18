@@ -69,7 +69,6 @@ defmodule PortalAPI.Router do
       pass: ["*/*"],
       json_decoder: Phoenix.json_library(),
       length: 1_000_000
-
   end
 
   # Read before the client holds any credential, so it cannot be authenticated.
@@ -118,6 +117,10 @@ defmodule PortalAPI.Router do
       length: 16_384
   end
 
+  scope "/releases", PortalAPI do
+    get "/", ReleaseController, :index
+  end
+
   scope "/device", PortalAPI do
     pipe_through :device
 
@@ -151,6 +154,7 @@ defmodule PortalAPI.Router do
       put "/pool_members", PoolMemberController, :update_put
       patch "/pool_members", PoolMemberController, :update_patch
     end
+
     resources "/policies", PolicyController, except: [:new, :edit]
     get "/posture_fields", PostureFieldController, :index
 
@@ -158,6 +162,7 @@ defmodule PortalAPI.Router do
       post "/gateway_tokens", GatewayTokenController, :create
       delete "/gateway_tokens", GatewayTokenController, :delete_all
       delete "/gateway_tokens/:id", GatewayTokenController, :delete
+
       resources "/gateways", GatewayController, except: [:new, :edit] do
         post "/token", GatewayTokenController, :create_for_gateway
         post "/token/rotate", GatewayTokenController, :rotate
@@ -188,6 +193,7 @@ defmodule PortalAPI.Router do
     resources "/google_directories", GoogleDirectoryController, only: [:index, :show]
     resources "/entra_directories", EntraDirectoryController, only: [:index, :show]
     resources "/okta_directories", OktaDirectoryController, only: [:index, :show]
+
     resources "/intune_posture_providers", IntunePostureProviderController,
       only: [:index, :show, :update, :delete]
 
@@ -271,6 +277,7 @@ defmodule PortalAPI.Router do
 
   def redirect_to_rest_api_url(%Plug.Conn{} = conn, _opts) do
     rest_api_url = Portal.Config.get_env(:portal, :rest_api_url)
+
     flow_api_host =
       case Portal.Config.get_env(:portal, :flow_logs_api_url) do
         nil -> nil

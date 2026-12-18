@@ -419,10 +419,22 @@ defmodule Portal.Telemetry do
   token was rejected.
   """
   @spec flow_log_upload_unauthorized(
-          :missing | :malformed | :unknown_account | :invalid | :expired | :uploads_disabled
+          :missing
+          | :malformed
+          | :unknown_account
+          | :invalid
+          | :expired
+          | :uploads_disabled
         ) :: :ok
   def flow_log_upload_unauthorized(reason)
-      when reason in [:missing, :malformed, :unknown_account, :invalid, :expired, :uploads_disabled] do
+      when reason in [
+             :missing,
+             :malformed,
+             :unknown_account,
+             :invalid,
+             :expired,
+             :uploads_disabled
+           ] do
     :telemetry.execute([:portal, :flow_logs, :upload_unauthorized], %{count: 1}, %{reason: reason})
   end
 
@@ -719,14 +731,18 @@ defmodule Portal.Telemetry do
     :otel_meter.create_counter(
       meter,
       :"portal.ice_candidates.dropped",
-      %{description: "ICE candidates the portal did not forward, by sender and reason", unit: :"1"}
+      %{
+        description: "ICE candidates the portal did not forward, by sender and reason",
+        unit: :"1"
+      }
     )
 
     :otel_meter.create_counter(
       meter,
       :"portal.flow_logs.uploads_denied",
       %{
-        description: "Flow-log uploads refused by a rate limit, by bucket (ip, device, account) and reporter role",
+        description:
+          "Flow-log uploads refused by a rate limit, by bucket (ip, device, account) and reporter role",
         unit: :"1"
       }
     )
@@ -782,7 +798,15 @@ defmodule Portal.Telemetry do
     }
 
     meter = :opentelemetry_experimental.get_meter()
-    :otel_updown_counter.add(:otel_ctx.get_current(), meter, :"http.server.active_requests", 1, attrs)
+
+    :otel_updown_counter.add(
+      :otel_ctx.get_current(),
+      meter,
+      :"http.server.active_requests",
+      1,
+      attrs
+    )
+
     :ok
   end
 
@@ -796,7 +820,15 @@ defmodule Portal.Telemetry do
     }
 
     meter = :opentelemetry_experimental.get_meter()
-    :otel_updown_counter.add(:otel_ctx.get_current(), meter, :"http.server.active_requests", -1, attrs)
+
+    :otel_updown_counter.add(
+      :otel_ctx.get_current(),
+      meter,
+      :"http.server.active_requests",
+      -1,
+      attrs
+    )
+
     :ok
   end
 
@@ -813,7 +845,15 @@ defmodule Portal.Telemetry do
         }
 
         meter = :opentelemetry_experimental.get_meter()
-        :otel_histogram.record(:otel_ctx.get_current(), meter, :"db.query.duration", duration_ms, attrs)
+
+        :otel_histogram.record(
+          :otel_ctx.get_current(),
+          meter,
+          :"db.query.duration",
+          duration_ms,
+          attrs
+        )
+
         :ok
 
       _ ->
@@ -823,7 +863,12 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_liveview_lifecycle_metric(list(), map(), map(), map()) :: :ok
-  def handle_liveview_lifecycle_metric([:phoenix, :live_view, :mount, :stop] = event, measurements, metadata, config) do
+  def handle_liveview_lifecycle_metric(
+        [:phoenix, :live_view, :mount, :stop] = event,
+        measurements,
+        metadata,
+        config
+      ) do
     record_liveview_metric(
       event,
       measurements,
@@ -852,7 +897,12 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_liveview_event_metric(list(), map(), map(), map()) :: :ok
-  def handle_liveview_event_metric([:phoenix, :live_view, :handle_event, :stop] = event, measurements, metadata, config) do
+  def handle_liveview_event_metric(
+        [:phoenix, :live_view, :handle_event, :stop] = event,
+        measurements,
+        metadata,
+        config
+      ) do
     record_liveview_metric(
       event,
       measurements,
@@ -880,7 +930,9 @@ defmodule Portal.Telemetry do
   end
 
   defp record_liveview_metric(event, measurements, metadata, config, counter, histogram) do
-    %{counter: counter_attrs, histogram: histogram_attrs} = liveview_metric_attributes(event, metadata, config)
+    %{counter: counter_attrs, histogram: histogram_attrs} =
+      liveview_metric_attributes(event, metadata, config)
+
     duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
     meter = :opentelemetry_experimental.get_meter()
     ctx = :otel_ctx.get_current()
@@ -924,17 +976,29 @@ defmodule Portal.Telemetry do
   def liveview_metric_attributes([:phoenix, :live_view, :handle_event, :stop], metadata, config) do
     attrs =
       Map.merge(
-        %{"live_view" => inspect(metadata.socket.view), "event" => metadata.event, "node_name" => config.node_name},
+        %{
+          "live_view" => inspect(metadata.socket.view),
+          "event" => metadata.event,
+          "node_name" => config.node_name
+        },
         event_tab_attributes(metadata[:params])
       )
 
     %{counter: attrs, histogram: attrs}
   end
 
-  def liveview_metric_attributes([:phoenix, :live_component, :handle_event, :stop], metadata, config) do
+  def liveview_metric_attributes(
+        [:phoenix, :live_component, :handle_event, :stop],
+        metadata,
+        config
+      ) do
     attrs =
       Map.merge(
-        %{"component" => inspect(metadata.component), "event" => metadata.event, "node_name" => config.node_name},
+        %{
+          "component" => inspect(metadata.component),
+          "event" => metadata.event,
+          "node_name" => config.node_name
+        },
         event_tab_attributes(metadata[:params])
       )
 
@@ -943,8 +1007,10 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec account_attributes(map()) :: %{optional(String.t()) => String.t()}
-  def account_attributes(%{assigns: %{subject: %Portal.Authentication.Subject{account: %{id: id}}}}),
-    do: %{"account_id" => id}
+  def account_attributes(%{
+        assigns: %{subject: %Portal.Authentication.Subject{account: %{id: id}}}
+      }),
+      do: %{"account_id" => id}
 
   def account_attributes(_socket), do: %{}
 
@@ -1114,7 +1180,12 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_getting_started_metric(list(), map(), map(), map()) :: :ok
-  def handle_getting_started_metric([:portal, :getting_started, :auto_opened], %{count: count}, _metadata, config) do
+  def handle_getting_started_metric(
+        [:portal, :getting_started, :auto_opened],
+        %{count: count},
+        _metadata,
+        config
+      ) do
     :otel_counter.add(
       :otel_ctx.get_current(),
       :opentelemetry_experimental.get_meter(),
@@ -1132,7 +1203,9 @@ defmodule Portal.Telemetry do
       {:ok, %{handler_id: id, events: events}} ->
         node_name = System.get_env("NODE_NAME", to_string(node()))
 
-        case :telemetry.attach_many(id, events, metric_group_handler(group), %{node_name: node_name}) do
+        case :telemetry.attach_many(id, events, metric_group_handler(group), %{
+               node_name: node_name
+             }) do
           :ok -> :ok
           {:error, :already_exists} -> {:error, :already_enabled}
         end
@@ -1173,7 +1246,10 @@ defmodule Portal.Telemetry do
 
   defp metric_group_handler(:http), do: &__MODULE__.handle_http_metric/4
   defp metric_group_handler(:db), do: &__MODULE__.handle_db_metric/4
-  defp metric_group_handler(:liveview_lifecycle), do: &__MODULE__.handle_liveview_lifecycle_metric/4
+
+  defp metric_group_handler(:liveview_lifecycle),
+    do: &__MODULE__.handle_liveview_lifecycle_metric/4
+
   defp metric_group_handler(:liveview_events), do: &__MODULE__.handle_liveview_event_metric/4
   defp metric_group_handler(:channels), do: &__MODULE__.handle_channel_metric/4
   defp metric_group_handler(:authorizations), do: &__MODULE__.handle_authorization_metric/4

@@ -125,7 +125,8 @@ defmodule Portal.Okta.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Verify identity was created
       identities = Repo.all(ExternalIdentity)
@@ -160,7 +161,11 @@ defmodule Portal.Okta.SyncTest do
       base_directory = Repo.get_by!(Portal.Directory, id: directory.id, account_id: account.id)
 
       actor =
-        Portal.ActorFixtures.actor_fixture(account: account, name: "Old Name", email: "old@example.com")
+        Portal.ActorFixtures.actor_fixture(
+          account: account,
+          name: "Old Name",
+          email: "old@example.com"
+        )
         |> Ecto.Changeset.change(created_by_directory_id: directory.id)
         |> Repo.update!()
 
@@ -210,7 +215,8 @@ defmodule Portal.Okta.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       actor = Repo.get_by!(Portal.Actor, id: actor.id)
       assert actor.name == "New Name"
@@ -331,7 +337,11 @@ defmodule Portal.Okta.SyncTest do
 
       log =
         capture_log(fn ->
-          assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+          assert :ok =
+                   perform_job(Sync, %{
+                     account_id: directory.account_id,
+                     directory_id: directory.id
+                   })
         end)
 
       identities = Repo.all(ExternalIdentity)
@@ -353,9 +363,15 @@ defmodule Portal.Okta.SyncTest do
       directory = okta_sync_directory()
       args = %{account_id: directory.account_id, directory_id: directory.id}
 
-      expect_okta_identity_sync([okta_app_user("user_active"), okta_app_user("user_suspend_later")])
+      expect_okta_identity_sync([
+        okta_app_user("user_active"),
+        okta_app_user("user_suspend_later")
+      ])
+
       assert :ok = perform_job(Sync, args)
-      identity = Repo.get_by!(ExternalIdentity, directory_id: directory.id, idp_id: "user_suspend_later")
+
+      identity =
+        Repo.get_by!(ExternalIdentity, directory_id: directory.id, idp_id: "user_suspend_later")
 
       expect_okta_identity_sync([
         okta_app_user("user_active"),
@@ -369,7 +385,11 @@ defmodule Portal.Okta.SyncTest do
       assert actor.is_disabled
       assert actor.disabled_by_directory_id == directory.id
 
-      expect_okta_identity_sync([okta_app_user("user_active"), okta_app_user("user_suspend_later")])
+      expect_okta_identity_sync([
+        okta_app_user("user_active"),
+        okta_app_user("user_suspend_later")
+      ])
+
       assert :ok = perform_job(Sync, args)
 
       actor = Repo.get_by!(Portal.Actor, id: identity.actor_id)
@@ -387,7 +407,11 @@ defmodule Portal.Okta.SyncTest do
           email: "user_suspend_later@example.com"
         )
 
-      expect_okta_identity_sync([okta_app_user("user_active"), okta_app_user("user_suspend_later")])
+      expect_okta_identity_sync([
+        okta_app_user("user_active"),
+        okta_app_user("user_suspend_later")
+      ])
+
       assert :ok = perform_job(Sync, args)
       assert Repo.get_by!(ExternalIdentity, idp_id: "user_suspend_later").actor_id == actor.id
 
@@ -517,7 +541,8 @@ defmodule Portal.Okta.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       assert Repo.get_by!(Portal.Policy, account_id: account.id, id: policy.id).group_id ==
                group.id
@@ -526,7 +551,11 @@ defmodule Portal.Okta.SyncTest do
     test "handles missing directory gracefully" do
       non_existent_id = Ecto.UUID.generate()
 
-      assert :ok = perform_job(Sync, %{account_id: Ecto.UUID.generate(), directory_id: non_existent_id})
+      assert :ok =
+               perform_job(Sync, %{
+                 account_id: Ecto.UUID.generate(),
+                 directory_id: non_existent_id
+               })
 
       # No data should be created
       assert Repo.all(ExternalIdentity) == []
@@ -558,7 +587,8 @@ defmodule Portal.Okta.SyncTest do
           is_disabled: true
         )
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # No data should be created
       assert Repo.all(ExternalIdentity) == []
@@ -944,7 +974,10 @@ defmodule Portal.Okta.SyncTest do
       assert_raise SyncError,
                    ~r/missing okta\.apps\.read, okta\.users\.read, okta\.groups\.read/,
                    fn ->
-                     perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+                     perform_job(Sync, %{
+                       account_id: directory.account_id,
+                       directory_id: directory.id
+                     })
                    end
     end
 
@@ -1024,7 +1057,8 @@ defmodule Portal.Okta.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Error state should be cleared
       updated_directory = Repo.get(Portal.Okta.Directory, directory.id)
@@ -1310,7 +1344,11 @@ defmodule Portal.Okta.SyncTest do
 
       log =
         capture_log(fn ->
-          assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+          assert :ok =
+                   perform_job(Sync, %{
+                     account_id: directory.account_id,
+                     directory_id: directory.id
+                   })
         end)
 
       memberships = Repo.all(Membership)
@@ -1809,7 +1847,8 @@ defmodule Portal.Okta.SyncTest do
       end)
 
       # Should succeed - deletion is below threshold
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Verify 2 identities were deleted
       identity_count =
@@ -1862,7 +1901,8 @@ defmodule Portal.Okta.SyncTest do
       end)
 
       # Should succeed even though nothing is returned (first sync)
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
     end
   end
 
@@ -2162,16 +2202,22 @@ defmodule Portal.Okta.SyncTest do
         )
 
       assert {:ok, %{upserted_identities: 1}} =
-               Database.batch_upsert_identities(account.id, issuer, directory.id, DateTime.utc_now(), [
-                 %{
-                   idp_id: "new-okta-id",
-                   email: "recreated@example.com",
-                   name: "Recreated User",
-                   given_name: "Recreated",
-                   family_name: "User",
-                   preferred_username: "recreated@example.com"
-                 }
-               ])
+               Database.batch_upsert_identities(
+                 account.id,
+                 issuer,
+                 directory.id,
+                 DateTime.utc_now(),
+                 [
+                   %{
+                     idp_id: "new-okta-id",
+                     email: "recreated@example.com",
+                     name: "Recreated User",
+                     given_name: "Recreated",
+                     family_name: "User",
+                     preferred_username: "recreated@example.com"
+                   }
+                 ]
+               )
 
       identities =
         from(ei in ExternalIdentity,
@@ -2203,16 +2249,22 @@ defmodule Portal.Okta.SyncTest do
       assert auth_identity.directory_id == nil
 
       assert {:ok, %{upserted_identities: 1}} =
-               Database.batch_upsert_identities(account.id, issuer, directory.id, DateTime.utc_now(), [
-                 %{
-                   idp_id: "subject-1",
-                   email: "oidc@example.com",
-                   name: "OIDC User",
-                   given_name: "OIDC",
-                   family_name: "User",
-                   preferred_username: "oidc@example.com"
-                 }
-               ])
+               Database.batch_upsert_identities(
+                 account.id,
+                 issuer,
+                 directory.id,
+                 DateTime.utc_now(),
+                 [
+                   %{
+                     idp_id: "subject-1",
+                     email: "oidc@example.com",
+                     name: "OIDC User",
+                     given_name: "OIDC",
+                     family_name: "User",
+                     preferred_username: "oidc@example.com"
+                   }
+                 ]
+               )
 
       identities =
         from(ei in ExternalIdentity,
@@ -2243,24 +2295,30 @@ defmodule Portal.Okta.SyncTest do
       )
 
       assert {:error, %Postgrex.Error{postgres: %{code: :cardinality_violation}}} =
-               Database.batch_upsert_identities(account.id, issuer, directory.id, DateTime.utc_now(), [
-                 %{
-                   idp_id: "old-okta-id",
-                   email: "renamed@example.com",
-                   name: "Old",
-                   given_name: "Old",
-                   family_name: "User",
-                   preferred_username: "renamed@example.com"
-                 },
-                 %{
-                   idp_id: "new-okta-id",
-                   email: "swap@example.com",
-                   name: "New",
-                   given_name: "New",
-                   family_name: "User",
-                   preferred_username: "swap@example.com"
-                 }
-               ])
+               Database.batch_upsert_identities(
+                 account.id,
+                 issuer,
+                 directory.id,
+                 DateTime.utc_now(),
+                 [
+                   %{
+                     idp_id: "old-okta-id",
+                     email: "renamed@example.com",
+                     name: "Old",
+                     given_name: "Old",
+                     family_name: "User",
+                     preferred_username: "renamed@example.com"
+                   },
+                   %{
+                     idp_id: "new-okta-id",
+                     email: "swap@example.com",
+                     name: "New",
+                     given_name: "New",
+                     family_name: "User",
+                     preferred_username: "swap@example.com"
+                   }
+                 ]
+               )
     end
 
     test "identity upsert updates issuer when a directory is reverified against a new domain" do
@@ -2463,7 +2521,12 @@ defmodule Portal.Okta.SyncTest do
 
   defp okta_sync_directory do
     account = account_fixture(features: %{idp_sync: true})
-    okta_directory_fixture(account: account, private_key_jwk: @test_private_key_jwk, kid: "test_kid")
+
+    okta_directory_fixture(
+      account: account,
+      private_key_jwk: @test_private_key_jwk,
+      kid: "test_kid"
+    )
   end
 
   defp okta_app_user(id, status \\ "ACTIVE") do
@@ -2480,22 +2543,34 @@ defmodule Portal.Okta.SyncTest do
     Req.Test.stub(APIClient, fn %{request_path: path} = conn ->
       cond do
         String.ends_with?(path, "/oauth2/v1/token") ->
-          Req.Test.json(conn, %{"access_token" => @test_access_token, "token_type" => "DPoP", "expires_in" => 3600})
+          Req.Test.json(conn, %{
+            "access_token" => @test_access_token,
+            "token_type" => "DPoP",
+            "expires_in" => 3600
+          })
 
         String.ends_with?(path, "/oauth2/v1/introspect") ->
-          Req.Test.json(conn, %{"active" => true, "scope" => "okta.apps.read okta.users.read okta.groups.read"})
+          Req.Test.json(conn, %{
+            "active" => true,
+            "scope" => "okta.apps.read okta.users.read okta.groups.read"
+          })
 
         String.ends_with?(path, "/apps") ->
           Req.Test.json(conn, [%{"id" => "app_123", "label" => "Test App"}])
 
         String.contains?(path, "/apps/app_123/users") ->
-          Req.Test.json(conn, Enum.map(users, &%{"id" => "appuser_#{&1["id"]}", "_embedded" => %{"user" => &1}}))
+          Req.Test.json(
+            conn,
+            Enum.map(users, &%{"id" => "appuser_#{&1["id"]}", "_embedded" => %{"user" => &1}})
+          )
 
         String.contains?(path, "/apps/app_123/groups") ->
           Req.Test.json(conn, [
             %{
               "id" => "appgroup_1",
-              "_embedded" => %{"group" => %{"id" => "group_123", "profile" => %{"name" => "Engineering"}}}
+              "_embedded" => %{
+                "group" => %{"id" => "group_123", "profile" => %{"name" => "Engineering"}}
+              }
             }
           ])
 

@@ -3,11 +3,11 @@ defmodule Portal.Repo.Migrations.CreateMetricsRules do
 
   def up do
     create table(:metrics_rules, primary_key: false) do
-      add :id, :uuid, primary_key: true
-      add :match, :jsonb, null: false
-      add :patterns, {:array, :text}, null: false
-      add :export_interval_secs, :integer
-      add :expires_at, :timestamptz
+      add(:id, :uuid, primary_key: true)
+      add(:match, :jsonb, null: false)
+      add(:patterns, {:array, :text}, null: false)
+      add(:export_interval_secs, :integer)
+      add(:expires_at, :timestamptz)
 
       timestamps()
     end
@@ -26,6 +26,6 @@ defmodule Portal.Repo.Migrations.CreateMetricsRules do
   end
 
   def down do
-    drop table(:metrics_rules)
+    drop(table(:metrics_rules))
   end
 end

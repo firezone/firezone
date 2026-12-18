@@ -88,7 +88,8 @@ defmodule Portal.DeviceCA do
     signed_info = :public_key.der_encode(:CertificationRequestInfo, info)
 
     cond do
-      {key_algorithm, curve, signature_algorithm} != {@ec_public_key, @p256, @ecdsa_with_sha256_oid} ->
+      {key_algorithm, curve, signature_algorithm} !=
+          {@ec_public_key, @p256, @ecdsa_with_sha256_oid} ->
         {:error, :unsupported_key}
 
       match?(<<4, _xy::binary-size(64)>>, point) and
@@ -113,7 +114,8 @@ defmodule Portal.DeviceCA do
   def issue(account_id, device_id, point) do
     with {:ok, ca} <- ensure(account_id),
          {:ok, adapter} <- fetch_adapter(),
-         {:ok, certificate} <- device_certificate(adapter, ca, device_uris(account_id, device_id), point) do
+         {:ok, certificate} <-
+           device_certificate(adapter, ca, device_uris(account_id, device_id), point) do
       {:ok, %{certificate: certificate, ca_certificate: ca.certificate}}
     end
   end
@@ -182,8 +184,8 @@ defmodule Portal.DeviceCA do
     tbs =
       {:OTPTBSCertificate, :v3, serial_number(), @ecdsa_with_sha384, name,
        {:Validity, x509_time(now), x509_time(DateTime.add(now, @ca_lifetime_days, :day))}, name,
-       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p384}, {:ECPoint, point}},
-       :asn1_NOVALUE, :asn1_NOVALUE,
+       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p384},
+        {:ECPoint, point}}, :asn1_NOVALUE, :asn1_NOVALUE,
        [
          {:Extension, @basic_constraints, true, {:BasicConstraints, true, 0}},
          {:Extension, @key_usage, true, [:keyCertSign, :cRLSign]},
@@ -194,11 +196,17 @@ defmodule Portal.DeviceCA do
 
     with {:ok, signature} <- adapter.sign(key, digest),
          :ok <- verify(digest, signature, public_key) do
-      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha384, signature}, :otp)}
+      {:ok,
+       :public_key.pkix_encode(
+         :OTPCertificate,
+         {:OTPCertificate, tbs, @ecdsa_with_sha384, signature},
+         :otp
+       )}
     end
   end
 
-  defp self_signed_certificate(_adapter, _account_id, _key, _public_key), do: {:error, :unsupported_key}
+  defp self_signed_certificate(_adapter, _account_id, _key, _public_key),
+    do: {:error, :unsupported_key}
 
   defp device_certificate(adapter, ca, device_uris, point) do
     {:OTPCertificate, {:OTPTBSCertificate, _, _, _, _, _, ca_name, ca_key_info, _, _, _}, _, _} =
@@ -212,9 +220,14 @@ defmodule Portal.DeviceCA do
        {:Validity, x509_time(DateTime.add(now, -@clock_skew_seconds)),
         x509_time(DateTime.add(now, @device_lifetime_days, :day))},
        {:rdnSequence,
-        [[{:AttributeTypeAndValue, @common_name, {:utf8String, Base.encode16(key_hash(point), case: :lower)}}]]},
-       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p256}, {:ECPoint, point}},
-       :asn1_NOVALUE, :asn1_NOVALUE,
+        [
+          [
+            {:AttributeTypeAndValue, @common_name,
+             {:utf8String, Base.encode16(key_hash(point), case: :lower)}}
+          ]
+        ]},
+       {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, @ec_public_key, @p256},
+        {:ECPoint, point}}, :asn1_NOVALUE, :asn1_NOVALUE,
        [
          {:Extension, @basic_constraints, true, {:BasicConstraints, false, :asn1_NOVALUE}},
          {:Extension, @key_usage, true, [:digitalSignature]},
@@ -231,7 +244,12 @@ defmodule Portal.DeviceCA do
 
     with {:ok, signature} <- adapter.sign(key, digest),
          :ok <- verify(digest, signature, {{:ECPoint, ca_point}, @p384}) do
-      {:ok, :public_key.pkix_encode(:OTPCertificate, {:OTPCertificate, tbs, @ecdsa_with_sha384, signature}, :otp)}
+      {:ok,
+       :public_key.pkix_encode(
+         :OTPCertificate,
+         {:OTPCertificate, tbs, @ecdsa_with_sha384, signature},
+         :otp
+       )}
     end
   end
 
@@ -264,8 +282,11 @@ defmodule Portal.DeviceCA do
   # Exactly the URIs that issue/3 writes, for this account.
   defp device_id(account_id, leaf) do
     case Portal.Crypto.X509.san_uris(leaf) do
-      ["firezone://account-id/" <> ^account_id, "firezone://device-id/" <> device_id] -> Ecto.UUID.cast(device_id)
-      _other -> :error
+      ["firezone://account-id/" <> ^account_id, "firezone://device-id/" <> device_id] ->
+        Ecto.UUID.cast(device_id)
+
+      _other ->
+        :error
     end
   end
 
@@ -279,7 +300,10 @@ defmodule Portal.DeviceCA do
     {:rdnSequence,
      [
        [{:AttributeTypeAndValue, @organization, {:utf8String, "Firezone"}}],
-       [{:AttributeTypeAndValue, @common_name, {:utf8String, "Firezone device CA " <> account_id}}]
+       [
+         {:AttributeTypeAndValue, @common_name,
+          {:utf8String, "Firezone device CA " <> account_id}}
+       ]
      ]}
   end
 
@@ -316,7 +340,9 @@ defmodule Portal.DeviceCA do
         certs: [ca.certificate]
       )
       |> TrustAnchor.changeset()
-      |> Ecto.Changeset.unique_constraint(:account_id, name: :trust_anchors_account_id_system_index)
+      |> Ecto.Changeset.unique_constraint(:account_id,
+        name: :trust_anchors_account_id_system_index
+      )
       |> Safe.unscoped()
       |> Safe.insert()
       |> case do

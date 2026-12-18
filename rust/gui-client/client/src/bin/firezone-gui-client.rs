@@ -112,7 +112,6 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
 
     let config = gui::RunConfig {
         inject_faults: cli.inject_faults,
-        debug_update_check: cli.debug_update_check,
         smoke_test: cli
             .command
             .as_ref()
@@ -209,6 +208,14 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
     match gui::run(rt, config, reloader) {
         Ok(()) => {}
         Err(anyhow) => {
+            if (anyhow.any_is::<client_ipc::NotFound>()
+                || anyhow.any_is::<controller::FailedToReceiveHello>())
+                && gui::is_installer_running()
+            {
+                rt.block_on(gui::notify_updating());
+                return Ok(());
+            }
+
             if cli.no_error_dialog {
                 return Err(anyhow);
             }
@@ -286,9 +293,6 @@ fn try_main(cli: Cli, rt: &Runtime, log_guard: &mut Option<LogGuard>) -> Result<
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
 struct Cli {
-    /// If true, check for updates every 30 seconds and pretend our current version is 1.0.0, so we'll always show the notification dot.
-    #[arg(long, hide = true)]
-    debug_update_check: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 

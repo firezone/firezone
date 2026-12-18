@@ -208,7 +208,9 @@ defmodule Portal.Device do
     |> validate_type_rules()
     |> check_constraint(:type, name: :devices_type_check)
     |> unique_constraint(:firezone_id, name: :devices_account_id_unkeyed_client_firezone_id_index)
-    |> unique_constraint(:firezone_id, name: :devices_account_id_unkeyed_gateway_firezone_id_index)
+    |> unique_constraint(:firezone_id,
+      name: :devices_account_id_unkeyed_gateway_firezone_id_index
+    )
     |> unique_constraint(:key_hash, name: :devices_account_id_key_hash_index)
     |> unique_constraint(:ipv4, name: :devices_account_id_ipv4_index)
     |> unique_constraint(:ipv6, name: :devices_account_id_ipv6_index)
@@ -223,8 +225,10 @@ defmodule Portal.Device do
   @domain "firezone.network"
 
   @doc "True when `error` is a unique violation on the index of device keys."
-  def key_hash_taken?(%Postgrex.Error{postgres: %{code: :unique_violation, constraint: constraint}}),
-    do: constraint == "devices_account_id_key_hash_index"
+  def key_hash_taken?(%Postgrex.Error{
+        postgres: %{code: :unique_violation, constraint: constraint}
+      }),
+      do: constraint == "devices_account_id_key_hash_index"
 
   def key_hash_taken?(_error), do: false
 
@@ -300,7 +304,8 @@ defmodule Portal.Device do
   # enrolled with the device CA is identified by its key in the same way.
   # Other clients still require a firezone_id.
   defp validate_client_firezone_id(changeset) do
-    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) and is_nil(get_field(changeset, :key_hash)) do
+    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) and
+         is_nil(get_field(changeset, :key_hash)) do
       validate_required(changeset, [:firezone_id])
     else
       changeset
@@ -329,7 +334,7 @@ defmodule Portal.Device do
   # Gateway device helpers
 
   def gateway_outdated?(gateway) do
-    latest_release = Portal.ComponentVersions.gateway_version()
+    latest_release = Portal.ComponentReleases.gateway_version()
     version = gateway.last_seen_version
 
     if version do

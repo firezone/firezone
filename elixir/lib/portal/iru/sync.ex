@@ -241,8 +241,7 @@ defmodule Portal.Iru.Sync do
        text: [],
        boolean: [
          {:activation_lock_supported, "activation_lock_supported"},
-         {:activation_lock_allowed_while_supervised,
-          "activation_lock_allowed_while_supervised"},
+         {:activation_lock_allowed_while_supervised, "activation_lock_allowed_while_supervised"},
          {:device_activation_lock_enabled, "device_activation_lock_enabled"},
          {:user_activation_lock_enabled, "user_activation_lock_enabled"},
          {:activation_lock_bypass_code_failed, "bypass_code_failed"}

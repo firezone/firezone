@@ -92,7 +92,10 @@ defmodule Portal.Config.Watcher do
     Enum.any?([Map.get(current, key), Map.get(latest, key)], &match?(%{mode: :boot}, &1))
   end
 
-  defp apply_live(current, latest, changed, %{read_config: read_config, put_settings: put_settings}) do
+  defp apply_live(current, latest, changed, %{
+         read_config: read_config,
+         put_settings: put_settings
+       }) do
     old_config = read_config.()
     put_settings.(latest)
     new_config = read_config.()
@@ -101,7 +104,11 @@ defmodule Portal.Config.Watcher do
         {key, value} <- entries,
         old_value = get_in(old_config, [app, key]),
         old_value != value do
-      Application.put_env(app, key, merge_changes(Application.get_env(app, key), old_value, value))
+      Application.put_env(
+        app,
+        key,
+        merge_changes(Application.get_env(app, key), old_value, value)
+      )
     end
 
     Logger.info("Applied live settings", keys: Enum.join(changed, ","))
@@ -122,7 +129,9 @@ defmodule Portal.Config.Watcher do
   # replaced, so a key overridden by hand next to them keeps its value.
   defp merge_changes(current, old_value, new_value) do
     if Keyword.keyword?(current) and Keyword.keyword?(old_value) and Keyword.keyword?(new_value) do
-      changed = Enum.reject(new_value, fn {key, value} -> Keyword.get(old_value, key) == value end)
+      changed =
+        Enum.reject(new_value, fn {key, value} -> Keyword.get(old_value, key) == value end)
+
       Keyword.merge(current, changed)
     else
       new_value

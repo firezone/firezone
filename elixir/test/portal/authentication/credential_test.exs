@@ -12,6 +12,7 @@ defmodule Portal.Authentication.CredentialTest do
     test "no other kind does" do
       assert Credential.scopes(%Credential.ClientToken{id: id()}) == nil
       assert Credential.scopes(%Credential.GatewayToken{id: id()}) == nil
+
       assert Credential.scopes(%Credential.PortalSession{
                id: id(),
                auth_provider_id: id(),

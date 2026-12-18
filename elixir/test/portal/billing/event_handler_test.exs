@@ -9,6 +9,39 @@ defmodule Portal.Billing.EventHandlerTest do
   import ExUnit.CaptureLog
   import Portal.AccountFixtures
 
+  describe "subscription_attrs/1" do
+    test "builds the plan attributes the subscription's webhook applies" do
+      trial_end = System.os_time(:second) + 3600
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_attrs", 1)
+      subscription = %{subscription | "status" => "trialing", "trial_end" => trial_end}
+
+      Stripe.stub(Stripe.fetch_product_endpoint(product))
+
+      assert {:ok, attrs} = EventHandler.subscription_attrs(subscription)
+
+      assert attrs.metadata.stripe["subscription_id"] == subscription["id"]
+      assert attrs.metadata.stripe["subscription_status"] == "trialing"
+      assert attrs.metadata.stripe["product_name"] == "Starter"
+      assert attrs.metadata.stripe["trial_ends_at"] == DateTime.from_unix!(trial_end)
+      assert attrs.metadata.stripe["add_ons"] == []
+      assert attrs.limits["users_count"] == 6
+      assert attrs.limits["sites_count"] == 10
+      refute Map.has_key?(attrs.limits, "monthly_active_users_count")
+      refute Map.has_key?(attrs, :is_disabled)
+      refute Map.has_key?(attrs, :disabled_reason)
+    end
+
+    test "returns an error when the product cannot be fetched" do
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_attrs", 1)
+
+      Stripe.stub([{"GET", "/v1/products/#{product["id"]}", 500, %{"error" => "Server error"}}])
+
+      capture_log(fn ->
+        assert {:error, :retry_later} = EventHandler.subscription_attrs(subscription)
+      end)
+    end
+  end
+
   describe "handle_event/1 for invoice.finalized" do
     test "retries the event when the YC deal cap check fails" do
       Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
@@ -344,7 +377,10 @@ defmodule Portal.Billing.EventHandlerTest do
         Portal.Repo.get_by!(Portal.Resource, account_id: account.id, type: :device_pool)
 
       assert pool.name == "My devices"
-      assert pool.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.own_devices()
+
+      assert pool.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.own_devices()
+
       assert is_nil(pool.address)
 
       assert Portal.Repo.get_by!(Portal.Group, account_id: account.id, name: "Everyone")
@@ -438,6 +474,7 @@ defmodule Portal.Billing.EventHandlerTest do
                  limit: "adhoc_service_accounts_count"
                }
              ] = updated.metadata.stripe.add_ons
+
       assert updated.limits.monthly_active_users_count == 100
     end
 
@@ -539,7 +576,10 @@ defmodule Portal.Billing.EventHandlerTest do
       assert Portal.Repo.get!(Portal.Account, account.id).is_disabled == false
     end
 
-    test "leaves the staff-set unified_devices flag alone", %{account: account, customer: customer} do
+    test "leaves the staff-set unified_devices flag alone", %{
+      account: account,
+      customer: customer
+    } do
       account = put_unified_devices(account, true)
       assert account.metadata.stripe.customer_id == "cus_existing123"
 
@@ -552,12 +592,17 @@ defmodule Portal.Billing.EventHandlerTest do
       )
 
       assert {:ok, _event} =
-               EventHandler.handle_event(Stripe.build_event("customer.subscription.updated", subscription))
+               EventHandler.handle_event(
+                 Stripe.build_event("customer.subscription.updated", subscription)
+               )
 
-      assert {:ok, _event} = EventHandler.handle_event(Stripe.build_event("customer.updated", customer))
+      assert {:ok, _event} =
+               EventHandler.handle_event(Stripe.build_event("customer.updated", customer))
 
       assert {:ok, _account} =
-               Database.update_account_by_id(account.id, %{metadata: %{stripe: %{customer_id: "cus_other"}}})
+               Database.update_account_by_id(account.id, %{
+                 metadata: %{stripe: %{customer_id: "cus_other"}}
+               })
 
       updated = Portal.Repo.get!(Portal.Account, account.id)
       assert updated.metadata.unified_devices == true

@@ -405,7 +405,12 @@ defmodule PortalWeb.OAuthControllerTest do
   end
 
   describe "GET /oauth/authorize with several recent accounts" do
-    test "lists them to choose between", %{conn: conn, account: account, actor: actor, client: client} do
+    test "lists them to choose between", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      client: client
+    } do
       other = Portal.AccountFixtures.account_fixture()
       params = authorize_params(client)
 
@@ -685,6 +690,7 @@ defmodule PortalWeb.OAuthControllerTest do
         |> get(~p"/#{account}/oauth/authorize?#{params}")
 
       assert location = redirected_to(conn, 302)
+
       assert %{"error" => "invalid_request", "state" => "opaque-state", "iss" => iss} =
                location |> URI.parse() |> Map.get(:query) |> URI.decode_query()
 
@@ -718,7 +724,9 @@ defmodule PortalWeb.OAuthControllerTest do
 
       assert conn |> get(~p"/oauth/authorize?#{params}") |> html_response(200) =~ "Consent App"
 
-      flow = get(conn, ~p"/oauth/authorize?#{Map.put(params, "account_id_or_slug", account.slug)}")
+      flow =
+        get(conn, ~p"/oauth/authorize?#{Map.put(params, "account_id_or_slug", account.slug)}")
+
       flow = get(flow, redirected_to(flow, 302))
 
       assert flow |> get(redirected_to(flow, 302)) |> html_response(200) =~ "Consent App"
@@ -1168,7 +1176,11 @@ defmodule PortalWeb.OAuthControllerTest do
   end
 
   describe "POST /oauth/revoke" do
-    test "always answers 200, whatever it is handed", %{conn: conn, account: account, actor: actor} do
+    test "always answers 200, whatever it is handed", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {_token, access, _refresh} = oauth_token_fixture(account: account, actor: actor)
 
       assert conn |> post(~p"/oauth/revoke", %{"token" => access}) |> response(200) == ""

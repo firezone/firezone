@@ -15,7 +15,9 @@ defmodule PortalAPI.SantaDeviceController do
       conn
     else
       conn
-      |> Error.handle({:error, :forbidden, reason: "This feature is not enabled for your account."})
+      |> Error.handle(
+        {:error, :forbidden, reason: "This feature is not enabled for your account."}
+      )
       |> Plug.Conn.halt()
     end
   end
@@ -24,11 +26,19 @@ defmodule PortalAPI.SantaDeviceController do
   operation :index,
     summary: "List synced Santa devices",
     parameters: [
-      limit: [in: :query, description: "Limit devices returned", schema: PortalAPI.Pagination.limit_schema()],
+      limit: [
+        in: :query,
+        description: "Limit devices returned",
+        schema: PortalAPI.Pagination.limit_schema()
+      ],
       page_cursor: [in: :query, description: "Next/previous page cursor", type: :string]
     ],
     responses:
-      [ok: {"Santa device response", "application/json", PortalAPI.Schemas.SantaDevice.ListResponse}] ++
+      [
+        ok:
+          {"Santa device response", "application/json",
+           PortalAPI.Schemas.SantaDevice.ListResponse}
+      ] ++
         ProblemDetails.responses([:bad_request, :unauthorized, :forbidden, :too_many_requests])
 
   operation :show,

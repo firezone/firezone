@@ -312,7 +312,10 @@ defmodule Portal.Replication.SlotPoller do
         state
       else
         {op, table, old_data, data} = transform(msg, relations)
-        consumer_state = state.consumer.on_write(state.consumer_state, lsn, op, table, old_data, data)
+
+        consumer_state =
+          state.consumer.on_write(state.consumer_state, lsn, op, table, old_data, data)
+
         %{state | consumer_state: consumer_state, counter: state.counter + 1}
       end
 

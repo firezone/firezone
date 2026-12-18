@@ -113,7 +113,9 @@ defmodule PortalWeb.SitesTest do
       assert_patch(lv, ~p"/#{account}/sites/#{site.id}")
     end
 
-    test "hides Internet Site on the index for starter accounts without the feature", %{conn: conn} do
+    test "hides Internet Site on the index for starter accounts without the feature", %{
+      conn: conn
+    } do
       account =
         starter_account_fixture(
           features: %{
@@ -124,6 +126,7 @@ defmodule PortalWeb.SitesTest do
         )
 
       actor = admin_actor_fixture(account: account)
+
       _internet_resource =
         internet_resource_fixture(account: account, name: "Starter Hidden Internet Resource")
 
@@ -312,7 +315,10 @@ defmodule PortalWeb.SitesTest do
 
       # Currently defaults to Debian/Ubuntu instructions
       assert html =~ "sudo apt install -y firezone-gateway"
-      assert html =~ "sudo firezone-gateway authenticate &amp;&amp; sudo firezone-gateway enable-service"
+
+      assert html =~
+               "sudo firezone-gateway authenticate &amp;&amp; sudo firezone-gateway enable-service"
+
       assert html =~ "paste this token when asked"
 
       html = render_click(lv, "deploy_tab_selected", %{"tab" => "systemd-instructions"})
@@ -363,8 +369,10 @@ defmodule PortalWeb.SitesTest do
                ~s(echo &quot;FIREZONE_API_URL=https://eu.api.firezone.dev/&quot; | sudo tee -a /etc/firezone/gateway-env)
 
       for {tab, expected} <- [
-            {"systemd-instructions", ~s(FIREZONE_API_URL=&quot;https://eu.api.firezone.dev/&quot;)},
-            {"docker-instructions", ~s(--env FIREZONE_API_URL=&quot;https://eu.api.firezone.dev/&quot;)},
+            {"systemd-instructions",
+             ~s(FIREZONE_API_URL=&quot;https://eu.api.firezone.dev/&quot;)},
+            {"docker-instructions",
+             ~s(--env FIREZONE_API_URL=&quot;https://eu.api.firezone.dev/&quot;)},
             {"custom-instructions", "FIREZONE_API_URL=https://eu.api.firezone.dev/"}
           ] do
         assert render_click(lv, "deploy_tab_selected", %{"tab" => tab}) =~ expected
@@ -390,7 +398,8 @@ defmodule PortalWeb.SitesTest do
 
       refute render_click(lv, "deploy_gateway") =~ "FIREZONE_API_URL"
 
-      for tab <- ~w[systemd-instructions docker-instructions terraform-instructions custom-instructions] do
+      for tab <-
+            ~w[systemd-instructions docker-instructions terraform-instructions custom-instructions] do
         refute render_click(lv, "deploy_tab_selected", %{"tab" => tab}) =~ "FIREZONE_API_URL"
       end
     end
@@ -479,7 +488,12 @@ defmodule PortalWeb.SitesTest do
     } do
       site = site_fixture(account: account)
       client = client_fixture(account: account)
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: client.id})
+
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: client.id
+      })
 
       {:ok, lv, _html} =
         conn
@@ -801,6 +815,7 @@ defmodule PortalWeb.SitesTest do
 
       assert html =~
                "Last connected with expiring gateway token - Replacement provisioned, but never used"
+
       assert html =~ "The expiring token keeps working"
       refute html =~ "The legacy site token keeps working"
 
@@ -1054,7 +1069,8 @@ defmodule PortalWeb.SitesTest do
       assert html =~ "Copy it now"
 
       # Mid-upgrade status: legacy session with an unused gateway token
-      assert html =~ "Last connected with legacy site token - Gateway token provisioned, but never used"
+      assert html =~
+               "Last connected with legacy site token - Gateway token provisioned, but never used"
 
       # While the new token is revealed, the menu hides the token action
       html = render_click(lv, "toggle_gateway_actions", %{"id" => gateway.id})
@@ -1097,7 +1113,11 @@ defmodule PortalWeb.SitesTest do
           slug: "bare-gw"
         })
 
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: gateway.id})
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: gateway.id
+      })
 
       {:ok, lv, _html} =
         conn
@@ -1158,7 +1178,11 @@ defmodule PortalWeb.SitesTest do
           slug: "bare-gw"
         })
 
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: gateway.id})
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: gateway.id
+      })
 
       {:ok, lv, _html} =
         conn
@@ -1191,7 +1215,11 @@ defmodule PortalWeb.SitesTest do
           slug: "deployed-gw"
         })
 
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: gateway.id})
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: gateway.id
+      })
 
       token = gateway_token_fixture(gateway: gateway)
 
@@ -1895,7 +1923,8 @@ defmodule PortalWeb.SitesTest do
           {"show_online_gateways", %{}},
           {"deploy_gateway", %{}},
           {"resource_change", %{"resource" => %{"address" => "late.example.com"}}},
-          {"resource_submit", %{"resource" => %{"address" => "late.example.com", "type" => "dns"}}},
+          {"resource_submit",
+           %{"resource" => %{"address" => "late.example.com", "type" => "dns"}}},
           {"delete_site", %{}},
           {"open_site_edit_form", %{}},
           {"cancel_site_edit_form", %{}},
@@ -1997,7 +2026,11 @@ defmodule PortalWeb.SitesTest do
       assert has_element?(lv, "li:not([id]) span", "Gateway")
       render_click(lv, "toggle_gateway_actions", %{"id" => gateway.id})
       assert has_element?(lv, "button[phx-click='delete_gateway'][phx-value-id='#{gateway.id}']")
-      refute has_element?(lv, "button[phx-click='remove_site_device'][phx-value-id='#{gateway.id}']")
+
+      refute has_element?(
+               lv,
+               "button[phx-click='remove_site_device'][phx-value-id='#{gateway.id}']"
+             )
 
       render_click(lv, "show_online_gateways")
       assert has_element?(lv, "#site-device-#{client.id}")
@@ -2043,7 +2076,10 @@ defmodule PortalWeb.SitesTest do
       other_site = site_fixture(account: account)
       ready = unified_device_client_fixture(account, actor, "pick-ready")
       legacy_client = client_fixture(account: account, actor: actor, name: "pick-legacy-client")
-      legacy_gateway = gateway_fixture(account: account, site: other_site, name: "pick-legacy-gateway")
+
+      legacy_gateway =
+        gateway_fixture(account: account, site: other_site, name: "pick-legacy-gateway")
+
       elsewhere = unified_device_client_fixture(account, actor, "pick-elsewhere")
       put_in_site!(other_site, elsewhere)
 
@@ -2229,7 +2265,10 @@ defmodule PortalWeb.SitesTest do
       subject = subject_fixture(account: account, actor: user)
 
       assert {:error, _} = PortalWeb.Sites.Database.add_devices_to_site(site, [ready.id], subject)
-      assert {:error, _} = PortalWeb.Sites.Database.remove_device_from_site(site, in_site.id, subject)
+
+      assert {:error, _} =
+               PortalWeb.Sites.Database.remove_device_from_site(site, in_site.id, subject)
+
       assert site_device_ids(site) == [in_site.id]
     end
   end
@@ -2241,7 +2280,11 @@ defmodule PortalWeb.SitesTest do
   end
 
   defp put_in_site!(site, device) do
-    Repo.insert!(%Portal.SiteDevice{account_id: site.account_id, site_id: site.id, device_id: device.id})
+    Repo.insert!(%Portal.SiteDevice{
+      account_id: site.account_id,
+      site_id: site.id,
+      device_id: device.id
+    })
   end
 
   defp site_device_ids(site) do
@@ -2265,14 +2308,23 @@ defmodule PortalWeb.SitesTest do
   end
 
   defp search_devices(lv, term) do
-    lv |> element("#site-add-devices-form input[name='device_search']") |> render_change(%{"device_search" => term})
+    lv
+    |> element("#site-add-devices-form input[name='device_search']")
+    |> render_change(%{"device_search" => term})
+
     render_async(lv)
   end
 
   defp site_snapshot(account) do
     %{
-      sites: Repo.all(from(s in Site, where: s.account_id == ^account.id, select: s.name, order_by: s.name)),
-      devices: Repo.all(from(d in Device, where: d.account_id == ^account.id, select: d.id, order_by: d.id)),
+      sites:
+        Repo.all(
+          from(s in Site, where: s.account_id == ^account.id, select: s.name, order_by: s.name)
+        ),
+      devices:
+        Repo.all(
+          from(d in Device, where: d.account_id == ^account.id, select: d.id, order_by: d.id)
+        ),
       tokens:
         Repo.all(
           from(t in DeviceToken,

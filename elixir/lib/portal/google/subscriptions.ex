@@ -74,7 +74,8 @@ defmodule Portal.Google.Subscriptions do
   Fetches a directory that is enabled, verified, and on an account with the
   `idp_sync` feature. Nil otherwise.
   """
-  def get_directory(account_id, directory_id), do: Database.get_directory(account_id, directory_id)
+  def get_directory(account_id, directory_id),
+    do: Database.get_directory(account_id, directory_id)
 
   @doc """
   Returns the URL Google posts user notifications to.
