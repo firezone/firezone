@@ -216,7 +216,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       /// The System keychain item, provisioned for the whole machine. The tunnel only
       /// deletes it once the portal rejects it.
       case machine
-    #else
+    #endif
+    #if os(iOS)
       /// The signed-in user's, from the keychain group shared with the app.
       case user
       /// The tunnel's own item of older versions, which becomes the user's once accepted.
@@ -255,7 +256,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         Log.error(error)
       }
     }
-  #else
+  #endif
+
+  #if os(iOS)
     private func loadToken() -> (Token, TokenSource)? {
       do {
         if let token = try Token.loadFromUserKeychain() { return (token, .user) }
