@@ -56,7 +56,9 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     public static func loadFromSystemKeychain() throws -> Token? { try loadItem() }
 
     public static func deleteFromSystemKeychain() throws { try deleteItem() }
-  #else
+  #endif
+
+  #if os(iOS)
     /// The tunnel's own item of older versions.
     public static func loadFromLegacyTunnelKeychain() throws -> Token? { try loadItem() }
 
