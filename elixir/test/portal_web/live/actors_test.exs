@@ -1348,7 +1348,7 @@ defmodule PortalWeb.ActorsTest do
                "changed-#{other_actor.email}"
     end
 
-    test "deletes portal sessions and client tokens when email change is confirmed", %{
+    test "deletes sessions, tokens and passcodes when email change is confirmed", %{
       conn: conn,
       account: account,
       actor: actor
@@ -1360,6 +1360,7 @@ defmodule PortalWeb.ActorsTest do
         portal_session_fixture(account: account, actor: other_actor, auth_provider: auth_provider)
 
       client_token = client_token_fixture(account: account, actor: other_actor)
+      {:ok, passcode} = Portal.Authentication.create_one_time_passcode(account, other_actor)
 
       {:ok, lv, _html} =
         conn
@@ -1385,6 +1386,11 @@ defmodule PortalWeb.ActorsTest do
              )
 
       refute Portal.Repo.get_by(Portal.DeviceToken, id: client_token.id, account_id: account.id)
+
+      refute Portal.Repo.get_by(Portal.OneTimePasscode,
+               id: passcode.id,
+               account_id: account.id
+             )
     end
 
     test "re-runs role validation on confirmation (rejects if state changed mid-flow)", %{

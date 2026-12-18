@@ -8,6 +8,7 @@ defmodule PortalWeb.Actors do
   alias Portal.Authentication
   alias Portal.Changes.Change
   alias Portal.ExternalIdentity
+  alias Portal.OneTimePasscode
   alias Portal.PortalSession
   alias Portal.DeviceToken
   alias Portal.Presence
@@ -1861,7 +1862,8 @@ defmodule PortalWeb.Actors do
       with {:ok, actor} <- update_actor_changeset(changeset, subject),
            {count, _} when is_integer(count) <- clear_identities_for_actor(actor_id, subject),
            {count, _} when is_integer(count) <- clear_portal_sessions_for_actor(actor_id, subject),
-           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject) do
+           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject),
+           {count, _} when is_integer(count) <- clear_passcodes_for_actor(actor_id, subject) do
         {:ok, actor}
       end
     end
@@ -1881,6 +1883,12 @@ defmodule PortalWeb.Actors do
     defp clear_client_tokens_for_actor(actor_id, subject) do
       from(t in DeviceToken, where: t.actor_id == ^actor_id)
       |> Portal.Authentication.delete_client_tokens(subject)
+    end
+
+    defp clear_passcodes_for_actor(actor_id, subject) do
+      from(p in OneTimePasscode, where: p.actor_id == ^actor_id)
+      |> Safe.scoped(subject)
+      |> Safe.delete_all()
     end
 
     def delete(actor, subject) do
