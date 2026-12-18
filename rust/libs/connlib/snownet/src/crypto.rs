@@ -282,14 +282,24 @@ impl PendingDecapsulate {
         let header_len = channel_data_overhead(self.channel);
         // Each relayed segment was decoded as channel data before it joined the batch.
         let messages = segments.into_iter().map(|segment| {
-            (
-                segment.get(header_len..).unwrap_or_default(),
-                ip_packet::packet_buffer(),
-            )
+            let message = segment.get(header_len..).unwrap_or_default();
+
+            (message, ip_packet::packet_buffer_for(message.len()))
         });
 
         let mut data = self.pending.decrypt(messages).map(IpPacket::new);
         let probes = data.extract_map(|packet| packet.as_ref().ok().and_then(Probe::try_parse));
+        // Only path MTU probes may exceed what the TUN device takes.
+        let data = data.map(|packet, _| {
+            let packet = packet?;
+            let len = packet.packet().len();
+            anyhow::ensure!(
+                len <= ip_packet::MAX_IP_SIZE,
+                "Packet too large (len: {len})"
+            );
+
+            Ok(packet)
+        });
 
         DecryptedBatch {
             tunnel: self.tunnel,

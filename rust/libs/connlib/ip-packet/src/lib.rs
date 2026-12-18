@@ -58,6 +58,13 @@ pub const MAX_UDP_PAYLOAD: u16 = MAX_IP_PAYLOAD - UdpSlice::HEADER_LEN as u16;
 ///
 /// WireGuard adds its fixed 32-byte overhead and the relayed connections adds its 4 byte overhead.
 pub const MAX_FZ_PAYLOAD: usize = MAX_IP_SIZE + WG_OVERHEAD + DATA_CHANNEL_OVERHEAD;
+/// The largest UDP payload Firezone receives from a peer: a frostlink path MTU probe that fills a
+/// 1500-byte IPv4 packet.
+///
+/// Data packets never exceed [`MAX_FZ_PAYLOAD`].
+pub const MAX_FZ_RECV_PAYLOAD: usize = 1500 - Ipv4HeaderSlice::MIN_LEN - UdpSlice::HEADER_LEN;
+/// The largest IP packet that can arrive through the tunnel, a path MTU probe.
+pub const MAX_RECV_IP_SIZE: usize = MAX_FZ_RECV_PAYLOAD - WG_OVERHEAD;
 /// Wireguard has a 32-byte overhead (4b message type + 4b receiver idx + 8b packet counter + 16b AEAD tag)
 pub const WG_OVERHEAD: usize = 32;
 /// TURN's data channels have a 4 byte overhead.
@@ -131,6 +138,20 @@ pub enum Layer4Protocol {
 pub fn packet_buffer() -> Bytes {
     let mut buffer = Bytes::fitting(MAX_FZ_PAYLOAD);
     buffer.expose(MAX_FZ_PAYLOAD);
+
+    buffer
+}
+
+/// Pulls a buffer for an [`IpPacket`] of up to `len` bytes, exposed at least at that length.
+///
+/// Larger than [`packet_buffer`] only for packets beyond [`MAX_FZ_PAYLOAD`].
+pub fn packet_buffer_for(len: usize) -> Bytes {
+    if len <= MAX_FZ_PAYLOAD {
+        return packet_buffer();
+    }
+
+    let mut buffer = Bytes::fitting(len);
+    buffer.expose(len);
 
     buffer
 }
@@ -259,7 +280,7 @@ impl IpPacket {
     /// be consistent with that length all the way through the transport layer. Accessors on the returned packet rely on these invariants and
     /// don't re-validate.
     pub fn new(buf: Bytes, len: usize) -> Result<Self> {
-        anyhow::ensure!(len <= MAX_IP_SIZE, "Packet too large (len: {len})");
+        anyhow::ensure!(len <= MAX_RECV_IP_SIZE, "Packet too large (len: {len})");
         anyhow::ensure!(len <= buf.len(), "Length exceeds buffer size");
 
         let packet = &buf[..len];

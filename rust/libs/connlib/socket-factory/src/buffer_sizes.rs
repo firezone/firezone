@@ -40,8 +40,14 @@ pub const MAX_RECV_BATCH_MEMORY: usize = size_of::<DatagramBatch>()
 /// of at most [`ip_packet::MAX_FZ_PAYLOAD`] bytes - so on Linux / Android and Windows a single buffer
 /// is 64x the size of the datagram it might actually carry. That factor dominates the memory of the
 /// receive path even on Windows, where Quinn currently leaves URO disabled but allocates URO-capable
-/// buffers.
-pub const MAX_RECV_BUFFER_MEMORY: usize = ip_packet::MAX_FZ_PAYLOAD * MAX_RECV_BUFFER_SEGMENTS;
+/// buffers. Without coalescing, a buffer holds one datagram of up to
+/// [`ip_packet::MAX_FZ_RECV_PAYLOAD`] bytes, plus one to detect truncation.
+pub const MAX_RECV_BUFFER_MEMORY: usize = {
+    let coalesced = ip_packet::MAX_FZ_PAYLOAD * MAX_RECV_BUFFER_SEGMENTS;
+    let single = ip_packet::MAX_FZ_RECV_PAYLOAD + 1;
+
+    if coalesced > single { coalesced } else { single }
+};
 
 /// Largest traffic rate in either direction for which we size the UDP socket buffers.
 const MAX_EXPECTED_UDP_BITS_PER_SECOND: u64 = 10_000_000_000;
