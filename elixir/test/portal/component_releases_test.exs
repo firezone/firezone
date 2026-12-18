@@ -127,6 +127,9 @@ defmodule Portal.ComponentReleasesTest do
 
       assert %{version: "1.1.0", rollout_started_at: nil, rollout_paused_at: nil} =
                ComponentReleases.get_release(:gui)
+
+      {:ok, _result} = ComponentReleases.replace([release(:gui, "1.1.0")])
+      assert [%{version: "1.1.0"}] = all_releases()
     end
   end
 

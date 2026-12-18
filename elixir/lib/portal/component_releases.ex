@@ -14,8 +14,8 @@ defmodule Portal.ComponentReleases do
   The newest `gui` release rolls out to #{inspect(@rollout_steps)} percent of
   devices, one step per day of active rollout. Time spent paused does not
   count, so a paused rollout stays at its current step. Each release has its
-  own rollout, stored in `component_rollouts` as the start of its rollout clock
-  and the moment it was paused. Resuming moves the start forward by the time
+  own rollout, stored on its row as the start of its rollout clock and the
+  moment it was paused. Resuming moves the start forward by the time
   paused. `GET /releases` serves the percentage as of the last reload.
   """
 
@@ -245,54 +245,47 @@ defmodule Portal.ComponentReleases do
 
   defmodule Database do
     import Ecto.Query
-    alias Portal.{ComponentRelease, ComponentRollout, Safe}
+    alias Portal.{ComponentRelease, Safe}
 
     def list do
-      from(r in ComponentRelease,
-        # Releases are not per account.
-        # credo:disable-for-next-line Credo.Check.Warning.MissingAccountIdInJoin
-        left_join: o in ComponentRollout,
-        on: o.component == r.component and o.version == r.version,
-        select_merge: %{
-          rollout_started_at: o.rollout_started_at,
-          rollout_paused_at: o.rollout_paused_at
-        }
-      )
+      ComponentRelease
       |> Safe.unscoped()
       |> Safe.all()
     end
 
     def put_rollout(release, changes) do
-      release = Map.merge(release, changes)
-      now = DateTime.utc_now()
-
-      rollout = %{
-        component: release.component,
-        version: release.version,
-        rollout_started_at: release.rollout_started_at,
-        rollout_paused_at: release.rollout_paused_at,
-        inserted_at: now,
-        updated_at: now
-      }
-
-      Safe.unscoped()
-      |> Safe.insert_all(ComponentRollout, [rollout],
-        on_conflict: {:replace, [:rollout_started_at, :rollout_paused_at, :updated_at]},
-        conflict_target: [:component, :version]
-      )
-
-      {:ok, release}
+      release
+      |> Ecto.Changeset.change(changes)
+      |> Safe.unscoped()
+      |> Safe.update()
     end
 
     def replace(rows) do
       components = rows |> Enum.map(& &1.component) |> Enum.uniq()
+      kept_components = Enum.map(rows, &to_string(&1.component))
+      kept_versions = Enum.map(rows, & &1.version)
 
       Safe.transaction(Safe.unscoped(), fn ->
-        from(r in ComponentRelease, where: r.component in ^components)
+        from(r in ComponentRelease,
+          where: r.component in ^components,
+          where:
+            fragment(
+              "(?, ?) NOT IN (SELECT * FROM unnest(?::text[], ?::text[]))",
+              r.component,
+              r.version,
+              ^kept_components,
+              ^kept_versions
+            )
+        )
         |> Safe.unscoped()
         |> Safe.delete_all()
 
-        {:ok, Safe.unscoped() |> Safe.insert_all(ComponentRelease, rows)}
+        {:ok,
+         Safe.unscoped()
+         |> Safe.insert_all(ComponentRelease, rows,
+           on_conflict: {:replace, [:available_since, :updated_at]},
+           conflict_target: [:component, :version]
+         )}
       end)
     end
   end
