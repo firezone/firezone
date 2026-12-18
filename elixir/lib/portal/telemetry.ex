@@ -479,7 +479,52 @@ defmodule Portal.Telemetry do
     meter = :opentelemetry_experimental.get_meter()
     node_attrs = %{"node_name" => to_string(node())}
     register_vm_instruments(meter, node_attrs)
+    register_socket_instruments(meter, node_attrs)
     register_application_instruments(meter)
+  end
+
+  defp register_socket_instruments(meter, node_attrs) do
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.sockets.connected",
+      fn _args ->
+        for {type, version, count} <- connected_socket_counts() do
+          {count, Map.merge(node_attrs, %{"socket.type" => type, "socket.version" => version})}
+        end
+      end,
+      [],
+      %{description: "Connected portal sockets by type and protocol version"}
+    )
+  end
+
+  defp connected_socket_counts do
+    for {path, handler, _opts} <- PortalAPI.Endpoint.__sockets__() do
+      {type, version} =
+        case String.split(path, "/", trim: true) do
+          [type] -> {type, "1"}
+          [type, "v" <> version] -> {type, version}
+        end
+
+      {type, version, connected_count(handler)}
+    end
+  end
+
+  # Endpoint and socket modules, not user input.
+  # sobelow_skip ["DOS.ModuleConcat"]
+  defp connected_count(handler) do
+    if Code.ensure_loaded?(handler) and function_exported?(handler, :connections, 0) do
+      length(handler.connections())
+    else
+      pool = Module.concat(PortalAPI.Endpoint, handler)
+
+      for {_id, partition, _type, _modules} <- Supervisor.which_children(pool),
+          is_pid(partition),
+          reduce: 0 do
+        total -> total + DynamicSupervisor.count_children(partition).active
+      end
+    end
+  catch
+    :exit, _reason -> 0
   end
 
   defp register_vm_instruments(meter, node_attrs) do
