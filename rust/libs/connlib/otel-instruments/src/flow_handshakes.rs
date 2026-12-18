@@ -53,7 +53,7 @@ impl FlowHandshakes {
             return;
         }
 
-        if let Some((key, retransmits)) = self.sent(packet, now) {
+        if let Some((key, retransmits)) = self.track_outbound(packet, now) {
             record(&self.histogram, key, retransmits, None);
         }
     }
@@ -68,7 +68,7 @@ impl FlowHandshakes {
         }
     }
 
-    fn sent(&mut self, packet: &IpPacket, now: Timestamp) -> Option<(Key, u64)> {
+    fn track_outbound(&mut self, packet: &IpPacket, now: Timestamp) -> Option<(Key, u64)> {
         let (key, sent) = parse(packet)?;
         let is_full = self.flows.len() >= MAX_TRACKED;
 
@@ -116,14 +116,18 @@ fn record(
         Transport::Quic => "quic",
     };
     let network_type = if key.src.is_ipv4() { "ipv4" } else { "ipv6" };
-    let attributes = [
-        KeyValue::new("network.transport", transport),
-        KeyValue::new("network.type", network_type),
-        KeyValue::new("error.type", error_type.unwrap_or_default()),
-    ];
-    let len = if error_type.is_some() { 3 } else { 2 };
+    let network_transport = KeyValue::new("network.transport", transport);
+    let network_type = KeyValue::new("network.type", network_type);
+    let attributes: &[KeyValue] = match error_type {
+        Some(error_type) => &[
+            network_transport,
+            network_type,
+            KeyValue::new("error.type", error_type),
+        ],
+        None => &[network_transport, network_type],
+    };
 
-    histogram.record(retransmits, &attributes[..len]);
+    histogram.record(retransmits, attributes);
 }
 
 /// Whether `packet` is a TCP SYN or a UDP datagram that looks like a QUIC long header.
@@ -187,12 +191,16 @@ enum Sent<'a> {
 
 fn parse(packet: &IpPacket) -> Option<(Key, Sent<'_>)> {
     let (transport, src_port, dst_port, sent) = match packet.as_udp() {
-        Some(udp) => (
-            Transport::Quic,
-            udp.source_port(),
-            udp.destination_port(),
-            parse_quic(udp.payload())?,
-        ),
+        Some(udp) => {
+            let sent = parse_quic(udp.payload())?;
+
+            (
+                Transport::Quic,
+                udp.source_port(),
+                udp.destination_port(),
+                sent,
+            )
+        }
         None => {
             let tcp = packet.as_tcp()?;
             let sent = if packet.tcp_flags()? & (TcpFlags::SYN | TcpFlags::ACK) == TcpFlags::SYN {
@@ -338,8 +346,8 @@ mod tests {
     #[test]
     fn incomplete_handshake_times_out() {
         let mut handshakes = FlowHandshakes::new();
-        handshakes.sent(&syn(1), at(0));
-        handshakes.sent(&syn(1), at(1000));
+        handshakes.track_outbound(&syn(1), at(0));
+        handshakes.track_outbound(&syn(1), at(1000));
 
         handshakes.handle_timeout(at(29_999));
         assert_eq!(handshakes.flows.len(), 1);
@@ -368,7 +376,7 @@ mod tests {
 
         packets
             .into_iter()
-            .filter_map(|(millis, packet)| handshakes.sent(&packet, at(millis)))
+            .filter_map(|(millis, packet)| handshakes.track_outbound(&packet, at(millis)))
             .map(|(_, retransmits)| retransmits)
             .collect()
     }
