@@ -30,7 +30,7 @@ defmodule Portal.ComponentReleases.Sync do
   @impl Oban.Worker
   def perform(_job) do
     config = Portal.Config.fetch_env!(:portal, ComponentReleases)
-    req_opts = Keyword.merge(Keyword.get(config, :req_opts, []), headers: headers(config[:github_token]))
+    req_opts = Keyword.get(config, :req_opts, [])
 
     case Req.get(@releases_url, req_opts) do
       {:ok, %Req.Response{status: 200, body: releases}} when is_list(releases) ->
@@ -59,9 +59,6 @@ defmodule Portal.ComponentReleases.Sync do
 
     :ok
   end
-
-  defp headers(token) when is_binary(token) and token != "", do: [authorization: "Bearer #{token}"]
-  defp headers(_token), do: []
 
   defp published_releases(releases) do
     for %{"tag_name" => tag, "draft" => false, "prerelease" => false} = release <- releases,

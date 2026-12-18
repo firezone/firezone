@@ -91,21 +91,4 @@ defmodule Portal.ComponentReleases.SyncTest do
     assert log =~ "Can't fetch Firezone releases"
     assert %{gateway: ["1.4.18"]} = versions()
   end
-
-  test "sends the GitHub token only when configured" do
-    test_pid = self()
-
-    Req.Test.stub(ComponentReleases, fn conn ->
-      send(test_pid, {:authorization, Plug.Conn.get_req_header(conn, "authorization")})
-      Req.Test.json(conn, [])
-    end)
-
-    assert :ok = perform_job(ComponentReleases.Sync, %{})
-    assert_received {:authorization, []}
-
-    Portal.Config.merge_env_override(:portal, ComponentReleases, github_token: "secret")
-
-    assert :ok = perform_job(ComponentReleases.Sync, %{})
-    assert_received {:authorization, ["Bearer secret"]}
-  end
 end
