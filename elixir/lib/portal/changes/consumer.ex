@@ -47,6 +47,7 @@ defmodule Portal.Changes.Consumer do
     "userpass_auth_providers" => Hooks.AuthProviders,
     "trust_anchor_certificates" => Hooks.TrustAnchorCertificates,
     "component_releases" => Hooks.ComponentReleases,
+    "os_releases" => Hooks.OSReleases,
     "entra_directories" => Hooks.Directories,
     "okta_directories" => Hooks.Directories,
     "google_directories" => Hooks.Directories,
