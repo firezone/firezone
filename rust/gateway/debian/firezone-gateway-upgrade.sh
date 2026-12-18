@@ -16,7 +16,7 @@ if [ -z "$latest" ]; then
 fi
 
 rollout=$(sed -n 's/.*"gateway_rollout":\([0-9]*\).*/\1/p' <<<"$releases")
-rollout="${rollout:-100}"
+rollout="${rollout:-0}"
 
 installed=$(dpkg-query --showformat='${Version}' --show firezone-gateway)
 if ! dpkg --compare-versions "$latest" gt "$installed"; then

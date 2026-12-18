@@ -58,13 +58,13 @@ MOCK
     [ ! -e "$APT_CALLS_LOG" ]
 }
 
-@test "gateway upgrade: upgrades everyone without a rollout field" {
-    printf '{"gateway":"1.6.7","gui_rollout":2}' >"$RELEASES_BODY"
+@test "gateway upgrade: does not upgrade without a rollout field" {
+    printf '{"gateway":"1.6.7","gui_rollout":100}' >"$RELEASES_BODY"
 
     run bash "$UPGRADE"
     [ "$status" -eq 0 ]
 
-    grep -qx 'apt-get install -y --only-upgrade firezone-gateway=1.6.7' "$APT_CALLS_LOG"
+    [ ! -e "$APT_CALLS_LOG" ]
 }
 
 @test "gateway upgrade: does nothing when up to date" {
