@@ -194,7 +194,8 @@ defmodule Portal.FlowLog do
   @bigint_max 9_223_372_036_854_775_807
 
   # connlib records at most this many outer paths per flow and splits the flow
-  # past it (MAX_CONTEXTS_PER_FLOW).
+  # past it (MAX_CONTEXTS_PER_FLOW in rust/libs/connlib/flow-tracker), so change
+  # both together.
   @max_outers 16
 
   @uuid_fields ~w[account_id initiator_device_id responder_device_id policy_authorization_id
