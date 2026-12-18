@@ -88,10 +88,9 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     ]) { (_, new) in new }
   }
 
-  /// Replaces the signed-in user's token with `token`, or deletes it for `nil`.
-  public static func saveToUserKeychain(_ token: Token?) throws {
+  /// Replaces the signed-in user's token with `token`.
+  public static func saveToUserKeychain(_ token: Token) throws {
     try deleteFromUserKeychain()
-    guard let token else { return }
 
     var query = userKeychainQuery
     query[kSecValueData] = token.data

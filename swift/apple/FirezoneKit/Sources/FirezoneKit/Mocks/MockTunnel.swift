@@ -222,7 +222,8 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          saveToken: { session.token = $0 }
+          saveToken: { session.token = $0 },
+          deleteToken: { session.token = nil }
         )
       #else
         return Store(
@@ -231,7 +232,8 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          saveToken: { session.token = $0 }
+          saveToken: { session.token = $0 },
+          deleteToken: { session.token = nil }
         )
       #endif
     }
