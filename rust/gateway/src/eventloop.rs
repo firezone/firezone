@@ -8,7 +8,7 @@ use clock::Clock;
 use hickory_resolver::TokioResolver;
 use hickory_resolver::config::ResolveHosts;
 use hickory_resolver::lookup::Lookup;
-use hickory_resolver::proto::rr::RecordType;
+use hickory_resolver::proto::rr::{Name, RecordType};
 use portal_socket::{PortalSocket, PublicKeyParam};
 use std::collections::BTreeSet;
 use std::future::{self, Future, poll_fn};
@@ -660,8 +660,20 @@ async fn resolve_record(
     domain: &DomainName,
     record_type: RecordType,
 ) -> Vec<IpAddr> {
+    let mut name = match Name::from_ascii(domain.to_string()) {
+        Ok(name) => name,
+        Err(e) => {
+            tracing::debug!(%domain, "Invalid domain name: {e}");
+
+            return Vec::new();
+        }
+    };
+
+    // Resource domains are absolute: the system's search domains must not apply to them.
+    name.set_fqdn(true);
+
     let started_at = Instant::now();
-    let result = resolver.lookup(domain.to_string(), record_type).await;
+    let result = resolver.lookup(name, record_type).await;
 
     dns_lookup_duration.record(
         started_at.elapsed().as_secs_f64(),
@@ -790,4 +802,109 @@ async fn resolve_portal_host_ips(resolver: &TokioResolver, host: String) -> Vec<
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .map(|ips| ips.iter().collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+    use std::sync::Mutex;
+
+    use hickory_resolver::config::{NameServerConfig, ResolverConfig};
+    use hickory_resolver::net::runtime::TokioRuntimeProvider;
+    use hickory_resolver::proto::op::{Message, OpCode, ResponseCode};
+    use hickory_resolver::proto::rr::rdata::A;
+    use hickory_resolver::proto::rr::{RData, Record};
+    use tokio::net::UdpSocket;
+
+    use super::*;
+
+    const RESOURCE: &str = "download.httpbin.";
+    const RESOURCE_IP: Ipv4Addr = Ipv4Addr::new(172, 21, 0, 101);
+
+    #[tokio::test]
+    async fn does_not_append_search_domains_to_resources() {
+        let (resolver, queries) = stub_resolver().await;
+        let domain = DomainName::vec_from_str("download.httpbin").unwrap();
+
+        let ipv4 = resolve_record(&resolver, &histogram(), &domain, RecordType::A).await;
+        let ipv6 = resolve_record(&resolver, &histogram(), &domain, RecordType::AAAA).await;
+
+        assert_eq!(ipv4, vec![IpAddr::V4(RESOURCE_IP)]);
+        assert!(ipv6.is_empty());
+        assert_eq!(
+            *queries.lock().unwrap(),
+            vec![
+                (RESOURCE.to_owned(), RecordType::A),
+                (RESOURCE.to_owned(), RecordType::AAAA)
+            ]
+        );
+    }
+
+    fn histogram() -> opentelemetry::metrics::Histogram<f64> {
+        opentelemetry::global::meter("test")
+            .f64_histogram("test")
+            .build()
+    }
+
+    /// Starts a DNS server on localhost that answers `A` for [`RESOURCE`] and
+    /// nothing else, and a resolver that uses it with `search.test` as search domain.
+    async fn stub_resolver() -> (TokioResolver, Arc<Mutex<Vec<(String, RecordType)>>>) {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let queries = Arc::new(Mutex::new(Vec::new()));
+
+        tokio::spawn({
+            let queries = queries.clone();
+
+            async move {
+                let mut buf = [0u8; 512];
+
+                loop {
+                    let (len, from) = socket.recv_from(&mut buf).await.unwrap();
+                    let request = Message::from_vec(&buf[..len]).unwrap();
+                    let query = request.queries[0].clone();
+                    let name = query.name().to_string();
+
+                    queries
+                        .lock()
+                        .unwrap()
+                        .push((name.clone(), query.query_type()));
+
+                    let mut response = Message::response(request.metadata.id, OpCode::Query);
+                    response.add_query(query.clone());
+
+                    match (name.as_str(), query.query_type()) {
+                        (RESOURCE, RecordType::A) => {
+                            response.add_answer(Record::from_rdata(
+                                query.name().clone(),
+                                60,
+                                RData::A(A(RESOURCE_IP)),
+                            ));
+                        }
+                        (RESOURCE, _) => {}
+                        _ => response.metadata.response_code = ResponseCode::NXDomain,
+                    }
+
+                    socket
+                        .send_to(&response.to_vec().unwrap(), from)
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+
+        let mut name_server = NameServerConfig::udp(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        name_server.connections[0].port = port;
+
+        let config = ResolverConfig::from_parts(
+            None,
+            vec![Name::from_ascii("search.test.").unwrap()],
+            vec![name_server],
+        );
+        let resolver = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default())
+            .build()
+            .unwrap();
+
+        (resolver, queries)
+    }
 }

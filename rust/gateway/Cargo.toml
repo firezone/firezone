@@ -73,6 +73,7 @@ nix = { workspace = true, features = ["resource", "user"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true
