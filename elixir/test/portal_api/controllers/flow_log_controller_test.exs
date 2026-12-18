@@ -1046,6 +1046,22 @@ defmodule PortalAPI.FlowLogControllerTest do
       assert_dropped(fn -> conn |> authorize(account) |> post_logs([record]) end, 1)
     end
 
+    test "drops a record with more than 16 outer paths", %{conn: conn, account: account} do
+      outers = for port <- 1..17, do: %{"dst_ip" => "203.0.113.7", "dst_port" => port}
+      record = build_record(%{"outers" => outers})
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn = conn |> authorize(account) |> post_logs([record])
+
+        assert %{"data" => %{"dropped" => 1, "validation_errors" => errors}} =
+                 json_response(conn, 202)
+
+        assert "should have at most 16 item(s)" in errors["0"]["outers"]
+      end)
+
+      assert Repo.all(FlowLog) == []
+    end
+
     test "drops a record with a partially specified outer source endpoint", %{
       conn: conn,
       account: account
