@@ -5975,6 +5975,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow-ext",
  "derive_more",
+ "fast-random-state",
+ "ip-packet",
  "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",

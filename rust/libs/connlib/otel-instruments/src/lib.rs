@@ -5,11 +5,13 @@
 //! Individual data points are differentiated through attributes instead.
 
 mod dropped_packets;
+mod flow_handshakes;
 mod packet_count;
 
 pub use dropped_packets::{
     Direction, DropReason, DroppedPacket, DroppedPackets, Interface, Transport,
 };
+pub use flow_handshakes::FlowHandshakes;
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 

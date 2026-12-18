@@ -203,6 +203,7 @@ pub struct ClientState {
 
     buffered_dns_queries: VecDeque<dns::RecursiveQuery>,
     dns_lookup_duration: opentelemetry::metrics::Histogram<f64>,
+    flow_handshakes: otel_instruments::FlowHandshakes,
 }
 
 impl ClientState {
@@ -245,6 +246,7 @@ impl ClientState {
             dns_resource_nat: Default::default(),
             resource_list: Default::default(),
             dns_lookup_duration: otel_instruments::dns_lookup_duration(),
+            flow_handshakes: otel_instruments::FlowHandshakes::new(),
         }
     }
 
@@ -552,6 +554,16 @@ impl ClientState {
         packet: IpPacket,
         now: Timestamp,
     ) -> Result<Option<TunBatch<'_, ClientOrGatewayId>>> {
+        self.flow_handshakes.handle_outbound(&packet, now);
+
+        self.route_ip_packet(packet, now)
+    }
+
+    fn route_ip_packet(
+        &mut self,
+        packet: IpPacket,
+        now: Timestamp,
+    ) -> Result<Option<TunBatch<'_, ClientOrGatewayId>>> {
         if packet.is_fz_p2p_control() {
             tracing::warn!("Packet matches heuristics of FZ p2p control protocol");
         }
@@ -738,7 +750,7 @@ impl ClientState {
     /// Feed an internally-produced or previously-buffered IP packet through normal TUN routing
     /// and flow tracking, queueing the resulting datagram.
     fn handle_out_of_band_ip_packet(&mut self, packet: IpPacket, now: Timestamp) -> Result<()> {
-        let Some(batch) = self.handle_tun_input(packet, now)? else {
+        let Some(batch) = self.route_ip_packet(packet, now)? else {
             return Ok(());
         };
         let (encapsulation, packets) = batch.finish()?;
@@ -1789,6 +1801,7 @@ impl ClientState {
     pub fn handle_timeout(&mut self, now: Timestamp) {
         self.node.handle_timeout(now);
         self.flow_tracker.handle_timeout(now);
+        self.flow_handshakes.handle_timeout(now);
         self.authorization_rejections.handle_timeout(now);
         self.dns_cache.handle_timeout(now);
         self.device_stub_resolver.handle_timeout(now);
