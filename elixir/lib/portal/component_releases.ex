@@ -1,10 +1,13 @@
-defmodule Portal.ComponentVersions do
+defmodule Portal.ComponentReleases do
   @moduledoc """
   The published releases of each Firezone component.
 
   Releases are stored in `component_releases`, refreshed by
-  `Portal.ComponentVersions.Sync`, and mirrored into an ETS table on every
+  `Portal.ComponentReleases.Sync`, and mirrored into an ETS table on every
   node. Until the table has rows for a component, its version comes from config.
+
+  The mirror also holds the encoded body of `GET /releases`, built once per
+  reload, so serving it is one ETS lookup.
   """
 
   use GenServer
@@ -14,6 +17,7 @@ defmodule Portal.ComponentVersions do
 
   @table __MODULE__.ETS
   @reload_every :timer.minutes(1)
+  @components ~w[apple android gui headless gateway]a
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -52,6 +56,8 @@ defmodule Portal.ComponentVersions do
     :ok
   end
 
+  # Rows are overwritten in place, so a reader never sees the mirror empty.
+  # No component loses its releases, so no key goes stale.
   @doc "Reloads the ETS mirror from the database, in the caller's process."
   @spec refresh(:ets.table()) :: :ok
   def refresh(table \\ @table) do
@@ -60,9 +66,24 @@ defmodule Portal.ComponentVersions do
       |> Enum.group_by(& &1.component, &{&1.version, &1.available_since})
       |> Enum.to_list()
 
-    :ets.delete_all_objects(table)
     :ets.insert(table, rows)
+    :ets.insert(table, {:json, encode_latest(table)})
     :ok
+  end
+
+  @doc "The JSON body of `GET /releases`: the newest version of each component."
+  @spec latest_json(:ets.table()) :: binary()
+  def latest_json(table \\ @table) do
+    case :ets.lookup(table, :json) do
+      [{:json, json}] -> json
+      [] -> encode_latest(table)
+    end
+  end
+
+  defp encode_latest(table) do
+    @components
+    |> Map.new(&{&1, component_version(&1, nil, table)})
+    |> JSON.encode!()
   end
 
   @doc "Replaces the stored releases of every component that has one in `rows`."

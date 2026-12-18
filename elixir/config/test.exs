@@ -304,10 +304,10 @@ config :portal, Portal.OSReleases.Sync,
     retry: false
   ]
 
-config :portal, Portal.ComponentVersions,
+config :portal, Portal.ComponentReleases,
   reload_every: false,
   req_opts: [
-    plug: {Req.Test, Portal.ComponentVersions},
+    plug: {Req.Test, Portal.ComponentReleases},
     retry: false
   ],
   versions: [

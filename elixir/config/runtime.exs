@@ -194,8 +194,6 @@ if config_env() == :prod do
     client_id: env_var_to_config!(:github_oauth_client_id),
     client_secret: env_var_to_config!(:github_oauth_client_secret)
 
-  config :portal, Portal.ComponentVersions, github_token: env_var_to_config!(:github_releases_token)
-
   config :portal, Portal.Google.SyncAuthorization,
     client_id: env_var_to_config!(:google_sync_authz_client_id),
     client_secret: env_var_to_config!(:google_sync_authz_client_secret)
@@ -460,7 +458,7 @@ if config_env() == :prod do
     {"30 4 * * *", Portal.OSReleases.Sync},
 
     # Refresh the Firezone component versions every 5 minutes
-    {"*/5 * * * *", Portal.ComponentVersions.Sync},
+    {"*/5 * * * *", Portal.ComponentReleases.Sync},
 
     # Delete expired tokens every 5 minutes
     {"*/5 * * * *", Portal.Workers.DeleteExpiredClientTokens},

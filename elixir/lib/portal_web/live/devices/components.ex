@@ -1,7 +1,7 @@
 defmodule PortalWeb.Devices.Components do
   use PortalWeb, :component_library
   alias PortalWeb.Components.Core
-  alias Portal.ComponentVersions
+  alias Portal.ComponentReleases
   alias PortalWeb.Sites
 
   def actor_show_url(account, actor, return_to \\ nil)
@@ -146,8 +146,8 @@ defmodule PortalWeb.Devices.Components do
     """
   end
 
-  def latest_version(%Portal.Device{type: :gateway}), do: ComponentVersions.gateway_version()
-  def latest_version(device), do: ComponentVersions.client_version(device)
+  def latest_version(%Portal.Device{type: :gateway}), do: ComponentReleases.gateway_version()
+  def latest_version(device), do: ComponentReleases.client_version(device)
 
   attr :account, :any, required: true
   attr :site, :any, default: nil

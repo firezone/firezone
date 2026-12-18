@@ -329,7 +329,7 @@ defmodule Portal.Device do
   # Gateway device helpers
 
   def gateway_outdated?(gateway) do
-    latest_release = Portal.ComponentVersions.gateway_version()
+    latest_release = Portal.ComponentReleases.gateway_version()
     version = gateway.last_seen_version
 
     if version do

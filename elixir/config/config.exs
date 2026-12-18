@@ -516,7 +516,7 @@ config :portal, Portal.Ocsp.Sync, req_opts: []
 config :portal, Portal.OSReleases, reload_every: :timer.minutes(10)
 config :portal, Portal.OSReleases.Sync, req_opts: []
 
-config :portal, Portal.ComponentVersions,
+config :portal, Portal.ComponentReleases,
   versions: [
     apple: "1.5.14",
     android: "1.5.9",

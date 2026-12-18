@@ -12,7 +12,7 @@ defmodule Portal.Policies.Postures.Evaluator do
   holding, which the caller folds into the authorization's expiry.
   """
 
-  alias Portal.{ComponentVersions, Device}
+  alias Portal.{ComponentReleases, Device}
   alias Portal.Policies.Postures
   alias Portal.Policies.Postures.{And, Fields, Leaf, Not, Or}
 
@@ -181,9 +181,9 @@ defmodule Portal.Policies.Postures.Evaluator do
   defp resolve_macro(leaf, _device, _now), do: leaf
 
   defp latest_version(%Device{type: :gateway}, released_before),
-    do: ComponentVersions.component_version(:gateway, released_before)
+    do: ComponentReleases.component_version(:gateway, released_before)
 
-  defp latest_version(device, released_before), do: ComponentVersions.client_version(device, released_before)
+  defp latest_version(device, released_before), do: ComponentReleases.client_version(device, released_before)
 
   defp field_value(:enrolled, row, _device), do: not is_nil(row)
   defp field_value(:os_up_to_date, nil, _device), do: nil

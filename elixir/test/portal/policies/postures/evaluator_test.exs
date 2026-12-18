@@ -456,7 +456,7 @@ defmodule Portal.Policies.Postures.EvaluatorTest do
 
   describe "evaluate/3 macros" do
     test "@latest resolves to the newest Client release for the device's platform" do
-      latest = Portal.ComponentVersions.component_version(:apple)
+      latest = Portal.ComponentReleases.component_version(:apple)
       leaf = leaf("firezone.last_seen_version", "gte", "@latest")
       apple = "macOS/15.6 apple-client/"
 
@@ -465,7 +465,7 @@ defmodule Portal.Policies.Postures.EvaluatorTest do
     end
 
     test "@latest-Nd resolves to the configured release while none are stored" do
-      latest = Portal.ComponentVersions.component_version(:apple)
+      latest = Portal.ComponentReleases.component_version(:apple)
       leaf = leaf("firezone.last_seen_version", "gte", "@latest-7d")
       apple = "macOS/15.6 apple-client/"
 
@@ -474,7 +474,7 @@ defmodule Portal.Policies.Postures.EvaluatorTest do
     end
 
     test "@latest resolves to the headless release for a service account, whatever the user agent" do
-      Portal.Config.put_env_override(:portal, Portal.ComponentVersions,
+      Portal.Config.put_env_override(:portal, Portal.ComponentReleases,
         versions: [apple: "1.0.0", android: "1.0.0", gateway: "1.0.0", gui: "1.0.0", headless: "2.0.0"]
       )
 
@@ -488,7 +488,7 @@ defmodule Portal.Policies.Postures.EvaluatorTest do
     end
 
     test "@latest resolves to the gateway release for a gateway" do
-      Portal.Config.put_env_override(:portal, Portal.ComponentVersions,
+      Portal.Config.put_env_override(:portal, Portal.ComponentReleases,
         versions: [apple: "1.0.0", android: "1.0.0", gateway: "2.0.0", gui: "1.0.0", headless: "1.0.0"]
       )
 
