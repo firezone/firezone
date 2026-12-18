@@ -33,7 +33,7 @@ pub(crate) struct Allocations<RId> {
 
 impl<RId> Allocations<RId>
 where
-    RId: Eq + Hash + fmt::Display + Copy,
+    RId: Eq + Ord + Hash + fmt::Display + Copy,
 {
     pub(crate) fn new(rng: &mut impl Rng) -> Self {
         let mut seed = [0u8; 32];
@@ -223,11 +223,13 @@ where
     /// or below it. Allocations without an RTT measurement are skipped: we
     /// don't know whether they are healthy yet.
     pub(crate) fn sample(&mut self) -> Option<RId> {
-        let candidates = self
+        let mut candidates = self
             .inner
             .iter()
             .filter_map(|(id, a)| Some((*id, a.rtt()?)))
             .collect::<SmallVec<[_; 8]>>();
+        // Make the sample independent of the map's iteration order.
+        candidates.sort_unstable_by_key(|(id, _)| *id);
 
         let rtts = candidates
             .iter()
