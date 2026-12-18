@@ -60,7 +60,7 @@
           """
 
       @unknown default:
-        return "\(self)"
+        return (self as Error as? LocalizedError)?.errorDescription ?? "\(self)"
       }
     }
   }
@@ -171,7 +171,7 @@
         return nil
 
       @unknown default:
-        return "\(self)"
+        return (self as Error as? LocalizedError)?.errorDescription ?? "\(self)"
       }
     }
   }
@@ -193,7 +193,7 @@
         let err = OSSystemExtensionError(code)
         return err.userMessage()
       default:
-        return "\(self)"
+        return (self as Error as? LocalizedError)?.errorDescription ?? "\(self)"
       }
     }
   }
