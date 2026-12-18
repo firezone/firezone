@@ -605,6 +605,7 @@ defmodule PortalWeb.Actors do
 
   def handle_event("enable", %{"id" => id}, socket) do
     with {:ok, actor} <- Database.get_actor(id, socket.assigns.subject),
+         :ok <- ensure_not_self(actor, socket.assigns.subject),
          :ok <- Portal.Billing.check_actor_enable_limits(socket.assigns.account, actor) do
       case actor
            |> change()
@@ -627,6 +628,9 @@ defmodule PortalWeb.Actors do
 
       {:error, :unauthorized} ->
         {:noreply, put_flash(socket, :error, "You are not authorized to enable this actor")}
+
+      {:error, :self_operation} ->
+        {:noreply, put_flash(socket, :error, "You cannot enable yourself")}
 
       {:error, :users_limit_reached} ->
         {:noreply, put_flash(socket, :error, "User limit reached for your account")}
