@@ -105,6 +105,7 @@ defmodule Portal.Elastic.SyncTest do
       assert action == %{"create" => %{"_index" => "logs-firezone-default", "_id" => log.log_id}}
       assert document["stream"] == "session"
       assert document["firezone"]["log_id"] == log.log_id
+
       assert document["@timestamp"] ==
                log.timestamp |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601()
 
@@ -142,14 +143,15 @@ defmodule Portal.Elastic.SyncTest do
             seq: fragment("nextval('flow_logs_seq_seq')"),
             flow_end: ^flow_end,
             last_packet: ^flow_end,
-            outers: ^[
-              %FlowLog.Outer{
-                src_ip: "203.0.113.10",
-                src_port: 51_820,
-                dst_ip: "198.51.100.5",
-                dst_port: 51_820
-              }
-            ],
+            outers:
+              ^[
+                %FlowLog.Outer{
+                  src_ip: "203.0.113.10",
+                  src_port: 51_820,
+                  dst_ip: "198.51.100.5",
+                  dst_port: 51_820
+                }
+              ],
             rx_packets: 1,
             tx_packets: 1,
             rx_bytes: 1,
@@ -208,7 +210,10 @@ defmodule Portal.Elastic.SyncTest do
             %{
               "create" => %{
                 "status" => 429,
-                "error" => %{"type" => "es_rejected_execution_exception", "reason" => "queue full"}
+                "error" => %{
+                  "type" => "es_rejected_execution_exception",
+                  "reason" => "queue full"
+                }
               }
             }
           ]
@@ -238,7 +243,8 @@ defmodule Portal.Elastic.SyncTest do
 
       log_output =
         capture_log_for_sink(sink, [level: :error], fn ->
-          assert :ok = perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+          assert :ok =
+                   perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
         end)
 
       assert log_output =~ "Log sink event cannot be delivered, halting stream"
@@ -275,7 +281,8 @@ defmodule Portal.Elastic.SyncTest do
       stub_with_poison(self(), "document_parsing_exception")
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert :ok = perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+        assert :ok =
+                 perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
       end)
 
       refute_receive {:rollover, _path}
@@ -290,7 +297,8 @@ defmodule Portal.Elastic.SyncTest do
 
       log_output =
         capture_log_for_sink(sink, [level: :error], fn ->
-          assert :ok = perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+          assert :ok =
+                   perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
         end)
 
       refute Fixture.logged_lines(log_output, sink.id) =~ "cannot be delivered"
@@ -346,7 +354,8 @@ defmodule Portal.Elastic.SyncTest do
       end)
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert :ok = perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+        assert :ok =
+                 perform_job(Elastic.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
       end)
 
       assert_receive {:rollover, _path}
@@ -379,7 +388,8 @@ defmodule Portal.Elastic.SyncTest do
       session_log_fixture(account: account)
       other_account = account_fixture(features: %{log_sinks: true})
 
-      assert :ok = perform_job(Elastic.Sync, %{account_id: other_account.id, log_sink_id: sink.id})
+      assert :ok =
+               perform_job(Elastic.Sync, %{account_id: other_account.id, log_sink_id: sink.id})
 
       refute_receive {:bulk, _conn, _lines}
       assert Repo.all(LogSinkCursor) == []
@@ -395,7 +405,11 @@ defmodule Portal.Elastic.SyncTest do
 
       assert {:ok, :scheduled} = perform_job(Elastic.Scheduler, %{})
 
-      assert_enqueued(worker: Elastic.Sync, args: %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_enqueued(
+        worker: Elastic.Sync,
+        args: %{account_id: sink.account_id, log_sink_id: sink.id}
+      )
+
       refute_enqueued(worker: Elastic.Sync, args: %{log_sink_id: disabled_sink.id})
       refute_enqueued(worker: Elastic.Sync, args: %{log_sink_id: feature_off_sink.id})
     end
@@ -449,5 +463,4 @@ defmodule Portal.Elastic.SyncTest do
       end
     end)
   end
-
 end

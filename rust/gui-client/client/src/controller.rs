@@ -7,7 +7,7 @@ use crate::{
         AdvancedSettings, AdvancedSettingsPatch, ControlPlane, DeveloperSettings,
         DeveloperSettingsViewModel, GeneralSettings, MdmSettings, SignInSettings,
     },
-    updates, uptime,
+    uptime,
     view::{ClientSettingsForm, SessionViewModel},
 };
 use anyhow::{Context, ErrorExt as _, Result, anyhow, bail};
@@ -31,6 +31,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use url::Url;
 
+mod last_version;
 mod ran_before;
 
 /// How long to wait for the tunnel service to confirm a graceful disconnect when quitting before we quit anyway.
@@ -54,15 +55,12 @@ pub struct Controller<I: GuiIntegration> {
     ipc_rx: ipc::ClientRead<service::ServerMsg>,
     integration: I,
     log_filter_reloader: FilterReloadHandle,
-    /// A release that's ready to download
-    release: Option<updates::Release>,
     ctrl_rx: ReceiverStream<ControllerRequest>,
     status: Status,
     /// Who the portal said we are in the current session's `init`.
     connected_as: Option<ConnectedAs>,
     quit_timeout: Option<Pin<Box<tokio::time::Sleep>>>,
     telemetry_allowed: bool,
-    updates_rx: Option<ReceiverStream<Option<updates::Release>>>,
     uptime: uptime::Tracker,
 
     gui_ipc_clients: BoxStream<
@@ -105,9 +103,6 @@ pub trait GuiIntegration {
     fn open_tray_menu(&self) -> Result<()>;
     fn close_tray_menu(&self) -> Result<()>;
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()>;
-
-    /// Shows a notification about a new release, opening its download URL on click where the platform supports it.
-    fn show_update_notification(&self, release: updates::Release) -> Result<()>;
 
     fn save_general_settings(&self, settings: &GeneralSettings)
     -> impl Future<Output = Result<()>>;
@@ -194,7 +189,6 @@ impl Status {
 enum EventloopTick {
     IpcMsg(Option<Result<service::ServerMsg>>),
     ControllerRequest(Option<ControllerRequest>),
-    UpdateNotification(Option<updates::Release>),
     NewInstanceLaunched(
         Option<
             Result<(
@@ -227,7 +221,6 @@ impl<I: GuiIntegration> Controller<I> {
         legacy_advanced_settings_path: PathBuf,
         log_filter_reloader: FilterReloadHandle,
         telemetry_allowed: bool,
-        updates_rx: mpsc::Receiver<Option<updates::Release>>,
         gui_ipc: ipc::Server,
     ) -> Result<()> {
         tracing::debug!("Starting new instance of `Controller`");
@@ -254,11 +247,6 @@ impl<I: GuiIntegration> Controller<I> {
         {
             tracing::warn!("Failed to apply start-on-login policy: {e:#}");
         }
-
-        let updates_rx = match mdm_settings.check_for_updates {
-            Some(true) | None => Some(ReceiverStream::new(updates_rx)),
-            Some(false) => None,
-        };
 
         telemetry::set_firezone_id(firezone_id);
 
@@ -309,13 +297,11 @@ impl<I: GuiIntegration> Controller<I> {
             ipc_rx,
             integration,
             log_filter_reloader,
-            release: None,
             ctrl_rx: ReceiverStream::new(ctrl_rx),
             status: Default::default(),
             connected_as: None,
             quit_timeout: None,
             telemetry_allowed,
-            updates_rx,
             uptime: Default::default(),
             gui_ipc_clients: stream::unfold(gui_ipc, |mut gui_ipc| async move {
                 let result = gui_ipc
@@ -340,6 +326,7 @@ impl<I: GuiIntegration> Controller<I> {
     }
 
     pub async fn main_loop(mut self) -> Result<()> {
+        self.notify_if_updated().await?;
         self.maybe_start_session().await?;
         self.update_telemetry_context().await?;
         self.notify_device_trust_changed()?;
@@ -369,9 +356,6 @@ impl<I: GuiIntegration> Controller<I> {
                 EventloopTick::ControllerRequest(None) => {
                     tracing::warn!("Controller channel closed, breaking main loop");
                     break;
-                }
-                EventloopTick::UpdateNotification(notification) => {
-                    self.handle_update_notification(notification)?
                 }
                 EventloopTick::NewInstanceLaunched(None) => {
                     return Err(anyhow!("GUI IPC socket closed"));
@@ -460,12 +444,6 @@ impl<I: GuiIntegration> Controller<I> {
                 return Poll::Ready(EventloopTick::NewInstanceLaunched(new_instance));
             }
 
-            if let Some(Poll::Ready(Some(notification))) =
-                self.updates_rx.as_mut().map(|rx| rx.poll_next_unpin(cx))
-            {
-                return Poll::Ready(EventloopTick::UpdateNotification(notification));
-            }
-
             Poll::Pending
         })
         .await
@@ -545,7 +523,7 @@ impl<I: GuiIntegration> Controller<I> {
             AdvancedSettingsPatch {
                 auth_url: self.mdm_settings.auth_url.is_none().then_some(auth_url),
                 api_url: self.mdm_settings.api_url.is_none().then_some(api_url),
-                log_filter: None,
+                ..Default::default()
             }
         } else {
             AdvancedSettingsPatch::default()
@@ -597,6 +575,10 @@ impl<I: GuiIntegration> Controller<I> {
                         auth_url: Some(defaults.auth_url),
                         api_url: Some(defaults.api_url),
                         log_filter: None,
+                        #[cfg(target_os = "windows")]
+                        install_updates: Some(defaults.install_updates),
+                        #[cfg(not(target_os = "windows"))]
+                        install_updates: None,
                     },
                 )
                 .await?;
@@ -906,6 +888,9 @@ impl<I: GuiIntegration> Controller<I> {
                 return Ok(ControlFlow::Break(()));
             }
             service::ServerMsg::Hello { .. } => {}
+            service::ServerMsg::UpdateDownloaded(version) => {
+                self.notify_update_downloaded(version).await?;
+            }
             service::ServerMsg::AdvancedSettingsApplied(Ok(new)) => {
                 self.advanced_settings = new;
                 if let Err(e) = self
@@ -1157,18 +1142,47 @@ impl<I: GuiIntegration> Controller<I> {
         }
     }
 
-    /// Set (or clear) update notification
-    fn handle_update_notification(&mut self, release: Option<updates::Release>) -> Result<()> {
-        let Some(release) = release else {
-            self.release = None;
-            self.refresh_ui_state();
-            return Ok(());
+    async fn notify_if_updated(&mut self) -> Result<()> {
+        let ours = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
+        let path = match last_version::path("last_version.txt") {
+            Ok(path) => path,
+            Err(e) => {
+                tracing::warn!("Failed to find the version that ran last: {e:#}");
+                return Ok(());
+            }
         };
 
-        self.release = Some(release.clone());
-        self.refresh_ui_state();
+        if last_version::replace(&path, &ours)
+            .await
+            .is_some_and(|last| last < ours)
+        {
+            self.integration.show_notification(
+                "Firezone updated",
+                format!("Firezone was updated to {ours}."),
+            )?;
+        }
 
-        self.integration.show_update_notification(release)?;
+        Ok(())
+    }
+
+    async fn notify_update_downloaded(&mut self, version: semver::Version) -> Result<()> {
+        let path = match last_version::path("notified_update.txt") {
+            Ok(path) => path,
+            Err(e) => {
+                tracing::warn!("Failed to find the update the user was told about: {e:#}");
+                return Ok(());
+            }
+        };
+
+        if last_version::replace(&path, &version).await.as_ref() == Some(&version) {
+            tracing::debug!(%version, "Already told the user about this update");
+            return Ok(());
+        }
+
+        self.integration.show_notification(
+            "Firezone update ready",
+            format!("Firezone will be updated to {version} when you next restart your computer."),
+        )?;
 
         Ok(())
     }
@@ -1257,7 +1271,6 @@ impl<I: GuiIntegration> Controller<I> {
 
         self.integration.set_tray_menu(system_tray::AppState {
             connlib,
-            release: self.release.clone(),
             hide_admin_portal_menu_item: self
                 .mdm_settings
                 .hide_admin_portal_menu_item
@@ -2269,32 +2282,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shows_update_notification() {
-        let _guard = logging::test("debug");
-        let mut test_controller = Controller::start_for_test();
-        let mut mock_tunnel = test_controller.tunnel_service_ipc_accept().await;
-        mock_tunnel.send_hello().await;
-
-        let release = updates::Release {
-            download_url: Url::parse(
-                "https://www.firezone.dev/dl/firezone-client-gui-windows/1.99.0/x86_64",
-            )
-            .unwrap(),
-            version: semver::Version::new(1, 99, 0),
-        };
-        test_controller
-            .updates_tx
-            .send(Some(release.clone()))
-            .await
-            .unwrap();
-
-        let shown = test_controller
-            .wait_integration(|i| i.update_notifications.first().cloned())
-            .await;
-        assert_eq!(shown, release);
-    }
-
-    #[tokio::test]
     async fn shows_offline_gateway_notification() {
         let _guard = logging::test("debug");
         let mut test_controller = Controller::start_for_test();
@@ -2876,6 +2863,8 @@ mod tests {
             api_url: Url::parse("wss://canned.api.example.com/").unwrap(),
             log_filter: "trace".to_owned(),
             additional_host_candidates: Vec::default(),
+            #[cfg(target_os = "windows")]
+            install_updates: true,
         }
     }
 
@@ -2883,7 +2872,6 @@ mod tests {
         join_handle: tokio::task::JoinHandle<Result<()>>,
         tunnel_server: ipc::Server,
         ctrl_tx: mpsc::Sender<ControllerRequest>,
-        updates_tx: mpsc::Sender<Option<updates::Release>>,
         integration: Arc<Mutex<MockIntegration>>,
         gui_id: u32,
         legacy_advanced_settings_path: PathBuf,
@@ -2982,7 +2970,6 @@ mod tests {
         tray_icons: Vec<system_tray::Icon>,
         tray_states: Vec<system_tray::AppState>,
         notifications: Vec<(String, String)>,
-        update_notifications: Vec<updates::Release>,
         window_visibilities: Vec<bool>,
         shown_overview_page: Vec<SessionViewModel>,
         shown_settings_page: Vec<(MdmSettings, GeneralSettings, AdvancedSettings)>,
@@ -3077,12 +3064,6 @@ mod tests {
             body: impl Into<String>,
         ) -> Result<()> {
             self.lock().notifications.push((title.into(), body.into()));
-
-            Ok(())
-        }
-
-        fn show_update_notification(&self, release: updates::Release) -> Result<()> {
-            self.lock().update_notifications.push(release);
 
             Ok(())
         }
@@ -3302,7 +3283,6 @@ mod tests {
             let legacy_advanced_settings_path = settings_dir.path().join("advanced_settings.json");
 
             let (ctrl_tx, ctrl_rx) = mpsc::channel(16);
-            let (updates_tx, updates_rx) = mpsc::channel(16);
             let (_, log_filter_reloader) = logging::try_filter::<()>("debug").unwrap();
             let integration = Arc::new(Mutex::new(MockIntegration::default()));
 
@@ -3315,7 +3295,6 @@ mod tests {
                 legacy_advanced_settings_path.clone(),
                 log_filter_reloader,
                 false,
-                updates_rx,
                 gui_ipc_server,
             ));
 
@@ -3324,7 +3303,6 @@ mod tests {
                 integration,
                 tunnel_server: tunnel_ipc_server,
                 ctrl_tx,
-                updates_tx,
                 gui_id,
                 legacy_advanced_settings_path,
                 _settings_dir: settings_dir,

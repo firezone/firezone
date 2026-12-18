@@ -35,8 +35,7 @@ defmodule Portal.Sentinel.APIClient do
   @impl true
   def encode_event(_sink, stream, {time, event}) do
     JSON.encode!(%{
-      "TimeGenerated" =>
-        time |> Kernel.*(1000) |> round() |> DateTime.from_unix!(:millisecond),
+      "TimeGenerated" => time |> Kernel.*(1000) |> round() |> DateTime.from_unix!(:millisecond),
       "Message" => "firezone #{stream} #{event.log_id}",
       "Stream" => "#{stream}",
       "Firezone" => event
@@ -197,8 +196,7 @@ defmodule Portal.Sentinel.APIClient do
 
           {:ok,
            %{
-             "client_assertion_type" =>
-               "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+             "client_assertion_type" => "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
              "client_assertion" => assertion
            }}
         rescue

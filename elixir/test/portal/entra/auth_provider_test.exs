@@ -49,7 +49,10 @@ defmodule Portal.Entra.AuthProviderTest do
       for tenant_ids <- [[], nil] do
         changeset =
           %AuthProvider{account_id: account.id}
-          |> Ecto.Changeset.cast(%{tenant_ids: tenant_ids, is_verified: true}, [:tenant_ids, :is_verified])
+          |> Ecto.Changeset.cast(%{tenant_ids: tenant_ids, is_verified: true}, [
+            :tenant_ids,
+            :is_verified
+          ])
           |> AuthProvider.changeset()
 
         refute changeset.valid?
@@ -60,9 +63,13 @@ defmodule Portal.Entra.AuthProviderTest do
     test "persists multiple tenant IDs and removes duplicates", %{account: account} do
       first = Ecto.UUID.generate()
       second = Ecto.UUID.generate()
+
       provider =
         entra_provider_fixture(account: account)
-        |> Ecto.Changeset.cast(%{tenant_ids: [first, second, first], is_verified: true}, [:tenant_ids, :is_verified])
+        |> Ecto.Changeset.cast(%{tenant_ids: [first, second, first], is_verified: true}, [
+          :tenant_ids,
+          :is_verified
+        ])
         |> AuthProvider.changeset()
         |> Repo.update!()
 
@@ -270,10 +277,17 @@ defmodule Portal.Entra.AuthProviderTest do
 
   describe "changeset/1 tenant ID validation" do
     test "rejects values that are not tenant UUIDs" do
-      for tenant_ids <- [["test-tenant"], ["http://169.254.169.254"], "d2b51d74-45ab-481d-87c5-6ad746469ae4"] do
+      for tenant_ids <- [
+            ["test-tenant"],
+            ["http://169.254.169.254"],
+            "d2b51d74-45ab-481d-87c5-6ad746469ae4"
+          ] do
         changeset =
           %AuthProvider{}
-          |> Ecto.Changeset.cast(%{tenant_ids: tenant_ids, is_verified: true}, [:tenant_ids, :is_verified])
+          |> Ecto.Changeset.cast(%{tenant_ids: tenant_ids, is_verified: true}, [
+            :tenant_ids,
+            :is_verified
+          ])
           |> AuthProvider.changeset()
 
         refute changeset.valid?

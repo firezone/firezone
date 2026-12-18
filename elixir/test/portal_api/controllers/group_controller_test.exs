@@ -23,6 +23,7 @@ defmodule PortalAPI.GroupControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/groups")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -193,6 +194,7 @@ defmodule PortalAPI.GroupControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       group = group_fixture(account: account)
       conn = get(conn, "/groups/#{group.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -305,6 +307,7 @@ defmodule PortalAPI.GroupControllerTest do
   describe "create/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = post(conn, "/groups", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -378,6 +381,7 @@ defmodule PortalAPI.GroupControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       group = group_fixture(account: account)
       conn = put(conn, "/groups/#{group.id}", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -408,7 +412,11 @@ defmodule PortalAPI.GroupControllerTest do
         |> put_req_header("content-type", "application/json")
         |> put("/groups/#{group.id}", group: %{"name" => "New Name"})
 
-      assert %{"type" => "about:blank", "status" => 403, "detail" => "Cannot update a synced Group"} =
+      assert %{
+               "type" => "about:blank",
+               "status" => 403,
+               "detail" => "Cannot update a synced Group"
+             } =
                json_response(conn, 403)
     end
 
@@ -510,6 +518,7 @@ defmodule PortalAPI.GroupControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       group = group_fixture(account: account)
       conn = delete(conn, "/groups/#{group.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

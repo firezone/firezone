@@ -12,7 +12,6 @@ use crate::{
         self, AdvancedSettings, DeveloperSettings, DeveloperSettingsViewModel, GeneralSettings,
         GeneralSettingsViewModel, LogFilterViewModel, MdmSettings, SignInSettings,
     },
-    updates,
     view::{
         DeveloperSettingsChanged, GeneralSettingsChanged, LogFilterChanged, LogsRecounted,
         SessionChanged, SessionViewModel, X509CertificateChanged,
@@ -180,17 +179,7 @@ impl GuiIntegration for TauriIntegration {
     }
 
     fn show_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<()> {
-        spawn_notification(title.into(), body.into(), None);
-
-        Ok(())
-    }
-
-    fn show_update_notification(&self, release: updates::Release) -> Result<()> {
-        spawn_notification(
-            format!("Firezone {} available for download", release.version),
-            "Click here to download the new version".to_owned(),
-            Some(release.download_url),
-        );
+        spawn_notification(title.into(), body.into());
 
         Ok(())
     }
@@ -261,7 +250,6 @@ impl GuiIntegration for TauriIntegration {
 
 pub struct RunConfig {
     pub inject_faults: bool,
-    pub debug_update_check: bool,
     pub smoke_test: bool,
     pub no_deep_links: bool,
     pub telemetry_allowed: bool,
@@ -273,15 +261,29 @@ pub struct RunConfig {
 ///
 /// Notifications are fire-and-forget: failures are only logged because
 /// there is nothing the caller could do about them.
-fn spawn_notification(title: String, body: String, open_url: Option<url::Url>) {
+fn spawn_notification(title: String, body: String) {
     let app_id = os::notification_app_id();
 
     tokio::spawn(async move {
-        match desktop_notifications::show(&app_id, &title, &body, open_url.as_ref()).await {
+        match desktop_notifications::show(&app_id, &title, &body, None).await {
             Ok(()) => tracing::debug!(%title, %body, "Showed notification"),
             Err(e) => tracing::debug!(%title, "Failed to show notification: {e:#}"),
         }
     });
+}
+
+/// Deletes the file where previous versions persisted the last version we notified about.
+// TODO: Remove this after a few releases.
+async fn delete_legacy_version_file() {
+    let Some(path) = known_dirs::session().map(|dir| dir.join("latest_version_seen.txt")) else {
+        return;
+    };
+
+    match tokio::fs::remove_file(&path).await {
+        Ok(()) => tracing::debug!(path = %path.display(), "Deleted legacy version file"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::debug!("Failed to delete legacy version file: {e}"),
+    }
 }
 
 /// Runs the Tauri GUI and returns on exit or unrecoverable error
@@ -313,14 +315,7 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             .await
             .context("Never received ready event from Tauri")?;
 
-        let (updates_tx, updates_rx) = mpsc::channel(1);
-
-        // The checker always runs; the controller enforces the `checkForUpdates`
-        // MDM policy once it receives the authoritative settings over IPC.
-        tokio::spawn(async move {
-            let Err(error) = updates::checker_task(updates_tx, config.debug_update_check).await;
-            tracing::error!("Error in updates::checker_task: {error:#}");
-        });
+        tokio::spawn(delete_legacy_version_file());
 
         if config.smoke_test {
             let ctlr_tx = ctlr_tx.clone();
@@ -402,7 +397,6 @@ pub fn run(rt: &Runtime, config: RunConfig, reloader: logging::FilterReloadHandl
             legacy_advanced_settings_path,
             reloader,
             config.telemetry_allowed,
-            updates_rx,
             gui_ipc,
         ));
 
@@ -573,6 +567,28 @@ fn handle_system_tray_event(app: &tauri::AppHandle, event: system_tray::Event) -
         .req_tx
         .try_send(ControllerRequest::SystemTrayMenu(event))?;
     Ok(())
+}
+
+/// Whether Windows Installer is running, e.g. while it updates Firezone.
+pub fn is_installer_running() -> bool {
+    os::is_installer_running()
+}
+
+/// Tells the user that Firezone is being updated.
+///
+/// Resolves once Windows has the toast, so we can exit right after.
+pub async fn notify_updating() {
+    match desktop_notifications::show(
+        &os::notification_app_id(),
+        "Updating Firezone",
+        "Firezone is being updated. Start it again in a minute.",
+        None,
+    )
+    .await
+    {
+        Ok(()) => tracing::debug!("Showed update notification"),
+        Err(e) => tracing::warn!("Failed to show update notification: {e:#}"),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -168,7 +168,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
         conn =
           post(conn, ~p"/#{account.id}/sign_in/email_otp/#{provider.id}", %{
             "email" => %{"email" => actor.email}
-        })
+          })
 
         assert flash(conn, :error) == nil
         assert_received {:email, email}
@@ -182,6 +182,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       assert flash(rate_limited_conn, :error) ==
                "You're attempting to do that too quickly. Wait a few minutes and try again."
+
       refute_received {:email, _}
 
       for _ <- 1..3 do
@@ -200,6 +201,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       assert rate_limited_conn.status == unknown_email_conn.status
       assert flash(rate_limited_conn, :error) == flash(unknown_email_conn, :error)
+
       assert redirected_to(rate_limited_conn) =~
                ~p"/#{account.id}/sign_in/email_otp/#{provider.id}"
 
@@ -224,7 +226,11 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       [local, domain] = String.split(actor.email, "@")
 
-      for email <- [actor.email, String.upcase(actor.email), local <> "@" <> String.upcase(domain)] do
+      for email <- [
+            actor.email,
+            String.upcase(actor.email),
+            local <> "@" <> String.upcase(domain)
+          ] do
         conn =
           post(conn, ~p"/#{account.id}/sign_in/email_otp/#{provider.id}", %{
             "email" => %{"email" => email}
@@ -635,7 +641,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects GUI client sign-in when provider context is portal_only", %{
@@ -676,7 +684,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects headless client sign-in when provider context is portal_only", %{
@@ -715,7 +725,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects verification when its context differs from the initiated sign-in", %{
@@ -749,7 +761,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "successfully authenticates admin user in browser context", %{

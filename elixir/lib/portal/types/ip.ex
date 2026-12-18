@@ -19,8 +19,12 @@ defmodule Portal.Types.IP do
 
   def equal?(left, right), do: left == right
 
-  def cast(tuple) when tuple_size(tuple) == 4, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
-  def cast(tuple) when tuple_size(tuple) == 8, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+  def cast(tuple) when tuple_size(tuple) == 4,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
+  def cast(tuple) when tuple_size(tuple) == 8,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
   def cast(%Postgrex.INET{} = inet), do: {:ok, normalize(inet)}
 
   def cast(binary) when is_binary(binary) do
@@ -35,8 +39,13 @@ defmodule Portal.Types.IP do
   def cast(_), do: :error
 
   def dump(%Postgrex.INET{} = inet), do: {:ok, normalize(inet)}
-  def dump(tuple) when tuple_size(tuple) == 4, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
-  def dump(tuple) when tuple_size(tuple) == 8, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
+  def dump(tuple) when tuple_size(tuple) == 4,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
+  def dump(tuple) when tuple_size(tuple) == 8,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
   def dump(_), do: :error
 
   def load(%Postgrex.INET{} = inet), do: {:ok, normalize(inet)}
@@ -68,7 +77,9 @@ defmodule Portal.Types.IP do
     end
   end
 
-  defp normalize(%Postgrex.INET{address: {0, 0, 0, 0, 0, 0xFFFF, _, _} = address, netmask: netmask} = inet)
+  defp normalize(
+         %Postgrex.INET{address: {0, 0, 0, 0, 0, 0xFFFF, _, _} = address, netmask: netmask} = inet
+       )
        when netmask in [nil, 128] do
     %{inet | address: unmap(address), netmask: nil}
   end

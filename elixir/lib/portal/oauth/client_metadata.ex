@@ -220,8 +220,11 @@ defmodule Portal.OAuth.ClientMetadata do
   defp valid_jwks_uri?(value) when is_binary(value) do
     case URI.new(value) do
       {:ok, %URI{scheme: "https", host: host, port: port, userinfo: nil, fragment: nil}}
-      when is_binary(host) and host != "" and port in 1..65_535 -> true
-      _ -> false
+      when is_binary(host) and host != "" and port in 1..65_535 ->
+        true
+
+      _ ->
+        false
     end
   end
 
@@ -253,7 +256,8 @@ defmodule Portal.OAuth.ClientMetadata do
           private_use_scheme -> private_use_scheme not in @script_schemes
         end
 
-      _other -> false
+      _other ->
+        false
     end
   end
 

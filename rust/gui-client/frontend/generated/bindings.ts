@@ -131,7 +131,7 @@ auth_url?: string | null;
 /**
  * Only used for [`ControlPlane::Custom`].
  */
-api_url?: string | null }
+api_url?: string | null; install_updates?: boolean | null }
 /**
  * The control plane a client signs in to: a Firezone Cloud deployment, or [`ControlPlane::Custom`] for any other URLs.
  */
@@ -142,6 +142,10 @@ export type Error = string
 export type FileCount = { bytes: number; files: number }
 export type GeneralSettingsChanged = GeneralSettingsViewModel
 export type GeneralSettingsViewModel = { start_minimized: boolean; start_on_login: boolean; start_on_login_is_managed: boolean; connect_on_start: boolean; connect_on_start_is_managed: boolean; account_slug: string; account_slug_is_managed: boolean; control_plane: ControlPlane; auth_url: string; auth_url_is_managed: boolean; api_url: string; api_url_is_managed: boolean;
+/**
+ * [`None`] where the Client does not install updates itself.
+ */
+install_updates: boolean | null; install_updates_is_managed: boolean;
 /**
  * What the auth URL field shows when [`ControlPlane::Custom`] is picked: the last saved custom URL, or else `auth_url`.
  */

@@ -61,7 +61,11 @@ defmodule PortalAPI.Integrations.YC.WebhookController do
     send_resp(conn, 401, "Unauthorized")
   end
 
-  defp redeem(conn, %{"id" => redemption_id, "deal_id" => @current_batch_deal_id} = payload, request)
+  defp redeem(
+         conn,
+         %{"id" => redemption_id, "deal_id" => @current_batch_deal_id} = payload,
+         request
+       )
        when is_integer(redemption_id) do
     if current_batch?(payload) do
       redeem_deal(conn, @current_batch_deal_id, redemption_id, payload, request)
@@ -125,7 +129,10 @@ defmodule PortalAPI.Integrations.YC.WebhookController do
 
   # YC writes batches as "W26" or "Winter 2026". Spring is "X26" or "Sp26".
   defp batch_ends_on(batch) do
-    case Regex.run(~r/^(Winter|Spring|Summer|Fall|Sp|W|X|S|F) ?(\d{4}|\d{2})$/, String.trim(batch)) do
+    case Regex.run(
+           ~r/^(Winter|Spring|Summer|Fall|Sp|W|X|S|F) ?(\d{4}|\d{2})$/,
+           String.trim(batch)
+         ) do
       [_batch, season, year] ->
         year = String.to_integer(year)
         year = if year < 100, do: 2000 + year, else: year

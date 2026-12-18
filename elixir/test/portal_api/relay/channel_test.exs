@@ -112,7 +112,7 @@ defmodule PortalAPI.Relay.ChannelTest do
         |> subscribe_and_join(PortalAPI.Relay.Channel, "relay", %{
           stamp_secret: relay.stamp_secret,
           turn_account_validation: true
-      })
+        })
 
       assert_push "init", %{account_ids: account_ids}
       assert account.id in account_ids
@@ -139,7 +139,11 @@ defmodule PortalAPI.Relay.ChannelTest do
         on_update(
           1,
           %{"id" => account_id, "is_disabled" => false, "limits" => %{}},
-          %{"id" => account_id, "is_disabled" => false, "limits" => %{"relay_throughput_mbps" => 10}}
+          %{
+            "id" => account_id,
+            "is_disabled" => false,
+            "limits" => %{"relay_throughput_mbps" => 10}
+          }
         )
 
       assert_push "account_added", %{account_id: ^account_id, throughput_limit_bps: 10_000_000}
@@ -147,8 +151,16 @@ defmodule PortalAPI.Relay.ChannelTest do
       :ok =
         on_update(
           2,
-          %{"id" => account_id, "is_disabled" => false, "limits" => %{"relay_throughput_mbps" => 10}},
-          %{"id" => account_id, "is_disabled" => false, "limits" => %{"relay_throughput_mbps" => 0}}
+          %{
+            "id" => account_id,
+            "is_disabled" => false,
+            "limits" => %{"relay_throughput_mbps" => 10}
+          },
+          %{
+            "id" => account_id,
+            "is_disabled" => false,
+            "limits" => %{"relay_throughput_mbps" => 0}
+          }
         )
 
       assert_push "account_added", %{account_id: ^account_id, throughput_limit_bps: nil}
@@ -156,7 +168,16 @@ defmodule PortalAPI.Relay.ChannelTest do
 
     test "includes derived allocation limits of limited accounts in init" do
       assert_push "init", %{}
-      limited = account_fixture(limits: %{users_count: 100, monthly_active_users_count: nil, connected_devices_per_actor: 5})
+
+      limited =
+        account_fixture(
+          limits: %{
+            users_count: 100,
+            monthly_active_users_count: nil,
+            connected_devices_per_actor: 5
+          }
+        )
+
       unlimited = account_fixture(limits: %{connected_devices_per_actor: nil})
       join_capable_relay()
 
@@ -167,8 +188,16 @@ defmodule PortalAPI.Relay.ChannelTest do
 
     test "includes one allocation per add-on service account in init" do
       assert_push "init", %{}
-      account = account_fixture(limits: %{monthly_active_users_count: 100,
-        connected_devices_per_actor: 10, adhoc_service_accounts_count: 10_000})
+
+      account =
+        account_fixture(
+          limits: %{
+            monthly_active_users_count: 100,
+            connected_devices_per_actor: 10,
+            adhoc_service_accounts_count: 10_000
+          }
+        )
+
       join_capable_relay()
 
       assert_push "init", %{allocation_limits: allocation_limits}
@@ -180,8 +209,13 @@ defmodule PortalAPI.Relay.ChannelTest do
       join_capable_relay()
       assert_push "init", %{account_ids: _account_ids}
       account_id = "00000000-0000-0000-0000-000000000008"
-      limits = %{"monthly_active_users_count" => 100, "connected_devices_per_actor" => 10,
-        "adhoc_service_accounts_count" => 0}
+
+      limits = %{
+        "monthly_active_users_count" => 100,
+        "connected_devices_per_actor" => 10,
+        "adhoc_service_accounts_count" => 0
+      }
+
       added = %{limits | "adhoc_service_accounts_count" => 10_000}
       unlimited = %{limits | "adhoc_service_accounts_count" => nil}
 
@@ -190,9 +224,12 @@ defmodule PortalAPI.Relay.ChannelTest do
             {2, added, limits, 2040},
             {3, limits, unlimited, nil}
           ] do
-        assert :ok == on_update(lsn,
-          %{"id" => account_id, "is_disabled" => false, "limits" => old_limits},
-          %{"id" => account_id, "is_disabled" => false, "limits" => new_limits})
+        assert :ok ==
+                 on_update(
+                   lsn,
+                   %{"id" => account_id, "is_disabled" => false, "limits" => old_limits},
+                   %{"id" => account_id, "is_disabled" => false, "limits" => new_limits}
+                 )
 
         assert_push "account_added", %{account_id: ^account_id, allocation_limit: ^expected}
       end
@@ -203,7 +240,13 @@ defmodule PortalAPI.Relay.ChannelTest do
       join_capable_relay()
       assert_push "init", %{account_ids: _account_ids}
       account_id = "00000000-0000-0000-0000-000000000005"
-      initial = %{"users_count" => 1000, "monthly_active_users_count" => 100, "connected_devices_per_actor" => 10}
+
+      initial = %{
+        "users_count" => 1000,
+        "monthly_active_users_count" => 100,
+        "connected_devices_per_actor" => 10
+      }
+
       increased = %{initial | "monthly_active_users_count" => 200}
       unlimited = %{initial | "connected_devices_per_actor" => nil}
 
@@ -213,9 +256,12 @@ defmodule PortalAPI.Relay.ChannelTest do
             {3, initial, unlimited, nil},
             {4, unlimited, initial, 2040}
           ] do
-        assert :ok == on_update(lsn,
-          %{"id" => account_id, "is_disabled" => false, "limits" => old_limits},
-          %{"id" => account_id, "is_disabled" => false, "limits" => new_limits})
+        assert :ok ==
+                 on_update(
+                   lsn,
+                   %{"id" => account_id, "is_disabled" => false, "limits" => old_limits},
+                   %{"id" => account_id, "is_disabled" => false, "limits" => new_limits}
+                 )
 
         assert_push "account_added", %{account_id: ^account_id, allocation_limit: ^expected}
       end
@@ -262,7 +308,10 @@ defmodule PortalAPI.Relay.ChannelTest do
         %{}
         |> Consumer.init_state()
         |> Consumer.on_begin(%Begin{final_lsn: {1, 300}})
-        |> Consumer.on_write(200, :insert, "accounts", nil, %{"id" => added_id, "is_disabled" => false})
+        |> Consumer.on_write(200, :insert, "accounts", nil, %{
+          "id" => added_id,
+          "is_disabled" => false
+        })
 
       state
       |> Consumer.on_begin(%Begin{final_lsn: {1, 400}})

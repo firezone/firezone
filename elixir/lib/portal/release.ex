@@ -22,7 +22,8 @@ defmodule Portal.Release do
 
     # The private ops dashboard's database, when the dashboard is compiled in.
     if Code.ensure_loaded?(PortalOps.Repo) do
-      {:ok, _, _} = Ecto.Migrator.with_repo(PortalOps.Repo, &Ecto.Migrator.run(&1, :up, all: true))
+      {:ok, _, _} =
+        Ecto.Migrator.with_repo(PortalOps.Repo, &Ecto.Migrator.run(&1, :up, all: true))
     end
   end
 

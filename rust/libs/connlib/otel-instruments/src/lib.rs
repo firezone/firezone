@@ -5,9 +5,13 @@
 //! Individual data points are differentiated through attributes instead.
 
 mod dropped_packets;
+mod flow_handshakes;
 mod packet_count;
 
-pub use dropped_packets::{Direction, DropError, DropReason, DroppedPackets, Interface};
+pub use dropped_packets::{
+    Direction, DropReason, DroppedPacket, DroppedPackets, Interface, Transport,
+};
+pub use flow_handshakes::FlowHandshakes;
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
@@ -259,7 +263,6 @@ pub fn uro_first_coalesced_duration() -> Histogram<f64> {
 #[strum(serialize_all = "snake_case")]
 pub enum ResetReason {
     NetworkChanged,
-    ResumedFromSleep,
     RequestedByUser,
     /// The event loop ran so late that the system was likely asleep without telling us.
     EventLoopLate {
@@ -273,7 +276,6 @@ impl fmt::Display for ResetReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NetworkChanged => write!(f, "network changed"),
-            Self::ResumedFromSleep => write!(f, "resumed from sleep"),
             Self::RequestedByUser => write!(f, "requested by user"),
             Self::EventLoopLate { late_by } => write!(f, "event loop ran {late_by:.0?} late"),
             Self::SocketTaken => write!(f, "socket is taken by another device"),
@@ -320,6 +322,45 @@ pub fn dns_lookup_duration() -> Histogram<f64> {
         .with_unit("s")
         .with_boundaries(vec![
             0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
+        ])
+        .build()
+}
+
+/// Time between two answers the DNS cache served for the same name and type, as a fraction of the entry's TTL.
+///
+/// A re-query burst suggests that whatever answer we sent back to the caller was not accepted.
+pub fn dns_cache_requery_interval() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.dns.cache.requery.interval")
+        .with_description("Time since a cached answer was last served, as a fraction of its TTL.")
+        .with_unit("1")
+        .with_boundaries(vec![
+            0.00001, 0.0001, 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0,
+        ])
+        .build()
+}
+
+pub fn dns_resource_record_age() -> Histogram<f64> {
+    connlib_meter()
+        .f64_histogram("connlib.dns.resource.record.age")
+        .with_description("Age of the DNS Resource record used to answer a query locally.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.0, 1.0, 10.0, 60.0, 300.0, 1800.0, 3600.0, 21600.0, 86400.0, 604800.0,
+        ])
+        .build()
+}
+
+pub fn dns_resource_record_count() -> Histogram<u64> {
+    connlib_meter()
+        .u64_histogram("connlib.dns.resource.record.count")
+        .with_description(
+            "Number of records the matched DNS Resource has produced, recorded each time it answers a query locally.",
+        )
+        .with_unit("{record}")
+        .with_boundaries(vec![
+            1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0,
+            10000.0, 25000.0, 50000.0, 100000.0, 250000.0, 500000.0, 1000000.0,
         ])
         .build()
 }

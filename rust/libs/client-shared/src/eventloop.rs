@@ -587,14 +587,14 @@ impl Eventloop {
                 return Err(e);
             }
 
-            if e.any_downcast_ref::<tunnel::UnroutablePacket>()
+            if e.any_downcast_ref::<tunnel::DroppedPacket>()
                 .is_some_and(|e| e.reason() == DropReason::RoutingLoop)
                 && telemetry::feature_flags::fail_on_routing_loop()
             {
                 return Err(e);
             }
 
-            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+            if let Some(u) = e.any_downcast_ref::<tunnel::DroppedPacket>() {
                 tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }

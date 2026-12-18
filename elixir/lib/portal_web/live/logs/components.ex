@@ -146,7 +146,8 @@ defmodule PortalWeb.Logs.Components do
   attr :port, :integer, required: true
 
   def flow_resource_cell(assigns) do
-    assigns = assign(assigns, :endpoint, format_endpoint(assigns.domain || assigns.ip, assigns.port))
+    assigns =
+      assign(assigns, :endpoint, format_endpoint(assigns.domain || assigns.ip, assigns.port))
 
     ~H"""
     <div class="min-w-0">
@@ -452,8 +453,9 @@ defmodule PortalWeb.Logs.Components do
     <span class="hidden lg:inline-flex items-center gap-1.5 whitespace-nowrap">
       <Core.icon name="ri-information-line" class="w-3.5 h-3.5 shrink-0" />
       <span>
-        Log streaming to SIEMs and other destinations can be configured in
-        <Navigation.link navigate={~p"/#{@account}/settings/log_sinks"}>
+        Log streaming to SIEMs and other destinations can be configured in <Navigation.link navigate={
+          ~p"/#{@account}/settings/log_sinks"
+        }>
           log sinks</Navigation.link>.
       </span>
     </span>
@@ -468,15 +470,13 @@ defmodule PortalWeb.Logs.Components do
                        :code.priv_dir(:portal),
                        "static/images/world-map.svg"
                      )
-  @world_map_paths (Path.join(:code.priv_dir(:portal), "static/images/world-map.svg")
-                    |> File.read!()
-                    |> then(fn svg ->
-                      Regex.run(~r{<g id="land"[^>]*>([\s\S]+)</g>}, svg,
-                        capture: :all_but_first
-                      )
-                      |> hd()
-                    end)
-                    |> Phoenix.HTML.raw())
+  @world_map_paths Path.join(:code.priv_dir(:portal), "static/images/world-map.svg")
+                   |> File.read!()
+                   |> then(fn svg ->
+                     Regex.run(~r{<g id="land"[^>]*>([\s\S]+)</g>}, svg, capture: :all_but_first)
+                     |> hd()
+                   end)
+                   |> Phoenix.HTML.raw()
 
   @doc """
   Renders a Natural Earth 110m simplified world map with a highlighted
@@ -533,8 +533,7 @@ defmodule PortalWeb.Logs.Components do
         rel="noopener noreferrer"
         class="flex items-center justify-center gap-1 px-3 py-2 border-t border-border text-[11px] text-body hover:text-brand hover:bg-surface transition-colors"
       >
-        <Core.icon name="ri-external-link-line" class="w-3 h-3" />
-        View on Google Maps
+        <Core.icon name="ri-external-link-line" class="w-3 h-3" /> View on Google Maps
       </a>
     </div>
     """

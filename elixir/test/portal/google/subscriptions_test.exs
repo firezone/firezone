@@ -28,7 +28,10 @@ defmodule Portal.Google.SubscriptionsTest do
       assert directory.webhook_secret
       assert directory.users_channel_id
       assert directory.users_resource_id == "resource-#{directory.users_channel_id}"
-      assert_in_delta DateTime.diff(directory.channel_expires_at, DateTime.utc_now(), :minute), 360, 2
+
+      assert_in_delta DateTime.diff(directory.channel_expires_at, DateTime.utc_now(), :minute),
+                      360,
+                      2
 
       expected_url =
         "https://api.example.com/integrations/google/webhooks?directory_id=#{directory.id}"
@@ -56,6 +59,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 300, :minute)
         )
+
       stub_google()
 
       assert :ok = perform_job(Subscriptions, ensure_args(directory))
@@ -75,6 +79,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 10, :minute)
         )
+
       stub_google()
 
       assert :ok = perform_job(Subscriptions, ensure_args(directory))
@@ -96,6 +101,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 10, :minute)
         )
+
       stub_google()
 
       assert :ok = perform_job(Subscriptions, Map.put(ensure_args(directory), :action, "renew"))
@@ -110,6 +116,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 10, :minute)
         )
+
       stub_google(refuse_stop: ["existing-channel"])
 
       assert :ok = perform_job(Subscriptions, ensure_args(directory))
@@ -162,6 +169,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 300, :minute)
         )
+
       stub_google()
 
       assert :ok = perform_job(Subscriptions, stop_args(directory))
@@ -181,6 +189,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 300, :minute)
         )
+
       stub_google()
 
       args = %{stop_args(directory) | channel_id: "old-channel", resource_id: "old-resource"}
@@ -195,6 +204,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 300, :minute)
         )
+
       stub_google()
       args = %{stop_args(directory) | impersonation_email: "old-admin@example.com"}
 
@@ -214,6 +224,7 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 300, :minute)
         )
+
       stub_google()
       args = stop_args(directory)
       Repo.delete!(directory)
@@ -229,9 +240,11 @@ defmodule Portal.Google.SubscriptionsTest do
           account: account,
           channel_expires_at: DateTime.add(DateTime.utc_now(), 300, :minute)
         )
+
       stub_google(refuse_stop: ["existing-channel"])
 
-      assert {:error, {:stop_channel, _response}} = perform_job(Subscriptions, stop_args(directory))
+      assert {:error, {:stop_channel, _response}} =
+               perform_job(Subscriptions, stop_args(directory))
 
       assert reload(directory).users_channel_id == "existing-channel"
     end

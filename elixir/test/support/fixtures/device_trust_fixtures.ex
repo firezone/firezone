@@ -231,8 +231,8 @@ defmodule Portal.DeviceTrustFixtures do
 
     tbs =
       {:TBSCertList, :v2, algorithm, issuer_name(issuer),
-       utc_time(DateTime.add(now, from_days, :day)),
-       utc_time(DateTime.add(now, to_days, :day)), revoked, extensions}
+       utc_time(DateTime.add(now, from_days, :day)), utc_time(DateTime.add(now, to_days, :day)),
+       revoked, extensions}
 
     signature = :public_key.sign(:public_key.der_encode(:TBSCertList, tbs), :sha256, issuer.key)
 
@@ -270,8 +270,8 @@ defmodule Portal.DeviceTrustFixtures do
       end
 
     {:IssuingDistributionPoint, distribution_point, false,
-     Keyword.get(opts, :only_ca_certs, false), :asn1_NOVALUE,
-     Keyword.get(opts, :indirect, false), false}
+     Keyword.get(opts, :only_ca_certs, false), :asn1_NOVALUE, Keyword.get(opts, :indirect, false),
+     false}
   end
 
   # Taken from the issued certificate rather than rebuilt, so the CRL carries
@@ -371,7 +371,12 @@ defmodule Portal.DeviceTrustFixtures do
     {:Certificate, ca_tbs, _ca_algorithm, _ca_signature} =
       :public_key.der_decode(:Certificate, issuer.cert_der)
 
-    name_hash = ca_tbs |> elem(6) |> then(&:public_key.der_encode(:Name, &1)) |> then(&:crypto.hash(:sha, &1))
+    name_hash =
+      ca_tbs
+      |> elem(6)
+      |> then(&:public_key.der_encode(:Name, &1))
+      |> then(&:crypto.hash(:sha, &1))
+
     key_hash = ca_tbs |> elem(7) |> elem(2) |> then(&:crypto.hash(:sha, &1))
 
     {:CertID, {:CertID_hashAlgorithm, {1, 3, 14, 3, 2, 26}, {:asn1_OPENTYPE, <<5, 0>>}},
@@ -437,7 +442,15 @@ defmodule Portal.DeviceTrustFixtures do
     ]
   end
 
-  defp sign_cert(issuer_rdn, issuer_key, subject_rdn, spki, extensions, {from_days, to_days}, serial \\ nil) do
+  defp sign_cert(
+         issuer_rdn,
+         issuer_key,
+         subject_rdn,
+         spki,
+         extensions,
+         {from_days, to_days},
+         serial \\ nil
+       ) do
     now = DateTime.utc_now()
 
     tbs =

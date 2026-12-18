@@ -35,9 +35,14 @@ defmodule Portal.PresenceTest do
 
       :ok = Presence.Devices.connect(client, Ecto.UUID.generate(), %{site_ids: [site.id]})
 
-      assert [%Portal.Device{id: id}] = Presence.Devices.connected_gateways_in_site(account.id, site.id)
+      assert [%Portal.Device{id: id}] =
+               Presence.Devices.connected_gateways_in_site(account.id, site.id)
+
       assert id == client.id
-      assert Presence.Devices.online_gateway_ids_by_site(account.id) == %{site.id => MapSet.new([client.id])}
+
+      assert Presence.Devices.online_gateway_ids_by_site(account.id) == %{
+               site.id => MapSet.new([client.id])
+             }
     end
 
     test "fetches only a legacy gateway for reuse_connection" do
@@ -50,16 +55,23 @@ defmodule Portal.PresenceTest do
       :ok = Presence.Devices.connect(gateway, Ecto.UUID.generate(), %{site_ids: [site.id]})
 
       assert Presence.Devices.fetch_gateway(account.id, client.id, site.id) == {:error, :offline}
-      assert {:ok, %Portal.Device{id: id}} = Presence.Devices.fetch_gateway(account.id, gateway.id, site.id)
+
+      assert {:ok, %Portal.Device{id: id}} =
+               Presence.Devices.fetch_gateway(account.id, gateway.id, site.id)
+
       assert id == gateway.id
     end
 
-    test "does not fetch a gateway connected on /device/v1 for reuse_connection" do
+    test "does not fetch a gateway connected on /device/v6 for reuse_connection" do
       account = account_fixture()
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
 
-      :ok = Presence.Devices.connect(gateway, Ecto.UUID.generate(), %{site_ids: [site.id], device_v1: true})
+      :ok =
+        Presence.Devices.connect(gateway, Ecto.UUID.generate(), %{
+          site_ids: [site.id],
+          unified_device: true
+        })
 
       assert Presence.Devices.fetch_gateway(account.id, gateway.id, site.id) == {:error, :offline}
       assert [_gateway] = Presence.Devices.connected_gateways_in_site(account.id, site.id)

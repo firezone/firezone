@@ -41,31 +41,33 @@ defmodule Portal.Application do
   defp children do
     # Must start before the repos: they may fetch cached Entra access tokens
     # when connecting with DATABASE_ENTRA_AUTH enabled.
-    base_children = token_caches() ++ [
-      # Core services
-      Portal.Repo,
-      # Isolated connection pools (web/api/job/poller)
-      Portal.Repo.Web,
-      Portal.Repo.Api,
-      Portal.Repo.Job,
-      Portal.Repo.Poller,
-      {Task.Supervisor, name: Portal.Analytics.TaskSupervisor},
-      # Default pg scope for distributed process discovery (used by replication)
-      %{id: :pg, start: {:pg, :start_link, []}},
-      # Named pg scope for Portal.PG, isolated so a crash here does not affect replication
-      %{id: Portal.PG, start: {:pg, :start_link, [Portal.PG]}},
-      Portal.PubSub,
+    base_children =
+      token_caches() ++
+        [
+          # Core services
+          Portal.Repo,
+          # Isolated connection pools (web/api/job/poller)
+          Portal.Repo.Web,
+          Portal.Repo.Api,
+          Portal.Repo.Job,
+          Portal.Repo.Poller,
+          {Task.Supervisor, name: Portal.Analytics.TaskSupervisor},
+          # Default pg scope for distributed process discovery (used by replication)
+          %{id: :pg, start: {:pg, :start_link, []}},
+          # Named pg scope for Portal.PG, isolated so a crash here does not affect replication
+          %{id: Portal.PG, start: {:pg, :start_link, [Portal.PG]}},
+          Portal.PubSub,
 
-      # Application services
-      Portal.Presence,
-      Portal.Mailer.RateLimiter,
-      Portal.SlugRegistry.Cache,
-      Portal.FlowLogToken.AccountCache,
-      Portal.ComponentVersions,
-      Portal.OSReleases,
-      Portal.ClockDriftAlarm,
-      OpenIDConnect.Document.Cache
-    ]
+          # Application services
+          Portal.Presence,
+          Portal.Mailer.RateLimiter,
+          Portal.SlugRegistry.Cache,
+          Portal.FlowLogToken.AccountCache,
+          Portal.ComponentReleases,
+          Portal.OSReleases,
+          Portal.ClockDriftAlarm,
+          OpenIDConnect.Document.Cache
+        ]
 
     endpoint_children =
       [
@@ -87,7 +89,8 @@ defmodule Portal.Application do
       ] ++ ops_endpoint()
 
     # Child order is chosen to make reverse-order shutdown graceful:
-    # 1) Replication slot pollers stop while BEAM is still fully alive.
+    # 1) Replication slot pollers stop while BEAM is still fully alive. They start
+    #    after Portal.Cluster so that they can wait for peers before consuming.
     # 2) Endpoints drain and terminate channels while Presence/PubSub/Repo are alive.
     # 3) Portal{API,Web}.RateLimit stops after endpoint traffic has ceased.
     base_children ++
@@ -97,7 +100,7 @@ defmodule Portal.Application do
       policy_authorization_queue() ++
       revocation_endpoint_queue() ++
       rate_limit() ++
-      telemetry() ++ oban() ++ endpoint_children ++ replication() ++ [Portal.Cluster]
+      telemetry() ++ oban() ++ endpoint_children ++ [Portal.Cluster] ++ replication()
   end
 
   defp configure_logger do

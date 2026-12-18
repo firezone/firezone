@@ -82,7 +82,8 @@ defmodule PortalAPI.Schemas.Policy do
                          "| `#{provider}.#{field}` | #{type} | #{platforms} |"
                        end)
 
-                     "### #{provider} fields\n\n| Field | Type | Platforms |\n| --- | --- | --- |\n" <> rows
+                     "### #{provider} fields\n\n| Field | Type | Platforms |\n| --- | --- | --- |\n" <>
+                       rows
                    end)
 
     @grammar """
@@ -124,7 +125,9 @@ defmodule PortalAPI.Schemas.Policy do
     * JSON attributes: `is_empty`, `is_not_empty`.
 
     The value `@latest` on `firezone.last_seen_version` stands for the newest
-    Client release for the device's platform.
+    Client release for the device's platform. `@latest-Nd`, with N from 0 to
+    90, stands for the newest one published at least N days ago, so devices
+    have N days to update after a release: `@latest-7d` allows a week.
 
     `enum_string` uses the string operators; `integer` and `float` use the
     numeric operators. `string_array` values use a single string for `contains`
@@ -177,12 +180,25 @@ defmodule PortalAPI.Schemas.Policy do
       example: %{
         "and" => [
           %{"field" => "intune.enrolled", "op" => "is", "value" => true},
-          %{"field" => "intune.compliance_state", "op" => "is", "value" => "compliant", "rows" => "all"},
+          %{
+            "field" => "intune.compliance_state",
+            "op" => "is",
+            "value" => "compliant",
+            "rows" => "all"
+          },
           %{"field" => "intune.last_sync_at", "op" => "within_last", "value" => "PT24H"},
-          %{"or" => [
-            %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest"},
-            %{"not" => %{"field" => "firezone.hostname", "op" => "starts_with", "value" => "test-"}}
-          ]}
+          %{
+            "or" => [
+              %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest-7d"},
+              %{
+                "not" => %{
+                  "field" => "firezone.hostname",
+                  "op" => "starts_with",
+                  "value" => "test-"
+                }
+              }
+            ]
+          }
         ]
       },
       oneOf: [Policy.PostureAnd, Policy.PostureOr, Policy.PostureNot, Policy.PostureLeaf]
@@ -431,8 +447,7 @@ defmodule PortalAPI.Schemas.Policy do
           deprecated: true,
           example: false,
           type: :boolean,
-          description:
-            "Deprecated: use `device_trust`. True when `device_trust` is `selected`."
+          description: "Deprecated: use `device_trust`. True when `device_trust` is `selected`."
         },
         is_disabled: %Schema{
           example: false,

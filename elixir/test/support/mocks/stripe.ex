@@ -23,7 +23,9 @@ defmodule Portal.Mocks.Stripe do
     Req.Test.stub(APIClient, fn conn ->
       method = conn.method
       base_path = "/" <> Enum.join(conn.path_info, "/")
-      path = if conn.query_string != "", do: base_path <> "?" <> conn.query_string, else: base_path
+
+      path =
+        if conn.query_string != "", do: base_path <> "?" <> conn.query_string, else: base_path
 
       case find_expectation(expectations, method, path) do
         {:ok, {status, response}} ->
@@ -124,7 +126,12 @@ defmodule Portal.Mocks.Stripe do
   end
 
   def mock_cancel_subscription_endpoint(subscription_id, status \\ 200, resp \\ %{}) do
-    response = Map.merge(%{"id" => subscription_id, "object" => "subscription", "status" => "canceled"}, resp)
+    response =
+      Map.merge(
+        %{"id" => subscription_id, "object" => "subscription", "status" => "canceled"},
+        resp
+      )
+
     [{"DELETE", "/v1/subscriptions/#{subscription_id}", status, response}]
   end
 

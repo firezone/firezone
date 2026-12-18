@@ -578,7 +578,9 @@ defmodule PortalWeb.UserpassControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects GUI client sign-in when provider context is portal_only", %{
@@ -603,7 +605,9 @@ defmodule PortalWeb.UserpassControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects headless client sign-in when provider context is portal_only", %{
@@ -627,7 +631,9 @@ defmodule PortalWeb.UserpassControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
   end
 
@@ -654,7 +660,8 @@ defmodule PortalWeb.UserpassControllerTest do
       account: account,
       provider: provider
     } do
-      conn = post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{"userpass" => "abc"})
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{"userpass" => "abc"})
 
       assert redirected_to(conn) =~ account.id
     end
@@ -832,7 +839,9 @@ defmodule PortalWeb.UserpassControllerTest do
       assert redirected_to(sign_in.(conn, other.email, @password)) =~ "/sites"
 
       other_account = account_fixture()
-      other_provider = userpass_provider_fixture(account: other_account, context: :clients_and_portal)
+
+      other_provider =
+        userpass_provider_fixture(account: other_account, context: :clients_and_portal)
 
       conn =
         post(conn, ~p"/#{other_account.id}/sign_in/userpass/#{other_provider.id}", %{

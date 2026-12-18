@@ -95,8 +95,7 @@ defmodule Portal.OAuthFixtures do
         refresh_secret_hash: refresh_hash,
         scopes: scopes,
         resource: Map.get(attrs, :resource, Portal.OAuth.resource_uri()),
-        expires_at:
-          Map.get(attrs, :expires_at, DateTime.add(DateTime.utc_now(), 3600, :second)),
+        expires_at: Map.get(attrs, :expires_at, DateTime.add(DateTime.utc_now(), 3600, :second)),
         refresh_expires_at: DateTime.add(DateTime.utc_now(), 86_400, :second)
       })
       |> Portal.Repo.insert!()

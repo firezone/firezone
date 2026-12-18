@@ -33,9 +33,7 @@ defmodule Portal.Santa.ErrorHandlerTest do
     recent = santa_posture_provider_fixture()
 
     old =
-      santa_posture_provider_fixture(
-        errored_at: DateTime.utc_now() |> DateTime.add(-25, :hour)
-      )
+      santa_posture_provider_fixture(errored_at: DateTime.utc_now() |> DateTime.add(-25, :hour))
 
     ErrorHandler.handle(sync_error(%Req.Response{status: 429, body: ""}), recent.id)
     ErrorHandler.handle(sync_error(%Req.TransportError{reason: :timeout}), old.id)

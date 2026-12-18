@@ -22,6 +22,7 @@ defmodule PortalAPI.PolicyControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/policies")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -163,6 +164,7 @@ defmodule PortalAPI.PolicyControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       policy = policy_fixture(account: account)
       conn = get(conn, "/policies/#{policy.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -245,6 +247,7 @@ defmodule PortalAPI.PolicyControllerTest do
   describe "create/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = post(conn, "/policies", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -421,7 +424,11 @@ defmodule PortalAPI.PolicyControllerTest do
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
-      attrs = %{"group_id" => group.id, "resource_id" => resource.id, "require_attestation" => true}
+      attrs = %{
+        "group_id" => group.id,
+        "resource_id" => resource.id,
+        "require_attestation" => true
+      }
 
       conn =
         conn
@@ -441,7 +448,12 @@ defmodule PortalAPI.PolicyControllerTest do
       actor: actor
     } do
       trust_anchor = trust_anchor_fixture(account: account)
-      trust_anchor_fixture(account: account, certs: [Portal.TrustAnchorFixtures.sample_additional_ca_pem()])
+
+      trust_anchor_fixture(
+        account: account,
+        certs: [Portal.TrustAnchorFixtures.sample_additional_ca_pem()]
+      )
+
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
@@ -551,7 +563,11 @@ defmodule PortalAPI.PolicyControllerTest do
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
-      attrs = %{"group_id" => group.id, "resource_id" => resource.id, "device_trust" => "selected"}
+      attrs = %{
+        "group_id" => group.id,
+        "resource_id" => resource.id,
+        "device_trust" => "selected"
+      }
 
       conn =
         conn
@@ -570,7 +586,11 @@ defmodule PortalAPI.PolicyControllerTest do
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
-      attrs = %{"group_id" => group.id, "resource_id" => resource.id, "require_attestation" => true}
+      attrs = %{
+        "group_id" => group.id,
+        "resource_id" => resource.id,
+        "require_attestation" => true
+      }
 
       conn =
         conn
@@ -693,7 +713,11 @@ defmodule PortalAPI.PolicyControllerTest do
         "resource_id" => resource.id,
         "conditions" => [
           %{"property" => "remote_ip_location_region", "operator" => "is_in", "values" => ["US"]},
-          %{"property" => "remote_ip_location_region", "operator" => "is_not_in", "values" => ["US"]}
+          %{
+            "property" => "remote_ip_location_region",
+            "operator" => "is_not_in",
+            "values" => ["US"]
+          }
         ]
       }
 
@@ -720,7 +744,9 @@ defmodule PortalAPI.PolicyControllerTest do
         attrs = %{
           "group_id" => group.id,
           "resource_id" => resource.id,
-          "conditions" => [%{"property" => "client_verified", "operator" => "is", "values" => values}]
+          "conditions" => [
+            %{"property" => "client_verified", "operator" => "is", "values" => values}
+          ]
         }
 
         conn =
@@ -878,7 +904,11 @@ defmodule PortalAPI.PolicyControllerTest do
       assert resp["data"]["flow_log_uploads_enabled"] == false
     end
 
-    test "defaults flow_log_uploads_enabled to true", %{conn: conn, account: account, actor: actor} do
+    test "defaults flow_log_uploads_enabled to true", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
 
@@ -924,6 +954,7 @@ defmodule PortalAPI.PolicyControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       policy = policy_fixture(account: account)
       conn = put(conn, "/policies/#{policy.id}", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -970,7 +1001,11 @@ defmodule PortalAPI.PolicyControllerTest do
       assert resp["data"]["description"] == attrs["description"]
     end
 
-    test "enables flow_log_uploads_enabled on update", %{conn: conn, account: account, actor: actor} do
+    test "enables flow_log_uploads_enabled on update", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       policy = policy_fixture(account: account, flow_log_uploads_enabled: false)
 
       conn =
@@ -989,7 +1024,9 @@ defmodule PortalAPI.PolicyControllerTest do
       account = account_fixture(features: %{internet_resource: true})
       actor = api_client_fixture(account: account)
       resource = internet_resource_fixture(account: account)
-      policy = policy_fixture(account: account, resource: resource, flow_log_uploads_enabled: false)
+
+      policy =
+        policy_fixture(account: account, resource: resource, flow_log_uploads_enabled: false)
 
       conn =
         conn
@@ -1005,7 +1042,9 @@ defmodule PortalAPI.PolicyControllerTest do
       account = account_fixture(features: %{internet_resource: true})
       actor = api_client_fixture(account: account)
       resource = internet_resource_fixture(account: account)
-      policy = policy_fixture(account: account, resource: resource, flow_log_uploads_enabled: true)
+
+      policy =
+        policy_fixture(account: account, resource: resource, flow_log_uploads_enabled: true)
 
       conn =
         conn
@@ -1019,7 +1058,9 @@ defmodule PortalAPI.PolicyControllerTest do
       assert resp["data"]["flow_log_uploads_enabled"] == true
     end
 
-    test "disables flow log uploads when moving a policy onto the internet resource", %{conn: conn} do
+    test "disables flow log uploads when moving a policy onto the internet resource", %{
+      conn: conn
+    } do
       account = account_fixture(features: %{internet_resource: true})
       actor = api_client_fixture(account: account)
       internet_resource = internet_resource_fixture(account: account)
@@ -1136,7 +1177,10 @@ defmodule PortalAPI.PolicyControllerTest do
       data = json_response(conn, 200)["data"]
       assert data["require_attestation"] == true
       assert data["device_trust"] == "selected"
-      assert data["conditions"] == [%{"property" => "client_verified", "operator" => "is", "values" => ["true"]}]
+
+      assert data["conditions"] == [
+               %{"property" => "client_verified", "operator" => "is", "values" => ["true"]}
+             ]
     end
 
     test "rejects more than one condition per property on update", %{
@@ -1149,7 +1193,11 @@ defmodule PortalAPI.PolicyControllerTest do
       attrs = %{
         "conditions" => [
           %{"property" => "remote_ip_location_region", "operator" => "is_in", "values" => ["US"]},
-          %{"property" => "remote_ip_location_region", "operator" => "is_not_in", "values" => ["US"]}
+          %{
+            "property" => "remote_ip_location_region",
+            "operator" => "is_not_in",
+            "values" => ["US"]
+          }
         ]
       }
 
@@ -1229,6 +1277,7 @@ defmodule PortalAPI.PolicyControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       policy = policy_fixture(account: account)
       conn = delete(conn, "/policies/#{policy.id}", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -1326,6 +1375,7 @@ defmodule PortalAPI.PolicyControllerTest do
                Repo.get_by(Policy, id: policy.id, account_id: policy.account_id)
     end
   end
+
   @postures %{
     "and" => [
       %{"field" => "intune.compliance_state", "op" => "is", "value" => "compliant"},
@@ -1358,26 +1408,57 @@ defmodule PortalAPI.PolicyControllerTest do
       |> put("/policies/#{policy.id}", policy: attrs)
     end
 
-    test "creates a policy with postures", %{conn: conn, account: account, actor: actor, resource: resource, group: group} do
+    test "creates a policy with postures", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      resource: resource,
+      group: group
+    } do
       attrs = %{"group_id" => group.id, "resource_id" => resource.id, "postures" => @postures}
 
-      assert %{"data" => %{"id" => id, "postures" => postures}} = json_response(post_policy(conn, actor, attrs), 201)
+      assert %{"data" => %{"id" => id, "postures" => postures}} =
+               json_response(post_policy(conn, actor, attrs), 201)
+
       assert postures == @postures
-      assert %Policy{postures: %Portal.Policies.Postures{}} = Repo.get_by(Policy, id: id, account_id: account.id)
+
+      assert %Policy{postures: %Portal.Policies.Postures{}} =
+               Repo.get_by(Policy, id: id, account_id: account.id)
     end
 
-    test "rejects postures the parser refuses", %{conn: conn, actor: actor, resource: resource, group: group} do
+    test "rejects postures the parser refuses", %{
+      conn: conn,
+      actor: actor,
+      resource: resource,
+      group: group
+    } do
       postures = %{"and" => [%{"field" => "jamf.serial", "op" => "is", "value" => "x"}]}
       attrs = %{"group_id" => group.id, "resource_id" => resource.id, "postures" => postures}
 
       assert %{"status" => 422, "validation_errors" => %{"postures" => errors}} =
                json_response(post_policy(conn, actor, attrs), 422)
+
       assert errors != []
     end
 
-    test "rejects a malformed posture node with a 422", %{conn: conn, actor: actor, resource: resource, group: group} do
-      leaf = %{"field" => "intune.compliance_state", "op" => "is", "value" => "compliant", "rows" => %{}}
-      attrs = %{"group_id" => group.id, "resource_id" => resource.id, "postures" => %{"and" => [leaf]}}
+    test "rejects a malformed posture node with a 422", %{
+      conn: conn,
+      actor: actor,
+      resource: resource,
+      group: group
+    } do
+      leaf = %{
+        "field" => "intune.compliance_state",
+        "op" => "is",
+        "value" => "compliant",
+        "rows" => %{}
+      }
+
+      attrs = %{
+        "group_id" => group.id,
+        "resource_id" => resource.id,
+        "postures" => %{"and" => [leaf]}
+      }
 
       assert %{"status" => 422, "validation_errors" => %{"postures" => messages}} =
                json_response(post_policy(conn, actor, attrs), 422)
@@ -1389,7 +1470,12 @@ defmodule PortalAPI.PolicyControllerTest do
       account = account_fixture(features: %{policy_conditions: false})
       actor = api_client_fixture(account: account)
       conn = conn |> authorize_conn(actor) |> put_req_header("content-type", "application/json")
-      condition = %{"property" => "remote_ip_location_region", "operator" => "is_in", "values" => ["US"]}
+
+      condition = %{
+        "property" => "remote_ip_location_region",
+        "operator" => "is_in",
+        "values" => ["US"]
+      }
 
       attrs = %{
         "group_id" => group_fixture(account: account).id,
@@ -1401,7 +1487,9 @@ defmodule PortalAPI.PolicyControllerTest do
                conn |> post("/policies", policy: attrs) |> json_response(403)
 
       assert %{"data" => %{"conditions" => []}} =
-               conn |> post("/policies", policy: %{attrs | "conditions" => []}) |> json_response(201)
+               conn
+               |> post("/policies", policy: %{attrs | "conditions" => []})
+               |> json_response(201)
 
       policy =
         policy_with_conditions_fixture(%{
@@ -1410,32 +1498,47 @@ defmodule PortalAPI.PolicyControllerTest do
         })
 
       assert %{"status" => 403} =
-               conn |> put("/policies/#{policy.id}", policy: %{"conditions" => [condition]}) |> json_response(403)
+               conn
+               |> put("/policies/#{policy.id}", policy: %{"conditions" => [condition]})
+               |> json_response(403)
 
       assert %{"data" => %{"description" => "Kept"}} =
-               conn |> put("/policies/#{policy.id}", policy: %{"description" => "Kept"}) |> json_response(200)
+               conn
+               |> put("/policies/#{policy.id}", policy: %{"description" => "Kept"})
+               |> json_response(200)
 
       assert %{"data" => %{"conditions" => []}} =
-               conn |> put("/policies/#{policy.id}", policy: %{"conditions" => []}) |> json_response(200)
+               conn
+               |> put("/policies/#{policy.id}", policy: %{"conditions" => []})
+               |> json_response(200)
     end
 
     test "refuses postures while device posture is off for the account", %{conn: conn} do
       account = account_fixture()
       actor = api_client_fixture(account: account)
-      attrs = %{"group_id" => group_fixture(account: account).id, "resource_id" => resource_fixture(account: account).id}
+
+      attrs = %{
+        "group_id" => group_fixture(account: account).id,
+        "resource_id" => resource_fixture(account: account).id
+      }
 
       assert %{"status" => 403, "detail" => "Device posture is not enabled for this account"} =
                json_response(post_policy(conn, actor, Map.put(attrs, "postures", @postures)), 403)
 
-      assert %{"data" => %{"postures" => nil}} = json_response(post_policy(conn, actor, attrs), 201)
+      assert %{"data" => %{"postures" => nil}} =
+               json_response(post_policy(conn, actor, attrs), 201)
 
       policy = policy_fixture(account: account)
 
-      assert %{"status" => 403} = json_response(put_policy(conn, actor, policy, %{"postures" => @postures}), 403)
-      assert %{"data" => %{"postures" => nil}} = json_response(put_policy(conn, actor, policy, %{"postures" => nil}), 200)
+      assert %{"status" => 403} =
+               json_response(put_policy(conn, actor, policy, %{"postures" => @postures}), 403)
+
+      assert %{"data" => %{"postures" => nil}} =
+               json_response(put_policy(conn, actor, policy, %{"postures" => nil}), 200)
     end
 
-    test "missing and false entitlements reject PUT and PATCH while preserving stored postures", %{conn: conn} do
+    test "missing and false entitlements reject PUT and PATCH while preserving stored postures",
+         %{conn: conn} do
       for feature <- [nil, false] do
         account = account_fixture(features: %{device_posture: feature})
         actor = api_client_fixture(account: account)
@@ -1443,44 +1546,88 @@ defmodule PortalAPI.PolicyControllerTest do
         conn = conn |> authorize_conn(actor) |> put_req_header("content-type", "application/json")
 
         for method <- [:put, :patch] do
-          response = apply(Phoenix.ConnTest, :dispatch, [conn, @endpoint, method, "/policies/#{policy.id}", %{policy: %{postures: @postures}}])
-          assert %{"status" => 403, "detail" => "Device posture is not enabled for this account"} = json_response(response, 403)
+          response =
+            apply(Phoenix.ConnTest, :dispatch, [
+              conn,
+              @endpoint,
+              method,
+              "/policies/#{policy.id}",
+              %{policy: %{postures: @postures}}
+            ])
+
+          assert %{"status" => 403, "detail" => "Device posture is not enabled for this account"} =
+                   json_response(response, 403)
         end
 
         saved = Repo.get_by!(Policy, id: policy.id, account_id: account.id)
         assert Portal.Policies.Postures.to_map(saved.postures) == @postures
+
         assert %{"data" => %{"postures" => nil}} =
-                 conn |> patch("/policies/#{policy.id}", policy: %{postures: nil}) |> json_response(200)
+                 conn
+                 |> patch("/policies/#{policy.id}", policy: %{postures: nil})
+                 |> json_response(200)
       end
     end
 
-    test "updates and clears postures", %{conn: conn, account: account, actor: actor, resource: resource, group: group} do
+    test "updates and clears postures", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      resource: resource,
+      group: group
+    } do
       policy = policy_fixture(account: account, group: group, resource: resource)
 
-      assert %{"data" => %{"postures" => postures}} = json_response(put_policy(conn, actor, policy, %{"postures" => @postures}), 200)
-      assert postures == @postures
-      assert %Policy{postures: %Portal.Policies.Postures{}} = Repo.get_by(Policy, id: policy.id, account_id: account.id)
+      assert %{"data" => %{"postures" => postures}} =
+               json_response(put_policy(conn, actor, policy, %{"postures" => @postures}), 200)
 
-      assert %{"data" => %{"postures" => nil}} = json_response(put_policy(conn, actor, policy, %{"postures" => nil}), 200)
+      assert postures == @postures
+
+      assert %Policy{postures: %Portal.Policies.Postures{}} =
+               Repo.get_by(Policy, id: policy.id, account_id: account.id)
+
+      assert %{"data" => %{"postures" => nil}} =
+               json_response(put_policy(conn, actor, policy, %{"postures" => nil}), 200)
+
       assert %Policy{postures: nil} = Repo.get_by(Policy, id: policy.id, account_id: account.id)
     end
 
-    test "PATCH replaces the expression and omitted postures are preserved", %{conn: conn, account: account, actor: actor} do
+    test "PATCH replaces the expression and omitted postures are preserved", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       policy = policy_fixture(account: account, postures: @postures)
-      replacement = %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest"}
+
+      replacement = %{
+        "field" => "firezone.last_seen_version",
+        "op" => "gte",
+        "value" => "@latest"
+      }
+
       conn = conn |> authorize_conn(actor) |> put_req_header("content-type", "application/json")
 
       assert %{"data" => %{"postures" => ^replacement}} =
-               conn |> patch("/policies/#{policy.id}", policy: %{postures: replacement}) |> json_response(200)
+               conn
+               |> patch("/policies/#{policy.id}", policy: %{postures: replacement})
+               |> json_response(200)
 
       assert %{"data" => %{"postures" => ^replacement}} =
-               conn |> put("/policies/#{policy.id}", policy: %{description: "Keep postures"}) |> json_response(200)
+               conn
+               |> put("/policies/#{policy.id}", policy: %{description: "Keep postures"})
+               |> json_response(200)
 
       assert %{"data" => %{"postures" => nil}} =
-               conn |> patch("/policies/#{policy.id}", policy: %{postures: nil}) |> json_response(200)
+               conn
+               |> patch("/policies/#{policy.id}", policy: %{postures: nil})
+               |> json_response(200)
     end
 
-    test "rejects invalid updates without changing stored postures", %{conn: conn, account: account, actor: actor} do
+    test "rejects invalid updates without changing stored postures", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       policy = policy_fixture(account: account, postures: @postures)
 
       for invalid <- [
@@ -1489,17 +1636,29 @@ defmodule PortalAPI.PolicyControllerTest do
             %{"not" => %{"field" => "defender.vm_id", "op" => "is_in", "value" => ["a", <<0>>]}},
             Enum.reduce(1..11, @postures, fn _, inner -> %{"not" => inner} end)
           ] do
-        assert %{"status" => 422} = json_response(put_policy(conn, actor, policy, %{"postures" => invalid}), 422)
+        assert %{"status" => 422} =
+                 json_response(put_policy(conn, actor, policy, %{"postures" => invalid}), 422)
+
         saved = Repo.get_by!(Policy, id: policy.id, account_id: account.id)
         assert Portal.Policies.Postures.to_map(saved.postures) == @postures
       end
     end
 
-    test "renders postures on show and list", %{conn: conn, account: account, actor: actor, resource: resource, group: group} do
-      policy = policy_fixture(account: account, group: group, resource: resource, postures: @postures)
+    test "renders postures on show and list", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      resource: resource,
+      group: group
+    } do
+      policy =
+        policy_fixture(account: account, group: group, resource: resource, postures: @postures)
 
       conn = conn |> authorize_conn(actor) |> put_req_header("content-type", "application/json")
-      assert %{"data" => %{"postures" => postures}} = json_response(get(conn, "/policies/#{policy.id}"), 200)
+
+      assert %{"data" => %{"postures" => postures}} =
+               json_response(get(conn, "/policies/#{policy.id}"), 200)
+
       assert postures == @postures
       assert %{"data" => [%{"postures" => listed}]} = json_response(get(conn, "/policies"), 200)
       assert listed == @postures
