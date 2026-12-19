@@ -32,6 +32,10 @@
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
 
+    /// The token the provider would load from the keychain.
+    var token: Token?
+    /// What saving the token throws, if anything.
+    var tokenSaveFailure: (any Error)?
     /// The options of every start, cycle starts included.
     private(set) var starts: [[String: Any]] = []
     private(set) var messages: [ProviderMessage] = []

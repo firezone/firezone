@@ -103,13 +103,10 @@ extension FirezoneCLI {
         SignIn.pipedToken()
         ?? ProcessInfo.processInfo.environment["FIREZONE_TOKEN"].flatMap(Token.init)
 
-      if let supplied {
-        try IPCClient.start(
-          session: session,
-          token: supplied.description,
-          signInSettings: signIn,
-          identityReference: nil
-        )
+      if var supplied {
+        supplied.signInSettings = signIn
+        try Token.saveToUserKeychain(supplied)
+        try IPCClient.start(session: session, identityReference: nil)
       } else {
         try IPCClient.start(session: session)
       }

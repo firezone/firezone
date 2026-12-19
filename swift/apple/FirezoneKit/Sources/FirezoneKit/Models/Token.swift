@@ -7,7 +7,7 @@
 
 import Foundation
 
-public struct Token: CustomStringConvertible, Sendable {
+public struct Token: Codable, CustomStringConvertible, Sendable {
   #if DEBUG
     private static let label = "Firezone token (debug)"
     private static let account = "1 (debug)"
@@ -51,57 +51,91 @@ public struct Token: CustomStringConvertible, Sendable {
     }
   }
 
-  public static func delete() throws {
+  #if os(macOS)
+    /// The System keychain item, a token provisioned for the whole machine.
+    public static func loadFromSystemKeychain() throws -> Token? { try loadItem() }
+
+    public static func deleteFromSystemKeychain() throws { try deleteItem() }
+  #endif
+
+  // TODO: Remove this migration code once most users have signed in with a version
+  // that keeps the token in the shared group.
+  #if os(iOS)
+    /// The tunnel's own item of older versions.
+    public static func loadFromLegacyTunnelKeychain() throws -> Token? { try loadItem() }
+
+    public static func deleteFromLegacyTunnelKeychain() throws { try deleteItem() }
+  #endif
+
+  private static func loadItem() throws -> Token? {
+    guard let tokenRef = Keychain.search(query: query)
+    else { return nil }
+
+    return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
+  }
+
+  private static func deleteItem() throws {
     guard let tokenRef = Keychain.search(query: query)
     else { return }
 
     try Keychain.delete(persistentRef: tokenRef)
   }
 
-  // Upsert token to Keychain
-  public func save() throws {
-    let metadata = try signInSettings.map {
-      try PropertyListEncoder().encode($0)
-    }
-    let attributes: [CFString: Any] = [
-      kSecValueData: data,
-      kSecAttrGeneric: metadata ?? Data(),
-    ]
-
-    if let existingRef = Keychain.search(query: Token.query) {
-      let updateQuery = Token.query.merging([
-        kSecClass: kSecClassGenericPassword
-      ]) { (_, new) in new }
-
-      do {
-        try Keychain.update(
-          query: updateQuery,
-          attributesToUpdate: attributes
-        )
-        return
-      } catch let error as KeychainError {
-        // If update fails due to permissions (item owned by different code signature),
-        // delete the old item and add a fresh one
-        if case .appleSecError("SecItemUpdate", errSecWrPerm) = error {
-          try Keychain.delete(persistentRef: existingRef)
-        } else {
-          throw error
-        }
-      }
-    }
-
-    let query = Token.query.merging(attributes) { (_, new) in new }
-      .merging([kSecClass: kSecClassGenericPassword]) { (_, new) in new }
-
-    try Keychain.add(query: query)
+  /// The token of the signed-in user, in the keychain access group named after the app group:
+  /// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
+  /// keychain agent of the same macOS user.
+  private static var userKeychainQuery: [CFString: Any] {
+    query.merging([
+      kSecClass: kSecClassGenericPassword,
+      kSecUseDataProtectionKeychain: true,
+      kSecAttrAccessGroup: BundleHelper.appGroupId,
+    ]) { (_, new) in new }
   }
 
-  // Attempt to load token from Keychain
-  public static func load() throws -> Token? {
+  /// Replaces the signed-in user's token with `token`.
+  public static func saveToUserKeychain(_ token: Token) throws {
+    do {
+      try deleteFromUserKeychain()
 
-    guard let tokenRef = Keychain.search(query: query)
-    else { return nil }
+      var query = userKeychainQuery
+      query[kSecValueData] = token.data
+      query[kSecAttrGeneric] = try token.signInSettings.map {
+        try PropertyListEncoder().encode($0)
+      }
+      let status = SecItemAdd(query as CFDictionary, nil)
+      guard status == errSecSuccess else {
+        throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
+      }
+    } catch {
+      throw SaveError(underlying: error)
+    }
+  }
 
-    return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
+  struct SaveError: LocalizedError {
+    let underlying: any Error
+
+    var errorDescription: String? {
+      "Could not save the sign-in token to the keychain: \(underlying)"
+    }
+  }
+
+  public static func loadFromUserKeychain() throws -> Token? {
+    var query = userKeychainQuery
+    query[kSecReturnData] = true
+    query[kSecReturnAttributes] = true
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let attributes = result as? [String: Any] else {
+      throw KeychainError.appleSecError(call: "SecItemCopyMatching", status: status)
+    }
+    return try Token(keychainAttributes: attributes)
+  }
+
+  public static func deleteFromUserKeychain() throws {
+    let status = SecItemDelete(userKeychainQuery as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
+    }
   }
 }

@@ -35,8 +35,8 @@
       type: .dns
     )
 
-    @Test("signing in starts the tunnel with the token")
-    func signingInStartsTheTunnelWithTheToken() async throws {
+    @Test("signing in saves the token and starts the tunnel without it")
+    func signingInSavesTheTokenAndStartsTheTunnel() async throws {
       let app = try await signedOut()
 
       try await app.store.signIn(
@@ -44,8 +44,24 @@
 
       let start = try #require(app.tunnel.starts.last)
       #expect(start["authentication"] as? String == "tokenAndCertificate")
-      #expect(start["token"] as? String == Self.token)
+      #expect(start["token"] == nil)
+      #expect(app.tunnel.token?.description == Self.token)
       try await waitUntil { app.store.vpnStatus == .connected }
+    }
+
+    @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
+    func aTokenTheKeychainRefusesFailsTheSignIn() async throws {
+      let app = try await signedOut()
+      app.tunnel.tokenSaveFailure = KeychainError.appleSecError(call: "SecItemAdd", status: -1)
+      let startsBefore = app.tunnel.starts.count
+
+      await #expect(throws: KeychainError.self) {
+        try await app.store.signIn(
+          token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      }
+
+      #expect(app.tunnel.starts.count == startsBefore)
+      #expect(app.store.configuration.signedInWith == nil)
     }
 
     @Test(
@@ -60,9 +76,7 @@
 
       try await app.store.signIn(token: Self.token, signInSettings: captured)
 
-      let start = try #require(app.tunnel.starts.last)
-      let settingsData = try #require(start["signInSettings"] as? Data)
-      #expect(try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == captured)
+      #expect(app.tunnel.token?.signInSettings == captured)
       #expect(configuration.signedInWith == captured)
       #expect(configuration.signInSettings.apiURL == "wss://next.example.com")
       #expect(
@@ -250,6 +264,7 @@
         return false
       }
       #expect(toldTheTunnel)
+      #expect(app.tunnel.token == nil)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
     }

@@ -56,26 +56,16 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
 @Suite("IPCClient")
 @MainActor
 struct IPCClientTests {
-  @Test("A token start carries the token and optional certificate")
-  func tokenStartPayload() throws {
+  @Test("A start carries the optional certificate and no token")
+  func startPayload() throws {
     let session = RecordingTunnelSession(status: .disconnected)
     let reference = Data([0xAA, 0xBB])
-    let signInSettings = SignInSettings(
-      accountSlug: "acme", authURL: "https://auth.example.com", apiURL: "wss://api.example.com")
 
-    try IPCClient.start(
-      session: session,
-      token: "the-token",
-      signInSettings: signInSettings,
-      identityReference: reference
-    )
+    try IPCClient.start(session: session, identityReference: reference)
 
     #expect(session.startTunnelOptions?["authentication"] as? String == "tokenAndCertificate")
-    #expect(session.startTunnelOptions?["token"] as? String == "the-token")
     #expect(session.startTunnelOptions?["identityReference"] as? Data == reference)
-    let settingsData = try #require(session.startTunnelOptions?["signInSettings"] as? Data)
-    #expect(
-      try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == signInSettings)
+    #expect(session.startTunnelOptions?["token"] == nil)
   }
 
   @Test("Polling decodes state and notifications from one response")

@@ -221,7 +221,12 @@
           updateChecker: MockUpdateChecker(),
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
-          logDirectory: logDirectory
+          logDirectory: logDirectory,
+          saveToken: {
+            if let failure = session.tokenSaveFailure { throw failure }
+            session.token = $0
+          },
+          deleteToken: { session.token = nil }
         )
       #else
         return Store(
@@ -229,7 +234,12 @@
           sessionNotification: MockSessionNotification(decision: scenario.notifications.status),
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
-          logDirectory: logDirectory
+          logDirectory: logDirectory,
+          saveToken: {
+            if let failure = session.tokenSaveFailure { throw failure }
+            session.token = $0
+          },
+          deleteToken: { session.token = nil }
         )
       #endif
     }
