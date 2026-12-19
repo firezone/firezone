@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => {
       generalSettingsChanged: { listen: listen[1] },
       logFilterChanged: { listen: listen[2] },
       logsRecounted: { listen: listen[3] },
-      x509CertificateChanged: { listen: listen[4] },
+      managedTlsIdentityChanged: { listen: listen[4] },
       developerSettingsChanged: {
         listen: vi.fn<
           (
@@ -79,7 +79,7 @@ test("requests initial state only after every event listener is registered", asy
   );
 
   await vi.waitFor(() =>
-    expect(mocks.events.x509CertificateChanged.listen).toHaveBeenCalled()
+    expect(mocks.events.managedTlsIdentityChanged.listen).toHaveBeenCalled()
   );
   expect(mocks.updateState).not.toHaveBeenCalled();
 

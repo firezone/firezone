@@ -14,7 +14,7 @@ use crate::{
     },
     view::{
         DeveloperSettingsChanged, GeneralSettingsChanged, LogFilterChanged, LogsRecounted,
-        SessionChanged, SessionViewModel, X509CertificateChanged,
+        ManagedTlsIdentityChanged, SessionChanged, SessionViewModel,
     },
 };
 use anyhow::{Context, Result, bail};
@@ -147,11 +147,11 @@ impl GuiIntegration for TauriIntegration {
 
     fn notify_device_trust_changed(
         &self,
-        certificate: Option<&x509_keystore::ParsedCertificate>,
+        certificate: Option<&managed_tls_identity::ParsedCertificate>,
     ) -> Result<()> {
-        X509CertificateChanged::from(certificate)
+        ManagedTlsIdentityChanged::from(certificate)
             .emit(&self.app)
-            .context("Failed to emit `x509_certificate_changed` event")?;
+            .context("Failed to emit `managed_tls_identity_changed` event")?;
 
         Ok(())
     }

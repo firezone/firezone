@@ -56,10 +56,10 @@ pub(crate) use platform::ProcessToken;
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub enum ClientMsg {
     ClearLogs,
-    /// Reload the held keystore reference; the result arrives as [`ServerMsg::X509Certificate`].
+    /// Reload the held keystore reference; the result arrives as [`ServerMsg::ManagedTlsIdentity`].
     ///
     /// Fire-and-forget: the GUI sends it for every shown window and never awaits it.
-    ReloadX509,
+    ReloadManagedTlsIdentity,
     Connect {
         #[serde(serialize_with = "serialize_token")]
         token: SecretString,
@@ -101,7 +101,8 @@ pub enum ServerMsg {
         firezone_id: String,
         advanced_settings: AdvancedSettings,
         mdm_settings: MdmSettings,
-        x509_certificate: Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>,
+        managed_tls_identity:
+            Result<Option<managed_tls_identity::ParsedCertificate>, managed_tls_identity::Error>,
     },
     /// The Tunnel service finished clearing its log dir.
     ClearedLogs(Result<(), String>),
@@ -129,8 +130,10 @@ pub enum ServerMsg {
     AdvancedSettingsApplied(Result<AdvancedSettings, String>),
     /// What the platform keystore holds, pushed whenever it may have changed.
     ///
-    /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadX509`].
-    X509Certificate(Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error>),
+    /// `Hello` carries the first load; this arrives for every [`ClientMsg::ReloadManagedTlsIdentity`].
+    ManagedTlsIdentity(
+        Result<Option<managed_tls_identity::ParsedCertificate>, managed_tls_identity::Error>,
+    ),
     /// The Tunnel service is terminating, maybe due to a software update
     ///
     /// This is a hint that the Client should exit with a message like,
@@ -286,7 +289,7 @@ async fn ipc_listen(
 /// Handles one IPC client
 struct Handler<'a> {
     /// The keystore load this GUI connection displays and presents.
-    keystore: Result<Option<x509_keystore::Identity>, x509_keystore::Error>,
+    keystore: Result<Option<managed_tls_identity::Identity>, managed_tls_identity::Error>,
     device_id: DeviceId,
     dns_controller: &'a mut DnsController,
     ipc_rx: ipc::ServerRead<ClientMsg>,
@@ -407,10 +410,11 @@ impl Session {
 
 /// Reads the keystore off the runtime, because it can block on a TPM or a smart card and stall the
 /// IPC server.
-async fn load_identity() -> Result<Option<x509_keystore::Identity>, x509_keystore::Error> {
-    let identity = tokio::task::spawn_blocking(x509_keystore::identity)
+async fn load_identity()
+-> Result<Option<managed_tls_identity::Identity>, managed_tls_identity::Error> {
+    let identity = tokio::task::spawn_blocking(managed_tls_identity::identity)
         .await
-        .map_err(|error| x509_keystore::Error::UnreadableKeystore {
+        .map_err(|error| managed_tls_identity::Error::UnreadableKeystore {
             message: format!("Failed to join the keystore task: {error}"),
         })??;
 
@@ -418,9 +422,9 @@ async fn load_identity() -> Result<Option<x509_keystore::Identity>, x509_keystor
 }
 
 /// What the GUI shows of a held keystore load.
-fn x509_of(
-    keystore: &Result<Option<x509_keystore::Identity>, x509_keystore::Error>,
-) -> Result<Option<x509_keystore::ParsedCertificate>, x509_keystore::Error> {
+fn managed_tls_identity_of(
+    keystore: &Result<Option<managed_tls_identity::Identity>, managed_tls_identity::Error>,
+) -> Result<Option<managed_tls_identity::ParsedCertificate>, managed_tls_identity::Error> {
     if let Err(error) = keystore {
         tracing::debug!(%error, "Failed to read the platform keystore");
     }
@@ -545,7 +549,7 @@ impl<'a> Handler<'a> {
         // the deadline the GUI gives us to prove we are alive.
         let keystore = tokio::time::timeout(Duration::from_secs(3), load_identity())
             .await
-            .map_err(|_| x509_keystore::Error::UnreadableKeystore {
+            .map_err(|_| managed_tls_identity::Error::UnreadableKeystore {
                 message: "Timed out reading the keystore after 3s".to_owned(),
             })
             .and_then(std::convert::identity);
@@ -555,7 +559,7 @@ impl<'a> Handler<'a> {
                 firezone_id: device_id.id.clone(),
                 advanced_settings: advanced_settings.clone(),
                 mdm_settings: mdm_settings.clone(),
-                x509_certificate: x509_of(&keystore),
+                managed_tls_identity: managed_tls_identity_of(&keystore),
             })
             .await
             .context("Failed to greet to new GUI process")?; // Greet the GUI process. If the GUI process doesn't receive this after connecting, it knows that the tunnel service isn't responding.
@@ -851,10 +855,12 @@ impl<'a> Handler<'a> {
 
                 self.handle_connect_result(result).await?;
             }
-            ClientMsg::ReloadX509 => {
+            ClientMsg::ReloadManagedTlsIdentity => {
                 self.keystore = load_identity().await;
-                self.send_ipc(ServerMsg::X509Certificate(x509_of(&self.keystore)))
-                    .await?;
+                self.send_ipc(ServerMsg::ManagedTlsIdentity(managed_tls_identity_of(
+                    &self.keystore,
+                )))
+                .await?;
             }
             ClientMsg::Disconnect => {
                 self.session = Session::None;

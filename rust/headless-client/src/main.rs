@@ -17,6 +17,7 @@ use clap::Parser;
 use client_shared::ResetReason;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
+use managed_tls_identity::ValidationError;
 use opentelemetry_otlp::WithExportConfig as _;
 use portal_socket::PortalSocket;
 use portal_socket::get_user_agent;
@@ -30,7 +31,6 @@ use std::{
 };
 use telemetry::{analytics, otel};
 use tokio::time::Instant;
-use x509_keystore::ValidationError;
 
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
@@ -189,8 +189,8 @@ enum Cmd {
         force: bool,
     },
 
-    /// Show the X.509 client certificate the platform keystore holds
-    X509,
+    /// Show the managed certificate the platform keystore holds
+    ManagedTlsIdentity,
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -233,8 +233,8 @@ fn try_main() -> Result<()> {
 
             return Ok(());
         }
-        Some(Cmd::X509) => {
-            handle_x509()?;
+        Some(Cmd::ManagedTlsIdentity) => {
+            handle_managed_tls_identity()?;
 
             return Ok(());
         }
@@ -342,7 +342,7 @@ fn try_main() -> Result<()> {
 
     // The certificate is optional device attestation. A keystore or private-key failure must
     // not prevent a token-authenticated session from reaching the portal.
-    let certificate = match x509_keystore::identity() {
+    let certificate = match managed_tls_identity::identity() {
         Ok(Some(identity)) => match identity.client_certificate() {
             Ok(certificate) => Some(certificate),
             Err(error) => {
@@ -534,8 +534,8 @@ fn try_main() -> Result<()> {
     clippy::print_stdout,
     reason = "This diagnostics command is designed to print to stdout"
 )]
-fn handle_x509() -> Result<()> {
-    let Some(identity) = x509_keystore::identity()? else {
+fn handle_managed_tls_identity() -> Result<()> {
+    let Some(identity) = managed_tls_identity::identity()? else {
         println!("The platform keystore holds no Firezone client certificate.");
 
         return Ok(());
