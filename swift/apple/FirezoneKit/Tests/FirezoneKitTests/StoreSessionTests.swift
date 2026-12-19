@@ -109,9 +109,17 @@
         return false
       }
 
+      app.tunnel.actorName = "Jane"
+      try await waitUntil { app.store.actorName == "Jane" }
       app.tunnel.resources = [Self.engineeringWiki]
-
       try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
+      #expect(app.store.actorName == "Jane")
+
+      app.tunnel.actorName = "Alex"
+      try await waitUntil { app.store.actorName == "Alex" }
+      #expect(app.store.resourceList.asArray() == [Self.engineeringWiki])
+
+      #expect(!app.tunnel.messages.contains(.getUpdates))
     }
 
     @Test("enabling the Internet Resource reaches the tunnel")

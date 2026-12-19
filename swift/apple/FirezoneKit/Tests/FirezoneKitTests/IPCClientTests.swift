@@ -10,55 +10,12 @@ import Testing
 
 @testable import FirezoneKit
 
-// `@unchecked Sendable`: IPCClient and these tests are `@MainActor`, so all access is too.
-private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Sendable {
-  private(set) var status: NEVPNStatus
-
-  private(set) var startTunnelCallCount = 0
-  private(set) var stopTunnelCallCount = 0
-  private(set) var sentMessages: [ProviderMessage] = []
-  private let responseData: Data?
-
-  init(status: NEVPNStatus, responseData: Data? = nil) {
-    self.status = status
-    self.responseData = responseData
-  }
-
-  // swiftlint:disable:next discouraged_optional_collection
-  private(set) var startTunnelOptions: [String: Any]?
-
-  // swiftlint:disable:next discouraged_optional_collection
-  func startTunnel(options: [String: Any]?) throws {
-    startTunnelCallCount += 1
-    startTunnelOptions = options
-    status = .connected
-  }
-
-  func statusUpdates() -> AsyncStream<NEVPNStatus> {
-    AsyncStream { $0.finish() }
-  }
-
-  func stopTunnel() {
-    stopTunnelCallCount += 1
-    status = .disconnected
-  }
-
-  func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
-    sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: messageData))
-    responseHandler?(responseData)
-  }
-
-  func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
-    completionHandler(nil)
-  }
-}
-
 @Suite("IPCClient")
 @MainActor
 struct IPCClientTests {
   @Test("A token start carries the token and optional certificate")
   func tokenStartPayload() throws {
-    let session = RecordingTunnelSession(status: .disconnected)
+    let session = MockTunnelSession(status: .disconnected)
     let reference = Data([0xAA, 0xBB])
     let signInSettings = SignInSettings(
       accountSlug: "acme", authURL: "https://auth.example.com", apiURL: "wss://api.example.com")
@@ -70,152 +27,94 @@ struct IPCClientTests {
       identityReference: reference
     )
 
-    #expect(session.startTunnelOptions?["authentication"] as? String == "tokenAndCertificate")
-    #expect(session.startTunnelOptions?["token"] as? String == "the-token")
-    #expect(session.startTunnelOptions?["identityReference"] as? Data == reference)
-    let settingsData = try #require(session.startTunnelOptions?["signInSettings"] as? Data)
+    let start = try #require(session.starts.last)
+    #expect(start["authentication"] as? String == "tokenAndCertificate")
+    #expect(start["token"] as? String == "the-token")
+    #expect(start["identityReference"] as? Data == reference)
+    let settingsData = try #require(start["signInSettings"] as? Data)
     #expect(
       try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == signInSettings)
   }
 
-  @Test("Polling decodes state and notifications from one response")
-  func pollUpdates() async throws {
-    let previousHash = Data([0x01, 0x02])
-    let stateChange = try #require(
-      try ConnlibState.makeIfChanged(
-        resources: nil,
-        isLogStreamingActive: false,
-        comparedTo: previousHash
-      )
-    )
-    let response = StatePollResponse(
-      stateChange: stateChange,
-      notifications: [UnreachableResource(resourceId: "resource-1", reason: .offline)]
-    )
-    let session = RecordingTunnelSession(
-      status: .connected,
-      responseData: try PropertyListEncoder().encode(response)
-    )
-
-    let decoded = try await IPCClient.pollUpdates(
-      session: session,
-      currentHash: previousHash
-    )
-
-    #expect(decoded.stateHash == stateChange.hash)
-    #expect(decoded.notifications == response.notifications)
-    #expect(session.sentMessages.count == 1)
-    guard case .pollUpdates(let request) = session.sentMessages[0] else {
-      Issue.record("Expected a pollUpdates message")
-      return
+  #if os(iOS)
+    @Test("The app reads from the provider on every signal")
+    func providerStream() async throws {
+      var requests: [IPCMessage] = []
+      let transport = ProviderMessageTransport { data, reply in
+        let message = try PropertyListDecoder().decode(IPCMessage.self, from: data)
+        requests.append(message)
+        reply(try PropertyListEncoder().encode([TunnelUpdate.logStreaming(true)]))
+      }
+      let signals = AsyncStream<Void> { stream in
+        stream.yield()
+        stream.yield()
+        stream.finish()
+      }
+      var events: [TunnelUpdate] = []
+      for await event in transport.updates(on: signals) { events.append(event) }
+      #expect(events == [.logStreaming(true), .logStreaming(true)])
+      #expect(requests == [.getUpdates, .getUpdates])
     }
-    #expect(request.stateHash == previousHash)
+  #endif
+
+  @Test(
+    "Status requests report the session without starting or stopping it",
+    arguments: [NEVPNStatus.connected, .disconnected])
+  func status(_ status: NEVPNStatus) async throws {
+    let session = MockTunnelSession(status: status, actorName: "Jane")
+    session.accountSlug = "acme"
+    let expected: TunnelStatus =
+      status == .connected
+      ? .connected(accountSlug: "acme", actorName: "Jane") : .disconnected
+    #expect(try await IPCClient.status(session: session) == expected)
+    #expect(session.messages == [.getStatus])
+    #expect(session.starts.isEmpty)
+    #expect(session.stops == 0)
   }
 
-  @Test("status returns what the extension said")
-  func statusReturnsTheExtensionsAnswer() async throws {
-    let answer = TunnelStatus.connected(accountSlug: "acme", actorName: "Jane Doe")
-    let session = RecordingTunnelSession(
-      status: .connected,
-      responseData: try PropertyListEncoder().encode(answer)
-    )
-
-    let status = try await IPCClient.status(session: session)
-
-    #expect(status == answer)
-    #expect(session.sentMessages.count == 1)
-    guard case .getStatus = session.sentMessages[0] else {
-      Issue.record("Expected a getStatus message")
-      return
-    }
-    #expect(session.startTunnelCallCount == 0)
+  @Test(
+    "Only a running tunnel is stopped",
+    arguments: [NEVPNStatus.connected, .connecting, .reasserting, .disconnected, .invalid])
+  func stopIfRunning(_ status: NEVPNStatus) async {
+    let session = MockTunnelSession(status: status)
+    let running = status != .disconnected && status != .invalid
+    #expect(await IPCClient.stopIfRunning(session: session) == running)
+    #expect(session.stops == (running ? 1 : 0))
   }
 
-  @Test("status wakes a stopped tunnel for its answer and stops it again")
-  func statusCycleStartsAStoppedTunnel() async throws {
-    let session = RecordingTunnelSession(
-      status: .disconnected,
-      responseData: try PropertyListEncoder().encode(TunnelStatus.disconnected)
-    )
-
-    let status = try await IPCClient.status(session: session)
-
-    #expect(status == .disconnected)
-    #expect(session.startTunnelCallCount == 1)
-    #expect(session.startTunnelOptions?["cycleStart"] as? Bool == true)
-    #expect(session.stopTunnelCallCount == 1)
+  @Test(
+    "Reading resources and draining flow logs leave the tunnel alone",
+    arguments: [NEVPNStatus.connected, .connecting, .reasserting, .disconnected, .disconnecting])
+  func readOnlyRequests(_ status: NEVPNStatus) async throws {
+    let session = MockTunnelSession(status: status)
+    #expect(try await IPCClient.resources(session: session) == .loading)
+    try await IPCClient.drainFlowLogs(session: session)
+    #expect(session.messages == [.getResources, .drainFlowLogs])
+    #expect(session.starts.isEmpty)
+    #expect(session.stops == 0)
   }
 
-  @Test("A running tunnel is stopped and reported")
-  func stopIfRunningStopsRunningTunnel() async {
-    for status in [NEVPNStatus.connected, .connecting, .reasserting] {
-      let session = RecordingTunnelSession(status: status)
-
-      let stopped = await IPCClient.stopIfRunning(session: session)
-
-      #expect(stopped)
-      #expect(session.stopTunnelCallCount == 1)
-    }
-  }
-
-  @Test("A tunnel that is already down is left alone")
-  func stopIfRunningLeavesStoppedTunnelAlone() async {
-    for status in [NEVPNStatus.disconnected, .invalid] {
-      let session = RecordingTunnelSession(status: status)
-
-      let stopped = await IPCClient.stopIfRunning(session: session)
-
-      #expect(!stopped)
-      #expect(session.stopTunnelCallCount == 0)
-    }
-  }
-
-  @Test("Polling never starts a stopped tunnel")
-  func pollUpdatesDoesNotCycleStart() async {
-    for status in [NEVPNStatus.disconnected, .disconnecting, .invalid] {
-      let session = RecordingTunnelSession(status: status)
-
-      _ = try? await IPCClient.pollUpdates(session: session, currentHash: Data())
-
-      #expect(session.startTunnelCallCount == 0)
-      #expect(session.stopTunnelCallCount == 0)
-    }
-  }
-
-  @Test("A running tunnel is left alone")
-  func drainDoesNotCycleRunningTunnel() async throws {
-    for status in [NEVPNStatus.connected, .connecting, .reasserting] {
-      let session = RecordingTunnelSession(status: status)
-
-      try await IPCClient.drainFlowLogs(session: session)
-
-      #expect(session.sentMessages.count == 1)
-      #expect(session.startTunnelCallCount == 0)
-      #expect(session.stopTunnelCallCount == 0)
-    }
-  }
-
-  @Test("An invalid session is refused rather than started")
-  func drainRefusesInvalidSession() async {
-    let session = RecordingTunnelSession(status: .invalid)
-
+  @Test("An invalid session refuses requests")
+  func invalidSession() async {
+    let session = MockTunnelSession(status: .invalid)
     await #expect(throws: IPCClient.Error.self) {
       try await IPCClient.drainFlowLogs(session: session)
     }
-
-    #expect(session.startTunnelCallCount == 0)
+    await #expect(throws: IPCClient.Error.self) {
+      _ = try await IPCClient.resources(session: session)
+    }
+    #expect(session.starts.isEmpty)
+    #expect(session.stops == 0)
+    #expect(session.messages.isEmpty)
   }
 
-  #if os(macOS)
-    @Test("A stopped tunnel is cycle-started and stopped again")
-    func drainCycleStartsStoppedTunnel() async throws {
-      let session = RecordingTunnelSession(status: .disconnected)
-
-      try await IPCClient.drainFlowLogs(session: session)
-
-      #expect(session.sentMessages.count == 1)
-      #expect(session.startTunnelCallCount == 1)
-      #expect(session.stopTunnelCallCount == 1)
+  @Test("An empty status reply fails after one request")
+  func statusDoesNotRetry() async {
+    let session = MockTunnelSession(status: .disconnected)
+    session.simulateEmptyReply = true
+    await #expect(throws: IPCClient.Error.self) {
+      _ = try await IPCClient.status(session: session)
     }
-  #endif
+    #expect(session.messages == [.getStatus])
+  }
 }

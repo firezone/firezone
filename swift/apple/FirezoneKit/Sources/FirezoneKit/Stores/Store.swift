@@ -41,9 +41,6 @@ public final class Store: ObservableObject {
   // Encapsulate Tunnel status here to make it easier for other components to observe
   @Published public private(set) var vpnStatus: NEVPNStatus?
 
-  // Hash of the last tunnel state snapshot received from the network extension.
-  private var tunnelStateHash = Data()
-
   // User notifications
   @Published private(set) var decision: UNAuthorizationStatus?
 
@@ -75,8 +72,7 @@ public final class Store: ObservableObject {
     private let systemExtensionManager: any SystemExtensionManagerProtocol
   #endif
 
-  private static let statePollingInterval: Duration = .seconds(1)
-  private var stateUpdateTask: Task<Void, Never>?
+  private var tunnelUpdateTask: CancellableTask?
   public let configuration: Configuration
   private var lastSyncedSnapshot: ConfigurationSnapshot?
   // Serialization for `syncConfiguration`. The MainActor is reentrant at `await`
@@ -172,6 +168,24 @@ public final class Store: ObservableObject {
     self.sessionNotification.signInHandler = {
       do { try await WebAuthSession.signIn(store: self) } catch { Log.error(error) }
     }
+
+    #if os(iOS)
+      NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+        .sink { [weak self] _ in
+          Task { @MainActor in await self?.drainFlowLogs() }
+        }
+        .store(in: &cancellables)
+    #endif
+
+    // Another process can replace the VPN profile, including the session that sends status changes.
+    NotificationCenter.default.publisher(for: .NEVPNConfigurationChange)
+      .sink { [weak self] _ in
+        Task { @MainActor in
+          guard let self, self.vpnStatusTask != nil else { return }
+          do { try await self.reloadVPNConfiguration() } catch { Log.error(error) }
+        }
+      }
+      .store(in: &cancellables)
 
     // We monitor for configuration changes and persist them to the VPN provider configuration.
     self.configuration.objectWillChange
@@ -299,6 +313,10 @@ public final class Store: ObservableObject {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
 
+    #if os(iOS)
+      Task { await drainFlowLogs() }
+    #endif
+
     let statusStream = session.statusUpdates()
 
     vpnStatusTask = CancellableTask { [weak self] in
@@ -308,11 +326,6 @@ public final class Store: ObservableObject {
         }
       }
     }
-
-    #if os(iOS)
-      observeForegroundForFlowLogDrain()
-      Task { await drainFlowLogs() }
-    #endif
 
     // Handle initial status to ensure resources start loading if already connected
     try await handleVPNStatusChange(newVPNStatus: session.status)
@@ -325,13 +338,13 @@ public final class Store: ObservableObject {
       if forceRelayedConnections {
         do { try await sendForceRelayedConnections() } catch { Log.error(error) }
       }
-      beginUpdatingState()
+      observeTunnelUpdates()
       fetchAndCacheFirezoneId()
       // Reset disconnect-alert dedup so failures during the next disconnect cycle aren't suppressed
       shownAlertIds.removeAll()
       userDefaults.removeObject(forKey: "shownAlertIds")
     } else {
-      endUpdatingState()
+      stopObservingTunnelUpdates()
     }
 
     #if os(macOS)
@@ -406,8 +419,9 @@ public final class Store: ObservableObject {
         Log.debug("Startup: loadDeviceTrustCertificateSummary")
         await loadDeviceTrustCertificateSummary()
         #if os(macOS)
-          Log.debug("Startup: drainFlowLogsOnLaunch")
-          await drainFlowLogsOnLaunch()
+          if vpnStatus == nil, vpnConfigurationManager?.session()?.status == .disconnected {
+            await drainFlowLogs()
+          }
         #endif
         Log.debug("Startup: setupTunnelObservers")
         try await setupTunnelObservers()
@@ -589,6 +603,9 @@ public final class Store: ObservableObject {
     guard let manager = try await VPNConfigurationManager.load(using: tunnelManagerFactory)
     else { return }
 
+    if manager.session() !== vpnConfigurationManager?.session() {
+      tunnelUpdateTask = nil
+    }
     self.vpnConfigurationManager = manager
 
     // Releasing it cancels it, and clearing it lets the observers be set up again.
@@ -864,80 +881,25 @@ public final class Store: ObservableObject {
     userDefaults.set(Array(shownAlertIds), forKey: "shownAlertIds")
   }
 
-  // Network Extensions don't have a 2-way binding up to the GUI process,
-  // so we need to periodically ask the tunnel process for them.
-  private func beginUpdatingState() {
-    if self.stateUpdateTask != nil {
-      // Prevent duplicate poller scheduling. This will happen if the system sends us two .connected status updates
-      // in a row, which can happen occasionally.
-      return
-    }
+  private func observeTunnelUpdates() {
+    guard tunnelUpdateTask == nil else { return }
 
-    self.stateUpdateTask = Task {
-      defer { self.stateUpdateTask = nil }
-
-      // Reloading is worth one attempt per run of failures: the tunnel not being up
-      // yet reports the same error, and that resolves on its own.
-      var didReload = false
-
-      while !Task.isCancelled {
-        do {
-          try await self.pollUpdatesOnce()
-          didReload = false
-        } catch is CancellationError {
-          break
-        } catch IPCClient.Error.noIPCData {
-          // The extension can go away underneath a connected session, and it answers
-          // nothing while it does. The status change that follows stops the poller, so
-          // there is nothing to act on here.
-          Log.debug("Tunnel did not answer the state poll")
-        } catch let error as NSError {
-          // https://developer.apple.com/documentation/networkextension/nevpnerror-swift.struct/code
-          if error.domain == "NEVPNErrorDomain" && error.code == 1 {
-            // Either the tunnel isn't up yet, or the configuration we hold was replaced
-            // and every later poll would fail the same way, leaving resources loading
-            // forever. Reloading costs a preferences read and settles both.
-            if !didReload {
-              didReload = true
-              do { try await self.reloadVPNConfiguration() } catch { Log.error(error) }
-            }
-          } else {
-            Log.error(error)
-          }
-        } catch {
-          Log.error(error)
-        }
-
-        do {
-          try await Task.sleep(for: Self.statePollingInterval)
-        } catch is CancellationError {
-          break
-        } catch {
-          Log.error(error)
-          break
-        }
+    guard let session = try? manager().session() else { return }
+    let updates = IPCClient.tunnelUpdates(session: session)
+    tunnelUpdateTask = CancellableTask { @MainActor [weak self] in
+      for await update in updates {
+        guard !Task.isCancelled, let self else { return }
+        await self.apply(update)
       }
     }
   }
 
-  private func endUpdatingState() {
-    stateUpdateTask?.cancel()
-    stateUpdateTask = nil
+  private func stopObservingTunnelUpdates() {
+    tunnelUpdateTask = nil
     resourceList = ResourceList.loading
-    tunnelStateHash = Data()
     actorName = nil
     Log.setStreamingActive(false)
   }
-
-  #if os(iOS)
-    private func observeForegroundForFlowLogDrain() {
-      NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
-        .sink { [weak self] _ in
-          Task { @MainActor in await self?.drainFlowLogs() }
-        }
-        .store(in: &cancellables)
-    }
-  #endif
 
   /// Nudges the provider to run a best-effort flow-log upload pass.
   private func drainFlowLogs() async {
@@ -949,86 +911,53 @@ public final class Store: ObservableObject {
     }
   }
 
-  #if os(macOS)
-    // `vpnStatus == nil` means no Sign In button yet, so the cycle start can't race one.
-    private func drainFlowLogsOnLaunch() async {
-      guard vpnStatus == nil,
-        let session = try? manager().session(),
-        session.status == .disconnected
-      else { return }
-
-      await drainFlowLogs()
-    }
-  #endif
-
-  private func pollUpdatesOnce() async throws {
-    guard let session = try self.manager().session() else { return }
-    let response = try await IPCClient.pollUpdates(
-      session: session,
-      currentHash: tunnelStateHash
-    )
-
-    try Task.checkCancellation()
-
+  private func apply(_ update: TunnelUpdate) async {
     guard vpnStatus == .connected else { return }
 
-    if let state = response.state {
-      guard let stateHash = response.stateHash else {
-        throw IPCClient.Error.decodeIPCDataFailed
-      }
-
-      tunnelStateHash = stateHash
-      Log.setStreamingActive(state.isLogStreamingActive)
-
-      if let resources = state.resources {
-        resourceList = ResourceList.loaded(resources)
-      }
-
-      if state.actorName == nil, actorName != nil {
+    switch update {
+    case .session(.connected(_, let name)):
+      if name == nil, actorName != nil {
         Log.warning("Portal did not name the actor on `init`")
       }
-
-      actorName = state.actorName
+      actorName = name
+    case .session:
+      actorName = nil
+    case .resources(let resources):
+      resourceList = resources
+    case .logStreaming(let active):
+      Log.setStreamingActive(active)
+    case .unreachable(let unreachableResource):
+      await showNotification(for: unreachableResource)
     }
-
-    await showNotificationsForUnreachableResources(
-      unreachableResources: Set(response.notifications),
-      resources: resourceList.asArray()
-    )
   }
 
-  private func showNotificationsForUnreachableResources(
-    unreachableResources: Set<UnreachableResource>,
-    resources: [FirezoneKit.Resource]
-  ) async {
-    for unreachableResource in unreachableResources {
-      guard !Task.isCancelled, vpnStatus == .connected else { return }
-
-      // Find the resource and site to get names for the notification
-      guard let resource = resources.first(where: { $0.id == unreachableResource.resourceId }),
-        let site = resource.sites.first
-      else {
-        Log.debug("Unknown resource: \(unreachableResource.resourceId)")
-        continue
-      }
-
-      // Show notification based on reason
-      let title: String
-      let body: String
-
-      switch unreachableResource.reason {
-      case .offline:
-        title = "Failed to connect to '\(resource.name)'"
-        body =
-          "All Gateways in the site '\(site.name)' are offline. Contact your administrator to resolve this issue."
-      case .versionMismatch:
-        title = "Failed to connect to '\(resource.name)'"
-        body =
-          "Your Firezone Client is incompatible with all Gateways in the site '\(site.name)'. Please update your Client to the latest version and contact your administrator if the issue persists."
-      }
-
-      await sessionNotification.showResourceNotification(title: title, body: body)
+  private func showNotification(for unreachableResource: UnreachableResource) async {
+    // Find the resource and site to get names for the notification
+    guard
+      let resource = resourceList.asArray().first(where: { $0.id == unreachableResource.resourceId }
+      ),
+      let site = resource.sites.first
+    else {
+      Log.debug("Unknown resource: \(unreachableResource.resourceId)")
+      return
     }
+
+    // Show notification based on reason
+    let title: String
+    let body: String
+
+    switch unreachableResource.reason {
+    case .offline:
+      title = "Failed to connect to '\(resource.name)'"
+      body =
+        "All Gateways in the site '\(site.name)' are offline. Contact your administrator to resolve this issue."
+    case .versionMismatch:
+      title = "Failed to connect to '\(resource.name)'"
+      body =
+        "Your Firezone Client is incompatible with all Gateways in the site '\(site.name)'. Please update your Client to the latest version and contact your administrator if the issue persists."
+    }
+
+    await sessionNotification.showResourceNotification(title: title, body: body)
   }
 
 }

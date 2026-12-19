@@ -14,19 +14,29 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   /// Task for consuming commands from Adapter. Uses CancellableTask for RAII cleanup.
   private var commandConsumerTask: CancellableTask?
 
-  enum LogExportState {
-    case inProgress(TunnelLogArchive)
-    case idle
-  }
-
-  private var getLogFolderSizeTask: CancellableTask?
   private var logCleanupTask: CancellableTask?
 
-  private var logExportState: LogExportState = .idle
-  // swiftlint:disable:next no_userdefaults_standard - NetworkExtension DI entry point uses shared UserDefaults store
-  private let defaults = UserDefaults.standard
+  #if os(iOS)
+    private let messageHandler = IPCMessageHandler()
 
-  override init() {
+    override init() {
+      Self.prepareProcess()
+      super.init()
+    }
+
+    deinit {
+      stopTelemetry()
+    }
+
+    override func handleAppMessage(
+      _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
+    ) {
+      messageHandler.handle(message, adapter: adapter) { completionHandler?($0) }
+    }
+  #endif
+
+  // The macOS service can handle requests before the first VPN session exists.
+  static func prepareProcess() {
     // Initialize Telemetry as early as possible.
     // Disable app hang tracking because Network Extensions legitimately block
     // on mach_msg when idle, causing false positive reports.
@@ -34,8 +44,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     startTelemetry()
 
-    // A cycle start wakes this process only to drain flow logs, so it never
-    // reaches `connect`. Configure the logger here so that work is not silent.
     do {
       try configureLogger(
         logDir: SharedAccess.connlibLogFolderURL?.path ?? "/tmp/firezone",
@@ -45,8 +53,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     } catch {
       Log.error(error)
     }
-
-    super.init()
 
     // Log version information immediately on startup
     let version =
@@ -59,22 +65,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     migrateFirezoneId()
   }
 
-  deinit {
-    stopTelemetry()
-  }
-
   override func startTunnel(
     // swiftlint:disable:next discouraged_optional_collection - Apple API signature
     options: [String: NSObject]?,
     completionHandler: @escaping @Sendable (Error?) -> Void
   ) {
-    // Dummy start to attach a utun for cleanup later
-    if options?["cycleStart"] as? Bool == true {
-      Log.info("Cycle start requested - extension awakened and temporarily starting tunnel")
-      completionHandler(nil)
-      return
-    }
-
     // Log version on actual tunnel start
     let version =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
@@ -107,7 +102,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     let needsTokenSave = passedToken != nil || token.signInSettings == nil
 
     // The firezone id should be initialized by now
-    guard let rawId = defaults.string(forKey: "firezoneId")
+    guard let rawId = Self.firezoneId
     else {
       completionHandler(PacketTunnelProviderError.firezoneIdIsInvalid)
       return
@@ -187,6 +182,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // Store adapter reference so it's accessible to stopTunnel()
     self.adapter = adapter
+    #if os(macOS)
+      TunnelXPCSession.attach(adapter)
+    #endif
 
     // Start command consumer loop
     let handler = PacketTunnelProviderActorBridge(self)
@@ -207,6 +205,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         if needsTokenSave { PacketTunnelProvider.handleTokenSave(token) }
         completionHandler(nil)
       } catch {
+        #if os(macOS)
+          TunnelXPCSession.detach(adapter)
+        #endif
         Log.error(error)
         completionHandler(error)
       }
@@ -258,6 +259,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // handles both connlib-initiated and user-initiated stops
     let adapter = self.adapter
+    #if os(macOS)
+      if let adapter { TunnelXPCSession.detach(adapter) }
+    #endif
     Task { @Sendable in
       await adapter?.stop()
       completionHandler()
@@ -295,211 +299,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     return "\(name) (\(reason.rawValue))"
   }
 
-  // It would be helpful to be able to encapsulate Errors here. To do that
-  // we need to update ProviderMessage to encode/decode Result to and from Data.
-  // TODO: Move to a more abstract IPC protocol
-  override func handleAppMessage(
-    _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
-  ) {
-    let providerMessage: ProviderMessage
-    do {
-      providerMessage = try PropertyListDecoder().decode(ProviderMessage.self, from: message)
-    } catch {
-      // An app from another version can send messages this build does not know.
-      Log.debug("Ignoring app message we cannot decode: \(error)")
-      completionHandler?(nil)
-      return
-    }
-
-    do {
-      switch providerMessage {
-
-      case .setInternetResourceEnabled(let enabled):
-        let adapter = self.adapter
-        Task { @Sendable in
-          await adapter?.setInternetResourceEnabled(enabled)
-        }
-        completionHandler?(nil)
-
-      case .setLogFilter(let logFilter):
-        guard let logDir = SharedAccess.connlibLogFolderURL?.path else {
-          Log.error("Cannot update log filter: log directory unavailable")
-          completionHandler?(nil)
-          return
-        }
-
-        do {
-          try configureLogger(
-            logDir: logDir,
-            logFilter: logFilter,
-            flowLogsDir: SharedAccess.flowLogsFolderURL?.path
-          )
-        } catch {
-          Log.error(error)
-        }
-        completionHandler?(nil)
-
-      case .setAdditionalHostCandidates(let ips):
-        let adapter = self.adapter
-        Task { @Sendable in
-          await adapter?.setAdditionalHostCandidates(ips)
-        }
-        completionHandler?(nil)
-
-      case .manualReset:
-        let adapter = self.adapter
-        Task { @Sendable in
-          await adapter?.reset(reason: .requestedByUser)
-        }
-        completionHandler?(nil)
-
-      case .setForceRelayedConnections(let enabled):
-        let adapter = self.adapter
-        Task { @Sendable in
-          await adapter?.setForceRelayedConnections(enabled)
-        }
-        completionHandler?(nil)
-
-      case .signOut:
-        do { try Token.delete() } catch { Log.error(error) }
-        completionHandler?(nil)
-      case .pollUpdates(let request):
-        guard let adapter else {
-          // The system reports us as connected from the moment `startTunnel` returns, so
-          // the app can poll before there is anything to poll. Answer "nothing changed"
-          // rather than nothing at all, which the app can only read as a broken tunnel.
-          Log.warning("Adapter is nil")
-          let empty = StatePollResponse(stateChange: nil, notifications: [])
-          completionHandler?(try PropertyListEncoder().encode(empty))
-          return
-        }
-
-        Task { @Sendable in
-          let updates = await adapter.pollUpdates(request)
-          completionHandler?(updates)
-        }
-      case .getStatus:
-        let adapter = self.adapter
-        Task { @Sendable in
-          // A cycle start never sets `adapter`, and a real start sets it before it
-          // reports anything, so its absence means no tunnel rather than a young one.
-          let status = await adapter?.tunnelStatus() ?? .disconnected
-          do {
-            completionHandler?(try PropertyListEncoder().encode(status))
-          } catch {
-            // No answer beats a guessed one: the client reports the failure as such.
-            Log.error(error)
-            completionHandler?(nil)
-          }
-        }
-      case .getEncodedFirezoneId:
-        guard let rawId = defaults.string(forKey: "firezoneId") else {
-          Log.error(PacketTunnelProviderError.firezoneIdIsInvalid)
-          completionHandler?(nil)
-          return
-        }
-        let encodedId = FirezoneId(uuid: rawId).encoded
-        completionHandler?(encodedId.data(using: .utf8))
-      case .clearLogs:
-        clearLogs(completionHandler)
-      case .getLogFolderSize:
-        getLogFolderSize(completionHandler)
-      case .exportLogs:
-        guard let handler = completionHandler else {
-          Log.warning("exportLogs requires a completion handler")
-          return
-        }
-        exportLogs(handler)
-      case .drainFlowLogs:
-        // Ack after the drain: the app stops the tunnel on the response, reaping us.
-        Task.detached(priority: .utility) { @Sendable in
-          if let spoolDir = SharedAccess.flowLogsFolderURL?.path {
-            drainFlowLogs(spoolDir: spoolDir)
-          }
-
-          completionHandler?(nil)
-        }
-      }
-    } catch {
-      Log.error(error)
-      completionHandler?(nil)
-    }
-  }
-
-  func clearLogs(_ completionHandler: (@Sendable (Data?) -> Void)? = nil) {
-    do {
-      try Log.clear(in: SharedAccess.logFolderURL)
-    } catch {
-      Log.error(error)
-    }
-
-    completionHandler?(nil)
-  }
-
-  func getLogFolderSize(_ completionHandler: (@Sendable (Data?) -> Void)? = nil) {
-    guard let logFolderURL = SharedAccess.logFolderURL
-    else {
-      completionHandler?(nil)
-
-      return
-    }
-
-    getLogFolderSizeTask = CancellableTask {
-      let size = await Log.size(of: logFolderURL)
-      let data = withUnsafeBytes(of: size) { Data($0) }
-
-      // Call completion handler with data if not cancelled
-      guard !Task.isCancelled else { return }
-      completionHandler?(data)
-    }
-  }
-
-  func exportLogs(_ completionHandler: @escaping @Sendable (Data?) -> Void) {
-    func sendChunk(_ tunnelLogArchive: TunnelLogArchive) {
-      do {
-        let (chunk, done) = try tunnelLogArchive.readChunk()
-
-        if done {
-          self.logExportState = .idle
-        }
-
-        completionHandler(chunk)
-      } catch {
-        Log.error(error)
-
-        completionHandler(nil)
-      }
-    }
-
-    switch self.logExportState {
-
-    case .inProgress(let tunnelLogArchive):
-      sendChunk(tunnelLogArchive)
-
-    case .idle:
-      guard let logFolderURL = SharedAccess.logFolderURL
-      else {
-        completionHandler(nil)
-
-        return
-      }
-
-      let tunnelLogArchive = TunnelLogArchive(source: logFolderURL)
-
-      do {
-        try tunnelLogArchive.archive()
-      } catch {
-        Log.error(error)
-        completionHandler(nil)
-
-        return
-      }
-
-      self.logExportState = .inProgress(tunnelLogArchive)
-      sendChunk(tunnelLogArchive)
-    }
-  }
-
   func startLogCleanupTask() {
     let maxSizeMb = logCleanupDefaultMaxSizeMb()
     let intervalNs = UInt64(logCleanupDefaultIntervalSecs()) * 1_000_000_000
@@ -531,8 +330,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
   }
 
+  static var firezoneId: String? {
+    // swiftlint:disable:next no_userdefaults_standard - Extension process defaults
+    UserDefaults.standard.string(forKey: "firezoneId")
+  }
+
   // Firezone ID migration. Can be removed once most clients migrate past 1.4.15.
-  private func migrateFirezoneId() {
+  private static func migrateFirezoneId() {
+    // swiftlint:disable:next no_userdefaults_standard - Extension process defaults
+    let defaults = UserDefaults.standard
     let filename = "firezone-id"
     let key = "firezoneId"
 

@@ -90,11 +90,6 @@ extension X509SignatureScheme {
 
 // Loosely inspired from WireGuardAdapter from WireGuardKit
 actor Adapter {
-  private struct PendingUnreachableResource {
-    let resource: UnreachableResource
-    let receivedAt: ContinuousClock.Instant
-  }
-
   /// Command sender for sending commands to the session
   private var commandSender: Sender<SessionCommand>?
 
@@ -108,7 +103,6 @@ actor Adapter {
   /// Shorter than `RE_EVAL_DURATION` (5 min) on the Rust side so the NE
   /// picks up a flag change soon after PostHog re-evaluation.
   private static let featureFlagPollInterval: Duration = .seconds(5)
-  private static let resourceNotificationTTL: Duration = .seconds(15)
 
   /// Current network settings for tunnel configuration.
   private var networkSettings = NetworkSettings()
@@ -177,16 +171,10 @@ actor Adapter {
   /// Internet resource enabled state
   private var internetResourceEnabled: Bool
 
-  /// Keep track of resources for UI
-  private var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
-
-  /// The account and actor the portal named in `init`, reported up to the app process.
-  private var accountSlug: String?
-  private var actorName: String?
-
-  /// Resource notifications waiting for the UI process to poll them.
-  private var pendingUnreachableResources: [PendingUnreachableResource]
-  private let notificationClock = ContinuousClock()
+  /// Resource failures the iOS app has not read yet, with the time they expire.
+  private var unreadFailures: [UnreachableResource: ContinuousClock.Instant] = [:]
+  private(set) var resources: ResourceList = .loading
+  private(set) var tunnelStatus: TunnelStatus = .connecting
 
   /// Starting parameters
   private let apiURL: String
@@ -215,13 +203,13 @@ actor Adapter {
     self.additionalHostCandidates = additionalHostCandidates
     self.identityReference = identityReference
     self.providerCommandSender = providerCommandSender
-    self.pendingUnreachableResources = []
     // Start log cleanup immediately - doesn't depend on tunnel being connected
     providerCommandSender.send(.startLogCleanupTask)
   }
 
   func start() async throws {
     Log.log("Adapter.start: Starting session")
+    for update in currentUpdates { publish(update) }
 
     // Get device metadata - asynchronously get values from MainActor
     let deviceName: String
@@ -327,10 +315,9 @@ actor Adapter {
     }
 
     // Poll Rust feature flag to enable/disable native Swift log streaming to Sentry
-    featureFlagPollTask = CancellableTask { @Sendable in
+    featureFlagPollTask = CancellableTask { @Sendable [weak self] in
       while !Task.isCancelled {
-        let active = isLogStreamingActive()
-        Log.setStreamingActive(active)
+        await self?.updateLogStreaming()
         try? await Task.sleep(for: Adapter.featureFlagPollInterval)
       }
     }
@@ -380,48 +367,37 @@ actor Adapter {
 
     // Closing the command channel drops the session, so only do it once connlib has shut down.
     commandSender = nil
-
-    pendingUnreachableResources.removeAll()
   }
 
-  /// Whether the portal has named this session yet.
-  func tunnelStatus() -> TunnelStatus {
-    guard accountSlug != nil || actorName != nil else { return .connecting }
-
-    return .connected(accountSlug: accountSlug, actorName: actorName)
+  private func updateLogStreaming() {
+    let active = isLogStreamingActive()
+    guard active != Log.isStreamingActive else { return }
+    Log.setStreamingActive(active)
+    publish(.logStreaming(active))
   }
 
-  /// Returns state changes and consumes fresh notifications in one UI polling operation.
-  func pollUpdates(_ request: StatePollRequest) -> Data? {
-    do {
-      let stateChange = try ConnlibState.makeIfChanged(
-        resources: self.resources?.map { self.convertResource($0) },
-        isLogStreamingActive: Log.isStreamingActive,
-        accountSlug: self.accountSlug,
-        actorName: self.actorName,
-        comparedTo: request.stateHash
-      )
+  /// What a new subscriber or a read starts with.
+  private var currentUpdates: [TunnelUpdate] {
+    [.session(tunnelStatus), .resources(resources), .logStreaming(Log.isStreamingActive)]
+  }
 
-      let now = notificationClock.now
-      let notifications = pendingUnreachableResources.compactMap { pending in
-        let age = pending.receivedAt.duration(to: now)
-        return age < Self.resourceNotificationTTL ? pending.resource : nil
+  private func publish(_ update: TunnelUpdate) {
+    #if os(macOS)
+      TunnelXPCSession.publish(update, currentValues: currentUpdates, from: self)
+    #else
+      if case .unreachable(let resource) = update {
+        unreadFailures[resource] = ContinuousClock.now + .seconds(15)
       }
+      TunnelChangeSignal.post()
+    #endif
+  }
 
-      let response = StatePollResponse(
-        stateChange: stateChange,
-        notifications: notifications
-      )
-      let encodedResponse = try PropertyListEncoder().encode(response)
-
-      // Only consume the mailbox after the complete response has been encoded successfully.
-      pendingUnreachableResources.removeAll()
-
-      return encodedResponse
-    } catch {
-      Log.log("Failed to encode state updates as PropertyList: \(error)")
-      return nil
-    }
+  /// The current values, followed by each unread resource failure once.
+  func readUpdates() -> [TunnelUpdate] {
+    let now = ContinuousClock.now
+    let failures = unreadFailures.filter { $0.value > now }.keys.map(TunnelUpdate.unreachable)
+    unreadFailures.removeAll()
+    return currentUpdates + failures
   }
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
@@ -436,13 +412,8 @@ actor Adapter {
     internetResourceEnabled = enabled
 
     if !enabled {
-      let internetResourceIds = Set(
-        (resources ?? []).compactMap { resource -> String? in
-          guard case .internet(let internetResource) = resource else { return nil }
-          return internetResource.id
-        })
-      pendingUnreachableResources.removeAll { pending in
-        internetResourceIds.contains(pending.resource.resourceId)
+      for resource in resources.asArray() where resource.isInternetResource() {
+        unreadFailures = unreadFailures.filter { $0.key.resourceId != resource.id }
       }
     }
 
@@ -548,8 +519,8 @@ actor Adapter {
     case .connectedToPortal(let accountSlug, let actorName):
       Log.log("Received ConnectedToPortal event")
 
-      self.accountSlug = accountSlug
-      self.actorName = actorName
+      tunnelStatus = .connected(accountSlug: accountSlug, actorName: actorName)
+      publish(.session(tunnelStatus))
       Telemetry.setUser(
         firezoneId: FirezoneId(uuid: deviceId).encoded,
         accountSlug: accountSlug
@@ -558,8 +529,8 @@ actor Adapter {
     case .resourcesUpdated(let resourceList):
       Log.log("Received ResourcesUpdated event with \(resourceList.count) resources")
 
-      // Store resource list (actor-isolated, no dispatch needed)
-      resources = resourceList
+      resources = .loaded(resourceList.map(convertResource))
+      publish(.resources(resources))
 
       // Update DNS resource addresses to trigger network settings apply when they change
       // This flushes the DNS cache so new DNS resources are immediately resolvable
@@ -594,20 +565,10 @@ actor Adapter {
       providerCommandSender.send(.cancelWithError(sendableError))
 
     case .allGatewaysOffline(let resourceId):
-      self.pendingUnreachableResources.append(
-        PendingUnreachableResource(
-          resource: UnreachableResource(
-            resourceId: resourceId, reason: UnreachableReason.offline),
-          receivedAt: notificationClock.now
-        ))
+      publish(.unreachable(UnreachableResource(resourceId: resourceId, reason: .offline)))
 
     case .gatewayVersionMismatch(let resourceId):
-      self.pendingUnreachableResources.append(
-        PendingUnreachableResource(
-          resource: UnreachableResource(
-            resourceId: resourceId, reason: UnreachableReason.versionMismatch),
-          receivedAt: notificationClock.now
-        ))
+      publish(.unreachable(UnreachableResource(resourceId: resourceId, reason: .versionMismatch)))
     }
   }
 

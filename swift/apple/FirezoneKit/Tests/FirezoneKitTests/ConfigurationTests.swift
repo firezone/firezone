@@ -1051,98 +1051,28 @@ struct ConfigurationTests {
   }
 }
 
-// MARK: - ProviderMessage Codable Tests
+// MARK: - IPCMessage Codable Tests
 
-@Suite("ProviderMessage Codable Tests")
-struct ProviderMessageCodableTests {
+@Suite("IPCMessage Codable Tests")
+struct IPCMessageCodableTests {
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
-  private func roundTrip(_ message: ProviderMessage) throws -> ProviderMessage {
-    let data = try encoder.encode(message)
-    return try decoder.decode(ProviderMessage.self, from: data)
-  }
-
-  @Test("getEncodedFirezoneId round-trips through JSON")
-  func getEncodedFirezoneIdRoundTrip() throws {
-    let decoded = try roundTrip(.getEncodedFirezoneId)
-
-    if case .getEncodedFirezoneId = decoded {
-      // success
-    } else {
-      Issue.record("Expected .getEncodedFirezoneId, got \(decoded)")
-    }
-  }
-
-  @Test("All valueless cases round-trip through JSON")
-  func valuelessCasesRoundTrip() throws {
-    let cases: [ProviderMessage] = [
-      .signOut, .clearLogs, .getLogFolderSize, .exportLogs, .getEncodedFirezoneId,
-      .drainFlowLogs, .getStatus, .manualReset,
-    ]
-
-    for message in cases {
-      let decoded = try roundTrip(message)
-      let originalData = try encoder.encode(message)
-      let decodedData = try encoder.encode(decoded)
-      #expect(originalData == decodedData, "Round-trip failed for \(message)")
-    }
-  }
-
-  @Test("pollUpdates round-trips through JSON")
-  func pollUpdatesRoundTrip() throws {
-    let hash = Data([0x01, 0x02, 0x03])
-    let decoded = try roundTrip(.pollUpdates(StatePollRequest(stateHash: hash)))
-
-    if case .pollUpdates(let request) = decoded {
-      #expect(request.stateHash == hash)
-    } else {
-      Issue.record("Expected .pollUpdates, got \(decoded)")
-    }
-  }
-
-  @Test("setInternetResourceEnabled round-trips through JSON")
-  func setInternetResourceEnabledRoundTrip() throws {
-    let decoded = try roundTrip(.setInternetResourceEnabled(true))
-
-    if case .setInternetResourceEnabled(let enabled) = decoded {
-      #expect(enabled == true)
-    } else {
-      Issue.record("Expected .setInternetResourceEnabled, got \(decoded)")
-    }
-  }
-
-  @Test("setForceRelayedConnections round-trips through JSON")
-  func setForceRelayedConnectionsRoundTrip() throws {
-    let decoded = try roundTrip(.setForceRelayedConnections(true))
-
-    if case .setForceRelayedConnections(let enabled) = decoded {
-      #expect(enabled == true)
-    } else {
-      Issue.record("Expected .setForceRelayedConnections, got \(decoded)")
-    }
-  }
-
-  @Test("setLogFilter round-trips through JSON")
-  func setLogFilterRoundTrip() throws {
-    let decoded = try roundTrip(.setLogFilter("debug,connlib=trace"))
-
-    if case .setLogFilter(let logFilter) = decoded {
-      #expect(logFilter == "debug,connlib=trace")
-    } else {
-      Issue.record("Expected .setLogFilter, got \(decoded)")
-    }
-  }
-
-  @Test("setAdditionalHostCandidates round-trips through JSON")
-  func setAdditionalHostCandidatesRoundTrip() throws {
-    let decoded = try roundTrip(.setAdditionalHostCandidates(["192.0.2.1", "2001:db8::1"]))
-
-    if case .setAdditionalHostCandidates(let ips) = decoded {
-      #expect(ips == ["192.0.2.1", "2001:db8::1"])
-    } else {
-      Issue.record("Expected .setAdditionalHostCandidates, got \(decoded)")
-    }
+  @Test(
+    "Commands round-trip through JSON and the IPC property list",
+    arguments: [
+      IPCMessage.getUpdates,
+      .setInternetResourceEnabled(true), .setForceRelayedConnections(true),
+      .setLogFilter("debug,connlib=trace"),
+      .setAdditionalHostCandidates(["192.0.2.1", "2001:db8::1"]),
+      .signOut, .clearLogs, .getLogFolderSize, .getEncodedFirezoneId,
+      .drainFlowLogs, .getResources, .getStatus, .manualReset,
+    ])
+  func roundTrip(_ message: IPCMessage) throws {
+    let json = try encoder.encode(message)
+    #expect(try decoder.decode(IPCMessage.self, from: json) == message)
+    let data = try PropertyListEncoder().encode(message)
+    #expect(try PropertyListDecoder().decode(IPCMessage.self, from: data) == message)
   }
 
   @Test("Unknown message type fails to decode")
@@ -1150,7 +1080,7 @@ struct ProviderMessageCodableTests {
     let data = try encoder.encode(["type": "getResourceList"])
 
     #expect(throws: DecodingError.self) {
-      try decoder.decode(ProviderMessage.self, from: data)
+      try decoder.decode(IPCMessage.self, from: data)
     }
   }
 }

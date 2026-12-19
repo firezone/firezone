@@ -23,7 +23,6 @@ struct TunnelWatcher {
 
   private static let connectTimeout = Duration.seconds(30)
   private static let portalTimeout: Duration = .seconds(30)
-  private static let portalPollInterval: Duration = .milliseconds(250)
 
   let session: any TunnelSessionProtocol
   let signInInstructions: String
@@ -100,22 +99,33 @@ struct TunnelWatcher {
   /// afterwards with nothing definite to say, so this holds until the extension can
   /// name the account, or until it is clear the portal is not answering.
   private func portalNamedSession() async -> Bool {
-    let deadline = ContinuousClock.now + Self.portalTimeout
-
-    while ContinuousClock.now < deadline {
-      // A tunnel that went down meanwhile is the watcher's to report, not something
-      // to wake up for the sake of asking.
-      guard [.connected, .connecting, .reasserting].contains(session.status) else {
-        return false
+    let (outcomes, emit) = AsyncStream.makeStream(of: Bool.self)
+    let updates = IPCClient.tunnelUpdates(session: session)
+    let portalConnection = Task {
+      for await update in updates {
+        if case .session(.connected) = update {
+          emit.yield(true)
+          return
+        }
       }
-
-      if case .connected? = try? await IPCClient.status(session: session, wakeIfStopped: false) {
-        return true
-      }
-
-      try? await Task.sleep(for: Self.portalPollInterval)
     }
-
+    let statuses = Task {
+      let changes = session.statusUpdates()
+      if Self.stop(for: session.status) == nil {
+        for await status in changes where Self.stop(for: status) != nil { break }
+      }
+      emit.yield(false)
+    }
+    let timeout = Task {
+      try? await Task.sleep(for: Self.portalTimeout)
+      emit.yield(false)
+    }
+    defer {
+      portalConnection.cancel()
+      statuses.cancel()
+      timeout.cancel()
+    }
+    for await named in outcomes { return named }
     return false
   }
 

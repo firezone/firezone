@@ -8,7 +8,9 @@ import FirezoneKit
 import Foundation
 import NetworkExtension
 
-//  Entrypoint for the macOS app
+PacketTunnelProvider.prepareProcess()
+let xpcServer = TunnelXPCSession.server
+
 autoreleasepool {
   NEProvider.startSystemExtensionMode()
 }

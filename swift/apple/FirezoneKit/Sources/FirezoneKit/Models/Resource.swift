@@ -17,7 +17,7 @@ class StatusSymbol {
   static let disabled: String = "—"
 }
 
-public enum ResourceList: Sendable {
+public enum ResourceList: Codable, Equatable, Sendable {
   case loading
   case loaded([Resource])
 

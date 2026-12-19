@@ -89,19 +89,4 @@ enum VPNProfile {
 
     return session
   }
-
-  /// What the tunnel knows about the session, or `nil` when it isn't up to answer.
-  ///
-  /// An empty hash never matches the snapshot's, so the provider always sends the whole
-  /// thing rather than reporting it unchanged.
-  @MainActor
-  static func state(from session: any TunnelSessionProtocol) async -> ConnlibState? {
-    do {
-      return try await IPCClient.pollUpdates(session: session, currentHash: Data()).state
-    } catch {
-      Log.debug("Tunnel did not answer the state poll: \(error)")
-
-      return nil
-    }
-  }
 }

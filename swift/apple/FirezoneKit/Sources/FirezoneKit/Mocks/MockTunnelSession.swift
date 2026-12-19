@@ -18,12 +18,14 @@
   final class MockTunnelSession: @preconcurrency TunnelSessionProtocol {
     private(set) var status: NEVPNStatus
 
-    /// What the next poll reports; `nil` resources are a portal that has not sent `init`.
-    var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
-    var actorName: String?
-    var accountSlug: String?
-    /// Handed over on the next poll and consumed by it, like the provider's mailbox.
-    var notifications: [UnreachableResource] = []
+    // A nil resource list means the portal has not sent `init`.
+    // swiftlint:disable:next discouraged_optional_collection
+    var resources: [Resource]? { didSet { updates?.yield(.resources(resourceList)) } }
+    var actorName: String? { didSet { updates?.yield(.session(tunnelStatus)) } }
+    var accountSlug: String? { didSet { updates?.yield(.session(tunnelStatus)) } }
+    var notifications: [UnreachableResource] = [] {
+      didSet { if !notifications.isEmpty { sendNotifications() } }
+    }
     /// Drops to zero when a clear is acknowledged, so the settings screen shows the size
     /// a real provider would report afterwards.
     var providerLogFolderSize: Int64
@@ -32,9 +34,11 @@
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
 
-    /// The options of every start, cycle starts included.
+    /// The options of every tunnel start.
     private(set) var starts: [[String: Any]] = []
-    private(set) var messages: [ProviderMessage] = []
+    private(set) var messages: [IPCMessage] = []
+    private(set) var stops = 0
+    var simulateEmptyReply = false
     private var lastDisconnectError: (any Error)?
     private var statusObservers: [AsyncStream<NEVPNStatus>.Continuation] = []
 
@@ -70,6 +74,7 @@
     }
 
     func stopTunnel() {
+      stops += 1
       guard [.connected, .connecting, .reasserting].contains(status) else { return }
 
       transition(to: .disconnecting)
@@ -86,75 +91,62 @@
       completionHandler(lastDisconnectError)
     }
 
-    func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
-      let message: ProviderMessage
-      do {
-        message = try PropertyListDecoder().decode(ProviderMessage.self, from: messageData)
-      } catch {
-        Log.warning("MockTunnelSession: ignoring undecodable ProviderMessage: \(error)")
-        responseHandler?(nil)
-        return
+    private var updates: AsyncStream<TunnelUpdate>.Continuation?
+
+    private var resourceList: ResourceList {
+      resources.map(ResourceList.loaded) ?? .loading
+    }
+
+    private var tunnelStatus: TunnelStatus {
+      if status == .disconnected { return .disconnected }
+      guard accountSlug != nil || actorName != nil else { return .connecting }
+      return .connected(accountSlug: accountSlug, actorName: actorName)
+    }
+
+    func tunnelUpdates() -> AsyncStream<TunnelUpdate> {
+      let (stream, continuation) = AsyncStream.makeStream(of: TunnelUpdate.self)
+      updates?.finish()
+      updates = continuation
+      continuation.yield(.session(tunnelStatus))
+      continuation.yield(.resources(resourceList))
+      continuation.yield(.logStreaming(false))
+      sendNotifications()
+      return stream
+    }
+
+    private func sendNotifications() {
+      guard let updates else { return }
+      for resource in notifications { updates.yield(.unreachable(resource)) }
+      notifications.removeAll()
+    }
+
+    #if os(macOS)
+      func exportLogs(to file: FileHandle) async throws {
+        if simulateEmptyReply { throw IPCClient.Error.noIPCData }
+        try file.write(contentsOf: Self.exportedTunnelLogs)
       }
+    #endif
 
+    func send(_ message: IPCMessage) async throws -> Data? {
       messages.append(message)
+      if simulateEmptyReply { return nil }
 
-      guard let responseHandler else { return }
-
-      // Listed exhaustively (no `default`) so adding a `ProviderMessage` variant
-      // fails to compile here and forces a decision about the mock's response.
       switch message {
-      case .pollUpdates(let request):
-        do {
-          let stateChange = try ConnlibState.makeIfChanged(
-            resources: resources,
-            isLogStreamingActive: false,
-            accountSlug: accountSlug,
-            actorName: actorName,
-            comparedTo: request.stateHash
-          )
-          let response = StatePollResponse(stateChange: stateChange, notifications: notifications)
-          let encoded = try PropertyListEncoder().encode(response)
-
-          notifications.removeAll()
-          responseHandler(encoded)
-        } catch {
-          Log.warning("MockTunnelSession: failed to encode state updates: \(error)")
-          responseHandler(nil)
-        }
+      case .getUpdates:
+        // The mock delivers changes directly through tunnelUpdates().
+        return nil
+      case .getResources:
+        return try PropertyListEncoder().encode(resourceList)
       case .getStatus:
-        // Named by the portal, or up and waiting on it, like the provider. A mock
-        // session is never asked while stopped, so that answer does not arise.
-        let status: TunnelStatus =
-          accountSlug != nil || actorName != nil
-          ? .connected(accountSlug: accountSlug, actorName: actorName)
-          : .connecting
-        do {
-          responseHandler(try PropertyListEncoder().encode(status))
-        } catch {
-          Log.warning("MockTunnelSession: failed to encode the status: \(error)")
-          responseHandler(nil)
-        }
+        return try PropertyListEncoder().encode(tunnelStatus)
       case .getLogFolderSize:
-        // The provider answers with the raw bytes of an `Int64`.
-        responseHandler(withUnsafeBytes(of: providerLogFolderSize) { Data($0) })
+        return withUnsafeBytes(of: providerLogFolderSize) { Data($0) }
       case .clearLogs:
-        // The provider answers a successful clear with an empty response.
         providerLogFolderSize = 0
-        responseHandler(nil)
-      case .exportLogs:
-        // The provider streams plist-encoded `LogChunk`s; everything fits in one
-        // final chunk here.
-        do {
-          responseHandler(
-            try PropertyListEncoder().encode(LogChunk(done: true, data: Self.exportedTunnelLogs))
-          )
-        } catch {
-          Log.warning("MockTunnelSession: failed to encode the log chunk: \(error)")
-          responseHandler(nil)
-        }
+        return nil
       case .setInternetResourceEnabled, .setLogFilter, .setAdditionalHostCandidates, .manualReset,
         .setForceRelayedConnections, .signOut, .getEncodedFirezoneId, .drainFlowLogs:
-        responseHandler(nil)
+        return nil
       }
     }
 
