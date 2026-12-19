@@ -200,6 +200,12 @@ config :portal, Portal.DeviceCA.KeyVault,
     retry: false
   ]
 
+config :portal, Portal.Okta.KeyVault,
+  req_opts: [
+    plug: {Req.Test, Portal.Okta.KeyVault},
+    retry: false
+  ]
+
 config :portal, Portal.SlugRegistry.AzureTable,
   req_opts: [
     plug: {Req.Test, Portal.SlugRegistry.AzureTable},

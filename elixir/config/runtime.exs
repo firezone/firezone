@@ -293,6 +293,10 @@ if config_env() == :prod do
     device_ca_key_vault_url: env_var_to_config!(:device_ca_key_vault_url)
 
   config :portal,
+    okta_key_storage: env_var_to_config!(:okta_key_storage),
+    customer_key_vault_url: env_var_to_config!(:customer_key_vault_url)
+
+  config :portal,
     region_transfer_outbox_url: env_var_to_config!(:region_transfer_outbox_url),
     region_transfer_inbox_url: env_var_to_config!(:region_transfer_inbox_url)
 
@@ -349,6 +353,9 @@ if config_env() == :prod do
 
     # Queue the device CA of accounts that have none yet
     {"*/10 * * * *", Portal.Workers.ProvisionMissingDeviceCAs},
+
+    # Delete the Okta keys that no directory uses and disable replaced versions
+    {"15 * * * *", Portal.Workers.SweepOktaKeys},
 
     # Delete profile photos that no identity links to any more
     {"30 4 * * *", Portal.Avatars.Prune},
