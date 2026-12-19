@@ -93,12 +93,9 @@ Design goal: **zero Nix edits per release.**
   The cost: the first evaluation on a fresh machine fetches the git dependencies at eval time.
 - The Rust toolchain follows `rust/rust-toolchain.toml`.
   If CI fails with an unknown-toolchain error right after a toolchain bump, run `nix flake update rust-overlay`.
-- Frontend dependencies come straight from `rust/gui-client/pnpm-lock.yaml`: each package is fetched by the lockfile's integrity hash, so dependency bumps never require a Nix change.
-  The build serves these tarballs from a loopback registry (`pnpm-registry.mjs`), so pnpm installs from the unmodified lockfile and checks every tarball against it.
 - Dependabot opens a PR every week for each flake input that has newer commits, nixpkgs included.
   The GUI client links Mesa from this pin, so a stale pin breaks its window on up-to-date NixOS systems.
   Move `flake.nix` to the new release branch (`nixos-YY.MM`) when NixOS releases one, in May and November.
-- Frontend build steps in `frontend.nix` mirror `gui-client/mise-tasks/build.sh`; keep them in sync when those change.
 - Hardcoded FHS paths in Rust code (like the IPC peer-check path, see `FIREZONE_GUI_PEER_EXE` in `gui-client/client/src/ipc/unix/peer_check/linux.rs`) break NixOS builds silently.
   The Nix CI job on `rust/` PRs is what catches these at review time.
 
