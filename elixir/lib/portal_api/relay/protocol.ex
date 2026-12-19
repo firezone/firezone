@@ -4,7 +4,7 @@ defmodule PortalAPI.Relay.Protocol do
   `turn_account_validation` are set before `start/1`.
   """
   import PortalAPI.Protocol.Socket, only: [assign: 2, assign: 3, push: 3]
-  alias Portal.{Accounts.Limits, Changes.Change, Presence, PubSub}
+  alias Portal.{Accounts.Limits, Changes.Change, PG, Presence, PubSub}
   alias PortalAPI.Protocol.Session
   alias __MODULE__.Database
   require OpenTelemetry.Tracer
@@ -57,7 +57,7 @@ defmodule PortalAPI.Relay.Protocol do
     OpenTelemetry.Tracer.with_span "relay.after_join" do
       if token_exists?(socket) do
         schedule_token_check()
-        {:noreply, connect(socket, stamp_secret, turn_account_validation)}
+        socket |> connect(stamp_secret, turn_account_validation) |> register()
       else
         Session.close_transport(socket)
       end
@@ -100,6 +100,23 @@ defmodule PortalAPI.Relay.Protocol do
     end
   end
 
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, socket) do
+    if pid == socket.assigns[:pg_scope_pid] do
+      register(socket)
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info(:register, socket) do
+    register(socket)
+  end
+
+  def handle_info({:candidate_ips, account_id, ips}, socket) do
+    push(socket, "candidate_ips", %{account_id: account_id, ips: ips})
+    {:noreply, socket}
+  end
+
   # Catch-all for unknown messages
   def handle_in(message, payload, socket) do
     Logger.error("Unknown relay message", message: message, payload: payload)
@@ -140,6 +157,27 @@ defmodule PortalAPI.Relay.Protocol do
     :ok = Presence.Relays.connect(relay)
 
     assign(socket, :relay, relay)
+  end
+
+  # Registers under the relay ID so channels can address this relay through `Portal.PG`.
+  # Memberships die with the PG scope, so a scope crash re-registers.
+  defp register(socket) do
+    current_pid = socket.assigns[:pg_scope_pid]
+
+    case PG.scope_pid() do
+      nil ->
+        Logger.error("Portal.PG scope is not running, retrying registration shortly")
+        Process.send_after(self(), :register, 50)
+        {:noreply, socket}
+
+      ^current_pid ->
+        {:noreply, socket}
+
+      new_pid ->
+        Process.monitor(new_pid)
+        :ok = PG.join(socket.assigns.relay.id)
+        {:noreply, assign(socket, :pg_scope_pid, new_pid)}
+    end
   end
 
   defp token_exists?(socket) do
