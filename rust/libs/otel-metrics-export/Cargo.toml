@@ -12,6 +12,7 @@ bytes = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
 http-client = { workspace = true }
+io-bottleneck = { workspace = true }
 jiff = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
 opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
@@ -24,6 +25,7 @@ secrecy = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 socket-factory = { workspace = true }
+thread-cpu = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing = { workspace = true }
 tunnel-bypass-resolver = { workspace = true }
