@@ -108,7 +108,7 @@ impl LoginUrl<PublicKeyParam> {
         let url = get_websocket_path(
             url,
             "client",
-            Some("v5"),
+            Some("v6"),
             Some(external_id),
             Some(device_name),
             None,
@@ -143,7 +143,7 @@ impl LoginUrl<PublicKeyParam> {
         let url = get_websocket_path(
             url.try_into().map_err(LoginUrlError::InvalidUrl)?,
             "gateway",
-            Some("v4"),
+            Some("v5"),
             Some(external_id),
             None,
             None,
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn client_uses_v5_endpoint() {
+    fn client_uses_v6_endpoint() {
         let login_url = LoginUrl::client(
             "wss://api.firez.one",
             "some-id".to_owned(),
@@ -413,7 +413,7 @@ mod tests {
 
         assert_eq!(
             login_url.to_url(PublicKeyParam([0; 32])).path(),
-            "/client/v5/websocket"
+            "/client/v6/websocket"
         )
     }
 
@@ -548,7 +548,7 @@ mod tests {
         .unwrap();
         let url = login_url.to_url(PublicKeyParam([0; 32]));
 
-        assert_eq!(url.path(), "/gateway/v4/websocket");
+        assert_eq!(url.path(), "/gateway/v5/websocket");
         assert_eq!(
             url.query_pairs()
                 .collect::<std::collections::HashMap<_, _>>(),
