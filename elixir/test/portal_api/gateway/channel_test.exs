@@ -2424,6 +2424,20 @@ defmodule PortalAPI.Gateway.ChannelTest do
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
+    test "pushes disconnect event and closes when the token is deleted before the join", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      Process.flag(:trap_exit, true)
+      Repo.delete!(token)
+
+      assert {:shutdown, _} = catch_exit(join_channel(gateway, site, token))
+      assert_push "disconnect", %{reason: "token_expired"}
+      assert_receive :socket_drain
+      refute_push "init", _
+    end
+
     test "disconnect socket when gateway is deleted", %{
       gateway: gateway,
       site: site,

@@ -1659,6 +1659,55 @@ defmodule PortalAPI.Client.ChannelTest do
              )
     end
 
+    test "deletes a buffered authorization when its certificate is revoked", %{
+      account: account,
+      client: client,
+      subject: subject,
+      dns_resource: resource,
+      dns_resource_policy: policy,
+      membership: membership,
+      gateway: gateway,
+      gateway_token: gateway_token,
+      global_relay: global_relay
+    } do
+      Process.flag(:trap_exit, true)
+      attestation = %{issuer: <<"issuer-der">>, serial: "AABBCC"}
+
+      socket = join_channel(client, subject, attestation: attestation)
+      assert_push "init", _init_payload
+
+      :ok = Portal.Presence.Relays.connect(global_relay)
+      :ok = PG.register(gateway.id)
+      :ok = connect_gateway_presence(gateway, gateway_token.id)
+
+      for struct <- [resource, policy, membership] do
+        send(socket.channel_pid, %Changes.Change{
+          lsn: System.unique_integer([:positive, :monotonic]),
+          op: :insert,
+          struct: struct
+        })
+      end
+
+      push(socket, "create_flow", %{
+        "resource_id" => resource.id,
+        "connected_gateway_ids" => []
+      })
+
+      assert_receive {:authorize, {_channel_pid, _ref}, _payload}
+
+      send(socket.channel_pid, {:certificate_revoked, attestation.issuer, attestation.serial})
+
+      assert_push "disconnect", %{reason: "certificate_revoked"}
+      assert_receive :socket_drain
+
+      Portal.Queue.flush(Portal.Queue.name(:policy_authorization_queue))
+
+      refute Repo.get_by(Portal.PolicyAuthorization,
+               account_id: account.id,
+               initiating_device_id: client.id
+             )
+    end
+
     test "cuts the session through its certificate group when the device row names another certificate",
          %{account: account, client: client, subject: subject} do
       Process.flag(:trap_exit, true)

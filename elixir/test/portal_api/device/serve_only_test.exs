@@ -381,7 +381,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       "proto_max" => "5"
     }
 
-    connect(PortalAPI.Device.Socket, attrs,
+    connect(PortalAPI.Device.V7.Socket, attrs,
       connect_info: build_connect_info(token: encoded_token, user_agent: @user_agent)
     )
   end

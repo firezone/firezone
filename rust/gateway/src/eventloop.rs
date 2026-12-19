@@ -34,6 +34,10 @@ use crate::{RELEASE, account_slug};
 /// How long we allow a DNS resolution via hickory.
 const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long we allow the lookup of one record type, so that one stalled type
+/// still leaves time to use the answers of the other within [`DNS_RESOLUTION_TIMEOUT`].
+const DNS_RECORD_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct Eventloop {
     clock: Clock,
     // Tunnel is `Option` because we need to take ownership on shutdown.
@@ -661,7 +665,16 @@ async fn resolve_record(
     record_type: RecordType,
 ) -> Vec<IpAddr> {
     let started_at = Instant::now();
-    let result = resolver.lookup(domain.to_string(), record_type).await;
+    let Ok(result) = tokio::time::timeout(
+        DNS_RECORD_TIMEOUT,
+        resolver.lookup(domain.to_string(), record_type),
+    )
+    .await
+    else {
+        tracing::debug!(%domain, %record_type, "DNS lookup timed out");
+
+        return Vec::new();
+    };
 
     dns_lookup_duration.record(
         started_at.elapsed().as_secs_f64(),

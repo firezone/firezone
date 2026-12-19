@@ -8,6 +8,7 @@ defmodule PortalWeb.Actors do
   alias Portal.Authentication
   alias Portal.Changes.Change
   alias Portal.ExternalIdentity
+  alias Portal.OneTimePasscode
   alias Portal.PortalSession
   alias Portal.DeviceToken
   alias Portal.Presence
@@ -604,6 +605,7 @@ defmodule PortalWeb.Actors do
 
   def handle_event("enable", %{"id" => id}, socket) do
     with {:ok, actor} <- Database.get_actor(id, socket.assigns.subject),
+         :ok <- ensure_not_self(actor, socket.assigns.subject),
          :ok <- Portal.Billing.check_actor_enable_limits(socket.assigns.account, actor) do
       case actor
            |> change()
@@ -626,6 +628,9 @@ defmodule PortalWeb.Actors do
 
       {:error, :unauthorized} ->
         {:noreply, put_flash(socket, :error, "You are not authorized to enable this actor")}
+
+      {:error, :self_operation} ->
+        {:noreply, put_flash(socket, :error, "You cannot enable yourself")}
 
       {:error, :users_limit_reached} ->
         {:noreply, put_flash(socket, :error, "User limit reached for your account")}
@@ -1405,8 +1410,9 @@ defmodule PortalWeb.Actors do
       |> select_merge([actors: actors], %{
         email:
           fragment(
-            "COALESCE(?, (SELECT email FROM external_identities WHERE actor_id = ? AND email IS NOT NULL ORDER BY inserted_at DESC LIMIT 1))",
+            "COALESCE(?, (SELECT email FROM external_identities WHERE account_id = ? AND actor_id = ? AND email IS NOT NULL ORDER BY inserted_at DESC LIMIT 1))",
             actors.email,
+            actors.account_id,
             actors.id
           ),
         identity_issuers:
@@ -1538,26 +1544,16 @@ defmodule PortalWeb.Actors do
     def filter_by_directory(queryable, "firezone") do
       # Firezone directory - actors with no directory-linked identities
       # (either no identities, or identities without directory_id)
-      identity_subquery =
-        from(i in ExternalIdentity,
-          where: not is_nil(i.directory_id),
-          select: i.actor_id,
-          distinct: true
-        )
+      directory_identities = where(actor_identities(), [i], not is_nil(i.directory_id))
 
-      {queryable, dynamic([actors: actors], actors.id not in subquery(identity_subquery))}
+      {queryable, dynamic(not exists(directory_identities))}
     end
 
     def filter_by_directory(queryable, directory_id) do
       # Filter for actors that have identities from a specific directory
-      identity_subquery =
-        from(i in ExternalIdentity,
-          where: i.directory_id == ^directory_id,
-          select: i.actor_id,
-          distinct: true
-        )
+      directory_identities = where(actor_identities(), [i], i.directory_id == ^directory_id)
 
-      {queryable, dynamic([actors: actors], actors.id in subquery(identity_subquery))}
+      {queryable, dynamic(exists(directory_identities))}
     end
 
     def filter_by_name_or_email(queryable, search_term) do
@@ -1861,7 +1857,8 @@ defmodule PortalWeb.Actors do
       with {:ok, actor} <- update_actor_changeset(changeset, subject),
            {count, _} when is_integer(count) <- clear_identities_for_actor(actor_id, subject),
            {count, _} when is_integer(count) <- clear_portal_sessions_for_actor(actor_id, subject),
-           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject) do
+           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject),
+           {count, _} when is_integer(count) <- clear_passcodes_for_actor(actor_id, subject) do
         {:ok, actor}
       end
     end
@@ -1881,6 +1878,12 @@ defmodule PortalWeb.Actors do
     defp clear_client_tokens_for_actor(actor_id, subject) do
       from(t in DeviceToken, where: t.actor_id == ^actor_id)
       |> Portal.Authentication.delete_client_tokens(subject)
+    end
+
+    defp clear_passcodes_for_actor(actor_id, subject) do
+      from(p in OneTimePasscode, where: p.actor_id == ^actor_id)
+      |> Safe.scoped(subject)
+      |> Safe.delete_all()
     end
 
     def delete(actor, subject) do
@@ -1966,6 +1969,15 @@ defmodule PortalWeb.Actors do
         as: :avatar
       )
       |> select_merge([avatar: avatar], %{avatar_identity_id: avatar.id, avatar_etag: avatar.etag})
+    end
+
+    defp actor_identities do
+      from(i in ExternalIdentity,
+        where:
+          i.account_id == parent_as(:actors).account_id and
+            i.actor_id == parent_as(:actors).id,
+        select: 1
+      )
     end
   end
 end

@@ -225,12 +225,33 @@ defmodule Portal.Telemetry do
 
   defp periodic_measurements do
     [
-      {Portal.Presence.Relays, :send_metrics, []},
+      {__MODULE__, :emit_relay_metrics, [&Portal.Presence.Relays.list/0]},
+      {__MODULE__, :emit_cluster_metrics, [fn -> Node.list(:connected) end]},
       # Enhanced BEAM measurements
       {__MODULE__, :emit_beam_health_metrics, []},
       {__MODULE__, :emit_gc_metrics, []},
       {__MODULE__, :emit_scheduler_metrics, []}
     ]
+  end
+
+  @doc """
+  Emits the number of relays online, as listed by `list_relays`.
+  """
+  @spec emit_relay_metrics((-> map())) :: :ok
+  def emit_relay_metrics(list_relays) do
+    :telemetry.execute([:portal, :relays], %{online_relays_count: map_size(list_relays.())})
+  catch
+    :exit, reason ->
+      Logger.error("Error in emit_relay_metrics", reason: inspect(reason))
+      :ok
+  end
+
+  @doc """
+  Emits the number of nodes connected to this one, as listed by `list_nodes`.
+  """
+  @spec emit_cluster_metrics((-> [node()])) :: :ok
+  def emit_cluster_metrics(list_nodes) do
+    :telemetry.execute([:portal, :cluster], %{discovered_nodes_count: length(list_nodes.())})
   end
 
   @doc """
@@ -458,7 +479,52 @@ defmodule Portal.Telemetry do
     meter = :opentelemetry_experimental.get_meter()
     node_attrs = %{"node_name" => to_string(node())}
     register_vm_instruments(meter, node_attrs)
+    register_socket_instruments(meter, node_attrs)
     register_application_instruments(meter)
+  end
+
+  defp register_socket_instruments(meter, node_attrs) do
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.sockets.connected",
+      fn _args ->
+        for {type, version, count} <- connected_socket_counts() do
+          {count, Map.merge(node_attrs, %{"socket.type" => type, "socket.version" => version})}
+        end
+      end,
+      [],
+      %{description: "Connected portal sockets by type and protocol version"}
+    )
+  end
+
+  defp connected_socket_counts do
+    for {path, handler, _opts} <- PortalAPI.Endpoint.__sockets__() do
+      {type, version} =
+        case String.split(path, "/", trim: true) do
+          [type] -> {type, "1"}
+          [type, "v" <> version] -> {type, version}
+        end
+
+      {type, version, connected_count(handler)}
+    end
+  end
+
+  # Endpoint and socket modules, not user input.
+  # sobelow_skip ["DOS.ModuleConcat"]
+  defp connected_count(handler) do
+    if Code.ensure_loaded?(handler) and function_exported?(handler, :connections, 0) do
+      length(handler.connections())
+    else
+      pool = Module.concat(PortalAPI.Endpoint, handler)
+
+      for {_id, partition, _type, _modules} <- Supervisor.which_children(pool),
+          is_pid(partition),
+          reduce: 0 do
+        total -> total + DynamicSupervisor.count_children(partition).active
+      end
+    end
+  catch
+    :exit, _reason -> 0
   end
 
   defp register_vm_instruments(meter, node_attrs) do

@@ -8,6 +8,7 @@ defmodule PortalAPI.Relay.ChannelTest do
   import Portal.TokenFixtures
 
   alias Portal.Changes.Consumer
+  alias PortalAPI.Relay.Protocol
   alias Portal.Replication.Decoder.Messages.Begin
 
   setup do
@@ -93,6 +94,65 @@ defmodule PortalAPI.Relay.ChannelTest do
 
     test "sends init message after join" do
       assert_push "init", %{}
+    end
+
+    test "ends the session when the token is gone at join" do
+      relay = relay_fixture()
+      token = relay_token_fixture()
+      Repo.delete!(token)
+
+      socket =
+        Protocol.start(%PortalAPI.Protocol.Socket{
+          assigns: %{
+            token_id: token.id,
+            relay: relay,
+            stamp_secret: relay.stamp_secret,
+            turn_account_validation: true,
+            opentelemetry_ctx: OpenTelemetry.Ctx.new(),
+            opentelemetry_span_ctx: OpenTelemetry.Tracer.start_span("test")
+          }
+        })
+
+      assert_receive {:after_join, _, _, _} = after_join
+      assert {:stop, :shutdown, _socket} = Protocol.handle_info(after_join, socket)
+
+      refute_received {:socket_push, "init", _}
+
+      refute Map.has_key?(
+               Portal.Presence.Relays.list(),
+               Portal.Relay.generate_id(relay.stamp_secret)
+             )
+    end
+  end
+
+  describe "handle_info/2 :check_token" do
+    test "keeps the session while the token exists", %{socket: socket} do
+      assert_push "init", %{}
+
+      send(socket.channel_pid, :check_token)
+      :sys.get_state(socket.channel_pid)
+
+      refute_receive :socket_drain
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "closes the transport when the token is gone", %{
+      socket: socket,
+      token: token,
+      stamp_secret: stamp_secret
+    } do
+      Process.flag(:trap_exit, true)
+      assert_push "init", %{}
+      relay_id = Portal.Relay.generate_id(stamp_secret)
+      assert Map.has_key?(Portal.Presence.Relays.list(), relay_id)
+
+      Repo.delete!(token)
+      send(socket.channel_pid, :check_token)
+
+      channel_pid = socket.channel_pid
+      assert_receive :socket_drain
+      assert_receive {:EXIT, ^channel_pid, :shutdown}
+      wait_for(fn -> refute Map.has_key?(Portal.Presence.Relays.list(), relay_id) end)
     end
 
     test "includes account IDs in init only for Relays that support account validation" do

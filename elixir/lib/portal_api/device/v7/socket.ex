@@ -1,4 +1,4 @@
-defmodule PortalAPI.Device.Socket do
+defmodule PortalAPI.Device.V7.Socket do
   @moduledoc """
   The `/device/v7` socket, for the binary that both reaches and serves resources.
 
