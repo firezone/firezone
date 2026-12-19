@@ -281,6 +281,61 @@ fn establishing_init_adopts_its_relay_path_as_the_primary() {
 }
 
 #[test]
+fn an_establishing_init_on_a_direct_path_is_not_adopted() {
+    // An init's source address is not authenticated: a copy that arrives
+    // directly from an unadvertised address must not become the path we send on.
+    let mut a = agent_with_relay_pairs();
+    let mut hs = Handshake::new(T0);
+
+    let _ = a.receive(
+        &mut hs.responder,
+        &mut hs.responder_interface,
+        &hs.init,
+        (addr(1), addr(9)),
+        T0,
+    );
+
+    assert_eq!(a.primary(), None);
+}
+
+#[test]
+fn the_relay_copy_of_an_establishing_init_is_adopted_after_a_direct_copy() {
+    let mut a = agent_with_relay_pairs();
+    let mut hs = Handshake::new(T0);
+    let _ = a.receive(
+        &mut hs.responder,
+        &mut hs.responder_interface,
+        &hs.init,
+        (addr(1), addr(9)),
+        T0,
+    );
+    let _ = a.transmits();
+
+    a.receive(
+        &mut hs.responder,
+        &mut hs.responder_interface,
+        &hs.init,
+        (addr(2), addr(4)),
+        T0 + ms(5),
+    )
+    .expect("the relay copy is answered from the cache");
+
+    assert_eq!(a.primary(), Some((addr(2), addr(4))));
+}
+
+#[test]
+fn a_measured_pair_replaces_an_unmeasured_primary_of_the_same_tier() {
+    let mut a = agent_with_relay_pairs();
+    a.add_remote_candidate(Candidate::relayed(addr(5), addr(5)), T0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
+
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(2), addr(5)), T0 + ms(30));
+
+    assert_eq!(a.primary(), Some((addr(2), addr(5))));
+}
+
+#[test]
 fn handshake_response_seeds_preliminary_primary_by_tier() {
     let mut a = agent_with_relay_pairs();
 
@@ -819,8 +874,7 @@ fn signaled_candidate_promotes_a_peer_reflexive_remote_in_place() {
     let mut a = Agent::new();
     a.add_local_candidate(Candidate::host(addr(1)), T0);
 
-    // An inbound init from an unadvertised address registers it peer-reflexive
-    // and, as the establishing init, adopts the pair as the primary.
+    // An inbound init from an unadvertised address registers it peer-reflexive.
     let mut hs = Handshake::new(T0);
     let _ = a.receive(
         &mut hs.responder,
@@ -830,10 +884,10 @@ fn signaled_candidate_promotes_a_peer_reflexive_remote_in_place() {
         T0,
     );
     a.confirm_session(T0);
-    assert_eq!(a.primary(), Some((addr(1), addr(9))));
 
-    // Measure the pair so it carries an RTT worth preserving.
+    // Measuring the pair adopts it as the primary with an RTT worth preserving.
     prove_pair_alive(&mut a, (addr(1), addr(9)), T0 + secs(1));
+    assert_eq!(a.primary(), Some((addr(1), addr(9))));
     a.drain_events();
     let _ = a.transmits();
 
