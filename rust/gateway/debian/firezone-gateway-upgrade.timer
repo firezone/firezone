@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for Firezone Gateway upgrades
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
