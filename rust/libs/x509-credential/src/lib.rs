@@ -15,7 +15,7 @@ use rustls::{
 
 /// An X.509 client certificate presented to the portal during the TLS handshake.
 ///
-/// Constructing a `portal_socket::LoginUrl` with a certificate dials the portal's mTLS endpoint instead of the regular one.
+/// `portal_socket::ClientTlsAuth` uses the certificate to connect to the portal over mTLS.
 /// This carries the client identity alone: how the portal's own certificate is verified belongs to `portal-socket`, so presenting a certificate cannot change it.
 #[derive(Debug, Clone)]
 pub struct ClientCertificate(Arc<CertifiedKey>);

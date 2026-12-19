@@ -271,6 +271,7 @@ async fn try_main(args: Args) -> Result<()> {
 
     let channel = PortalSocket::disconnected(
         login,
+        portal_socket::ClientTlsAuth::none(),
         args.token.clone(),
         get_user_agent("relay", env!("CARGO_PKG_VERSION")),
         || {
@@ -898,8 +899,7 @@ async fn portal_socket_event_loop(
     event_tx: mpsc::Sender<Result<IngressMessages, portal_socket::Error>>,
     is_connected: Arc<AtomicBool>,
 ) {
-    let ips = resolve_portal_host_ips(portal.host()).await;
-    portal.connect(ips, Duration::ZERO, NoParams);
+    portal.connect(NoParams, Duration::ZERO, resolve_portal_host_ips);
 
     loop {
         match std::future::poll_fn(|cx| portal.poll(cx)).await {
@@ -927,8 +927,7 @@ async fn portal_socket_event_loop(
                     "{error:#}"
                 );
 
-                let ips = resolve_portal_host_ips(portal.host()).await;
-                portal.connect(ips, backoff, NoParams);
+                portal.connect(NoParams, backoff, resolve_portal_host_ips);
             }
             Ok(Event::Connected) => {
                 is_connected.store(true, Ordering::Relaxed);
@@ -943,13 +942,15 @@ async fn portal_socket_event_loop(
     }
 }
 
-async fn resolve_portal_host_ips(host: String) -> Vec<IpAddr> {
-    tokio::net::lookup_host(format!("{host}:0"))
+async fn resolve_portal_host_ips(host: String) -> Result<Vec<IpAddr>> {
+    let ips = tokio::net::lookup_host(format!("{host}:0"))
         .await
         .context("Failed to lookup portal host")
         .inspect_err(|e| tracing::debug!(%host, "{e:#}"))
         .map(|ips| ips.map(|s| s.ip()).collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    Ok(ips)
 }
 
 fn fmt_human_throughput(mut throughput: f64) -> String {

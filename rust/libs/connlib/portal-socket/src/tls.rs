@@ -7,16 +7,41 @@ use std::sync::Arc;
 
 use x509_credential::ClientCertificate;
 
-/// Builds the TLS configuration that presents `certificate` to the portal.
-///
-/// The portal is verified against the same roots as a connection that presents no certificate, so offering a client identity cannot change who we trust.
-///
-/// # Errors
-///
-/// Returns a [`rustls::Error`] if the crypto provider does not support the default protocol versions.
-pub(crate) fn client_config(
+/// The client authentication to offer during a portal TLS handshake.
+pub struct ClientTlsAuth {
+    managed: Option<Arc<rustls::ClientConfig>>,
+}
+
+impl ClientTlsAuth {
+    /// Prepares portal connections without a client certificate.
+    pub fn none() -> Self {
+        Self { managed: None }
+    }
+
+    /// Builds TLS authentication from the managed certificate, if one is available.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the crypto provider does not support the default protocol versions.
+    pub fn new(managed: Option<&ClientCertificate>) -> Result<Self, ClientTlsAuthError> {
+        let managed = managed.map(build_client_config).transpose()?;
+
+        Ok(Self { managed })
+    }
+
+    /// Returns the rustls configuration for the current client certificate.
+    pub(super) fn client_config(&self) -> Option<Arc<rustls::ClientConfig>> {
+        self.managed.clone()
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to build the portal TLS configuration")]
+pub struct ClientTlsAuthError(#[from] rustls::Error);
+
+fn build_client_config(
     certificate: &ClientCertificate,
-) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
+) -> Result<Arc<rustls::ClientConfig>, ClientTlsAuthError> {
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
@@ -50,4 +75,89 @@ fn root_store() -> rustls::RootCertStore {
     tracing::debug!(%added, %ignored, "Loaded native root certificates");
 
     store
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_certificate_returns_tls_configuration() {
+        let auth = ClientTlsAuth::new(Some(&certificate())).unwrap();
+
+        assert!(
+            auth.client_config()
+                .unwrap()
+                .client_auth_cert_resolver
+                .has_certs()
+        );
+    }
+
+    #[test]
+    fn without_certificate_has_no_tls_configuration() {
+        assert!(ClientTlsAuth::none().client_config().is_none());
+    }
+
+    #[test]
+    fn portal_tls_prefers_hybrid_key_exchange() {
+        // Without a certificate, `tokio-tungstenite` builds its configuration from the process-default provider the binaries install.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+        let mtls = ClientTlsAuth::new(Some(&certificate()))
+            .unwrap()
+            .client_config()
+            .unwrap();
+
+        let default = Arc::new(
+            rustls::ClientConfig::builder()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth(),
+        );
+
+        for config in [mtls, default] {
+            let mut client =
+                rustls::ClientConnection::new(config, "api.firezone.dev".try_into().unwrap())
+                    .unwrap();
+            let mut hello = Vec::new();
+            client.write_tls(&mut hello).unwrap();
+
+            let mut acceptor = rustls::server::Acceptor::default();
+            acceptor.read_tls(&mut hello.as_slice()).unwrap();
+            let accepted = acceptor.accept().unwrap().unwrap();
+
+            assert_eq!(
+                accepted.client_hello().named_groups().unwrap().first(),
+                Some(&rustls::NamedGroup::X25519MLKEM768)
+            );
+        }
+    }
+
+    fn certificate() -> ClientCertificate {
+        ClientCertificate::new(
+            vec![rustls::pki_types::CertificateDer::from(vec![1, 2, 3])],
+            Arc::new(StubKey),
+        )
+        .expect("a single-element chain should be accepted")
+    }
+
+    #[derive(Debug)]
+    struct StubKey;
+
+    impl x509_credential::PrivateKey for StubKey {
+        fn supported_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            vec![rustls::SignatureScheme::ECDSA_NISTP256_SHA256]
+        }
+
+        fn algorithm(&self) -> rustls::SignatureAlgorithm {
+            rustls::SignatureAlgorithm::ECDSA
+        }
+
+        fn sign(
+            &self,
+            _: rustls::SignatureScheme,
+            _: &[u8],
+        ) -> Result<Vec<u8>, x509_credential::SigningError> {
+            unimplemented!("these tests never complete a handshake")
+        }
+    }
 }
