@@ -254,6 +254,8 @@ defmodule PortalWeb.Settings.DirectorySync do
         "private_key_jwk" => keypair.jwk,
         "kid" => keypair.kid
       })
+      # A new keypair is not the one in the vault, until it is moved there.
+      |> put_change(:key_id, nil)
       |> put_change(:is_verified, false)
 
     # Extract the public key for display
@@ -321,6 +323,7 @@ defmodule PortalWeb.Settings.DirectorySync do
 
       {:ok, _directory} ->
         unsubscribe_webhooks(directory)
+        delete_okta_key(directory)
 
         {:noreply,
          socket
@@ -2221,6 +2224,7 @@ defmodule PortalWeb.Settings.DirectorySync do
 
     changeset
     |> Database.insert_directory(socket.assigns.subject)
+    |> queue_key_move()
     |> queue_initial_sync(socket)
     |> handle_submit(socket)
   end
@@ -2255,6 +2259,7 @@ defmodule PortalWeb.Settings.DirectorySync do
 
     changeset
     |> Database.update_directory(socket.assigns.subject)
+    |> queue_key_move()
     |> handle_submit(socket)
   end
 
@@ -2314,6 +2319,40 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   defp queue_initial_sync(result, _socket), do: result
+
+  # An Okta key that is only in the database goes to the vault when the portal keeps keys there.
+  defp queue_key_move(
+         {:ok, %Okta.Directory{key_id: nil, private_key_jwk: %{}} = directory} = result
+       ) do
+    if Okta.KeyVault.enabled?() do
+      case Portal.Workers.MoveOktaKeyToVault.insert(directory.id) do
+        {:ok, _job} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.error("Failed to enqueue Okta key move",
+            id: directory.id,
+            reason: inspect(reason)
+          )
+      end
+    end
+
+    result
+  end
+
+  defp queue_key_move(result), do: result
+
+  defp delete_okta_key(%Okta.Directory{key_id: key_id, id: id}) when is_binary(key_id) do
+    case Portal.Workers.DeleteOktaKey.insert(id) do
+      {:ok, _job} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to enqueue Okta key deletion", id: id, reason: inspect(reason))
+    end
+  end
+
+  defp delete_okta_key(_directory), do: :ok
 
   defp update_webhooks(directory, true), do: unsubscribe_webhooks(directory)
   defp update_webhooks(directory, false), do: subscribe_webhooks(directory)

@@ -8,7 +8,15 @@ defmodule Portal.Okta.DirectoryTest do
 
   defp build_changeset(attrs) do
     %Directory{}
-    |> cast(attrs, [:name, :okta_domain, :client_id, :private_key_jwk, :kid, :is_verified])
+    |> cast(attrs, [
+      :name,
+      :okta_domain,
+      :client_id,
+      :private_key_jwk,
+      :key_id,
+      :kid,
+      :is_verified
+    ])
     |> Directory.changeset()
   end
 
@@ -43,6 +51,34 @@ defmodule Portal.Okta.DirectoryTest do
     test "rejects name exceeding maximum length" do
       changeset = build_changeset(%{name: String.duplicate("a", 256)})
       assert %{name: ["should be at most 255 character(s)"]} = errors_on(changeset)
+    end
+  end
+
+  describe "changeset/1 key" do
+    @attrs %{
+      name: "Okta",
+      okta_domain: "example.okta.com",
+      client_id: "client",
+      kid: "kid",
+      is_verified: false
+    }
+
+    test "accepts a key in the database" do
+      changeset = build_changeset(Map.put(@attrs, :private_key_jwk, %{"kty" => "RSA"}))
+
+      refute Map.has_key?(errors_on(changeset), :private_key_jwk)
+    end
+
+    test "accepts a key in the vault alone" do
+      changeset = build_changeset(Map.put(@attrs, :key_id, "https://vault.test/keys/okta-1/v1"))
+
+      assert errors_on(changeset) == %{}
+    end
+
+    test "rejects a directory with no key at all" do
+      changeset = build_changeset(@attrs)
+
+      assert "can't be blank" in errors_on(changeset).private_key_jwk
     end
   end
 end

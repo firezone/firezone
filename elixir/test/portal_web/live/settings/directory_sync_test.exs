@@ -1600,6 +1600,89 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert has_element?(lv, "button[form='directory-form'][disabled]", "Save")
     end
 
+    test "queues moving an okta key to the vault when saving a directory that is not there yet",
+         %{conn: conn, account: account, actor: actor} do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+      directory = okta_directory_fixture(%{account: account, name: "Old Okta", is_verified: true})
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/#{directory.id}/edit")
+
+      form = form(lv, "#directory-form", directory: %{name: "New Okta"})
+      render_change(form)
+      html = render_submit(form)
+
+      assert html =~ "Directory saved successfully."
+
+      assert_enqueued(
+        worker: Portal.Workers.MoveOktaKeyToVault,
+        args: %{directory_id: directory.id}
+      )
+    end
+
+    test "does not move okta keys when keys are kept in the database", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      directory = okta_directory_fixture(%{account: account, name: "Old Okta", is_verified: true})
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/#{directory.id}/edit")
+
+      form = form(lv, "#directory-form", directory: %{name: "New Okta"})
+      render_change(form)
+      render_submit(form)
+
+      refute_enqueued(worker: Portal.Workers.MoveOktaKeyToVault)
+    end
+
+    test "queues deleting the vault key of a deleted okta directory", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      directory =
+        okta_directory_fixture(%{
+          account: account,
+          key_id: "https://vault.example.test/keys/okta-x/v1"
+        })
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync")
+
+      html = render_click(lv, "delete_directory", %{"id" => directory.id})
+      assert html =~ "Directory deleted successfully."
+
+      assert_enqueued(
+        worker: Portal.Workers.DeleteOktaKey,
+        args: %{directory_id: directory.id}
+      )
+    end
+
+    test "does not queue a key deletion for a directory whose key is in the database", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      directory = okta_directory_fixture(%{account: account})
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync")
+
+      render_click(lv, "delete_directory", %{"id" => directory.id})
+
+      refute_enqueued(worker: Portal.Workers.DeleteOktaKey)
+    end
+
     test "updates a google directory name", %{conn: conn, account: account, actor: actor} do
       directory =
         google_directory_fixture(%{

@@ -293,6 +293,10 @@ if config_env() == :prod do
     device_ca_key_vault_url: env_var_to_config!(:device_ca_key_vault_url)
 
   config :portal,
+    okta_key_storage: env_var_to_config!(:okta_key_storage),
+    okta_key_vault_url: env_var_to_config!(:okta_key_vault_url)
+
+  config :portal,
     region_transfer_outbox_url: env_var_to_config!(:region_transfer_outbox_url),
     region_transfer_inbox_url: env_var_to_config!(:region_transfer_inbox_url)
 

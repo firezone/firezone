@@ -587,6 +587,19 @@ defmodule Portal.Config.Definitions do
   defconfig(:device_ca_key_vault_url, :string, default: nil)
 
   @doc """
+  Where the private key of each Okta directory is kept: `db` in this portal's database, or `azure`
+  in the Azure Key Vault at OKTA_KEY_VAULT_URL, where the portal asks the vault to sign for it.
+  """
+  defconfig(
+    :okta_key_storage,
+    Ecto.ParameterizedType.init(Ecto.Enum, values: [:db, :azure]),
+    default: :db
+  )
+
+  @doc "URL of the Azure Key Vault for the Okta directory keys, when OKTA_KEY_STORAGE is `azure`."
+  defconfig(:okta_key_vault_url, :string, default: nil)
+
+  @doc """
   Blob container in the other Firezone Cloud region that a region transfer
   uploads accounts to, for example
   https://firezonetransfereu.blob.core.windows.net/transfers.
