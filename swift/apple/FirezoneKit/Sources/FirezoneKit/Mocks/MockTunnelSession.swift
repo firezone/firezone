@@ -21,6 +21,7 @@
     /// What the next poll reports; `nil` resources are a portal that has not sent `init`.
     var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
     var actorName: String?
+    var sessionExpiresAt: Date?
     var accountSlug: String?
     /// Handed over on the next poll and consumed by it, like the provider's mailbox.
     var notifications: [UnreachableResource] = []
@@ -42,11 +43,13 @@
       status: NEVPNStatus,
       resources: [Resource]? = nil,  // swiftlint:disable:this discouraged_optional_collection
       actorName: String? = nil,
+      sessionExpiresAt: Date? = nil,
       providerLogFolderSize: Int64 = 0
     ) {
       self.status = status
       self.resources = resources
       self.actorName = actorName
+      self.sessionExpiresAt = sessionExpiresAt
       self.providerLogFolderSize = providerLogFolderSize
     }
 
@@ -110,6 +113,7 @@
             isLogStreamingActive: false,
             accountSlug: accountSlug,
             actorName: actorName,
+            sessionExpiresAt: sessionExpiresAt,
             comparedTo: request.stateHash
           )
           let response = StatePollResponse(stateChange: stateChange, notifications: notifications)

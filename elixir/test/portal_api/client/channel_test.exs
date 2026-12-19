@@ -931,6 +931,16 @@ defmodule PortalAPI.Client.ChannelTest do
       assert actor_name == actor.name
     end
 
+    test "sends session expiry in init message", %{
+      client: client,
+      subject: subject
+    } do
+      join_channel(client, subject)
+
+      assert_push "init", %{expires_at: expires_at}
+      assert expires_at == DateTime.to_unix(subject.expires_at, :second)
+    end
+
     test "disables flow log uploads in init when the flow logs API URL is unset", %{
       client: client,
       subject: subject

@@ -28,7 +28,13 @@ private class MockSession : TunnelSession {
 
     init {
         // No `TunInterfaceUpdated`: that is what would have the service establish a TUN device.
-        events.trySend(Event.ConnectedToPortal(accountSlug = MOCK_ACCOUNT_SLUG, actorName = MOCK_ACTOR_NAME))
+        events.trySend(
+            Event.ConnectedToPortal(
+                accountSlug = MOCK_ACCOUNT_SLUG,
+                actorName = MOCK_ACTOR_NAME,
+                sessionExpiresAt = MOCK_SESSION_EXPIRES_AT,
+            ),
+        )
         events.trySend(Event.ResourcesUpdated(resources = mockResources))
     }
 

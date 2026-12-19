@@ -2022,6 +2022,7 @@ defmodule PortalAPI.Client.Protocol do
       flow_logs: flow_logs_config(),
       account_slug: socket.assigns.subject.account.slug,
       actor_name: socket.assigns.subject.actor.name,
+      expires_at: DateTime.to_unix(socket.assigns.subject.expires_at, :second),
       resources:
         Views.Resource.render_many(resources, socket.assigns.client, protocol_version(socket)),
       authorizations: Views.PolicyAuthorization.render_many(socket.assigns.authorizations_cache),

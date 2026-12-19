@@ -14,24 +14,29 @@ public struct ConnlibState: Encodable, Decodable {
   /// The account and actor the portal named in `init`, `nil` until it arrives.
   public let accountSlug: String?
   public let actorName: String?
+  /// When the portal signs this session out, `nil` if it did not say.
+  public let sessionExpiresAt: Date?
 
   private enum CodingKeys: String, CodingKey {
     case resources
     case isLogStreamingActive
     case accountSlug
     case actorName
+    case sessionExpiresAt
   }
 
   private init(
     resources: [FirezoneKit.Resource]?,  // swiftlint:disable:this discouraged_optional_collection
     isLogStreamingActive: Bool,
     accountSlug: String?,
-    actorName: String?
+    actorName: String?,
+    sessionExpiresAt: Date?
   ) {
     self.resources = resources
     self.isLogStreamingActive = isLogStreamingActive
     self.accountSlug = accountSlug
     self.actorName = actorName
+    self.sessionExpiresAt = sessionExpiresAt
   }
 
   public init(from decoder: Decoder) throws {
@@ -41,6 +46,7 @@ public struct ConnlibState: Encodable, Decodable {
       try container.decodeIfPresent(Bool.self, forKey: .isLogStreamingActive) ?? false
     accountSlug = try container.decodeIfPresent(String.self, forKey: .accountSlug)
     actorName = try container.decodeIfPresent(String.self, forKey: .actorName)
+    sessionExpiresAt = try container.decodeIfPresent(Date.self, forKey: .sessionExpiresAt)
   }
 
   /// A state snapshot that is known to differ from the hash it was compared against.
@@ -60,13 +66,15 @@ public struct ConnlibState: Encodable, Decodable {
     isLogStreamingActive: Bool,
     accountSlug: String? = nil,
     actorName: String? = nil,
+    sessionExpiresAt: Date? = nil,
     comparedTo currentHash: Data
   ) throws -> Change? {
     let state = ConnlibState(
       resources: resources,
       isLogStreamingActive: isLogStreamingActive,
       accountSlug: accountSlug,
-      actorName: actorName
+      actorName: actorName,
+      sessionExpiresAt: sessionExpiresAt
     )
     let encodedData = try PropertyListEncoder().encode(state)
     let hash = Data(SHA256.hash(data: encodedData))

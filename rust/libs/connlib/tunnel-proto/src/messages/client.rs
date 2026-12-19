@@ -114,6 +114,9 @@ pub struct InitClient {
     pub flow_logs: FlowLogsConfig,
     pub account_slug: String,
     pub actor_name: String,
+    /// When the session expires and the user has to sign in again.
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    pub expires_at: jiff::Timestamp,
 }
 
 #[derive(Debug, Deserialize)]
@@ -446,6 +449,7 @@ mod tests {
             "authorizations": [],
             "account_slug": "acme",
             "actor_name": "Jane Doe",
+            "expires_at": 1729813989,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -484,6 +488,7 @@ mod tests {
             "authorizations": [],
             "account_slug": "acme",
             "actor_name": "Jane Doe",
+            "expires_at": 1729813989,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -504,6 +509,7 @@ mod tests {
             "relays": [],
             "authorizations": [],
             "actor_name": "Jane Doe",
+            "expires_at": 1729813989,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -523,6 +529,7 @@ mod tests {
             "authorizations": [],
             "account_slug": "acme",
             "actor_name": "Jane Doe",
+            "expires_at": 1729813989,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -536,6 +543,70 @@ mod tests {
     }
 
     #[test]
+    fn can_deserialize_init_with_expires_at() {
+        let init = r#"{
+            "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
+            "resources": [],
+            "relays": [],
+            "authorizations": [],
+            "account_slug": "acme",
+            "actor_name": "Jane Doe",
+            "expires_at": 1729813989,
+            "flow_logs": {
+                "api_url": "https://flow-api.firezone.dev",
+                "upload_interval_secs": 60,
+                "upload_batch_size": 1000
+            }
+        }"#;
+
+        let init = serde_json::from_str::<InitClient>(init).unwrap();
+
+        assert_eq!(
+            init.expires_at,
+            jiff::Timestamp::from_second(1729813989).unwrap()
+        );
+    }
+
+    #[test]
+    fn init_with_null_expires_at_is_rejected() {
+        let init = r#"{
+            "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
+            "resources": [],
+            "relays": [],
+            "authorizations": [],
+            "account_slug": "acme",
+            "actor_name": "Jane Doe",
+            "expires_at": null,
+            "flow_logs": {
+                "api_url": "https://flow-api.firezone.dev",
+                "upload_interval_secs": 60,
+                "upload_batch_size": 1000
+            }
+        }"#;
+
+        serde_json::from_str::<InitClient>(init).unwrap_err();
+    }
+
+    #[test]
+    fn init_without_expires_at_is_rejected() {
+        let init = r#"{
+            "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
+            "resources": [],
+            "relays": [],
+            "authorizations": [],
+            "account_slug": "acme",
+            "actor_name": "Jane Doe",
+            "flow_logs": {
+                "api_url": "https://flow-api.firezone.dev",
+                "upload_interval_secs": 60,
+                "upload_batch_size": 1000
+            }
+        }"#;
+
+        serde_json::from_str::<InitClient>(init).unwrap_err();
+    }
+
+    #[test]
     fn init_without_actor_name_is_rejected() {
         let init = r#"{
             "interface": { "ipv4": "100.64.0.1", "ipv6": "fd00:2021:1111::1" },
@@ -543,6 +614,7 @@ mod tests {
             "relays": [],
             "authorizations": [],
             "account_slug": "acme",
+            "expires_at": 1729813989,
             "flow_logs": {
                 "api_url": "https://flow-api.firezone.dev",
                 "upload_interval_secs": 60,
@@ -561,7 +633,8 @@ mod tests {
             "relays": [],
             "authorizations": [],
             "account_slug": "acme",
-            "actor_name": "Jane Doe"
+            "actor_name": "Jane Doe",
+            "expires_at": 1729813989
         }"#;
 
         serde_json::from_str::<InitClient>(init).unwrap_err();
@@ -769,6 +842,7 @@ mod tests {
                 },
                 "account_slug": "acme",
                 "actor_name": "Jane Doe",
+                "expires_at": 1729813989,
                 "relays": [],
                 "authorizations": [],
                 "resources": [
@@ -830,6 +904,7 @@ mod tests {
                 },
                 "account_slug": "acme",
                 "actor_name": "Jane Doe",
+                "expires_at": 1729813989,
                 "relays": [],
                 "authorizations": [],
                 "resources": [

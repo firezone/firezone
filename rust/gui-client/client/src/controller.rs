@@ -1239,6 +1239,7 @@ impl<I: GuiIntegration> Controller<I> {
                 Some(connected) => (
                     system_tray::ConnlibState::SignedIn(system_tray::SignedIn {
                         actor_name: connected.actor_name.clone(),
+                        session_expires_at: connected.session_expires_at,
                         favorite_resources: self.general_settings.favorite_resources.clone(),
                         internet_resource_enabled: self.general_settings.internet_resource_enabled,
                         resources: resources.clone(),
@@ -3199,6 +3200,7 @@ mod tests {
                 .send(&service::ServerMsg::ConnectedToPortal(ConnectedAs {
                     account_slug: account_slug.to_owned(),
                     actor_name: "Foo Bar".to_owned(),
+                    session_expires_at: jiff::Timestamp::UNIX_EPOCH,
                 }))
                 .await
                 .unwrap();

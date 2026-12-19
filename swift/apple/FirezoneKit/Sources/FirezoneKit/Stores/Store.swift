@@ -23,6 +23,9 @@ public final class Store: ObservableObject {
   /// The actor the portal named in `init`, `nil` until it arrives.
   @Published private(set) var actorName: String?
 
+  /// When the portal signs this session out, `nil` until `init` arrives or if it did not say.
+  @Published private(set) var sessionExpiresAt: Date?
+
   /// The client certificate the settings screen can display.
   @Published private(set) var deviceTrustCertificateSummary: DeviceTrustCertificateSummary?
   @Published private(set) var favorites: Favorites
@@ -36,6 +39,20 @@ public final class Store: ObservableObject {
     guard let actorName else { return "Signed in" }
 
     return "Signed in as \(actorName)"
+  }
+
+  /// When the session expires: relative within the last day, the date and time before that.
+  var sessionExpiry: String? {
+    guard let sessionExpiresAt else { return nil }
+
+    if sessionExpiresAt.timeIntervalSinceNow < 24 * 60 * 60 {
+      return "Session expires \(sessionExpiresAt.formatted(.relative(presentation: .numeric)))"
+    }
+
+    let dateTime = sessionExpiresAt.formatted(
+      .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+
+    return "Session expires \(dateTime)"
   }
 
   // Encapsulate Tunnel status here to make it easier for other components to observe
@@ -926,6 +943,7 @@ public final class Store: ObservableObject {
     resourceList = ResourceList.loading
     tunnelStateHash = Data()
     actorName = nil
+    sessionExpiresAt = nil
     Log.setStreamingActive(false)
   }
 
@@ -989,6 +1007,7 @@ public final class Store: ObservableObject {
       }
 
       actorName = state.actorName
+      sessionExpiresAt = state.sessionExpiresAt
     }
 
     await showNotificationsForUnreachableResources(

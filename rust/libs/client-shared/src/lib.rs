@@ -73,6 +73,7 @@ pub enum Event {
 pub struct ConnectedAs {
     pub account_slug: String,
     pub actor_name: String,
+    pub session_expires_at: jiff::Timestamp,
 }
 
 impl Session {
@@ -363,6 +364,7 @@ mod tests {
                 .send(Some(ConnectedAs {
                     account_slug: "acme".to_owned(),
                     actor_name: "Jane Doe".to_owned(),
+                    session_expires_at: jiff::Timestamp::UNIX_EPOCH,
                 }))
                 .unwrap();
             resource_list.send(Vec::default()).unwrap();

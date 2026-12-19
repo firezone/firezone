@@ -649,11 +649,13 @@ impl Eventloop {
                 flow_logs,
                 account_slug,
                 actor_name,
+                expires_at,
             }) => {
                 self.connected_as_sender
                     .send(Some(ConnectedAs {
                         account_slug,
                         actor_name,
+                        session_expires_at: expires_at,
                     }))
                     .context("Failed to emit event")?;
 
