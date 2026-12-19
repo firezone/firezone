@@ -115,11 +115,11 @@ defmodule Portal.Okta.APIClientTest do
   end
 
   describe "a key in the vault" do
-    @vault_url "https://okta-keys.vault.example.test"
+    @vault_url "https://customer-keys.vault.example.test"
     @key_id "#{@vault_url}/keys/okta-dir/v1"
 
     setup %{client: client} do
-      Portal.Config.put_env_override(:okta_key_vault_url, @vault_url)
+      Portal.Config.put_env_override(:customer_key_vault_url, @vault_url)
 
       Req.Test.stub(Portal.Azure.ManagedIdentity, fn conn ->
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})

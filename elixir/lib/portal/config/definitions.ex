@@ -588,7 +588,7 @@ defmodule Portal.Config.Definitions do
 
   @doc """
   Where the private key of a new Okta directory is made: `db` in this portal's database, or
-  `azure` in the Azure Key Vault at OKTA_KEY_VAULT_URL, which then signs for the portal.
+  `azure` in the customer key vault at CUSTOMER_KEY_VAULT_URL, which then signs for the portal.
   """
   defconfig(
     :okta_key_storage,
@@ -597,11 +597,12 @@ defmodule Portal.Config.Definitions do
   )
 
   @doc """
-  URL of the Azure Key Vault that holds the private keys of Okta directories whose key_id is set,
-  for example https://fzoktaprod.vault.azure.net, when OKTA_KEY_STORAGE is `azure`. Directories
-  without a key_id sign with the key in this portal's database.
+  URL of the Azure Key Vault that holds the keys the portal keeps for customers, for example
+  https://fzcustomerkeysprod.vault.azure.net. A feature uses it when its own key storage setting is
+  `azure` or when a record points at a key in it. Okta directories whose key_id is set sign with
+  their key here. Directories without a key_id sign with the key in this portal's database.
   """
-  defconfig(:okta_key_vault_url, :string, default: nil)
+  defconfig(:customer_key_vault_url, :string, default: nil)
 
   @doc """
   Blob container in the other Firezone Cloud region that a region transfer

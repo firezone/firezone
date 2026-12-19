@@ -137,7 +137,7 @@ defmodule Portal.Okta.KeyVault do
   end
 
   defp vault_url do
-    Portal.Config.fetch_env!(:portal, :okta_key_vault_url) |> String.trim_trailing("/")
+    Portal.Config.fetch_env!(:portal, :customer_key_vault_url) |> String.trim_trailing("/")
   end
 
   defp failed(_operation, _key, {:ok, %Req.Response{status: 429}}), do: {:error, :throttled}

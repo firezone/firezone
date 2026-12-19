@@ -1213,7 +1213,11 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       actor: actor
     } do
       Portal.Config.put_env_override(:okta_key_storage, :azure)
-      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
+
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
 
       Req.Test.stub(ManagedIdentity, fn conn ->
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
@@ -1227,7 +1231,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
         Req.Test.json(conn, %{
           "key" => %{
-            "kid" => "https://okta-keys.vault.example.test/keys/okta-new/v1",
+            "kid" => "https://customer-keys.vault.example.test/keys/okta-new/v1",
             "n" => n,
             "e" => e
           }
@@ -1252,7 +1256,11 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       actor: actor
     } do
       Portal.Config.put_env_override(:okta_key_storage, :azure)
-      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
+
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
 
       Req.Test.stub(ManagedIdentity, fn conn ->
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
@@ -1278,13 +1286,17 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       actor: actor
     } do
       Portal.Config.put_env_override(:okta_key_storage, :azure)
-      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
+
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
 
       Req.Test.stub(ManagedIdentity, fn conn ->
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
       end)
 
-      key_id = "https://okta-keys.vault.example.test/keys/okta-new/v1"
+      key_id = "https://customer-keys.vault.example.test/keys/okta-new/v1"
       {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
 
       Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
@@ -1716,7 +1728,10 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       account: account,
       actor: actor
     } do
-      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
 
       Req.Test.stub(ManagedIdentity, fn conn ->
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
@@ -1730,7 +1745,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
         okta_directory_fixture(%{
           account: account,
           private_key_jwk: nil,
-          key_id: "https://okta-keys.vault.example.test/keys/okta-x/v1"
+          key_id: "https://customer-keys.vault.example.test/keys/okta-x/v1"
         })
 
       {:ok, _lv, html} =

@@ -294,7 +294,7 @@ if config_env() == :prod do
 
   config :portal,
     okta_key_storage: env_var_to_config!(:okta_key_storage),
-    okta_key_vault_url: env_var_to_config!(:okta_key_vault_url)
+    customer_key_vault_url: env_var_to_config!(:customer_key_vault_url)
 
   config :portal,
     region_transfer_outbox_url: env_var_to_config!(:region_transfer_outbox_url),
