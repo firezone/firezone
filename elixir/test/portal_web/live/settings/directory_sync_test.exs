@@ -1207,6 +1207,79 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert_patch(lv, ~p"/#{account}/settings/directory_sync")
     end
 
+    test "makes the okta key in the vault when keys are kept there", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      test_pid = self()
+      {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
+
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
+        send(test_pid, {:vault, conn.method, conn.request_path})
+
+        Req.Test.json(conn, %{
+          "key" => %{
+            "kid" => "https://customer-keys.vault.example.test/keys/okta-new/v1",
+            "n" => n,
+            "e" => e
+          }
+        })
+      end)
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      html = render_click(lv, "generate_keypair")
+
+      assert html =~ "okta-public-jwk"
+      assert html =~ Portal.Crypto.JWK.thumbprint(n, e)
+      assert_receive {:vault, "POST", "/keys/okta-" <> _create}
+    end
+
+    test "shows a failure when the vault cannot make the okta key", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      Req.Test.stub(Portal.Azure.KeyVault, &Plug.Conn.send_resp(&1, 500, "{}"))
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        html = render_click(lv, "generate_keypair")
+        assert html =~ "Failed to generate a keypair"
+        refute html =~ "okta-public-jwk"
+      end)
+    end
+
     test "does not consume an Entra directory verifier for a stale callback reference", %{
       conn: conn,
       account: account,
@@ -1598,6 +1671,40 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert html =~ "Awaiting verification..."
       refute html =~ "This directory has been successfully verified."
       assert has_element?(lv, "button[form='directory-form'][disabled]", "Save")
+    end
+
+    test "shows the public key of an okta directory whose key is in the vault", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
+        Req.Test.json(conn, %{"key" => %{"n" => "bW9kdWx1cw", "e" => "AQAB"}})
+      end)
+
+      directory =
+        okta_directory_fixture(%{
+          account: account,
+          private_key_jwk: nil,
+          key_id: "https://customer-keys.vault.example.test/keys/okta-x/v1"
+        })
+
+      {:ok, _lv, html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/#{directory.id}/edit")
+
+      assert html =~ "okta-public-jwk"
+      assert html =~ "bW9kdWx1cw"
     end
 
     test "updates a google directory name", %{conn: conn, account: account, actor: actor} do

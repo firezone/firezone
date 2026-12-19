@@ -11,6 +11,7 @@ defmodule Portal.Okta.APIClient do
 
   alias Portal.Okta.Directory
   alias Portal.Okta.APIClient
+  alias Portal.Azure.KeyVault
   alias Portal.Okta.ReqDPoP
   require Logger
 
@@ -25,6 +26,7 @@ defmodule Portal.Okta.APIClient do
           base_url: String.t() | nil,
           client_id: String.t() | nil,
           private_key: map() | nil,
+          key_id: String.t() | nil,
           kid: String.t() | nil,
           dpop_key: JOSE.JWK.t() | nil
         }
@@ -32,20 +34,28 @@ defmodule Portal.Okta.APIClient do
   defstruct base_url: nil,
             client_id: nil,
             private_key: nil,
+            key_id: nil,
             kid: nil,
             dpop_key: nil
 
   @spec new(Directory.t()) :: t()
   def new(%Directory{} = directory) do
-    new(directory.okta_domain, directory.client_id, directory.private_key_jwk, directory.kid)
+    new(
+      directory.okta_domain,
+      directory.client_id,
+      directory.private_key_jwk,
+      directory.kid,
+      directory.key_id
+    )
   end
 
-  @spec new(String.t(), String.t(), map(), String.t()) :: t()
-  def new(okta_domain, client_id, private_key_jwk, kid) do
+  @spec new(String.t(), String.t(), map() | nil, String.t(), String.t() | nil) :: t()
+  def new(okta_domain, client_id, private_key_jwk, kid, key_id \\ nil) do
     %APIClient{
       base_url: "https://#{okta_domain}",
       client_id: client_id,
       private_key: private_key_jwk,
+      key_id: key_id,
       kid: kid,
       dpop_key: JOSE.JWK.generate_key({:ec, "P-256"})
     }
@@ -75,7 +85,7 @@ defmodule Portal.Okta.APIClient do
   Attempts DPoP authentication first with automatic nonce handling, falls back to
   standard client assertion if DPoP is not supported.
   """
-  @spec fetch_access_token(t()) :: {:ok, String.t()} | {:error, Req.Response.t()}
+  @spec fetch_access_token(t()) :: {:ok, String.t()} | {:error, term()}
   def fetch_access_token(%APIClient{} = client) do
     with {:ok, %{token: token}} <- fetch_token(client) do
       {:ok, token}
@@ -86,25 +96,30 @@ defmodule Portal.Okta.APIClient do
   Like `fetch_access_token/1`, but also returns the token's lifetime in seconds.
   """
   @spec fetch_token(t(), String.t() | nil) ::
-          {:ok, %{token: String.t(), expires_in: integer()}} | {:error, Req.Response.t()}
+          {:ok, %{token: String.t(), expires_in: integer()}} | {:error, term()}
   def fetch_token(%APIClient{} = client, nonce \\ nil) do
     # Create client assertion JWT for authentication
     token_url = client.base_url <> @token_path
-    client_assertion = create_client_assertion(client, token_url)
 
-    # Form data for token request
-    form_data = %{
-      "grant_type" => "client_credentials",
-      "scope" => @scopes,
-      "client_assertion_type" => "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-      "client_assertion" => client_assertion
-    }
+    with {:ok, client_assertion} <- create_client_assertion(client, token_url) do
+      # Form data for token request
+      form_data = %{
+        "grant_type" => "client_credentials",
+        "scope" => @scopes,
+        "client_assertion_type" => "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion" => client_assertion
+      }
 
-    # Create request with DPoP support (no access token for token endpoint)
-    req =
-      new_request(client, nil, nonce)
-      |> Req.Request.put_header("content-type", "application/x-www-form-urlencoded")
+      # Create request with DPoP support (no access token for token endpoint)
+      req =
+        new_request(client, nil, nonce)
+        |> Req.Request.put_header("content-type", "application/x-www-form-urlencoded")
 
+      request_token(client, req, form_data)
+    end
+  end
+
+  defp request_token(client, req, form_data) do
     case Req.post(req, url: @token_path, form: form_data) do
       {:ok, %{status: 200, body: body}} ->
         {:ok, %{token: body["access_token"], expires_in: body["expires_in"] || 3600}}
@@ -146,31 +161,34 @@ defmodule Portal.Okta.APIClient do
   """
   @spec introspect_token(t(), String.t()) :: {:ok, map()} | {:error, String.t()}
   def introspect_token(client, access_token) do
-    client_assertion = create_client_assertion(client, client.base_url <> "/oauth2/v1/introspect")
+    with {:ok, client_assertion} <-
+           create_client_assertion(client, client.base_url <> "/oauth2/v1/introspect") do
+      form_data = %{
+        "token" => access_token,
+        "token_type_hint" => "access_token",
+        "grant_type" => "client_credentials",
+        "client_assertion_type" => "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion" => client_assertion
+      }
 
-    form_data = %{
-      "token" => access_token,
-      "token_type_hint" => "access_token",
-      "grant_type" => "client_credentials",
-      "client_assertion_type" => "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-      "client_assertion" => client_assertion
-    }
+      req_opts =
+        [base_url: client.base_url]
+        |> Keyword.merge(req_opts())
 
-    req_opts =
-      [base_url: client.base_url]
-      |> Keyword.merge(req_opts())
+      req_opts
+      |> Req.new()
+      |> Req.merge(url: "/oauth2/v1/introspect")
+      |> Req.Request.put_header("content-type", "application/x-www-form-urlencoded")
+      |> Req.post(form: form_data)
+      |> case do
+        {:ok, %{status: 200, body: body}} ->
+          {:ok, body}
 
-    req_opts
-    |> Req.new()
-    |> Req.merge(url: "/oauth2/v1/introspect")
-    |> Req.Request.put_header("content-type", "application/x-www-form-urlencoded")
-    |> Req.post(form: form_data)
-    |> case do
-      {:ok, %{status: 200, body: body}} ->
-        {:ok, body}
-
-      _ ->
-        {:error, "unable to introspect"}
+        _ ->
+          {:error, "unable to introspect"}
+      end
+    else
+      {:error, _reason} -> {:error, "unable to introspect"}
     end
   end
 
@@ -442,16 +460,36 @@ defmodule Portal.Okta.APIClient do
       "jti" => jti
     }
 
-    header = %{"alg" => "RS256", "kid" => client.kid}
+    sign_client_assertion(client, %{"alg" => "RS256", "kid" => client.kid}, claims)
+  end
 
+  # The registered key only ever signs here. In the vault the portal sends the digest and
+  # assembles the JWS itself.
+  defp sign_client_assertion(%APIClient{key_id: nil, private_key: key}, header, claims) do
     {_type, jwt} =
-      client.private_key
+      key
       |> JOSE.JWK.from_map()
       |> JOSE.JWS.sign(JSON.encode!(claims), header)
       |> JOSE.JWS.compact()
 
-    jwt
+    {:ok, jwt}
   end
+
+  defp sign_client_assertion(%APIClient{key_id: key_id}, header, claims) do
+    signing_input = base64url(JSON.encode!(header)) <> "." <> base64url(JSON.encode!(claims))
+
+    with {:ok, signature} <-
+           KeyVault.sign(
+             Portal.Config.fetch_env!(:portal, :customer_key_vault_url),
+             key_id,
+             "RS256",
+             :crypto.hash(:sha256, signing_input)
+           ) do
+      {:ok, signing_input <> "." <> base64url(signature)}
+    end
+  end
+
+  defp base64url(binary), do: Base.url_encode64(binary, padding: false)
 
   defp extract_next_cursor(%{"link" => links} = _headers) do
     Enum.find(links, &String.contains?(&1, "rel=\"next\""))

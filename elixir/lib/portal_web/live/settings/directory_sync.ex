@@ -2,6 +2,7 @@ defmodule PortalWeb.Settings.DirectorySync do
   use PortalWeb, :live_view
 
   alias Portal.{
+    Azure.KeyVault,
     Crypto.JWK,
     Entra,
     Google,
@@ -37,12 +38,12 @@ defmodule PortalWeb.Settings.DirectorySync do
     Google.Directory =>
       @common_fields ++
         ~w[domain impersonation_email group_sync_mode orgunit_sync_enabled sync_all_domains]a,
-    Okta.Directory => @common_fields ++ ~w[okta_domain client_id private_key_jwk kid]a
+    Okta.Directory => @common_fields ++ ~w[okta_domain client_id private_key_jwk key_id kid]a
   }
 
   # Fields set programmatically (not via HTML form inputs) that must be
   # preserved across validate events so they aren't lost on each keystroke.
-  @programmatic_fields ~w[is_verified private_key_jwk kid tenant_id domain]a
+  @programmatic_fields ~w[is_verified private_key_jwk key_id kid tenant_id domain]a
 
   def mount(_params, _session, socket) do
     socket =
@@ -129,6 +130,7 @@ defmodule PortalWeb.Settings.DirectorySync do
        verification_error: nil,
        verifying: false,
        form: to_form(changeset),
+       directory_id: Ecto.UUID.generate(),
        public_jwk: nil,
        open_directory_actions_id: nil,
        pending_confirm: nil
@@ -147,12 +149,7 @@ defmodule PortalWeb.Settings.DirectorySync do
     changeset = changeset(directory, %{})
 
     # Extract public key if this is an Okta directory with a keypair
-    public_jwk =
-      if type == "okta" && directory.private_key_jwk do
-        JWK.extract_public_key_components(directory.private_key_jwk)
-      else
-        nil
-      end
+    public_jwk = if type == "okta", do: okta_public_jwk(directory)
 
     # Check if this is a legacy Google directory (has legacy_service_account_key)
     is_legacy =
@@ -243,28 +240,24 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   def handle_event("generate_keypair", _params, socket) do
-    # Generate the keypair
-    keypair = JWK.generate_jwk_and_jwks()
+    case new_okta_keypair(socket) do
+      {:ok, attrs, public_jwk} ->
+        changeset =
+          socket.assigns.form.source
+          |> apply_changes()
+          |> changeset(attrs)
+          |> put_change(:is_verified, false)
 
-    # Update the changeset with the private key JWK and kid
-    changeset =
-      socket.assigns.form.source
-      |> apply_changes()
-      |> changeset(%{
-        "private_key_jwk" => keypair.jwk,
-        "kid" => keypair.kid
-      })
-      |> put_change(:is_verified, false)
+        {:noreply,
+         assign(socket,
+           form: to_form(changeset),
+           public_jwk: public_jwk,
+           verification_error: nil
+         )}
 
-    # Extract the public key for display
-    public_jwk = JWK.extract_public_key_components(keypair.jwk)
-
-    {:noreply,
-     assign(socket,
-       form: to_form(changeset),
-       public_jwk: public_jwk,
-       verification_error: nil
-     )}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Failed to generate a keypair. Please try again.")}
+    end
   end
 
   def handle_event("start_verification", _params, %{assigns: %{type: "entra"}} = socket) do
@@ -2201,7 +2194,7 @@ defmodule PortalWeb.Settings.DirectorySync do
         Okta.Directory -> :okta
       end
 
-    directory_id = Ecto.UUID.generate()
+    directory_id = socket.assigns[:directory_id] || Ecto.UUID.generate()
 
     directory_changeset =
       %Portal.Directory{}
@@ -2566,10 +2559,15 @@ defmodule PortalWeb.Settings.DirectorySync do
     changeset = socket.assigns.form.source
     okta_domain = get_field(changeset, :okta_domain)
     client_id = get_field(changeset, :client_id)
-    private_key_jwk = get_field(changeset, :private_key_jwk)
-    kid = get_field(changeset, :kid)
 
-    client = Okta.APIClient.new(okta_domain, client_id, private_key_jwk, kid)
+    client =
+      Okta.APIClient.new(
+        okta_domain,
+        client_id,
+        get_field(changeset, :private_key_jwk),
+        get_field(changeset, :kid),
+        get_field(changeset, :key_id)
+      )
 
     result =
       with {:ok, access_token} <- Okta.APIClient.fetch_access_token(client),
@@ -2613,6 +2611,48 @@ defmodule PortalWeb.Settings.DirectorySync do
     cast(struct, attrs, Map.get(@fields, schema))
     |> schema.changeset()
   end
+
+  # In the vault the key is made there and only its public half comes back. Otherwise the keypair
+  # is made here and kept in the database.
+  defp new_okta_keypair(socket) do
+    if Portal.Config.fetch_env!(:portal, :okta_key_storage) == :azure do
+      directory_id = socket.assigns[:directory_id] || socket.assigns.directory.id
+
+      spec = %{
+        kty: "RSA",
+        key_size: 2048,
+        key_ops: ["sign"],
+        tags: %{directory_id: directory_id}
+      }
+
+      with {:ok, %{"kid" => key_id, "n" => n, "e" => e}} <-
+             KeyVault.create_key(customer_key_vault_url(), "okta-#{directory_id}", spec) do
+        public_jwk = JWK.public_jwk(n, e)
+
+        {:ok, %{"private_key_jwk" => nil, "key_id" => key_id, "kid" => public_jwk["kid"]},
+         public_jwk}
+      end
+    else
+      keypair = JWK.generate_jwk_and_jwks()
+
+      {:ok, %{"private_key_jwk" => keypair.jwk, "key_id" => nil, "kid" => keypair.kid},
+       JWK.extract_public_key_components(keypair.jwk)}
+    end
+  end
+
+  defp okta_public_jwk(%Okta.Directory{private_key_jwk: %{} = jwk}),
+    do: JWK.extract_public_key_components(jwk)
+
+  defp okta_public_jwk(%Okta.Directory{key_id: key_id}) when is_binary(key_id) do
+    case KeyVault.get_key(customer_key_vault_url(), key_id) do
+      {:ok, %{"n" => n, "e" => e}} -> JWK.public_jwk(n, e)
+      _unavailable -> nil
+    end
+  end
+
+  defp okta_public_jwk(_directory), do: nil
+
+  defp customer_key_vault_url, do: Portal.Config.fetch_env!(:portal, :customer_key_vault_url)
 
   defp preserve_programmatic_fields(changeset, attrs) do
     attrs = Map.drop(attrs, Enum.map(@programmatic_fields, &to_string/1))
