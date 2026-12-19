@@ -196,7 +196,8 @@ defmodule Portal.Application do
     if config[:enabled] do
       [
         token_cache(Portal.Azure.TokenCache),
-        token_cache(Portal.Google.TokenCache)
+        token_cache(Portal.Google.TokenCache),
+        token_cache(Portal.Okta.TokenCache)
       ]
     else
       []

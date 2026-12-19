@@ -3,12 +3,15 @@ defmodule Portal.Okta.APIClient do
   Client for authenticating with Okta using OAuth 2.0 client assertions.
 
   Supports DPoP (Demonstration of Proof-of-Possession) authentication method.
+
+  The directory's registered key only signs the client assertion. DPoP proofs
+  are signed by a throwaway key held in memory, which an access token is bound
+  to, so the two must be kept together for as long as the token is used.
   """
 
   alias Portal.Okta.Directory
   alias Portal.Okta.APIClient
   alias Portal.Okta.ReqDPoP
-  alias Portal.Crypto.JWK
   require Logger
 
   @scopes "okta.users.read okta.groups.read okta.apps.read"
@@ -22,13 +25,15 @@ defmodule Portal.Okta.APIClient do
           base_url: String.t() | nil,
           client_id: String.t() | nil,
           private_key: map() | nil,
-          kid: String.t() | nil
+          kid: String.t() | nil,
+          dpop_key: JOSE.JWK.t() | nil
         }
 
   defstruct base_url: nil,
             client_id: nil,
             private_key: nil,
-            kid: nil
+            kid: nil,
+            dpop_key: nil
 
   @spec new(Directory.t()) :: t()
   def new(%Directory{} = directory) do
@@ -41,22 +46,23 @@ defmodule Portal.Okta.APIClient do
       base_url: "https://#{okta_domain}",
       client_id: client_id,
       private_key: private_key_jwk,
-      kid: kid
+      kid: kid,
+      dpop_key: JOSE.JWK.generate_key({:ec, "P-256"})
     }
   end
 
-  @spec dpop_sign(map(), map(), String.t()) :: String.t()
-  def dpop_sign(claims, key, kid) do
+  @spec dpop_sign(map(), JOSE.JWK.t()) :: String.t()
+  def dpop_sign(claims, %JOSE.JWK{} = key) do
+    {_kty, public_jwk} = key |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
+
     header = %{
-      "alg" => "RS256",
+      "alg" => "ES256",
       "typ" => "dpop+jwt",
-      "kid" => kid,
-      "jwk" => JWK.extract_public_key_components(key)
+      "jwk" => public_jwk
     }
 
     {_type, dpop_jwt} =
       key
-      |> JOSE.JWK.from_map()
       |> JOSE.JWS.sign(JSON.encode!(claims), header)
       |> JOSE.JWS.compact()
 
@@ -69,9 +75,19 @@ defmodule Portal.Okta.APIClient do
   Attempts DPoP authentication first with automatic nonce handling, falls back to
   standard client assertion if DPoP is not supported.
   """
-  @spec fetch_access_token(t(), String.t() | nil) ::
-          {:ok, String.t()} | {:error, Req.Response.t()}
-  def fetch_access_token(%APIClient{} = client, nonce \\ nil) do
+  @spec fetch_access_token(t()) :: {:ok, String.t()} | {:error, Req.Response.t()}
+  def fetch_access_token(%APIClient{} = client) do
+    with {:ok, %{token: token}} <- fetch_token(client) do
+      {:ok, token}
+    end
+  end
+
+  @doc """
+  Like `fetch_access_token/1`, but also returns the token's lifetime in seconds.
+  """
+  @spec fetch_token(t(), String.t() | nil) ::
+          {:ok, %{token: String.t(), expires_in: integer()}} | {:error, Req.Response.t()}
+  def fetch_token(%APIClient{} = client, nonce \\ nil) do
     # Create client assertion JWT for authentication
     token_url = client.base_url <> @token_path
     client_assertion = create_client_assertion(client, token_url)
@@ -91,11 +107,11 @@ defmodule Portal.Okta.APIClient do
 
     case Req.post(req, url: @token_path, form: form_data) do
       {:ok, %{status: 200, body: body}} ->
-        {:ok, body["access_token"]}
+        {:ok, %{token: body["access_token"], expires_in: body["expires_in"] || 3600}}
 
       {:ok,
        %{status: 400, headers: %{"dpop-nonce" => [nonce]}, body: %{"error" => "use_dpop_nonce"}}} ->
-        fetch_access_token(client, nonce)
+        fetch_token(client, nonce)
 
       {:ok, response} ->
         # Unexpected 2xx or 3xx response
@@ -338,7 +354,7 @@ defmodule Portal.Okta.APIClient do
     req_opts
     |> Req.new()
     |> ReqDPoP.attach(
-      sign_fun: &dpop_sign(&1, client.private_key, client.kid),
+      sign_fun: &dpop_sign(&1, client.dpop_key),
       access_token: access_token,
       nonce: nonce
     )
