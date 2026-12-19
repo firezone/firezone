@@ -84,8 +84,7 @@ defmodule Portal.Okta.Sync do
   end
 
   defp sync(%Okta.Directory{} = directory) do
-    client = Okta.APIClient.new(directory)
-    access_token = get_access_token!(client, directory)
+    {client, access_token} = get_access_token!(Okta.APIClient.new(directory), directory)
     verify_access_token!(client, access_token, directory)
     synced_at = DateTime.utc_now()
 
@@ -122,13 +121,33 @@ defmodule Portal.Okta.Sync do
     )
   end
 
+  @token_cache Portal.Okta.TokenCache
+
+  @doc """
+  Returns the client to use and its access token, cached per directory.
+
+  A token is bound to the throwaway DPoP key of the client that fetched it, so
+  the cache keeps the two together and the returned client carries that key.
+  """
   def get_access_token!(client, directory) do
     Logger.debug("Getting access token", okta_directory_id: directory.id)
 
-    case Okta.APIClient.fetch_access_token(client) do
-      {:ok, access_token} ->
+    cache_key =
+      {:okta_access_token, directory.id, directory.okta_domain, directory.client_id,
+       directory.kid}
+
+    result =
+      Portal.TokenCache.fetch(@token_cache, cache_key, fn ->
+        with {:ok, %{token: token, expires_in: expires_in}} <-
+               Okta.APIClient.fetch_token(client) do
+          {:ok, %{token: {token, client.dpop_key}, expires_in: expires_in}}
+        end
+      end)
+
+    case result do
+      {:ok, {access_token, dpop_key}} ->
         Logger.debug("Successfully obtained access token", okta_directory_id: directory.id)
-        access_token
+        {%{client | dpop_key: dpop_key}, access_token}
 
       {:error, error} ->
         Logger.debug("Failed to get access token",

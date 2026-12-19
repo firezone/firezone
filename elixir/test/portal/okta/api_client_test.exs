@@ -12,7 +12,8 @@ defmodule Portal.Okta.APIClientTest do
       base_url: "http://test.okta.com",
       client_id: "test_client",
       private_key: @test_private_key_jwk,
-      kid: "test_kid"
+      kid: "test_kid",
+      dpop_key: JOSE.JWK.generate_key({:ec, "P-256"})
     }
 
     %{client: client}
@@ -34,6 +35,24 @@ defmodule Portal.Okta.APIClientTest do
       assert client.private_key == @test_private_key_jwk
       assert client.kid == "test_kid"
     end
+
+    test "gives each client its own DPoP key, separate from the registered key" do
+      directory = %Portal.Okta.Directory{
+        okta_domain: "test.okta.com",
+        client_id: "test_client_id",
+        private_key_jwk: @test_private_key_jwk,
+        kid: "test_kid"
+      }
+
+      client = APIClient.new(directory)
+      other = APIClient.new(directory)
+
+      assert %JOSE.JWK{} = client.dpop_key
+      assert client.dpop_key != other.dpop_key
+
+      assert JOSE.JWK.to_map(client.dpop_key) !=
+               JOSE.JWK.to_map(JOSE.JWK.from_map(@test_private_key_jwk))
+    end
   end
 
   describe "new/4" do
@@ -47,7 +66,7 @@ defmodule Portal.Okta.APIClientTest do
     end
   end
 
-  describe "dpop_sign/3" do
+  describe "dpop_sign/2" do
     test "creates a valid DPoP JWT" do
       claims = %{
         "htm" => "POST",
@@ -57,14 +76,14 @@ defmodule Portal.Okta.APIClientTest do
         "jti" => "test_jti"
       }
 
-      dpop_jwt = APIClient.dpop_sign(claims, @test_private_key_jwk, "test_kid")
+      dpop_key = JOSE.JWK.generate_key({:ec, "P-256"})
+      dpop_jwt = APIClient.dpop_sign(claims, dpop_key)
 
       assert is_binary(dpop_jwt)
       assert String.contains?(dpop_jwt, ".")
 
       # Verify it's a valid JWT by decoding
-      jwk = JOSE.JWK.from_map(@test_private_key_jwk)
-      {true, %JOSE.JWT{fields: decoded_map}, _} = JOSE.JWT.verify(jwk, dpop_jwt)
+      {true, %JOSE.JWT{fields: decoded_map}, _} = JOSE.JWT.verify(dpop_key, dpop_jwt)
 
       assert decoded_map["htm"] == "POST"
       assert decoded_map["htu"] == "https://test.okta.com/oauth2/v1/token"
@@ -80,16 +99,18 @@ defmodule Portal.Okta.APIClientTest do
         "jti" => "test_jti_2"
       }
 
-      dpop_jwt = APIClient.dpop_sign(claims, @test_private_key_jwk, "my_kid")
+      dpop_key = JOSE.JWK.generate_key({:ec, "P-256"})
+      dpop_jwt = APIClient.dpop_sign(claims, dpop_key)
 
       # Decode header
       [header_b64, _, _] = String.split(dpop_jwt, ".")
       header = header_b64 |> Base.url_decode64!(padding: false) |> JSON.decode!()
 
-      assert header["alg"] == "RS256"
+      assert header["alg"] == "ES256"
       assert header["typ"] == "dpop+jwt"
-      assert header["kid"] == "my_kid"
-      assert header["jwk"]["kty"] == "RSA"
+      refute Map.has_key?(header, "kid")
+      assert header["jwk"]["kty"] == "EC"
+      refute Map.has_key?(header["jwk"], "d")
     end
   end
 
