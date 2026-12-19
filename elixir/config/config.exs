@@ -295,14 +295,7 @@ config :portal, Portal.Avatars.Storage,
     retry: :transient
   ]
 
-config :portal, Portal.DeviceCA.KeyVault,
-  req_opts: [
-    connect_options: [timeout: 2_000],
-    receive_timeout: 10_000,
-    retry: :transient
-  ]
-
-config :portal, Portal.Okta.KeyVault,
+config :portal, Portal.Azure.KeyVault,
   req_opts: [
     connect_options: [timeout: 2_000],
     receive_timeout: 10_000,

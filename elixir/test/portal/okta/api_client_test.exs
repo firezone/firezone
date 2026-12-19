@@ -143,7 +143,7 @@ defmodule Portal.Okta.APIClientTest do
     test "the vault signs the client assertion and the DPoP proof stays local", %{client: client} do
       test_pid = self()
 
-      Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
         send(test_pid, {:vault_sign, conn.request_path, JSON.decode!(body)})
 
@@ -194,7 +194,7 @@ defmodule Portal.Okta.APIClientTest do
     end
 
     test "a throttled vault fails the token request without calling Okta", %{client: client} do
-      Req.Test.stub(Portal.Okta.KeyVault, &Plug.Conn.send_resp(&1, 429, "{}"))
+      Req.Test.stub(Portal.Azure.KeyVault, &Plug.Conn.send_resp(&1, 429, "{}"))
       Req.Test.stub(APIClient, fn _conn -> flunk("Okta must not be called") end)
 
       assert {:error, :throttled} = APIClient.fetch_access_token(client)

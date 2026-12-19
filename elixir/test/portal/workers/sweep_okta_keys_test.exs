@@ -26,7 +26,7 @@ defmodule Portal.Workers.SweepOktaKeysTest do
   defp vault(keys, versions \\ %{}) do
     test_pid = self()
 
-    Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
+    Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
       case {conn.method, conn.request_path} do
         {"GET", "/keys"} ->
           Req.Test.json(conn, %{
@@ -130,14 +130,14 @@ defmodule Portal.Workers.SweepOktaKeysTest do
   end
 
   test "deletes nothing when the vault cannot be read" do
-    Req.Test.stub(Portal.Okta.KeyVault, &send_resp(&1, 500, "{}"))
+    Req.Test.stub(Portal.Azure.KeyVault, &send_resp(&1, 500, "{}"))
 
     capture_log(fn -> assert {:error, :unavailable} = perform_job(SweepOktaKeys, %{}) end)
   end
 
   test "does nothing without a vault" do
     Portal.Config.put_env_override(:customer_key_vault_url, nil)
-    Req.Test.stub(Portal.Okta.KeyVault, fn _conn -> flunk("there is no vault to call") end)
+    Req.Test.stub(Portal.Azure.KeyVault, fn _conn -> flunk("there is no vault to call") end)
 
     assert :ok = perform_job(SweepOktaKeys, %{})
   end

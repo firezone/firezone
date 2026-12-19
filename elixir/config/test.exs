@@ -194,15 +194,9 @@ config :portal, Portal.OTLP.TracesExporter,
     retry: false
   ]
 
-config :portal, Portal.DeviceCA.KeyVault,
+config :portal, Portal.Azure.KeyVault,
   req_opts: [
-    plug: {Req.Test, Portal.DeviceCA.KeyVault},
-    retry: false
-  ]
-
-config :portal, Portal.Okta.KeyVault,
-  req_opts: [
-    plug: {Req.Test, Portal.Okta.KeyVault},
+    plug: {Req.Test, Portal.Azure.KeyVault},
     retry: false
   ]
 

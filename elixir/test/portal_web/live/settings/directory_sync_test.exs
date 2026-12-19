@@ -1226,7 +1226,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       test_pid = self()
       {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
 
-      Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
         send(test_pid, {:vault, conn.method, conn.request_path})
 
         Req.Test.json(conn, %{
@@ -1266,7 +1266,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
       end)
 
-      Req.Test.stub(Portal.Okta.KeyVault, &Plug.Conn.send_resp(&1, 500, "{}"))
+      Req.Test.stub(Portal.Azure.KeyVault, &Plug.Conn.send_resp(&1, 500, "{}"))
 
       {:ok, lv, _html} =
         conn
@@ -1687,7 +1687,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
       end)
 
-      Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
         Req.Test.json(conn, %{"key" => %{"n" => "bW9kdWx1cw", "e" => "AQAB"}})
       end)
 

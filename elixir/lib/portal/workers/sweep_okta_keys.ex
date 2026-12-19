@@ -15,7 +15,7 @@ defmodule Portal.Workers.SweepOktaKeys do
     max_attempts: 1,
     unique: [period: :infinity, states: :incomplete]
 
-  alias Portal.Okta.KeyVault
+  alias Portal.Azure.KeyVault
   alias __MODULE__.Database
   require Logger
 
@@ -26,21 +26,26 @@ defmodule Portal.Workers.SweepOktaKeys do
   @impl Oban.Worker
   def perform(_job) do
     # Self-hosted portals have no vault.
-    if Portal.Config.fetch_env!(:portal, :customer_key_vault_url), do: sweep(), else: :ok
+    case Portal.Config.fetch_env!(:portal, :customer_key_vault_url) do
+      nil -> :ok
+      vault_url -> sweep(vault_url)
+    end
   end
 
-  defp sweep do
+  defp sweep(vault) do
     cutoff = System.system_time(:second) - @grace_period_seconds
     referenced = Database.key_ids()
-    referenced_names = referenced |> Enum.map(&KeyVault.key_name/1) |> Enum.reject(&is_nil/1)
 
-    with {:ok, keys} <- KeyVault.list_keys(@prefix) do
+    referenced_names =
+      referenced |> Enum.map(&KeyVault.key_name(vault, &1)) |> Enum.reject(&is_nil/1)
+
+    with {:ok, keys} <- KeyVault.list_keys(vault, @prefix) do
       {live, orphans} = Enum.split_with(keys, &(&1.name in referenced_names))
       stale = Enum.filter(orphans, &(&1.created < cutoff))
 
       with :ok <- check_share(stale, keys),
-           :ok <- delete_keys(stale) do
-        disable_replaced_versions(live, MapSet.new(referenced), cutoff)
+           :ok <- delete_keys(vault, stale) do
+        disable_replaced_versions(vault, live, MapSet.new(referenced), cutoff)
       end
     end
   end
@@ -57,33 +62,33 @@ defmodule Portal.Workers.SweepOktaKeys do
 
   defp check_share(_stale, _keys), do: :ok
 
-  defp delete_keys(keys) do
+  defp delete_keys(vault, keys) do
     keys
     |> Enum.map(fn key ->
-      with :ok <- KeyVault.delete_key(key.key_id) do
+      with :ok <- KeyVault.delete_key(vault, key.name) do
         Logger.info("Deleted an Okta key that no directory uses", key: key.name)
       end
     end)
     |> first_error()
   end
 
-  defp disable_replaced_versions(keys, referenced, cutoff) do
+  defp disable_replaced_versions(vault, keys, referenced, cutoff) do
     keys
-    |> Enum.map(&disable_replaced_versions_of(&1, referenced, cutoff))
+    |> Enum.map(&disable_replaced_versions_of(vault, &1, referenced, cutoff))
     |> first_error()
   end
 
-  defp disable_replaced_versions_of(key, referenced, cutoff) do
-    with {:ok, versions} <- KeyVault.list_versions(key.name) do
+  defp disable_replaced_versions_of(vault, key, referenced, cutoff) do
+    with {:ok, versions} <- KeyVault.list_versions(vault, key.name) do
       versions
       |> Enum.filter(&(&1.enabled and &1.created < cutoff and &1.key_id not in referenced))
-      |> Enum.map(&disable_version(&1, key))
+      |> Enum.map(&disable_version(vault, &1, key))
       |> first_error()
     end
   end
 
-  defp disable_version(version, key) do
-    with :ok <- KeyVault.disable_key(version.key_id) do
+  defp disable_version(vault, version, key) do
+    with :ok <- KeyVault.disable_key(vault, version.key_id) do
       Logger.info("Disabled a replaced version of an Okta key", key: key.name)
     end
   end

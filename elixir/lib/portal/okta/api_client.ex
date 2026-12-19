@@ -11,7 +11,7 @@ defmodule Portal.Okta.APIClient do
 
   alias Portal.Okta.Directory
   alias Portal.Okta.APIClient
-  alias Portal.Okta.KeyVault
+  alias Portal.Azure.KeyVault
   alias Portal.Okta.ReqDPoP
   require Logger
 
@@ -478,7 +478,13 @@ defmodule Portal.Okta.APIClient do
   defp sign_client_assertion(%APIClient{key_id: key_id}, header, claims) do
     signing_input = base64url(JSON.encode!(header)) <> "." <> base64url(JSON.encode!(claims))
 
-    with {:ok, signature} <- KeyVault.sign(key_id, signing_input) do
+    with {:ok, signature} <-
+           KeyVault.sign(
+             Portal.Config.fetch_env!(:portal, :customer_key_vault_url),
+             key_id,
+             "RS256",
+             :crypto.hash(:sha256, signing_input)
+           ) do
       {:ok, signing_input <> "." <> base64url(signature)}
     end
   end

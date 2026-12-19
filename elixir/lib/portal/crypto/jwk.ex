@@ -74,6 +74,19 @@ defmodule Portal.Crypto.JWK do
     :crypto.hash(:sha256, thumbprint_json) |> Base.url_encode64(padding: false)
   end
 
+  @doc "The public JWK of an RSA key from its modulus and exponent."
+  @spec public_jwk(String.t(), String.t()) :: public_jwk()
+  def public_jwk(n, e) do
+    %{
+      "kty" => "RSA",
+      "alg" => "RS256",
+      "use" => "sig",
+      "kid" => thumbprint(n, e),
+      "n" => n,
+      "e" => e
+    }
+  end
+
   @spec extract_public_key_components(jwk()) :: public_jwk()
   def extract_public_key_components(private_jwk) do
     %{

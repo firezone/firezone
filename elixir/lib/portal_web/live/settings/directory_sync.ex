@@ -2,6 +2,7 @@ defmodule PortalWeb.Settings.DirectorySync do
   use PortalWeb, :live_view
 
   alias Portal.{
+    Azure.KeyVault,
     Crypto.JWK,
     Entra,
     Google,
@@ -2614,11 +2615,20 @@ defmodule PortalWeb.Settings.DirectorySync do
   # In the vault the key is made there and only its public half comes back. Otherwise the keypair
   # is made here and kept in the database.
   defp new_okta_keypair(socket) do
-    if Okta.KeyVault.enabled?() do
+    if Portal.Config.fetch_env!(:portal, :okta_key_storage) == :azure do
       directory_id = socket.assigns[:directory_id] || socket.assigns.directory.id
 
-      with {:ok, %{key_id: key_id, public_jwk: public_jwk}} <-
-             Okta.KeyVault.create_key(directory_id) do
+      spec = %{
+        kty: "RSA",
+        key_size: 2048,
+        key_ops: ["sign"],
+        tags: %{directory_id: directory_id}
+      }
+
+      with {:ok, %{"kid" => key_id, "n" => n, "e" => e}} <-
+             KeyVault.create_key(customer_key_vault_url(), "okta-#{directory_id}", spec) do
+        public_jwk = JWK.public_jwk(n, e)
+
         {:ok, %{"private_key_jwk" => nil, "key_id" => key_id, "kid" => public_jwk["kid"]},
          public_jwk}
       end
@@ -2634,13 +2644,15 @@ defmodule PortalWeb.Settings.DirectorySync do
     do: JWK.extract_public_key_components(jwk)
 
   defp okta_public_jwk(%Okta.Directory{key_id: key_id}) when is_binary(key_id) do
-    case Okta.KeyVault.fetch_public_jwk(key_id) do
-      {:ok, public_jwk} -> public_jwk
-      {:error, _reason} -> nil
+    case KeyVault.get_key(customer_key_vault_url(), key_id) do
+      {:ok, %{"n" => n, "e" => e}} -> JWK.public_jwk(n, e)
+      _unavailable -> nil
     end
   end
 
   defp okta_public_jwk(_directory), do: nil
+
+  defp customer_key_vault_url, do: Portal.Config.fetch_env!(:portal, :customer_key_vault_url)
 
   defp preserve_programmatic_fields(changeset, attrs) do
     attrs = Map.drop(attrs, Enum.map(@programmatic_fields, &to_string/1))
