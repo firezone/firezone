@@ -37,12 +37,12 @@ defmodule PortalWeb.Settings.DirectorySync do
     Google.Directory =>
       @common_fields ++
         ~w[domain impersonation_email group_sync_mode orgunit_sync_enabled sync_all_domains]a,
-    Okta.Directory => @common_fields ++ ~w[okta_domain client_id private_key_jwk kid]a
+    Okta.Directory => @common_fields ++ ~w[okta_domain client_id private_key_jwk key_id kid]a
   }
 
   # Fields set programmatically (not via HTML form inputs) that must be
   # preserved across validate events so they aren't lost on each keystroke.
-  @programmatic_fields ~w[is_verified private_key_jwk kid tenant_id domain]a
+  @programmatic_fields ~w[is_verified private_key_jwk key_id kid tenant_id domain]a
 
   def mount(_params, _session, socket) do
     socket =
@@ -129,6 +129,7 @@ defmodule PortalWeb.Settings.DirectorySync do
        verification_error: nil,
        verifying: false,
        form: to_form(changeset),
+       directory_id: Ecto.UUID.generate(),
        public_jwk: nil,
        open_directory_actions_id: nil,
        pending_confirm: nil
@@ -147,12 +148,7 @@ defmodule PortalWeb.Settings.DirectorySync do
     changeset = changeset(directory, %{})
 
     # Extract public key if this is an Okta directory with a keypair
-    public_jwk =
-      if type == "okta" && directory.private_key_jwk do
-        JWK.extract_public_key_components(directory.private_key_jwk)
-      else
-        nil
-      end
+    public_jwk = if type == "okta", do: okta_public_jwk(directory)
 
     # Check if this is a legacy Google directory (has legacy_service_account_key)
     is_legacy =
@@ -203,6 +199,8 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   def handle_event("close_panel", _params, socket) do
+    discard_unsaved_okta_key(socket)
+
     {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/directory_sync")}
   end
 
@@ -213,6 +211,8 @@ defmodule PortalWeb.Settings.DirectorySync do
 
   def handle_event("handle_keydown", %{"key" => "Escape"}, socket)
       when socket.assigns.live_action in [:select_type, :new, :edit, :hook] do
+    discard_unsaved_okta_key(socket)
+
     {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/directory_sync")}
   end
 
@@ -243,30 +243,24 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   def handle_event("generate_keypair", _params, socket) do
-    # Generate the keypair
-    keypair = JWK.generate_jwk_and_jwks()
+    case new_okta_keypair(socket) do
+      {:ok, attrs, public_jwk} ->
+        changeset =
+          socket.assigns.form.source
+          |> apply_changes()
+          |> changeset(attrs)
+          |> put_change(:is_verified, false)
 
-    # Update the changeset with the private key JWK and kid
-    changeset =
-      socket.assigns.form.source
-      |> apply_changes()
-      |> changeset(%{
-        "private_key_jwk" => keypair.jwk,
-        "kid" => keypair.kid
-      })
-      # A new keypair is not the one in the vault, until it is moved there.
-      |> put_change(:key_id, nil)
-      |> put_change(:is_verified, false)
+        {:noreply,
+         assign(socket,
+           form: to_form(changeset),
+           public_jwk: public_jwk,
+           verification_error: nil
+         )}
 
-    # Extract the public key for display
-    public_jwk = JWK.extract_public_key_components(keypair.jwk)
-
-    {:noreply,
-     assign(socket,
-       form: to_form(changeset),
-       public_jwk: public_jwk,
-       verification_error: nil
-     )}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Failed to generate a keypair. Please try again.")}
+    end
   end
 
   def handle_event("start_verification", _params, %{assigns: %{type: "entra"}} = socket) do
@@ -2204,7 +2198,7 @@ defmodule PortalWeb.Settings.DirectorySync do
         Okta.Directory -> :okta
       end
 
-    directory_id = Ecto.UUID.generate()
+    directory_id = socket.assigns[:directory_id] || Ecto.UUID.generate()
 
     directory_changeset =
       %Portal.Directory{}
@@ -2224,7 +2218,6 @@ defmodule PortalWeb.Settings.DirectorySync do
 
     changeset
     |> Database.insert_directory(socket.assigns.subject)
-    |> queue_key_move()
     |> queue_initial_sync(socket)
     |> handle_submit(socket)
   end
@@ -2259,7 +2252,6 @@ defmodule PortalWeb.Settings.DirectorySync do
 
     changeset
     |> Database.update_directory(socket.assigns.subject)
-    |> queue_key_move()
     |> handle_submit(socket)
   end
 
@@ -2320,30 +2312,8 @@ defmodule PortalWeb.Settings.DirectorySync do
 
   defp queue_initial_sync(result, _socket), do: result
 
-  # An Okta key that is only in the database goes to the vault when the portal keeps keys there.
-  defp queue_key_move(
-         {:ok, %Okta.Directory{key_id: nil, private_key_jwk: %{}} = directory} = result
-       ) do
-    if Okta.KeyVault.enabled?() do
-      case Portal.Workers.MoveOktaKeyToVault.insert(directory.id) do
-        {:ok, _job} ->
-          :ok
-
-        {:error, reason} ->
-          Logger.error("Failed to enqueue Okta key move",
-            id: directory.id,
-            reason: inspect(reason)
-          )
-      end
-    end
-
-    result
-  end
-
-  defp queue_key_move(result), do: result
-
   defp delete_okta_key(%Okta.Directory{key_id: key_id, id: id}) when is_binary(key_id) do
-    case Portal.Workers.DeleteOktaKey.insert(id) do
+    case Portal.Workers.DeleteOktaKey.insert(key_id) do
       {:ok, _job} ->
         :ok
 
@@ -2605,10 +2575,15 @@ defmodule PortalWeb.Settings.DirectorySync do
     changeset = socket.assigns.form.source
     okta_domain = get_field(changeset, :okta_domain)
     client_id = get_field(changeset, :client_id)
-    private_key_jwk = get_field(changeset, :private_key_jwk)
-    kid = get_field(changeset, :kid)
 
-    client = Okta.APIClient.new(okta_domain, client_id, private_key_jwk, kid)
+    client =
+      Okta.APIClient.new(%Okta.Directory{
+        okta_domain: okta_domain,
+        client_id: client_id,
+        private_key_jwk: get_field(changeset, :private_key_jwk),
+        key_id: get_field(changeset, :key_id),
+        kid: get_field(changeset, :kid)
+      })
 
     result =
       with {:ok, access_token} <- Okta.APIClient.fetch_access_token(client),
@@ -2652,6 +2627,50 @@ defmodule PortalWeb.Settings.DirectorySync do
     cast(struct, attrs, Map.get(@fields, schema))
     |> schema.changeset()
   end
+
+  # In the vault the key is made there and only its public half comes back. Otherwise the keypair
+  # is made here and kept in the database.
+  defp new_okta_keypair(socket) do
+    if Okta.KeyVault.enabled?() do
+      directory_id = socket.assigns[:directory_id] || socket.assigns.directory.id
+
+      with {:ok, %{key_id: key_id, public_jwk: public_jwk}} <-
+             Okta.KeyVault.create_key(directory_id) do
+        {:ok, %{"private_key_jwk" => nil, "key_id" => key_id, "kid" => public_jwk["kid"]},
+         public_jwk}
+      end
+    else
+      keypair = JWK.generate_jwk_and_jwks()
+
+      {:ok, %{"private_key_jwk" => keypair.jwk, "key_id" => nil, "kid" => keypair.kid},
+       JWK.extract_public_key_components(keypair.jwk)}
+    end
+  end
+
+  defp okta_public_jwk(%Okta.Directory{private_key_jwk: %{} = jwk}),
+    do: JWK.extract_public_key_components(jwk)
+
+  defp okta_public_jwk(%Okta.Directory{key_id: key_id}) when is_binary(key_id) do
+    case Okta.KeyVault.fetch_public_jwk(key_id) do
+      {:ok, public_jwk} -> public_jwk
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp okta_public_jwk(_directory), do: nil
+
+  # A key made for a directory that is never saved would stay in the vault. The key of a saved
+  # directory is only replaced, never deleted here.
+  defp discard_unsaved_okta_key(%{assigns: %{live_action: :new, form: %{source: changeset}}}) do
+    with %Ecto.Changeset{data: %Okta.Directory{}} <- changeset,
+         key_id when is_binary(key_id) <- get_field(changeset, :key_id) do
+      Portal.Workers.DeleteOktaKey.insert(key_id)
+    end
+
+    :ok
+  end
+
+  defp discard_unsaved_okta_key(_socket), do: :ok
 
   defp preserve_programmatic_fields(changeset, attrs) do
     attrs = Map.drop(attrs, Enum.map(@programmatic_fields, &to_string/1))

@@ -119,7 +119,6 @@ defmodule Portal.Okta.APIClientTest do
     @key_id "#{@vault_url}/keys/okta-dir/v1"
 
     setup %{client: client} do
-      Portal.Config.put_env_override(:okta_key_storage, :azure)
       Portal.Config.put_env_override(:okta_key_vault_url, @vault_url)
 
       Req.Test.stub(Portal.Azure.ManagedIdentity, fn conn ->

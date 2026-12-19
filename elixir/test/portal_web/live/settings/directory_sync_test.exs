@@ -1207,6 +1207,117 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert_patch(lv, ~p"/#{account}/settings/directory_sync")
     end
 
+    test "makes the okta key in the vault when keys are kept there", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      test_pid = self()
+      {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
+
+      Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
+        send(test_pid, {:vault, conn.method, conn.request_path})
+
+        Req.Test.json(conn, %{
+          "key" => %{
+            "kid" => "https://okta-keys.vault.example.test/keys/okta-new/v1",
+            "n" => n,
+            "e" => e
+          }
+        })
+      end)
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      html = render_click(lv, "generate_keypair")
+
+      assert html =~ "okta-public-jwk"
+      assert html =~ Portal.Crypto.JWK.thumbprint(n, e)
+      assert_receive {:vault, "POST", "/keys/okta-" <> _create}
+    end
+
+    test "shows a failure when the vault cannot make the okta key", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      Req.Test.stub(Portal.Okta.KeyVault, &Plug.Conn.send_resp(&1, 500, "{}"))
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        html = render_click(lv, "generate_keypair")
+        assert html =~ "Failed to generate a keypair"
+        refute html =~ "okta-public-jwk"
+      end)
+    end
+
+    test "deletes the vault key of an okta directory that is never saved", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      key_id = "https://okta-keys.vault.example.test/keys/okta-new/v1"
+      {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
+
+      Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
+        Req.Test.json(conn, %{"key" => %{"kid" => key_id, "n" => n, "e" => e}})
+      end)
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      render_click(lv, "generate_keypair")
+      render_click(lv, "close_panel")
+
+      assert_enqueued(worker: Portal.Workers.DeleteOktaKey, args: %{key_id: key_id})
+    end
+
+    test "keeps the database key when keys are not kept in the vault", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      render_click(lv, "generate_keypair")
+      render_click(lv, "close_panel")
+
+      refute_enqueued(worker: Portal.Workers.DeleteOktaKey)
+    end
+
     test "does not consume an Entra directory verifier for a stale callback reference", %{
       conn: conn,
       account: account,
@@ -1600,45 +1711,35 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert has_element?(lv, "button[form='directory-form'][disabled]", "Save")
     end
 
-    test "queues moving an okta key to the vault when saving a directory that is not there yet",
-         %{conn: conn, account: account, actor: actor} do
-      Portal.Config.put_env_override(:okta_key_storage, :azure)
-      directory = okta_directory_fixture(%{account: account, name: "Old Okta", is_verified: true})
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/directory_sync/okta/#{directory.id}/edit")
-
-      form = form(lv, "#directory-form", directory: %{name: "New Okta"})
-      render_change(form)
-      html = render_submit(form)
-
-      assert html =~ "Directory saved successfully."
-
-      assert_enqueued(
-        worker: Portal.Workers.MoveOktaKeyToVault,
-        args: %{directory_id: directory.id}
-      )
-    end
-
-    test "does not move okta keys when keys are kept in the database", %{
+    test "shows the public key of an okta directory whose key is in the vault", %{
       conn: conn,
       account: account,
       actor: actor
     } do
-      directory = okta_directory_fixture(%{account: account, name: "Old Okta", is_verified: true})
+      Portal.Config.put_env_override(:okta_key_vault_url, "https://okta-keys.vault.example.test")
 
-      {:ok, lv, _html} =
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
+        Req.Test.json(conn, %{"key" => %{"n" => "bW9kdWx1cw", "e" => "AQAB"}})
+      end)
+
+      directory =
+        okta_directory_fixture(%{
+          account: account,
+          private_key_jwk: nil,
+          key_id: "https://okta-keys.vault.example.test/keys/okta-x/v1"
+        })
+
+      {:ok, _lv, html} =
         conn
         |> authorize_conn(actor)
         |> live(~p"/#{account}/settings/directory_sync/okta/#{directory.id}/edit")
 
-      form = form(lv, "#directory-form", directory: %{name: "New Okta"})
-      render_change(form)
-      render_submit(form)
-
-      refute_enqueued(worker: Portal.Workers.MoveOktaKeyToVault)
+      assert html =~ "okta-public-jwk"
+      assert html =~ "bW9kdWx1cw"
     end
 
     test "queues deleting the vault key of a deleted okta directory", %{
@@ -1662,7 +1763,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       assert_enqueued(
         worker: Portal.Workers.DeleteOktaKey,
-        args: %{directory_id: directory.id}
+        args: %{key_id: directory.key_id}
       )
     end
 

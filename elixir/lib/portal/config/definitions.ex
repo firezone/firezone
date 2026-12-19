@@ -587,8 +587,8 @@ defmodule Portal.Config.Definitions do
   defconfig(:device_ca_key_vault_url, :string, default: nil)
 
   @doc """
-  Where the private key of each Okta directory is kept: `db` in this portal's database, or `azure`
-  in the Azure Key Vault at OKTA_KEY_VAULT_URL, where the portal asks the vault to sign for it.
+  Where the private key of a new Okta directory is made: `db` in this portal's database, or
+  `azure` in the Azure Key Vault at OKTA_KEY_VAULT_URL, which then signs for the portal.
   """
   defconfig(
     :okta_key_storage,
@@ -596,7 +596,11 @@ defmodule Portal.Config.Definitions do
     default: :db
   )
 
-  @doc "URL of the Azure Key Vault for the Okta directory keys, when OKTA_KEY_STORAGE is `azure`."
+  @doc """
+  URL of the Azure Key Vault that holds the private keys of Okta directories whose key_id is set,
+  for example https://fzoktaprod.vault.azure.net, when OKTA_KEY_STORAGE is `azure`. Directories
+  without a key_id sign with the key in this portal's database.
+  """
   defconfig(:okta_key_vault_url, :string, default: nil)
 
   @doc """

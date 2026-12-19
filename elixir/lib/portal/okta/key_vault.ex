@@ -1,39 +1,61 @@
 defmodule Portal.Okta.KeyVault do
   @moduledoc """
-  Keeps the private key of an Okta directory in Azure Key Vault, so the portal asks the vault to
-  sign its client assertions instead of signing with a key it holds.
+  Keeps the private key of an Okta directory in Azure Key Vault and signs its client assertions
+  there, so the portal never holds that key.
   """
   require Logger
 
   @api_version "7.4"
   @scope "https://vault.azure.net"
-  @rsa_private_fields ~w[kty n e d p q dp dq qi]
 
-  @doc "True when new Okta directory keys are kept in the vault."
+  @doc "True when new Okta directory keys are made in the vault."
   @spec enabled?() :: boolean()
   def enabled?, do: Portal.Config.fetch_env!(:portal, :okta_key_storage) == :azure
 
   @doc """
-  Imports the directory's existing RSA private key, so its public key stays the one registered in
-  Okta. Importing the same directory again adds a new version of the same key.
+  Makes the directory's RSA key in the vault, or a new version of it. The private key never
+  leaves the vault. Returns the id of the new version and the public JWK to register in Okta.
   """
-  @spec import_key(Ecto.UUID.t(), map()) :: {:ok, String.t()} | {:error, term()}
-  def import_key(directory_id, %{} = private_key_jwk) do
-    key = Map.take(private_key_jwk, @rsa_private_fields)
+  @spec create_key(Ecto.UUID.t()) ::
+          {:ok, %{key_id: String.t(), public_jwk: map()}} | {:error, term()}
+  def create_key(directory_id) do
+    body = %{
+      kty: "RSA",
+      key_size: 2048,
+      key_ops: ["sign"],
+      attributes: %{exportable: false},
+      tags: %{directory_id: directory_id}
+    }
 
-    if Enum.all?(@rsa_private_fields, &is_binary(key[&1])) do
-      body = %{
-        key: Map.put(key, "key_ops", ["sign"]),
-        tags: %{directory_id: directory_id}
-      }
+    case request(:post, vault_url() <> "/keys/okta-#{directory_id}/create", body) do
+      {:ok, %{status: 200, body: %{"key" => %{"kid" => key_id, "n" => n, "e" => e}}}} ->
+        {:ok, %{key_id: key_id, public_jwk: public_jwk(n, e)}}
 
-      case request(:put, vault_url() <> "/keys/" <> key_name(directory_id), body) do
-        {:ok, %{status: 200, body: %{"key" => %{"kid" => key_id}}}} -> {:ok, key_id}
-        other -> failed(:import_key, directory_id, other)
-      end
-    else
-      {:error, :incomplete_key}
+      other ->
+        failed(:create_key, directory_id, other)
     end
+  end
+
+  @doc "The public JWK of a key in the vault."
+  @spec fetch_public_jwk(String.t()) :: {:ok, map()} | {:error, term()}
+  def fetch_public_jwk(key_id) when is_binary(key_id) do
+    with :ok <- in_vault(key_id) do
+      case request(:get, key_id, nil) do
+        {:ok, %{status: 200, body: %{"key" => %{"n" => n, "e" => e}}}} -> {:ok, public_jwk(n, e)}
+        other -> failed(:fetch_public_jwk, key_id, other)
+      end
+    end
+  end
+
+  defp public_jwk(n, e) do
+    %{
+      "kty" => "RSA",
+      "alg" => "RS256",
+      "use" => "sig",
+      "kid" => Portal.Crypto.JWK.thumbprint(n, e),
+      "n" => n,
+      "e" => e
+    }
   end
 
   @doc "Signs the JWS signing input of an RS256 token and returns the raw signature."
@@ -59,16 +81,22 @@ defmodule Portal.Okta.KeyVault do
     end
   end
 
-  @doc "Deletes the key of a directory. A key that does not exist is already deleted."
-  @spec delete_key(Ecto.UUID.t()) :: :ok | {:error, term()}
-  def delete_key(directory_id) do
-    case request(:delete, vault_url() <> "/keys/" <> key_name(directory_id), nil) do
-      {:ok, %{status: status}} when status in [200, 404] -> :ok
-      other -> failed(:delete_key, directory_id, other)
+  @doc """
+  Deletes the key, with all its versions. A key that does not exist is already deleted.
+  """
+  @spec delete_key(String.t()) :: :ok | {:error, term()}
+  def delete_key(key_id) when is_binary(key_id) do
+    with :ok <- in_vault(key_id) do
+      # A key id is the URL of one version of the key. Deleting takes the key's own URL.
+      ["", name | _version] =
+        key_id |> String.replace_prefix(vault_url() <> "/keys", "") |> String.split("/")
+
+      case request(:delete, vault_url() <> "/keys/" <> name, nil) do
+        {:ok, %{status: status}} when status in [200, 404] -> :ok
+        other -> failed(:delete_key, key_id, other)
+      end
     end
   end
-
-  defp key_name(directory_id), do: "okta-#{directory_id}"
 
   defp retry_closed_connection(_request, %Req.TransportError{reason: :closed}), do: {:delay, 0}
   defp retry_closed_connection(_request, _response_or_exception), do: false

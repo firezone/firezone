@@ -8,19 +8,18 @@ defmodule Portal.Okta.KeyVaultTest do
   @vault_url "https://okta-keys.vault.example.test"
 
   setup do
-    Portal.Config.put_env_override(:okta_key_storage, :azure)
     Portal.Config.put_env_override(:okta_key_vault_url, @vault_url)
 
     Req.Test.stub(Portal.Azure.ManagedIdentity, fn conn ->
       Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
     end)
 
-    {_, jwk} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
-    %{jwk: jwk, directory_id: Ecto.UUID.generate()}
+    %{directory_id: Ecto.UUID.generate()}
   end
 
   describe "enabled?/0" do
-    test "is true only when keys are kept in the vault" do
+    test "is true only when new keys are made in the vault" do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
       assert KeyVault.enabled?()
 
       Portal.Config.put_env_override(:okta_key_storage, :db)
@@ -28,51 +27,64 @@ defmodule Portal.Okta.KeyVaultTest do
     end
   end
 
-  describe "import_key/2" do
-    test "imports the private key as a sign-only key and returns its id", %{
-      jwk: jwk,
+  describe "create_key/1" do
+    test "makes a sign-only RSA key in the vault and returns only its public half", %{
       directory_id: directory_id
     } do
       test_pid = self()
       key_id = "#{@vault_url}/keys/okta-#{directory_id}/v1"
+      {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
 
       Req.Test.stub(KeyVault, fn conn ->
         {:ok, body, conn} = read_body(conn)
-
-        send(
-          test_pid,
-          {conn.method, conn.request_path, JSON.decode!(body),
-           get_req_header(conn, "authorization")}
-        )
-
-        Req.Test.json(conn, %{"key" => %{"kid" => key_id}})
+        send(test_pid, {conn.method, conn.request_path, JSON.decode!(body)})
+        Req.Test.json(conn, %{"key" => %{"kid" => key_id, "kty" => "RSA", "n" => n, "e" => e}})
       end)
 
-      assert {:ok, ^key_id} = KeyVault.import_key(directory_id, jwk)
+      assert {:ok, %{key_id: ^key_id, public_jwk: public_jwk}} = KeyVault.create_key(directory_id)
 
-      assert_receive {"PUT", path, body, ["Bearer vault-token"]}
-      assert path == "/keys/okta-#{directory_id}"
-      assert body["key"]["key_ops"] == ["sign"]
-      assert body["key"]["n"] == jwk["n"]
-      assert body["key"]["d"] == jwk["d"]
-      assert body["tags"] == %{"directory_id" => directory_id}
+      assert_receive {"POST", path, body}
+      assert path == "/keys/okta-#{directory_id}/create"
+      assert %{"kty" => "RSA", "key_size" => 2048, "key_ops" => ["sign"]} = body
+      assert body["attributes"] == %{"exportable" => false}
+
+      assert public_jwk == %{
+               "kty" => "RSA",
+               "alg" => "RS256",
+               "use" => "sig",
+               "kid" => Portal.Crypto.JWK.thumbprint(n, e),
+               "n" => n,
+               "e" => e
+             }
     end
 
-    test "does not send a key that has no private part", %{jwk: jwk, directory_id: directory_id} do
-      public = Map.take(jwk, ["kty", "n", "e"])
+    test "reports an unavailable vault", %{directory_id: directory_id} do
+      Req.Test.stub(KeyVault, &send_resp(&1, 500, "{}"))
 
-      assert {:error, :incomplete_key} = KeyVault.import_key(directory_id, public)
+      capture_log(fn ->
+        assert {:error, :unavailable} = KeyVault.create_key(directory_id)
+      end)
+    end
+  end
+
+  describe "fetch_public_jwk/1" do
+    test "reads the public half of a key", %{directory_id: directory_id} do
+      key_id = "#{@vault_url}/keys/okta-#{directory_id}/v1"
+
+      Req.Test.stub(KeyVault, fn conn ->
+        assert conn.method == "GET"
+        Req.Test.json(conn, %{"key" => %{"kid" => key_id, "n" => "bW9k", "e" => "AQAB"}})
+      end)
+
+      assert {:ok, %{"kty" => "RSA", "n" => "bW9k", "e" => "AQAB", "kid" => kid}} =
+               KeyVault.fetch_public_jwk(key_id)
+
+      assert kid == Portal.Crypto.JWK.thumbprint("bW9k", "AQAB")
     end
 
-    test "reports an unavailable vault", %{jwk: jwk, directory_id: directory_id} do
-      Req.Test.stub(KeyVault, &send_resp(&1, 500, ~s({"error":{"code":"Boom"}})))
-
-      log =
-        capture_log(fn ->
-          assert {:error, :unavailable} = KeyVault.import_key(directory_id, jwk)
-        end)
-
-      assert log =~ "Okta Key Vault request failed"
+    test "refuses a key outside the vault" do
+      assert {:error, :key_outside_vault} =
+               KeyVault.fetch_public_jwk("https://elsewhere.vault.example.test/keys/okta-x/v1")
     end
   end
 
@@ -123,24 +135,37 @@ defmodule Portal.Okta.KeyVaultTest do
   end
 
   describe "delete_key/1" do
-    test "treats a missing key as deleted", %{directory_id: directory_id} do
+    test "deletes the key with all its versions, whatever its name", %{directory_id: directory_id} do
       test_pid = self()
+      key_id = "#{@vault_url}/keys/imported-by-hand-#{directory_id}/v1"
 
       Req.Test.stub(KeyVault, fn conn ->
         send(test_pid, {conn.method, conn.request_path})
-        send_resp(conn, 404, "{}")
+        send_resp(conn, 200, "{}")
       end)
 
-      assert :ok = KeyVault.delete_key(directory_id)
+      assert :ok = KeyVault.delete_key(key_id)
       assert_receive {"DELETE", path}
-      assert path == "/keys/okta-#{directory_id}"
+      assert path == "/keys/imported-by-hand-#{directory_id}"
+    end
+
+    test "treats a missing key as deleted", %{directory_id: directory_id} do
+      Req.Test.stub(KeyVault, &send_resp(&1, 404, "{}"))
+
+      assert :ok = KeyVault.delete_key("#{@vault_url}/keys/okta-#{directory_id}/v1")
+    end
+
+    test "refuses a key outside the vault" do
+      assert {:error, :key_outside_vault} =
+               KeyVault.delete_key("https://elsewhere.vault.example.test/keys/okta-x/v1")
     end
 
     test "reports a failed delete", %{directory_id: directory_id} do
       Req.Test.stub(KeyVault, &send_resp(&1, 500, "{}"))
 
       capture_log(fn ->
-        assert {:error, :unavailable} = KeyVault.delete_key(directory_id)
+        assert {:error, :unavailable} =
+                 KeyVault.delete_key("#{@vault_url}/keys/okta-#{directory_id}/v1")
       end)
     end
   end

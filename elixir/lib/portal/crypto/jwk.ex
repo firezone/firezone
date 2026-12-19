@@ -41,15 +41,7 @@ defmodule Portal.Crypto.JWK do
       "qi" => url_encode_int(coeff)
     }
 
-    # Generate key ID using RFC 7638 thumbprint
-    thumbprint_json =
-      JSON.encode!(%{
-        "e" => jwk["e"],
-        "kty" => jwk["kty"],
-        "n" => jwk["n"]
-      })
-
-    kid = :crypto.hash(:sha256, thumbprint_json) |> Base.url_encode64(padding: false)
+    kid = thumbprint(jwk["n"], jwk["e"])
 
     # Add kid to JWK
     jwk = Map.put(jwk, "kid", kid)
@@ -73,6 +65,13 @@ defmodule Portal.Crypto.JWK do
       jwks: jwks,
       kid: kid
     }
+  end
+
+  @doc "The RFC 7638 thumbprint of an RSA public key, which is what Firezone uses as its `kid`."
+  @spec thumbprint(String.t(), String.t()) :: String.t()
+  def thumbprint(n, e) do
+    thumbprint_json = JSON.encode!(%{"e" => e, "kty" => "RSA", "n" => n})
+    :crypto.hash(:sha256, thumbprint_json) |> Base.url_encode64(padding: false)
   end
 
   @spec extract_public_key_components(jwk()) :: public_jwk()
