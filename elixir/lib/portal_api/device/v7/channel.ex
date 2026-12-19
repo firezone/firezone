@@ -1,6 +1,6 @@
-defmodule PortalAPI.Device.V6.Channel do
+defmodule PortalAPI.Device.V7.Channel do
   @moduledoc """
-  The `/device/v6` protocol: one message set for a device that reaches resources and serves
+  The `/device/v7` protocol: one message set for a device that reaches resources and serves
   the resources of the sites it is in.
 
   Peers are named by `device_id`, never by kind. The receiving side of a connection gets
@@ -9,6 +9,9 @@ defmodule PortalAPI.Device.V6.Channel do
   `access_granted`. When an authorization ends, the receiving side gets `deauthorize_peer` and the
   initiating side gets `access_revoked`. `connection` says whether the pair skips ICE, or which
   ICE role a side has.
+
+  A device derives each preshared key from its peer's `psk_public_key`. It sends its own with
+  `request_access` and `peer_authorized`.
 
   A device that connected with a Gateway token only serves: its channel builds no client
   state, its `init` holds no resources, and every message that would start a connection is
@@ -107,7 +110,7 @@ defmodule PortalAPI.Device.V6.Channel do
     {:noreply, socket}
   end
 
-  # Every `/device/v6` binary handles a peer's new key, whatever version it reports.
+  # Every `/device/v7` binary handles a peer's new key, whatever version it reports.
   def handle_info({:public_key_changed, type, device_id, public_key}, socket) do
     payload =
       case type do
@@ -142,13 +145,15 @@ defmodule PortalAPI.Device.V6.Channel do
 
   # The initiator is told only once the device echoes the ref, after it installed the authorization.
   @impl true
-  def handle_in("peer_authorized", %{"ref" => signed_ref}, socket) do
+  def handle_in("peer_authorized", %{"ref" => signed_ref} = payload, socket) do
     case decode_ref(socket, signed_ref) do
-      {:ok, {initiator_pid, ref, rid_bytes, site_id, preshared_key, ice_credentials, use_iceless}} ->
+      {:ok, {initiator_pid, ref, rid_bytes, site_id, ice_credentials, use_iceless}} ->
+        psk_public_key = payload["psk_public_key"]
+
         Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
           resource_id: Ecto.UUID.load!(rid_bytes),
           site_id: site_id && Ecto.UUID.load!(site_id),
-          preshared_key: preshared_key,
+          psk_public_key: if(is_binary(psk_public_key), do: psk_public_key),
           ice_credentials: ice_credentials,
           use_iceless: use_iceless
         })
@@ -194,7 +199,7 @@ defmodule PortalAPI.Device.V6.Channel do
   def handle_in("request_access", payload, socket) when is_map(payload) do
     payload =
       payload
-      |> Map.take(["resource_ids"])
+      |> Map.take(["resource_ids", "psk_public_key"])
       |> Map.put("connected_gateway_ids", Map.get(payload, "connected_device_ids", []))
       |> Map.merge(device_ip(payload["device_ip"]))
 
@@ -228,7 +233,7 @@ defmodule PortalAPI.Device.V6.Channel do
          name: gateway.name,
          slug: gateway.slug,
          public_key: payload.gateway_public_key,
-         preshared_key: payload.preshared_key,
+         psk_public_key: payload.gateway_psk_public_key,
          ipv4: payload.gateway_ipv4,
          ipv6: payload.gateway_ipv6
        },
@@ -254,7 +259,7 @@ defmodule PortalAPI.Device.V6.Channel do
          name: payload.client_name,
          slug: payload.client_slug,
          public_key: payload.client_public_key,
-         preshared_key: payload.preshared_key,
+         psk_public_key: payload.client_psk_public_key,
          ipv4: payload.client_ipv4,
          ipv6: payload.client_ipv6
        },
@@ -593,8 +598,7 @@ defmodule PortalAPI.Device.V6.Channel do
     site_id = request.resource.site && request.resource.site.id
 
     ref_tuple =
-      {initiator_pid, ref, request.resource.id, site_id, request.preshared_key,
-       request.ice_credentials, use_iceless}
+      {initiator_pid, ref, request.resource.id, site_id, request.ice_credentials, use_iceless}
 
     payload = %{
       ref: encode_ref(socket, ref_tuple),
@@ -603,7 +607,7 @@ defmodule PortalAPI.Device.V6.Channel do
         name: initiator.name,
         slug: initiator.slug,
         public_key: initiator.public_key,
-        preshared_key: request.preshared_key,
+        psk_public_key: Map.get(request, :psk_public_key),
         ipv4: initiator.ipv4,
         ipv6: initiator.ipv6
       },

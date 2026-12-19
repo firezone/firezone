@@ -1,6 +1,7 @@
 defmodule Portal.CryptoTest do
   use Portal.DataCase, async: true
   import Portal.Crypto
+  alias Portal.Crypto
   import Portal.AccountFixtures
   import Portal.DeviceFixtures
 
@@ -348,5 +349,51 @@ defmodule Portal.CryptoTest do
       refute equal?(:sha, value, sha256_hash)
       refute equal?(:sha256, value, sha_hash)
     end
+  end
+
+  # The same vectors are in the tests of `rust/libs/connlib/snownet/src/psk.rs`.
+  describe "device_psk/4" do
+    # WireGuard and PSK key pairs from secrets of 32 bytes of 0x11, 0x22, 0x33 and 0x44.
+    @a_wg "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13"
+    @b_wg "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20"
+    @a_dh "7b0d47d93427f8311160781c7c733fd89f88970aef490d8aa0ee19a4cb8a1b14"
+    @b_dh "ff2ee45601ec1b67310c7790404585ae697331eee1c1f8cf2419731c1fff3e6b"
+
+    test "derives the device's preshared key from both sides" do
+      psk = hex("65f83a9afe88541111b5405a63bea7c34b780604895eba5bd82561d130cf03c0")
+
+      assert Crypto.device_psk(secret(0x33), hex(@a_wg), hex(@b_wg), hex(@b_dh)) == {:ok, psk}
+      assert Crypto.device_psk(secret(0x44), hex(@b_wg), hex(@a_wg), hex(@a_dh)) == {:ok, psk}
+    end
+
+    test "derives with a stand-in the preshared key its peer derives" do
+      {stand_in, stand_in_public} = Crypto.psk_stand_in_key_pair(secret(0x55), hex(@b_wg))
+
+      assert stand_in_public ==
+               hex("c0c2686d7c577d1720539e5eefc290fd1207b5db21ddbd05d4f03ecc4cd3b851")
+
+      assert Crypto.device_psk(stand_in, hex(@b_wg), hex(@a_wg), hex(@a_dh)) ==
+               {:ok, hex("9ebccf6fcbdd27e509b9187f06a05e235979f86b10b8f926c13e76619471a0e1")}
+    end
+
+    test "changes the stand-in with the WireGuard key" do
+      {_secret, a} = Crypto.psk_stand_in_key_pair(secret(0x55), Base.encode64(secret(1)))
+      {_secret, b} = Crypto.psk_stand_in_key_pair(secret(0x55), Base.encode64(secret(2)))
+
+      assert a != b
+    end
+
+    test "rejects small-order PSK public keys and unusable keys" do
+      a_wg = Base.encode64(secret(1))
+      b_wg = Base.encode64(secret(2))
+
+      assert Crypto.device_psk(secret(0x33), a_wg, b_wg, Base.encode64(<<0::256>>)) == :error
+      assert Crypto.device_psk(secret(0x33), a_wg, b_wg, Base.encode64(<<1, 0::248>>)) == :error
+      assert Crypto.device_psk(secret(0x33), a_wg, b_wg, "not a key") == :error
+      assert Crypto.device_psk(secret(0x33), a_wg, a_wg, Base.encode64(secret(3))) == :error
+    end
+
+    defp secret(byte), do: :binary.copy(<<byte>>, 32)
+    defp hex(hex), do: hex |> Base.decode16!(case: :lower) |> Base.encode64()
   end
 end

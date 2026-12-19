@@ -43,6 +43,20 @@ defmodule PortalAPI.Protocol.Authorizations do
   end
 
   @doc """
+  Whether the device on this connection derives WireGuard preshared keys itself: it is connected on
+  `/client/v6`, `/gateway/v5` or `/device/v7`. For a device that doesn't, the portal derives them on
+  its behalf with a stand-in key pair, see `Portal.Crypto.psk_stand_in_key_pair/2`.
+  """
+  @spec derives_psk?(Socket.t()) :: boolean()
+  def derives_psk?(socket) do
+    case socket.assigns do
+      %{protocol_extension: PortalAPI.Device.V7.Channel} -> true
+      %{gateway: _gateway, protocol_version: version} -> version >= 5
+      %{protocol_version: version} -> version >= 6
+    end
+  end
+
+  @doc """
   Tells the initiator's connection that the receiver accepted, with what the initiator needs to
   connect to it.
   """
