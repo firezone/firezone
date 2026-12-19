@@ -40,17 +40,22 @@ defmodule Portal.Okta.APIClient do
 
   @spec new(Directory.t()) :: t()
   def new(%Directory{} = directory) do
-    directory.okta_domain
-    |> new(directory.client_id, directory.private_key_jwk, directory.kid)
-    |> Map.put(:key_id, directory.key_id)
+    new(
+      directory.okta_domain,
+      directory.client_id,
+      directory.private_key_jwk,
+      directory.kid,
+      directory.key_id
+    )
   end
 
-  @spec new(String.t(), String.t(), map() | nil, String.t()) :: t()
-  def new(okta_domain, client_id, private_key_jwk, kid) do
+  @spec new(String.t(), String.t(), map() | nil, String.t(), String.t() | nil) :: t()
+  def new(okta_domain, client_id, private_key_jwk, kid, key_id \\ nil) do
     %APIClient{
       base_url: "https://#{okta_domain}",
       client_id: client_id,
       private_key: private_key_jwk,
+      key_id: key_id,
       kid: kid,
       dpop_key: JOSE.JWK.generate_key({:ec, "P-256"})
     }

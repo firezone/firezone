@@ -2577,13 +2577,13 @@ defmodule PortalWeb.Settings.DirectorySync do
     client_id = get_field(changeset, :client_id)
 
     client =
-      Okta.APIClient.new(%Okta.Directory{
-        okta_domain: okta_domain,
-        client_id: client_id,
-        private_key_jwk: get_field(changeset, :private_key_jwk),
-        key_id: get_field(changeset, :key_id),
-        kid: get_field(changeset, :kid)
-      })
+      Okta.APIClient.new(
+        okta_domain,
+        client_id,
+        get_field(changeset, :private_key_jwk),
+        get_field(changeset, :kid),
+        get_field(changeset, :key_id)
+      )
 
     result =
       with {:ok, access_token} <- Okta.APIClient.fetch_access_token(client),
