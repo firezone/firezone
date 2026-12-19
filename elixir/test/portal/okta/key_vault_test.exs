@@ -134,6 +134,123 @@ defmodule Portal.Okta.KeyVaultTest do
     end
   end
 
+  describe "key_name/1" do
+    test "reads the name from the key or from one of its versions" do
+      assert KeyVault.key_name("#{@vault_url}/keys/okta-x") == "okta-x"
+      assert KeyVault.key_name("#{@vault_url}/keys/okta-x/v1") == "okta-x"
+    end
+
+    test "is nil for a key outside the vault" do
+      assert KeyVault.key_name("https://elsewhere.vault.example.test/keys/okta-x/v1") == nil
+    end
+  end
+
+  describe "list_keys/1" do
+    test "follows the pages and keeps only keys with the prefix" do
+      Req.Test.stub(KeyVault, fn conn ->
+        conn = fetch_query_params(conn)
+
+        case conn.query_params["page"] do
+          nil ->
+            Req.Test.json(conn, %{
+              "value" => [
+                %{"kid" => "#{@vault_url}/keys/okta-a", "attributes" => %{"created" => 100}},
+                %{"kid" => "#{@vault_url}/keys/other-b", "attributes" => %{"created" => 101}}
+              ],
+              "nextLink" => "#{@vault_url}/keys?api-version=7.4&page=2"
+            })
+
+          "2" ->
+            assert conn.query_params["api-version"] == "7.4"
+
+            Req.Test.json(conn, %{
+              "value" => [
+                %{
+                  "kid" => "#{@vault_url}/keys/okta-c",
+                  "attributes" => %{"created" => 102, "enabled" => false}
+                }
+              ]
+            })
+        end
+      end)
+
+      assert {:ok, keys} = KeyVault.list_keys("okta-")
+
+      assert keys == [
+               %{
+                 key_id: "#{@vault_url}/keys/okta-a",
+                 name: "okta-a",
+                 created: 100,
+                 enabled: true
+               },
+               %{
+                 key_id: "#{@vault_url}/keys/okta-c",
+                 name: "okta-c",
+                 created: 102,
+                 enabled: false
+               }
+             ]
+    end
+
+    test "does not follow a next page outside the vault" do
+      Req.Test.stub(KeyVault, fn conn ->
+        Req.Test.json(conn, %{"value" => [], "nextLink" => "https://elsewhere.example.test/keys"})
+      end)
+
+      capture_log(fn -> assert {:error, :unavailable} = KeyVault.list_keys("okta-") end)
+    end
+
+    test "reports an unavailable vault" do
+      Req.Test.stub(KeyVault, &send_resp(&1, 500, "{}"))
+
+      capture_log(fn -> assert {:error, :unavailable} = KeyVault.list_keys("okta-") end)
+    end
+  end
+
+  describe "list_versions/1" do
+    test "lists the versions of a key" do
+      Req.Test.stub(KeyVault, fn conn ->
+        assert conn.request_path == "/keys/okta-a/versions"
+
+        Req.Test.json(conn, %{
+          "value" => [
+            %{"kid" => "#{@vault_url}/keys/okta-a/v1", "attributes" => %{"created" => 1}},
+            %{
+              "kid" => "#{@vault_url}/keys/okta-a/v2",
+              "attributes" => %{"created" => 2, "enabled" => false}
+            }
+          ]
+        })
+      end)
+
+      assert {:ok, [%{key_id: v1, enabled: true}, %{key_id: v2, enabled: false}]} =
+               KeyVault.list_versions("okta-a")
+
+      assert v1 == "#{@vault_url}/keys/okta-a/v1"
+      assert v2 == "#{@vault_url}/keys/okta-a/v2"
+    end
+  end
+
+  describe "disable_key/1" do
+    test "disables one version of a key" do
+      test_pid = self()
+
+      Req.Test.stub(KeyVault, fn conn ->
+        {:ok, body, conn} = read_body(conn)
+        send(test_pid, {conn.method, conn.request_path, JSON.decode!(body)})
+        Req.Test.json(conn, %{})
+      end)
+
+      assert :ok = KeyVault.disable_key("#{@vault_url}/keys/okta-a/v1")
+      assert_receive {"PATCH", "/keys/okta-a/v1", %{"attributes" => %{"enabled" => false}}}
+    end
+
+    test "refuses a key outside the vault" do
+      assert {:error, :key_outside_vault} =
+               KeyVault.disable_key("https://elsewhere.vault.example.test/keys/okta-x/v1")
+    end
+  end
+
   describe "delete_key/1" do
     test "deletes the key with all its versions, whatever its name", %{directory_id: directory_id} do
       test_pid = self()

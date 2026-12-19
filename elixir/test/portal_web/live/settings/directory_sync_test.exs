@@ -1280,56 +1280,6 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       end)
     end
 
-    test "deletes the vault key of an okta directory that is never saved", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      Portal.Config.put_env_override(:okta_key_storage, :azure)
-
-      Portal.Config.put_env_override(
-        :customer_key_vault_url,
-        "https://customer-keys.vault.example.test"
-      )
-
-      Req.Test.stub(ManagedIdentity, fn conn ->
-        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
-      end)
-
-      key_id = "https://customer-keys.vault.example.test/keys/okta-new/v1"
-      {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
-
-      Req.Test.stub(Portal.Okta.KeyVault, fn conn ->
-        Req.Test.json(conn, %{"key" => %{"kid" => key_id, "n" => n, "e" => e}})
-      end)
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/directory_sync/okta/new")
-
-      render_click(lv, "generate_keypair")
-      render_click(lv, "close_panel")
-
-      assert_enqueued(worker: Portal.Workers.DeleteOktaKey, args: %{key_id: key_id})
-    end
-
-    test "keeps the database key when keys are not kept in the vault", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/directory_sync/okta/new")
-
-      render_click(lv, "generate_keypair")
-      render_click(lv, "close_panel")
-
-      refute_enqueued(worker: Portal.Workers.DeleteOktaKey)
-    end
-
     test "does not consume an Entra directory verifier for a stale callback reference", %{
       conn: conn,
       account: account,
@@ -1755,48 +1705,6 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       assert html =~ "okta-public-jwk"
       assert html =~ "bW9kdWx1cw"
-    end
-
-    test "queues deleting the vault key of a deleted okta directory", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      directory =
-        okta_directory_fixture(%{
-          account: account,
-          key_id: "https://vault.example.test/keys/okta-x/v1"
-        })
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/directory_sync")
-
-      html = render_click(lv, "delete_directory", %{"id" => directory.id})
-      assert html =~ "Directory deleted successfully."
-
-      assert_enqueued(
-        worker: Portal.Workers.DeleteOktaKey,
-        args: %{key_id: directory.key_id}
-      )
-    end
-
-    test "does not queue a key deletion for a directory whose key is in the database", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      directory = okta_directory_fixture(%{account: account})
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/directory_sync")
-
-      render_click(lv, "delete_directory", %{"id" => directory.id})
-
-      refute_enqueued(worker: Portal.Workers.DeleteOktaKey)
     end
 
     test "updates a google directory name", %{conn: conn, account: account, actor: actor} do

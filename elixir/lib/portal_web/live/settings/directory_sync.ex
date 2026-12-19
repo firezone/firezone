@@ -199,8 +199,6 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   def handle_event("close_panel", _params, socket) do
-    discard_unsaved_okta_key(socket)
-
     {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/directory_sync")}
   end
 
@@ -211,8 +209,6 @@ defmodule PortalWeb.Settings.DirectorySync do
 
   def handle_event("handle_keydown", %{"key" => "Escape"}, socket)
       when socket.assigns.live_action in [:select_type, :new, :edit, :hook] do
-    discard_unsaved_okta_key(socket)
-
     {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/directory_sync")}
   end
 
@@ -317,7 +313,6 @@ defmodule PortalWeb.Settings.DirectorySync do
 
       {:ok, _directory} ->
         unsubscribe_webhooks(directory)
-        delete_okta_key(directory)
 
         {:noreply,
          socket
@@ -2312,18 +2307,6 @@ defmodule PortalWeb.Settings.DirectorySync do
 
   defp queue_initial_sync(result, _socket), do: result
 
-  defp delete_okta_key(%Okta.Directory{key_id: key_id, id: id}) when is_binary(key_id) do
-    case Portal.Workers.DeleteOktaKey.insert(key_id) do
-      {:ok, _job} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error("Failed to enqueue Okta key deletion", id: id, reason: inspect(reason))
-    end
-  end
-
-  defp delete_okta_key(_directory), do: :ok
-
   defp update_webhooks(directory, true), do: unsubscribe_webhooks(directory)
   defp update_webhooks(directory, false), do: subscribe_webhooks(directory)
 
@@ -2658,19 +2641,6 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   defp okta_public_jwk(_directory), do: nil
-
-  # A key made for a directory that is never saved would stay in the vault. The key of a saved
-  # directory is only replaced, never deleted here.
-  defp discard_unsaved_okta_key(%{assigns: %{live_action: :new, form: %{source: changeset}}}) do
-    with %Ecto.Changeset{data: %Okta.Directory{}} <- changeset,
-         key_id when is_binary(key_id) <- get_field(changeset, :key_id) do
-      Portal.Workers.DeleteOktaKey.insert(key_id)
-    end
-
-    :ok
-  end
-
-  defp discard_unsaved_okta_key(_socket), do: :ok
 
   defp preserve_programmatic_fields(changeset, attrs) do
     attrs = Map.drop(attrs, Enum.map(@programmatic_fields, &to_string/1))

@@ -354,6 +354,9 @@ if config_env() == :prod do
     # Queue the device CA of accounts that have none yet
     {"*/10 * * * *", Portal.Workers.ProvisionMissingDeviceCAs},
 
+    # Delete the Okta keys that no directory uses and disable replaced versions
+    {"15 * * * *", Portal.Workers.SweepOktaKeys},
+
     # Delete profile photos that no identity links to any more
     {"30 4 * * *", Portal.Avatars.Prune},
 
