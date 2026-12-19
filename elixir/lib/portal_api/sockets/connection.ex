@@ -40,6 +40,15 @@ defmodule PortalAPI.Sockets.Connection do
     for {pid, _value} <- Registry.lookup(@registry, handler), do: pid
   end
 
+  @doc "The number of open connections of `handler`, by whether the device presented a client certificate."
+  @spec counts_by_mtls(module()) :: %{boolean() => non_neg_integer()}
+  def counts_by_mtls(handler) do
+    for {_pid, %{mtls: mtls?}} <- Registry.lookup(@registry, handler),
+        reduce: %{true => 0, false => 0} do
+      counts -> Map.update!(counts, mtls?, &(&1 + 1))
+    end
+  end
+
   @doc """
   Authenticates the upgrade request. The options are:
 
@@ -78,7 +87,7 @@ defmodule PortalAPI.Sockets.Connection do
   end
 
   def init(state) do
-    {:ok, _owner} = Registry.register(@registry, state.handler, nil)
+    {:ok, _owner} = Registry.register(@registry, state.handler, %{mtls: mtls?(state.socket)})
     :ok = Portal.PubSub.subscribe(state.id)
     schedule_ping()
     {:ok, %{state | socket: state.protocol.start(state.socket)}}
@@ -126,6 +135,8 @@ defmodule PortalAPI.Sockets.Connection do
   def terminate(reason, state) do
     state.protocol.terminate(state.stop_reason || reason, state.socket)
   end
+
+  defp mtls?(%Socket{assigns: assigns}), do: Map.get(assigns, :attestation) != nil
 
   # The plain protocol has no replies, so a reply is dropped.
   defp handle_result({:noreply, socket}, state), do: {:ok, %{state | socket: socket}}

@@ -488,8 +488,10 @@ defmodule Portal.Telemetry do
       meter,
       :"portal.sockets.connected",
       fn _args ->
-        for {type, version, count} <- connected_socket_counts() do
-          {count, Map.merge(node_attrs, %{"socket.type" => type, "socket.version" => version})}
+        for {type, version, counts} <- connected_socket_counts(),
+            {attrs, count} <- counts do
+          attrs = Map.merge(attrs, %{"socket.type" => type, "socket.version" => version})
+          {count, Map.merge(node_attrs, attrs)}
         end
       end,
       [],
@@ -510,7 +512,9 @@ defmodule Portal.Telemetry do
   # sobelow_skip ["DOS.ModuleConcat"]
   defp connected_count(handler) do
     if Code.ensure_loaded?(handler) and function_exported?(handler, :connections, 0) do
-      length(handler.connections())
+      for {mtls?, count} <- PortalAPI.Sockets.Connection.counts_by_mtls(handler) do
+        {%{"socket.mtls" => mtls?}, count}
+      end
     else
       pool = Module.concat(PortalAPI.Endpoint, handler)
 
@@ -519,9 +523,10 @@ defmodule Portal.Telemetry do
           reduce: 0 do
         total -> total + DynamicSupervisor.count_children(partition).active
       end
+      |> then(&[{%{}, &1}])
     end
   catch
-    :exit, _reason -> 0
+    :exit, _reason -> []
   end
 
   defp register_vm_instruments(meter, node_attrs) do
