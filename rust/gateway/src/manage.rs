@@ -45,7 +45,11 @@ pub enum AutoUpgrade {
     /// Disable the upgrade timer, keeping its schedule.
     Disable,
     /// Show whether this Gateway would upgrade now and when the timer runs next.
-    Status,
+    Status {
+        /// Also show the staged rollout's percentage and this Gateway's bucket.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Upgrade to the newest release if its staged rollout includes this Gateway.
     Run,
 }
@@ -55,8 +59,8 @@ pub fn run(command: Command) -> Result<()> {
         cfg!(target_os = "linux"),
         "Only supported on Linux right now"
     );
-    if matches!(command, Command::AutoUpgrade(AutoUpgrade::Status)) {
-        auto_upgrade::status(UPGRADE_TIMER);
+    if let Command::AutoUpgrade(AutoUpgrade::Status { verbose }) = command {
+        auto_upgrade::status(UPGRADE_TIMER, verbose);
         return Ok(());
     }
 
@@ -85,7 +89,9 @@ pub fn run(command: Command) -> Result<()> {
 
             println!("Successfully disabled automatic upgrades");
         }
-        Command::AutoUpgrade(AutoUpgrade::Status) => auto_upgrade::status(UPGRADE_TIMER),
+        Command::AutoUpgrade(AutoUpgrade::Status { verbose }) => {
+            auto_upgrade::status(UPGRADE_TIMER, verbose)
+        }
         Command::AutoUpgrade(AutoUpgrade::Run) => auto_upgrade::run()?,
     }
 

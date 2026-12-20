@@ -10,6 +10,7 @@ const GATEWAY_ID_PATH: &str = "/var/lib/firezone/gateway_id";
 pub fn run() -> Result<()> {
     let plan = check()?;
     let bucket = plan.bucket.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
+    println!("Rollout: {}%, bucket: {bucket}", plan.rollout);
     println!("{}", plan.summary());
 
     if decide(&plan.installed, &plan.latest, plan.rollout, *bucket) != Decision::Upgrade {
@@ -27,17 +28,19 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-pub fn status(timer: &str) {
+pub fn status(timer: &str, verbose: bool) {
     match check() {
         Ok(plan) => {
             println!("Installed version: {}", plan.installed);
             println!("Latest version:    {}", plan.latest);
-            println!("Rollout:           {}%", plan.rollout);
-            match &plan.bucket {
-                Ok(bucket) => println!("Bucket:            {bucket}"),
-                Err(e) => println!("Bucket:            unknown ({e:#})"),
+            println!("Upgrade:           {}", plan.summary());
+            if verbose {
+                println!("Rollout:           {}%", plan.rollout);
+                match &plan.bucket {
+                    Ok(bucket) => println!("Bucket:            {bucket}"),
+                    Err(e) => println!("Bucket:            unknown ({e:#})"),
+                }
             }
-            println!("Decision:          {}", plan.summary());
         }
         Err(e) => println!("Failed to check for upgrades: {e:#}"),
     }
@@ -143,9 +146,7 @@ impl Plan {
 
         let Ok(bucket) = bucket else {
             if latest > installed {
-                return format!(
-                    "Version {latest} is available, but this Gateway's bucket is unknown"
-                );
+                return format!("Version {latest} is available, but this Gateway's ID is unknown");
             }
             return format!("Installed version {installed} is up to date (latest is {latest})");
         };
@@ -155,11 +156,9 @@ impl Plan {
                 format!("Installed version {installed} is up to date (latest is {latest})")
             }
             Decision::NotRolledOut => format!(
-                "Skipping {latest}: rollout is at {rollout}% and this Gateway is in bucket {bucket}"
+                "Version {latest} is being rolled out gradually and has not reached this Gateway yet"
             ),
-            Decision::Upgrade => format!(
-                "Upgrading from {installed} to {latest}: rollout is at {rollout}% and this Gateway is in bucket {bucket}"
-            ),
+            Decision::Upgrade => format!("Upgrading from {installed} to {latest}"),
         }
     }
 }
@@ -322,7 +321,7 @@ mod tests {
 
         assert_eq!(
             plan.summary(),
-            "Skipping 1.6.9: rollout is at 10% and this Gateway is in bucket 42"
+            "Version 1.6.9 is being rolled out gradually and has not reached this Gateway yet"
         );
     }
 
