@@ -46,7 +46,7 @@ pub enum AutoUpgrade {
     Disable,
     /// Show whether this Gateway would upgrade now and when the timer runs next.
     Status {
-        /// Also show the staged rollout's percentage and this Gateway's bucket.
+        /// Also show details of the staged rollout and the last check's output.
         #[arg(long)]
         verbose: bool,
     },

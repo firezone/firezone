@@ -10,7 +10,6 @@ const GATEWAY_ID_PATH: &str = "/var/lib/firezone/gateway_id";
 pub fn run() -> Result<()> {
     let plan = check()?;
     let bucket = plan.bucket.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
-    println!("Rollout: {}%, bucket: {bucket}", plan.rollout);
     println!("{}", plan.summary());
 
     if decide(&plan.installed, &plan.latest, plan.rollout, *bucket) != Decision::Upgrade {
@@ -29,54 +28,77 @@ pub fn run() -> Result<()> {
 }
 
 pub fn status(timer: &str, verbose: bool) {
-    match check() {
-        Ok(plan) => {
-            println!("Installed version: {}", plan.installed);
-            println!("Latest version:    {}", plan.latest);
-            println!("Upgrade:           {}", plan.summary());
-            if verbose {
-                println!("Rollout:           {}%", plan.rollout);
-                match &plan.bucket {
-                    Ok(bucket) => println!("Bucket:            {bucket}"),
-                    Err(e) => println!("Bucket:            unknown ({e:#})"),
-                }
+    let enabled = command_stdout("systemctl", &["is-enabled", timer]).trim() == "enabled";
+
+    if enabled {
+        let schedule = command_stdout(
+            "systemctl",
+            &["show", timer, "-p", "TimersCalendar", "--value"],
+        );
+        let listed = command_stdout(
+            "systemctl",
+            &["list-timers", "--all", "--output=json", timer],
+        );
+
+        println!("Automatic upgrades: enabled");
+        println!(
+            "Schedule:           {}",
+            parse_schedule(&schedule).unwrap_or("unknown")
+        );
+        match parse_list_timers(&listed) {
+            Ok(times) => {
+                println!("Next check:         {}", render_usec(times.next));
+                println!("Last check:         {}", render_usec(times.last));
             }
+            Err(e) => println!(
+                "Next check:         unknown, `systemctl list-timers --output=json` is not supported ({e})"
+            ),
         }
-        Err(e) => println!("Failed to check for upgrades: {e:#}"),
+    } else {
+        println!("Automatic upgrades: disabled");
     }
-
-    let state = command_stdout("systemctl", &["is-enabled", timer]);
-    let schedule = command_stdout(
-        "systemctl",
-        &["show", timer, "-p", "TimersCalendar", "--value"],
-    );
-    let listed = command_stdout(
-        "systemctl",
-        &["list-timers", "--all", "--output=json", timer],
-    );
-    let last_message = command_stdout(
-        "journalctl",
-        &["-u", SERVICE, "-o", "json", "-n", "1", "--no-pager"],
-    );
-
     println!();
-    println!("Timer:             {}", state.trim());
-    println!(
-        "Schedule:          {}",
-        parse_schedule(&schedule).unwrap_or("none")
-    );
-    match parse_list_timers(&listed) {
-        Ok(times) => {
-            println!("Next run:          {}", render_usec(times.next));
-            println!("Last run:          {}", render_usec(times.last));
+
+    let plan = match check() {
+        Ok(plan) => plan,
+        Err(e) => {
+            println!("Failed to check for upgrades: {e:#}");
+            return;
         }
-        Err(e) => println!(
-            "Next run:          unknown, `systemctl list-timers --output=json` is not supported ({e})"
-        ),
+    };
+
+    println!("Installed version:  {}", plan.installed);
+    println!("Latest version:     {}", plan.latest);
+    println!("{}", availability(&plan.installed, &plan.latest, enabled));
+
+    if verbose {
+        println!();
+        println!("Rollout:            {}%", plan.rollout);
+        match &plan.bucket {
+            Ok(bucket) => println!("Bucket:             {bucket}"),
+            Err(e) => println!("Bucket:             unknown ({e:#})"),
+        }
+        let last_message = command_stdout(
+            "journalctl",
+            &["-u", SERVICE, "-o", "json", "-n", "1", "--no-pager"],
+        );
+        if let Some(message) = parse_journal_message(&last_message) {
+            println!("Last output:        {message}");
+        }
     }
-    if let Some(message) = parse_journal_message(&last_message) {
-        println!("Last output:       {message}");
+}
+
+fn availability(installed: &Version, latest: &Version, enabled: bool) -> String {
+    if latest <= installed {
+        return "This Gateway is up to date.".to_owned();
     }
+    if enabled {
+        return format!("Version {latest} will be installed automatically.");
+    }
+
+    format!(
+        "Version {latest} is available. Run `sudo firezone-gateway auto-upgrade enable` to install it automatically."
+    )
 }
 
 fn command_stdout(program: &str, args: &[&str]) -> String {
@@ -156,9 +178,11 @@ impl Plan {
                 format!("Installed version {installed} is up to date (latest is {latest})")
             }
             Decision::NotRolledOut => format!(
-                "Version {latest} is being rolled out gradually and has not reached this Gateway yet"
+                "Skipping {latest}: rollout is at {rollout}% and this Gateway is in bucket {bucket}"
             ),
-            Decision::Upgrade => format!("Upgrading from {installed} to {latest}"),
+            Decision::Upgrade => format!(
+                "Upgrading from {installed} to {latest}: rollout is at {rollout}% and this Gateway is in bucket {bucket}"
+            ),
         }
     }
 }
@@ -321,8 +345,24 @@ mod tests {
 
         assert_eq!(
             plan.summary(),
-            "Version 1.6.9 is being rolled out gradually and has not reached this Gateway yet"
+            "Skipping 1.6.9: rollout is at 10% and this Gateway is in bucket 42"
         );
+    }
+
+    #[test]
+    fn describes_availability() {
+        let old = Version::new(1, 6, 8);
+        let new = Version::new(1, 6, 9);
+
+        assert_eq!(
+            availability(&new, &new, true),
+            "This Gateway is up to date."
+        );
+        assert_eq!(
+            availability(&old, &new, true),
+            "Version 1.6.9 will be installed automatically."
+        );
+        assert!(availability(&old, &new, false).starts_with("Version 1.6.9 is available."));
     }
 
     #[test]
