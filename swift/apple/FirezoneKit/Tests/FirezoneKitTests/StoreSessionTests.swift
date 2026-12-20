@@ -62,7 +62,7 @@
       let start = try #require(tunnel.starts.last)
       #expect(start["token"] == nil)
       #expect(tunnel.token == nil)
-      try await waitUntil { store.vpnStatus == .connected }
+      #expect(tunnel.status == .connected)
     }
 
     @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
