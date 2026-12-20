@@ -63,6 +63,7 @@ members = [
     "libs/otel-metrics-export",
     "libs/prefetch",
     "libs/process-memory",
+    "libs/rollout",
     "libs/special-use-ip",
     "libs/telemetry",
     "libs/tunnel-bypass-resolver",
@@ -232,6 +233,7 @@ reqwest = { version = "0.13.4", default-features = false }
 resolv-conf = "0.7.6"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 ringbuffer = "0.16.0"
+rollout = { path = "libs/rollout" }
 roxmltree = "0.21.1"
 rpassword = "7.5.3"
 rtnetlink = { version = "0.24.0", default-features = false, features = ["tokio_socket"] }

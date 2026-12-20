@@ -4,7 +4,6 @@ use anyhow::{Context, Result};
 use rand::RngExt as _;
 use semver::Version;
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
 use std::{str::FromStr, time::Duration};
 
 const BASE_URL: &str = "https://www.firezone.dev";
@@ -189,9 +188,9 @@ impl Checker {
             Rollout::Device(device_id) => device_id,
             Rollout::All => return true,
         };
-        let bucket = rollout_bucket(device_id, version);
+        let bucket = rollout::bucket(device_id, version);
 
-        if bucket >= rollout_percent {
+        if !rollout::includes(rollout_percent, bucket) {
             tracing::debug!(%version, %bucket, %rollout_percent, "Newer version is not rolled out to this device yet");
             return false;
         }
@@ -220,14 +219,6 @@ impl Checker {
             }
         }
     }
-}
-
-/// Places a device in one of 100 buckets, independently for each version.
-fn rollout_bucket(device_id: &str, version: &Version) -> u8 {
-    let hash = Sha256::digest(format!("{device_id}/{version}"));
-    let bucket = u16::from_be_bytes([hash[0], hash[1]]) % 100;
-
-    bucket as u8
 }
 
 /// Returns the latest release, even if ours is already newer
@@ -360,7 +351,7 @@ mod tests {
     #[test]
     fn checker_offers_version_once_rollout_covers_device() {
         let device_id = "device".to_owned();
-        let bucket = rollout_bucket(&device_id, &v(1, 0, 1));
+        let bucket = rollout::bucket(&device_id, &v(1, 0, 1));
         let mut fsm = Checker::new(Version::new(1, 0, 0), Rollout::Device(device_id));
         assert_eq!(fsm.poll(), Event::WaitRandom);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
@@ -371,28 +362,6 @@ mod tests {
 
         fsm.handle_check(v(1, 0, 1), bucket + 1);
         assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 1))));
-    }
-
-    #[test]
-    fn rollout_bucket_is_deterministic_and_in_range() {
-        for i in 0..1000 {
-            let device_id = format!("device-{i}");
-            let bucket = rollout_bucket(&device_id, &v(1, 5, 9));
-
-            assert!(bucket < 100);
-            assert_eq!(bucket, rollout_bucket(&device_id, &v(1, 5, 9)));
-        }
-    }
-
-    #[test]
-    fn rollout_bucket_depends_on_version() {
-        let differs = (0..100).any(|i| {
-            let device_id = format!("device-{i}");
-
-            rollout_bucket(&device_id, &v(1, 5, 9)) != rollout_bucket(&device_id, &v(1, 5, 10))
-        });
-
-        assert!(differs);
     }
 
     fn v(major: u64, minor: u64, patch: u64) -> Version {

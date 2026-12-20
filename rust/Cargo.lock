@@ -2690,6 +2690,7 @@ dependencies = [
  "hex",
  "hickory-resolver",
  "ip-packet",
+ "jiff 1.1.1",
  "logging",
  "mimalloc",
  "nix",
@@ -2699,10 +2700,13 @@ dependencies = [
  "otel-instruments",
  "otel-metrics-export",
  "portal-socket",
+ "reqwest",
  "resolv-conf",
+ "rollout",
  "rpassword",
  "rustls",
  "secrecy",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2761,6 +2765,7 @@ dependencies = [
  "rand 0.10.5",
  "reqwest",
  "rfd",
+ "rollout",
  "rustls",
  "sadness-generator",
  "secrecy",
@@ -6951,6 +6956,14 @@ name = "ringbuffer"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b0b88a509053cbfd535726dcaaceee631313cef981266119527a1d110f6d2b"
+
+[[package]]
+name = "rollout"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "roxmltree"
