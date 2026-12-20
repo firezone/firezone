@@ -234,7 +234,7 @@ workflows:
         - 'azure/login@v3.1.0'
         - 'docker/login-action@v4.8.0'
         - 'firezone/actions@f92afb7395591f2205bdcfd42b975c8dcf51bb6b'
-        - 'getsentry/action-release@v3.9.1'
+        - 'getsentry/action-release@v3.9.2'
     '.github/workflows/renovate.yml':
         - 'actions/create-github-app-token@v3.4.0'
         - 'renovatebot/github-action@v46.3.15'
@@ -385,9 +385,9 @@ dependencies:
         commit: 'sha1-f92afb7395591f2205bdcfd42b975c8dcf51bb6b'
         owner_id: 87211124
         repo_id: 1442350782
-    'getsentry/action-release@v3.9.1':
-        ref: 'v3.9.1'
-        commit: 'sha1-2e505a70ff06dac263413242aa3617fec90134e5'
+    'getsentry/action-release@v3.9.2':
+        ref: 'v3.9.2'
+        commit: 'sha1-83a53cd388fe80bdcb17f99958e3639774b6df01'
         owner_id: 1396951
         repo_id: 273043452
         uses:
