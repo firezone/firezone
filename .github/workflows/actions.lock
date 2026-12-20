@@ -21,6 +21,7 @@ workflows:
         - 'docker/metadata-action@v6.2.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'github/codeql-action@v4.39.6'
+        - 'github/codeql-action@v4.39.7'
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/_elixir.yml':
         - 'actions/cache@v6.1.0'
@@ -128,6 +129,7 @@ workflows:
         - 'docker/setup-buildx-action@v4.4.1'
         - 'docker/setup-qemu-action@v4.4.0'
         - 'github/codeql-action@v4.39.6'
+        - 'github/codeql-action@v4.39.7'
         - 'jdx/mise-action@v5.3.0'
     '.github/workflows/_rust.yml':
         - 'actions/cache@v6.1.0'
@@ -395,6 +397,11 @@ dependencies:
     'github/codeql-action@v4.39.6':
         ref: 'v4.39.6'
         commit: 'sha1-819595899d1cfe1cc8699600736abce75d59edb3'
+        owner_id: 9919
+        repo_id: 259445878
+    'github/codeql-action@v4.39.7':
+        ref: 'v4.39.7'
+        commit: 'sha1-536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
         owner_id: 9919
         repo_id: 259445878
     'google-github-actions/auth@v3.0.0':
