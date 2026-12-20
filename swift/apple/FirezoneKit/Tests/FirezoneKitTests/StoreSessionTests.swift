@@ -51,10 +51,11 @@
 
     @Test("connect on start starts the tunnel without a token of a signed-in user")
     func connectOnStartStartsTheTunnelWithoutAToken() async throws {
+      // The setting is process-wide, so leave it the way the next test expects it. It is set
+      // before the mock, which copies it into the VPN profile the store loads on start.
+      Configuration.shared.connectOnStart = true
+      defer { Configuration.shared.connectOnStart = ConfigurationDefaults.connectOnStart }
       let store = Store.mock(scenario: .named("welcome"))
-      // The setting is process-wide, so leave it the way the next test expects it.
-      store.configuration.connectOnStart = true
-      defer { store.configuration.connectOnStart = ConfigurationDefaults.connectOnStart }
 
       await store.start()
 
