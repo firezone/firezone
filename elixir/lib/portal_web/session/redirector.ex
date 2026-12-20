@@ -205,7 +205,10 @@ defmodule PortalWeb.Session.Redirector do
     Phoenix.Controller.redirect(conn, external: post_sign_out_url)
   end
 
-  def signed_out(%Plug.Conn{assigns: %{account: %Portal.Account{} = account}} = conn, account_or_slug) do
+  def signed_out(
+        %Plug.Conn{assigns: %{account: %Portal.Account{} = account}} = conn,
+        account_or_slug
+      ) do
     conn
     |> delete_oauth_session(account)
     |> Phoenix.Controller.redirect(to: ~p"/#{account_or_slug}")

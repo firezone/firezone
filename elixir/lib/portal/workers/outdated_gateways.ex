@@ -62,7 +62,12 @@ defmodule Portal.Workers.OutdatedGateways do
   end
 
   defp send_email(account, gateways, incompatible_client_count, admin) do
-    Mailer.Notifications.outdated_gateway_email(account, gateways, incompatible_client_count, admin)
+    Mailer.Notifications.outdated_gateway_email(
+      account,
+      gateways,
+      incompatible_client_count,
+      admin
+    )
     |> Mailer.enqueue()
     |> case do
       {:ok, _result} ->

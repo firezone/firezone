@@ -21,7 +21,9 @@ defmodule PortalWeb.SignUpTest do
           path <- ["/sign_up", "/sign_up/email", "/sign_up/google", "/try"] do
         params = %{"as" => client, "state" => "s", "nonce" => "n", "utm_source" => "x"}
 
-        assert {:error, {:redirect, %{to: to}}} = live(conn, "#{path}?#{URI.encode_query(params)}")
+        assert {:error, {:redirect, %{to: to}}} =
+                 live(conn, "#{path}?#{URI.encode_query(params)}")
+
         assert to == ~p"/sign_in?#{Map.delete(params, "utm_source")}"
       end
     end
@@ -40,9 +42,14 @@ defmodule PortalWeb.SignUpTest do
       test "Google signup in #{country} applies regional tracking", %{conn: conn} do
         email = "direct-google-#{@country}@example.com"
         Portal.Config.put_env_override(:portal, Portal.Analytics.OpenAI, api_key: "test-key")
-        Stripe.stub([
-          {"POST", "/v1/customers", 200, Stripe.customer_object("cus_direct", "Direct Corp", email)}
-        ] ++ Stripe.mock_create_subscription_endpoint())
+
+        Stripe.stub(
+          [
+            {"POST", "/v1/customers", 200,
+             Stripe.customer_object("cus_direct", "Direct Corp", email)}
+          ] ++ Stripe.mock_create_subscription_endpoint()
+        )
+
         conn =
           conn
           |> put_req_header("x-geo-location-region", @country)
@@ -51,30 +58,52 @@ defmodule PortalWeb.SignUpTest do
 
         {:ok, lv, _} = live(conn)
         # The browser posts back the session cookie that captured the attribution.
-        conn = submit_identity_form(lv, recycle(conn), "google", %{account: %{name: "Direct Corp"}, actor: %{name: "Direct User"}, sign_up_survey: @survey})
+        conn =
+          submit_identity_form(lv, recycle(conn), "google", %{
+            account: %{name: "Direct Corp"},
+            actor: %{name: "Direct User"},
+            sign_up_survey: @survey
+          })
+
         assert redirected_to(conn) =~ "/sites"
         account = Portal.Repo.get_by!(Portal.Account, name: "Direct Corp")
         assert account.metadata.marketing_attribution["marketing_allowed"] == @allowed
-        assert length(all_enqueued(worker: Portal.Analytics.OpenAI)) == if(@allowed, do: 1, else: 0)
+
+        assert length(all_enqueued(worker: Portal.Analytics.OpenAI)) ==
+                 if(@allowed, do: 1, else: 0)
       end
 
       test "email signup in #{country} carries regional tracking through the link", %{conn: conn} do
         email = "direct-email-#{@country}@example.com"
         Portal.Config.put_env_override(:portal, Portal.Analytics.OpenAI, api_key: "test-key")
-        Stripe.stub([
-          {"POST", "/v1/customers", 200, Stripe.customer_object("cus_direct", "Direct Corp", email)}
-        ] ++ Stripe.mock_create_subscription_endpoint())
+
+        Stripe.stub(
+          [
+            {"POST", "/v1/customers", 200,
+             Stripe.customer_object("cus_direct", "Direct Corp", email)}
+          ] ++ Stripe.mock_create_subscription_endpoint()
+        )
+
         conn = conn |> put_req_header("x-geo-location-region", @country) |> get(~p"/sign_up")
         {:ok, lv, _} = live(conn)
         token = request_sign_up_link(lv, email)
         # The link only works in the browser that signed up.
         conn = open_sign_up_link(recycle(conn), token)
         {:ok, lv, _} = live(conn, ~p"/sign_up/email")
-        conn = submit_identity_form(lv, conn, "email", %{account: %{name: "Direct Corp"}, actor: %{name: "Direct User"}, sign_up_survey: @survey})
+
+        conn =
+          submit_identity_form(lv, conn, "email", %{
+            account: %{name: "Direct Corp"},
+            actor: %{name: "Direct User"},
+            sign_up_survey: @survey
+          })
+
         assert redirected_to(conn) =~ "/sites"
         account = Portal.Repo.get_by!(Portal.Account, name: "Direct Corp")
         assert account.metadata.marketing_attribution["marketing_allowed"] == @allowed
-        assert length(all_enqueued(worker: Portal.Analytics.OpenAI)) == if(@allowed, do: 1, else: 0)
+
+        assert length(all_enqueued(worker: Portal.Analytics.OpenAI)) ==
+                 if(@allowed, do: 1, else: 0)
       end
     end
   end
@@ -119,6 +148,7 @@ defmodule PortalWeb.SignUpTest do
 
       assert has_element?(lv, "h1", "Let's get started!")
       assert html =~ "Set up Firezone for you or your team."
+
       assert has_element?(
                lv,
                "#sign-up-options #google-sign-up[action='/sign_up/google'] button",
@@ -148,7 +178,11 @@ defmodule PortalWeb.SignUpTest do
       {:ok, lv, html} = live(conn, ~p"/sign_up")
 
       assert has_element?(lv, "#email-link-form.hidden")
-      assert has_element?(lv, "#email-sign-up-toggle[aria-expanded='false'][aria-controls='email-link-form']")
+
+      assert has_element?(
+               lv,
+               "#email-sign-up-toggle[aria-expanded='false'][aria-controls='email-link-form']"
+             )
 
       [toggle_js] =
         html |> Floki.parse_document!() |> Floki.attribute("#email-sign-up-toggle", "phx-click")
@@ -172,7 +206,6 @@ defmodule PortalWeb.SignUpTest do
       assert has_element?(lv, "#email-link-form [data-validation-error-for='email_form[email]']")
     end
 
-
     test "shows the cloud region picker first, instead of the footer line", %{conn: conn} do
       Portal.Config.put_env_override(:data_residency_region, :us)
       Portal.Config.put_env_override(:web_external_url, "https://app.firezone.dev")
@@ -181,7 +214,13 @@ defmodule PortalWeb.SignUpTest do
 
       assert has_element?(lv, "input#region-option-us[checked]")
       assert has_element?(lv, "label[for='region-option-us']", "United States")
-      assert has_element?(lv, "label[for='region-option-us']", "Data is stored in Iowa and Arizona")
+
+      assert has_element?(
+               lv,
+               "label[for='region-option-us']",
+               "Data is stored in Iowa and Arizona"
+             )
+
       assert has_element?(lv, "a#region-option-eu", "Data is stored in Sweden and France")
 
       assert has_element?(
@@ -201,6 +240,7 @@ defmodule PortalWeb.SignUpTest do
                "#region-picker-help a[href='https://www.firezone.dev/kb/architecture/regional-availability']",
                "Learn about regional availability"
              )
+
       refute has_element?(lv, "#data-residency")
     end
 
@@ -294,8 +334,6 @@ defmodule PortalWeb.SignUpTest do
       assert has_element?(lv, "#auth-card", "Let's get started!")
       assert has_element?(lv, "#auth-trust-mobile", "WireGuard encrypted")
     end
-
-
   end
 
   describe "email action" do
@@ -368,15 +406,25 @@ defmodule PortalWeb.SignUpTest do
 
       lv
       |> form("#email-sign-up-form",
-        registration: %{account: %{name: "Honest Corp"}, actor: %{name: "Grace Hopper"}, sign_up_survey: @survey}
+        registration: %{
+          account: %{name: "Honest Corp"},
+          actor: %{name: "Grace Hopper"},
+          sign_up_survey: @survey
+        }
       )
       |> render_submit()
 
-      assert has_element?(lv, "#email-sign-up-form[phx-trigger-action][action='/sign_up/email/complete']")
+      assert has_element?(
+               lv,
+               "#email-sign-up-form[phx-trigger-action][action='/sign_up/email/complete']"
+             )
+
       refute Portal.Repo.get_by(Portal.Account, name: "Honest Corp")
     end
 
-    test "submitting creates the account with an email provider and signs the admin in", %{conn: conn} do
+    test "submitting creates the account with an email provider and signs the admin in", %{
+      conn: conn
+    } do
       email = "grace-#{System.unique_integer([:positive])}@example.com"
 
       Stripe.stub(
@@ -425,7 +473,8 @@ defmodule PortalWeb.SignUpTest do
 
     test "inserts the account with the plan of its new subscription", %{conn: conn} = ctx do
       Stripe.stub([
-        {"POST", "/v1/customers", 200, Stripe.customer_object("cus_plan", "Plan Corp", ctx.email)},
+        {"POST", "/v1/customers", 200,
+         Stripe.customer_object("cus_plan", "Plan Corp", ctx.email)},
         {"POST", "/v1/subscriptions", 200, ctx.subscription}
         | Stripe.fetch_product_endpoint(ctx.product)
       ])
@@ -462,7 +511,9 @@ defmodule PortalWeb.SignUpTest do
       customer = put_in(customer, ["metadata"], %{"account_id" => account.id})
       event = Stripe.build_event("customer.subscription.created", ctx.subscription)
 
-      Stripe.stub(Stripe.fetch_customer_endpoint(customer) ++ Stripe.fetch_product_endpoint(ctx.product))
+      Stripe.stub(
+        Stripe.fetch_customer_endpoint(customer) ++ Stripe.fetch_product_endpoint(ctx.product)
+      )
 
       assert {:ok, _event} = Portal.Billing.EventHandler.handle_event(event)
       assert Portal.Billing.Stripe.ProcessedEvents.event_processed?(event["id"])
@@ -474,9 +525,11 @@ defmodule PortalWeb.SignUpTest do
       assert updated.is_disabled == account.is_disabled
     end
 
-    test "still signs up when the plan cannot be built, leaving it to the webhook", %{conn: conn} = ctx do
+    test "still signs up when the plan cannot be built, leaving it to the webhook",
+         %{conn: conn} = ctx do
       Stripe.stub([
-        {"POST", "/v1/customers", 200, Stripe.customer_object("cus_plan", "Plan Corp", ctx.email)},
+        {"POST", "/v1/customers", 200,
+         Stripe.customer_object("cus_plan", "Plan Corp", ctx.email)},
         {"POST", "/v1/subscriptions", 200, ctx.subscription},
         {"GET", "/v1/products/#{ctx.product["id"]}", 500, %{"error" => "Server error"}}
       ])
@@ -494,7 +547,8 @@ defmodule PortalWeb.SignUpTest do
       assert is_nil(account.limits.users_count)
     end
 
-    test "inserts the account with only the billing email when billing is disabled", %{conn: conn} = ctx do
+    test "inserts the account with only the billing email when billing is disabled",
+         %{conn: conn} = ctx do
       Portal.Config.put_env_override(Portal.Billing, enabled: false)
 
       account = sign_up_with_email(conn, ctx.email, "Plan Corp")
@@ -589,7 +643,11 @@ defmodule PortalWeb.SignUpTest do
       html =
         lv
         |> form("#google-sign-up-form",
-          registration: %{account: %{name: "AB"}, actor: %{name: "Ada Lovelace"}, sign_up_survey: @survey}
+          registration: %{
+            account: %{name: "AB"},
+            actor: %{name: "Ada Lovelace"},
+            sign_up_survey: @survey
+          }
         )
         |> render_submit()
 
@@ -604,6 +662,7 @@ defmodule PortalWeb.SignUpTest do
       enable_follow_up_email()
       attribution = %{"marketing_allowed" => true, "captured_at" => System.os_time(:second)}
       conn = init_test_session(conn, website_attribution: %{"marketing" => attribution})
+
       Stripe.stub(
         [
           {"POST", "/v1/customers", 200,
@@ -675,13 +734,28 @@ defmodule PortalWeb.SignUpTest do
     end
 
     test "creates a Workspace provider from the verified sign-up domain", %{conn: conn} do
-      Stripe.stub([
-        {"POST", "/v1/customers", 200, Stripe.customer_object("cus_workspace", "Workspace Corp", "workspace@example.com")}
-      ] ++ Stripe.mock_create_subscription_endpoint())
-      conn = with_google_identity(conn, email: "workspace@example.com", workspace_domain: "workspace.example")
+      Stripe.stub(
+        [
+          {"POST", "/v1/customers", 200,
+           Stripe.customer_object("cus_workspace", "Workspace Corp", "workspace@example.com")}
+        ] ++ Stripe.mock_create_subscription_endpoint()
+      )
+
+      conn =
+        with_google_identity(conn,
+          email: "workspace@example.com",
+          workspace_domain: "workspace.example"
+        )
+
       {:ok, lv, _} = live(conn, ~p"/sign_up/google")
-      conn = submit_identity_form(lv, conn, "google", %{
-        account: %{name: "Workspace Corp"}, actor: %{name: "Workspace Owner"}, sign_up_survey: @survey})
+
+      conn =
+        submit_identity_form(lv, conn, "google", %{
+          account: %{name: "Workspace Corp"},
+          actor: %{name: "Workspace Owner"},
+          sign_up_survey: @survey
+        })
+
       assert redirected_to(conn) =~ "/sites"
       account = Portal.Repo.get_by!(Portal.Account, name: "Workspace Corp")
       provider = Portal.Repo.get_by!(Portal.Google.AuthProvider, account_id: account.id)
@@ -701,7 +775,11 @@ defmodule PortalWeb.SignUpTest do
       html =
         lv
         |> form("#google-sign-up-form",
-          registration: %{account: %{name: "Raced Corp"}, actor: %{name: "Ada Lovelace"}, sign_up_survey: @survey}
+          registration: %{
+            account: %{name: "Raced Corp"},
+            actor: %{name: "Ada Lovelace"},
+            sign_up_survey: @survey
+          }
         )
         |> render_submit()
 
@@ -754,7 +832,11 @@ defmodule PortalWeb.SignUpTest do
 
       lv
       |> form("#google-sign-up-form",
-        registration: %{account: %{name: "Honest Corp"}, actor: %{name: "Ada Lovelace"}, sign_up_survey: @survey}
+        registration: %{
+          account: %{name: "Honest Corp"},
+          actor: %{name: "Ada Lovelace"},
+          sign_up_survey: @survey
+        }
       )
       |> render_submit()
 
@@ -776,7 +858,11 @@ defmodule PortalWeb.SignUpTest do
       html =
         lv
         |> form("#google-sign-up-form",
-          registration: %{account: %{name: "Late Corp"}, actor: %{name: "Ada Lovelace"}, sign_up_survey: @survey}
+          registration: %{
+            account: %{name: "Late Corp"},
+            actor: %{name: "Ada Lovelace"},
+            sign_up_survey: @survey
+          }
         )
         |> render_submit()
 
@@ -900,7 +986,9 @@ defmodule PortalWeb.SignUpTest do
   end
 
   describe "email link request" do
-    test "emails a link that carries only the email, the browser and the attribution", %{conn: conn} do
+    test "emails a link that carries only the email, the browser and the attribution", %{
+      conn: conn
+    } do
       distinct_id = "7d2ed047-64d3-41f9-9a41-ac2c9b92e761"
       conn = get(conn, "/sign_up?fz_website_id=#{distinct_id}&fz_website_path=%2Fpricing")
       assert redirected_to(conn) == "/sign_up"
@@ -959,7 +1047,10 @@ defmodule PortalWeb.SignUpTest do
 
       {:ok, lv, _html} = live(conn, ~p"/sign_up")
 
-      html = lv |> form("#email-link-form", email_form: %{email: "existing@example.com"}) |> render_submit()
+      html =
+        lv
+        |> form("#email-link-form", email_form: %{email: "existing@example.com"})
+        |> render_submit()
 
       assert html =~ "Check your email"
 
@@ -972,7 +1063,8 @@ defmodule PortalWeb.SignUpTest do
     test "shows an email validation error on change", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/sign_up")
 
-      html = lv |> form("#email-link-form", email_form: %{email: "not-an-email"}) |> render_change()
+      html =
+        lv |> form("#email-link-form", email_form: %{email: "not-an-email"}) |> render_change()
 
       assert html =~ "is an invalid email address"
     end
@@ -980,7 +1072,8 @@ defmodule PortalWeb.SignUpTest do
     test "an invalid email stays on the form", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/sign_up")
 
-      html = lv |> form("#email-link-form", email_form: %{email: "not-an-email"}) |> render_submit()
+      html =
+        lv |> form("#email-link-form", email_form: %{email: "not-an-email"}) |> render_submit()
 
       assert html =~ "is an invalid email address"
       refute html =~ "Check your email"
@@ -992,7 +1085,10 @@ defmodule PortalWeb.SignUpTest do
 
       {:ok, lv, _html} = live(conn, ~p"/sign_up")
 
-      html = lv |> form("#email-link-form", email_form: %{email: "user@other.example"}) |> render_submit()
+      html =
+        lv
+        |> form("#email-link-form", email_form: %{email: "user@other.example"})
+        |> render_submit()
 
       assert html =~ "this email domain is not allowed at this time"
       refute_email_sent()
@@ -1018,11 +1114,19 @@ defmodule PortalWeb.SignUpTest do
       conn = Plug.Test.put_peer_data(conn, %{address: ip, port: 443, ssl_cert: nil})
 
       {:ok, lv, _} = live(conn, ~p"/sign_up")
-      lv |> form("#email-link-form", email_form: %{email: "ip-limit-1@example.com"}) |> render_submit()
+
+      lv
+      |> form("#email-link-form", email_form: %{email: "ip-limit-1@example.com"})
+      |> render_submit()
+
       assert_email_sent(to: "ip-limit-1@example.com")
 
       {:ok, lv, _} = live(conn, ~p"/sign_up")
-      html = lv |> form("#email-link-form", email_form: %{email: "ip-limit-2@example.com"}) |> render_submit()
+
+      html =
+        lv
+        |> form("#email-link-form", email_form: %{email: "ip-limit-2@example.com"})
+        |> render_submit()
 
       assert html =~ "Too many attempts"
       refute_email_sent()
@@ -1040,10 +1144,6 @@ defmodule PortalWeb.SignUpTest do
       refute_email_sent()
     end
   end
-
-
-
-
 
   describe "turnstile" do
     setup do
@@ -1065,9 +1165,14 @@ defmodule PortalWeb.SignUpTest do
         send(test_pid, {:cloudflare_request, URI.decode_query(body)})
 
         case result do
-          :approve -> Req.Test.json(conn, %{"success" => true})
-          :refuse -> Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
-          :down -> Plug.Conn.send_resp(conn, 503, "unavailable")
+          :approve ->
+            Req.Test.json(conn, %{"success" => true})
+
+          :refuse ->
+            Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
+
+          :down ->
+            Plug.Conn.send_resp(conn, 503, "unavailable")
         end
       end)
     end
@@ -1084,7 +1189,10 @@ defmodule PortalWeb.SignUpTest do
       assert html =~ ~s(data-sitekey="test-site-key")
 
       for form <- ~w[google-sign-up github-sign-up email-link-form] do
-        assert has_element?(lv, "##{form} input[name=cf-turnstile-response][data-turnstile-token]")
+        assert has_element?(
+                 lv,
+                 "##{form} input[name=cf-turnstile-response][data-turnstile-token]"
+               )
       end
     end
 
@@ -1169,7 +1277,9 @@ defmodule PortalWeb.SignUpTest do
       refute_email_sent()
     end
 
-    test "email: rejects a token Cloudflare refuses and asks the widget for a new one", %{conn: conn} do
+    test "email: rejects a token Cloudflare refuses and asks the widget for a new one", %{
+      conn: conn
+    } do
       stub_turnstile(:refuse)
       {:ok, lv, _html} = live(conn, ~p"/sign_up")
 
@@ -1283,7 +1393,10 @@ defmodule PortalWeb.SignUpTest do
         stub_turnstile(:refuse)
 
         Stripe.stub(
-          [{"POST", "/v1/customers", 200, Stripe.customer_object("cus_identity", "Identity Corp", email)}] ++
+          [
+            {"POST", "/v1/customers", 200,
+             Stripe.customer_object("cus_identity", "Identity Corp", email)}
+          ] ++
             Stripe.mock_create_subscription_endpoint()
         )
 
@@ -1336,10 +1449,12 @@ defmodule PortalWeb.SignUpTest do
     end
   end
 
-
   describe "sign-up survey" do
     setup do
-      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail, recipient: "feedback@example.com")
+      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail,
+        recipient: "feedback@example.com"
+      )
+
       :ok
     end
 
@@ -1389,7 +1504,13 @@ defmodule PortalWeb.SignUpTest do
           registration: %{
             account: %{name: "Survey Corp"},
             actor: %{name: "Survey User"},
-            sign_up_survey: %{referral_source: "", motivation: "", use_case: "", role: "", switching: ""}
+            sign_up_survey: %{
+              referral_source: "",
+              motivation: "",
+              use_case: "",
+              role: "",
+              switching: ""
+            }
           }
         )
         |> render_submit()
@@ -1469,7 +1590,12 @@ defmodule PortalWeb.SignUpTest do
       lv
       |> form("#google-sign-up-form",
         registration: %{
-          sign_up_survey: %{referral_source: "other", use_case: "other", role: "other", switching: "true"}
+          sign_up_survey: %{
+            referral_source: "other",
+            use_case: "other",
+            role: "other",
+            switching: "true"
+          }
         }
       )
       |> render_change()
@@ -1553,7 +1679,6 @@ defmodule PortalWeb.SignUpTest do
     end
   end
 
-
   describe "different browser action" do
     test "explains that the link only works in the browser that asked for it", %{conn: conn} do
       {:ok, lv, html} = live(conn, ~p"/sign_up/different_browser")
@@ -1598,6 +1723,7 @@ defmodule PortalWeb.SignUpTest do
 
     Plug.Test.init_test_session(conn, %{"idp_sign_up" => identity})
   end
+
   # Submits the identity form, which the LiveView validates before the browser posts it to
   # PortalWeb.SignUpController.
   defp sign_up_with_email(conn, email, account_name) do
@@ -1671,7 +1797,6 @@ defmodule PortalWeb.SignUpTest do
     recycle(conn)
   end
 
-
   defp enable_follow_up_email do
     Portal.Config.put_env_override(:portal, Portal.Workers.SignUpFollowUp,
       from_email: "jamil@firezone.dev"
@@ -1680,10 +1805,21 @@ defmodule PortalWeb.SignUpTest do
 
   defp assert_follow_up_scheduled(account, email) do
     actor = Portal.Repo.get_by!(Portal.Actor, account_id: account.id, email: email)
+
     assert [job, feedback_job] =
-      all_enqueued(worker: Portal.Workers.SignUpFollowUp) |> Enum.sort_by(& &1.scheduled_at, DateTime)
-    assert feedback_job.args == %{"account_id" => account.id, "actor_id" => actor.id, "stage" => "feedback"}
-    assert_in_delta DateTime.diff(feedback_job.scheduled_at, DateTime.utc_now(), :second), 3 * 24 * 60 * 60, 60
+             all_enqueued(worker: Portal.Workers.SignUpFollowUp)
+             |> Enum.sort_by(& &1.scheduled_at, DateTime)
+
+    assert feedback_job.args == %{
+             "account_id" => account.id,
+             "actor_id" => actor.id,
+             "stage" => "feedback"
+           }
+
+    assert_in_delta DateTime.diff(feedback_job.scheduled_at, DateTime.utc_now(), :second),
+                    3 * 24 * 60 * 60,
+                    60
+
     assert job.args == %{"account_id" => account.id, "actor_id" => actor.id}
     delay = DateTime.diff(job.scheduled_at, DateTime.utc_now(), :second)
     assert_in_delta delay, 15 * 60, 60
@@ -1692,7 +1828,9 @@ defmodule PortalWeb.SignUpTest do
   defp role_options(html) do
     html
     |> LazyHTML.from_document()
-    |> LazyHTML.query(~s|select[name="registration[sign_up_survey][role]"] option[value]:not([value=""])|)
+    |> LazyHTML.query(
+      ~s|select[name="registration[sign_up_survey][role]"] option[value]:not([value=""])|
+    )
     |> LazyHTML.attribute("value")
   end
 end

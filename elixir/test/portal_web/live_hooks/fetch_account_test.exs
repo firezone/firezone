@@ -19,7 +19,10 @@ defmodule PortalWeb.LiveHooks.FetchAccountTest do
 
     Portal.SlugRegistryHelpers.stub_registry(fn
       %{method: "GET"} = conn ->
-        Req.Test.json(conn, Portal.SlugRegistryHelpers.entity("eu-live", Ecto.UUID.generate(), "eu"))
+        Req.Test.json(
+          conn,
+          Portal.SlugRegistryHelpers.entity("eu-live", Ecto.UUID.generate(), "eu")
+        )
     end)
 
     {:ok, lv, _html} =

@@ -1,6 +1,8 @@
 defmodule Portal.TelemetryTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   @config %{node_name: "test"}
 
   describe "metrics/0" do
@@ -84,6 +86,39 @@ defmodule Portal.TelemetryTest do
       assert [:portal, :directory_sync, :data_fetch_total_time] in metric_names
       assert [:portal, :directory_sync, :db_operations_total_time] in metric_names
       assert [:portal, :directory_sync, :total_time] in metric_names
+    end
+  end
+
+  describe "emit_relay_metrics/1" do
+    setup :attach_handler
+
+    @tag event: [:portal, :relays]
+    test "emits the number of listed relays" do
+      relays = %{"relay-1" => %{metas: []}, "relay-2" => %{metas: []}}
+
+      assert Portal.Telemetry.emit_relay_metrics(fn -> relays end) == :ok
+      assert_receive {[:portal, :relays], %{online_relays_count: 2}}
+    end
+
+    @tag event: [:portal, :relays]
+    test "logs and returns :ok when the lookup exits" do
+      log =
+        capture_log(fn ->
+          assert Portal.Telemetry.emit_relay_metrics(fn -> exit(:timeout) end) == :ok
+        end)
+
+      assert log =~ "Error in emit_relay_metrics"
+      refute_received {[:portal, :relays], _measurements}
+    end
+  end
+
+  describe "emit_cluster_metrics/1" do
+    setup :attach_handler
+
+    @tag event: [:portal, :cluster]
+    test "emits the number of listed nodes" do
+      assert Portal.Telemetry.emit_cluster_metrics(fn -> [:a@node, :b@node] end) == :ok
+      assert_receive {[:portal, :cluster], %{discovered_nodes_count: 2}}
     end
   end
 
@@ -416,7 +451,10 @@ defmodule Portal.TelemetryTest do
     test "page view counters accept a signed-in socket" do
       socket = %{view: PortalWeb.Sites, assigns: %{subject: subject(Ecto.UUID.generate())}}
 
-      for event <- [[:phoenix, :live_view, :mount, :stop], [:phoenix, :live_view, :handle_params, :stop]] do
+      for event <- [
+            [:phoenix, :live_view, :mount, :stop],
+            [:phoenix, :live_view, :handle_params, :stop]
+          ] do
         assert :ok =
                  Portal.Telemetry.handle_liveview_lifecycle_metric(
                    event,
@@ -432,7 +470,12 @@ defmodule Portal.TelemetryTest do
     for kind <- [:mount, :handle_params] do
       test "puts the account on the #{kind} counter but not its histogram" do
         account_id = Ecto.UUID.generate()
-        socket = %{view: PortalWeb.Sites, transport_pid: self(), assigns: %{subject: subject(account_id)}}
+
+        socket = %{
+          view: PortalWeb.Sites,
+          transport_pid: self(),
+          assigns: %{subject: subject(account_id)}
+        }
 
         assert Portal.Telemetry.liveview_metric_attributes(
                  [:phoenix, :live_view, unquote(kind), :stop],
@@ -473,11 +516,20 @@ defmodule Portal.TelemetryTest do
     end
 
     test "puts the tab on a LiveView event" do
-      attrs = %{"live_view" => "PortalWeb.Actors", "event" => "change_tab", "node_name" => "test", "tab" => "groups"}
+      attrs = %{
+        "live_view" => "PortalWeb.Actors",
+        "event" => "change_tab",
+        "node_name" => "test",
+        "tab" => "groups"
+      }
 
       assert Portal.Telemetry.liveview_metric_attributes(
                [:phoenix, :live_view, :handle_event, :stop],
-               %{socket: %{view: PortalWeb.Actors}, event: "change_tab", params: %{"tab" => "groups"}},
+               %{
+                 socket: %{view: PortalWeb.Actors},
+                 event: "change_tab",
+                 params: %{"tab" => "groups"}
+               },
                @config
              ) == %{counter: attrs, histogram: attrs}
     end
@@ -492,7 +544,11 @@ defmodule Portal.TelemetryTest do
 
       assert Portal.Telemetry.liveview_metric_attributes(
                [:phoenix, :live_component, :handle_event, :stop],
-               %{component: PortalWeb.GettingStarted, event: "client_tab", params: %{"tab" => "macos"}},
+               %{
+                 component: PortalWeb.GettingStarted,
+                 event: "client_tab",
+                 params: %{"tab" => "macos"}
+               },
                @config
              ) == %{counter: attrs, histogram: attrs}
     end
@@ -536,7 +592,11 @@ defmodule Portal.TelemetryTest do
                Portal.Telemetry.handle_liveview_event_metric(
                  [:phoenix, :live_view, :handle_event, :stop],
                  %{duration: 1_000},
-                 %{socket: %{view: PortalWeb.Actors}, event: "change_tab", params: %{"tab" => "groups"}},
+                 %{
+                   socket: %{view: PortalWeb.Actors},
+                   event: "change_tab",
+                   params: %{"tab" => "groups"}
+                 },
                  @config
                )
 
@@ -544,7 +604,11 @@ defmodule Portal.TelemetryTest do
                Portal.Telemetry.handle_liveview_event_metric(
                  [:phoenix, :live_component, :handle_event, :stop],
                  %{duration: 1_000},
-                 %{component: PortalWeb.GettingStarted, event: "client_tab", params: %{"tab" => "macos"}},
+                 %{
+                   component: PortalWeb.GettingStarted,
+                   event: "client_tab",
+                   params: %{"tab" => "macos"}
+                 },
                  @config
                )
     end
@@ -557,8 +621,14 @@ defmodule Portal.TelemetryTest do
 
     test "records an unknown or non-string tab as other" do
       assert Portal.Telemetry.event_tab_attributes(%{"tab" => "<script>"}) == %{"tab" => "other"}
-      assert Portal.Telemetry.event_tab_attributes(%{"tab" => String.duplicate("a", 500)}) == %{"tab" => "other"}
-      assert Portal.Telemetry.event_tab_attributes(%{"tab" => %{"nested" => "groups"}}) == %{"tab" => "other"}
+
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => String.duplicate("a", 500)}) == %{
+               "tab" => "other"
+             }
+
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => %{"nested" => "groups"}}) == %{
+               "tab" => "other"
+             }
     end
 
     test "adds nothing when the event has no tab" do
@@ -574,7 +644,9 @@ defmodule Portal.TelemetryTest do
         Path.expand("../../lib/portal_web/**/*.ex", __DIR__)
         |> Path.wildcard()
         |> Enum.flat_map(fn path ->
-          Regex.scan(~r/(?:phx-value-tab|\btab)="([^"]+)"/, File.read!(path), capture: :all_but_first)
+          Regex.scan(~r/(?:phx-value-tab|\btab)="([^"]+)"/, File.read!(path),
+            capture: :all_but_first
+          )
         end)
         |> List.flatten()
         |> Enum.uniq()
@@ -919,5 +991,19 @@ defmodule Portal.TelemetryTest do
       expires_at: nil,
       context: nil
     }
+  end
+
+  defp attach_handler(%{event: event}) do
+    test_pid = self()
+    handler_id = "test-#{inspect(event)}-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler_id,
+      event,
+      fn event, measurements, _meta, _config -> send(test_pid, {event, measurements}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
   end
 end

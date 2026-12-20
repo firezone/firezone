@@ -8,7 +8,8 @@ defmodule PortalAPI.Schemas.PoolMember do
     @derive {PortalAPI.JSON.Encoder,
              for: Portal.Device,
              internal: [
-               :posture, :account_id,
+               :posture,
+               :account_id,
                :actor,
                :actor_id,
                :attested?,

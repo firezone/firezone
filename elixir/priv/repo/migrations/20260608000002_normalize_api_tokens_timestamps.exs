@@ -16,6 +16,8 @@ defmodule Portal.Repo.Migrations.NormalizeApiTokensTimestamps do
     execute("SET LOCAL timezone TO 'UTC'")
     execute("SET LOCAL lock_timeout TO '5s'")
 
-    execute(~s|ALTER TABLE "api_tokens" ALTER COLUMN "expires_at" TYPE #{target_type}, ALTER COLUMN "last_seen_at" TYPE #{target_type}|)
+    execute(
+      ~s|ALTER TABLE "api_tokens" ALTER COLUMN "expires_at" TYPE #{target_type}, ALTER COLUMN "last_seen_at" TYPE #{target_type}|
+    )
   end
 end

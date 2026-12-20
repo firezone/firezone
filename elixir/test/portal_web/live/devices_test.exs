@@ -55,12 +55,18 @@ defmodule PortalWeb.DevicesTest do
   end
 
   describe "index (default action)" do
-    test "loads the table only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the table only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       client_fixture(account: account, actor: actor)
 
       conn = authorize_conn(conn, actor)
 
-      static = conn |> get(~p"/#{account}/devices") |> html_response(200) |> Floki.parse_document!()
+      static =
+        conn |> get(~p"/#{account}/devices") |> html_response(200) |> Floki.parse_document!()
+
       assert [_] = Floki.find(static, "#devices-skeleton")
       assert Floki.find(static, "#devices-rows tr") == []
 
@@ -95,7 +101,11 @@ defmodule PortalWeb.DevicesTest do
       assert html =~ client.slug
     end
 
-    test "lists a client whose users were all deleted", %{conn: conn, account: account, actor: actor} do
+    test "lists a client whose users were all deleted", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       former = actor_fixture(account: account)
       client = client_fixture(account: account, actor: former)
       Repo.delete!(former)
@@ -132,6 +142,30 @@ defmodule PortalWeb.DevicesTest do
       end
     end
 
+    test "does not find devices from another account", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_account = account_fixture()
+
+      other_owner =
+        actor_fixture(account: other_account, name: "Owner Person", email: "owner@example.com")
+
+      other_client = client_fixture(account: other_account, actor: other_owner, name: "Laptop")
+      client = client_fixture(account: account, actor: actor, name: "Desktop")
+
+      conn = authorize_conn(conn, actor)
+
+      for search <- [other_client.name, other_client.slug, other_owner.name, other_owner.email] do
+        {:ok, lv, _html} =
+          live(conn, ~p"/#{account}/devices?#{%{"devices_filter[search]" => search}}")
+
+        refute has_element?(lv, "#device-#{other_client.id}")
+        refute has_element?(lv, "#device-#{client.id}")
+      end
+    end
+
     test "finds a device by any of its users", %{conn: conn, account: account, actor: actor} do
       later = actor_fixture(account: account, name: "Later Person", email: "later@example.com")
       client = client_fixture(account: account, name: "Shared Laptop")
@@ -149,7 +183,8 @@ defmodule PortalWeb.DevicesTest do
       conn = authorize_conn(conn, actor)
 
       for search <- [later.name, later.email] do
-        {:ok, lv, _html} = live(conn, ~p"/#{account}/devices?#{%{"devices_filter[search]" => search}}")
+        {:ok, lv, _html} =
+          live(conn, ~p"/#{account}/devices?#{%{"devices_filter[search]" => search}}")
 
         assert has_element?(lv, "#device-#{client.id}")
         refute has_element?(lv, "#device-#{other_client.id}")
@@ -171,7 +206,8 @@ defmodule PortalWeb.DevicesTest do
     test "filters by attestation level", %{conn: conn, account: account, actor: actor} do
       verified_actor = actor_fixture(account: account, name: "Verified Owner")
 
-      verified = verified_client_fixture(%{account: account, actor: verified_actor, name: "Work Mac"})
+      verified =
+        verified_client_fixture(%{account: account, actor: verified_actor, name: "Work Mac"})
 
       attested =
         client_fixture(
@@ -523,6 +559,7 @@ defmodule PortalWeb.DevicesTest do
       assert html =~ "Verified"
       assert updated_client.verified_at
       refute has_element?(lv, "button[phx-click='verify_device']", "Verify")
+
       assert has_element?(
                lv,
                "button[phx-click='confirm_unverify_device']",
@@ -551,6 +588,7 @@ defmodule PortalWeb.DevicesTest do
 
       refute html =~ "Revoke verification for this device?"
       assert updated_client.verified_at
+
       assert has_element?(
                lv,
                "button[phx-click='confirm_unverify_device']",
@@ -580,6 +618,7 @@ defmodule PortalWeb.DevicesTest do
       refute html =~ "Revoke verification for this device?"
       assert is_nil(updated_client.verified_at)
       assert has_element?(lv, "button[phx-click='verify_device']", "Verify")
+
       refute has_element?(
                lv,
                "button[phx-click='confirm_unverify_device']",
@@ -670,7 +709,14 @@ defmodule PortalWeb.DevicesTest do
       refute has_element?(lv, "input[name='device[slug]'].font-mono")
       assert has_element?(lv, "input[name='device[slug]'][required]")
 
-      for bad <- ["Bad Slug", "-laptop", "laptop-", "my.laptop", "my_laptop", String.duplicate("a", 64)] do
+      for bad <- [
+            "Bad Slug",
+            "-laptop",
+            "laptop-",
+            "my.laptop",
+            "my_laptop",
+            String.duplicate("a", 64)
+          ] do
         html =
           lv
           |> form("[phx-submit='submit_device_edit_form']", device: %{slug: bad})
@@ -895,7 +941,11 @@ defmodule PortalWeb.DevicesTest do
   end
 
   describe "count badge" do
-    test "shows total client count after async load", %{conn: conn, account: account, actor: actor} do
+    test "shows total client count after async load", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       _client = client_fixture(account: account, actor: actor)
 
       {:ok, lv, html} =
@@ -1061,9 +1111,24 @@ defmodule PortalWeb.DevicesTest do
       refute html =~ "No posture data was found for this device."
     end
 
-    test "still shows the record of a disabled provider", %{conn: conn, account: account, actor: actor} do
-      provider = intune_posture_provider_fixture(account: account, name: "Paused Intune", is_disabled: true)
-      intune_device_fixture(provider: provider, serial_number: "INTUNE-1234", device_name: "ENG-LAPTOP-02")
+    test "still shows the record of a disabled provider", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      provider =
+        intune_posture_provider_fixture(
+          account: account,
+          name: "Paused Intune",
+          is_disabled: true
+        )
+
+      intune_device_fixture(
+        provider: provider,
+        serial_number: "INTUNE-1234",
+        device_name: "ENG-LAPTOP-02"
+      )
+
       client = client_fixture(account: account, actor: actor, device_serial: "INTUNE-1234")
 
       {:ok, _lv, html} =
@@ -1455,7 +1520,6 @@ defmodule PortalWeb.DevicesTest do
 
       refute html =~ "WRONG-COLUMN-01"
     end
-
   end
 
   describe "index serial column" do
@@ -1726,10 +1790,10 @@ defmodule PortalWeb.DevicesTest do
   defp issuer_der(common_name) do
     :public_key.der_encode(
       :Name,
-      {:rdnSequence,
-       [[{:AttributeTypeAndValue, {2, 5, 4, 3}, {:utf8String, common_name}}]]}
+      {:rdnSequence, [[{:AttributeTypeAndValue, {2, 5, 4, 3}, {:utf8String, common_name}}]]}
     )
   end
+
   describe "live table filters across panel operations" do
     setup %{account: account, actor: actor} do
       matching = client_fixture(account: account, actor: actor, name: "laptop-alpha")
@@ -1790,7 +1854,8 @@ defmodule PortalWeb.DevicesTest do
       test "ignores #{event}", %{conn: conn, account: account, actor: actor} do
         client = client_fixture(account: account, actor: actor)
 
-        {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/devices/#{client.id}/edit")
+        {:ok, lv, _html} =
+          conn |> authorize_conn(actor) |> live(~p"/#{account}/devices/#{client.id}/edit")
 
         render_click(lv, "close_panel")
         assert_patch(lv, ~p"/#{account}/devices")
@@ -1914,7 +1979,12 @@ defmodule PortalWeb.DevicesTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/devices/#{client.id}")
 
-      assert has_element?(lv, "#device-site", "Update to the latest Firezone client to route for a site.")
+      assert has_element?(
+               lv,
+               "#device-site",
+               "Update to the latest Firezone client to route for a site."
+             )
+
       assert has_element?(lv, "#device-site-form select[disabled]")
       assert has_element?(lv, "#device-site-form button[disabled]")
 
@@ -2032,7 +2102,13 @@ defmodule PortalWeb.DevicesTest do
 
       assert has_element?(lv, "th", "Routes for")
       assert has_element?(lv, "#device-#{gateway.id}", "Gateway")
-      assert has_element?(lv, "#device-#{gateway.id} a[href='/#{account.slug}/sites/#{site.id}']", site.name)
+
+      assert has_element?(
+               lv,
+               "#device-#{gateway.id} a[href='/#{account.slug}/sites/#{site.id}']",
+               site.name
+             )
+
       assert has_element?(lv, "#device-#{client.id}")
       refute has_element?(lv, "#device-#{client.id}", "Gateway")
       refute has_element?(lv, "#device-#{client.id} a[href='/#{account.slug}/sites/#{site.id}']")
@@ -2047,14 +2123,23 @@ defmodule PortalWeb.DevicesTest do
       client: client
     } do
       put_unified_devices(account, true)
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: client.id})
+
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: client.id
+      })
 
       {:ok, lv, _html} =
         conn
         |> authorize_conn(actor)
         |> live(~p"/#{account}/devices")
 
-      assert has_element?(lv, "#device-#{client.id} a[href='/#{account.slug}/sites/#{site.id}']", site.name)
+      assert has_element?(
+               lv,
+               "#device-#{client.id} a[href='/#{account.slug}/sites/#{site.id}']",
+               site.name
+             )
     end
 
     test "filters by the site a device routes for", %{
@@ -2075,7 +2160,13 @@ defmodule PortalWeb.DevicesTest do
         |> live(~p"/#{account}/devices?#{%{"devices_filter[site_id]" => site.id}}")
 
       assert has_element?(lv, "#devices-site_id option[value='#{site.id}']", site.name)
-      assert has_element?(lv, "#devices-site_id option[value='#{other_site.id}']", other_site.name)
+
+      assert has_element?(
+               lv,
+               "#devices-site_id option[value='#{other_site.id}']",
+               other_site.name
+             )
+
       assert has_element?(lv, "#device-#{gateway.id}")
       refute has_element?(lv, "#device-#{other_gateway.id}")
       refute has_element?(lv, "#device-#{client.id}")
@@ -2105,7 +2196,13 @@ defmodule PortalWeb.DevicesTest do
       assert has_element?(lv, "#device-#{gateway.id}")
     end
 
-    test "counts gateways as online", %{conn: conn, account: account, actor: actor, gateway: gateway, client: client} do
+    test "counts gateways as online", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      gateway: gateway,
+      client: client
+    } do
       put_unified_devices(account, true)
       :ok = Portal.Presence.Devices.Account.track(gateway)
 
@@ -2134,7 +2231,13 @@ defmodule PortalWeb.DevicesTest do
 
       assert has_element?(lv, "#device-panel h2", gateway.slug)
       assert has_element?(lv, "#device-panel", "Gateway")
-      assert has_element?(lv, "#gateway-site a[href='/#{account.slug}/sites/#{site.id}']", site.name)
+
+      assert has_element?(
+               lv,
+               "#gateway-site a[href='/#{account.slug}/sites/#{site.id}']",
+               site.name
+             )
+
       assert has_element?(lv, "#gateway-site", "Last connected with gateway token")
       assert has_element?(lv, "#device-panel", "Rename gateway")
       assert has_element?(lv, "#device-panel", "Rotate token")
@@ -2169,7 +2272,12 @@ defmodule PortalWeb.DevicesTest do
 
       gateway = Repo.get_by!(Device, account_id: account.id, id: gateway.id)
       assert is_nil(gateway.verified_at)
-      assert Repo.get_by(Portal.SiteDevice, account_id: account.id, site_id: site.id, device_id: gateway.id)
+
+      assert Repo.get_by(Portal.SiteDevice,
+               account_id: account.id,
+               site_id: site.id,
+               device_id: gateway.id
+             )
     end
 
     test "sends the edit route of a gateway back to its panel", %{
@@ -2244,7 +2352,12 @@ defmodule PortalWeb.DevicesTest do
       assert html =~ "Token rotated."
       assert html =~ "New gateway token"
       assert html =~ "The expiring token keeps working"
-      assert has_element?(lv, "[data-copy-to-clipboard-target='gateway-token-reveal-#{gateway.id}-code']")
+
+      assert has_element?(
+               lv,
+               "[data-copy-to-clipboard-target='gateway-token-reveal-#{gateway.id}-code']"
+             )
+
       refute has_element?(lv, "#device-panel button", "Rotate token")
 
       assert html =~

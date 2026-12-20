@@ -311,7 +311,11 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
   end
 
   describe "index (default action)" do
-    test "loads the directories only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the directories only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       conn = authorize_conn(conn, actor)
 
       static = conn |> get(~p"/#{account}/settings/directory_sync") |> html_response(200)
@@ -455,7 +459,9 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert has_directory_action_button?(html, "sync_directory", directory.id)
 
       lv
-      |> element("a[href='/" <> "#{account.slug}/settings/directory_sync/google/#{directory.id}/edit']")
+      |> element(
+        "a[href='/" <> "#{account.slug}/settings/directory_sync/google/#{directory.id}/edit']"
+      )
       |> render_click()
 
       assert_patch(lv, ~p"/#{account}/settings/directory_sync/google/#{directory.id}/edit")
@@ -470,7 +476,8 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       account: account,
       actor: actor
     } do
-      directory = google_directory_fixture(account: account, name: "Toggle Google", is_verified: true)
+      directory =
+        google_directory_fixture(account: account, name: "Toggle Google", is_verified: true)
 
       {:ok, lv, _html} =
         conn
@@ -646,7 +653,6 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert html =~ "Verify Now"
     end
 
-
     test "requires an interactive Workspace administrator before marking Google verified", %{
       conn: conn,
       account: account,
@@ -694,7 +700,10 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       params = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
 
       paths = drain_google_api_request_paths()
-      customer_index = Enum.find_index(paths, &(&1 == "/admin/directory/v1/customers/my_customer"))
+
+      customer_index =
+        Enum.find_index(paths, &(&1 == "/admin/directory/v1/customers/my_customer"))
+
       users_index = Enum.find_index(paths, &(&1 == "/admin/directory/v1/users"))
       groups_index = Enum.find_index(paths, &(&1 == "/admin/directory/v1/groups"))
 
@@ -911,8 +920,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       send(
         lv.pid,
-        {:google_directory_sync_complete, "new.example.com", verification_ref,
-         {self(), ack_ref}}
+        {:google_directory_sync_complete, "new.example.com", verification_ref, {self(), ack_ref}}
       )
 
       assert_receive {:verification_ack, ^ack_ref}
@@ -1199,6 +1207,79 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert_patch(lv, ~p"/#{account}/settings/directory_sync")
     end
 
+    test "makes the okta key in the vault when keys are kept there", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      test_pid = self()
+      {_, %{"n" => n, "e" => e}} = {:rsa, 2048} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_map()
+
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
+        send(test_pid, {:vault, conn.method, conn.request_path})
+
+        Req.Test.json(conn, %{
+          "key" => %{
+            "kid" => "https://customer-keys.vault.example.test/keys/okta-new/v1",
+            "n" => n,
+            "e" => e
+          }
+        })
+      end)
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      html = render_click(lv, "generate_keypair")
+
+      assert html =~ "okta-public-jwk"
+      assert html =~ Portal.Crypto.JWK.thumbprint(n, e)
+      assert_receive {:vault, "POST", "/keys/okta-" <> _create}
+    end
+
+    test "shows a failure when the vault cannot make the okta key", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(:okta_key_storage, :azure)
+
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      Req.Test.stub(Portal.Azure.KeyVault, &Plug.Conn.send_resp(&1, 500, "{}"))
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/new")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        html = render_click(lv, "generate_keypair")
+        assert html =~ "Failed to generate a keypair"
+        refute html =~ "okta-public-jwk"
+      end)
+    end
+
     test "does not consume an Entra directory verifier for a stale callback reference", %{
       conn: conn,
       account: account,
@@ -1257,8 +1338,7 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       send(
         lv.pid,
-        {:entra_directory_sync_complete, "current-tenant", current_ref,
-         {self(), current_ack_ref}}
+        {:entra_directory_sync_complete, "current-tenant", current_ref, {self(), current_ack_ref}}
       )
 
       assert_receive {:verification_ack, ^current_ack_ref}
@@ -1295,7 +1375,9 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       render_hook(lv, "submit_directory", %{})
 
-      directory = Portal.Repo.get_by!(Portal.Entra.Directory, account_id: account.id, name: "Entra HQ")
+      directory =
+        Portal.Repo.get_by!(Portal.Entra.Directory, account_id: account.id, name: "Entra HQ")
+
       assert directory.is_verified
 
       assert_enqueued(
@@ -1591,6 +1673,40 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       assert has_element?(lv, "button[form='directory-form'][disabled]", "Save")
     end
 
+    test "shows the public key of an okta directory whose key is in the vault", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Config.put_env_override(
+        :customer_key_vault_url,
+        "https://customer-keys.vault.example.test"
+      )
+
+      Req.Test.stub(ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
+        Req.Test.json(conn, %{"key" => %{"n" => "bW9kdWx1cw", "e" => "AQAB"}})
+      end)
+
+      directory =
+        okta_directory_fixture(%{
+          account: account,
+          private_key_jwk: nil,
+          key_id: "https://customer-keys.vault.example.test/keys/okta-x/v1"
+        })
+
+      {:ok, _lv, html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/#{directory.id}/edit")
+
+      assert html =~ "okta-public-jwk"
+      assert html =~ "bW9kdWx1cw"
+    end
+
     test "updates a google directory name", %{conn: conn, account: account, actor: actor} do
       directory =
         google_directory_fixture(%{
@@ -1641,7 +1757,11 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
     end
 
     for event <- ["delete_directory", "toggle_directory"] do
-      test "ignores #{event} for a deleted directory", %{conn: conn, account: account, actor: actor} do
+      test "ignores #{event} for a deleted directory", %{
+        conn: conn,
+        account: account,
+        actor: actor
+      } do
         directory = synced_google_directory_fixture(%{account: account, name: "Ops Google"})
 
         {:ok, lv, _html} =

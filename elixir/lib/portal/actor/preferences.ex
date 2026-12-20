@@ -11,7 +11,14 @@ defmodule Portal.Actor.Preferences do
   #   * `:closed`: closed the guide before picking a goal; it stays in the sidebar
   #   * `:device_mesh` / `:remote_access`: the goal they picked
   #   * `:dismissed` / `:completed`: chose to explore alone, or finished; it's gone
-  @getting_started_values [:pending, :closed, :device_mesh, :remote_access, :dismissed, :completed]
+  @getting_started_values [
+    :pending,
+    :closed,
+    :device_mesh,
+    :remote_access,
+    :dismissed,
+    :completed
+  ]
 
   @sensitive_change_notifications [
     :trust_anchors,
@@ -100,7 +107,10 @@ defmodule Portal.Actor.Preferences do
   defaults for a notification the actor never chose.
   """
   @spec channels(t() | nil, notification()) :: [channel()]
-  def channels(%__MODULE__{notifications: %__MODULE__.Notifications{} = notifications}, notification)
+  def channels(
+        %__MODULE__{notifications: %__MODULE__.Notifications{} = notifications},
+        notification
+      )
       when notification in @notifications do
     Map.fetch!(notifications, notification) || @default_channels
   end

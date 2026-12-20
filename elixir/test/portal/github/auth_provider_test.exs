@@ -14,13 +14,17 @@ defmodule Portal.GitHub.AuthProviderTest do
 
   defp changeset(account, attrs) do
     %AuthProvider{account_id: account.id}
-    |> Ecto.Changeset.cast(attrs, @fields ++ [:portal_session_lifetime_secs, :email_verification_method])
+    |> Ecto.Changeset.cast(
+      attrs,
+      @fields ++ [:portal_session_lifetime_secs, :email_verification_method]
+    )
     |> AuthProvider.changeset()
   end
 
   describe "changeset/1" do
     test "accepts the GitHub issuer with defaults", %{account: account} do
-      changeset = changeset(account, %{issuer: "https://github.com/login/oauth", is_verified: true})
+      changeset =
+        changeset(account, %{issuer: "https://github.com/login/oauth", is_verified: true})
 
       assert changeset.valid?
       assert Ecto.Changeset.get_field(changeset, :name) == "GitHub"
@@ -61,7 +65,8 @@ defmodule Portal.GitHub.AuthProviderTest do
     end
 
     test "requires verification", %{account: account} do
-      changeset = changeset(account, %{issuer: "https://github.com/login/oauth", is_verified: false})
+      changeset =
+        changeset(account, %{issuer: "https://github.com/login/oauth", is_verified: false})
 
       assert "must be accepted" in errors_on(changeset).is_verified
     end

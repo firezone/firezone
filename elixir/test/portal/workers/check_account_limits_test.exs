@@ -43,7 +43,9 @@ defmodule Portal.Workers.CheckAccountLimitsTest do
 
     test "counts only service accounts beyond adhoc_service_accounts_count as monthly active users" do
       account =
-        update_account(provisioned_account_fixture(), %{limits: %{adhoc_service_accounts_count: 1}})
+        update_account(provisioned_account_fixture(), %{
+          limits: %{adhoc_service_accounts_count: 1}
+        })
 
       for type <- [:account_user, :service_account, :service_account] do
         actor = actor_fixture(account: account, type: type)
@@ -717,7 +719,8 @@ defmodule Portal.Workers.CheckAccountLimitsTest do
           url
         end)
 
-      assert length(Enum.uniq(urls)) == 2    end
+      assert length(Enum.uniq(urls)) == 2
+    end
 
     test "does not warn Enterprise accounts before they go over the limit" do
       account = provisioned_account_fixture(%{metadata: %{stripe: %{product_name: "Enterprise"}}})

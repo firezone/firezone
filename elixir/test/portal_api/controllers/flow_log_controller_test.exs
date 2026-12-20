@@ -224,7 +224,11 @@ defmodule PortalAPI.FlowLogControllerTest do
 
       on_exit(fn -> :telemetry.detach(handler_id) end)
 
-      unknown = %Portal.Account{id: Ecto.UUID.generate(), ingest_signing_key: :crypto.strong_rand_bytes(32)}
+      unknown = %Portal.Account{
+        id: Ecto.UUID.generate(),
+        ingest_signing_key: :crypto.strong_rand_bytes(32)
+      }
+
       impostor = %{account | ingest_signing_key: :crypto.strong_rand_bytes(32)}
       past = DateTime.add(DateTime.utc_now(), -40 * 86_400, :second)
 
@@ -235,11 +239,16 @@ defmodule PortalAPI.FlowLogControllerTest do
         {:invalid, FlowLogToken.mint(impostor, flow_log_token_claims(), expires_at())},
         {:expired, FlowLogToken.mint(account, flow_log_token_claims(), past)},
         {:uploads_disabled,
-         FlowLogToken.mint(account, flow_log_token_claims(%{"uploads_enabled" => false}), expires_at())}
+         FlowLogToken.mint(
+           account,
+           flow_log_token_claims(%{"uploads_enabled" => false}),
+           expires_at()
+         )}
       ]
 
       for {reason, token} <- cases do
-        request = if token, do: put_req_header(conn, "authorization", "Bearer " <> token), else: conn
+        request =
+          if token, do: put_req_header(conn, "authorization", "Bearer " <> token), else: conn
 
         response = post_logs(request, [build_record()])
 
@@ -249,7 +258,8 @@ defmodule PortalAPI.FlowLogControllerTest do
           assert %{"status" => 401} = json_response(response, 401)
         end
 
-        assert_received {[:portal, :flow_logs, :upload_unauthorized], %{count: 1}, %{reason: ^reason}}
+        assert_received {[:portal, :flow_logs, :upload_unauthorized], %{count: 1},
+                         %{reason: ^reason}}
       end
     end
 
@@ -257,7 +267,11 @@ defmodule PortalAPI.FlowLogControllerTest do
       conn: conn,
       account: account
     } do
-      unknown = %Portal.Account{id: Ecto.UUID.generate(), ingest_signing_key: :crypto.strong_rand_bytes(32)}
+      unknown = %Portal.Account{
+        id: Ecto.UUID.generate(),
+        ingest_signing_key: :crypto.strong_rand_bytes(32)
+      }
+
       impostor = %{account | ingest_signing_key: :crypto.strong_rand_bytes(32)}
 
       [unknown_response, invalid_response, stored_response] =
@@ -324,11 +338,13 @@ defmodule PortalAPI.FlowLogControllerTest do
   describe "row limit config" do
     test "several devices are needed to block the smallest account" do
       config = Application.fetch_env!(:portal, PortalAPI.FlowLogController)
-      devices = Portal.Accounts.Limits.device_allowance(%Portal.Accounts.Limits{
-        monthly_active_users_count: 0,
-        connected_devices_per_actor: 0,
-        adhoc_service_accounts_count: 0
-      })
+
+      devices =
+        Portal.Accounts.Limits.device_allowance(%Portal.Accounts.Limits{
+          monthly_active_users_count: 0,
+          connected_devices_per_actor: 0,
+          adhoc_service_accounts_count: 0
+        })
 
       assert devices * config[:account_refill_rate_per_device] >=
                5 * config[:initiator_refill_rate]
@@ -357,8 +373,11 @@ defmodule PortalAPI.FlowLogControllerTest do
         handler_id,
         [:portal, :flow_logs, :upload_denied],
         fn
-          _event, _measurements, %{bucket: :ip}, _config -> :ok
-          event, measurements, metadata, _config -> send(test_pid, {event, measurements, metadata})
+          _event, _measurements, %{bucket: :ip}, _config ->
+            :ok
+
+          event, measurements, metadata, _config ->
+            send(test_pid, {event, measurements, metadata})
         end,
         nil
       )
@@ -417,7 +436,10 @@ defmodule PortalAPI.FlowLogControllerTest do
       claims = %{"initiator_device_id" => Ecto.UUID.generate()}
 
       for range <- [1..10, 11..20, 21..30] do
-        assert conn |> authorize(account, claims) |> post_logs(records(range)) |> json_response(200)
+        assert conn
+               |> authorize(account, claims)
+               |> post_logs(records(range))
+               |> json_response(200)
       end
 
       conn = conn |> authorize(account, claims) |> post_logs(records(31..40))
@@ -829,9 +851,7 @@ defmodule PortalAPI.FlowLogControllerTest do
       conn: _conn,
       account: account
     } do
-      initiator_device_id = Ecto.UUID.generate()
-      resource_id = Ecto.UUID.generate()
-      claims = %{"initiator_device_id" => initiator_device_id, "resource_id" => resource_id}
+      claims = flow_log_token_claims()
 
       open = build_record(%{"flow_end" => nil, "outers" => nil, "tx_bytes" => 100})
 
@@ -881,6 +901,37 @@ defmodule PortalAPI.FlowLogControllerTest do
       assert [[false]] = Repo.query!("SELECT outers IS NULL FROM flow_logs").rows
       assert log.seq > open_seq
       assert log.start_seq == open_seq
+    end
+
+    test "a close under another authorization leaves the open row untouched", %{
+      conn: _conn,
+      account: account
+    } do
+      claims = flow_log_token_claims()
+      open = build_record(%{"flow_end" => nil, "outers" => nil, "tx_bytes" => 100})
+
+      assert build_conn()
+             |> authorize(account, claims)
+             |> post_logs([open])
+             |> json_response(200)
+
+      [%{seq: seq, log_id: log_id}] = Repo.all(FlowLog)
+      close = build_record(%{"tx_bytes" => 999})
+
+      for other <- [
+            %{"policy_authorization_id" => Ecto.UUID.generate()},
+            %{"responder_device_id" => Ecto.UUID.generate()}
+          ] do
+        assert build_conn()
+               |> authorize(account, Map.merge(claims, other))
+               |> post_logs([close])
+               |> json_response(200)
+      end
+
+      assert [log] = Repo.all(FlowLog)
+      assert %{seq: ^seq, log_id: ^log_id, flow_end: nil, tx_bytes: 100, outers: []} = log
+      assert log.policy_authorization_id == claims["policy_authorization_id"]
+      assert log.responder_device_id == claims["responder_device_id"]
     end
 
     test "replaying a closed record is idempotent", %{conn: _conn, account: account} do
@@ -1022,6 +1073,22 @@ defmodule PortalAPI.FlowLogControllerTest do
         })
 
       assert_dropped(fn -> conn |> authorize(account) |> post_logs([record]) end, 1)
+    end
+
+    test "drops a record with more than 16 outer paths", %{conn: conn, account: account} do
+      outers = for port <- 1..17, do: %{"dst_ip" => "203.0.113.7", "dst_port" => port}
+      record = build_record(%{"outers" => outers})
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn = conn |> authorize(account) |> post_logs([record])
+
+        assert %{"data" => %{"dropped" => 1, "validation_errors" => errors}} =
+                 json_response(conn, 202)
+
+        assert "should have at most 16 item(s)" in errors["0"]["outers"]
+      end)
+
+      assert Repo.all(FlowLog) == []
     end
 
     test "drops a record with a partially specified outer source endpoint", %{
@@ -1198,7 +1265,10 @@ defmodule PortalAPI.FlowLogControllerTest do
 
     test "does not check the destination of a DNS resource", %{conn: conn, account: account} do
       conn =
-        authorize(conn, account, %{"resource_type" => "dns", "resource_address" => "*.example.com"})
+        authorize(conn, account, %{
+          "resource_type" => "dns",
+          "resource_address" => "*.example.com"
+        })
 
       assert %{"data" => %{"status" => "ok"}} =
                conn |> post_logs([build_record()]) |> json_response(200)

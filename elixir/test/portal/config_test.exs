@@ -252,7 +252,11 @@ defmodule Portal.ConfigTest do
     end
 
     test "rejects an OTLP metrics endpoint that is not a full HTTP(S) URL" do
-      for endpoint <- ["ftp://otlp.example.com/v1/metrics", "https:///v1/metrics", "otlp.example.com"] do
+      for endpoint <- [
+            "ftp://otlp.example.com/v1/metrics",
+            "https:///v1/metrics",
+            "otlp.example.com"
+          ] do
         assert_raise RuntimeError, ~r/OTLP_METRICS_ENDPOINT/, fn ->
           env_var_to_config!(Portal.Config.Definitions, :otlp_metrics_endpoint, %{
             "OTLP_METRICS_ENDPOINT" => endpoint

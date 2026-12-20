@@ -372,6 +372,10 @@ defmodule Portal.Crl.Sync do
 
     @remove_from_crl "removeFromCRL"
 
+    # Postgres binds at most 65535 parameters per statement and a large CA's
+    # list can hold far more serials than one insert of these rows can carry.
+    @insert_chunk_size div(65_535, length(Portal.CrlRevocation.__schema__(:fields)))
+
     def fetch_endpoint(account_id, issuer, distribution_point) do
       from(e in Portal.RevocationEndpoint,
         where: e.account_id == ^account_id,
@@ -435,7 +439,9 @@ defmodule Portal.Crl.Sync do
         |> Safe.unscoped()
         |> Safe.delete_all()
 
-        Safe.unscoped() |> Safe.insert_all(Portal.CrlRevocation, rows)
+        rows
+        |> Enum.chunk_every(@insert_chunk_size)
+        |> Enum.each(&(Safe.unscoped() |> Safe.insert_all(Portal.CrlRevocation, &1)))
 
         endpoint
         |> endpoint_query()

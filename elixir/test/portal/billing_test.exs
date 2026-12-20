@@ -1164,6 +1164,7 @@ defmodule Portal.BillingTest do
       assert :ok = Portal.Billing.sync_stripe_customer(account.id)
 
       assert_received {:customer_update, "/v1/customers/cus_test123", params}
+
       assert params == %{
                "metadata[account_id]" => account.id,
                "metadata[account_name]" => account.name,
@@ -1173,7 +1174,10 @@ defmodule Portal.BillingTest do
 
     test "returns an error when Stripe fails, so the job retries", %{account: account} do
       account = update_account(account, %{metadata: %{stripe: %{customer_id: "cus_test123"}}})
-      Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn -> Plug.Conn.send_resp(conn, 500, "{}") end)
+
+      Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
+        Plug.Conn.send_resp(conn, 500, "{}")
+      end)
 
       capture_log(fn ->
         assert {:error, :retry_later} = Portal.Billing.sync_stripe_customer(account.id)
@@ -1327,7 +1331,10 @@ defmodule Portal.BillingTest do
         client_session_fixture(account: account, actor: actor, client: client)
       end
 
-      assert Portal.Billing.monthly_active_usage(account) == %{seats: 2, adhoc_service_accounts: 2}
+      assert Portal.Billing.monthly_active_usage(account) == %{
+               seats: 2,
+               adhoc_service_accounts: 2
+             }
     end
 
     test "counts no ad hoc service accounts without the add-on", %{account: account} do
@@ -1335,7 +1342,10 @@ defmodule Portal.BillingTest do
       client = client_fixture(account: account, actor: actor)
       client_session_fixture(account: account, actor: actor, client: client)
 
-      assert Portal.Billing.monthly_active_usage(account) == %{seats: 1, adhoc_service_accounts: 0}
+      assert Portal.Billing.monthly_active_usage(account) == %{
+               seats: 1,
+               adhoc_service_accounts: 0
+             }
     end
   end
 
@@ -1346,7 +1356,11 @@ defmodule Portal.BillingTest do
       client_session_fixture(account: account, actor: actor, client: client)
 
       assert Portal.Billing.count_monthly_active_users(account) == 0
-      assert Portal.Billing.monthly_active_usage(account) == %{seats: 0, adhoc_service_accounts: 0}
+
+      assert Portal.Billing.monthly_active_usage(account) == %{
+               seats: 0,
+               adhoc_service_accounts: 0
+             }
     end
 
     test "counts distinct active users within last month", %{account: account} do
@@ -1442,7 +1456,9 @@ defmodule Portal.BillingTest do
       assert Portal.Billing.count_monthly_active_users(account) == 0
     end
 
-    test "service accounts take a seat only beyond adhoc_service_accounts_count", %{account: account} do
+    test "service accounts take a seat only beyond adhoc_service_accounts_count", %{
+      account: account
+    } do
       account = update_account(account, %{limits: %{adhoc_service_accounts_count: 1}})
 
       for type <- [:account_user, :service_account, :service_account] do

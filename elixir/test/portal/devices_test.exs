@@ -18,6 +18,7 @@ defmodule Portal.DevicesTest do
     test "creates a gateway and mints its single-owner token" do
       account = account_fixture()
       site = site_fixture(account: account)
+
       subject =
         subject_fixture(account: account, actor: %{type: :api_client, account: account})
 
@@ -76,6 +77,7 @@ defmodule Portal.DevicesTest do
     test "generates a random name when none is given" do
       account = account_fixture()
       site = site_fixture(account: account)
+
       subject =
         subject_fixture(account: account, actor: %{type: :api_client, account: account})
 
@@ -89,6 +91,7 @@ defmodule Portal.DevicesTest do
     test "refuses a site deleted after it was loaded, leaving no gateway" do
       account = account_fixture()
       site = site_fixture(account: account)
+
       subject =
         subject_fixture(account: account, actor: %{type: :api_client, account: account})
 
@@ -105,7 +108,9 @@ defmodule Portal.DevicesTest do
     end
 
     test "slugs the device name", %{account: account} do
-      assert Devices.next_free_slug(account.id, "Jamil's MacBook Pro", nil) == "jamils-macbook-pro"
+      assert Devices.next_free_slug(account.id, "Jamil's MacBook Pro", nil) ==
+               "jamils-macbook-pro"
+
       assert Devices.next_free_slug(account.id, "Pixel 8", nil) == "pixel-8"
       assert Devices.next_free_slug(account.id, "DESKTOP-ABC123", nil) == "desktop-abc123"
     end
@@ -129,7 +134,10 @@ defmodule Portal.DevicesTest do
 
     test "puts the owner's first name in front of stock names", %{account: account} do
       assert Devices.next_free_slug(account.id, "iPhone", "Jamil Bou Kheir") == "jamils-iphone"
-      assert Devices.next_free_slug(account.id, "DESKTOP-ABC123", "Jamil") == "jamils-desktop-abc123"
+
+      assert Devices.next_free_slug(account.id, "DESKTOP-ABC123", "Jamil") ==
+               "jamils-desktop-abc123"
+
       assert Devices.next_free_slug(account.id, "iPad", "jamil@firezone.dev") == "jamils-ipad"
       assert Devices.next_free_slug(account.id, "iPhone", "James Smith") == "james-iphone"
       assert Devices.next_free_slug(account.id, "***", "Jamil") == "jamils-device"
@@ -184,7 +192,12 @@ defmodule Portal.DevicesTest do
       name = String.duplicate("a", 70)
       assert String.length(Devices.next_free_slug(account.id, name, nil)) == 63
 
-      client_fixture(account: account, name: name, slug: Devices.next_free_slug(account.id, name, nil))
+      client_fixture(
+        account: account,
+        name: name,
+        slug: Devices.next_free_slug(account.id, name, nil)
+      )
+
       numbered = Devices.next_free_slug(account.id, name, nil)
 
       assert String.length(numbered) == 63
@@ -210,7 +223,10 @@ defmodule Portal.DevicesTest do
 
       subject = admin_subject_fixture(account: account)
 
-      assert [%Device{actor_id: actor_id, actor: %Portal.Actor{id: actor_id}}, %Device{actor_id: nil, actor: nil}] =
+      assert [
+               %Device{actor_id: actor_id, actor: %Portal.Actor{id: actor_id}},
+               %Device{actor_id: nil, actor: nil}
+             ] =
                Devices.put_latest_actor([device, gateway], subject)
 
       assert actor_id == latest.id
@@ -220,7 +236,10 @@ defmodule Portal.DevicesTest do
   describe "owner_name/1" do
     test "is the name of people and nothing for service accounts" do
       assert Devices.owner_name(%Portal.Actor{type: :account_user, name: "Jamil"}) == "Jamil"
-      assert Devices.owner_name(%Portal.Actor{type: :account_admin_user, name: "Jamil"}) == "Jamil"
+
+      assert Devices.owner_name(%Portal.Actor{type: :account_admin_user, name: "Jamil"}) ==
+               "Jamil"
+
       assert is_nil(Devices.owner_name(%Portal.Actor{type: :service_account, name: "CI"}))
       assert is_nil(Devices.owner_name(nil))
     end

@@ -158,7 +158,10 @@ defmodule PortalAPI.Integrations.Stripe.WebhookControllerTest do
           conn =
             conn
             |> put_req_header("content-type", "application/json")
-            |> Map.update!(:req_headers, &[{"stripe-signature", "t=1,v1=a"}, {"stripe-signature", "t=1,v1=b"} | &1])
+            |> Map.update!(
+              :req_headers,
+              &[{"stripe-signature", "t=1,v1=a"}, {"stripe-signature", "t=1,v1=b"} | &1]
+            )
             |> post("/integrations/stripe/webhooks", "bar")
 
           assert response(conn, 400) == "Bad Request: invalid signature header"

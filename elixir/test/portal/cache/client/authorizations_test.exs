@@ -159,7 +159,12 @@ defmodule Portal.Cache.Client.AuthorizationsTest do
       pool = all_devices_pool_resource_fixture(account: account)
 
       policy_authorization =
-        policy_authorization_fixture(account: account, client: initiating_client, gateway: gateway, resource: pool)
+        policy_authorization_fixture(
+          account: account,
+          client: initiating_client,
+          gateway: gateway,
+          resource: pool
+        )
 
       assert {%{}, outbound} = Authorizations.hydrate(initiating_client)
       assert Map.keys(outbound) == [{dump!(gateway.id), dump!(policy_authorization.resource_id)}]

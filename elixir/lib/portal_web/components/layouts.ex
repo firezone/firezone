@@ -20,10 +20,13 @@ defmodule PortalWeb.Layouts do
     do: {"bg-info-light border-info/30", "text-info", "text-info", "ri-information-line"}
 
   defp banner_classes(:error),
-    do: {"bg-danger-light border-danger/30", "text-danger", "text-danger", "ri-error-warning-line"}
+    do:
+      {"bg-danger-light border-danger/30", "text-danger", "text-danger", "ri-error-warning-line"}
 
   defp banner_classes(:success),
-    do: {"bg-success-light border-success/30", "text-success", "text-success", "ri-checkbox-circle-line"}
+    do:
+      {"bg-success-light border-success/30", "text-success", "text-success",
+       "ri-checkbox-circle-line"}
 
   # NOTE: kept on the hand-paired heat-wave palette. The brand tint tokens are the wrong
   # strengths for a banner

@@ -42,7 +42,9 @@ defmodule Portal.Changes.Hooks.SantaDevicesTest do
     }
   end
 
-  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{provider: provider} do
+  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{
+    provider: provider
+  } do
     row = santa_device_fixture(provider: provider, last_seen_client_mode: "LOCKDOWN")
     later = DateTime.add(DateTime.utc_now(), 3600)
 
@@ -55,6 +57,11 @@ defmodule Portal.Changes.Hooks.SantaDevicesTest do
 
     assert :ok == on_delete(11, wal(row))
 
-    assert_receive %Change{op: :delete, lsn: 11, old_struct: %Santa.Device{serial_number: "SER-1"}, struct: nil}
+    assert_receive %Change{
+      op: :delete,
+      lsn: 11,
+      old_struct: %Santa.Device{serial_number: "SER-1"},
+      struct: nil
+    }
   end
 end

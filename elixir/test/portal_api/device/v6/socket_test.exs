@@ -1,7 +1,7 @@
-defmodule PortalAPI.Device.SocketTest do
+defmodule PortalAPI.Device.V6.SocketTest do
   use PortalAPI.ChannelCase, async: true
   import Ecto.Query
-  alias PortalAPI.Device.Socket
+  alias PortalAPI.Device.V6.Socket
 
   import Portal.AccountFixtures
   import Portal.DeviceFixtures
@@ -21,7 +21,9 @@ defmodule PortalAPI.Device.SocketTest do
 
   describe "connect/3" do
     test "keeps the range the device states", %{encoded_token: encoded_token} do
-      assert {:ok, socket} = connect_device(encoded_token, %{"proto_min" => "5", "proto_max" => "7"})
+      assert {:ok, socket} =
+               connect_device(encoded_token, %{"proto_min" => "5", "proto_max" => "7"})
+
       assert socket.assigns.proto_range == %{min: 5, max: 7}
       assert socket.assigns.client.id
     end
@@ -77,7 +79,8 @@ defmodule PortalAPI.Device.SocketTest do
       assert Socket.id(socket) == Portal.Sockets.socket_id(token.id)
       refute Map.has_key?(socket.assigns, :gateway)
 
-      assert Repo.get_by!(Portal.SiteDevice, device_id: socket.assigns.client.id).site_id == site.id
+      assert Repo.get_by!(Portal.SiteDevice, device_id: socket.assigns.client.id).site_id ==
+               site.id
     end
 
     test "connects a device-bound token signed with the device salt to its gateway", %{
@@ -98,7 +101,9 @@ defmodule PortalAPI.Device.SocketTest do
       account: account,
       site: site
     } do
-      encoded_token = gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
+      encoded_token =
+        gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
+
       first_id = Ecto.UUID.generate()
       second_id = Ecto.UUID.generate()
 
@@ -113,7 +118,10 @@ defmodule PortalAPI.Device.SocketTest do
       assert Repo.aggregate(where(Portal.Device, account_id: ^account.id), :count) == 2
     end
 
-    test "accepts a device-bound gateway that is connected on /gateway", %{account: account, site: site} do
+    test "accepts a device-bound gateway that is connected on /gateway", %{
+      account: account,
+      site: site
+    } do
       gateway = gateway_fixture(account: account, site: site)
       encoded_token = gateway_token_fixture(gateway: gateway) |> encode_gateway_token()
 
@@ -122,9 +130,14 @@ defmodule PortalAPI.Device.SocketTest do
       assert {:ok, _socket} = connect_device(encoded_token, @range)
     end
 
-    test "accepts a site-token gateway that is connected on /gateway", %{account: account, site: site} do
+    test "accepts a site-token gateway that is connected on /gateway", %{
+      account: account,
+      site: site
+    } do
       gateway = gateway_fixture(account: account, site: site)
-      encoded_token = gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
+
+      encoded_token =
+        gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
 
       :ok = Portal.PG.join(gateway.id)
 
@@ -139,10 +152,13 @@ defmodule PortalAPI.Device.SocketTest do
     end
 
     test "refuses a connect without a protocol range", %{account: account, site: site} do
-      encoded_token = gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
+      encoded_token =
+        gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
 
       assert connect_device(encoded_token, %{}) == {:error, :invalid_proto_range}
-      assert Repo.aggregate(where(Portal.Device, account_id: ^account.id, type: :gateway), :count) == 0
+
+      assert Repo.aggregate(where(Portal.Device, account_id: ^account.id, type: :gateway), :count) ==
+               0
     end
 
     test "connects a client token signed with the device salt as a client" do
@@ -168,8 +184,14 @@ defmodule PortalAPI.Device.SocketTest do
   end
 
   defp connect_gateway(encoded_token, firezone_id) do
-    attrs = %{"token" => encoded_token, "external_id" => firezone_id, "public_key" => generate_public_key()}
+    attrs = %{
+      "token" => encoded_token,
+      "external_id" => firezone_id,
+      "public_key" => generate_public_key()
+    }
 
-    connect(PortalAPI.Gateway.Socket, attrs, connect_info: build_connect_info(token: encoded_token))
+    connect(PortalAPI.Gateway.Socket, attrs,
+      connect_info: build_connect_info(token: encoded_token)
+    )
   end
 end

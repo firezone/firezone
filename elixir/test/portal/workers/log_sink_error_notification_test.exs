@@ -91,7 +91,11 @@ defmodule Portal.Workers.LogSinkErrorNotificationTest do
       admin_actor_fixture(account: account)
 
       sink =
-        errored_splunk_log_sink_fixture(account: account, error_email_count: 2, last_error_email_at: hours_ago(21))
+        errored_splunk_log_sink_fixture(
+          account: account,
+          error_email_count: 2,
+          last_error_email_at: hours_ago(21)
+        )
 
       assert :ok = perform_job(LogSinkErrorNotification, %{})
       assert [_email] = collect_queued_emails(account.id)
@@ -145,18 +149,21 @@ defmodule Portal.Workers.LogSinkErrorNotificationTest do
           error_email_count: 3,
           last_error_email_at: hours_ago(24)
         )
+
       three_days_due =
         errored_splunk_log_sink_fixture(
           account: account,
           error_email_count: 3,
           last_error_email_at: hours_ago(71)
         )
+
       weekly_fresh =
         errored_splunk_log_sink_fixture(
           account: account,
           error_email_count: 7,
           last_error_email_at: hours_ago(120)
         )
+
       weekly_due =
         errored_splunk_log_sink_fixture(
           account: account,

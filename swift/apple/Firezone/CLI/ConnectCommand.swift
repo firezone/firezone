@@ -58,7 +58,7 @@ extension FirezoneCLI {
       // doesn't point someone at the public portal to fetch a token.
       let watcher = TunnelWatcher(
         session: tunnel.session,
-        noTokenAdvice: SignIn.instructions(
+        signInInstructions: SignIn.instructions(
           authBaseURL: authBaseURLOverride ?? tunnel.signIn.authURL,
           accountSlug: tunnel.signIn.accountSlug
         )

@@ -10,11 +10,11 @@ defmodule Portal.Google.APIClient do
   @cloud_platform_scope "https://www.googleapis.com/auth/cloud-platform"
   @customer_readonly_scope "https://www.googleapis.com/auth/admin.directory.customer.readonly"
   @workspace_scope [
-    @customer_readonly_scope,
-    "https://www.googleapis.com/auth/admin.directory.orgunit.readonly",
-    "https://www.googleapis.com/auth/admin.directory.group.readonly",
-    "https://www.googleapis.com/auth/admin.directory.user.readonly"
-  ]
+                     @customer_readonly_scope,
+                     "https://www.googleapis.com/auth/admin.directory.orgunit.readonly",
+                     "https://www.googleapis.com/auth/admin.directory.group.readonly",
+                     "https://www.googleapis.com/auth/admin.directory.user.readonly"
+                   ]
                    |> Enum.join(" ")
 
   @federation_failure_stages [
@@ -55,21 +55,31 @@ defmodule Portal.Google.APIClient do
   """
   def get_service_account_access_token(identity, scope) do
     config = Portal.Config.fetch_env!(:portal, __MODULE__)
-    identity = Keyword.merge(
-      [service_account_email: nil, workload_identity_provider: nil, workload_identity_audience: nil],
-      identity
-    )
+
+    identity =
+      Keyword.merge(
+        [
+          service_account_email: nil,
+          workload_identity_provider: nil,
+          workload_identity_audience: nil
+        ],
+        identity
+      )
 
     with {:ok, federation} <- workload_identity_config(identity),
          {:ok, federated_token} <-
-           TokenCache.fetch(token_cache(config),
+           TokenCache.fetch(
+             token_cache(config),
              {:federated_access_token, federation.provider, federation.audience},
              fn -> fetch_federated_token(federation, config) end
            ) do
-      TokenCache.fetch(token_cache(config),
+      TokenCache.fetch(
+        token_cache(config),
         {:service_account_access_token, federation.provider, federation.audience,
          federation.service_account_email, scope},
-        fn -> generate_access_token(federation.service_account_email, federated_token, scope, config) end
+        fn ->
+          generate_access_token(federation.service_account_email, federated_token, scope, config)
+        end
       )
     else
       :not_configured -> {:error, :service_account_not_configured}
@@ -78,19 +88,27 @@ defmodule Portal.Google.APIClient do
   end
 
   defp generate_access_token(email, federated_token, scope, config) do
-    endpoint = "#{config[:iam_credentials_endpoint]}/v1/projects/-/serviceAccounts/#{URI.encode(email)}:generateAccessToken"
+    endpoint =
+      "#{config[:iam_credentials_endpoint]}/v1/projects/-/serviceAccounts/#{URI.encode(email)}:generateAccessToken"
 
-    case Req.post(endpoint,
-           [auth: {:bearer, federated_token}, json: %{scope: [scope], lifetime: "3600s"}] ++ request_opts(config)
+    case Req.post(
+           endpoint,
+           [auth: {:bearer, federated_token}, json: %{scope: [scope], lifetime: "3600s"}] ++
+             request_opts(config)
          ) do
-      {:ok, %Req.Response{status: 200, body: %{"accessToken" => token, "expireTime" => expires_at}}}
+      {:ok,
+       %Req.Response{status: 200, body: %{"accessToken" => token, "expireTime" => expires_at}}}
       when is_binary(token) and byte_size(token) > 0 ->
         case DateTime.from_iso8601(expires_at) do
           {:ok, timestamp, _} -> {:ok, %{token: token, expires_at: DateTime.to_unix(timestamp)}}
           _ -> {:error, :invalid_service_account_token_expiration}
         end
-      {:ok, %Req.Response{} = response} -> {:error, {:service_account_access_token, response}}
-      {:error, reason} -> {:error, {:service_account_access_token, reason}}
+
+      {:ok, %Req.Response{} = response} ->
+        {:error, {:service_account_access_token, response}}
+
+      {:error, reason} ->
+        {:error, {:service_account_access_token, reason}}
     end
   end
 
@@ -398,9 +416,9 @@ defmodule Portal.Google.APIClient do
   defp workspace_cache_key(impersonation_email, scope, {:service_account_key, key}) do
     key_id =
       key["private_key_id"] ||
-        (:sha256
-         |> :crypto.hash(key["private_key"] || inspect(key))
-         |> Base.encode16(case: :lower))
+        :sha256
+        |> :crypto.hash(key["private_key"] || inspect(key))
+        |> Base.encode16(case: :lower)
 
     {:workspace_access_token, :service_account_key, key["client_email"], key_id,
      impersonation_email, scope}
@@ -546,7 +564,10 @@ defmodule Portal.Google.APIClient do
     query = URI.encode_query(params)
     url = "#{config[:endpoint]}#{path}?#{query}"
 
-    case Req.get(url, [headers: [Authorization: "Bearer #{access_token}"]] ++ request_opts(config)) do
+    case Req.get(
+           url,
+           [headers: [Authorization: "Bearer #{access_token}"]] ++ request_opts(config)
+         ) do
       {:ok, %Req.Response{status: 200}} -> :ok
       other -> other
     end
@@ -923,7 +944,9 @@ defmodule Portal.Google.APIClient do
     |> Stream.map(&filter_org_unit_members_result(&1, access_token))
   end
 
-  defp filter_org_unit_members_result({:error, {:missing_key, _msg, _body}}, _access_token), do: []
+  defp filter_org_unit_members_result({:error, {:missing_key, _msg, _body}}, _access_token),
+    do: []
+
   defp filter_org_unit_members_result(result, access_token),
     do: resolve_users_flags_result(result, access_token)
 
@@ -933,7 +956,6 @@ defmodule Portal.Google.APIClient do
     Enum.reduce_while(users, [], fn user, acc ->
       case resolve_user_flags(user, access_token) do
         {:ok, user} -> {:cont, [user | acc]}
-
         :deleted -> {:cont, acc}
         {:error, _} = error -> {:halt, error}
       end
@@ -951,7 +973,9 @@ defmodule Portal.Google.APIClient do
 
   defp resolve_user_flags(user, access_token) do
     cond do
-      user_flags_present?(user) -> {:ok, user}
+      user_flags_present?(user) ->
+        {:ok, user}
+
       is_binary(user["id"]) ->
         case get_user(access_token, user["id"]) do
           {:ok, %Req.Response{status: 200, body: resolved}} -> {:ok, resolved}
@@ -959,7 +983,9 @@ defmodule Portal.Google.APIClient do
           {:ok, response} -> {:error, response}
           {:error, _} = error -> error
         end
-      true -> {:error, {:missing_user_flags, Map.get(user, "id", "unknown")}}
+
+      true ->
+        {:error, {:missing_user_flags, Map.get(user, "id", "unknown")}}
     end
   end
 
@@ -1058,7 +1084,10 @@ defmodule Portal.Google.APIClient do
     config = Portal.Config.fetch_env!(:portal, __MODULE__)
     url = "#{config[:endpoint]}#{current_path}?#{current_query}"
 
-    case Req.get(url, [headers: [Authorization: "Bearer #{access_token}"]] ++ request_opts(config)) do
+    case Req.get(
+           url,
+           [headers: [Authorization: "Bearer #{access_token}"]] ++ request_opts(config)
+         ) do
       {:ok, %Req.Response{status: 200, body: body}} ->
         parse_page_response(body, current_path, current_query, result_key)
 

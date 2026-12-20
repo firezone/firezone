@@ -37,7 +37,11 @@ defmodule PortalAPI.Sockets.Connection do
   @doc "The processes of the open connections of `handler`."
   @spec connections(module()) :: [pid()]
   def connections(handler) do
-    for {pid, _value} <- Registry.lookup(@registry, handler), do: pid
+    if Process.whereis(@registry) do
+      for {pid, _value} <- Registry.lookup(@registry, handler), do: pid
+    else
+      []
+    end
   end
 
   @doc """
@@ -86,8 +90,11 @@ defmodule PortalAPI.Sockets.Connection do
 
   def handle_in({text, opcode: :text}, state) do
     case decode(text) do
-      {:ok, event, payload} -> state.protocol.handle_in(event, payload, state.socket) |> handle_result(state)
-      :error -> {:stop, :normal, 1007, state}
+      {:ok, event, payload} ->
+        state.protocol.handle_in(event, payload, state.socket) |> handle_result(state)
+
+      :error ->
+        {:stop, :normal, 1007, state}
     end
   end
 
@@ -155,7 +162,8 @@ defmodule PortalAPI.Sockets.Connection do
 
   defp decode(text) do
     case Phoenix.json_library().decode(text) do
-      {:ok, %{"event" => event, "payload" => payload}} when is_binary(event) and is_map(payload) ->
+      {:ok, %{"event" => event, "payload" => payload}}
+      when is_binary(event) and is_map(payload) ->
         {:ok, event, payload}
 
       _other ->

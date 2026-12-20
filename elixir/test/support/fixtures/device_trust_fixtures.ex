@@ -180,6 +180,7 @@ defmodule Portal.DeviceTrustFixtures do
   or `pki.untrusted_ca`).
 
   Options: `:revoked` (list of certificate DERs whose serials go on the list),
+  `:revoked_serials` (list of bare integer serials put on the list as is),
   `:removed` (list of certificate DERs listed with CRLReason `removeFromCRL`),
   `:number`, `:validity` in days as `{from, to}`, `:delta` (the base CRL number
   the list applies to, stamped as a Delta CRL Indicator), `:freshest` (one URL
@@ -231,8 +232,8 @@ defmodule Portal.DeviceTrustFixtures do
 
     tbs =
       {:TBSCertList, :v2, algorithm, issuer_name(issuer),
-       utc_time(DateTime.add(now, from_days, :day)),
-       utc_time(DateTime.add(now, to_days, :day)), revoked, extensions}
+       utc_time(DateTime.add(now, from_days, :day)), utc_time(DateTime.add(now, to_days, :day)),
+       revoked, extensions}
 
     signature = :public_key.sign(:public_key.der_encode(:TBSCertList, tbs), :sha256, issuer.key)
 
@@ -252,10 +253,16 @@ defmodule Portal.DeviceTrustFixtures do
   defp revoked_entries(opts, now) do
     revoked = Enum.map(Keyword.get(opts, :revoked, []), &revoked_entry(&1, now, :asn1_NOVALUE))
 
+    serials =
+      Enum.map(
+        Keyword.get(opts, :revoked_serials, []),
+        &{:TBSCertList_revokedCertificates_SEQOF, &1, utc_time(now), :asn1_NOVALUE}
+      )
+
     removed =
       Enum.map(Keyword.get(opts, :removed, []), &revoked_entry(&1, now, [crl_reason_extension()]))
 
-    revoked ++ removed
+    revoked ++ serials ++ removed
   end
 
   defp crl_reason_extension do
@@ -270,8 +277,8 @@ defmodule Portal.DeviceTrustFixtures do
       end
 
     {:IssuingDistributionPoint, distribution_point, false,
-     Keyword.get(opts, :only_ca_certs, false), :asn1_NOVALUE,
-     Keyword.get(opts, :indirect, false), false}
+     Keyword.get(opts, :only_ca_certs, false), :asn1_NOVALUE, Keyword.get(opts, :indirect, false),
+     false}
   end
 
   # Taken from the issued certificate rather than rebuilt, so the CRL carries
@@ -371,7 +378,12 @@ defmodule Portal.DeviceTrustFixtures do
     {:Certificate, ca_tbs, _ca_algorithm, _ca_signature} =
       :public_key.der_decode(:Certificate, issuer.cert_der)
 
-    name_hash = ca_tbs |> elem(6) |> then(&:public_key.der_encode(:Name, &1)) |> then(&:crypto.hash(:sha, &1))
+    name_hash =
+      ca_tbs
+      |> elem(6)
+      |> then(&:public_key.der_encode(:Name, &1))
+      |> then(&:crypto.hash(:sha, &1))
+
     key_hash = ca_tbs |> elem(7) |> elem(2) |> then(&:crypto.hash(:sha, &1))
 
     {:CertID, {:CertID_hashAlgorithm, {1, 3, 14, 3, 2, 26}, {:asn1_OPENTYPE, <<5, 0>>}},
@@ -437,7 +449,15 @@ defmodule Portal.DeviceTrustFixtures do
     ]
   end
 
-  defp sign_cert(issuer_rdn, issuer_key, subject_rdn, spki, extensions, {from_days, to_days}, serial \\ nil) do
+  defp sign_cert(
+         issuer_rdn,
+         issuer_key,
+         subject_rdn,
+         spki,
+         extensions,
+         {from_days, to_days},
+         serial \\ nil
+       ) do
     now = DateTime.utc_now()
 
     tbs =

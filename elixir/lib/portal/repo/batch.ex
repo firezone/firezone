@@ -59,6 +59,14 @@ defmodule Portal.Repo.Batch do
           {valid, invalid} = partition_for_constraint(entries, constraint, config)
           do_insert_all(schema, valid, failed ++ invalid, inserted_acc, config)
 
+        # A data or integrity error comes from an entry, so split until each rejected entry
+        # fails alone. Other errors (timeouts, lock failures) fail the batch without retries.
+        %{pg_code: <<class::binary-size(2), _::binary>>}
+        when class in ["22", "23"] and length(entries) > 1 ->
+          {left, right} = Enum.split(entries, div(length(entries), 2))
+          {inserted, failed} = do_insert_all(schema, left, failed, inserted_acc, config)
+          do_insert_all(schema, right, failed, inserted, config)
+
         _ ->
           Logger.error(
             "Batch insert #{config.label} failed (#{length(entries)} entries): " <>

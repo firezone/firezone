@@ -129,7 +129,12 @@ defmodule Portal.DirectorySync do
   """
   def prune_group_memberships(account_id, directory_id, group_idp_id, synced_at) do
     {deleted, _} =
-      Database.delete_unsynced_group_memberships(account_id, directory_id, group_idp_id, synced_at)
+      Database.delete_unsynced_group_memberships(
+        account_id,
+        directory_id,
+        group_idp_id,
+        synced_at
+      )
 
     deleted
   end
@@ -153,7 +158,14 @@ defmodule Portal.DirectorySync do
   """
   def upsert_identities(account_id, issuer, directory_id, synced_at, identities, fields) do
     with {:ok, %{kept_admin_ids: kept_admin_ids}} = result <-
-           Database.upsert_identities(account_id, issuer, directory_id, synced_at, identities, fields) do
+           Database.upsert_identities(
+             account_id,
+             issuer,
+             directory_id,
+             synced_at,
+             identities,
+             fields
+           ) do
       warn_kept_admins(account_id, directory_id, kept_admin_ids)
       result
     end
@@ -259,7 +271,8 @@ defmodule Portal.DirectorySync do
       params =
         identity_upsert_params(account_id, issuer, directory_id, synced_at, identities, fields)
 
-      lock_account_id = if Enum.any?(identities, &(Map.get(&1, :disabled) == true)), do: account_id
+      lock_account_id =
+        if Enum.any?(identities, &(Map.get(&1, :disabled) == true)), do: account_id
 
       run_identity_upsert(query, params, lock_account_id)
     end
@@ -340,9 +353,10 @@ defmodule Portal.DirectorySync do
 
     def delete_actors_without_identities(account_id, directory_id) do
       from(a in Portal.Actor,
+        as: :actors,
         where: a.account_id == ^account_id,
         where: a.created_by_directory_id == ^directory_id,
-        where: fragment("NOT EXISTS (SELECT 1 FROM external_identities WHERE actor_id = ?)", a.id)
+        where: not exists(actor_identities())
       )
       |> Safe.unscoped()
       |> Safe.delete_all()
@@ -356,7 +370,11 @@ defmodule Portal.DirectorySync do
     defp run_identity_upsert(query, params, lock_account_id, retry? \\ true) do
       case execute_identity_upsert(query, params, lock_account_id) do
         {:ok, %Postgrex.Result{rows: [[count, kept_admin_ids]]}} ->
-          {:ok, %{upserted_identities: count, kept_admin_ids: Enum.map(kept_admin_ids, &Ecto.UUID.load!/1)}}
+          {:ok,
+           %{
+             upserted_identities: count,
+             kept_admin_ids: Enum.map(kept_admin_ids, &Ecto.UUID.load!/1)
+           }}
 
         {:error, %Postgrex.Error{postgres: %{code: :unique_violation}}} when retry? ->
           run_identity_upsert(query, params, lock_account_id, false)
@@ -378,7 +396,9 @@ defmodule Portal.DirectorySync do
       |> Safe.transaction(fn ->
         {:ok, _} =
           Safe.unscoped()
-          |> Safe.query("SELECT pg_advisory_xact_lock($1)", [Portal.DirectorySync.last_admin_lock_key(account_id)])
+          |> Safe.query("SELECT pg_advisory_xact_lock($1)", [
+            Portal.DirectorySync.last_admin_lock_key(account_id)
+          ])
 
         Safe.unscoped() |> Safe.query(query, params)
       end)
@@ -712,13 +732,23 @@ defmodule Portal.DirectorySync do
 
     defp delete_actor_without_identities(account_id, directory_id, actor_id) do
       from(a in Portal.Actor,
+        as: :actors,
         where: a.account_id == ^account_id,
         where: a.id == ^actor_id,
         where: a.created_by_directory_id == ^directory_id,
-        where: fragment("NOT EXISTS (SELECT 1 FROM external_identities WHERE actor_id = ?)", a.id)
+        where: not exists(actor_identities())
       )
       |> Safe.unscoped()
       |> Safe.delete_all()
+    end
+
+    defp actor_identities do
+      from(ei in Portal.ExternalIdentity,
+        where:
+          ei.account_id == parent_as(:actors).account_id and
+            ei.actor_id == parent_as(:actors).id,
+        select: 1
+      )
     end
   end
 end
