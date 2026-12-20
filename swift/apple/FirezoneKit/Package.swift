@@ -13,7 +13,7 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-system", exact: "1.9.1"),
-    .package(url: "https://github.com/getsentry/sentry-cocoa", exact: "9.36.1"),
+    .package(url: "https://github.com/getsentry/sentry-cocoa", exact: "9.37.0"),
   ],
   targets: [
     .target(
