@@ -29,14 +29,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4.39.6
+        uses: github/codeql-action/init@v4.39.7
         with:
           languages: ${{ matrix.language }}
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v4.39.6
+        uses: github/codeql-action/autobuild@v4.39.7
         with:
           working-directory: ${{ matrix.working-directory }}
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4.39.6
+        uses: github/codeql-action/analyze@v4.39.7
         with:
           category: "/language:${{matrix.language}}"
