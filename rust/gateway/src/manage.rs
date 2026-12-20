@@ -9,6 +9,9 @@ use anyhow::{Context, Result};
 use secrecy::{ExposeSecret as _, SecretString};
 
 const ETC_FIREZONE_GATEWAY_TOKEN: &str = "/etc/firezone/gateway-token";
+const UPGRADE_TIMER: &str = "firezone-gateway-upgrade.timer";
+const UPGRADE_SCHEDULE_DROP_IN: &str =
+    "/etc/systemd/system/firezone-gateway-upgrade.timer.d/schedule.conf";
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
@@ -22,6 +25,25 @@ pub enum Command {
     EnableService,
     /// Disable the Gateway's systemd service.
     DisableService,
+    /// Manage automatic upgrades of the Gateway package.
+    #[command(subcommand)]
+    AutoUpgrade(AutoUpgrade),
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum AutoUpgrade {
+    /// Enable the upgrade timer.
+    Enable {
+        /// When to check for upgrades, as a systemd `OnCalendar` expression, e.g. "Sun 18:00".
+        ///
+        /// Without it, the packaged default (hourly) applies.
+        #[arg(long)]
+        schedule: Option<String>,
+    },
+    /// Disable the upgrade timer, keeping its schedule.
+    Disable,
+    /// Show the state of the upgrade timer and the output of its last run.
+    Status,
 }
 
 pub fn run(command: Command) -> Result<()> {
@@ -29,6 +51,10 @@ pub fn run(command: Command) -> Result<()> {
         cfg!(target_os = "linux"),
         "Only supported on Linux right now"
     );
+    if matches!(command, Command::AutoUpgrade(AutoUpgrade::Status)) {
+        return auto_upgrade_status();
+    }
+
     anyhow::ensure!(is_root(), "Must be executed as root");
 
     match command {
@@ -45,6 +71,16 @@ pub fn run(command: Command) -> Result<()> {
 
             println!("Successfully disabled `firezone-gateway.service`");
         }
+        Command::AutoUpgrade(AutoUpgrade::Enable { schedule }) => {
+            auto_upgrade_enable(schedule.as_deref())?
+        }
+        Command::AutoUpgrade(AutoUpgrade::Disable) => {
+            systemctl(&format!("disable --now {UPGRADE_TIMER}"))
+                .with_context(|| format!("Failed to disable `{UPGRADE_TIMER}`"))?;
+
+            println!("Successfully disabled automatic upgrades");
+        }
+        Command::AutoUpgrade(AutoUpgrade::Status) => auto_upgrade_status()?,
     }
 
     Ok(())
@@ -79,6 +115,93 @@ fn authenticate(replace: bool) -> Result<()> {
     println!("Tip: You can now start the Gateway with `firezone-gateway enable-service`");
 
     Ok(())
+}
+
+fn auto_upgrade_enable(schedule: Option<&str>) -> Result<()> {
+    match schedule {
+        Some(schedule) => {
+            let output = std::process::Command::new("systemd-analyze")
+                .args(["calendar", schedule])
+                .output()
+                .context("Failed to run `systemd-analyze`")?;
+            anyhow::ensure!(
+                output.status.success(),
+                "Invalid schedule `{schedule}`: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+
+            let path = std::path::Path::new(UPGRADE_SCHEDULE_DROP_IN);
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)
+                    .with_context(|| format!("Failed to create `{}`", dir.display()))?;
+            }
+            atomicfs::write(path, schedule_drop_in(schedule))
+                .with_context(|| format!("Failed to write `{UPGRADE_SCHEDULE_DROP_IN}`"))?;
+        }
+        None => match std::fs::remove_file(UPGRADE_SCHEDULE_DROP_IN) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(e).context(format!("Failed to remove `{UPGRADE_SCHEDULE_DROP_IN}`"));
+            }
+        },
+    }
+
+    systemctl("daemon-reload").context("Failed to reload systemd")?;
+    systemctl(&format!("enable --now {UPGRADE_TIMER}"))
+        .with_context(|| format!("Failed to enable `{UPGRADE_TIMER}`"))?;
+
+    println!("Successfully enabled automatic upgrades");
+    print!(
+        "{}",
+        command_output("systemctl", &["list-timers", UPGRADE_TIMER])?
+    );
+
+    Ok(())
+}
+
+fn auto_upgrade_status() -> Result<()> {
+    print!(
+        "{}",
+        command_output(
+            "systemctl",
+            &[
+                "show",
+                UPGRADE_TIMER,
+                "-p",
+                "UnitFileState,ActiveState,TimersCalendar,NextElapseUSecRealtime,LastTriggerUSec"
+            ],
+        )?
+    );
+    println!();
+    print!(
+        "{}",
+        command_output(
+            "journalctl",
+            &[
+                "--no-pager",
+                "-n",
+                "20",
+                "-u",
+                "firezone-gateway-upgrade.service"
+            ],
+        )?
+    );
+
+    Ok(())
+}
+
+fn schedule_drop_in(schedule: &str) -> String {
+    format!("[Timer]\nOnCalendar=\nOnCalendar={schedule}\n")
+}
+
+fn command_output(program: &str, args: &[&str]) -> Result<String> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .with_context(|| format!("Failed to run `{program}`"))?;
+
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(target_os = "linux")]
@@ -129,4 +252,17 @@ fn systemctl(args: &str) -> Result<()> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schedule_drop_in_resets_default() {
+        assert_eq!(
+            schedule_drop_in("Sun 18:00"),
+            "[Timer]\nOnCalendar=\nOnCalendar=Sun 18:00\n"
+        );
+    }
 }

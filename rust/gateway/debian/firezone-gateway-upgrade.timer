@@ -1,3 +1,14 @@
+# To change when upgrades happen, run e.g.
+#   firezone-gateway auto-upgrade enable --schedule "Sun 18:00"
+#
+# Or override in a drop-in via `systemctl edit firezone-gateway-upgrade.timer`.
+# An empty `OnCalendar=` first resets the schedule below, e.g.:
+#   [Timer]
+#   OnCalendar=
+#   OnCalendar=Sat 02:00 Australia/Sydney
+# Other examples: `Sun 18:00`, `daily`. `RandomizedDelaySec=` and
+# `Persistent=` can be overridden the same way.
+
 [Unit]
 Description=Check for Firezone Gateway upgrades
 
