@@ -47,7 +47,7 @@ jobs:
       # mark:next-headless-version
       RELEASE_NAME: headless-client-1.5.18
     steps:
-      - uses: release-drafter/release-drafter@v7.11.0
+      - uses: release-drafter/release-drafter@v8.0.0
         if: "${{ inputs.flavour == 'release' && github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
         id: update-release-draft
         with:
