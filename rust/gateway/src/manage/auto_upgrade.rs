@@ -151,7 +151,7 @@ impl Plan {
         };
 
         match decide(installed, latest, *rollout, *bucket) {
-            Decision::UpToDate => {
+            Decision::Current => {
                 format!("Installed version {installed} is up to date (latest is {latest})")
             }
             Decision::NotRolledOut => format!(
@@ -166,14 +166,14 @@ impl Plan {
 
 #[derive(Debug, PartialEq)]
 enum Decision {
-    UpToDate,
+    Current,
     NotRolledOut,
     Upgrade,
 }
 
 fn decide(installed: &Version, latest: &Version, rollout: u8, bucket: u8) -> Decision {
     if latest <= installed {
-        return Decision::UpToDate;
+        return Decision::Current;
     }
     if !rollout::includes(rollout, bucket) {
         return Decision::NotRolledOut;
@@ -304,8 +304,8 @@ mod tests {
         let installed = Version::new(1, 6, 8);
         let latest = Version::new(1, 6, 9);
 
-        assert_eq!(decide(&installed, &installed, 100, 0), Decision::UpToDate);
-        assert_eq!(decide(&latest, &installed, 100, 0), Decision::UpToDate);
+        assert_eq!(decide(&installed, &installed, 100, 0), Decision::Current);
+        assert_eq!(decide(&latest, &installed, 100, 0), Decision::Current);
         assert_eq!(decide(&installed, &latest, 10, 10), Decision::NotRolledOut);
         assert_eq!(decide(&installed, &latest, 0, 0), Decision::NotRolledOut);
         assert_eq!(decide(&installed, &latest, 10, 9), Decision::Upgrade);
