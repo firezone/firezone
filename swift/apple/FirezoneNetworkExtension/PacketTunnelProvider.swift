@@ -208,59 +208,25 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
   }
 
-  /// Where the token of a start comes from.
-  private enum TokenSource {
-    #if os(macOS)
-      /// The token of this macOS user, through their keychain agent.
-      case user(uid_t)
-      /// The System keychain item, provisioned for the whole machine. The tunnel only
-      /// deletes it once the portal rejects it.
-      case machine
-    #endif
-    #if os(iOS)
-      /// The signed-in user's, from the keychain group shared with the app.
-      case user
-      /// The tunnel's own item of older versions, which becomes the user's once accepted.
-      case legacy
-    #endif
-  }
-
   #if os(macOS)
-    /// The token of the user on the console, or the machine token when they have none or
-    /// nobody is on the console.
-    private func loadToken() -> (Token, TokenSource)? {
-      do {
-        if let active = try keychainAgents.activeToken() {
-          return (active.token, .user(active.userID))
-        }
-      } catch let error as KeychainAgentError {
-        Log.warning("No token from the user on the console: \(error)")
-      } catch {
-        Log.error(error)
-      }
-      do {
-        return try Token.loadFromSystemKeychain().map { ($0, .machine) }
-      } catch {
-        Log.error(error)
-        return nil
-      }
-    }
+    private typealias TokenSource = TokenResolver.Source
 
-    /// Deletes the token the tunnel started with. The machine token goes only once the
-    /// portal rejects it.
+    private func loadToken() -> (Token, TokenSource)? { tokenResolver.resolve() }
+
     private func deleteToken(from source: TokenSource, rejected: Bool) {
-      do {
-        switch source {
-        case .user(let userID): try keychainAgents.deleteToken(of: userID)
-        case .machine: if rejected { try Token.deleteFromSystemKeychain() }
-        }
-      } catch {
-        Log.error(error)
-      }
+      tokenResolver.delete(from: source, rejected: rejected)
     }
   #endif
 
   #if os(iOS)
+    /// Where the token of a start comes from.
+    private enum TokenSource {
+      /// The signed-in user's, from the keychain group shared with the app.
+      case user
+      /// The tunnel's own item of older versions, which becomes the user's once accepted.
+      case legacy
+    }
+
     private func loadToken() -> (Token, TokenSource)? {
       do {
         if let token = try Token.loadFromUserKeychain() { return (token, .user) }
