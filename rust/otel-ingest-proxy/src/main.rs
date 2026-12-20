@@ -83,7 +83,7 @@ async fn try_main(args: Args) -> Result<()> {
     setup_meter_provider(&args.otlp_metrics_endpoint)?;
 
     let cert_resolver = CertResolver::load(args.tls_cert_path, args.tls_key_path)?;
-    let tls = cert_resolver.acceptor();
+    let tls = cert_resolver.acceptor()?;
 
     let ingest = Arc::new(Ingest::new(args.verifier, &args.otlp_metrics_endpoint)?);
 
