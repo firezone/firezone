@@ -18,11 +18,11 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     private static let description = "Firezone access token"
   #endif
 
-  private static var query: [CFString: Any] {
+  private static func query(service: String = BundleHelper.appGroupId) -> [CFString: Any] {
     [
       kSecAttrLabel: label,
       kSecAttrAccount: account,
-      kSecAttrService: BundleHelper.appGroupId,
+      kSecAttrService: service,
       kSecAttrDescription: description,
     ]
   }
@@ -53,9 +53,13 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
   #if os(macOS)
     /// The System keychain item, a token provisioned for the whole machine.
-    public static func loadFromSystemKeychain() throws -> Token? { try loadItem() }
+    static func loadFromSystemKeychain(service: String, items: Keychain.Items) throws -> Token? {
+      try loadItem(service: service, items: items)
+    }
 
-    public static func deleteFromSystemKeychain() throws { try deleteItem() }
+    static func deleteFromSystemKeychain(service: String, items: Keychain.Items) throws {
+      try deleteItem(service: service, items: items)
+    }
   #endif
 
   // TODO: Remove this migration code once most users have signed in with a version
@@ -67,25 +71,30 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     public static func deleteFromLegacyTunnelKeychain() throws { try deleteItem() }
   #endif
 
-  private static func loadItem() throws -> Token? {
-    guard let tokenRef = Keychain.search(query: query)
+  private static func loadItem(
+    service: String = BundleHelper.appGroupId, items: Keychain.Items = Keychain.Items()
+  ) throws -> Token? {
+    guard let tokenRef = Keychain.search(query: query(service: service), in: items)
     else { return nil }
 
-    return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
+    return try Token(
+      keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef, in: items))
   }
 
-  private static func deleteItem() throws {
-    guard let tokenRef = Keychain.search(query: query)
+  private static func deleteItem(
+    service: String = BundleHelper.appGroupId, items: Keychain.Items = Keychain.Items()
+  ) throws {
+    guard let tokenRef = Keychain.search(query: query(service: service), in: items)
     else { return }
 
-    try Keychain.delete(persistentRef: tokenRef)
+    try Keychain.delete(persistentRef: tokenRef, in: items)
   }
 
   /// The token of the signed-in user, in the keychain access group named after the app group:
   /// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
   /// keychain agent of the same macOS user.
   private static var userKeychainQuery: [CFString: Any] {
-    query.merging([
+    query().merging([
       kSecClass: kSecClassGenericPassword,
       kSecUseDataProtectionKeychain: true,
       kSecAttrAccessGroup: BundleHelper.appGroupId,

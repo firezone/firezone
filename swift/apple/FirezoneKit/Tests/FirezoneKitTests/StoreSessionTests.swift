@@ -49,6 +49,22 @@
       try await waitUntil { app.store.vpnStatus == .connected }
     }
 
+    @Test("connect on start starts the tunnel without a token of a signed-in user")
+    func connectOnStartStartsTheTunnelWithoutAToken() async throws {
+      let store = Store.mock(scenario: .named("welcome"))
+      // The setting is process-wide, so leave it the way the next test expects it.
+      store.configuration.connectOnStart = true
+      defer { store.configuration.connectOnStart = ConfigurationDefaults.connectOnStart }
+
+      await store.start()
+
+      let tunnel = try #require(try store.manager().session() as? MockTunnelSession)
+      let start = try #require(tunnel.starts.last)
+      #expect(start["token"] == nil)
+      #expect(tunnel.token == nil)
+      try await waitUntil { store.vpnStatus == .connected }
+    }
+
     @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
     func aTokenTheKeychainRefusesFailsTheSignIn() async throws {
       let app = try await signedOut()

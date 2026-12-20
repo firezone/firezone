@@ -19,21 +19,20 @@
     }
 
     private let keychainAgents: KeychainAgentServer
-    private let loadMachineToken: @Sendable () throws -> Token?
-    private let deleteMachineToken: @Sendable () throws -> Void
+    /// The service of the System keychain item, the app group outside of tests.
+    private let service: String
+    private let systemKeychain: Keychain.Items
 
-    public init(
-      keychainAgents: KeychainAgentServer,
-      loadMachineToken: @escaping @Sendable () throws -> Token? = {
-        try Token.loadFromSystemKeychain()
-      },
-      deleteMachineToken: @escaping @Sendable () throws -> Void = {
-        try Token.deleteFromSystemKeychain()
-      }
-    ) {
+    public init(keychainAgents: KeychainAgentServer) {
+      self.init(
+        keychainAgents: keychainAgents, service: BundleHelper.appGroupId,
+        systemKeychain: Keychain.Items())
+    }
+
+    init(keychainAgents: KeychainAgentServer, service: String, systemKeychain: Keychain.Items) {
       self.keychainAgents = keychainAgents
-      self.loadMachineToken = loadMachineToken
-      self.deleteMachineToken = deleteMachineToken
+      self.service = service
+      self.systemKeychain = systemKeychain
     }
 
     /// The token of the user on the console, or the machine token when they have none or
@@ -49,7 +48,8 @@
         Log.error(error)
       }
       do {
-        return try loadMachineToken().map { ($0, .machine) }
+        return try Token.loadFromSystemKeychain(service: service, items: systemKeychain)
+          .map { ($0, .machine) }
       } catch {
         Log.error(error)
         return nil
@@ -62,7 +62,9 @@
       do {
         switch source {
         case .user(let userID): try keychainAgents.deleteToken(of: userID)
-        case .machine: if rejected { try deleteMachineToken() }
+        case .machine where rejected:
+          try Token.deleteFromSystemKeychain(service: service, items: systemKeychain)
+        case .machine: break
         }
       } catch {
         Log.error(error)

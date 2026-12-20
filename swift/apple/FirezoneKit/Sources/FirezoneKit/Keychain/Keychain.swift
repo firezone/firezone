@@ -25,7 +25,15 @@ public enum Keychain {
     case itemNotFound = -25300
   }
 
-  static func loadAttributes(persistentRef: PersistentRef) -> [String: Any] {
+  /// The keychain calls, which tests replace.
+  struct Items: Sendable {
+    var copyMatching: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = {
+      SecItemCopyMatching($0, $1)
+    }
+    var delete: @Sendable (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+  }
+
+  static func loadAttributes(persistentRef: PersistentRef, in items: Items) -> [String: Any] {
     let query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword,
       kSecValuePersistentRef: persistentRef,
@@ -34,21 +42,21 @@ public enum Keychain {
     ]
 
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    let status = items.copyMatching(query as CFDictionary, &result)
 
     guard status == Result.success.rawValue else { return [:] }
 
     return result as? [String: Any] ?? [:]
   }
 
-  public static func search(query: [CFString: Any]) -> PersistentRef? {
+  static func search(query: [CFString: Any], in items: Items) -> PersistentRef? {
     let query = query.merging([
       kSecClass: kSecClassGenericPassword,
       kSecReturnPersistentRef: true,
     ]) { (_, new) in new }
 
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    let status = items.copyMatching(query as CFDictionary, &result)
 
     guard status == Result.success.rawValue,
       let persistentRef = result as? Data
@@ -59,9 +67,9 @@ public enum Keychain {
     return persistentRef
   }
 
-  public static func delete(persistentRef: PersistentRef) throws {
+  static func delete(persistentRef: PersistentRef, in items: Items) throws {
     let query = [kSecValuePersistentRef: persistentRef] as [CFString: Any]
-    let status = SecItemDelete(query as CFDictionary)
+    let status = items.delete(query as CFDictionary)
 
     guard status == Result.success.rawValue || status == Result.itemNotFound.rawValue
     else {
