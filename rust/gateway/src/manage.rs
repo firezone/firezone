@@ -8,6 +8,8 @@
 use anyhow::{Context, Result};
 use secrecy::{ExposeSecret as _, SecretString};
 
+mod auto_upgrade;
+
 const ETC_FIREZONE_GATEWAY_TOKEN: &str = "/etc/firezone/gateway-token";
 const UPGRADE_TIMER: &str = "firezone-gateway-upgrade.timer";
 const UPGRADE_SCHEDULE_DROP_IN: &str =
@@ -42,8 +44,10 @@ pub enum AutoUpgrade {
     },
     /// Disable the upgrade timer, keeping its schedule.
     Disable,
-    /// Show the state of the upgrade timer and the output of its last run.
+    /// Show whether this Gateway would upgrade now and when the timer runs next.
     Status,
+    /// Upgrade to the newest release if its staged rollout includes this Gateway.
+    Run,
 }
 
 pub fn run(command: Command) -> Result<()> {
@@ -52,7 +56,8 @@ pub fn run(command: Command) -> Result<()> {
         "Only supported on Linux right now"
     );
     if matches!(command, Command::AutoUpgrade(AutoUpgrade::Status)) {
-        return auto_upgrade_status();
+        auto_upgrade::status(UPGRADE_TIMER);
+        return Ok(());
     }
 
     anyhow::ensure!(is_root(), "Must be executed as root");
@@ -80,7 +85,8 @@ pub fn run(command: Command) -> Result<()> {
 
             println!("Successfully disabled automatic upgrades");
         }
-        Command::AutoUpgrade(AutoUpgrade::Status) => auto_upgrade_status()?,
+        Command::AutoUpgrade(AutoUpgrade::Status) => auto_upgrade::status(UPGRADE_TIMER),
+        Command::AutoUpgrade(AutoUpgrade::Run) => auto_upgrade::run()?,
     }
 
     Ok(())
@@ -155,37 +161,6 @@ fn auto_upgrade_enable(schedule: Option<&str>) -> Result<()> {
     print!(
         "{}",
         command_output("systemctl", &["list-timers", UPGRADE_TIMER])?
-    );
-
-    Ok(())
-}
-
-fn auto_upgrade_status() -> Result<()> {
-    print!(
-        "{}",
-        command_output(
-            "systemctl",
-            &[
-                "show",
-                UPGRADE_TIMER,
-                "-p",
-                "UnitFileState,ActiveState,TimersCalendar,NextElapseUSecRealtime,LastTriggerUSec"
-            ],
-        )?
-    );
-    println!();
-    print!(
-        "{}",
-        command_output(
-            "journalctl",
-            &[
-                "--no-pager",
-                "-n",
-                "20",
-                "-u",
-                "firezone-gateway-upgrade.service"
-            ],
-        )?
     );
 
     Ok(())

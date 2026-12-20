@@ -5,5 +5,4 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-Environment=DEBIAN_FRONTEND=noninteractive
-ExecStart=/usr/bin/firezone-gateway-upgrade
+ExecStart=/usr/bin/firezone-gateway auto-upgrade run
