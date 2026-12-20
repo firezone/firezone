@@ -93,10 +93,10 @@ importers:
         version: 4.1.12(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)
       '@vitest/browser-playwright':
         specifier: ^4.1.12
-        version: 4.1.12(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)
+        version: 4.1.12(playwright@1.66.0)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)
       playwright:
-        specifier: ^1.65.2
-        version: 1.65.2
+        specifier: ^1.66.0
+        version: 1.66.0
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))
@@ -1330,13 +1330,13 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.65.2:
-    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+  playwright-core@1.66.0:
+    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.2:
-    resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
+  playwright@1.66.0:
+    resolution: {integrity: sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -2146,11 +2146,11 @@ snapshots:
       '@rolldown/pluginutils': 1.1.1
       vite: 8.4.2(@types/node@26.6.12)(jiti@2.7.0)
 
-  '@vitest/browser-playwright@4.1.12(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)':
+  '@vitest/browser-playwright@4.1.12(playwright@1.66.0)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)':
     dependencies:
       '@vitest/browser': 4.1.12(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)
       '@vitest/mocker': 4.1.12(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))
-      playwright: 1.65.2
+      playwright: 1.66.0
       tinyrainbow: 3.1.1
       vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))
     transitivePeerDependencies:
@@ -3049,11 +3049,11 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.65.2: {}
+  playwright-core@1.66.0: {}
 
-  playwright@1.65.2:
+  playwright@1.66.0:
     dependencies:
-      playwright-core: 1.65.2
+      playwright-core: 1.66.0
 
   pngjs@7.0.0: {}
 
@@ -3424,7 +3424,7 @@ snapshots:
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 26.6.12
-      '@vitest/browser-playwright': 4.1.12(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)
+      '@vitest/browser-playwright': 4.1.12(playwright@1.66.0)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0))(vitest@4.1.12)
     transitivePeerDependencies:
       - msw
 
