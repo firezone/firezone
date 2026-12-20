@@ -36,6 +36,7 @@
     @unchecked Sendable
   {
     private let listener: NSXPCListener
+    private let someoneIsOnConsole: @Sendable () -> Bool
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     override public convenience init() {
@@ -44,8 +45,14 @@
       self.init(listener: listener)
     }
 
-    init(listener: NSXPCListener) {
+    init(
+      listener: NSXPCListener,
+      someoneIsOnConsole: @escaping @Sendable () -> Bool = {
+        KeychainAgentServer.someoneIsOnConsole()
+      }
+    ) {
       self.listener = listener
+      self.someoneIsOnConsole = someoneIsOnConsole
       super.init()
       listener.delegate = self
       listener.resume()
@@ -131,7 +138,7 @@
     private func waitForActiveAgent() throws -> Agent {
       let deadline = ContinuousClock.now + .seconds(5)
       var agent = activeAgent()
-      if agent == nil, !Self.someoneIsOnConsole() {
+      if agent == nil, !someoneIsOnConsole() {
         throw KeychainAgentError.noActiveSession
       }
       while agent == nil, ContinuousClock.now < deadline {
@@ -143,7 +150,7 @@
     }
 
     /// Whether a user, rather than the login window or nobody, is on the console.
-    private static func someoneIsOnConsole() -> Bool {
+    static func someoneIsOnConsole() -> Bool {
       guard let user = SCDynamicStoreCopyConsoleUser(nil, nil, nil) as String? else {
         return false
       }

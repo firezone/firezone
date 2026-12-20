@@ -88,38 +88,8 @@
       signedOut.invalidate()
     }
 
-    private func connect(to listener: NSXPCListener, token: Token? = nil) -> NSXPCConnection {
-      let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
-      connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentXPC.self)
-      connection.exportedInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
-      connection.exportedObject = FakeAgent(token: token)
-      connection.resume()
-      return connection
-    }
-
-    private func setActive(_ active: Bool, on connection: NSXPCConnection) async throws {
-      let _: Void = try await withCheckedThrowingContinuation { continuation in
-        let proxy = connection.remoteObjectProxyWithErrorHandler {
-          continuation.resume(throwing: $0)
-        }
-        (proxy as? any KeychainAgentXPC)?.setActive(active) { continuation.resume() }
-      }
-    }
-
     private func waitUntil(_ condition: () -> Bool) async throws {
       while !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }
-  }
-
-  private final class FakeAgent: NSObject, KeychainAgentTokenXPC, Sendable {
-    private let stored: Token?
-
-    init(token: Token?) { stored = token }
-
-    func loadToken(reply: @escaping @Sendable (Data?, NSError?) -> Void) {
-      reply(stored.flatMap { try? PropertyListEncoder().encode($0) }, nil)
-    }
-
-    func deleteToken(reply: @escaping @Sendable (NSError?) -> Void) { reply(nil) }
   }
 #endif
