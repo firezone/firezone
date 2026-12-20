@@ -103,7 +103,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
-        - 'bencherdev/bencher@v0.6.18'
+        - 'bencherdev/bencher@v0.6.20'
     '.github/workflows/_relay.yml':
         - 'actions/download-artifact@v8.0.2'
         - 'azure/login@v3.1.0'
@@ -134,7 +134,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
-        - 'bencherdev/bencher@v0.6.18'
+        - 'bencherdev/bencher@v0.6.20'
         - 'coverallsapp/github-action@v2.3.8'
         - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
@@ -200,7 +200,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/event-loop-bench.yml':
         - 'actions/checkout@v7.0.1'
-        - 'bencherdev/bencher@v0.6.18'
+        - 'bencherdev/bencher@v0.6.20'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/fuzz-cmin.yml':
@@ -325,9 +325,9 @@ dependencies:
         repo_id: 735298439
         uses:
             - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
-    'bencherdev/bencher@v0.6.18':
-        ref: 'v0.6.18'
-        commit: 'sha1-ee597380226aee1d6a6e09646842ccbe3921878a'
+    'bencherdev/bencher@v0.6.20':
+        ref: 'v0.6.20'
+        commit: 'sha1-84810886803c29ed27b62832b4846f1f3a09fcdd'
         owner_id: 68773954
         repo_id: 282416261
     'chetan/git-restore-mtime-action@v2.3':
