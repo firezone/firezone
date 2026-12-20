@@ -133,7 +133,7 @@
       let agent = connect(to: listener)
       try await setActive(true, on: agent)
 
-      #expect(resolver.resolve() == nil)
+      #expect(resolver.resolve()?.1 == nil)
 
       agent.invalidate()
     }
