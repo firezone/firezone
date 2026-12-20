@@ -183,11 +183,11 @@
     private func copyMatching(
       _ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?
     ) -> OSStatus {
-      let query = query as NSDictionary as? [String: Any] ?? [:]
+      let query = query as? [String: Any] ?? [:]
       return lock.withLock {
         if let ref = query[kSecValuePersistentRef as String] as? Data {
           guard let item = items[ref] else { return errSecItemNotFound }
-          result?.pointee = item as NSDictionary
+          result?.pointee = item as CFDictionary
           return errSecSuccess
         }
         let match = items.first { _, item in
@@ -196,13 +196,13 @@
           }
         }
         guard let ref = match?.key else { return errSecItemNotFound }
-        result?.pointee = ref as NSData
+        result?.pointee = ref as CFData
         return errSecSuccess
       }
     }
 
     private func delete(_ query: CFDictionary) -> OSStatus {
-      let query = query as NSDictionary as? [String: Any] ?? [:]
+      let query = query as? [String: Any] ?? [:]
       guard let ref = query[kSecValuePersistentRef as String] as? Data else {
         return errSecParam
       }
