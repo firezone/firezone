@@ -841,7 +841,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
  "tun-ioctl",
  "tun-linux",
@@ -999,7 +999,7 @@ dependencies = [
  "futures",
  "socket-factory",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -1453,7 +1453,7 @@ dependencies = [
  "telemetry",
  "thiserror 2.0.21",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "tun-android",
  "tun-apple",
@@ -1477,7 +1477,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "windows",
  "windows-package-identity",
  "windows-security",
@@ -1511,7 +1511,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
  "tunnel",
  "tunnel-bypass-resolver",
@@ -2136,7 +2136,7 @@ dependencies = [
  "anyhow-ext",
  "futures",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "url",
  "windows",
  "zbus",
@@ -2280,7 +2280,7 @@ dependencies = [
  "logging",
  "rand 0.10.5",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
 ]
 
@@ -2296,7 +2296,7 @@ dependencies = [
  "ip-packet",
  "serde",
  "thiserror 2.0.21",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "url",
 ]
 
@@ -2552,7 +2552,7 @@ name = "etc-hosts-dns-client"
 version = "0.1.0"
 dependencies = [
  "anyhow-ext",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -2664,7 +2664,7 @@ dependencies = [
  "gui-ipc-msg",
  "secrecy",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "windows",
 ]
@@ -2711,7 +2711,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "tunnel",
  "url",
@@ -2786,7 +2786,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-journald",
  "tracing-log",
  "tracing-subscriber",
@@ -2834,7 +2834,7 @@ dependencies = [
  "secrecy",
  "telemetry",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tunnel-bypass-resolver",
  "url",
  "windows-security",
@@ -2867,7 +2867,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml 1.2.3+spec-1.1.0",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "url",
  "uuid",
@@ -2910,7 +2910,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "url",
 ]
@@ -2952,8 +2952,8 @@ dependencies = [
  "stun_codec",
  "telemetry",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
- "tracing-core 0.1.36",
+ "tracing",
+ "tracing-core",
  "tracing-subscriber",
  "url",
 ]
@@ -2997,7 +2997,7 @@ dependencies = [
  "socket-factory",
  "tempfile",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tunnel-bypass-resolver",
  "url",
  "windows-security",
@@ -3016,7 +3016,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "uuid",
  "windows",
@@ -3040,7 +3040,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "tempfile",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
 ]
 
@@ -3122,7 +3122,7 @@ dependencies = [
  "ip-packet",
  "jiff 1.1.1",
  "sanstun",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "zeroize",
 ]
 
@@ -3620,7 +3620,7 @@ dependencies = [
  "serde_json",
  "subprocess",
  "tempfile",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "windows",
  "winreg",
@@ -3688,7 +3688,7 @@ dependencies = [
  "slab",
  "tokio",
  "tokio-util",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -3803,7 +3803,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tinyvec",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "url",
 ]
 
@@ -3823,7 +3823,7 @@ dependencies = [
  "ring",
  "thiserror 2.0.21",
  "tinyvec",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "url",
 ]
 
@@ -3850,7 +3850,7 @@ dependencies = [
  "system-configuration",
  "thiserror 2.0.21",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -3964,7 +3964,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "webpki-roots 1.0.12",
 ]
 
@@ -4063,7 +4063,7 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tower-service",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -4419,7 +4419,7 @@ dependencies = [
  "sha1 0.11.0",
  "str0m-proto",
  "subtle",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -4833,7 +4833,7 @@ dependencies = [
  "ip-packet",
  "jiff 1.1.1",
  "smoltcp",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -4845,7 +4845,7 @@ dependencies = [
  "ip-packet",
  "jiff 1.1.1",
  "rand 0.10.5",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -4857,7 +4857,7 @@ dependencies = [
  "futures",
  "futures-bounded",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -4868,7 +4868,7 @@ dependencies = [
  "dns-types",
  "futures",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -5007,7 +5007,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "time",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-appender",
  "tracing-log",
  "tracing-macros",
@@ -5832,7 +5832,7 @@ dependencies = [
  "js-sys",
  "pin-project-lite",
  "thiserror 2.0.21",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -5965,7 +5965,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "url",
 ]
 
@@ -6013,7 +6013,7 @@ dependencies = [
  "serde_json",
  "socket-factory",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tunnel-bypass-resolver",
  "url",
 ]
@@ -6365,7 +6365,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "url",
  "uuid",
  "webpki-roots 1.0.12",
@@ -6585,7 +6585,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "socket2",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "windows-sys 0.52.0",
 ]
 
@@ -6824,7 +6824,7 @@ dependencies = [
  "stun_codec",
  "test-case",
  "thiserror 2.0.21",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -6855,7 +6855,7 @@ dependencies = [
  "stun_codec",
  "test-strategy",
  "thiserror 2.0.21",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "uuid",
 ]
 
@@ -7172,7 +7172,7 @@ dependencies = [
  "rand 0.10.5",
  "ring",
  "subtle",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "x25519-dalek",
  "zeroize",
 ]
@@ -7438,7 +7438,7 @@ dependencies = [
  "bitflags 2.10.0",
  "sentry-backtrace",
  "sentry-core",
- "tracing-core 0.1.36",
+ "tracing-core",
  "tracing-subscriber",
 ]
 
@@ -7764,7 +7764,7 @@ dependencies = [
  "socket-factory",
  "special-use-ip",
  "stun_codec",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "tun",
  "tunnel",
@@ -7861,7 +7861,7 @@ dependencies = [
  "strum",
  "stun_codec",
  "thiserror 2.0.21",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "zeroize",
 ]
 
@@ -7886,7 +7886,7 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -7915,7 +7915,7 @@ dependencies = [
  "objc2-quartz-core",
  "raw-window-handle",
  "redox_syscall 0.5.12",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "wasm-bindgen",
  "web-sys",
  "windows-sys 0.61.2",
@@ -8628,7 +8628,7 @@ dependencies = [
  "socket-factory",
  "thiserror 2.0.21",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tracing-subscriber",
  "tunnel-bypass-resolver",
  "uuid",
@@ -8855,7 +8855,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -9050,7 +9050,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -9091,7 +9091,7 @@ dependencies = [
  "tokio-util",
  "tower-layer",
  "tower-service",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -9137,18 +9137,8 @@ checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "log",
  "pin-project-lite",
- "tracing-attributes 0.1.32 (registry+https://github.com/rust-lang/crates.io-index)",
- "tracing-core 0.1.36",
-]
-
-[[package]]
-name = "tracing"
-version = "0.1.45"
-source = "git+https://github.com/tokio-rs/tracing?branch=main#32e7f66b1b67f45eb1b762e7a579c8d69651d1e7"
-dependencies = [
- "pin-project-lite",
- "tracing-attributes 0.1.32 (git+https://github.com/tokio-rs/tracing?branch=main)",
- "tracing-core 0.1.37",
+ "tracing-attributes",
+ "tracing-core",
 ]
 
 [[package]]
@@ -9176,16 +9166,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tracing-attributes"
-version = "0.1.32"
-source = "git+https://github.com/tokio-rs/tracing?branch=main#32e7f66b1b67f45eb1b762e7a579c8d69651d1e7"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "tracing-core"
 version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9196,18 +9176,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "tracing-core"
-version = "0.1.37"
-source = "git+https://github.com/tokio-rs/tracing?branch=main#32e7f66b1b67f45eb1b762e7a579c8d69651d1e7"
-
-[[package]]
 name = "tracing-journald"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d3a81ed245bfb62592b1e2bc153e77656d94ee6a0497683a65a12ccaf2438d0"
 dependencies = [
  "libc",
- "tracing-core 0.1.36",
+ "tracing-core",
  "tracing-subscriber",
 ]
 
@@ -9219,7 +9194,7 @@ checksum = "ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3"
 dependencies = [
  "log",
  "once_cell",
- "tracing-core 0.1.36",
+ "tracing-core",
 ]
 
 [[package]]
@@ -9227,7 +9202,7 @@ name = "tracing-macros"
 version = "0.1.0"
 source = "git+https://github.com/tokio-rs/tracing?branch=main#32e7f66b1b67f45eb1b762e7a579c8d69651d1e7"
 dependencies = [
- "tracing 0.1.45 (git+https://github.com/tokio-rs/tracing?branch=main)",
+ "tracing",
 ]
 
 [[package]]
@@ -9237,7 +9212,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "704b1aeb7be0d0a84fc9828cae51dab5970fee5088f83d1dd7ee6f6246fc6ff1"
 dependencies = [
  "serde",
- "tracing-core 0.1.36",
+ "tracing-core",
 ]
 
 [[package]]
@@ -9256,8 +9231,8 @@ dependencies = [
  "sharded-slab",
  "smallvec",
  "thread_local",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
- "tracing-core 0.1.36",
+ "tracing",
+ "tracing-core",
  "tracing-log",
  "tracing-serde",
 ]
@@ -9319,7 +9294,7 @@ dependencies = [
  "otel-instruments",
  "tokio",
  "tokio-util",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
 ]
 
 [[package]]
@@ -9332,7 +9307,7 @@ dependencies = [
  "libc",
  "otel-instruments",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
  "tun-ioctl",
 ]
@@ -9349,7 +9324,7 @@ dependencies = [
  "opentelemetry",
  "otel-instruments",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
  "tun-offload",
 ]
@@ -9372,7 +9347,7 @@ dependencies = [
  "opentelemetry",
  "otel-instruments",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
  "tun-offload",
 ]
@@ -9386,7 +9361,7 @@ dependencies = [
  "ingot",
  "ip-packet",
  "smallvec",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
 ]
 
@@ -9399,7 +9374,7 @@ dependencies = [
  "ip-packet",
  "opentelemetry",
  "otel-instruments",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
  "tun-offload",
  "wintun",
@@ -9456,7 +9431,7 @@ dependencies = [
  "socket-factory",
  "thiserror 2.0.21",
  "tokio",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "tun",
  "tunnel-proto",
 ]
@@ -9553,7 +9528,7 @@ dependencies = [
  "test-case",
  "test-strategy",
  "thiserror 2.0.21",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "zeroize",
 ]
 
@@ -10899,7 +10874,7 @@ dependencies = [
  "secrecy",
  "serde",
  "sha2 0.11.3",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "windows",
  "windows-core",
  "x509-credential",
@@ -10983,7 +10958,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_repr",
- "tracing 0.1.45 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tracing",
  "uds_windows",
  "uuid",
  "windows-sys 0.61.2",
@@ -11207,8 +11182,3 @@ dependencies = [
  "syn 3.0.10",
  "winnow 1.0.2",
 ]
-
-[[patch.unused]]
-name = "tracing"
-version = "0.1.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
