@@ -9,7 +9,7 @@ import Foundation
 import NetworkExtension
 
 // Accepts the keychain agents' connections from launch, for every tunnel this process starts.
-let tokenResolver = TokenResolver(keychainAgents: KeychainAgentServer())
+let tokenResolver = TokenResolver()
 
 //  Entrypoint for the macOS app
 autoreleasepool {

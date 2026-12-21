@@ -21,9 +21,9 @@
     private let keychainAgents: KeychainAgentServer
     private let machineToken: Token.Location
 
-    public init(keychainAgents: KeychainAgentServer) {
+    public init() {
       self.init(
-        keychainAgents: keychainAgents,
+        keychainAgents: KeychainAgentServer(),
         machineToken: .system(service: BundleHelper.appGroupId, keychain: SecurityKeychain()))
     }
 
