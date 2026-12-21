@@ -39,7 +39,7 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
-      let agent = KeychainAgentClient.started(on: listener)
+      let agent = startKeychainAgent(on: listener)
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
@@ -59,7 +59,7 @@
       let keychain = FakeKeychain()
       keychain.failLoading(with: errSecInteractionNotAllowed)
       let location = Token.Location(service: "test", keychain: keychain)
-      let agent = KeychainAgentClient.started(on: listener, location: location)
+      let agent = startKeychainAgent(on: listener, location: location)
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == .machine)
@@ -136,7 +136,7 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: nil).resolver(server)
 
-      let agent = KeychainAgentClient.started(on: listener)
+      let agent = startKeychainAgent(on: listener)
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == nil)
