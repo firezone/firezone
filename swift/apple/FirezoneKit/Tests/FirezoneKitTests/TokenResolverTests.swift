@@ -143,7 +143,7 @@
   /// `security add-generic-password -l <label> -a <account> -s <service> -D <description>
   /// -w <token>`, and answering the keychain calls the way `SecItemCopyMatching` and
   /// `SecItemDelete` do.
-  private final class SystemKeychain: @unchecked Sendable {
+  private final class SystemKeychain: Keychain, @unchecked Sendable {
     static let service = "test.app-group"
     private static let returnKeys: Set<String> = [
       kSecReturnPersistentRef as String, kSecReturnData as String,
@@ -174,13 +174,10 @@
     var isEmpty: Bool { lock.withLock { items.isEmpty } }
 
     func resolver(_ server: KeychainAgentServer) -> TokenResolver {
-      TokenResolver(
-        keychainAgents: server, service: Self.service,
-        systemKeychain: Keychain.Items(
-          copyMatching: { self.copyMatching($0, $1) }, delete: { self.delete($0) }))
+      TokenResolver(keychainAgents: server, service: Self.service, systemKeychain: self)
     }
 
-    private func copyMatching(
+    func copyMatching(
       _ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?
     ) -> OSStatus {
       let query = query as? [String: Any] ?? [:]
@@ -201,7 +198,7 @@
       }
     }
 
-    private func delete(_ query: CFDictionary) -> OSStatus {
+    func delete(_ query: CFDictionary) -> OSStatus {
       let query = query as? [String: Any] ?? [:]
       guard let ref = query[kSecValuePersistentRef as String] as? Data else {
         return errSecParam

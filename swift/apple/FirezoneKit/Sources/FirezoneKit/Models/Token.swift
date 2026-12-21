@@ -53,12 +53,12 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
   #if os(macOS)
     /// The System keychain item, a token provisioned for the whole machine.
-    static func loadFromSystemKeychain(service: String, items: Keychain.Items) throws -> Token? {
-      try loadItem(service: service, items: items)
+    static func loadFromSystemKeychain(service: String, keychain: any Keychain) throws -> Token? {
+      try loadItem(service: service, keychain: keychain)
     }
 
-    static func deleteFromSystemKeychain(service: String, items: Keychain.Items) throws {
-      try deleteItem(service: service, items: items)
+    static func deleteFromSystemKeychain(service: String, keychain: any Keychain) throws {
+      try deleteItem(service: service, keychain: keychain)
     }
   #endif
 
@@ -72,22 +72,21 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
   #endif
 
   private static func loadItem(
-    service: String = BundleHelper.appGroupId, items: Keychain.Items = Keychain.Items()
+    service: String = BundleHelper.appGroupId, keychain: any Keychain = SecurityKeychain()
   ) throws -> Token? {
-    guard let tokenRef = Keychain.search(query: query(service: service), in: items)
+    guard let tokenRef = keychain.search(query: query(service: service))
     else { return nil }
 
-    return try Token(
-      keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef, in: items))
+    return try Token(keychainAttributes: keychain.loadAttributes(persistentRef: tokenRef))
   }
 
   private static func deleteItem(
-    service: String = BundleHelper.appGroupId, items: Keychain.Items = Keychain.Items()
+    service: String = BundleHelper.appGroupId, keychain: any Keychain = SecurityKeychain()
   ) throws {
-    guard let tokenRef = Keychain.search(query: query(service: service), in: items)
+    guard let tokenRef = keychain.search(query: query(service: service))
     else { return }
 
-    try Keychain.delete(persistentRef: tokenRef, in: items)
+    try keychain.delete(persistentRef: tokenRef)
   }
 
   /// The token of the signed-in user, in the keychain access group named after the app group:
