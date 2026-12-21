@@ -6,8 +6,8 @@
 #   [Timer]
 #   OnCalendar=
 #   OnCalendar=Sat 02:00 Australia/Sydney
-# Other examples: `Sun 18:00`, `hourly`. `RandomizedDelaySec=` and
-# `Persistent=` can be overridden the same way.
+# Other examples: `Sun 18:00`, `hourly`. `RandomizedDelaySec=` can be
+# overridden the same way.
 
 [Unit]
 Description=Check for Firezone Gateway upgrades
@@ -16,8 +16,6 @@ Description=Check for Firezone Gateway upgrades
 OnCalendar=daily
 # Delays each check by up to 1h so the Gateways of a Site don't all restart at once.
 RandomizedDelaySec=1h
-# If the machine was off at the scheduled time, checks right after the next boot.
-Persistent=true
 
 [Install]
 WantedBy=timers.target
