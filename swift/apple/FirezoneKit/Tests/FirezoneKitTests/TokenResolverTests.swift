@@ -159,14 +159,14 @@
       #else
         let (label, account, description) = ("Firezone token", "1", "Firezone access token")
       #endif
-      items = [[
+      items.append([
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrLabel as String: label,
         kSecAttrAccount as String: account,
         kSecAttrService as String: Self.service,
         kSecAttrDescription as String: description,
         kSecValueData as String: Data(token.utf8),
-      ]]
+      ])
     }
 
     var isEmpty: Bool { lock.withLock { items.isEmpty } }
