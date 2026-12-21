@@ -1099,7 +1099,7 @@ impl ClientState {
         client_ice: IceCredentials,
         gateway_ice: IceCredentials,
         use_frostlink: bool,
-        use_path_mtu: bool,
+        measure_path_mtu: bool,
         flow_logs_ingest_token: IngestToken,
         now: Timestamp,
     ) -> Result<()> {
@@ -1130,7 +1130,7 @@ impl ClientState {
             snownet::IceConfig::client_default(),
             snownet::IceConfig::client_idle(),
             use_frostlink,
-            use_path_mtu,
+            measure_path_mtu,
             now,
         );
         self.outbound_authorizations
@@ -1217,7 +1217,7 @@ impl ClientState {
         remote_client_ice: IceCredentials,
         ice_role: IceRole,
         use_frostlink: bool,
-        use_path_mtu: bool,
+        measure_path_mtu: bool,
         client_name: String,
         client_slug: String,
         resource_id: Option<ResourceId>,
@@ -1253,7 +1253,7 @@ impl ClientState {
             snownet::IceConfig::client_default(),
             snownet::IceConfig::client_default(),
             use_frostlink,
-            use_path_mtu,
+            measure_path_mtu,
             now,
         );
 

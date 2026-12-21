@@ -759,7 +759,7 @@ impl Eventloop {
                 client_ice_credentials,
                 gateway_ice_credentials,
                 use_frostlink,
-                use_path_mtu,
+                measure_path_mtu,
                 flow_logs_ingest_token,
             }) => {
                 persist_ingest_token(self.flow_logs_dir.as_deref(), &flow_logs_ingest_token);
@@ -777,7 +777,7 @@ impl Eventloop {
                     client_ice_credentials,
                     gateway_ice_credentials,
                     use_frostlink,
-                    use_path_mtu,
+                    measure_path_mtu,
                     flow_logs_ingest_token,
                     now,
                 ) {
@@ -831,7 +831,7 @@ impl Eventloop {
                 remote_ice_credentials,
                 ice_role,
                 use_frostlink,
-                use_path_mtu,
+                measure_path_mtu,
                 resource_id,
                 resource,
                 expires_at,
@@ -860,7 +860,7 @@ impl Eventloop {
                     remote_ice_credentials,
                     ice_role,
                     use_frostlink,
-                    use_path_mtu,
+                    measure_path_mtu,
                     client_name,
                     client_slug,
                     resource_id,

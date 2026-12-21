@@ -308,7 +308,7 @@ where
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
         use_frostlink: bool,
-        use_path_mtu: bool,
+        measure_path_mtu: bool,
         now: Timestamp,
     ) {
         self.last_now = now;
@@ -316,7 +316,7 @@ where
         let local_creds = local_creds.into();
         let remote_creds = remote_creds.into();
 
-        let survey_path_mtu = use_frostlink && use_path_mtu;
+        let survey_path_mtu = use_frostlink && measure_path_mtu;
 
         // Reuse only if every parameter that feeds the WireGuard
         // session matches, including the agent mode — a flag flip
