@@ -2300,7 +2300,7 @@ where
                     }
                     Ok(sanstun::Committed::Keepalive) => continue,
                     Err(e) => {
-                        tracing::debug!(%cid, "Failed to commit path MTU survey message: {e}");
+                        tracing::trace!(%cid, "Failed to commit path MTU survey message: {e}");
                         continue;
                     }
                 };

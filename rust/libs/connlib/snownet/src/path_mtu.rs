@@ -259,6 +259,7 @@ struct Survey {
 struct Round {
     /// The base-size probe sent alongside a larger one.
     control: Option<u16>,
+    /// `true` without a control, so that every unacknowledged base probe counts as lost.
     control_acked: bool,
     padded: u16,
     deadline: Timestamp,
