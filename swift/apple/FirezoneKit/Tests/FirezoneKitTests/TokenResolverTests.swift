@@ -79,26 +79,8 @@
       let agents = KeychainAgents(someoneIsOnConsole: { false })
       defer { agents.stop() }
 
-      // The item `security add-generic-password -l <label> -a <account> -s <service>
-      // -D <description> -w <token>` writes.
-      #if DEBUG
-        let (label, account, description) =
-          ("Firezone token (debug)", "1 (debug)", "Firezone access token (debug)")
-      #else
-        let (label, account, description) = ("Firezone token", "1", "Firezone access token")
-      #endif
-      let item: [CFString: Any] = [
-        kSecClass: kSecClassGenericPassword,
-        kSecAttrLabel: label,
-        kSecAttrAccount: account,
-        kSecAttrService: "test",
-        kSecAttrDescription: description,
-        kSecValueData: Data("provisioned".utf8),
-      ]
-      let keychain = FakeKeychain()
-      _ = keychain.add(item as CFDictionary, nil)
       let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: .system(service: "test", keychain: keychain))
+        keychainAgents: agents.server, machineToken: provisionedKeychain(token: "provisioned"))
 
       let (token, source) = try #require(resolver.resolve())
 
@@ -155,5 +137,27 @@
     let location = Token.Location(service: "test", keychain: FakeKeychain())
     if let token { try Token(token)?.save(to: location) }
     return location
+  }
+
+  /// A keychain holding the item `security add-generic-password -l <label> -a <account>
+  /// -s <service> -D <description> -w <token>` writes.
+  private func provisionedKeychain(token: String) -> Token.Location {
+    #if DEBUG
+      let (label, account, description) =
+        ("Firezone token (debug)", "1 (debug)", "Firezone access token (debug)")
+    #else
+      let (label, account, description) = ("Firezone token", "1", "Firezone access token")
+    #endif
+    let item: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrLabel: label,
+      kSecAttrAccount: account,
+      kSecAttrService: "test",
+      kSecAttrDescription: description,
+      kSecValueData: Data(token.utf8),
+    ]
+    let keychain = FakeKeychain()
+    _ = keychain.add(item as CFDictionary, nil)
+    return .system(service: "test", keychain: keychain)
   }
 #endif
