@@ -9,7 +9,7 @@
 import Foundation
 
 #if os(macOS)
-  import AppKit
+import AppKit
 #endif
 
 class StatusSymbol {
@@ -114,17 +114,17 @@ public enum ResourceStatus: String, Codable, Sendable {
   }
 
   #if os(macOS)
-    /// Returns the system status icon for this resource status
-    public var statusIcon: NSImage? {
-      switch self {
-      case .online:
-        return NSImage(named: NSImage.statusAvailableName)
-      case .offline:
-        return NSImage(named: NSImage.statusUnavailableName)
-      case .unknown:
-        return NSImage(named: NSImage.statusNoneName)
-      }
+  /// Returns the system status icon for this resource status
+  public var statusIcon: NSImage? {
+    switch self {
+    case .online:
+      return NSImage(named: NSImage.statusAvailableName)
+    case .offline:
+      return NSImage(named: NSImage.statusUnavailableName)
+    case .unknown:
+      return NSImage(named: NSImage.statusNoneName)
     }
+  }
   #endif
 }
 

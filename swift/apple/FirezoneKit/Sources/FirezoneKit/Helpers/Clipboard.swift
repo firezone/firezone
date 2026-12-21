@@ -5,19 +5,19 @@
 //
 
 #if os(macOS)
-  import AppKit
+import AppKit
 #elseif os(iOS)
-  import UIKit
+import UIKit
 #endif
 
 enum Clipboard {
   static func copy(_ string: String) {
     #if os(macOS)
-      let pasteboard = NSPasteboard.general
-      pasteboard.clearContents()
-      pasteboard.setString(string, forType: .string)
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(string, forType: .string)
     #elseif os(iOS)
-      UIPasteboard.general.string = string
+    UIPasteboard.general.string = string
     #endif
   }
 }

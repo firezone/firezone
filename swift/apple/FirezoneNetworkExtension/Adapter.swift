@@ -226,14 +226,14 @@ actor Adapter {
     // Get device metadata - asynchronously get values from MainActor
     let deviceName: String
     #if os(iOS)
-      let identifierForVendor: String?
-      (deviceName, identifierForVendor) = await MainActor.run {
-        (DeviceMetadata.getDeviceName(), DeviceMetadata.getIdentifierForVendor())
-      }
+    let identifierForVendor: String?
+    (deviceName, identifierForVendor) = await MainActor.run {
+      (DeviceMetadata.getDeviceName(), DeviceMetadata.getIdentifierForVendor())
+    }
     #else
-      deviceName = await MainActor.run {
-        DeviceMetadata.getDeviceName()
-      }
+    deviceName = await MainActor.run {
+      DeviceMetadata.getDeviceName()
+    }
     #endif
 
     // Applies the configured filter to the logger the extension installed at
@@ -245,19 +245,19 @@ actor Adapter {
     )
 
     #if os(iOS)
-      let deviceInfo = DeviceInfo(
-        firebaseInstallationId: nil,
-        deviceUuid: nil,
-        deviceSerial: nil,
-        identifierForVendor: identifierForVendor
-      )
+    let deviceInfo = DeviceInfo(
+      firebaseInstallationId: nil,
+      deviceUuid: nil,
+      deviceSerial: nil,
+      identifierForVendor: identifierForVendor
+    )
     #else
-      let deviceInfo = DeviceInfo(
-        firebaseInstallationId: nil,
-        deviceUuid: getDeviceUuid(),
-        deviceSerial: getDeviceSerial(),
-        identifierForVendor: nil
-      )
+    let deviceInfo = DeviceInfo(
+      firebaseInstallationId: nil,
+      deviceUuid: getDeviceUuid(),
+      deviceSerial: getDeviceSerial(),
+      identifierForVendor: nil
+    )
     #endif
 
     let tlsIdentity = try resolveTlsIdentity()
@@ -586,8 +586,8 @@ actor Adapter {
       // iOS shows the notification from the tunnel process because the UI
       // process isn't guaranteed to be alive; macOS handles it from the UI.
       #if os(iOS)
-        SessionNotification.showDisconnectedNotification(
-          userMessage, requiresSignIn: requiresSignIn)
+      SessionNotification.showDisconnectedNotification(
+        userMessage, requiresSignIn: requiresSignIn)
       #endif
 
       let sendableError = SendableError(userMessage, requiresSignIn: requiresSignIn)

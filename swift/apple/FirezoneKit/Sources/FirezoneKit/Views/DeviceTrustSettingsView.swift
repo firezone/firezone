@@ -12,27 +12,27 @@ struct DeviceTrustSettingsView: View {
 
   var body: some View {
     #if os(iOS)
-      // A phone fits one column, so each field becomes its own form row.
-      Form {
-        Section { card(summary) }
+    // A phone fits one column, so each field becomes its own form row.
+    Form {
+      Section { card(summary) }
 
-        Section {
-          ForEach(summary.fields, id: \.self) { field in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(field.label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              claimValue(field.value)
-              fieldProblem(field.problem)
-            }
+      Section {
+        ForEach(summary.fields, id: \.self) { field in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(field.label)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+            claimValue(field.value)
+            fieldProblem(field.problem)
           }
         }
       }
+    }
     #else
-      VStack(alignment: .leading, spacing: 12) {
-        card(summary)
-        certificateFields(summary)
-      }
+    VStack(alignment: .leading, spacing: 12) {
+      card(summary)
+      certificateFields(summary)
+    }
     #endif
   }
 
@@ -80,10 +80,10 @@ struct DeviceTrustSettingsView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
 
     #if os(iOS)
-      // The section the card sits in already draws its background.
-      return content
+    // The section the card sits in already draws its background.
+    return content
     #else
-      return content.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    return content.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
     #endif
   }
 
@@ -142,9 +142,9 @@ struct DeviceTrustSettingsView: View {
   /// A phone row gives a value the full width, so it can afford a step up from the grid's caption.
   private var valueTextStyle: Font.TextStyle {
     #if os(iOS)
-      .footnote
+    .footnote
     #else
-      .caption
+    .caption
     #endif
   }
 

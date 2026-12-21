@@ -5,24 +5,24 @@
 //
 
 #if os(macOS)
-  @testable import FirezoneKit
+@testable import FirezoneKit
 
-  @MainActor
-  final class MockSystemExtensionManager: SystemExtensionManagerProtocol {
-    var checkResult: Result<SystemExtensionStatus, Error> = .success(.installed)
-    var tryInstallResult: Result<SystemExtensionStatus, Error> = .success(.installed)
+@MainActor
+final class MockSystemExtensionManager: SystemExtensionManagerProtocol {
+  var checkResult: Result<SystemExtensionStatus, Error> = .success(.installed)
+  var tryInstallResult: Result<SystemExtensionStatus, Error> = .success(.installed)
 
-    private(set) var checkCallCount = 0
-    private(set) var tryInstallCallCount = 0
+  private(set) var checkCallCount = 0
+  private(set) var tryInstallCallCount = 0
 
-    func check() async throws -> SystemExtensionStatus {
-      checkCallCount += 1
-      return try checkResult.get()
-    }
-
-    func tryInstall() async throws -> SystemExtensionStatus {
-      tryInstallCallCount += 1
-      return try tryInstallResult.get()
-    }
+  func check() async throws -> SystemExtensionStatus {
+    checkCallCount += 1
+    return try checkResult.get()
   }
+
+  func tryInstall() async throws -> SystemExtensionStatus {
+    tryInstallCallCount += 1
+    return try tryInstallResult.get()
+  }
+}
 #endif

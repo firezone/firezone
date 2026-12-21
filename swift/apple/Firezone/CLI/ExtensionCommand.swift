@@ -30,12 +30,12 @@ enum SystemExtension {
       throw CLIError(restartAdvice)
     case .needsReplacement:
       #if DEBUG
-        // Every build stamps a new CURRENT_PROJECT_VERSION, so a freshly built CLI
-        // always disagrees with whatever the system still has running. Replacing it
-        // would swap out the extension the app just installed on every connect.
-        Log.debug("System extension is a different version, continuing anyway")
+      // Every build stamps a new CURRENT_PROJECT_VERSION, so a freshly built CLI
+      // always disagrees with whatever the system still has running. Replacing it
+      // would swap out the extension the app just installed on every connect.
+      Log.debug("System extension is a different version, continuing anyway")
       #else
-        try await replace()
+      try await replace()
       #endif
     }
   }

@@ -10,11 +10,11 @@ import OSLog
 import UserNotifications
 
 #if os(macOS)
-  import AppKit
+import AppKit
 #endif
 
 #if os(iOS)
-  import UIKit
+import UIKit
 #endif
 
 @MainActor
@@ -48,31 +48,31 @@ public final class Store: ObservableObject {
   @Published private(set) var decision: UNAuthorizationStatus?
 
   #if os(macOS)
-    // Track whether our system extension has been installed (macOS)
-    @Published private(set) var systemExtensionStatus: SystemExtensionStatus?
+  // Track whether our system extension has been installed (macOS)
+  @Published private(set) var systemExtensionStatus: SystemExtensionStatus?
 
-    // Set to true to request the menu bar be opened programmatically.
-    // The UI layer observes this and resets it after handling.
-    @Published public var menuBarOpenRequested = false
+  // Set to true to request the menu bar be opened programmatically.
+  // The UI layer observes this and resets it after handling.
+  @Published public var menuBarOpenRequested = false
 
-    // Startup retries and the manual install button can both land on a staged
-    // replacement; the user only needs telling once per run.
-    private var shownRestartAlert = false
+  // Startup retries and the manual install button can both land on a staged
+  // replacement; the user only needs telling once per run.
+  private var shownRestartAlert = false
 
-    public var quitMenuTitle: String {
-      switch vpnStatus {
-      case .connected, .connecting:
-        return "Disconnect and Quit"
-      default:
-        return "Quit"
-      }
+  public var quitMenuTitle: String {
+    switch vpnStatus {
+    case .connected, .connecting:
+      return "Disconnect and Quit"
+    default:
+      return "Quit"
     }
+  }
   #endif
 
   private(set) var sessionNotification: SessionNotificationProtocol
   #if os(macOS)
-    let updateChecker: any UpdateCheckerProtocol
-    private let systemExtensionManager: any SystemExtensionManagerProtocol
+  let updateChecker: any UpdateCheckerProtocol
+  private let systemExtensionManager: any SystemExtensionManagerProtocol
   #endif
 
   private static let statePollingInterval: Duration = .seconds(1)
@@ -113,59 +113,59 @@ public final class Store: ObservableObject {
   private var vpnStatusTask: CancellableTask?
 
   #if os(macOS)
-    public init(
-      configuration: Configuration? = nil,
-      sessionNotification: SessionNotificationProtocol? = nil,
-      systemExtensionManager: (any SystemExtensionManagerProtocol)? = nil,
-      updateChecker: (any UpdateCheckerProtocol)? = nil,
-      tunnelManagerFactory: TunnelProviderManagerFactory = NETunnelProviderManagerFactory(),
-      x509CertificateSource: X509CertificateSource? = nil,
-      logDirectory: URL? = SharedAccess.logFolderURL,
-      // swiftlint:disable:next no_userdefaults_standard
-      userDefaults: UserDefaults = .standard
-    ) {
-      let sessionNotification =
-        sessionNotification ?? SessionNotification(userDefaults: userDefaults)
+  public init(
+    configuration: Configuration? = nil,
+    sessionNotification: SessionNotificationProtocol? = nil,
+    systemExtensionManager: (any SystemExtensionManagerProtocol)? = nil,
+    updateChecker: (any UpdateCheckerProtocol)? = nil,
+    tunnelManagerFactory: TunnelProviderManagerFactory = NETunnelProviderManagerFactory(),
+    x509CertificateSource: X509CertificateSource? = nil,
+    logDirectory: URL? = SharedAccess.logFolderURL,
+    // swiftlint:disable:next no_userdefaults_standard
+    userDefaults: UserDefaults = .standard
+  ) {
+    let sessionNotification =
+      sessionNotification ?? SessionNotification(userDefaults: userDefaults)
 
-      self.configuration = configuration ?? Configuration.shared
-      self.updateChecker =
-        updateChecker
-        ?? UpdateChecker(
-          configuration: configuration,
-          userDefaults: userDefaults,
-          sessionNotification: sessionNotification
-        )
-      self.sessionNotification = sessionNotification
-      self.systemExtensionManager = systemExtensionManager ?? SystemExtensionManager()
-      self.tunnelManagerFactory = tunnelManagerFactory
-      self.x509CertificateSource = x509CertificateSource
-      self.logDirectory = logDirectory
-      self.userDefaults = userDefaults
-      self.favorites = Favorites(userDefaults: userDefaults)
-      self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
-      self.postInit()
-    }
+    self.configuration = configuration ?? Configuration.shared
+    self.updateChecker =
+      updateChecker
+      ?? UpdateChecker(
+        configuration: configuration,
+        userDefaults: userDefaults,
+        sessionNotification: sessionNotification
+      )
+    self.sessionNotification = sessionNotification
+    self.systemExtensionManager = systemExtensionManager ?? SystemExtensionManager()
+    self.tunnelManagerFactory = tunnelManagerFactory
+    self.x509CertificateSource = x509CertificateSource
+    self.logDirectory = logDirectory
+    self.userDefaults = userDefaults
+    self.favorites = Favorites(userDefaults: userDefaults)
+    self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
+    self.postInit()
+  }
   #else
-    public init(
-      configuration: Configuration? = nil,
-      sessionNotification: SessionNotificationProtocol? = nil,
-      tunnelManagerFactory: TunnelProviderManagerFactory = NETunnelProviderManagerFactory(),
-      x509CertificateSource: X509CertificateSource? = nil,
-      logDirectory: URL? = SharedAccess.logFolderURL,
-      // swiftlint:disable:next no_userdefaults_standard
-      userDefaults: UserDefaults = .standard
-    ) {
-      self.configuration = configuration ?? Configuration.shared
-      self.sessionNotification =
-        sessionNotification ?? SessionNotification(userDefaults: userDefaults)
-      self.tunnelManagerFactory = tunnelManagerFactory
-      self.x509CertificateSource = x509CertificateSource
-      self.logDirectory = logDirectory
-      self.userDefaults = userDefaults
-      self.favorites = Favorites(userDefaults: userDefaults)
-      self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
-      self.postInit()
-    }
+  public init(
+    configuration: Configuration? = nil,
+    sessionNotification: SessionNotificationProtocol? = nil,
+    tunnelManagerFactory: TunnelProviderManagerFactory = NETunnelProviderManagerFactory(),
+    x509CertificateSource: X509CertificateSource? = nil,
+    logDirectory: URL? = SharedAccess.logFolderURL,
+    // swiftlint:disable:next no_userdefaults_standard
+    userDefaults: UserDefaults = .standard
+  ) {
+    self.configuration = configuration ?? Configuration.shared
+    self.sessionNotification =
+      sessionNotification ?? SessionNotification(userDefaults: userDefaults)
+    self.tunnelManagerFactory = tunnelManagerFactory
+    self.x509CertificateSource = x509CertificateSource
+    self.logDirectory = logDirectory
+    self.userDefaults = userDefaults
+    self.favorites = Favorites(userDefaults: userDefaults)
+    self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
+    self.postInit()
+  }
   #endif
 
   private func postInit() {
@@ -234,59 +234,59 @@ public final class Store: ObservableObject {
   }
 
   #if os(macOS)
-    /// Returns the appropriate menu bar icon name for the current state
-    public var menuBarIconName: String {
-      Self.menuBarIcon(for: vpnStatus, updateAvailable: updateChecker.downloadURL != nil)
-    }
+  /// Returns the appropriate menu bar icon name for the current state
+  public var menuBarIconName: String {
+    Self.menuBarIcon(for: vpnStatus, updateAvailable: updateChecker.downloadURL != nil)
+  }
 
-    /// Requests the menu bar dropdown to be opened programmatically.
-    /// The UI layer observes `menuBarOpenRequested` and handles the actual opening.
-    public func requestOpenMenuBar() {
-      menuBarOpenRequested = true
-    }
+  /// Requests the menu bar dropdown to be opened programmatically.
+  /// The UI layer observes `menuBarOpenRequested` and handles the actual opening.
+  public func requestOpenMenuBar() {
+    menuBarOpenRequested = true
+  }
 
-    public func quitApp() {
-      SharedAccess.clearAppRunning()
-      requestStop()
-      NSApp.terminate(nil)
-    }
+  public func quitApp() {
+    SharedAccess.clearAppRunning()
+    requestStop()
+    NSApp.terminate(nil)
+  }
 
-    /// Returns the appropriate icon name from asset catalog for the given state
-    /// - Parameters:
-    ///   - status: Current VPN connection status
-    ///   - updateAvailable: Whether an update is available
-    /// - Returns: Icon name string from Assets.xcassets
-    nonisolated internal static func menuBarIcon(for status: NEVPNStatus?, updateAvailable: Bool)
-      -> String
-    {
-      switch status {
-      case nil, .invalid, .disconnected:
-        return updateAvailable ? "MenuBarIconSignedOutNotification" : "MenuBarIconSignedOut"
-      case .connected:
-        return updateAvailable
-          ? "MenuBarIconSignedInConnectedNotification" : "MenuBarIconSignedInConnected"
-      case .connecting, .disconnecting, .reasserting:
-        return "MenuBarIconConnecting3"
-      @unknown default:
-        return "MenuBarIconSignedOut"
-      }
+  /// Returns the appropriate icon name from asset catalog for the given state
+  /// - Parameters:
+  ///   - status: Current VPN connection status
+  ///   - updateAvailable: Whether an update is available
+  /// - Returns: Icon name string from Assets.xcassets
+  nonisolated internal static func menuBarIcon(for status: NEVPNStatus?, updateAvailable: Bool)
+    -> String
+  {
+    switch status {
+    case nil, .invalid, .disconnected:
+      return updateAvailable ? "MenuBarIconSignedOutNotification" : "MenuBarIconSignedOut"
+    case .connected:
+      return updateAvailable
+        ? "MenuBarIconSignedInConnectedNotification" : "MenuBarIconSignedInConnected"
+    case .connecting, .disconnecting, .reasserting:
+      return "MenuBarIconConnecting3"
+    @unknown default:
+      return "MenuBarIconSignedOut"
     }
+  }
 
-    func installSystemExtension() async throws {
-      self.systemExtensionStatus = try await systemExtensionManager.tryInstall()
-      alertIfNeedsReboot()
-    }
+  func installSystemExtension() async throws {
+    self.systemExtensionStatus = try await systemExtensionManager.tryInstall()
+    alertIfNeedsReboot()
+  }
 
-    /// Tells the user when only a restart can finish an install we just asked for.
-    ///
-    /// Nothing the app can do finishes a staged replacement, and the system reports it
-    /// once, on the request that staged it, so this is the only chance to say so.
-    private func alertIfNeedsReboot() {
-      guard systemExtensionStatus == .needsReboot, !shownRestartAlert else { return }
+  /// Tells the user when only a restart can finish an install we just asked for.
+  ///
+  /// Nothing the app can do finishes a staged replacement, and the system reports it
+  /// once, on the request that staged it, so this is the only chance to say so.
+  private func alertIfNeedsReboot() {
+    guard systemExtensionStatus == .needsReboot, !shownRestartAlert else { return }
 
-      shownRestartAlert = true
-      sessionNotification.showRestartRequiredAlertMacOS()
-    }
+    shownRestartAlert = true
+    sessionNotification.showRestartRequiredAlertMacOS()
+  }
   #endif
 
   private func setupTunnelObservers() async throws {
@@ -310,8 +310,8 @@ public final class Store: ObservableObject {
     }
 
     #if os(iOS)
-      observeForegroundForFlowLogDrain()
-      Task { await drainFlowLogs() }
+    observeForegroundForFlowLogDrain()
+    Task { await drainFlowLogs() }
     #endif
 
     // Handle initial status to ensure resources start loading if already connected
@@ -335,52 +335,52 @@ public final class Store: ObservableObject {
     }
 
     #if os(macOS)
-      // On macOS we must show notifications from the UI process. On iOS, we've already initiated the notification
-      // from the tunnel process, because the UI process is not guaranteed to be alive.
-      if vpnStatus == .disconnected {
-        do {
-          try manager().session()?.fetchLastDisconnectError { error in
-            guard let error else { return }
+    // On macOS we must show notifications from the UI process. On iOS, we've already initiated the notification
+    // from the tunnel process, because the UI process is not guaranteed to be alive.
+    if vpnStatus == .disconnected {
+      do {
+        try manager().session()?.fetchLastDisconnectError { error in
+          guard let error else { return }
 
-            switch DisconnectError(error) {
-            case .connlib(let code, let reason, let id):
-              // Every `ConnlibError` is worded for the user, so it is product copy rather than
-              // a diagnostic and must not be reported as telemetry.
-              Log.info(reason)
+          switch DisconnectError(error) {
+          case .connlib(let code, let reason, let id):
+            // Every `ConnlibError` is worded for the user, so it is product copy rather than
+            // a diagnostic and must not be reported as telemetry.
+            Log.info(reason)
 
-              // Only show the notification if we haven't shown this specific error before
-              Task { @MainActor in
-                guard !self.shownAlertIds.contains(id) else { return }
-                switch code {
-                case .sessionExpired:
-                  self.sessionNotification.showDisconnectedNotification(
-                    reason, requiresSignIn: true)
-                case .disconnected:
-                  self.sessionNotification.showDisconnectedNotification(
-                    reason, requiresSignIn: false)
-                }
-                self.markAlertAsShown(id)
+            // Only show the notification if we haven't shown this specific error before
+            Task { @MainActor in
+              guard !self.shownAlertIds.contains(id) else { return }
+              switch code {
+              case .sessionExpired:
+                self.sessionNotification.showDisconnectedNotification(
+                  reason, requiresSignIn: true)
+              case .disconnected:
+                self.sessionNotification.showDisconnectedNotification(
+                  reason, requiresSignIn: false)
               }
-            case .packetTunnelProvider(.credentialNotConfigured):
-              // The system started the tunnel while signed out.
-              Log.info(error.localizedDescription)
-            case .packetTunnelProvider(.providerConfigurationIsInvalid),
-              .packetTunnelProvider(.firezoneIdIsInvalid),
-              .unknown:
-              // Not worded for the user, so only reported, which is how we learn about new ones.
-              Log.error(error)
+              self.markAlertAsShown(id)
             }
+          case .packetTunnelProvider(.credentialNotConfigured):
+            // The system started the tunnel while signed out.
+            Log.info(error.localizedDescription)
+          case .packetTunnelProvider(.providerConfigurationIsInvalid),
+            .packetTunnelProvider(.firezoneIdIsInvalid),
+            .unknown:
+            // Not worded for the user, so only reported, which is how we learn about new ones.
+            Log.error(error)
           }
-        } catch {
-          Log.error(error)
         }
+      } catch {
+        Log.error(error)
       }
+    }
 
-      // When this happens, it's because either our VPN configuration or System Extension (or both) were removed.
-      // So load the system extension status again to determine which view to load.
-      if vpnStatus == .invalid {
-        self.systemExtensionStatus = try await systemExtensionManager.check()
-      }
+    // When this happens, it's because either our VPN configuration or System Extension (or both) were removed.
+    // So load the system extension status again to determine which view to load.
+    if vpnStatus == .invalid {
+      self.systemExtensionStatus = try await systemExtensionManager.check()
+    }
     #endif
   }
 
@@ -406,8 +406,8 @@ public final class Store: ObservableObject {
         Log.debug("Startup: loadDeviceTrustCertificateSummary")
         await loadDeviceTrustCertificateSummary()
         #if os(macOS)
-          Log.debug("Startup: drainFlowLogsOnLaunch")
-          await drainFlowLogsOnLaunch()
+        Log.debug("Startup: drainFlowLogsOnLaunch")
+        await drainFlowLogsOnLaunch()
         #endif
         Log.debug("Startup: setupTunnelObservers")
         try await setupTunnelObservers()
@@ -435,9 +435,9 @@ public final class Store: ObservableObject {
     // GrantVPNView is shown when systemExtensionStatus == .needsInstall or vpnStatus == .invalid,
     // and it has buttons to manually retry installation.
     #if os(macOS)
-      if self.systemExtensionStatus == nil {
-        self.systemExtensionStatus = .needsInstall
-      }
+    if self.systemExtensionStatus == nil {
+      self.systemExtensionStatus = .needsInstall
+    }
     #endif
     if self.vpnStatus == nil {
       self.vpnStatus = .invalid
@@ -450,53 +450,53 @@ public final class Store: ObservableObject {
 
   private func initSystemExtension() async throws {
     #if os(macOS)
-      self.systemExtensionStatus = try await systemExtensionManager.check()
+    self.systemExtensionStatus = try await systemExtensionManager.check()
 
-      // If already installed but the wrong version, go ahead and install. This shouldn't prompt the user.
-      if systemExtensionStatus == .needsReplacement {
-        Log.info("Replacing system extension with current version")
-        try await replaceSystemExtension()
-        Log.info("System extension replacement completed successfully")
-      }
+    // If already installed but the wrong version, go ahead and install. This shouldn't prompt the user.
+    if systemExtensionStatus == .needsReplacement {
+      Log.info("Replacing system extension with current version")
+      try await replaceSystemExtension()
+      Log.info("System extension replacement completed successfully")
+    }
 
-      // Startup carries on either way, with whichever version the system still has.
-      alertIfNeedsReboot()
+    // Startup carries on either way, with whichever version the system still has.
+    alertIfNeedsReboot()
     #endif
   }
 
   #if os(macOS)
-    /// Installs the current system extension over the one already there.
-    ///
-    /// macOS holds the swap until the next reboot while the extension being replaced still
-    /// has a provider running, and everything the app sends in the meantime goes to the old
-    /// version. So a running tunnel comes down for the install and goes back up afterwards,
-    /// whether the install worked or not. Only a version mismatch gets this far, so an
-    /// up-to-date extension never costs the user a disconnect.
-    private func replaceSystemExtension() async throws {
-      let session = try await VPNConfigurationManager.load(using: tunnelManagerFactory)?.session()
-      let stoppedTunnel: Bool
+  /// Installs the current system extension over the one already there.
+  ///
+  /// macOS holds the swap until the next reboot while the extension being replaced still
+  /// has a provider running, and everything the app sends in the meantime goes to the old
+  /// version. So a running tunnel comes down for the install and goes back up afterwards,
+  /// whether the install worked or not. Only a version mismatch gets this far, so an
+  /// up-to-date extension never costs the user a disconnect.
+  private func replaceSystemExtension() async throws {
+    let session = try await VPNConfigurationManager.load(using: tunnelManagerFactory)?.session()
+    let stoppedTunnel: Bool
 
-      if let session {
-        stoppedTunnel = await IPCClient.stopIfRunning(session: session)
-      } else {
-        stoppedTunnel = false
-      }
-
-      defer {
-        if stoppedTunnel, let session {
-          do {
-            try IPCClient.start(
-              session: session,
-              token: nil,
-              signInSettings: nil,
-              identityReference: identityReference()
-            )
-          } catch { Log.error(error) }
-        }
-      }
-
-      self.systemExtensionStatus = try await systemExtensionManager.tryInstall()
+    if let session {
+      stoppedTunnel = await IPCClient.stopIfRunning(session: session)
+    } else {
+      stoppedTunnel = false
     }
+
+    defer {
+      if stoppedTunnel, let session {
+        do {
+          try IPCClient.start(
+            session: session,
+            token: nil,
+            signInSettings: nil,
+            identityReference: identityReference()
+          )
+        } catch { Log.error(error) }
+      }
+    }
+
+    self.systemExtensionStatus = try await systemExtensionManager.tryInstall()
+  }
   #endif
 
   private func initVPNConfiguration() async throws {
@@ -765,28 +765,28 @@ public final class Store: ObservableObject {
     let appLogSize = await Log.size(of: logDirectory)
 
     #if os(macOS)
-      do {
-        guard let session = try manager().session() else {
-          throw VPNConfigurationManagerError.managerNotInitialized
-        }
-
-        let providerLogSize = try await IPCClient.getLogFolderSize(session: session)
-
-        return UInt64(clamping: appLogSize + providerLogSize)
-      } catch {
-        if let error = error as? IPCClient.Error,
-          case IPCClient.Error.noIPCData = error
-        {
-          // Will happen if the extension is not enabled
-          Log.warning("\(#function): Unable to count logs: \(error). Is the XPC service running?")
-        } else {
-          Log.error(error)
-        }
-
-        return nil
+    do {
+      guard let session = try manager().session() else {
+        throw VPNConfigurationManagerError.managerNotInitialized
       }
+
+      let providerLogSize = try await IPCClient.getLogFolderSize(session: session)
+
+      return UInt64(clamping: appLogSize + providerLogSize)
+    } catch {
+      if let error = error as? IPCClient.Error,
+        case IPCClient.Error.noIPCData = error
+      {
+        // Will happen if the extension is not enabled
+        Log.warning("\(#function): Unable to count logs: \(error). Is the XPC service running?")
+      } else {
+        Log.error(error)
+      }
+
+      return nil
+    }
     #else
-      return UInt64(clamping: appLogSize)
+    return UInt64(clamping: appLogSize)
     #endif
   }
 
@@ -802,39 +802,39 @@ public final class Store: ObservableObject {
     }.value
 
     #if os(macOS)
-      guard let session = try manager().session() else {
-        throw VPNConfigurationManagerError.managerNotInitialized
-      }
+    guard let session = try manager().session() else {
+      throw VPNConfigurationManagerError.managerNotInitialized
+    }
 
-      try await IPCClient.clearLogs(session: session)
+    try await IPCClient.clearLogs(session: session)
     #endif
   }
 
   #if os(macOS)
-    func exportLogs(to destination: URL) async throws {
-      guard let logDirectory else {
-        throw LogExporter.ExportError.invalidSourceDirectory
-      }
-      guard let session = try manager().session() else {
-        throw VPNConfigurationManagerError.managerNotInitialized
-      }
-
-      try await LogExporter.export(to: destination, from: logDirectory, session: session)
+  func exportLogs(to destination: URL) async throws {
+    guard let logDirectory else {
+      throw LogExporter.ExportError.invalidSourceDirectory
     }
+    guard let session = try manager().session() else {
+      throw VPNConfigurationManagerError.managerNotInitialized
+    }
+
+    try await LogExporter.export(to: destination, from: logDirectory, session: session)
+  }
   #endif
 
   #if os(iOS)
-    /// Exports the logs to a temporary archive and returns its URL.
-    func exportLogs() async throws -> URL {
-      guard let logDirectory else {
-        throw LogExporter.ExportError.invalidSourceDirectory
-      }
-
-      let archiveURL = try LogExporter.tempFile()
-      try await LogExporter.export(to: archiveURL, from: logDirectory)
-
-      return archiveURL
+  /// Exports the logs to a temporary archive and returns its URL.
+  func exportLogs() async throws -> URL {
+    guard let logDirectory else {
+      throw LogExporter.ExportError.invalidSourceDirectory
     }
+
+    let archiveURL = try LogExporter.tempFile()
+    try await LogExporter.export(to: archiveURL, from: logDirectory)
+
+    return archiveURL
+  }
   #endif
 
   // MARK: Private functions
@@ -930,13 +930,13 @@ public final class Store: ObservableObject {
   }
 
   #if os(iOS)
-    private func observeForegroundForFlowLogDrain() {
-      NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
-        .sink { [weak self] _ in
-          Task { @MainActor in await self?.drainFlowLogs() }
-        }
-        .store(in: &cancellables)
-    }
+  private func observeForegroundForFlowLogDrain() {
+    NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+      .sink { [weak self] _ in
+        Task { @MainActor in await self?.drainFlowLogs() }
+      }
+      .store(in: &cancellables)
+  }
   #endif
 
   /// Nudges the provider to run a best-effort flow-log upload pass.
@@ -950,15 +950,15 @@ public final class Store: ObservableObject {
   }
 
   #if os(macOS)
-    // `vpnStatus == nil` means no Sign In button yet, so the cycle start can't race one.
-    private func drainFlowLogsOnLaunch() async {
-      guard vpnStatus == nil,
-        let session = try? manager().session(),
-        session.status == .disconnected
-      else { return }
+  // `vpnStatus == nil` means no Sign In button yet, so the cycle start can't race one.
+  private func drainFlowLogsOnLaunch() async {
+    guard vpnStatus == nil,
+      let session = try? manager().session(),
+      session.status == .disconnected
+    else { return }
 
-      await drainFlowLogs()
-    }
+    await drainFlowLogs()
+  }
   #endif
 
   private func pollUpdatesOnce() async throws {

@@ -17,13 +17,13 @@ import Foundation
 
 public enum ConfigurationDefaults {
   #if DEBUG
-    public static let authURL = "https://app.firez.one"
-    public static let apiURL = "wss://api.firez.one"
-    public static let logFilter = "debug"
+  public static let authURL = "https://app.firez.one"
+  public static let apiURL = "wss://api.firez.one"
+  public static let logFilter = "debug"
   #else
-    public static let authURL = "https://app.firezone.dev"
-    public static let apiURL = "wss://api.firezone.dev"
-    public static let logFilter = "info"
+  public static let authURL = "https://app.firezone.dev"
+  public static let apiURL = "wss://api.firezone.dev"
+  public static let logFilter = "info"
   #endif
 
   public static let accountSlug = ""

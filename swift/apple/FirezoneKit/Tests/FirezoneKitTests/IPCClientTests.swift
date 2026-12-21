@@ -207,15 +207,15 @@ struct IPCClientTests {
   }
 
   #if os(macOS)
-    @Test("A stopped tunnel is cycle-started and stopped again")
-    func drainCycleStartsStoppedTunnel() async throws {
-      let session = RecordingTunnelSession(status: .disconnected)
+  @Test("A stopped tunnel is cycle-started and stopped again")
+  func drainCycleStartsStoppedTunnel() async throws {
+    let session = RecordingTunnelSession(status: .disconnected)
 
-      try await IPCClient.drainFlowLogs(session: session)
+    try await IPCClient.drainFlowLogs(session: session)
 
-      #expect(session.sentMessages.count == 1)
-      #expect(session.startTunnelCallCount == 1)
-      #expect(session.stopTunnelCallCount == 1)
-    }
+    #expect(session.sentMessages.count == 1)
+    #expect(session.startTunnelCallCount == 1)
+    #expect(session.stopTunnelCallCount == 1)
+  }
   #endif
 }

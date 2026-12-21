@@ -9,13 +9,13 @@ import Foundation
 
 public struct Token: CustomStringConvertible, Sendable {
   #if DEBUG
-    private static let label = "Firezone token (debug)"
-    private static let account = "1 (debug)"
-    private static let description = "Firezone access token (debug)"
+  private static let label = "Firezone token (debug)"
+  private static let account = "1 (debug)"
+  private static let description = "Firezone access token (debug)"
   #else
-    private static let label = "Firezone token"
-    private static let account = "1"
-    private static let description = "Firezone access token"
+  private static let label = "Firezone token"
+  private static let account = "1"
+  private static let description = "Firezone access token"
   #endif
 
   private var data: Data

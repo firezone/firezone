@@ -20,114 +20,114 @@ import SystemPackage
 /// thus avoiding IPC. In this case we write directly to the provided archiveURL.
 
 #if os(macOS)
-  enum LogExporter {
-    enum ExportError: Error {
-      case invalidSourceDirectory
-      case invalidFileHandle
-    }
-
-    @MainActor
-    static func export(
-      to archiveURL: URL,
-      from logFolderURL: URL,
-      session: any TunnelSessionProtocol
-    ) async throws {
-      // 1. Create a temporary working directory to stage app and tunnel archives
-      let sharedLogFolderURL = fileManager
-        .temporaryDirectory
-        .appendingPathComponent("firezone_logs")
-      try? fileManager.removeItem(at: sharedLogFolderURL)
-      try fileManager.createDirectory(
-        at: sharedLogFolderURL,
-        withIntermediateDirectories: true
-      )
-
-      // 2. Create tunnel log archive from tunnel process
-      let tunnelLogURL =
-        sharedLogFolderURL
-        .appendingPathComponent("tunnel.zip")
-      let fd = try FileDescriptor.open(
-        FilePath(tunnelLogURL.path),
-        .writeOnly,
-        options: [.create, .truncate],
-        permissions: [.ownerReadWrite, .groupRead, .otherRead]
-      )
-      defer { try? fd.close() }
-
-      // 3. Await tunnel log export from tunnel process
-      try await IPCClient.exportLogs(session: session, fd: fd)
-
-      // 4. Archive the app logs and join both into the final archive
-      try await archive(
-        appLogs: logFolderURL,
-        staging: sharedLogFolderURL,
-        tunnelArchive: tunnelLogURL,
-        to: archiveURL
-      )
-    }
-
-    // @concurrent: zipping a large log tree must not run on the main actor.
-    @concurrent
-    private static func archive(
-      appLogs logFolderURL: URL,
-      staging sharedLogFolderURL: URL,
-      tunnelArchive tunnelLogURL: URL,
-      to archiveURL: URL
-    ) async throws {
-      let appLogURL = sharedLogFolderURL.appendingPathComponent("app.zip")
-      try ZipService.createZip(
-        source: logFolderURL,
-        to: appLogURL
-      )
-
-      // Remove existing archive if it exists
-      try? fileManager.removeItem(at: archiveURL)
-
-      // Write final log archive
-      try ZipService.createZip(
-        source: sharedLogFolderURL,
-        to: archiveURL
-      )
-
-      // Remove intermediate log archives
-      try? fileManager.removeItem(at: tunnelLogURL)
-      try? fileManager.removeItem(at: appLogURL)
-    }
+enum LogExporter {
+  enum ExportError: Error {
+    case invalidSourceDirectory
+    case invalidFileHandle
   }
+
+  @MainActor
+  static func export(
+    to archiveURL: URL,
+    from logFolderURL: URL,
+    session: any TunnelSessionProtocol
+  ) async throws {
+    // 1. Create a temporary working directory to stage app and tunnel archives
+    let sharedLogFolderURL = fileManager
+      .temporaryDirectory
+      .appendingPathComponent("firezone_logs")
+    try? fileManager.removeItem(at: sharedLogFolderURL)
+    try fileManager.createDirectory(
+      at: sharedLogFolderURL,
+      withIntermediateDirectories: true
+    )
+
+    // 2. Create tunnel log archive from tunnel process
+    let tunnelLogURL =
+      sharedLogFolderURL
+      .appendingPathComponent("tunnel.zip")
+    let fd = try FileDescriptor.open(
+      FilePath(tunnelLogURL.path),
+      .writeOnly,
+      options: [.create, .truncate],
+      permissions: [.ownerReadWrite, .groupRead, .otherRead]
+    )
+    defer { try? fd.close() }
+
+    // 3. Await tunnel log export from tunnel process
+    try await IPCClient.exportLogs(session: session, fd: fd)
+
+    // 4. Archive the app logs and join both into the final archive
+    try await archive(
+      appLogs: logFolderURL,
+      staging: sharedLogFolderURL,
+      tunnelArchive: tunnelLogURL,
+      to: archiveURL
+    )
+  }
+
+  // @concurrent: zipping a large log tree must not run on the main actor.
+  @concurrent
+  private static func archive(
+    appLogs logFolderURL: URL,
+    staging sharedLogFolderURL: URL,
+    tunnelArchive tunnelLogURL: URL,
+    to archiveURL: URL
+  ) async throws {
+    let appLogURL = sharedLogFolderURL.appendingPathComponent("app.zip")
+    try ZipService.createZip(
+      source: logFolderURL,
+      to: appLogURL
+    )
+
+    // Remove existing archive if it exists
+    try? fileManager.removeItem(at: archiveURL)
+
+    // Write final log archive
+    try ZipService.createZip(
+      source: sharedLogFolderURL,
+      to: archiveURL
+    )
+
+    // Remove intermediate log archives
+    try? fileManager.removeItem(at: tunnelLogURL)
+    try? fileManager.removeItem(at: appLogURL)
+  }
+}
 #endif
 
 #if os(iOS)
-  enum LogExporter {
-    enum ExportError: Error {
-      case invalidSourceDirectory
-      case documentDirectoryNotAvailable
-    }
-
-    // @concurrent: zipping a large log tree must not run on the main actor.
-    @concurrent
-    static func export(to archiveURL: URL, from logFolderURL: URL) async throws {
-      // Remove existing archive if it exists
-      try? fileManager.removeItem(at: archiveURL)
-
-      // Write final log archive
-      try ZipService.createZip(
-        source: logFolderURL,
-        to: archiveURL
-      )
-    }
-
-    static func tempFile() throws -> URL {
-      let fileName = "firezone_logs_\(now()).zip"
-
-      // The share sheet can read from the documents directory, but not the temp directory, so use the former.
-      guard let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
-      else {
-        throw ExportError.documentDirectoryNotAvailable
-      }
-
-      return documentsPath.appendingPathComponent(fileName)
-    }
+enum LogExporter {
+  enum ExportError: Error {
+    case invalidSourceDirectory
+    case documentDirectoryNotAvailable
   }
+
+  // @concurrent: zipping a large log tree must not run on the main actor.
+  @concurrent
+  static func export(to archiveURL: URL, from logFolderURL: URL) async throws {
+    // Remove existing archive if it exists
+    try? fileManager.removeItem(at: archiveURL)
+
+    // Write final log archive
+    try ZipService.createZip(
+      source: logFolderURL,
+      to: archiveURL
+    )
+  }
+
+  static func tempFile() throws -> URL {
+    let fileName = "firezone_logs_\(now()).zip"
+
+    // The share sheet can read from the documents directory, but not the temp directory, so use the former.
+    guard let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
+    else {
+      throw ExportError.documentDirectoryNotAvailable
+    }
+
+    return documentsPath.appendingPathComponent(fileName)
+  }
+}
 #endif
 
 extension LogExporter {

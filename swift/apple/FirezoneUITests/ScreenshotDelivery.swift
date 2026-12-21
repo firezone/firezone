@@ -33,65 +33,65 @@ extension XCTestCase {
   }
 
   #if os(macOS)
-    /// The canvas the store preparation centres the screens on, so what shows
-    /// between the menus is already the right colour (`MAC_BACKGROUND` there).
-    private static let canvasColour = CGColor(
-      colorSpace: CGColorSpaceCreateDeviceRGB(),
-      components: [30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1]
-    )!  // swiftlint:disable:this force_unwrapping
+  /// The canvas the store preparation centres the screens on, so what shows
+  /// between the menus is already the right colour (`MAC_BACKGROUND` there).
+  private static let canvasColour = CGColor(
+    colorSpace: CGColorSpaceCreateDeviceRGB(),
+    components: [30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1]
+  )!  // swiftlint:disable:this force_unwrapping
 
-    /// Photographs what spans more than one element, a menu together with the
-    /// submenu it has open, as the screen region covering `frames`, with
-    /// everything outside them painted in the canvas colour.
-    @discardableResult
-    func deliver(
-      _ frames: [CGRect],
-      as name: String,
-      in appearance: Appearance
-    ) -> Data {
-      deliver(as: name, in: appearance) {
-        let region = frames.reduce(CGRect.null) { $0.union($1) }
-        let scale = NSScreen.main?.backingScaleFactor ?? 1
-        let scaled = { (rect: CGRect) in
-          CGRect(
-            x: (rect.minX - region.minX) * scale, y: (rect.minY - region.minY) * scale,
-            width: rect.width * scale, height: rect.height * scale
-          )
-        }
-        let size = scaled(region).size
-
-        guard
-          let screen = XCUIScreen.main.screenshot().image
-            .cgImage(forProposedRect: nil, context: nil, hints: nil),
-          let cropped = screen.cropping(
-            to: CGRect(
-              x: region.minX * scale, y: region.minY * scale,
-              width: size.width, height: size.height
-            )),
-          let context = CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height),
-            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-          )
-        else { return Data() }
-
-        let whole = CGRect(origin: .zero, size: size)
-        context.setFillColor(Self.canvasColour)
-        context.fill(whole)
-
-        // Core Graphics measures from the bottom, the accessibility frames from the top.
-        context.clip(
-          to: frames.map(scaled).map {
-            CGRect(x: $0.minX, y: size.height - $0.maxY, width: $0.width, height: $0.height)
-          })
-        context.draw(cropped, in: whole)
-
-        guard let image = context.makeImage() else { return Data() }
-
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-          ?? Data()
+  /// Photographs what spans more than one element, a menu together with the
+  /// submenu it has open, as the screen region covering `frames`, with
+  /// everything outside them painted in the canvas colour.
+  @discardableResult
+  func deliver(
+    _ frames: [CGRect],
+    as name: String,
+    in appearance: Appearance
+  ) -> Data {
+    deliver(as: name, in: appearance) {
+      let region = frames.reduce(CGRect.null) { $0.union($1) }
+      let scale = NSScreen.main?.backingScaleFactor ?? 1
+      let scaled = { (rect: CGRect) in
+        CGRect(
+          x: (rect.minX - region.minX) * scale, y: (rect.minY - region.minY) * scale,
+          width: rect.width * scale, height: rect.height * scale
+        )
       }
+      let size = scaled(region).size
+
+      guard
+        let screen = XCUIScreen.main.screenshot().image
+          .cgImage(forProposedRect: nil, context: nil, hints: nil),
+        let cropped = screen.cropping(
+          to: CGRect(
+            x: region.minX * scale, y: region.minY * scale,
+            width: size.width, height: size.height
+          )),
+        let context = CGContext(
+          data: nil, width: Int(size.width), height: Int(size.height),
+          bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )
+      else { return Data() }
+
+      let whole = CGRect(origin: .zero, size: size)
+      context.setFillColor(Self.canvasColour)
+      context.fill(whole)
+
+      // Core Graphics measures from the bottom, the accessibility frames from the top.
+      context.clip(
+        to: frames.map(scaled).map {
+          CGRect(x: $0.minX, y: size.height - $0.maxY, width: $0.width, height: $0.height)
+        })
+      context.draw(cropped, in: whole)
+
+      guard let image = context.makeImage() else { return Data() }
+
+      return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        ?? Data()
     }
+  }
   #endif
 
   /// Delivers what `capture` photographs once it holds still.
@@ -166,14 +166,14 @@ extension XCTestCase {
   /// take to agree, so it has to be looked for rather than waited out.
   private func dismissBanner(before fileName: String) {
     #if os(iOS)
-      let banner = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        .otherElements["Notification"]
+    let banner = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      .otherElements["Notification"]
 
-      guard banner.exists else { return }
+    guard banner.exists else { return }
 
-      print("banner: dismissing \"\(banner.label)\" before \(fileName)")
-      banner.swipeUp()
-      _ = banner.waitForNonExistence(timeout: 5)
+    print("banner: dismissing \"\(banner.label)\" before \(fileName)")
+    banner.swipeUp()
+    _ = banner.waitForNonExistence(timeout: 5)
     #endif
   }
 

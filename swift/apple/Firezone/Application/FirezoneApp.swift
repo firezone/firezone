@@ -11,12 +11,12 @@ import SwiftUI
 
 struct FirezoneApp: App {
   #if os(macOS)
-    /// Frames in the menu bar connecting / disconnecting animations, which run
-    /// from an empty "F" to a full one and back.
-    private static let animationFrameCount = 4
+  /// Frames in the menu bar connecting / disconnecting animations, which run
+  /// from an empty "F" to a full one and back.
+  private static let animationFrameCount = 4
 
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @State private var connectingAnimationFrame: Int = 0
+  @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+  @State private var connectingAnimationFrame: Int = 0
   #endif
 
   @StateObject var store: Store
@@ -29,18 +29,18 @@ struct FirezoneApp: App {
     installCertificateParser()
 
     #if DEBUG
-      // `--mock-tunnel` runs the real Store against a canned backend (see MockTunnel.swift).
-      let store = Store.mockFromCommandLine() ?? Store()
+    // `--mock-tunnel` runs the real Store against a canned backend (see MockTunnel.swift).
+    let store = Store.mockFromCommandLine() ?? Store()
 
-      #if os(iOS)
-        // Before the scenes exist, so the bars are built from the appearance it
-        // sets rather than adopting it on their next update.
-        UIApplication.applyMockPresentation()
-      #else
-        NSApplication.applyMockPresentation()
-      #endif
+    #if os(iOS)
+    // Before the scenes exist, so the bars are built from the appearance it
+    // sets rather than adopting it on their next update.
+    UIApplication.applyMockPresentation()
     #else
-      let store = Store()
+    NSApplication.applyMockPresentation()
+    #endif
+    #else
+    let store = Store()
     #endif
 
     // Not `.task` on a view: the main window closes right after launch on macOS, and
@@ -50,84 +50,84 @@ struct FirezoneApp: App {
     _store = StateObject(wrappedValue: store)
 
     #if os(macOS)
-      appDelegate.store = store
+    appDelegate.store = store
     #endif
   }
 
   var body: some Scene {
     #if os(iOS)
-      WindowGroup {
-        AppView()
-          .environmentObject(errorHandler)
-          .environmentObject(store)
-          // The status bar's clock and date would re-render every screenshot.
-          .statusBarHidden(MockRun.isActive)
-      }
+    WindowGroup {
+      AppView()
+        .environmentObject(errorHandler)
+        .environmentObject(store)
+        // The status bar's clock and date would re-render every screenshot.
+        .statusBarHidden(MockRun.isActive)
+    }
     #elseif os(macOS)
-      mainWindowScene(store: store)
-        .handlesExternalEvents(
-          matching: [AppView.WindowDefinition.main.externalEventMatchString]
-        )
-      settingsScene(store: store)
+    mainWindowScene(store: store)
+      .handlesExternalEvents(
+        matching: [AppView.WindowDefinition.main.externalEventMatchString]
+      )
+    settingsScene(store: store)
 
-      MenuBarExtra {
-        MenuBarView()
-          .environmentObject(store)
-          .onReceive(connectingAnimationPublisher) { _ in
-            connectingAnimationFrame = (connectingAnimationFrame + 1) % Self.animationFrameCount
-          }
-          .onReceive(store.$menuBarOpenRequested) { requested in
-            if requested {
-              StatusItemIntrospection.statusItem()?.button?.performClick(nil)
-              store.menuBarOpenRequested = false
-            }
-          }
-      } label: {
-        Label {
-          Text("Firezone")
-        } icon: {
-          Image(menuBarIconName)
-            .renderingMode(.template)
+    MenuBarExtra {
+      MenuBarView()
+        .environmentObject(store)
+        .onReceive(connectingAnimationPublisher) { _ in
+          connectingAnimationFrame = (connectingAnimationFrame + 1) % Self.animationFrameCount
         }
-      }
-      .menuBarExtraStyle(.menu)
-      .commands {
-        CommandGroup(replacing: .appTermination) {
-          Button(store.quitMenuTitle) {
-            store.quitApp()
+        .onReceive(store.$menuBarOpenRequested) { requested in
+          if requested {
+            StatusItemIntrospection.statusItem()?.button?.performClick(nil)
+            store.menuBarOpenRequested = false
           }
-          .keyboardShortcut("q")
         }
+    } label: {
+      Label {
+        Text("Firezone")
+      } icon: {
+        Image(menuBarIconName)
+          .renderingMode(.template)
       }
+    }
+    .menuBarExtraStyle(.menu)
+    .commands {
+      CommandGroup(replacing: .appTermination) {
+        Button(store.quitMenuTitle) {
+          store.quitApp()
+        }
+        .keyboardShortcut("q")
+      }
+    }
     #endif
   }
 
   #if os(macOS)
-    var menuBarIconName: String {
-      switch store.vpnStatus {
-      case .connecting, .reasserting:
-        return "MenuBarIconConnecting\(connectingAnimationFrame + 1)"
-      case .disconnecting:
-        return "MenuBarIconDisconnecting\(connectingAnimationFrame + 1)"
-      default:
-        return store.menuBarIconName
-      }
+  var menuBarIconName: String {
+    switch store.vpnStatus {
+    case .connecting, .reasserting:
+      return "MenuBarIconConnecting\(connectingAnimationFrame + 1)"
+    case .disconnecting:
+      return "MenuBarIconDisconnecting\(connectingAnimationFrame + 1)"
+    default:
+      return store.menuBarIconName
     }
+  }
 
-    /// Publisher that emits timer ticks only when VPN is in a transitional state
-    private var connectingAnimationPublisher: AnyPublisher<Date, Never> {
-      Timer.publish(every: 0.125, on: .main, in: .common)
-        .autoconnect()
-        .filter { [store] _ in
-          switch store.vpnStatus {
-          case .connecting, .disconnecting, .reasserting:
-            return true
-          default:
-            return false
-          }
+  /// Publisher that emits timer ticks only when VPN is in a transitional state
+  private var connectingAnimationPublisher: AnyPublisher<Date, Never> {
+    Timer.publish(every: 0.125, on: .main, in: .common)
+      .autoconnect()
+      .filter { [store] _ in
+        switch store.vpnStatus {
+        case .connecting, .disconnecting, .reasserting:
+          return true
+        default:
+          return false
         }
-        .eraseToAnyPublisher()
-    }
+      }
+      .eraseToAnyPublisher()
+  }
   #endif
 }
 
@@ -171,200 +171,200 @@ extension DeviceTrustValidationError {
 }
 
 #if os(macOS)
-  @MainActor
-  final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let softwareUpdateURL = URL(
-      string: "x-apple.systempreferences:com.apple.preferences.softwareupdate"
-    )!
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  private static let softwareUpdateURL = URL(
+    string: "x-apple.systempreferences:com.apple.preferences.softwareupdate"
+  )!
 
-    var store: Store?
+  var store: Store?
 
-    func applicationWillFinishLaunching(_ notification: Notification) {
-      // Enforce single instance BEFORE the app fully launches
-      enforceSingleInstance()
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    // Enforce single instance BEFORE the app fully launches
+    enforceSingleInstance()
+  }
+
+  func applicationDidFinishLaunching(_: Notification) {
+    if let store {
+      AppView.subscribeToGlobalEvents(store: store)
     }
 
-    func applicationDidFinishLaunching(_: Notification) {
-      if let store {
-        AppView.subscribeToGlobalEvents(store: store)
-      }
+    // SwiftUI will show the first window group, so close it on launch
+    _ = AppView.WindowDefinition.allCases.map { $0.window()?.close() }
 
-      // SwiftUI will show the first window group, so close it on launch
-      _ = AppView.WindowDefinition.allCases.map { $0.window()?.close() }
+    // Show alert for macOS 15.0.x which has issues with Network Extensions.
+    maybeShowOutdatedAlert()
+  }
 
-      // Show alert for macOS 15.0.x which has issues with Network Extensions.
-      maybeShowOutdatedAlert()
-    }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // Stopping is a request rather than an operation to wait on, so there is
+    // nothing left for the app to defer its termination for once it is made.
+    store?.requestStop()
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-      // Stopping is a request rather than an operation to wait on, so there is
-      // nothing left for the app to defer its termination for once it is made.
-      store?.requestStop()
+    return .terminateNow
+  }
 
-      return .terminateNow
-    }
+  func applicationWillTerminate(_ notification: Notification) {
+    Log.log("\(#function) - app is about to quit")
+  }
 
-    func applicationWillTerminate(_ notification: Notification) {
-      Log.log("\(#function) - app is about to quit")
-    }
+  private func enforceSingleInstance() {
+    // Get the actual bundle identifier from the running app
+    guard let bundleId = Bundle.main.bundleIdentifier else { return }
 
-    private func enforceSingleInstance() {
-      // Get the actual bundle identifier from the running app
-      guard let bundleId = Bundle.main.bundleIdentifier else { return }
+    let runningApps = NSRunningApplication.runningApplications(
+      withBundleIdentifier: bundleId
+    )
 
-      let runningApps = NSRunningApplication.runningApplications(
-        withBundleIdentifier: bundleId
-      )
+    guard runningApps.count > 1 else { return }
 
-      guard runningApps.count > 1 else { return }
-
-      for app in runningApps where app != NSRunningApplication.current {
-        Task { @MainActor in
-          let alert = NSAlert()
-          alert.messageText = "Another Firezone Instance Detected"
-          alert.informativeText = """
-            Another instance of Firezone is already running. \
-            Please quit the other instance from the menu bar to continue.
-
-            Location: \(app.bundleURL?.path ?? "Unknown")
-            """
-          alert.alertStyle = .warning
-          alert.addButton(withTitle: "OK")
-
-          _ = await MacOSAlert.show(alert)
-
-          // Exit this instance since we can't terminate the other one
-          NSApp.terminate(nil)
-        }
-      }
-    }
-
-    private func maybeShowOutdatedAlert() {
-      let osVersion = ProcessInfo.processInfo.operatingSystemVersion
-
-      guard osVersion.majorVersion == 15,
-        osVersion.minorVersion == 0
-      else {
-        return
-      }
-
+    for app in runningApps where app != NSRunningApplication.current {
       Task { @MainActor in
         let alert = NSAlert()
-        alert.messageText = "macOS Update Required"
-        alert.informativeText =
+        alert.messageText = "Another Firezone Instance Detected"
+        alert.informativeText = """
+          Another instance of Firezone is already running. \
+          Please quit the other instance from the menu bar to continue.
+
+          Location: \(app.bundleURL?.path ?? "Unknown")
           """
-          macOS 15.0 contains a known issue that can prevent Firezone and other VPN
-          apps from functioning correctly. It's highly recommended you upgrade to
-          macOS 15.1 or higher.
-          """
-        alert.addButton(withTitle: "Open System Preferences")
+        alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")
 
-        let response = await MacOSAlert.show(alert)
+        _ = await MacOSAlert.show(alert)
 
-        if response == .alertFirstButtonReturn {
-          await NSWorkspace.shared.openAsync(Self.softwareUpdateURL)
-        }
+        // Exit this instance since we can't terminate the other one
+        NSApp.terminate(nil)
       }
     }
   }
+
+  private func maybeShowOutdatedAlert() {
+    let osVersion = ProcessInfo.processInfo.operatingSystemVersion
+
+    guard osVersion.majorVersion == 15,
+      osVersion.minorVersion == 0
+    else {
+      return
+    }
+
+    Task { @MainActor in
+      let alert = NSAlert()
+      alert.messageText = "macOS Update Required"
+      alert.informativeText =
+        """
+        macOS 15.0 contains a known issue that can prevent Firezone and other VPN
+        apps from functioning correctly. It's highly recommended you upgrade to
+        macOS 15.1 or higher.
+        """
+      alert.addButton(withTitle: "Open System Preferences")
+      alert.addButton(withTitle: "OK")
+
+      let response = await MacOSAlert.show(alert)
+
+      if response == .alertFirstButtonReturn {
+        await NSWorkspace.shared.openAsync(Self.softwareUpdateURL)
+      }
+    }
+  }
+}
 #endif
 
 #if os(macOS)
-  @MainActor
-  func mainWindowScene(store: Store) -> some Scene {
-    WindowGroup(
-      "Welcome to Firezone",
-      id: AppView.WindowDefinition.main.identifier
-    ) {
-      AppView()
-        .environmentObject(store)
-    }
+@MainActor
+func mainWindowScene(store: Store) -> some Scene {
+  WindowGroup(
+    "Welcome to Firezone",
+    id: AppView.WindowDefinition.main.identifier
+  ) {
+    AppView()
+      .environmentObject(store)
   }
+}
 
-  @MainActor
-  func settingsScene(store: Store) -> some Scene {
-    Settings {
-      SettingsView(store: store)
-    }
+@MainActor
+func settingsScene(store: Store) -> some Scene {
+  Settings {
+    SettingsView(store: store)
   }
+}
 #endif
 
 #if os(macOS) && DEBUG
-  // The apps a `--mock-window` run launches, one per window it can name.
-  struct UITestMainApp: App {
-    @StateObject var store = uiTestStore()
+// The apps a `--mock-window` run launches, one per window it can name.
+struct UITestMainApp: App {
+  @StateObject var store = uiTestStore()
 
-    var body: some Scene {
-      mainWindowScene(store: store)
-      windowOpenerExtra(id: AppView.WindowDefinition.main.identifier)
-    }
+  var body: some Scene {
+    mainWindowScene(store: store)
+    windowOpenerExtra(id: AppView.WindowDefinition.main.identifier)
   }
+}
 
-  struct UITestSettingsApp: App {
-    @StateObject var store = uiTestStore()
+struct UITestSettingsApp: App {
+  @StateObject var store = uiTestStore()
 
-    var body: some Scene {
-      settingsScene(store: store)
-      MenuBarExtra {
-        EmptyView()
-      } label: {
-        SettingsOpener { openSettings in
-          Text("Firezone UI Test")
-            .onAppear { openSettings() }
-        }
-      }
-    }
-  }
-
-  struct UITestAboutApp: App {
-    init() {
-      NSApplication.applyMockPresentation()
-    }
-
-    var body: some Scene {
-      MenuBarExtra {
-        EmptyView()
-      } label: {
-        Text("Firezone UI Test")
-          .onAppear { NSApp.showAboutPanel() }
-      }
-    }
-  }
-
-  /// A menu bar scene whose one job is presenting the window scene beside it.
-  ///
-  /// XCUITest's launch presents no scene at all, and `openWindow` lives in a
-  /// view's environment, so opening a window takes a view that exists without
-  /// one: a menu bar item's label is built for the status bar at launch.
-  @MainActor
-  func windowOpenerExtra(id windowID: String) -> some Scene {
+  var body: some Scene {
+    settingsScene(store: store)
     MenuBarExtra {
       EmptyView()
     } label: {
-      WindowOpenerLabel(windowID: windowID)
+      SettingsOpener { openSettings in
+        Text("Firezone UI Test")
+          .onAppear { openSettings() }
+      }
     }
   }
+}
 
-  private struct WindowOpenerLabel: View {
-    @Environment(\.openWindow) private var openWindow
-
-    let windowID: String
-
-    var body: some View {
-      Text("Firezone UI Test")
-        .onAppear { openWindow(id: windowID) }
-    }
-  }
-
-  @MainActor
-  private func uiTestStore() -> Store {
+struct UITestAboutApp: App {
+  init() {
     NSApplication.applyMockPresentation()
-    installCertificateParser()
-
-    let store = Store.mockFromCommandLine() ?? Store()
-    Task { await store.start() }
-
-    return store
   }
+
+  var body: some Scene {
+    MenuBarExtra {
+      EmptyView()
+    } label: {
+      Text("Firezone UI Test")
+        .onAppear { NSApp.showAboutPanel() }
+    }
+  }
+}
+
+/// A menu bar scene whose one job is presenting the window scene beside it.
+///
+/// XCUITest's launch presents no scene at all, and `openWindow` lives in a
+/// view's environment, so opening a window takes a view that exists without
+/// one: a menu bar item's label is built for the status bar at launch.
+@MainActor
+func windowOpenerExtra(id windowID: String) -> some Scene {
+  MenuBarExtra {
+    EmptyView()
+  } label: {
+    WindowOpenerLabel(windowID: windowID)
+  }
+}
+
+private struct WindowOpenerLabel: View {
+  @Environment(\.openWindow) private var openWindow
+
+  let windowID: String
+
+  var body: some View {
+    Text("Firezone UI Test")
+      .onAppear { openWindow(id: windowID) }
+  }
+}
+
+@MainActor
+private func uiTestStore() -> Store {
+  NSApplication.applyMockPresentation()
+  installCertificateParser()
+
+  let store = Store.mockFromCommandLine() ?? Store()
+  Task { await store.start() }
+
+  return store
+}
 #endif

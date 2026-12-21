@@ -8,7 +8,7 @@ import Foundation
 import UserNotifications
 
 #if os(macOS)
-  import AppKit
+import AppKit
 #endif
 
 // SessionNotification helps with showing local notifications
@@ -64,36 +64,36 @@ public class SessionNotification: NSObject, SessionNotificationProtocol {
     ]
 
     #if os(macOS)
-      let ignoreVersionAction = UNNotificationAction(
-        identifier: UpdateNotification.dismissActionIdentifier,
-        title: "Ignore Version",
-        options: [])
+    let ignoreVersionAction = UNNotificationAction(
+      identifier: UpdateNotification.dismissActionIdentifier,
+      title: "Ignore Version",
+      options: [])
 
-      categories.insert(
-        UNNotificationCategory(
-          identifier: UpdateNotification.categoryIdentifier,
-          actions: [ignoreVersionAction],
-          intentIdentifiers: [],
-          options: []))
+    categories.insert(
+      UNNotificationCategory(
+        identifier: UpdateNotification.categoryIdentifier,
+        actions: [ignoreVersionAction],
+        intentIdentifiers: [],
+        options: []))
     #endif
 
     notificationCenter.setNotificationCategories(categories)
 
     #if os(macOS)
-      notificationCenter.requestAuthorization(options: [.sound, .badge, .alert]) { _, error in
-        guard let error = error else { return }
+    notificationCenter.requestAuthorization(options: [.sound, .badge, .alert]) { _, error in
+      guard let error = error else { return }
 
-        // If the user hasn't enabled notifications for Firezone, we may receive
-        // a notificationsNotAllowed error here. Don't log it.
-        if let unError = error as? UNError,
-          unError.code == .notificationsNotAllowed
-        {
-          return
-        }
-
-        // Log all other errors
-        Log.error(error)
+      // If the user hasn't enabled notifications for Firezone, we may receive
+      // a notificationsNotAllowed error here. Don't log it.
+      if let unError = error as? UNError,
+        unError.code == .notificationsNotAllowed
+      {
+        return
       }
+
+      // Log all other errors
+      Log.error(error)
+    }
     #endif
   }
 
@@ -182,31 +182,31 @@ public class SessionNotification: NSObject, SessionNotificationProtocol {
   }
 
   #if os(macOS)
-    @MainActor
-    public func showRestartRequiredAlertMacOS() {
-      MacOSAlert.showRestartRequiredAlert()
-    }
+  @MainActor
+  public func showRestartRequiredAlertMacOS() {
+    MacOSAlert.showRestartRequiredAlert()
+  }
 
-    public func showUpdateNotification(downloadURL: URL) {
-      let content = UNMutableNotificationContent()
-      content.title = "Update Firezone"
-      content.body = "New version available"
-      content.sound = .default
-      content.categoryIdentifier = UpdateNotification.categoryIdentifier
-      content.userInfo = [UpdateNotification.downloadURLKey: downloadURL.absoluteString]
+  public func showUpdateNotification(downloadURL: URL) {
+    let content = UNMutableNotificationContent()
+    content.title = "Update Firezone"
+    content.body = "New version available"
+    content.sound = .default
+    content.categoryIdentifier = UpdateNotification.categoryIdentifier
+    content.userInfo = [UpdateNotification.downloadURLKey: downloadURL.absoluteString]
 
-      let request = UNNotificationRequest(
-        identifier: UUID().uuidString,
-        content: content,
-        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
-      )
+    let request = UNNotificationRequest(
+      identifier: UUID().uuidString,
+      content: content,
+      trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+    )
 
-      notificationCenter.add(request) { error in
-        if let error = error {
-          Log.error(error)
-        }
+    notificationCenter.add(request) { error in
+      if let error = error {
+        Log.error(error)
       }
     }
+  }
   #endif
 }
 
@@ -228,41 +228,41 @@ extension SessionNotification: UNUserNotificationCenterDelegate {
     }
 
     #if os(macOS)
-      if categoryId == UpdateNotification.categoryIdentifier {
-        let userInfo = response.notification.request.content.userInfo
-        let downloadURL = (userInfo[UpdateNotification.downloadURLKey] as? String)
-          .flatMap { URL(string: $0) }
+    if categoryId == UpdateNotification.categoryIdentifier {
+      let userInfo = response.notification.request.content.userInfo
+      let downloadURL = (userInfo[UpdateNotification.downloadURLKey] as? String)
+        .flatMap { URL(string: $0) }
 
-        Task { @MainActor in
-          guard actionId == UpdateNotification.dismissActionIdentifier else {
-            if let downloadURL {
-              await NSWorkspace.shared.openAsync(downloadURL)
-            }
-            return
+      Task { @MainActor in
+        guard actionId == UpdateNotification.dismissActionIdentifier else {
+          if let downloadURL {
+            await NSWorkspace.shared.openAsync(downloadURL)
           }
+          return
+        }
 
-          // Don't notify them again for this version
-          if let version = UpdateNotification.getLastNotifiedVersion(userDefaults: userDefaults) {
-            UpdateNotification.setLastDismissedVersion(version: version, userDefaults: userDefaults)
-          }
+        // Don't notify them again for this version
+        if let version = UpdateNotification.getLastNotifiedVersion(userDefaults: userDefaults) {
+          UpdateNotification.setLastDismissedVersion(version: version, userDefaults: userDefaults)
         }
       }
+    }
     #endif
 
     completionHandler()
   }
 
   #if os(macOS)
-    nonisolated public func userNotificationCenter(
-      _ center: UNUserNotificationCenter,
-      willPresent notification: UNNotification,
-      withCompletionHandler completionHandler:
-        @escaping (
-          UNNotificationPresentationOptions
-        ) -> Void
-    ) {
-      // Show the notification even when the app is in the foreground
-      completionHandler([.badge, .banner, .sound])
-    }
+  nonisolated public func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler:
+      @escaping (
+        UNNotificationPresentationOptions
+      ) -> Void
+  ) {
+    // Show the notification even when the app is in the foreground
+    completionHandler([.badge, .banner, .sound])
+  }
   #endif
 }

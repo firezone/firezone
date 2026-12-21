@@ -156,9 +156,9 @@ public enum Telemetry {
       as? String ?? "unknown"
 
     #if os(iOS)
-      return "ios-client@\(version)"
+    return "ios-client@\(version)"
     #else
-      return "macos-client@\(version)"
+    return "macos-client@\(version)"
     #endif
   }
 }

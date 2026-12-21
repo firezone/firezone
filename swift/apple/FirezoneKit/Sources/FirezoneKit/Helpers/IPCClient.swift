@@ -314,18 +314,18 @@ public enum IPCClient {
     }
 
     #if os(macOS)
-      if [.disconnected, .disconnecting].contains(session.status) {
-        let options: [String: NSObject] = [
-          "cycleStart": true as NSObject
-        ]
+    if [.disconnected, .disconnecting].contains(session.status) {
+      let options: [String: NSObject] = [
+        "cycleStart": true as NSObject
+      ]
 
-        try session.startTunnel(options: options)
+      try session.startTunnel(options: options)
 
-        // Give the system some time to start the tunnel (100ms)
-        try await Task.sleep(nanoseconds: 100_000_000)
+      // Give the system some time to start the tunnel (100ms)
+      try await Task.sleep(nanoseconds: 100_000_000)
 
-        return true
-      }
+      return true
+    }
     #endif
 
     return false

@@ -10,9 +10,9 @@ import SwiftUI
 extension View {
   func actionVerbage() -> String {
     #if os(macOS)
-      return "clicking"
+    return "clicking"
     #else
-      return "tapping"
+    return "tapping"
     #endif
   }
 }
