@@ -18,8 +18,8 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
 
-      let old = agents.start()
-      let new = agents.start()
+      let old = agents.newClient()
+      let new = agents.newClient()
       #expect(agents.server.activeUserID == nil)
 
       await old.setActive(true)
@@ -36,8 +36,8 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
 
-      let old = agents.start()
-      let new = agents.start()
+      let old = agents.newClient()
+      let new = agents.newClient()
 
       await old.setActive(true)
       await old.setActive(false)
@@ -52,7 +52,7 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
 
-      let agent = agents.start()
+      let agent = agents.newClient()
       await agent.setActive(true)
       #expect(agents.server.activeUserID == getuid())
 
@@ -69,8 +69,8 @@
 
       let location = Token.Location(service: "test", keychain: FakeKeychain())
       try Token("the-token")?.save(to: location)
-      let signedIn = agents.start(location: location)
-      let signedOut = agents.start()
+      let signedIn = agents.newClient(location: location)
+      let signedOut = agents.newClient()
       await signedOut.setActive(true)
       #expect(try agents.server.activeToken() == nil)
 
