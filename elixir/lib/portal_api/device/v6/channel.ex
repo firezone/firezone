@@ -243,7 +243,7 @@ defmodule PortalAPI.Device.V6.Channel do
        },
        local_ice_credentials: payload.client_ice_credentials,
        remote_ice_credentials: payload.gateway_ice_credentials,
-       connection: connection(payload.use_iceless, :controlling),
+       connection: connection(payload.use_iceless, payload.measure_path_mtu, :controlling),
        flow_logs_ingest_token: payload.flow_logs_ingest_token
      }}
   end
@@ -264,7 +264,7 @@ defmodule PortalAPI.Device.V6.Channel do
        target: %{type: :device, pool_id: payload.resource_id},
        local_ice_credentials: payload.local_ice_credentials,
        remote_ice_credentials: payload.remote_ice_credentials,
-       connection: connection(payload.use_iceless, payload.ice_role),
+       connection: connection(payload.use_iceless, payload.measure_path_mtu, payload.ice_role),
        flow_logs_ingest_token: payload.flow_logs_ingest_token
      }}
   end
@@ -613,7 +613,7 @@ defmodule PortalAPI.Device.V6.Channel do
       target: target(request.resource),
       local_ice_credentials: request.ice_credentials.receiver,
       remote_ice_credentials: request.ice_credentials.initiator,
-      connection: connection(use_iceless, :controlled),
+      connection: connection(use_iceless, measure_path_mtu, :controlled),
       expires_at: request.expires_at && DateTime.to_unix(request.expires_at, :second),
       flow_logs_ingest_token: request.responder_token
     }
@@ -715,8 +715,10 @@ defmodule PortalAPI.Device.V6.Channel do
     %{type: :resource, resource: Views.Resource.render(resource)}
   end
 
-  defp connection(true, _ice_role), do: %{type: :frostlink}
-  defp connection(_use_iceless, ice_role), do: %{type: :ice, role: ice_role}
+  defp connection(true, measure_path_mtu, _ice_role),
+    do: %{type: :frostlink, measure_path_mtu: measure_path_mtu}
+
+  defp connection(_use_iceless, _measure_path_mtu, ice_role), do: %{type: :ice, role: ice_role}
 
   defp device_ip(nil), do: %{}
 

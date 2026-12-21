@@ -52,6 +52,16 @@ defmodule PortalAPI.Device.V6.SocketTest do
       refute socket.assigns.iceless_capable
     end
 
+    test "keeps whether the device surveys the path MTU", %{encoded_token: encoded_token} do
+      range = %{"proto_min" => "5", "proto_max" => "7"}
+
+      assert {:ok, socket} = connect_device(encoded_token, Map.put(range, "path_mtu", "true"))
+      assert socket.assigns.path_mtu_capable
+
+      assert {:ok, socket} = connect_device(encoded_token, range)
+      refute socket.assigns.path_mtu_capable
+    end
+
     test "checks the token before the range" do
       assert connect_device("invalid", %{}) == {:error, :invalid_token}
     end

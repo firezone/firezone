@@ -513,10 +513,34 @@ defmodule PortalAPI.Device.ChannelTest do
         client_ice_credentials: %{},
         gateway_ice_credentials: %{},
         use_iceless: false,
+        measure_path_mtu: false,
         flow_logs_ingest_token: "token"
       }
 
       assert {"access_granted", %{target: %{site_id: ^site_id}}} =
+               PortalAPI.Device.V6.Channel.encode("authorization_created", payload, %{
+                 name: "gw",
+                 slug: "gw"
+               })
+    end
+
+    test "tells a frostlink connection whether to survey the path MTU" do
+      payload = %{
+        gateway_id: Ecto.UUID.generate(),
+        gateway_public_key: "key",
+        gateway_ipv4: "100.64.0.1",
+        gateway_ipv6: "fd00::1",
+        preshared_key: "psk",
+        resource_id: Ecto.UUID.generate(),
+        site_id: Ecto.UUID.generate(),
+        client_ice_credentials: %{},
+        gateway_ice_credentials: %{},
+        use_iceless: true,
+        measure_path_mtu: true,
+        flow_logs_ingest_token: "token"
+      }
+
+      assert {"access_granted", %{connection: %{type: :frostlink, measure_path_mtu: true}}} =
                PortalAPI.Device.V6.Channel.encode("authorization_created", payload, %{
                  name: "gw",
                  slug: "gw"
