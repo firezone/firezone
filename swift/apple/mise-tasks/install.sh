@@ -37,6 +37,7 @@ if [ ! -d "$PRODUCTS_DIR/Firezone.app" ]; then
 fi
 
 echo "Copying app from $PRODUCTS_DIR to /Applications..."
+sudo rm -rf /Applications/Firezone.app
 sudo cp -R "$PRODUCTS_DIR/Firezone.app" /Applications/
 
 echo "Launching Firezone..."
