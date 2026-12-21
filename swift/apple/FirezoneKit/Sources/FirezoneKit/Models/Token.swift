@@ -27,6 +27,8 @@ public struct Token: CustomStringConvertible, Sendable {
     ]
   }
 
+  private static let keychain = SecurityKeychain()
+
   private var data: Data
   public var signInSettings: SignInSettings?
 
@@ -52,10 +54,10 @@ public struct Token: CustomStringConvertible, Sendable {
   }
 
   public static func delete() throws {
-    guard let tokenRef = Keychain.search(query: query)
+    guard let tokenRef = keychain.search(query: query)
     else { return }
 
-    try Keychain.delete(persistentRef: tokenRef)
+    try keychain.delete(persistentRef: tokenRef)
   }
 
   // Upsert token to Keychain
@@ -68,13 +70,13 @@ public struct Token: CustomStringConvertible, Sendable {
       kSecAttrGeneric: metadata ?? Data(),
     ]
 
-    if let existingRef = Keychain.search(query: Token.query) {
+    if let existingRef = Token.keychain.search(query: Token.query) {
       let updateQuery = Token.query.merging([
         kSecClass: kSecClassGenericPassword
       ]) { (_, new) in new }
 
       do {
-        try Keychain.update(
+        try Token.keychain.update(
           query: updateQuery,
           attributesToUpdate: attributes
         )
@@ -83,7 +85,7 @@ public struct Token: CustomStringConvertible, Sendable {
         // If update fails due to permissions (item owned by different code signature),
         // delete the old item and add a fresh one
         if case .appleSecError("SecItemUpdate", errSecWrPerm) = error {
-          try Keychain.delete(persistentRef: existingRef)
+          try Token.keychain.delete(persistentRef: existingRef)
         } else {
           throw error
         }
@@ -93,15 +95,15 @@ public struct Token: CustomStringConvertible, Sendable {
     let query = Token.query.merging(attributes) { (_, new) in new }
       .merging([kSecClass: kSecClassGenericPassword]) { (_, new) in new }
 
-    try Keychain.add(query: query)
+    try Token.keychain.add(query: query)
   }
 
   // Attempt to load token from Keychain
   public static func load() throws -> Token? {
 
-    guard let tokenRef = Keychain.search(query: query)
+    guard let tokenRef = keychain.search(query: query)
     else { return nil }
 
-    return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
+    return try Token(keychainAttributes: keychain.loadAttributes(persistentRef: tokenRef))
   }
 }
