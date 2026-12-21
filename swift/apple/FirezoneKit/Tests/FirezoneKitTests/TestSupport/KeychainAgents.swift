@@ -9,16 +9,37 @@
 
   @testable import FirezoneKit
 
-  /// A started agent connected to `listener`, serving the token in `location`.
+  /// A keychain agent server and the agents connected to it.
   @MainActor
-  func startKeychainAgent(
-    on listener: NSXPCListener,
-    location: Token.Location = Token.Location(service: "test", keychain: FakeKeychain())
-  ) -> KeychainAgentClient {
-    let agent = KeychainAgentClient(
-      tokens: UserKeychainService(location: location), isActive: false
-    ) { NSXPCConnection(listenerEndpoint: listener.endpoint) }
-    agent.start()
-    return agent
+  final class KeychainAgents {
+    let server: KeychainAgentServer
+    private let listener = NSXPCListener.anonymous()
+    private var started: [KeychainAgentClient] = []
+
+    init(
+      someoneIsOnConsole: @escaping @Sendable () -> Bool = {
+        KeychainAgentServer.someoneIsOnConsole()
+      }
+    ) {
+      server = KeychainAgentServer(listener: listener, someoneIsOnConsole: someoneIsOnConsole)
+    }
+
+    /// Starts an agent serving the token in `location`.
+    func start(
+      location: Token.Location = Token.Location(service: "test", keychain: FakeKeychain())
+    ) -> KeychainAgentClient {
+      let listener = self.listener
+      let agent = KeychainAgentClient(
+        tokens: UserKeychainService(location: location), isActive: false
+      ) { NSXPCConnection(listenerEndpoint: listener.endpoint) }
+      agent.start()
+      started.append(agent)
+      return agent
+    }
+
+    func stop() {
+      for agent in started { agent.stop() }
+      listener.invalidate()
+    }
   }
 #endif
