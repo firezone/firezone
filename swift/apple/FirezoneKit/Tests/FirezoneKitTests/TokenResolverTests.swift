@@ -19,9 +19,9 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
       let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
+        keychainAgents: agents.server, machineToken: try keychain(token: "machine"))
 
-      let agent = try agents.newClient(location: userKeychain(token: "user"))
+      let agent = try agents.newClient(location: keychain(token: "user"))
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
@@ -34,7 +34,7 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
       let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
+        keychainAgents: agents.server, machineToken: try keychain(token: "machine"))
 
       let agent = agents.newClient()
       await agent.setActive(true)
@@ -49,11 +49,11 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
       let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
+        keychainAgents: agents.server, machineToken: try keychain(token: "machine"))
 
-      let keychain = FakeKeychain()
-      keychain.failLoading(with: errSecInteractionNotAllowed)
-      let location = Token.Location(service: "test", keychain: keychain)
+      let failing = FakeKeychain()
+      failing.failLoading(with: errSecInteractionNotAllowed)
+      let location = Token.Location(service: "test", keychain: failing)
       let agent = agents.newClient(location: location)
       await agent.setActive(true)
 
@@ -61,11 +61,11 @@
     }
 
     @Test("Without anyone on the console, the machine token is used without waiting")
-    func nobodyOnConsole() {
+    func nobodyOnConsole() throws {
       let agents = KeychainAgents(someoneIsOnConsole: { false })
       defer { agents.stop() }
       let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
+        keychainAgents: agents.server, machineToken: try keychain(token: "machine"))
 
       var resolved: (Token, TokenResolver.Source)?
       let elapsed = ContinuousClock().measure { resolved = resolver.resolve() }
@@ -78,8 +78,27 @@
     func provisionedToken() throws {
       let agents = KeychainAgents(someoneIsOnConsole: { false })
       defer { agents.stop() }
+
+      // The item `security add-generic-password -l <label> -a <account> -s <service>
+      // -D <description> -w <token>` writes.
+      #if DEBUG
+        let (label, account, description) =
+          ("Firezone token (debug)", "1 (debug)", "Firezone access token (debug)")
+      #else
+        let (label, account, description) = ("Firezone token", "1", "Firezone access token")
+      #endif
+      let item: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword,
+        kSecAttrLabel: label,
+        kSecAttrAccount: account,
+        kSecAttrService: "test",
+        kSecAttrDescription: description,
+        kSecValueData: Data("provisioned".utf8),
+      ]
+      let keychain = FakeKeychain()
+      _ = keychain.add(item as CFDictionary, nil)
       let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: SystemKeychain(token: "provisioned").location)
+        keychainAgents: agents.server, machineToken: .system(service: "test", keychain: keychain))
 
       let (token, source) = try #require(resolver.resolve())
 
@@ -92,29 +111,29 @@
     func deleteUserToken() async throws {
       let agents = KeychainAgents()
       defer { agents.stop() }
-      let keychain = SystemKeychain(token: "machine")
-      let resolver = TokenResolver(keychainAgents: agents.server, machineToken: keychain.location)
+      let machine = try keychain(token: "machine")
+      let resolver = TokenResolver(keychainAgents: agents.server, machineToken: machine)
 
-      let agent = try agents.newClient(location: userKeychain(token: "user"))
+      let agent = try agents.newClient(location: keychain(token: "user"))
       await agent.setActive(true)
 
       resolver.delete(from: .user(getuid()), rejected: true)
-      #expect(keychain.hasToken)
+      #expect(try Token.load(from: machine) != nil)
       #expect(resolver.resolve()?.1 == .machine)
     }
 
     @Test("The machine token is deleted only once rejected")
-    func deleteMachineToken() {
+    func deleteMachineToken() throws {
       let agents = KeychainAgents()
       defer { agents.stop() }
-      let keychain = SystemKeychain(token: "machine")
-      let resolver = TokenResolver(keychainAgents: agents.server, machineToken: keychain.location)
+      let machine = try keychain(token: "machine")
+      let resolver = TokenResolver(keychainAgents: agents.server, machineToken: machine)
 
       resolver.delete(from: .machine, rejected: false)
-      #expect(keychain.hasToken)
+      #expect(try Token.load(from: machine) != nil)
 
       resolver.delete(from: .machine, rejected: true)
-      #expect(!keychain.hasToken)
+      #expect(try Token.load(from: machine) == nil)
     }
 
     @Test("Without any token, there is nothing to resolve")
@@ -122,7 +141,7 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
       let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: SystemKeychain(token: nil).location)
+        keychainAgents: agents.server, machineToken: try keychain(token: nil))
 
       let agent = agents.newClient()
       await agent.setActive(true)
@@ -131,41 +150,10 @@
     }
   }
 
-  /// A user's keychain holding `token`.
-  private func userKeychain(token: String) throws -> Token.Location {
+  /// A keychain holding `token`.
+  private func keychain(token: String?) throws -> Token.Location {
     let location = Token.Location(service: "test", keychain: FakeKeychain())
-    try Token(token)?.save(to: location)
+    if let token { try Token(token)?.save(to: location) }
     return location
-  }
-
-  /// The System keychain, holding the item a provisioning script writes with
-  /// `security add-generic-password -l <label> -a <account> -s <service> -D <description>
-  /// -w <token>`.
-  private struct SystemKeychain {
-    static let service = "test.app-group"
-    private let keychain = FakeKeychain()
-
-    init(token: String?) {
-      guard let token else { return }
-      #if DEBUG
-        let (label, account, description) =
-          ("Firezone token (debug)", "1 (debug)", "Firezone access token (debug)")
-      #else
-        let (label, account, description) = ("Firezone token", "1", "Firezone access token")
-      #endif
-      let item: [CFString: Any] = [
-        kSecClass: kSecClassGenericPassword,
-        kSecAttrLabel: label,
-        kSecAttrAccount: account,
-        kSecAttrService: Self.service,
-        kSecAttrDescription: description,
-        kSecValueData: Data(token.utf8),
-      ]
-      _ = keychain.add(item as CFDictionary, nil)
-    }
-
-    var location: Token.Location { .system(service: Self.service, keychain: keychain) }
-
-    var hasToken: Bool { (try? Token.load(from: location)) != nil }
   }
 #endif
