@@ -276,7 +276,7 @@
 
     private func report(then done: @escaping @Sendable () -> Void = {}) {
       guard
-        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ _ in done() })
+        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ @Sendable _ in done() })
           as? any KeychainAgentXPC
       else { return done() }
       let active = isActive
