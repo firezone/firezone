@@ -40,10 +40,10 @@ defmodule PortalAPI.Protocol.Authorizations do
       )
       |> Durability.arm_authorization(request[:policy_authorization])
 
-    use_path_mtu =
+    measure_path_mtu =
       request[:initiator_path_mtu_capable] == true and socket.assigns.path_mtu_capable == true
 
-    {iceless_feature_enabled and initiator_capable and receiver_capable, use_path_mtu, socket}
+    {iceless_feature_enabled and initiator_capable and receiver_capable, measure_path_mtu, socket}
   end
 
   @doc """

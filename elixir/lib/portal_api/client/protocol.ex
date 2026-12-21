@@ -311,7 +311,7 @@ defmodule PortalAPI.Client.Protocol do
     initiator = request.initiator
     client = socket.assigns.client
 
-    {use_iceless, use_path_mtu, socket} =
+    {use_iceless, measure_path_mtu, socket} =
       Authorizations.accept(socket, client, socket.assigns.subject.account, request)
 
     payload =
@@ -329,7 +329,7 @@ defmodule PortalAPI.Client.Protocol do
         resource: Views.Resource.render(request.resource, client, protocol_version(socket)),
         flow_logs_ingest_token: request.responder_token,
         use_iceless: use_iceless,
-        use_path_mtu: use_path_mtu
+        measure_path_mtu: measure_path_mtu
       }
       |> maybe_put_expires_at(request.expires_at)
 
@@ -343,7 +343,7 @@ defmodule PortalAPI.Client.Protocol do
       preshared_key: request.preshared_key,
       ice_credentials: request.ice_credentials,
       use_iceless: use_iceless,
-      use_path_mtu: use_path_mtu
+      measure_path_mtu: measure_path_mtu
     })
 
     {:noreply, socket}
@@ -3102,7 +3102,7 @@ defmodule PortalAPI.Client.Protocol do
             gateway_ipv6: gateway.ipv6,
             gateway_ice_credentials: gateway.ice_credentials.receiver,
             use_iceless: gateway.use_iceless,
-            use_path_mtu: gateway.use_path_mtu,
+            measure_path_mtu: gateway.measure_path_mtu,
             flow_logs_ingest_token: initiator_token
           }
           |> put_site_id(gateway.site_id, socket.assigns.client)
@@ -3133,7 +3133,7 @@ defmodule PortalAPI.Client.Protocol do
         initiator_payload =
           initiator_payload
           |> Map.put(:use_iceless, reply.use_iceless)
-          |> Map.put(:use_path_mtu, reply.use_path_mtu)
+          |> Map.put(:measure_path_mtu, reply.measure_path_mtu)
           |> Map.put(:client_name, reply.name)
           |> Map.put(:client_slug, reply.slug)
 

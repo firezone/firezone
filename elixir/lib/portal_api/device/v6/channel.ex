@@ -146,14 +146,14 @@ defmodule PortalAPI.Device.V6.Channel do
     case decode_ref(socket, signed_ref) do
       {:ok,
        {initiator_pid, ref, rid_bytes, site_id, preshared_key, ice_credentials, use_iceless,
-        use_path_mtu}} ->
+        measure_path_mtu}} ->
         Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
           resource_id: Ecto.UUID.load!(rid_bytes),
           site_id: site_id && Ecto.UUID.load!(site_id),
           preshared_key: preshared_key,
           ice_credentials: ice_credentials,
           use_iceless: use_iceless,
-          use_path_mtu: use_path_mtu
+          measure_path_mtu: measure_path_mtu
         })
 
         {:reply, :ok, socket}
@@ -590,14 +590,14 @@ defmodule PortalAPI.Device.V6.Channel do
     initiator = request.initiator
     device = socket.assigns.client
 
-    {use_iceless, use_path_mtu, socket} =
+    {use_iceless, measure_path_mtu, socket} =
       Authorizations.accept(socket, device, socket.assigns.subject.account, request)
 
     site_id = request.resource.site && request.resource.site.id
 
     ref_tuple =
       {initiator_pid, ref, request.resource.id, site_id, request.preshared_key,
-       request.ice_credentials, use_iceless, use_path_mtu}
+       request.ice_credentials, use_iceless, measure_path_mtu}
 
     payload = %{
       ref: encode_ref(socket, ref_tuple),

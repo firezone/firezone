@@ -146,7 +146,7 @@ defmodule PortalAPI.Client.ChannelTest do
       preshared_key: request.preshared_key,
       ice_credentials: request.ice_credentials,
       use_iceless: false,
-      use_path_mtu: false
+      measure_path_mtu: false
     }
   end
 
@@ -5379,7 +5379,7 @@ defmodule PortalAPI.Client.ChannelTest do
            preshared_key: preshared_key,
            ice_credentials: ice_credentials,
            use_iceless: false,
-           use_path_mtu: false
+           measure_path_mtu: false
          }}
       )
 
@@ -7452,8 +7452,15 @@ defmodule PortalAPI.Client.ChannelTest do
         "ipv4" => Portal.Types.INET.to_string(target_client.ipv4)
       })
 
-      assert_push "client_device_access_authorized", %{ice_role: :controlled, use_path_mtu: true}
-      assert_push "client_device_access_authorized", %{ice_role: :controlling, use_path_mtu: true}
+      assert_push "client_device_access_authorized", %{
+        ice_role: :controlled,
+        measure_path_mtu: true
+      }
+
+      assert_push "client_device_access_authorized", %{
+        ice_role: :controlling,
+        measure_path_mtu: true
+      }
     end
 
     test "sends authorized when target ipv6 is found in presence", %{
@@ -8481,7 +8488,7 @@ defmodule PortalAPI.Client.ChannelTest do
         {:authorized, ref,
          %{
            use_iceless: false,
-           use_path_mtu: false,
+           measure_path_mtu: false,
            name: target_client_name,
            slug: target_client_slug
          }}
@@ -8550,7 +8557,7 @@ defmodule PortalAPI.Client.ChannelTest do
            preshared_key: "PSK",
            ice_credentials: %{},
            use_iceless: false,
-           use_path_mtu: false
+           measure_path_mtu: false
          }}
       )
 
@@ -8675,7 +8682,7 @@ defmodule PortalAPI.Client.ChannelTest do
         {:authorized, ref,
          %{
            use_iceless: false,
-           use_path_mtu: false,
+           measure_path_mtu: false,
            name: target_client.name,
            slug: target_client.slug
          }}
@@ -8734,7 +8741,7 @@ defmodule PortalAPI.Client.ChannelTest do
         {:authorized, ref,
          %{
            use_iceless: false,
-           use_path_mtu: false,
+           measure_path_mtu: false,
            name: target_client.name,
            slug: target_client.slug
          }}

@@ -4434,13 +4434,18 @@ defmodule PortalAPI.Gateway.ChannelTest do
            }}
         )
 
-        assert_push "authorize_flow", %{ref: ref, use_iceless: false, use_path_mtu: use_path_mtu}
-        assert use_path_mtu == initiator_capable
+        assert_push "authorize_flow", %{
+          ref: ref,
+          use_iceless: false,
+          measure_path_mtu: measure_path_mtu
+        }
+
+        assert measure_path_mtu == initiator_capable
 
         push_ref = push(socket, "flow_authorized", %{"ref" => ref})
         assert_reply push_ref, :ok
 
-        assert_receive {:authorized, ^socket_ref, %{use_path_mtu: ^initiator_capable}}
+        assert_receive {:authorized, ^socket_ref, %{measure_path_mtu: ^initiator_capable}}
       end
     end
 
