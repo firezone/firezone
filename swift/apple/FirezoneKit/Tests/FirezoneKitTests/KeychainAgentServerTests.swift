@@ -60,6 +60,17 @@
       try await waitUntil { agents.server.activeUserID == nil }
     }
 
+    @Test("An agent survives the extension being gone")
+    func extensionGone() async {
+      let agents = KeychainAgents()
+      agents.stop()
+
+      let agent = agents.newClient()
+      defer { agent.stop() }
+
+      await agent.setActive(true)
+    }
+
     @Test("The token comes from the agent on the console")
     func activeToken() async throws {
       let agents = KeychainAgents()
