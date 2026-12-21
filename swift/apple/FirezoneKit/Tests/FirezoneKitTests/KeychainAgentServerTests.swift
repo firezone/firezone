@@ -15,83 +15,67 @@
   struct KeychainAgentServerTests {
     @Test("A new session that becomes active before the old one resigns stays active")
     func activeBeforeResign() async throws {
-      let listener = NSXPCListener.anonymous()
-      let server = KeychainAgentServer(listener: listener)
+      let agents = KeychainAgents()
+      defer { agents.stop() }
 
-      let old = startKeychainAgent(on: listener)
-      let new = startKeychainAgent(on: listener)
-      defer {
-        old.stop()
-        new.stop()
-        listener.invalidate()
-      }
-      #expect(server.activeUserID == nil)
+      let old = agents.start()
+      let new = agents.start()
+      #expect(agents.server.activeUserID == nil)
 
       await old.setActive(true)
       await new.setActive(true)
       await old.setActive(false)
-      #expect(server.activeUserID == getuid())
+      #expect(agents.server.activeUserID == getuid())
 
       await new.setActive(false)
-      #expect(server.activeUserID == nil)
+      #expect(agents.server.activeUserID == nil)
     }
 
     @Test("A new session that becomes active after the old one resigns is active")
     func resignBeforeActive() async throws {
-      let listener = NSXPCListener.anonymous()
-      let server = KeychainAgentServer(listener: listener)
+      let agents = KeychainAgents()
+      defer { agents.stop() }
 
-      let old = startKeychainAgent(on: listener)
-      let new = startKeychainAgent(on: listener)
-      defer {
-        old.stop()
-        new.stop()
-        listener.invalidate()
-      }
+      let old = agents.start()
+      let new = agents.start()
 
       await old.setActive(true)
       await old.setActive(false)
-      #expect(server.activeUserID == nil)
+      #expect(agents.server.activeUserID == nil)
 
       await new.setActive(true)
-      #expect(server.activeUserID == getuid())
+      #expect(agents.server.activeUserID == getuid())
     }
 
     @Test("An agent that disconnects is no longer active")
     func disconnect() async throws {
-      let listener = NSXPCListener.anonymous()
-      let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
+      let agents = KeychainAgents()
+      defer { agents.stop() }
 
-      let agent = startKeychainAgent(on: listener)
+      let agent = agents.start()
       await agent.setActive(true)
-      #expect(server.activeUserID == getuid())
+      #expect(agents.server.activeUserID == getuid())
 
       agent.stop()
-      try await waitUntil { server.activeUserID == nil }
+      try await waitUntil { agents.server.activeUserID == nil }
     }
 
     @Test("The token comes from the agent on the console")
     func activeToken() async throws {
-      let listener = NSXPCListener.anonymous()
-      let server = KeychainAgentServer(listener: listener)
+      let agents = KeychainAgents()
+      defer { agents.stop() }
 
-      #expect(throws: KeychainAgentError.self) { try server.activeToken() }
+      #expect(throws: KeychainAgentError.self) { try agents.server.activeToken() }
 
       let location = Token.Location(service: "test", keychain: FakeKeychain())
       try Token("the-token")?.save(to: location)
-      let signedIn = startKeychainAgent(on: listener, location: location)
-      let signedOut = startKeychainAgent(on: listener)
-      defer {
-        signedIn.stop()
-        signedOut.stop()
-        listener.invalidate()
-      }
+      let signedIn = agents.start(location: location)
+      let signedOut = agents.start()
       await signedOut.setActive(true)
-      #expect(try server.activeToken() == nil)
+      #expect(try agents.server.activeToken() == nil)
 
       await signedIn.setActive(true)
-      #expect(try server.activeToken()?.token.description == "the-token")
+      #expect(try agents.server.activeToken()?.token.description == "the-token")
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
