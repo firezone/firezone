@@ -21,15 +21,13 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
-      let agent = try KeychainAgentClient.started(
-        on: listener, location: userKeychain(token: "user"))
+      let agent = try startKeychainAgent(on: listener, location: userKeychain(token: "user"))
+      defer { agent.stop() }
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
       #expect(resolved?.0.description == "user")
       #expect(resolved?.1 == .user(getuid()))
-
-      agent.stop()
     }
 
     @Test("Without a token of the user on the console, the machine token is used")
@@ -40,13 +38,12 @@
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
       let agent = startKeychainAgent(on: listener)
+      defer { agent.stop() }
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
       #expect(resolved?.0.description == "machine")
       #expect(resolved?.1 == .machine)
-
-      agent.stop()
     }
 
     @Test("When the user's keychain fails, the machine token is used")
@@ -60,11 +57,10 @@
       keychain.failLoading(with: errSecInteractionNotAllowed)
       let location = Token.Location(service: "test", keychain: keychain)
       let agent = startKeychainAgent(on: listener, location: location)
+      defer { agent.stop() }
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == .machine)
-
-      agent.stop()
     }
 
     @Test("Without anyone on the console, the machine token is used without waiting")
@@ -103,15 +99,13 @@
       let keychain = SystemKeychain(token: "machine")
       let resolver = keychain.resolver(server)
 
-      let agent = try KeychainAgentClient.started(
-        on: listener, location: userKeychain(token: "user"))
+      let agent = try startKeychainAgent(on: listener, location: userKeychain(token: "user"))
+      defer { agent.stop() }
       await agent.setActive(true)
 
       resolver.delete(from: .user(getuid()), rejected: true)
       #expect(keychain.hasToken)
       #expect(resolver.resolve()?.1 == .machine)
-
-      agent.stop()
     }
 
     @Test("The machine token is deleted only once rejected")
@@ -137,11 +131,10 @@
       let resolver = SystemKeychain(token: nil).resolver(server)
 
       let agent = startKeychainAgent(on: listener)
+      defer { agent.stop() }
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == nil)
-
-      agent.stop()
     }
   }
 
