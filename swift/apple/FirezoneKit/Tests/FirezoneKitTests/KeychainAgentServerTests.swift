@@ -21,6 +21,10 @@
 
       let old = startKeychainAgent(on: listener)
       let new = startKeychainAgent(on: listener)
+      defer {
+        old.stop()
+        new.stop()
+      }
       #expect(server.activeUserID == nil)
 
       await old.setActive(true)
@@ -30,9 +34,6 @@
 
       await new.setActive(false)
       #expect(server.activeUserID == nil)
-
-      old.stop()
-      new.stop()
     }
 
     @Test("A new session that becomes active after the old one resigns is active")
@@ -43,6 +44,10 @@
 
       let old = startKeychainAgent(on: listener)
       let new = startKeychainAgent(on: listener)
+      defer {
+        old.stop()
+        new.stop()
+      }
 
       await old.setActive(true)
       await old.setActive(false)
@@ -50,9 +55,6 @@
 
       await new.setActive(true)
       #expect(server.activeUserID == getuid())
-
-      old.stop()
-      new.stop()
     }
 
     @Test("An agent that disconnects is no longer active")
@@ -81,14 +83,15 @@
       try Token("the-token")?.save(to: location)
       let signedIn = startKeychainAgent(on: listener, location: location)
       let signedOut = startKeychainAgent(on: listener)
+      defer {
+        signedIn.stop()
+        signedOut.stop()
+      }
       await signedOut.setActive(true)
       #expect(try server.activeToken() == nil)
 
       await signedIn.setActive(true)
       #expect(try server.activeToken()?.token.description == "the-token")
-
-      signedIn.stop()
-      signedOut.stop()
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
