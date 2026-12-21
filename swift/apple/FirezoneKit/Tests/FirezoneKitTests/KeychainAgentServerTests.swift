@@ -76,7 +76,9 @@
 
       #expect(throws: KeychainAgentError.self) { try server.activeToken() }
 
-      let signedIn = connect(to: listener, token: Token("the-token"))
+      let location = Token.Location(service: "test", keychain: FakeKeychain())
+      try Token("the-token")?.save(to: location)
+      let signedIn = connect(to: listener, location: location)
       let signedOut = connect(to: listener)
       try await setActive(true, on: signedOut)
       #expect(try server.activeToken() == nil)

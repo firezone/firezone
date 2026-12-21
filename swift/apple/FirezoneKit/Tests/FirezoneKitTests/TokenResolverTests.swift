@@ -20,7 +20,7 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
-      let agent = connect(to: listener, token: Token("user"))
+      let agent = try connect(to: listener, location: userKeychain(token: "user"))
       try await setActive(true, on: agent)
 
       let resolved = resolver.resolve()
@@ -54,7 +54,10 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
-      let agent = connect(to: listener, token: Token("user"), failing: true)
+      let keychain = FakeKeychain()
+      keychain.failLoading(with: errSecInteractionNotAllowed)
+      let location = Token.Location(service: "test", keychain: keychain)
+      let agent = connect(to: listener, location: location)
       try await setActive(true, on: agent)
 
       #expect(resolver.resolve()?.1 == .machine)
@@ -98,7 +101,7 @@
       let keychain = SystemKeychain(token: "machine")
       let resolver = keychain.resolver(server)
 
-      let agent = connect(to: listener, token: Token("user"))
+      let agent = try connect(to: listener, location: userKeychain(token: "user"))
       try await setActive(true, on: agent)
 
       resolver.delete(from: .user(getuid()), rejected: true)
@@ -137,6 +140,13 @@
 
       agent.invalidate()
     }
+  }
+
+  /// A user's keychain holding `token`.
+  private func userKeychain(token: String) throws -> Token.Location {
+    let location = Token.Location(service: "test", keychain: FakeKeychain())
+    try Token(token)?.save(to: location)
+    return location
   }
 
   /// The System keychain, holding the item a provisioning script writes with

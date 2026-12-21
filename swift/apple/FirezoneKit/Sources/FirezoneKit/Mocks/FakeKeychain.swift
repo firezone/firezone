@@ -16,12 +16,18 @@
     private let lock = NSLock()
     private var items: [[String: Any]] = []
     private var addStatus = errSecSuccess
+    private var copyMatchingStatus = errSecSuccess
 
     var isEmpty: Bool { lock.withLock { items.isEmpty } }
 
     /// Makes every following add fail with `status`.
     func failAdding(with status: OSStatus) {
       lock.withLock { addStatus = status }
+    }
+
+    /// Makes every following load fail with `status`.
+    func failLoading(with status: OSStatus) {
+      lock.withLock { copyMatchingStatus = status }
     }
 
     func add(_ attributes: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
@@ -38,6 +44,7 @@
     ) -> OSStatus {
       let query = query as? [String: Any] ?? [:]
       return lock.withLock {
+        guard copyMatchingStatus == errSecSuccess else { return copyMatchingStatus }
         guard let item = items.first(where: { Self.matches($0, query) }) else {
           return errSecItemNotFound
         }

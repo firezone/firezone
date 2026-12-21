@@ -205,6 +205,47 @@
     return connection
   }
 
+  /// Loads and deletes the token in the keychain of the user this agent runs as, for the tunnel.
+  public final class UserKeychainService: NSObject, KeychainAgentTokenXPC {
+    private let location: Token.Location
+
+    public init(location: Token.Location = .user) {
+      self.location = location
+    }
+
+    public func loadToken(reply: @escaping @Sendable (Data?, NSError?) -> Void) {
+      do {
+        let token = try Token.load(from: location)
+        Log.info("The tunnel asked for the token, " + (token == nil ? "there is none" : "found it"))
+        reply(try token.map { try PropertyListEncoder().encode($0) }, nil)
+      } catch {
+        Log.error(error)
+        reply(nil, Self.replyError(error))
+      }
+    }
+
+    public func deleteToken(reply: @escaping @Sendable (NSError?) -> Void) {
+      do {
+        try Token.delete(from: location)
+        Log.info("Deleted the token at the tunnel's request")
+        reply(nil)
+      } catch {
+        Log.error(error)
+        reply(Self.replyError(error))
+      }
+    }
+
+    /// Keeps the keychain status as the code, which a bridged `KeychainError` would lose.
+    private static func replyError(_ error: any Error) -> NSError {
+      guard case KeychainError.appleSecError(let call, let status) = error else {
+        return error as NSError
+      }
+      return NSError(
+        domain: NSOSStatusErrorDomain, code: Int(status),
+        userInfo: [NSLocalizedDescriptionKey: "\(call) returned \(status)"])
+    }
+  }
+
   // Both processes use the team-prefixed macOS app group as the service name.
   // The App Store re-signs builds with Apple's Mac App Store application certificate.
   private enum Peer {
