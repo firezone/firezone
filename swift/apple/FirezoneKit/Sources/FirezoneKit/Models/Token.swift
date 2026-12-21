@@ -7,7 +7,7 @@
 
 import Foundation
 
-public struct Token: CustomStringConvertible, Sendable {
+public struct Token: Codable, CustomStringConvertible, Sendable {
   #if DEBUG
     private static let label = "Firezone token (debug)"
     private static let account = "1 (debug)"
@@ -85,20 +85,35 @@ public struct Token: CustomStringConvertible, Sendable {
       CFEqual(lhs.query as CFDictionary, rhs.query as CFDictionary)
     }
 
-    init(service: String, keychain: any Keychain) {
+    init(service: String, extra: [CFString: Any] = [:], keychain: any Keychain) {
       query = [
         kSecClass: kSecClassGenericPassword,
         kSecAttrLabel: Token.label,
         kSecAttrAccount: Token.account,
         kSecAttrService: service,
         kSecAttrDescription: Token.description,
-      ]
+      ].merging(extra) { _, new in new }
       self.keychain = keychain
     }
 
     /// The item shared through the app group.
     public static var appGroup: Location {
       Location(service: BundleHelper.appGroupId, keychain: SecurityKeychain())
+    }
+
+    /// The signed-in user's token, in the keychain access group named after the app group.
+    public static var user: Location {
+      user(appGroup: BundleHelper.appGroupId, keychain: SecurityKeychain())
+    }
+
+    static func user(appGroup: String, keychain: any Keychain) -> Location {
+      Location(
+        service: appGroup,
+        extra: [
+          kSecUseDataProtectionKeychain: true,
+          kSecAttrAccessGroup: appGroup,
+        ],
+        keychain: keychain)
     }
   }
 }

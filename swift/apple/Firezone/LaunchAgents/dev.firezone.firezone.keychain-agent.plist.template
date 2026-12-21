@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>__PRODUCT_BUNDLE_IDENTIFIER__.keychain-agent</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>__PRODUCT_BUNDLE_IDENTIFIER__</string>
+	</array>
+	<key>BundleProgram</key>
+	<string>Contents/Library/LoginItems/FirezoneKeychainAgent.app/Contents/MacOS/FirezoneKeychainAgent</string>
+	<key>KeepAlive</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<array>
+		<string>Aqua</string>
+	</array>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>
