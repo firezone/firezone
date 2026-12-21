@@ -287,7 +287,7 @@
     }
 
     private func savedToken(_ tunnel: MockTunnelSession) throws -> Token? {
-      try Token.load(from: .user(keychain: tunnel.keychain))
+      try Token.load(from: tunnel.tokenLocation)
     }
 
     private struct App {

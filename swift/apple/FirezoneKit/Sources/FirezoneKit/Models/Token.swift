@@ -106,14 +106,16 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     /// The signed-in user's token, in the keychain access group named after the app group:
     /// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
     /// keychain agent of the same macOS user.
-    public static var user: Location { user(keychain: SecurityKeychain()) }
+    public static var user: Location {
+      user(appGroup: BundleHelper.appGroupId, keychain: SecurityKeychain())
+    }
 
-    static func user(keychain: any Keychain) -> Location {
+    static func user(appGroup: String, keychain: any Keychain) -> Location {
       Location(
-        service: BundleHelper.appGroupId,
+        service: appGroup,
         extra: [
           kSecUseDataProtectionKeychain: true,
-          kSecAttrAccessGroup: BundleHelper.appGroupId,
+          kSecAttrAccessGroup: appGroup,
         ],
         keychain: keychain)
     }

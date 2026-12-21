@@ -222,7 +222,7 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          tokenLocation: .user(keychain: session.keychain)
+          tokenLocation: session.tokenLocation
         )
       #else
         return Store(
@@ -231,7 +231,7 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          tokenLocation: .user(keychain: session.keychain)
+          tokenLocation: session.tokenLocation
         )
       #endif
     }
