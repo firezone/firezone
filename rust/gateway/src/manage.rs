@@ -36,9 +36,7 @@ pub enum Command {
 pub enum AutoUpgrade {
     /// Enable the upgrade timer.
     Enable {
-        /// When to check for upgrades, as a systemd `OnCalendar` expression, e.g. "Sun 18:00".
-        ///
-        /// Without it, the packaged default (hourly) applies.
+        /// When to check for upgrades, as a systemd `OnCalendar` expression, e.g. "daily".
         #[arg(long)]
         schedule: Option<String>,
     },
@@ -59,31 +57,32 @@ pub fn run(command: Command) -> Result<()> {
         cfg!(target_os = "linux"),
         "Only supported on Linux right now"
     );
-    if let Command::AutoUpgrade(AutoUpgrade::Status { verbose }) = command {
-        auto_upgrade::status(UPGRADE_TIMER, verbose);
-        return Ok(());
-    }
-
-    anyhow::ensure!(is_root(), "Must be executed as root");
 
     match command {
-        Command::Authenticate { replace } => authenticate(replace)?,
+        Command::Authenticate { replace } => {
+            ensure_root()?;
+            authenticate(replace)?
+        }
         Command::EnableService => {
+            ensure_root()?;
             systemctl("enable --now firezone-gateway.service")
                 .context("Failed to enable `firezone-gateway.service`")?;
 
             println!("Successfully enabled `firezone-gateway.service`");
         }
         Command::DisableService => {
+            ensure_root()?;
             systemctl("disable firezone-gateway.service")
                 .context("Failed to disable `firezone-gateway.service`")?;
 
             println!("Successfully disabled `firezone-gateway.service`");
         }
         Command::AutoUpgrade(AutoUpgrade::Enable { schedule }) => {
+            ensure_root()?;
             auto_upgrade_enable(schedule.as_deref())?
         }
         Command::AutoUpgrade(AutoUpgrade::Disable) => {
+            ensure_root()?;
             systemctl(&format!("disable --now {UPGRADE_TIMER}"))
                 .with_context(|| format!("Failed to disable `{UPGRADE_TIMER}`"))?;
 
@@ -92,7 +91,10 @@ pub fn run(command: Command) -> Result<()> {
         Command::AutoUpgrade(AutoUpgrade::Status { verbose }) => {
             auto_upgrade::status(UPGRADE_TIMER, verbose)
         }
-        Command::AutoUpgrade(AutoUpgrade::Run) => auto_upgrade::run()?,
+        Command::AutoUpgrade(AutoUpgrade::Run) => {
+            ensure_root()?;
+            auto_upgrade::run()?
+        }
     }
 
     Ok(())
@@ -207,6 +209,12 @@ fn write_token(token: &str) -> Result<()> {
 #[cfg(not(target_os = "linux"))]
 fn write_token(token: &str) -> Result<()> {
     std::fs::write(ETC_FIREZONE_GATEWAY_TOKEN, token)?;
+
+    Ok(())
+}
+
+fn ensure_root() -> Result<()> {
+    anyhow::ensure!(is_root(), "Must be executed as root");
 
     Ok(())
 }
