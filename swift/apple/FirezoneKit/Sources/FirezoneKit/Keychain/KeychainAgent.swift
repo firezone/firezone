@@ -1,5 +1,5 @@
 //
-//  KeychainAgentXPC.swift
+//  KeychainAgent.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
