@@ -109,9 +109,8 @@ public final class Store: ObservableObject {
   /// The app-side log directory; nil when the app group container is unavailable.
   private let logDirectory: URL?
 
-  /// Keep the signed-in user's token where the tunnel loads it from.
-  private let saveToken: @MainActor (Token) throws -> Void
-  private let deleteToken: @MainActor () throws -> Void
+  /// Where the signed-in user's token is kept, for the tunnel to load it from.
+  private let tokenLocation: Token.Location
 
   // Task consuming VPN status updates; its presence means observers are active.
   private var vpnStatusTask: CancellableTask?
@@ -127,8 +126,7 @@ public final class Store: ObservableObject {
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
       userDefaults: UserDefaults = .standard,
-      saveToken: @escaping @MainActor (Token) throws -> Void = { try $0.save(to: .user) },
-      deleteToken: @escaping @MainActor () throws -> Void = { try Token.delete(from: .user) }
+      tokenLocation: Token.Location = .user
     ) {
       let sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
@@ -147,8 +145,7 @@ public final class Store: ObservableObject {
       self.x509CertificateSource = x509CertificateSource
       self.logDirectory = logDirectory
       self.userDefaults = userDefaults
-      self.saveToken = saveToken
-      self.deleteToken = deleteToken
+      self.tokenLocation = tokenLocation
       self.favorites = Favorites(userDefaults: userDefaults)
       self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
       self.postInit()
@@ -162,8 +159,7 @@ public final class Store: ObservableObject {
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
       userDefaults: UserDefaults = .standard,
-      saveToken: @escaping @MainActor (Token) throws -> Void = { try $0.save(to: .user) },
-      deleteToken: @escaping @MainActor () throws -> Void = { try Token.delete(from: .user) }
+      tokenLocation: Token.Location = .user
     ) {
       self.configuration = configuration ?? Configuration.shared
       self.sessionNotification =
@@ -172,8 +168,7 @@ public final class Store: ObservableObject {
       self.x509CertificateSource = x509CertificateSource
       self.logDirectory = logDirectory
       self.userDefaults = userDefaults
-      self.saveToken = saveToken
-      self.deleteToken = deleteToken
+      self.tokenLocation = tokenLocation
       self.favorites = Favorites(userDefaults: userDefaults)
       self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
       self.postInit()
@@ -715,7 +710,7 @@ public final class Store: ObservableObject {
     }
     if var token = Token(token) {
       token.signInSettings = signInSettings
-      try saveToken(token)
+      try token.save(to: tokenLocation)
     }
     try IPCClient.start(session: session, identityReference: identityReference())
 
@@ -749,7 +744,7 @@ public final class Store: ObservableObject {
     guard let session = try manager().session() else {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
-    try deleteToken()
+    try Token.delete(from: tokenLocation)
     try await IPCClient.signOut(session: session)
 
     configuration.signedInWith = nil

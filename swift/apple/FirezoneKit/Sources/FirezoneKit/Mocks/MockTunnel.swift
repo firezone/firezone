@@ -222,11 +222,7 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          saveToken: {
-            if let failure = session.tokenSaveFailure { throw failure }
-            session.token = $0
-          },
-          deleteToken: { session.token = nil }
+          tokenLocation: .user(keychain: session.keychain)
         )
       #else
         return Store(
@@ -235,11 +231,7 @@
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
           logDirectory: logDirectory,
-          saveToken: {
-            if let failure = session.tokenSaveFailure { throw failure }
-            session.token = $0
-          },
-          deleteToken: { session.token = nil }
+          tokenLocation: .user(keychain: session.keychain)
         )
       #endif
     }
