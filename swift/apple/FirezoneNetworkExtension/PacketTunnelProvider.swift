@@ -219,13 +219,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   #endif
 
   #if os(iOS)
-    /// Where the token of a start comes from.
-    private enum TokenSource {
-      /// The signed-in user's, from the keychain group shared with the app.
-      case user
-      /// The tunnel's own item of older versions, which becomes the user's once accepted.
-      case legacy
-    }
+    private typealias TokenSource = Token.Item
 
     private func loadToken() -> (Token, TokenSource)? {
       do {
@@ -239,15 +233,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Deletes the token the tunnel started with.
     private func deleteToken(from source: TokenSource, rejected _: Bool) {
-      do {
-        if source == .legacy {
-          try Token.delete(from: .legacy)
-        } else {
-          try Token.delete(from: .user)
-        }
-      } catch {
-        Log.error(error)
-      }
+      do { try Token.delete(from: source) } catch { Log.error(error) }
     }
 
     /// Saves the token as the signed-in user's, who from then on owns the item of older
