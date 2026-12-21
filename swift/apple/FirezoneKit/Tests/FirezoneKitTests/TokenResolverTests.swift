@@ -18,11 +18,13 @@
     func userToken() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
       let agent = try startKeychainAgent(on: listener, location: userKeychain(token: "user"))
-      defer { agent.stop() }
+      defer {
+        agent.stop()
+        listener.invalidate()
+      }
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
@@ -34,11 +36,13 @@
     func userWithoutToken() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
       let agent = startKeychainAgent(on: listener)
-      defer { agent.stop() }
+      defer {
+        agent.stop()
+        listener.invalidate()
+      }
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
@@ -50,14 +54,16 @@
     func userKeychainError() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
       let keychain = FakeKeychain()
       keychain.failLoading(with: errSecInteractionNotAllowed)
       let location = Token.Location(service: "test", keychain: keychain)
       let agent = startKeychainAgent(on: listener, location: location)
-      defer { agent.stop() }
+      defer {
+        agent.stop()
+        listener.invalidate()
+      }
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == .machine)
@@ -95,12 +101,14 @@
     func deleteUserToken() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
       let keychain = SystemKeychain(token: "machine")
       let resolver = keychain.resolver(server)
 
       let agent = try startKeychainAgent(on: listener, location: userKeychain(token: "user"))
-      defer { agent.stop() }
+      defer {
+        agent.stop()
+        listener.invalidate()
+      }
       await agent.setActive(true)
 
       resolver.delete(from: .user(getuid()), rejected: true)
@@ -127,11 +135,13 @@
     func noToken() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
       let resolver = SystemKeychain(token: nil).resolver(server)
 
       let agent = startKeychainAgent(on: listener)
-      defer { agent.stop() }
+      defer {
+        agent.stop()
+        listener.invalidate()
+      }
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == nil)
