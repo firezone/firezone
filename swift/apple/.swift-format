@@ -2,5 +2,6 @@
     "version": 1,
     "indentation": {
         "spaces": 2
-    }
+    },
+    "indentConditionalCompilationBlocks": false
 }
