@@ -5,9 +5,8 @@ defmodule PortalAPI.Device.V6.Socket do
   A device connects with the same credentials as on the client socket, or with a Gateway
   token. A Gateway token connects the same device row as on the gateway socket, which then
   only serves its sites. A device also states the range of protocol minors it speaks, as
-  `proto_min` and `proto_max`, with `frostlink` whether it connects to its peers without
-  ICE where the account allows it, and with `path_mtu` whether it surveys the path MTU of its
-  frostlink paths.
+  `proto_min` and `proto_max`, and with `frostlink` whether it connects to its peers without
+  ICE where the account allows it.
   """
   use Phoenix.Socket
 
@@ -21,7 +20,7 @@ defmodule PortalAPI.Device.V6.Socket do
        assign(socket,
          proto_range: proto_range,
          iceless_capable: Map.get(attrs, "frostlink") == "true",
-         path_mtu_capable: Map.get(attrs, "path_mtu") == "true"
+         path_mtu_capable: false
        )}
     end
   end
