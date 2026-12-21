@@ -308,8 +308,14 @@ defmodule PortalWeb.Settings.Account do
             </:confirm_button>
           </Form.modal>
 
-          <%!-- Danger Zone (active, unlocked accounts only) --%>
-          <div :if={Account.active?(@account) and not Account.locked?(@account)} class="mt-6">
+          <%!-- Danger Zone --%>
+          <div
+            :if={
+              not Account.locked?(@account) and not Account.pending_deletion?(@account) and
+                not Account.in_region_transfer?(@account)
+            }
+            class="mt-6"
+          >
             <div class="border-t border-border mb-4"></div>
             <h3 class="text-[10px] font-semibold tracking-widest uppercase text-error mb-3">
               Danger Zone

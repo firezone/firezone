@@ -13,7 +13,7 @@ defmodule Portal.Billing.EventHandler do
   @subscription_events ["created", "resumed"]
   # Self-serve plans. Moving between them is not a new enrollment.
   @enrollment_plans [:team, :business]
-  @region_transfer_reason "Region transfer in progress"
+  @region_transfer_reason Portal.Account.region_transfer_reason()
 
   def handle_event(%{"object" => "event"} = event) do
     process_event_with_lock(event)
@@ -961,7 +961,7 @@ defmodule Portal.Billing.EventHandler do
           # of the new subscription in the destination and of the canceled one
           # in the source must not.
           attrs =
-            if account.is_disabled and account.disabled_reason == "Region transfer in progress",
+            if Account.in_region_transfer?(account),
               do: Map.drop(attrs, [:is_disabled, :disabled_reason]),
               else: attrs
 

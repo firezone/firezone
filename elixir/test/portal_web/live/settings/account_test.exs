@@ -982,6 +982,54 @@ defmodule PortalWeb.Settings.AccountTest do
       assert email.text_body =~ Calendar.strftime(account.scheduled_deletion_at, "%B %-d, %Y")
     end
 
+    test "a disabled account stays disabled when its deletion is canceled", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      conn = authorize_conn(conn, actor)
+      update_account(account, is_disabled: true, disabled_reason: "Stripe subscription deleted")
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+
+      lv |> element("button", "Delete account") |> render_click()
+      render_click(lv, "update_slug_confirmation", %{"slug_confirmation" => account.slug})
+
+      lv
+      |> form("#delete-account-form", %{slug_confirmation: account.slug})
+      |> render_submit()
+
+      assert fetch_account!(account.id).scheduled_deletion_at
+
+      lv |> element("button", "Cancel deletion") |> render_click()
+
+      account = fetch_account!(account.id)
+      assert account.is_disabled
+      assert account.disabled_reason == "Stripe subscription deleted"
+      refute account.scheduled_deletion_at
+    end
+
+    test "deletion is unavailable during a region transfer", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      conn = authorize_conn(conn, actor)
+
+      update_account(account,
+        is_disabled: true,
+        disabled_reason: Portal.Account.region_transfer_reason()
+      )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      refute has_element?(lv, "button", "Delete account")
+
+      render_click(lv, "update_slug_confirmation", %{"slug_confirmation" => account.slug})
+      render_click(lv, "delete_account")
+
+      refute fetch_account!(account.id).scheduled_deletion_at
+    end
+
     test "prompts for feedback after scheduling deletion", %{
       conn: conn,
       account: account,
