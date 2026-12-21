@@ -2,8 +2,7 @@
 //!
 //! Its messages are UDP datagrams inside the tunnel between two addresses of the `100::/64`
 //! discard prefix (RFC 6666). Each starts with a type and a version byte. Both peers survey their
-//! own direction of a path independently, and a peer that does not speak the protocol never
-//! answers.
+//! own direction of a path independently.
 //!
 //! Every round sends a probe padded to the size under test together with a control probe that fits
 //! through any path. The padded probe counts as lost only if the control was acknowledged, so
@@ -127,8 +126,10 @@ pub(crate) struct Measured {
 }
 
 /// The surveys of one connection's pairs, each surveyed once.
-#[derive(Default)]
+///
+/// Probes from the peer are answered even if surveying our own pairs is disabled.
 pub(crate) struct Surveys {
+    enabled: bool,
     pairs: BTreeMap<Pair, State>,
     transmits: VecDeque<Transmit>,
     measurements: VecDeque<Measured>,
@@ -141,10 +142,24 @@ enum State {
 }
 
 impl Surveys {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            pairs: BTreeMap::default(),
+            transmits: VecDeque::default(),
+            measurements: VecDeque::default(),
+            last_now: None,
+        }
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub(crate) fn on_path_validated(&mut self, pair: Pair, relayed: bool, now: Timestamp) {
         self.last_now = Some(now);
 
-        if self.pairs.contains_key(&pair) {
+        if !self.enabled || self.pairs.contains_key(&pair) {
             return;
         }
 
@@ -246,8 +261,7 @@ struct Survey {
     /// What the path adds to an inner IP packet: the outer IP and UDP headers, channel data if
     /// relayed and WireGuard.
     overhead: usize,
-    /// Index into [`Survey::sizes`]; `0` is the base size, which also asks whether the peer
-    /// speaks the protocol.
+    /// Index into [`Survey::sizes`]; `0` is the base size.
     step: usize,
     largest_confirmed: Option<usize>,
     round: Round,
@@ -268,7 +282,7 @@ struct Round {
 enum Outcome {
     /// The largest outer IP packet confirmed to cross the path.
     Measured(usize),
-    /// The peer does not speak the protocol or the path is too lossy to tell.
+    /// The path is too lossy to tell.
     Abandoned,
 }
 
@@ -346,7 +360,7 @@ impl Survey {
 
         if self.lost == MAX_LOST {
             let Some(size) = self.largest_confirmed else {
-                tracing::debug!(local = %self.pair.0, remote = %self.pair.1, "Peer does not answer path MTU survey");
+                tracing::debug!(local = %self.pair.0, remote = %self.pair.1, "Base size probes of path MTU survey lost");
 
                 return Some(Outcome::Abandoned);
             };
@@ -479,7 +493,7 @@ mod tests {
 
     #[test]
     fn probe_is_acknowledged_on_the_pair_it_arrived_on() {
-        let mut surveys = Surveys::default();
+        let mut surveys = Surveys::new(false);
 
         surveys.handle_message(
             Message::SizeProbe { seq: 3, len: 1440 },
@@ -499,7 +513,7 @@ mod tests {
 
     #[test]
     fn measures_the_largest_acknowledged_size() {
-        let mut surveys = Surveys::default();
+        let mut surveys = Surveys::new(true);
         let mut now = Timestamp::UNIX_EPOCH;
         surveys.on_path_validated(pair(), false, now);
 
@@ -533,8 +547,8 @@ mod tests {
     }
 
     #[test]
-    fn silent_peer_is_given_up_after_three_probes() {
-        let mut surveys = Surveys::default();
+    fn survey_is_abandoned_after_three_lost_base_probes() {
+        let mut surveys = Surveys::new(true);
         surveys.on_path_validated(pair(), false, Timestamp::UNIX_EPOCH);
 
         let mut sent = 0;
@@ -549,7 +563,7 @@ mod tests {
 
     #[test]
     fn unacknowledged_control_probes_do_not_count_as_lost() {
-        let mut surveys = Surveys::default();
+        let mut surveys = Surveys::new(true);
         let now = Timestamp::UNIX_EPOCH;
         surveys.on_path_validated(pair(), false, now);
         let [Message::SizeProbe { seq, len }] = drain(&mut surveys)[..] else {
@@ -566,8 +580,17 @@ mod tests {
     }
 
     #[test]
+    fn disabled_surveys_send_no_probes() {
+        let mut surveys = Surveys::new(false);
+        surveys.on_path_validated(pair(), false, Timestamp::UNIX_EPOCH);
+
+        assert!(drain(&mut surveys).is_empty());
+        assert_eq!(surveys.poll_timeout(), None);
+    }
+
+    #[test]
     fn removed_pair_is_surveyed_again() {
-        let mut surveys = Surveys::default();
+        let mut surveys = Surveys::new(true);
         surveys.on_path_validated(pair(), false, Timestamp::UNIX_EPOCH);
         drain(&mut surveys);
 

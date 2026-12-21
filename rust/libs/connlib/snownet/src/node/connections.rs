@@ -920,7 +920,7 @@ mod tests {
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: otel_instruments::connection_setup_duration(),
             path_mtu: otel_instruments::connection_path_mtu(),
-            path_mtu_surveys: Default::default(),
+            path_mtu_surveys: crate::path_mtu::Surveys::new(false),
         }
     }
 }

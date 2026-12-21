@@ -404,6 +404,7 @@ impl GatewayState {
         expires_at: Option<Timestamp>,
         resource: ResourceDescription,
         use_frostlink: bool,
+        use_path_mtu: bool,
         now: Timestamp,
         flow_logs_ingest_token: IngestToken,
     ) {
@@ -427,6 +428,7 @@ impl GatewayState {
             IceConfig::server_default(),
             IceConfig::server_idle(),
             use_frostlink,
+            use_path_mtu,
             now,
         );
 

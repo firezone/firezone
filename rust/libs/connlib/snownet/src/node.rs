@@ -308,12 +308,15 @@ where
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
         use_frostlink: bool,
+        use_path_mtu: bool,
         now: Timestamp,
     ) {
         self.last_now = now;
 
         let local_creds = local_creds.into();
         let remote_creds = remote_creds.into();
+
+        let survey_path_mtu = use_frostlink && use_path_mtu;
 
         // Reuse only if every parameter that feeds the WireGuard
         // session matches, including the agent mode — a flag flip
@@ -325,6 +328,7 @@ where
                 ice_role,
                 use_frostlink,
             )
+            && c.path_mtu_surveys.is_enabled() == survey_path_mtu
             && c.tunnel.remote_static_public() == remote
             && c.preshared_key.as_bytes() == preshared_key.as_bytes()
         {
@@ -398,6 +402,7 @@ where
             preshared_key,
             default_ice_config,
             idle_ice_config,
+            survey_path_mtu,
             now,
             now,
         ) {
@@ -988,6 +993,7 @@ where
         preshared_key: sanstun::StaticSecret,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
+        survey_path_mtu: bool,
         intent_sent_at: Timestamp,
         now: Timestamp,
     ) -> Result<Connection<RId>, sanstun::Error> {
@@ -1041,7 +1047,7 @@ where
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: self.connection_setup_duration.clone(),
             path_mtu: otel_instruments::connection_path_mtu(),
-            path_mtu_surveys: Default::default(),
+            path_mtu_surveys: path_mtu::Surveys::new(survey_path_mtu),
         };
 
         Ok(connection)
@@ -2849,6 +2855,7 @@ mod tests {
                 IceConfig::client_default(),
                 IceConfig::client_idle(),
                 use_frostlink,
+                false,
                 T0,
             );
             let candidate = Candidate::host(peer, "udp").unwrap();

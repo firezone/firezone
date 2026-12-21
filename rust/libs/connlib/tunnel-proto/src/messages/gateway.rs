@@ -151,6 +151,8 @@ pub struct CreateAuthorization {
 
     #[serde(rename = "use_iceless")]
     pub use_frostlink: bool,
+    #[serde(default)]
+    pub use_path_mtu: bool,
 
     /// The responder-side ingest token for this flow's logs.
     pub flow_logs_ingest_token: IngestToken,
@@ -396,6 +398,7 @@ mod tests {
             panic!("expected CreateAuthorization");
         };
         assert!(!authorization.use_frostlink);
+        assert!(!authorization.use_path_mtu);
         assert_eq!(authorization.flow_logs_ingest_token.as_str(), token);
     }
 
@@ -413,6 +416,24 @@ mod tests {
             panic!("expected CreateAuthorization");
         };
         assert!(authorization.use_frostlink);
+    }
+
+    #[test]
+    fn create_authorization_picks_up_use_path_mtu() {
+        let token = flow_tracker::TEST_INGEST_TOKEN;
+        let json = CREATE_AUTHORIZATION.replace(
+            r#""flow_id""#,
+            &format!(
+                r#""use_iceless":true,"use_path_mtu":true,"flow_logs_ingest_token":"{token}","flow_id""#
+            ),
+        );
+
+        let message = serde_json::from_str::<IngressMessages>(&json).unwrap();
+
+        let IngressMessages::CreateAuthorization(authorization) = message else {
+            panic!("expected CreateAuthorization");
+        };
+        assert!(authorization.use_path_mtu);
     }
 
     #[test]
@@ -447,7 +468,8 @@ mod tests {
     #[test]
     fn serialize_set_snownet_capabilities_message() {
         let message = EgressMessages::SetSnownetCapabilities(SnownetCapabilities::LOCAL);
-        let expected_json = r#"{"event":"set_snownet_capabilities","payload":{"iceless":true}}"#;
+        let expected_json =
+            r#"{"event":"set_snownet_capabilities","payload":{"iceless":true,"path_mtu":true}}"#;
         let actual_json = serde_json::to_string(&message).unwrap();
 
         assert_eq!(actual_json, expected_json);
