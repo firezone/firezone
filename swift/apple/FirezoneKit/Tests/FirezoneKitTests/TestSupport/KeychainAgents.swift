@@ -24,8 +24,8 @@
       server = KeychainAgentServer(listener: listener, someoneIsOnConsole: someoneIsOnConsole)
     }
 
-    /// Starts an agent serving the token in `location`.
-    func start(
+    /// Starts a client serving the token in `location`.
+    func newClient(
       location: Token.Location = Token.Location(service: "test", keychain: FakeKeychain())
     ) -> KeychainAgentClient {
       let listener = self.listener
