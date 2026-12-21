@@ -12,6 +12,7 @@ members = [
     "libs/anyhow-ext",
     "libs/async-runtime",
     "libs/atomicfs",
+    "libs/auto-upgrade",
     "libs/backoff",
     "libs/bin-shared",
     "libs/client-shared",
@@ -102,6 +103,7 @@ arboard = { version = "3.6.1", default-features = false }
 async-runtime = { path = "libs/async-runtime" }
 async-trait = "0.1.89"
 atomicfs = { path = "libs/atomicfs" }
+auto-upgrade = { path = "libs/auto-upgrade" }
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8.8", default-features = false }
 aya = "0.16.0"

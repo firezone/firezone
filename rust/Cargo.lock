@@ -704,6 +704,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "auto-upgrade"
+version = "0.1.0"
+dependencies = [
+ "anyhow-ext",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2924,6 +2936,7 @@ dependencies = [
  "anyhow-ext",
  "async-runtime",
  "atomicfs",
+ "auto-upgrade",
  "backoff",
  "bin-shared",
  "caps",
@@ -2938,6 +2951,7 @@ dependencies = [
  "hex",
  "hickory-resolver",
  "ip-packet",
+ "jiff 1.1.1",
  "logging",
  "mimalloc",
  "nix",
@@ -2951,6 +2965,7 @@ dependencies = [
  "rpassword",
  "rustls",
  "secrecy",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2975,6 +2990,7 @@ dependencies = [
  "arboard",
  "async-runtime",
  "atomicfs",
+ "auto-upgrade",
  "backoff",
  "bin-shared",
  "clap",

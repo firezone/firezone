@@ -146,6 +146,7 @@ mimalloc = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 admx-macro = { workspace = true }
+auto-upgrade = { workspace = true }
 mimalloc = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
 tray-icon = { workspace = true }
