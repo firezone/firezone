@@ -19,8 +19,8 @@
       let server = KeychainAgentServer(listener: listener)
       defer { listener.invalidate() }
 
-      let old = KeychainAgentClient.started(on: listener)
-      let new = KeychainAgentClient.started(on: listener)
+      let old = startKeychainAgent(on: listener)
+      let new = startKeychainAgent(on: listener)
       #expect(server.activeUserID == nil)
 
       await old.setActive(true)
@@ -41,8 +41,8 @@
       let server = KeychainAgentServer(listener: listener)
       defer { listener.invalidate() }
 
-      let old = KeychainAgentClient.started(on: listener)
-      let new = KeychainAgentClient.started(on: listener)
+      let old = startKeychainAgent(on: listener)
+      let new = startKeychainAgent(on: listener)
 
       await old.setActive(true)
       await old.setActive(false)
@@ -61,7 +61,7 @@
       let server = KeychainAgentServer(listener: listener)
       defer { listener.invalidate() }
 
-      let agent = KeychainAgentClient.started(on: listener)
+      let agent = startKeychainAgent(on: listener)
       await agent.setActive(true)
       #expect(server.activeUserID == getuid())
 
@@ -79,8 +79,8 @@
 
       let location = Token.Location(service: "test", keychain: FakeKeychain())
       try Token("the-token")?.save(to: location)
-      let signedIn = KeychainAgentClient.started(on: listener, location: location)
-      let signedOut = KeychainAgentClient.started(on: listener)
+      let signedIn = startKeychainAgent(on: listener, location: location)
+      let signedOut = startKeychainAgent(on: listener)
       await signedOut.setActive(true)
       #expect(try server.activeToken() == nil)
 
