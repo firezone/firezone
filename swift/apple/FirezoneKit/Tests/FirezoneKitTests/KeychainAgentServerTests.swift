@@ -17,13 +17,13 @@
     func activeBeforeResign() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
 
       let old = startKeychainAgent(on: listener)
       let new = startKeychainAgent(on: listener)
       defer {
         old.stop()
         new.stop()
+        listener.invalidate()
       }
       #expect(server.activeUserID == nil)
 
@@ -40,13 +40,13 @@
     func resignBeforeActive() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
 
       let old = startKeychainAgent(on: listener)
       let new = startKeychainAgent(on: listener)
       defer {
         old.stop()
         new.stop()
+        listener.invalidate()
       }
 
       await old.setActive(true)
@@ -75,7 +75,6 @@
     func activeToken() async throws {
       let listener = NSXPCListener.anonymous()
       let server = KeychainAgentServer(listener: listener)
-      defer { listener.invalidate() }
 
       #expect(throws: KeychainAgentError.self) { try server.activeToken() }
 
@@ -86,6 +85,7 @@
       defer {
         signedIn.stop()
         signedOut.stop()
+        listener.invalidate()
       }
       await signedOut.setActive(true)
       #expect(try server.activeToken() == nil)
