@@ -20,7 +20,7 @@
       defer { agents.stop() }
       let resolver = SystemKeychain(token: "machine").resolver(agents.server)
 
-      let agent = try agents.start(location: userKeychain(token: "user"))
+      let agent = try agents.newClient(location: userKeychain(token: "user"))
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
@@ -34,7 +34,7 @@
       defer { agents.stop() }
       let resolver = SystemKeychain(token: "machine").resolver(agents.server)
 
-      let agent = agents.start()
+      let agent = agents.newClient()
       await agent.setActive(true)
 
       let resolved = resolver.resolve()
@@ -51,7 +51,7 @@
       let keychain = FakeKeychain()
       keychain.failLoading(with: errSecInteractionNotAllowed)
       let location = Token.Location(service: "test", keychain: keychain)
-      let agent = agents.start(location: location)
+      let agent = agents.newClient(location: location)
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == .machine)
@@ -90,7 +90,7 @@
       let keychain = SystemKeychain(token: "machine")
       let resolver = keychain.resolver(agents.server)
 
-      let agent = try agents.start(location: userKeychain(token: "user"))
+      let agent = try agents.newClient(location: userKeychain(token: "user"))
       await agent.setActive(true)
 
       resolver.delete(from: .user(getuid()), rejected: true)
@@ -118,7 +118,7 @@
       defer { agents.stop() }
       let resolver = SystemKeychain(token: nil).resolver(agents.server)
 
-      let agent = agents.start()
+      let agent = agents.newClient()
       await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == nil)
