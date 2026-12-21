@@ -88,9 +88,14 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
   }
 
   /// Where in the keychain a token is kept.
-  public struct Location {
+  public struct Location: Equatable {
     fileprivate let query: [CFString: Any]
     fileprivate let keychain: any Keychain
+
+    /// The same location is the same keychain item, whichever keychain answers for it.
+    public static func == (lhs: Location, rhs: Location) -> Bool {
+      NSDictionary(dictionary: lhs.query).isEqual(to: rhs.query)
+    }
 
     private init(service: String, extra: [CFString: Any] = [:], keychain: any Keychain) {
       query = [
