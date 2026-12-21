@@ -89,7 +89,9 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
   }
 
   /// Where in the keychain a token is kept.
-  public struct Location: Equatable {
+  ///
+  /// `@unchecked` because the query only holds immutable property-list values.
+  public struct Location: Equatable, @unchecked Sendable {
     fileprivate let query: [CFString: Any]
     fileprivate let keychain: any Keychain
 
