@@ -11,6 +11,7 @@
 
   @testable import FirezoneKit
 
+  @MainActor
   @Suite("Token resolver", .timeLimit(.minutes(1)))
   struct TokenResolverTests {
     @Test("The token of the user on the console wins over the machine token")
@@ -20,14 +21,15 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
-      let agent = try connect(to: listener, location: userKeychain(token: "user"))
-      try await setActive(true, on: agent)
+      let agent = try KeychainAgentClient.started(
+        on: listener, location: userKeychain(token: "user"))
+      await agent.setActive(true)
 
       let resolved = resolver.resolve()
       #expect(resolved?.0.description == "user")
       #expect(resolved?.1 == .user(getuid()))
 
-      agent.invalidate()
+      agent.stop()
     }
 
     @Test("Without a token of the user on the console, the machine token is used")
@@ -37,14 +39,14 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: "machine").resolver(server)
 
-      let agent = connect(to: listener)
-      try await setActive(true, on: agent)
+      let agent = KeychainAgentClient.started(on: listener)
+      await agent.setActive(true)
 
       let resolved = resolver.resolve()
       #expect(resolved?.0.description == "machine")
       #expect(resolved?.1 == .machine)
 
-      agent.invalidate()
+      agent.stop()
     }
 
     @Test("When the user's keychain fails, the machine token is used")
@@ -57,12 +59,12 @@
       let keychain = FakeKeychain()
       keychain.failLoading(with: errSecInteractionNotAllowed)
       let location = Token.Location(service: "test", keychain: keychain)
-      let agent = connect(to: listener, location: location)
-      try await setActive(true, on: agent)
+      let agent = KeychainAgentClient.started(on: listener, location: location)
+      await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == .machine)
 
-      agent.invalidate()
+      agent.stop()
     }
 
     @Test("Without anyone on the console, the machine token is used without waiting")
@@ -101,14 +103,15 @@
       let keychain = SystemKeychain(token: "machine")
       let resolver = keychain.resolver(server)
 
-      let agent = try connect(to: listener, location: userKeychain(token: "user"))
-      try await setActive(true, on: agent)
+      let agent = try KeychainAgentClient.started(
+        on: listener, location: userKeychain(token: "user"))
+      await agent.setActive(true)
 
       resolver.delete(from: .user(getuid()), rejected: true)
       #expect(keychain.hasToken)
       #expect(resolver.resolve()?.1 == .machine)
 
-      agent.invalidate()
+      agent.stop()
     }
 
     @Test("The machine token is deleted only once rejected")
@@ -133,12 +136,12 @@
       defer { listener.invalidate() }
       let resolver = SystemKeychain(token: nil).resolver(server)
 
-      let agent = connect(to: listener)
-      try await setActive(true, on: agent)
+      let agent = KeychainAgentClient.started(on: listener)
+      await agent.setActive(true)
 
       #expect(resolver.resolve()?.1 == nil)
 
-      agent.invalidate()
+      agent.stop()
     }
   }
 
