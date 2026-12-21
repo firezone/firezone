@@ -133,32 +133,32 @@ defmodule PortalAPI.Gateway.Protocol do
     # Track gateway presence and monitor tracker shard processes for crash recovery
     socket = track_presence(socket)
 
-    {:noreply, socket} = register(socket)
+    with {:noreply, socket} <- register(socket) do
+      # Subscribe before selecting relays so no relay presence change is missed.
+      :ok = Presence.Relays.subscribe()
+      relays = Relays.select(relay_owner(socket))
 
-    # Subscribe before selecting relays so no relay presence change is missed.
-    :ok = Presence.Relays.subscribe()
-    relays = Relays.select(relay_owner(socket))
+      account = Database.get_account_by_id!(socket.assigns.gateway.account_id)
 
-    account = Database.get_account_by_id!(socket.assigns.gateway.account_id)
+      # Disabled between connect and the subscription above, so no change will tell us.
+      if account.is_disabled do
+        handle_info(:disconnect, socket)
+      else
+        socket = assign(socket, :account, account)
 
-    # Disabled between connect and the subscription above, so no change will tell us.
-    if account.is_disabled do
-      handle_info(:disconnect, socket)
-    else
-      socket = assign(socket, :account, account)
+        init(socket, account, relays)
 
-      init(socket, account, relays)
+        :ok =
+          PortalAPI.Sockets.notify_public_key_changed(
+            socket.assigns.gateway,
+            socket.assigns[:previous_public_key]
+          )
 
-      :ok =
-        PortalAPI.Sockets.notify_public_key_changed(
-          socket.assigns.gateway,
-          socket.assigns[:previous_public_key]
-        )
+        # Cache relay IDs and stamp secrets for tracking
+        socket = Relays.cache(socket, relays)
 
-      # Cache relay IDs and stamp secrets for tracking
-      socket = Relays.cache(socket, relays)
-
-      start_metrics(socket)
+        start_metrics(socket)
+      end
     end
   end
 
@@ -173,7 +173,11 @@ defmodule PortalAPI.Gateway.Protocol do
 
   def handle_info(:prune_cache, socket) do
     Process.send_after(self(), :prune_cache, @prune_cache_every)
-    {:noreply, assign(socket, authorizations_cache: Cache.Authorizations.prune(socket.assigns.authorizations_cache))}
+
+    {:noreply,
+     assign(socket,
+       authorizations_cache: Cache.Authorizations.prune(socket.assigns.authorizations_cache)
+     )}
   end
 
   def handle_info({:rotate_relay_credentials, rotate_at}, socket) do
@@ -246,8 +250,11 @@ defmodule PortalAPI.Gateway.Protocol do
 
   # Only a `/device/v6` connection of the same gateway can be a pool target. With no reply, the
   # initiator times out as it would for an offline target.
-  def handle_info({:authorize, _from, %{resource: %Cache.Cacheable.Resource{type: :device_pool}}}, socket),
-    do: {:noreply, socket}
+  def handle_info(
+        {:authorize, _from, %{resource: %Cache.Cacheable.Resource{type: :device_pool}}},
+        socket
+      ),
+      do: {:noreply, socket}
 
   # The initiator is told only once the gateway echoes the ref, after it has the authorization.
   def handle_info({:authorize, {channel_pid, ref}, request}, socket) do
@@ -368,7 +375,10 @@ defmodule PortalAPI.Gateway.Protocol do
     {:noreply, Durability.cancel_session(socket, session_ref)}
   end
 
-  def handle_info({:authz_durability_timeout, %Portal.PolicyAuthorization{} = pa, generation}, socket) do
+  def handle_info(
+        {:authz_durability_timeout, %Portal.PolicyAuthorization{} = pa, generation},
+        socket
+      ) do
     Durability.authorization_timeout(socket, pa, generation)
   end
 
@@ -570,7 +580,11 @@ defmodule PortalAPI.Gateway.Protocol do
   end
 
   defp push_metrics_config(socket) do
-    push(socket, "metrics_config", MetricsConfig.render(socket.assigns.account, socket.assigns.gateway))
+    push(
+      socket,
+      "metrics_config",
+      MetricsConfig.render(socket.assigns.account, socket.assigns.gateway)
+    )
   end
 
   defp encode_ref(socket, tuple) do
@@ -615,8 +629,7 @@ defmodule PortalAPI.Gateway.Protocol do
       authorizations: Views.PolicyAuthorization.render_many(socket.assigns.authorizations_cache),
       account_slug: account.slug,
       interface: Views.Interface.render(socket.assigns.gateway),
-      relays:
-        Relays.render(relays, relay_owner(socket)),
+      relays: Relays.render(relays, relay_owner(socket)),
       # These aren't used but needed for API compatibility
       config: %{
         ipv4_masquerade_enabled: true,
@@ -761,10 +774,16 @@ defmodule PortalAPI.Gateway.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket, socket.assigns.gateway)
         :ok = PG.join(socket.assigns.token_id)
 
-        register_session(socket, previous_pid)
+        # The token group is joined first: a deletion before the join is seen here, a later one
+        # is delivered.
+        if Database.token_exists?(socket.assigns.gateway.account_id, socket.assigns.token_id) do
+          :ok = register_device(socket, socket.assigns.gateway)
+          register_session(socket, previous_pid)
+        else
+          handle_info(:disconnect, socket)
+        end
 
       result ->
         result
@@ -789,14 +808,7 @@ defmodule PortalAPI.Gateway.Protocol do
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deleted while the scope was down missed its PG disconnect.
-  defp register_session(socket, _current_pid) do
-    if Database.token_exists?(socket.assigns.gateway.account_id, socket.assigns.token_id) do
-      {:noreply, socket}
-    else
-      handle_info(:disconnect, socket)
-    end
-  end
+  defp register_session(socket, _current_pid), do: {:noreply, socket}
 
   defp track_presence(socket) do
     range = Portal.Version.legacy_proto_range(:gateway, socket.assigns.gateway.last_seen_version)

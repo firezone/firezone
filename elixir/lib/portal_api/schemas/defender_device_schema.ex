@@ -92,9 +92,7 @@ defmodule PortalAPI.Schemas.DefenderDevice do
 
     # Left off the API and out of the posture grammar:
     # - merged_into_machine_id: the record that survived when Defender merged a duplicate
-    @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Defender.Device,
-             internal: ~w[
+    @derive {PortalAPI.JSON.Encoder, for: Portal.Defender.Device, internal: ~w[
                merged_into_machine_id
              ]a}
     OpenApiSpex.schema(%{

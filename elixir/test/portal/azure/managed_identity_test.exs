@@ -146,13 +146,23 @@ defmodule Portal.Azure.ManagedIdentityTest do
 
       Req.Test.expect(ManagedIdentity, fn conn ->
         send(test_pid, {:imds_request, URI.decode_query(conn.query_string)})
-        Req.Test.json(conn, %{"access_token" => "ops_token", "expires_on" => System.system_time(:second) + 3600})
+
+        Req.Test.json(conn, %{
+          "access_token" => "ops_token",
+          "expires_on" => System.system_time(:second) + 3600
+        })
       end)
 
-      opts = ManagedIdentity.put_database_token([username: "portal-ops", password: "stale"], "ops-client-id")
+      opts =
+        ManagedIdentity.put_database_token(
+          [username: "portal-ops", password: "stale"],
+          "ops-client-id"
+        )
 
       assert opts[:password] == "ops_token"
-      assert_received {:imds_request, %{"client_id" => "ops-client-id", "resource" => @database_resource}}
+
+      assert_received {:imds_request,
+                       %{"client_id" => "ops-client-id", "resource" => @database_resource}}
     end
 
     test "is cached apart from the default identity" do
@@ -162,7 +172,11 @@ defmodule Portal.Azure.ManagedIdentityTest do
       Req.Test.stub(ManagedIdentity, fn conn ->
         %{"client_id" => client_id} = URI.decode_query(conn.query_string)
         send(test_pid, {:imds_request, client_id})
-        Req.Test.json(conn, %{"access_token" => "token-" <> client_id, "expires_on" => System.system_time(:second) + 3600})
+
+        Req.Test.json(conn, %{
+          "access_token" => "token-" <> client_id,
+          "expires_on" => System.system_time(:second) + 3600
+        })
       end)
 
       Req.Test.allow(ManagedIdentity, self(), server)

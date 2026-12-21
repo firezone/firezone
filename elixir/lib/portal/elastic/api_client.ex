@@ -102,8 +102,7 @@ defmodule Portal.Elastic.APIClient do
 
     document =
       JSON.encode!(%{
-        "@timestamp" =>
-          time |> Kernel.*(1000) |> round() |> DateTime.from_unix!(:millisecond),
+        "@timestamp" => time |> Kernel.*(1000) |> round() |> DateTime.from_unix!(:millisecond),
         "message" => "firezone #{event.type} #{event.log_id}",
         "stream" => event.type,
         "firezone" => event

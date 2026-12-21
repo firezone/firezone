@@ -6,7 +6,8 @@ defmodule Portal.Repo.Migrations.CreateHttpLogSinks do
 
     create(
       constraint(:log_sinks, :type_must_be_valid,
-        check: "type IN ('splunk', 'datadog', 'newrelic', 'elastic', 'sentinel', 's3', 'qradar', 'http')"
+        check:
+          "type IN ('splunk', 'datadog', 'newrelic', 'elastic', 'sentinel', 's3', 'qradar', 'http')"
       )
     )
 

@@ -342,7 +342,8 @@ defmodule PortalAPI.MCP.Tools do
 
   # MCP only: REST response schemas require every property.
   defp response_fields(:get, operation, schemas) do
-    with %{content: %{"application/json" => %{schema: schema}}} <- Map.get(operation.responses, 200),
+    with %{content: %{"application/json" => %{schema: schema}}} <-
+           Map.get(operation.responses, 200),
          %{"properties" => %{"data" => data}} <- JSONSchema.convert(schema, schemas),
          %{"properties" => properties} <- Map.get(data, "items", data) do
       properties |> Map.keys() |> Enum.sort()
@@ -520,9 +521,14 @@ defmodule PortalAPI.MCP.Tools do
   defp argument_names(%Tool{} = variant, type) do
     Map.new(Map.keys(variant.input_schema["properties"]), fn name ->
       cond do
-        name in variant.path_params -> {"id", name}
-        String.starts_with?(name, type <> "_") -> {String.replace_prefix(name, type <> "_", ""), name}
-        true -> {name, name}
+        name in variant.path_params ->
+          {"id", name}
+
+        String.starts_with?(name, type <> "_") ->
+          {String.replace_prefix(name, type <> "_", ""), name}
+
+        true ->
+          {name, name}
       end
     end)
   end
@@ -550,7 +556,9 @@ defmodule PortalAPI.MCP.Tools do
       end)
 
     grouped_names = Map.new(first_names, fn {name, variant_name} -> {variant_name, name} end)
-    required = first.input_schema |> Map.get("required", []) |> Enum.map(&Map.fetch!(grouped_names, &1))
+
+    required =
+      first.input_schema |> Map.get("required", []) |> Enum.map(&Map.fetch!(grouped_names, &1))
 
     %Tool{
       name: group.name,

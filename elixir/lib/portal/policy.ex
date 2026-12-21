@@ -131,7 +131,10 @@ defmodule Portal.Policy do
       {%{"require_attestation" => true}, false} ->
         changeset
         |> put_change(:device_trust, :selected)
-        |> put_change(:trust_anchor_ids, Database.trust_anchor_ids(get_field(changeset, :account_id)))
+        |> put_change(
+          :trust_anchor_ids,
+          Database.trust_anchor_ids(get_field(changeset, :account_id))
+        )
 
       {%{"require_attestation" => false}, false} ->
         put_change(changeset, :device_trust, :off)

@@ -6,10 +6,9 @@ defmodule PortalAPI.SocketsTest do
   alias PortalAPI.Sockets
 
   describe "protocol_version/1" do
-    test "is the version in the path of every client and gateway socket" do
+    test "is the version in the path of every socket" do
       for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),
-          [kind | version] = String.split(path, "/"),
-          kind in ["client", "gateway"] do
+          [_kind | version] = String.split(path, "/") do
         expected =
           case version do
             [] -> 1
@@ -18,13 +17,6 @@ defmodule PortalAPI.SocketsTest do
 
         assert Sockets.protocol_version(socket) == expected, "/#{path}"
       end
-    end
-
-    test "is the version in the path of the device socket" do
-      assert {"/device/v6", PortalAPI.Device.Socket, _opts} =
-               List.keyfind(PortalAPI.Endpoint.__sockets__(), "/device/v6", 0)
-
-      assert Sockets.protocol_version(PortalAPI.Device.V6.Channel) == 6
     end
 
     test "is above every client and gateway version for the unshipped device socket" do

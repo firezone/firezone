@@ -24,7 +24,11 @@ defmodule PortalAPI.PostureFieldController do
       ]
     ],
     responses:
-      [ok: {"Posture Field Response", "application/json", PortalAPI.Schemas.PostureField.ListResponse}] ++
+      [
+        ok:
+          {"Posture Field Response", "application/json",
+           PortalAPI.Schemas.PostureField.ListResponse}
+      ] ++
         ProblemDetails.responses([:bad_request, :unauthorized, :too_many_requests])
 
   # coveralls-ignore-stop

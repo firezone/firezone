@@ -43,7 +43,9 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       account: account,
       actor: actor
     } do
-      recent = flow_log_fixture(account: account, flow_start: hours_ago(2), flow_end: hours_ago(1))
+      recent =
+        flow_log_fixture(account: account, flow_start: hours_ago(2), flow_end: hours_ago(1))
+
       old = flow_log_fixture(account: account, flow_start: hours_ago(48), flow_end: hours_ago(47))
       conn = authorize_conn(conn, actor)
 
@@ -83,8 +85,11 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       account: account,
       actor: actor
     } do
-      recent = flow_log_fixture(account: account, flow_start: hours_ago(2), flow_end: hours_ago(1))
-      older = flow_log_fixture(account: account, flow_start: hours_ago(48), flow_end: hours_ago(47))
+      recent =
+        flow_log_fixture(account: account, flow_start: hours_ago(2), flow_end: hours_ago(1))
+
+      older =
+        flow_log_fixture(account: account, flow_start: hours_ago(48), flow_end: hours_ago(47))
 
       {:ok, lv, html} =
         conn
@@ -185,7 +190,10 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       conn = authorize_conn(conn, actor)
 
       {:ok, lv, _html} =
-        live(conn, ~p"/#{account}/logs/flow_logs?flow_logs_filter[timestamp][to]=2026-07-30T10:00:00")
+        live(
+          conn,
+          ~p"/#{account}/logs/flow_logs?flow_logs_filter[timestamp][to]=2026-07-30T10:00:00"
+        )
 
       assert has_element?(lv, "#flow_logs-timestamp-preset option[value='custom'][selected]")
       assert canonical_bound(lv, "to") == ~N[2026-07-30 10:00:00]
@@ -193,7 +201,10 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       assert has_element?(lv, "button[title='Clear all filters']")
 
       {:ok, lv, _html} =
-        live(conn, ~p"/#{account}/logs/flow_logs?flow_logs_filter[timestamp][from]=2026-07-30T10:00:00")
+        live(
+          conn,
+          ~p"/#{account}/logs/flow_logs?flow_logs_filter[timestamp][from]=2026-07-30T10:00:00"
+        )
 
       assert canonical_bound(lv, "from") == ~N[2026-07-30 10:00:00]
       assert abs(NaiveDateTime.diff(NaiveDateTime.utc_now(), canonical_bound(lv, "to"))) < 120
@@ -300,9 +311,7 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       {:ok, _lv, html} =
         conn
         |> authorize_conn(actor)
-        |> live(
-          ~p"/#{account}/logs/flow_logs?flow_logs_order_by=flow_logs:desc:total_bytes"
-        )
+        |> live(~p"/#{account}/logs/flow_logs?flow_logs_order_by=flow_logs:desc:total_bytes")
 
       row_ids =
         html
@@ -699,7 +708,7 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       expected_api_json =
         initiator
         |> PortalAPI.JSON.encode(schema: PortalAPI.Schemas.Log.Flow)
-    |> Map.fetch!(:data)
+        |> Map.fetch!(:data)
         |> JSON.encode!()
         |> JSON.decode!()
 
@@ -713,6 +722,7 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       assert api_json["policy_authorization_id"] == initiator.policy_authorization_id
       assert api_json["policy_id"] == initiator.policy_id
       assert Map.has_key?(api_json, "initiator_client_version")
+
       assert api_json["outers"] == [
                %{
                  "src_ip" => "203.0.113.44",
@@ -722,17 +732,21 @@ defmodule PortalWeb.Logs.FlowLogsTest do
                  "path_activated_at" => nil
                }
              ]
+
       refute Map.has_key?(api_json, "data")
       refute Map.has_key?(api_json, "seq")
       refute Map.has_key?(api_json, "start_seq")
+
       assert has_element?(
                lv,
                "a[href='https://www.firezone.dev/kb/audit-logs/flow#two-sided-reporting']",
                "Read more"
              )
+
       assert panel_html =~ initiator.log_id
       assert panel_html =~ responder.log_id
       assert panel_html =~ "12.5 KB"
+
       assert has_element?(
                lv,
                "#flow-log-path-history-#{initiator.log_id} [data-wireguard-endpoint='initiator']",

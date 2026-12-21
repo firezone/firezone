@@ -19,7 +19,7 @@ use client_shared::{ConnectedAs, ResetReason};
 use connlib_model::{ResourceId, ResourceView};
 use futures::{
     Future as _, FutureExt, SinkExt as _, Stream, StreamExt,
-    future::poll_fn,
+    future::{self, Either, poll_fn},
     stream::BoxStream,
     task::{Context, Poll},
 };
@@ -48,7 +48,7 @@ mod platform;
 #[path = "service/macos.rs"]
 mod platform;
 
-pub use platform::{elevation_check, install, run};
+pub use platform::{elevation_check, enable_debug_update_check, install, run};
 
 #[cfg(target_os = "windows")]
 pub(crate) use platform::ProcessToken;
@@ -137,6 +137,8 @@ pub enum ServerMsg {
     /// "Firezone is updating, please restart the GUI" instead of an error like,
     /// "IPC connection closed".
     TerminatingGracefully,
+    /// A verified update to this version is downloaded and installs when Windows next boots.
+    UpdateDownloaded(semver::Version),
 }
 
 impl ServerMsg {
@@ -201,6 +203,21 @@ async fn ipc_listen(
 
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
+    // Before the IPC server exists, so no GUI is connected while `msiexec` stops this service.
+    if let Some(mut msiexec) = platform::start_downloaded_update().await {
+        let exited = tokio::task::spawn_blocking(move || msiexec.wait());
+
+        match future::select(pin!(signals.recv()), exited).await {
+            Either::Left(((), _)) => return Ok(()),
+            Either::Right((status, _)) => {
+                tracing::warn!(?status, "`msiexec` exited without stopping us");
+            }
+        }
+    }
+
+    let (update_tx, update_rx) = tokio::sync::watch::channel(None);
+    tokio::spawn(platform::check_for_updates(device_id.id.clone(), update_tx));
+
     let mut server = ipc::Server::new(socket_id)?;
     let mut dns_controller = DnsController { dns_control_method };
     loop {
@@ -210,6 +227,7 @@ async fn ipc_listen(
             &mut dns_controller,
             log_filter_reloader,
             &metrics_exporter,
+            update_rx.clone(),
         ));
         let Some(handler) = poll_fn(|cx| {
             if let Poll::Ready(()) = signals.poll_recv(cx) {
@@ -283,6 +301,7 @@ struct Handler<'a> {
     tun_device: TunDeviceManager,
     dns_notifier: BoxStream<'static, Result<()>>,
     network_notifier: BoxStream<'static, Result<()>>,
+    update_downloaded: BoxStream<'static, semver::Version>,
 }
 
 #[derive(Default, Debug)]
@@ -452,6 +471,7 @@ enum Event {
     Terminate,
     NetworkChanged(Result<()>),
     DnsChanged(Result<()>),
+    UpdateDownloaded(semver::Version),
 }
 
 // Open to better names
@@ -469,6 +489,7 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
+        update_downloaded: tokio::sync::watch::Receiver<Option<semver::Version>>,
     ) -> Result<Self> {
         dns_controller.deactivate();
 
@@ -555,6 +576,9 @@ impl<'a> Handler<'a> {
             tun_device,
             dns_notifier,
             network_notifier,
+            update_downloaded: tokio_stream::wrappers::WatchStream::new(update_downloaded)
+                .filter_map(std::future::ready)
+                .boxed(),
         })
     }
 
@@ -622,6 +646,11 @@ impl<'a> Handler<'a> {
                 }
                 Event::NetworkChanged(Ok(())) => {
                     self.reset_session(ResetReason::NetworkChanged).await
+                }
+                Event::UpdateDownloaded(version) => {
+                    if let Err(e) = self.send_ipc(ServerMsg::UpdateDownloaded(version)).await {
+                        tracing::debug!("{e:#}");
+                    }
                 }
                 Event::DnsChanged(Ok(())) => {
                     let Session::Connected { connlib, .. } = &self.session else {
@@ -694,6 +723,10 @@ impl<'a> Handler<'a> {
 
         if let Poll::Ready(Some(result)) = self.dns_notifier.poll_next_unpin(cx) {
             return Poll::Ready(Event::DnsChanged(result));
+        }
+
+        if let Poll::Ready(Some(version)) = self.update_downloaded.poll_next_unpin(cx) {
+            return Poll::Ready(Event::UpdateDownloaded(version));
         }
 
         // `FramedRead::next` is cancel-safe.
@@ -1143,6 +1176,7 @@ pub fn run_smoke_test() -> Result<()> {
             &mut dns_controller,
             &log_filter_reloader,
             &metrics_exporter,
+            tokio::sync::watch::channel(None).1,
         )
         .await?
         .run(&mut signals)

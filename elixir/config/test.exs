@@ -145,6 +145,7 @@ config :portal, Portal.Sentinel.APIClient,
     plug: {Req.Test, Portal.Sentinel.APIClient},
     retry: false
   ]
+
 config :portal, Portal.S3.APIClient,
   req_opts: [
     plug: {Req.Test, Portal.S3.APIClient},
@@ -193,9 +194,9 @@ config :portal, Portal.OTLP.TracesExporter,
     retry: false
   ]
 
-config :portal, Portal.DeviceCA.KeyVault,
+config :portal, Portal.Azure.KeyVault,
   req_opts: [
-    plug: {Req.Test, Portal.DeviceCA.KeyVault},
+    plug: {Req.Test, Portal.Azure.KeyVault},
     retry: false
   ]
 
@@ -296,16 +297,15 @@ config :portal, :gateway_session_queue, enabled: false
 config :portal, :policy_authorization_queue, enabled: false
 config :portal, :revocation_endpoint_queue, enabled: false
 
-config :portal, Portal.OSReleases, reload_every: false
-
 config :portal, Portal.OSReleases.Sync,
   req_opts: [
     plug: {Req.Test, Portal.OSReleases.Sync},
     retry: false
   ]
 
+config :portal, Portal.TableCache, enabled: false
+
 config :portal, Portal.ComponentReleases,
-  reload_every: false,
   req_opts: [
     plug: {Req.Test, Portal.ComponentReleases},
     retry: false

@@ -26,7 +26,9 @@ defmodule PortalAPI.OpenAPISpecTest do
 
     assert duplicates == [],
            "These OpenAPI titles are declared by more than one schema module:\n" <>
-             Enum.map_join(duplicates, "\n", fn {title, mods} -> "  #{title}: #{inspect(mods)}" end)
+             Enum.map_join(duplicates, "\n", fn {title, mods} ->
+               "  #{title}: #{inspect(mods)}"
+             end)
   end
 
   test "every schema example conforms to its schema", %{spec: spec} do
@@ -67,7 +69,12 @@ defmodule PortalAPI.OpenAPISpecTest do
           version,
           %{"and" => [boolean, %{"or" => [version, %{"not" => boolean}]}]},
           %{"field" => "santa.tags", "op" => "contains_any_of", "value" => ["managed"]},
-          %{"field" => "defender.risk_score", "op" => "is_in", "value" => ["Low", "None"], "rows" => "all"},
+          %{
+            "field" => "defender.risk_score",
+            "op" => "is_in",
+            "value" => ["Low", "None"],
+            "rows" => "all"
+          },
           %{"field" => "iru.filevault_enabled", "op" => "is", "value" => true},
           %{"field" => "sentinelone.enrolled", "op" => "is", "value" => true},
           %{"field" => "intune.last_sync_at", "op" => "within_last", "value" => "PT24H"},
@@ -99,6 +106,7 @@ defmodule PortalAPI.OpenAPISpecTest do
           Map.put(boolean, "unknown", true)
         ] do
       assert {:error, _} = Portal.Policies.Postures.cast(invalid)
+
       assert_raise ExUnit.AssertionError, fn ->
         OpenApiSpex.TestAssertions.assert_raw_schema(invalid, schema, spec)
       end

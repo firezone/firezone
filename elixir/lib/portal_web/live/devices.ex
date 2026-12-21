@@ -42,7 +42,9 @@ defmodule PortalWeb.Devices do
       |> assign(unified_devices?: unified_devices?)
       |> assign(device_site: nil, sites: [], gateway_panel: base_gateway_panel())
       |> assign(stale: false)
-      |> assign_async(:devices_count, fn -> {:ok, %{devices_count: Database.count_devices(subject)}} end)
+      |> assign_async(:devices_count, fn ->
+        {:ok, %{devices_count: Database.count_devices(subject)}}
+      end)
       |> assign(
         device_pools: [],
         policy_authorizations: [],
@@ -120,7 +122,14 @@ defmodule PortalWeb.Devices do
         redirect_to_devices_index(socket, "Device does not exist.")
 
       %Device{type: :gateway} = gateway ->
-        {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{gateway.id}"))}
+        {:noreply,
+         push_patch(socket,
+           to:
+             LiveTable.live_table_path(
+               socket,
+               ~p"/#{socket.assigns.account}/devices/#{gateway.id}"
+             )
+         )}
 
       device ->
         changeset = Database.change_device(device)
@@ -157,7 +166,10 @@ defmodule PortalWeb.Devices do
 
   defp assign_site_assignment(socket, _device), do: socket
 
-  defp assign_gateway_panel(%{assigns: %{device_site: %Portal.Site{} = site}} = socket, %Device{type: :gateway} = gateway) do
+  defp assign_gateway_panel(
+         %{assigns: %{device_site: %Portal.Site{} = site}} = socket,
+         %Device{type: :gateway} = gateway
+       ) do
     subject = socket.assigns.subject
     legacy_tokens = Portal.Devices.list_gateway_tokens_for_site(site.id, subject)
 
@@ -170,7 +182,8 @@ defmodule PortalWeb.Devices do
     )
   end
 
-  defp assign_gateway_panel(socket, _device), do: assign(socket, gateway_panel: base_gateway_panel())
+  defp assign_gateway_panel(socket, _device),
+    do: assign(socket, gateway_panel: base_gateway_panel())
 
   defp load_gateway_tokens(gateway, site, subject) do
     site.id
@@ -213,7 +226,9 @@ defmodule PortalWeb.Devices do
         </:action>
         <:stats>
           <.async_result :let={count} assign={@devices_count}>
-            <:loading><Core.badge type="primary">Loading...</Core.badge></:loading>
+            <:loading>
+              <Core.badge type="primary">Loading...</Core.badge>
+            </:loading>
             <Core.dual_badge type="primary">
               <:left>{count}</:left>
               <:right>Total</:right>
@@ -259,7 +274,10 @@ defmodule PortalWeb.Devices do
             </div>
           </:col>
           <:col :let={device} :if={@unified_devices?} label="Routes for" class="w-40">
-            <DeviceComponents.site_chip account={@account} site={Map.get(@sites_by_device, device.id)} />
+            <DeviceComponents.site_chip
+              account={@account}
+              site={Map.get(@sites_by_device, device.id)}
+            />
           </:col>
           <:col :let={device} label="Owner">
             <DeviceComponents.actor_name_and_role
@@ -331,9 +349,7 @@ defmodule PortalWeb.Devices do
         policy_authorizations_page={@policy_authorizations_page}
         policy_authorizations_has_next={@policy_authorizations_has_next}
         policy_authorizations_expanded_id={@policy_authorizations_expanded_id}
-        site_assignment={
-          if @unified_devices?, do: %{site: @device_site, sites: @sites}, else: nil
-        }
+        site_assignment={if @unified_devices?, do: %{site: @device_site, sites: @sites}, else: nil}
         gateway_panel={@gateway_panel}
       />
     </div>
@@ -355,8 +371,12 @@ defmodule PortalWeb.Devices do
     }
   end
 
-  defp stale_event?(event, %{device_panel: %{edit_form: nil}}) when event in @edit_form_events, do: true
-  defp stale_event?(event, %{selected_device: nil}) when event in @selected_device_events, do: true
+  defp stale_event?(event, %{device_panel: %{edit_form: nil}}) when event in @edit_form_events,
+    do: true
+
+  defp stale_event?(event, %{selected_device: nil}) when event in @selected_device_events,
+    do: true
+
   defp stale_event?(_event, _assigns), do: false
 
   defp base_gateway_panel do
@@ -407,11 +427,21 @@ defmodule PortalWeb.Devices do
   end
 
   def handle_event(event, params, socket)
-      when event in ["paginate", "order_by", "filter", "reload", "table_row_click", "change_limit"],
+      when event in [
+             "paginate",
+             "order_by",
+             "filter",
+             "reload",
+             "table_row_click",
+             "change_limit"
+           ],
       do: LiveTable.handle_live_table_event(event, params, socket)
 
   def handle_event("close_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices")
+     )}
   end
 
   def handle_event(
@@ -419,7 +449,13 @@ defmodule PortalWeb.Devices do
         %{"tab" => tab},
         %{assigns: %{selected_device: %Device{} = device}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{device}", tab: tab))}
+    {:noreply,
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{device}",
+           tab: tab
+         )
+     )}
   end
 
   def handle_event("switch_device_tab", _params, %{assigns: %{selected_device: nil}} = socket) do
@@ -429,7 +465,13 @@ defmodule PortalWeb.Devices do
   def handle_event("change_policy_authorizations_page", %{"page" => page}, socket) do
     {:noreply,
      push_patch(socket,
-       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}", tab: "authorizations", page: page)
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}",
+           tab: "authorizations",
+           page: page
+         )
      )}
   end
 
@@ -440,7 +482,11 @@ defmodule PortalWeb.Devices do
     {:noreply, assign(socket, policy_authorizations_expanded_id: expanded)}
   end
 
-  def handle_event(event, _params, %{assigns: %{selected_device: %Device{type: :gateway}}} = socket)
+  def handle_event(
+        event,
+        _params,
+        %{assigns: %{selected_device: %Device{type: :gateway}}} = socket
+      )
       when event in @client_only_events do
     {:noreply, socket}
   end
@@ -467,7 +513,11 @@ defmodule PortalWeb.Devices do
 
   def handle_event("put_device_in_site", _params, socket), do: {:noreply, socket}
 
-  def handle_event("remove_device_from_site", _params, %{assigns: %{unified_devices?: true}} = socket) do
+  def handle_event(
+        "remove_device_from_site",
+        _params,
+        %{assigns: %{unified_devices?: true}} = socket
+      ) do
     device = socket.assigns.selected_device
 
     case Database.remove_device_from_site(device, socket.assigns.subject) do
@@ -486,12 +536,24 @@ defmodule PortalWeb.Devices do
 
   def handle_event("open_device_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}/edit"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}/edit"
+         )
+     )}
   end
 
   def handle_event("cancel_device_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}"
+         )
+     )}
   end
 
   def handle_event("change_device_edit_form", %{"device" => attrs}, socket) do
@@ -511,7 +573,13 @@ defmodule PortalWeb.Devices do
          socket
          |> put_flash(:success, "Device updated successfully.")
          |> LiveTable.reload_live_table!("devices")
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{updated_client.id}"))}
+         |> push_patch(
+           to:
+             LiveTable.live_table_path(
+               socket,
+               ~p"/#{socket.assigns.account}/devices/#{updated_client.id}"
+             )
+         )}
 
       {:error, changeset} ->
         {:noreply,
@@ -524,12 +592,21 @@ defmodule PortalWeb.Devices do
   def handle_event("handle_keydown", _params, socket)
       when socket.assigns.device_panel.view == :edit_device do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/devices/#{socket.assigns.selected_device.id}"
+         )
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket)
       when not is_nil(socket.assigns.selected_device) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket) do
@@ -589,7 +666,11 @@ defmodule PortalWeb.Devices do
     end
   end
 
-  def handle_event("delete_device", _params, %{assigns: %{selected_device: %Device{type: :gateway}}} = socket) do
+  def handle_event(
+        "delete_device",
+        _params,
+        %{assigns: %{selected_device: %Device{type: :gateway}}} = socket
+      ) do
     case delete_gateway(socket.assigns) do
       {count, _} when is_integer(count) and count > 0 ->
         {:noreply,
@@ -597,7 +678,9 @@ defmodule PortalWeb.Devices do
          |> put_flash(:success, "Gateway deleted.")
          |> merge_state(:device_confirm, delete?: false)
          |> LiveTable.reload_live_table!("devices")
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices"))}
+         |> push_patch(
+           to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices")
+         )}
 
       _ ->
         {:noreply,
@@ -617,14 +700,21 @@ defmodule PortalWeb.Devices do
          |> put_flash(:success, "Device \"#{device.name}\" was deleted.")
          |> merge_state(:device_confirm, delete?: false)
          |> LiveTable.reload_live_table!("devices")
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices"))}
+         |> push_patch(
+           to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices")
+         )}
 
       {:error, _} ->
         {:noreply, merge_state(socket, :device_confirm, delete?: false)}
     end
   end
 
-  def handle_event(event, params, %{assigns: %{selected_device: %Device{type: :gateway}, device_site: %Portal.Site{}}} = socket)
+  def handle_event(
+        event,
+        params,
+        %{assigns: %{selected_device: %Device{type: :gateway}, device_site: %Portal.Site{}}} =
+          socket
+      )
       when event in @gateway_events do
     handle_gateway_event(event, params, socket)
   end
@@ -687,7 +777,10 @@ defmodule PortalWeb.Devices do
       device_tokens = load_gateway_tokens(gateway, site, subject)
 
       replaced_unused? =
-        Sites.Components.replaced_unused_token?(prior_tokens, Map.get(device_tokens, gateway.id, []))
+        Sites.Components.replaced_unused_token?(
+          prior_tokens,
+          Map.get(device_tokens, gateway.id, [])
+        )
 
       {:noreply,
        socket
@@ -752,11 +845,17 @@ defmodule PortalWeb.Devices do
      |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/devices"))}
   end
 
-  def handle_info(%Change{struct: %Device{type: :gateway}}, %{assigns: %{unified_devices?: false}} = socket),
-    do: {:noreply, socket}
+  def handle_info(
+        %Change{struct: %Device{type: :gateway}},
+        %{assigns: %{unified_devices?: false}} = socket
+      ),
+      do: {:noreply, socket}
 
-  def handle_info(%Change{old_struct: %Device{type: :gateway}}, %{assigns: %{unified_devices?: false}} = socket),
-    do: {:noreply, socket}
+  def handle_info(
+        %Change{old_struct: %Device{type: :gateway}},
+        %{assigns: %{unified_devices?: false}} = socket
+      ),
+      do: {:noreply, socket}
 
   def handle_info(%Change{op: :insert, struct: %Device{}} = change, socket) do
     {:noreply,
@@ -796,7 +895,8 @@ defmodule PortalWeb.Devices do
     end
   end
 
-  def handle_info(message, socket), do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
+  def handle_info(message, socket),
+    do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
 
   defp mark_stale_if_unreflected(socket, change) do
     LiveTable.mark_stale_unless_reflected(socket, "devices", socket.assigns.devices, change)
@@ -995,7 +1095,10 @@ defmodule PortalWeb.Devices do
 
       case device do
         %Device{} ->
-          [device] |> Portal.Devices.put_latest_actor(subject) |> Devices.preload_presence() |> List.first()
+          [device]
+          |> Portal.Devices.put_latest_actor(subject)
+          |> Devices.preload_presence()
+          |> List.first()
 
         _ ->
           nil
@@ -1079,7 +1182,11 @@ defmodule PortalWeb.Devices do
       |> where([resources: r], r.type == :device_pool)
       |> where(
         [resources: r],
-        fragment("jsonb_exists(? #> '{device,value}', ?)", r.device_membership_criteria, ^device.id)
+        fragment(
+          "jsonb_exists(? #> '{device,value}', ?)",
+          r.device_membership_criteria,
+          ^device.id
+        )
       )
       |> order_by([resources: r], asc: r.name)
       |> Safe.scoped(subject)
@@ -1186,22 +1293,31 @@ defmodule PortalWeb.Devices do
     def filter_by_has_users(queryable, false), do: {queryable, nil}
 
     def filter_by_search_fts(queryable, search_term) do
-      {queryable,
-       dynamic(
-         [devices: devices],
-         fulltext_search(devices.name, ^search_term) or
-           fulltext_search(devices.slug, ^search_term) or
-           exists(
-             from(da in Portal.DeviceActor,
-               join: a in Portal.Actor,
-               on: a.account_id == da.account_id and a.id == da.actor_id,
-               where:
-                 da.account_id == parent_as(:devices).account_id and
-                   da.device_id == parent_as(:devices).id and
-                   (fulltext_search(a.name, ^search_term) or fulltext_search(a.email, ^search_term))
-             )
-           )
-       )}
+      device_matches =
+        from(d in Device,
+          where: fulltext_search(d.name, ^search_term) or fulltext_search(d.slug, ^search_term),
+          select: %{account_id: d.account_id, id: d.id}
+        )
+
+      owner_matches =
+        from(da in Portal.DeviceActor,
+          join: a in Portal.Actor,
+          on: a.account_id == da.account_id and a.id == da.actor_id,
+          where: fulltext_search(a.name, ^search_term) or fulltext_search(a.email, ^search_term),
+          select: %{account_id: da.account_id, id: da.device_id}
+        )
+
+      queryable =
+        join(
+          queryable,
+          :left,
+          [devices: devices],
+          m in subquery(union(device_matches, ^owner_matches)),
+          on: m.account_id == devices.account_id and m.id == devices.id,
+          as: :search_matches
+        )
+
+      {queryable, dynamic([search_matches: m], not is_nil(m.id))}
     end
 
     # A device that attested is badged "Attested" rather than "Verified" however
@@ -1559,7 +1675,11 @@ defmodule PortalWeb.Devices do
 
     # Only a device from a 1.7 or later binary, which has no type, can serve a site.
     defp fetch_unified_device(device, subject) do
-      from(d in Device, as: :devices, where: d.id == ^device.id and is_nil(d.type), lock: "FOR UPDATE")
+      from(d in Device,
+        as: :devices,
+        where: d.id == ^device.id and is_nil(d.type),
+        lock: "FOR UPDATE"
+      )
       |> Safe.scoped(subject)
       |> Safe.one()
       |> case do

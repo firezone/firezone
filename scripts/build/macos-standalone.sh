@@ -110,6 +110,7 @@ EOF
 # Finder and Spotlight can keep the volume busy for a few seconds after the window closes.
 sync
 for attempt in 1 2 3 4 5; do
+    [ -d "$mount_dir" ] || break
     if hdiutil detach "$mount_dir"; then
         break
     fi

@@ -56,6 +56,7 @@ config :portal, run_manual_migrations: false
 config :portal, data_residency_region: :on_prem
 config :portal, slug_registry_table_url: nil
 config :portal, device_ca_key_storage: :db, device_ca_key_vault_url: nil
+config :portal, okta_key_storage: :db, customer_key_vault_url: nil
 config :portal, region_transfer_outbox_url: nil, region_transfer_inbox_url: nil
 config :portal, avatars_container_url: nil
 
@@ -218,6 +219,8 @@ config :portal, Portal.Changes.Consumer,
     relay_tokens
     portal_sessions
     trust_anchor_certificates
+    component_releases
+    os_releases
   ],
   # Allow up to 60 seconds of lag before alerting
   warning_threshold: :timer.seconds(60),
@@ -292,7 +295,7 @@ config :portal, Portal.Avatars.Storage,
     retry: :transient
   ]
 
-config :portal, Portal.DeviceCA.KeyVault,
+config :portal, Portal.Azure.KeyVault,
   req_opts: [
     connect_options: [timeout: 2_000],
     receive_timeout: 10_000,
@@ -513,7 +516,6 @@ config :portal, Portal.Crl.Sync, req_opts: []
 
 config :portal, Portal.Ocsp.Sync, req_opts: []
 
-config :portal, Portal.OSReleases, reload_every: :timer.minutes(10)
 config :portal, Portal.OSReleases.Sync, req_opts: []
 
 config :portal, Portal.ComponentReleases,

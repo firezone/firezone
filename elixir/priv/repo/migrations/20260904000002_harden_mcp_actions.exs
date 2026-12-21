@@ -10,7 +10,7 @@ defmodule Portal.Repo.Migrations.HardenMCPActions do
     end
 
     alter table(:api_request_logs) do
-      add :mcp, :map
+      add(:mcp, :map)
     end
   end
 end

@@ -1,11 +1,10 @@
 defmodule Portal.ComponentReleases.Sync do
   @moduledoc """
-  Oban worker that refreshes `component_releases` from the published GitHub
-  releases of firezone/firezone, one row per release with the time GitHub
-  published it.
+  Oban worker that refreshes `component_releases` from the published Firezone
+  releases, one row per release with the time it was published.
 
-  Apple and Android releases are only published on GitHub once the stores have
-  approved them.
+  Apple and Android releases are only published once the stores have approved
+  them.
   """
 
   use Oban.Worker,
@@ -47,8 +46,7 @@ defmodule Portal.ComponentReleases.Sync do
             }
           end
 
-        {:ok, _result} = ComponentReleases.replace(rows)
-        ComponentReleases.reload()
+        {_count, nil} = ComponentReleases.upsert(rows)
 
       {:ok, %Req.Response{status: status, body: body}} ->
         Logger.error("Can't fetch Firezone releases", status: status, body: inspect(body))

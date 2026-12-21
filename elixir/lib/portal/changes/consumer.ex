@@ -46,6 +46,8 @@ defmodule Portal.Changes.Consumer do
     "email_otp_auth_providers" => Hooks.AuthProviders,
     "userpass_auth_providers" => Hooks.AuthProviders,
     "trust_anchor_certificates" => Hooks.TrustAnchorCertificates,
+    "component_releases" => Hooks.ComponentReleases,
+    "os_releases" => Hooks.OSReleases,
     "entra_directories" => Hooks.Directories,
     "okta_directories" => Hooks.Directories,
     "google_directories" => Hooks.Directories,
@@ -101,7 +103,9 @@ defmodule Portal.Changes.Consumer do
     end
   rescue
     error in SchemaHelpers.CastError ->
-      Logger.error("Skipping #{op} on table #{table}: #{Exception.message(error)}", position: position)
+      Logger.error("Skipping #{op} on table #{table}: #{Exception.message(error)}",
+        position: position
+      )
   end
 
   defp log_warning(op, table) do

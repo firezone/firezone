@@ -12,7 +12,8 @@ defmodule Portal.Okta.APIClientTest do
       base_url: "http://test.okta.com",
       client_id: "test_client",
       private_key: @test_private_key_jwk,
-      kid: "test_kid"
+      kid: "test_kid",
+      dpop_key: JOSE.JWK.generate_key({:ec, "P-256"})
     }
 
     %{client: client}
@@ -34,6 +35,24 @@ defmodule Portal.Okta.APIClientTest do
       assert client.private_key == @test_private_key_jwk
       assert client.kid == "test_kid"
     end
+
+    test "gives each client its own DPoP key, separate from the registered key" do
+      directory = %Portal.Okta.Directory{
+        okta_domain: "test.okta.com",
+        client_id: "test_client_id",
+        private_key_jwk: @test_private_key_jwk,
+        kid: "test_kid"
+      }
+
+      client = APIClient.new(directory)
+      other = APIClient.new(directory)
+
+      assert %JOSE.JWK{} = client.dpop_key
+      assert client.dpop_key != other.dpop_key
+
+      assert JOSE.JWK.to_map(client.dpop_key) !=
+               JOSE.JWK.to_map(JOSE.JWK.from_map(@test_private_key_jwk))
+    end
   end
 
   describe "new/4" do
@@ -47,7 +66,7 @@ defmodule Portal.Okta.APIClientTest do
     end
   end
 
-  describe "dpop_sign/3" do
+  describe "dpop_sign/2" do
     test "creates a valid DPoP JWT" do
       claims = %{
         "htm" => "POST",
@@ -57,14 +76,14 @@ defmodule Portal.Okta.APIClientTest do
         "jti" => "test_jti"
       }
 
-      dpop_jwt = APIClient.dpop_sign(claims, @test_private_key_jwk, "test_kid")
+      dpop_key = JOSE.JWK.generate_key({:ec, "P-256"})
+      dpop_jwt = APIClient.dpop_sign(claims, dpop_key)
 
       assert is_binary(dpop_jwt)
       assert String.contains?(dpop_jwt, ".")
 
       # Verify it's a valid JWT by decoding
-      jwk = JOSE.JWK.from_map(@test_private_key_jwk)
-      {true, %JOSE.JWT{fields: decoded_map}, _} = JOSE.JWT.verify(jwk, dpop_jwt)
+      {true, %JOSE.JWT{fields: decoded_map}, _} = JOSE.JWT.verify(dpop_key, dpop_jwt)
 
       assert decoded_map["htm"] == "POST"
       assert decoded_map["htu"] == "https://test.okta.com/oauth2/v1/token"
@@ -80,16 +99,105 @@ defmodule Portal.Okta.APIClientTest do
         "jti" => "test_jti_2"
       }
 
-      dpop_jwt = APIClient.dpop_sign(claims, @test_private_key_jwk, "my_kid")
+      dpop_key = JOSE.JWK.generate_key({:ec, "P-256"})
+      dpop_jwt = APIClient.dpop_sign(claims, dpop_key)
 
       # Decode header
       [header_b64, _, _] = String.split(dpop_jwt, ".")
       header = header_b64 |> Base.url_decode64!(padding: false) |> JSON.decode!()
 
-      assert header["alg"] == "RS256"
+      assert header["alg"] == "ES256"
       assert header["typ"] == "dpop+jwt"
-      assert header["kid"] == "my_kid"
-      assert header["jwk"]["kty"] == "RSA"
+      refute Map.has_key?(header, "kid")
+      assert header["jwk"]["kty"] == "EC"
+      refute Map.has_key?(header["jwk"], "d")
+    end
+  end
+
+  describe "a key in the vault" do
+    @vault_url "https://customer-keys.vault.example.test"
+    @key_id "#{@vault_url}/keys/okta-dir/v1"
+
+    setup %{client: client} do
+      Portal.Config.put_env_override(:customer_key_vault_url, @vault_url)
+
+      Req.Test.stub(Portal.Azure.ManagedIdentity, fn conn ->
+        Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
+      end)
+
+      %{client: %{client | key_id: @key_id, private_key: nil}}
+    end
+
+    test "new/1 carries the key id of the directory" do
+      directory = %Portal.Okta.Directory{
+        okta_domain: "test.okta.com",
+        client_id: "test_client_id",
+        private_key_jwk: nil,
+        key_id: @key_id,
+        kid: "test_kid"
+      }
+
+      assert APIClient.new(directory).key_id == @key_id
+    end
+
+    test "the vault signs the client assertion and the DPoP proof stays local", %{client: client} do
+      test_pid = self()
+
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        send(test_pid, {:vault_sign, conn.request_path, JSON.decode!(body)})
+
+        Req.Test.json(conn, %{
+          "kid" => @key_id,
+          "value" => Base.url_encode64("vault-signature", padding: false)
+        })
+      end)
+
+      Req.Test.stub(APIClient, fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+        send(
+          test_pid,
+          {:token_request, URI.decode_query(body), Plug.Conn.get_req_header(conn, "dpop")}
+        )
+
+        Req.Test.json(conn, %{
+          "access_token" => "vaulted",
+          "token_type" => "DPoP",
+          "expires_in" => 3600
+        })
+      end)
+
+      assert {:ok, "vaulted"} = APIClient.fetch_access_token(client)
+
+      assert_receive {:vault_sign, "/keys/okta-dir/v1/sign",
+                      %{"alg" => "RS256", "value" => digest}}
+
+      assert_receive {:token_request, form, [dpop]}
+
+      [header, claims, signature] = String.split(form["client_assertion"], ".")
+      assert Base.url_decode64!(signature, padding: false) == "vault-signature"
+
+      assert digest ==
+               Base.url_encode64(:crypto.hash(:sha256, header <> "." <> claims), padding: false)
+
+      assert %{"alg" => "RS256", "kid" => "test_kid"} =
+               header |> Base.url_decode64!(padding: false) |> JSON.decode!()
+
+      assert %{"iss" => "test_client", "sub" => "test_client", "aud" => aud} =
+               claims |> Base.url_decode64!(padding: false) |> JSON.decode!()
+
+      assert aud == "http://test.okta.com/oauth2/v1/token"
+
+      # The proof is signed by the throwaway key, not by the vault.
+      assert {true, _jwt, _jws} = JOSE.JWT.verify(client.dpop_key, dpop)
+    end
+
+    test "a throttled vault fails the token request without calling Okta", %{client: client} do
+      Req.Test.stub(Portal.Azure.KeyVault, &Plug.Conn.send_resp(&1, 429, "{}"))
+      Req.Test.stub(APIClient, fn _conn -> flunk("Okta must not be called") end)
+
+      assert {:error, :throttled} = APIClient.fetch_access_token(client)
     end
   end
 

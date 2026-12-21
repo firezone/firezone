@@ -33,7 +33,11 @@ defmodule PortalWeb.UnsubscribeTest do
     assert preferences.start_page == :sites
   end
 
-  test "turns off each security change notification", %{conn: conn, account: account, actor: actor} do
+  test "turns off each security change notification", %{
+    conn: conn,
+    account: account,
+    actor: actor
+  } do
     for notification <- Portal.Actor.Preferences.sensitive_change_notifications() do
       token = UnsubscribeToken.sign(actor, notification)
 
@@ -57,7 +61,11 @@ defmodule PortalWeb.UnsubscribeTest do
   end
 
   test "keeps the actor's other settings", %{conn: conn, account: account, actor: actor} do
-    actor_preferences_fixture(actor, notifications: %{seat_limit_warnings: []}, start_page: :devices)
+    actor_preferences_fixture(actor,
+      notifications: %{seat_limit_warnings: []},
+      start_page: :devices
+    )
+
     token = UnsubscribeToken.sign(actor, :product_announcements)
 
     {:ok, _lv, html} = live(conn, ~p"/#{account.id}/unsubscribe/#{token}")
@@ -122,8 +130,13 @@ defmodule PortalWeb.UnsubscribeTest do
 
   test "rejects a changed token", %{conn: conn, account: account, actor: actor} do
     other_admin = admin_actor_fixture(account: account)
-    [prefix, _payload, signature] = String.split(UnsubscribeToken.sign(actor, :outdated_gateways), ".")
-    [_prefix, other_payload, _signature] = String.split(UnsubscribeToken.sign(other_admin, :outdated_gateways), ".")
+
+    [prefix, _payload, signature] =
+      String.split(UnsubscribeToken.sign(actor, :outdated_gateways), ".")
+
+    [_prefix, other_payload, _signature] =
+      String.split(UnsubscribeToken.sign(other_admin, :outdated_gateways), ".")
+
     changed_token = Enum.join([prefix, other_payload, signature], ".")
 
     {:ok, _lv, html} = live(conn, ~p"/#{account.id}/unsubscribe/#{changed_token}")

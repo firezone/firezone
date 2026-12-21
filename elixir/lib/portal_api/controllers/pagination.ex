@@ -8,7 +8,8 @@ defmodule PortalAPI.Pagination do
     %OpenApiSpex.Schema{type: :integer, minimum: 1, maximum: @max_limit}
   end
 
-  @spec params_to_list_opts(map()) :: {:ok, keyword()} | {:error, :bad_request, reason: String.t()}
+  @spec params_to_list_opts(map()) ::
+          {:ok, keyword()} | {:error, :bad_request, reason: String.t()}
   def params_to_list_opts(params) do
     with {:ok, page} <- params_to_page(params) do
       {:ok, [page: page]}
@@ -66,8 +67,7 @@ defmodule PortalAPI.Pagination do
   defp validate_cursor_size(_cursor), do: invalid_cursor_size()
 
   defp invalid_cursor_size do
-    {:error,
-     :bad_request,
+    {:error, :bad_request,
      reason: "page_cursor must be at most #{Paginator.max_encoded_cursor_bytes()} bytes"}
   end
 end

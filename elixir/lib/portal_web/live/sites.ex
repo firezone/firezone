@@ -116,7 +116,9 @@ defmodule PortalWeb.Sites do
   # System-managed sites have nothing to edit
   defp patch_to_site(socket, id) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{id}"))}
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{id}")
+     )}
   end
 
   defp edit_selected_site(socket, params) do
@@ -191,7 +193,8 @@ defmodule PortalWeb.Sites do
       site_panel:
         Map.merge(base_site_panel_state(), %{
           tab: parse_panel_tab(params, gateway_tokens),
-          devices: load_site_devices(site.id, socket.assigns.unified_devices?, socket.assigns.subject),
+          devices:
+            load_site_devices(site.id, socket.assigns.unified_devices?, socket.assigns.subject),
           gateways: gateways,
           total_gateway_count: total_gateway_count,
           resources: resources,
@@ -207,11 +210,14 @@ defmodule PortalWeb.Sites do
     ]
   end
 
-  defp stale_event?(event, %{unified_devices?: false}) when event in @site_devices_events, do: true
+  defp stale_event?(event, %{unified_devices?: false}) when event in @site_devices_events,
+    do: true
 
   defp stale_event?(event, %{devices_picker: nil}) when event in @device_picker_events, do: true
 
-  defp stale_event?(event, %{site_resource_form: %{form: nil}}) when event in @resource_form_events, do: true
+  defp stale_event?(event, %{site_resource_form: %{form: nil}})
+       when event in @resource_form_events, do: true
+
   defp stale_event?(event, %{site_edit: %{form: nil}}) when event in @edit_form_events, do: true
 
   defp stale_event?("new_site_submit", %{new_site: %{form: nil}}), do: true
@@ -376,8 +382,7 @@ defmodule PortalWeb.Sites do
                 "border-b border-border cursor-pointer transition-colors group border-l-4",
                 if(not is_nil(@selected_site) and @selected_site.id == @internet_site.id,
                   do: "bg-brand-muted border-l-brand",
-                  else:
-                    "hover:bg-raised border-l-transparent bg-violet-50/60 dark:bg-violet-950/20"
+                  else: "hover:bg-raised border-l-transparent bg-violet-50/60 dark:bg-violet-950/20"
                 )
               ]}
               phx-click="select_site"
@@ -402,7 +407,8 @@ defmodule PortalWeb.Sites do
                 </div>
               </td>
               <td class="px-4 py-3">
-                <% health = site_health(@internet_site.id, @online_gateway_ids, @provisioned_gateway_ids) %>
+                <% health =
+                  site_health(@internet_site.id, @online_gateway_ids, @provisioned_gateway_ids) %>
                 <.gateway_counts health={health} />
               </td>
               <td class="px-4 py-3">
@@ -469,7 +475,11 @@ defmodule PortalWeb.Sites do
                 Create a Site in order to deploy Gateways and attach Resources.
               </p>
             </div>
-            <Form.button patch={LiveTable.live_table_path(assigns, ~p"/#{@account}/sites/new")} icon="ri-add-line" size="xs">Add a Site</Form.button>
+            <Form.button
+              patch={LiveTable.live_table_path(assigns, ~p"/#{@account}/sites/new")}
+              icon="ri-add-line"
+              size="xs"
+            >Add a Site</Form.button>
           </div>
         </div>
       </div>
@@ -635,11 +645,17 @@ defmodule PortalWeb.Sites do
   # ---- Events ----
 
   def handle_event("select_site", %{"id" => id}, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{id}"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{id}")
+     )}
   end
 
   def handle_event("close_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites")
+     )}
   end
 
   def handle_event(
@@ -648,7 +664,10 @@ defmodule PortalWeb.Sites do
         %{assigns: %{selected_site: %Portal.Site{} = site}} = socket
       ) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{site}", tab: tab))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{site}", tab: tab)
+     )}
   end
 
   def handle_event("switch_panel_tab", _params, %{assigns: %{selected_site: nil}} = socket) do
@@ -658,12 +677,21 @@ defmodule PortalWeb.Sites do
   def handle_event("handle_keydown", _params, socket)
       when socket.assigns.site_panel.view == :edit_site do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{socket.assigns.selected_site.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/sites/#{socket.assigns.selected_site.id}"
+         )
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket)
       when socket.assigns.new_site.open do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket)
@@ -686,7 +714,10 @@ defmodule PortalWeb.Sites do
 
   def handle_event("handle_keydown", _params, socket)
       when not is_nil(socket.assigns.selected_site) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket) do
@@ -694,11 +725,17 @@ defmodule PortalWeb.Sites do
   end
 
   def handle_event("open_new_site_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/new"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/new")
+     )}
   end
 
   def handle_event("close_new_site_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites")
+     )}
   end
 
   def handle_event("new_site_change", %{"site" => attrs}, socket) do
@@ -846,7 +883,10 @@ defmodule PortalWeb.Sites do
       device_tokens = load_device_tokens(socket.assigns.selected_site.id, subject)
 
       replaced_unused? =
-        SiteComponents.replaced_unused_token?(prior_tokens, Map.get(device_tokens, gateway_id, []))
+        SiteComponents.replaced_unused_token?(
+          prior_tokens,
+          Map.get(device_tokens, gateway_id, [])
+        )
 
       {:noreply,
        socket
@@ -1112,7 +1152,9 @@ defmodule PortalWeb.Sites do
          socket
          |> put_flash(:success, "Site #{socket.assigns.selected_site.name} deleted successfully.")
          |> assign(sites: sites)
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites"))}
+         |> push_patch(
+           to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites")
+         )}
 
       {:error, _changeset} ->
         {:noreply,
@@ -1124,12 +1166,24 @@ defmodule PortalWeb.Sites do
 
   def handle_event("open_site_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{socket.assigns.selected_site.id}/edit"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/sites/#{socket.assigns.selected_site.id}/edit"
+         )
+     )}
   end
 
   def handle_event("cancel_site_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{socket.assigns.selected_site.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/sites/#{socket.assigns.selected_site.id}"
+         )
+     )}
   end
 
   def handle_event("change_site_edit_form", %{"site" => attrs}, socket) do
@@ -1156,7 +1210,13 @@ defmodule PortalWeb.Sites do
            sites: sites,
            resources_counts: resources_counts
          )
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/sites/#{updated_site.id}"))}
+         |> push_patch(
+           to:
+             LiveTable.live_table_path(
+               socket,
+               ~p"/#{socket.assigns.account}/sites/#{updated_site.id}"
+             )
+         )}
 
       {:error, changeset} ->
         {:noreply,
@@ -1310,7 +1370,8 @@ defmodule PortalWeb.Sites do
 
   def handle_event("add_device", %{"device_id" => device_id}, socket) do
     with {:ok, device_id} <- Ecto.UUID.cast(device_id),
-         %Portal.Device{} = device <- Database.get_selectable_device(device_id, socket.assigns.subject) do
+         %Portal.Device{} = device <-
+           Database.get_selectable_device(device_id, socket.assigns.subject) do
       picker = socket.assigns.devices_picker
       selected = Enum.uniq_by(picker.selected_devices ++ [device], & &1.id)
 
@@ -1369,7 +1430,8 @@ defmodule PortalWeb.Sites do
     site = socket.assigns.selected_site
 
     with {:ok, device_id} <- Ecto.UUID.cast(device_id),
-         {:ok, _device} <- Database.remove_device_from_site(site, device_id, socket.assigns.subject) do
+         {:ok, _device} <-
+           Database.remove_device_from_site(site, device_id, socket.assigns.subject) do
       {:noreply,
        socket
        |> put_flash(:success, "Device removed from the site.")
@@ -1426,7 +1488,11 @@ defmodule PortalWeb.Sites do
 
     site_devices =
       if socket.assigns.selected_site do
-        load_site_devices(socket.assigns.selected_site.id, socket.assigns.unified_devices?, socket.assigns.subject)
+        load_site_devices(
+          socket.assigns.selected_site.id,
+          socket.assigns.unified_devices?,
+          socket.assigns.subject
+        )
       else
         socket.assigns.site_panel.devices
       end
@@ -1444,15 +1510,26 @@ defmodule PortalWeb.Sites do
     {:noreply, socket}
   end
 
-  def handle_info(message, socket), do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
+  def handle_info(message, socket),
+    do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
 
-  def handle_async(:device_search, {:ok, results}, %{assigns: %{devices_picker: %{} = picker}} = socket) do
+  def handle_async(
+        :device_search,
+        {:ok, results},
+        %{assigns: %{devices_picker: %{} = picker}} = socket
+      ) do
     selected_ids = MapSet.new(picker.selected_devices, & &1.id)
 
-    results = %{results | devices: Enum.reject(results.devices, &MapSet.member?(selected_ids, &1.id))}
+    results = %{
+      results
+      | devices: Enum.reject(results.devices, &MapSet.member?(selected_ids, &1.id))
+    }
 
     {:noreply,
-     merge_state(socket, :devices_picker, %{device_search_results: results, device_search_loading?: false})}
+     merge_state(socket, :devices_picker, %{
+       device_search_results: results,
+       device_search_loading?: false
+     })}
   end
 
   def handle_async(:device_search, {:ok, _results}, socket), do: {:noreply, socket}
@@ -1575,7 +1652,9 @@ defmodule PortalWeb.Sites do
     |> assign(resources_counts: resources_counts)
     |> assign(policies_counts: policies_counts)
     |> assign(gateway_counts: gateway_counts)
-    |> assign(online_gateway_ids: Presence.Devices.online_gateway_ids_by_site(socket.assigns.account.id))
+    |> assign(
+      online_gateway_ids: Presence.Devices.online_gateway_ids_by_site(socket.assigns.account.id)
+    )
     |> assign(provisioned_gateway_ids: provisioned_gateway_ids)
     |> assign(internet_resource: internet_resource)
     |> assign(internet_site: internet_site)
@@ -1680,18 +1759,28 @@ defmodule PortalWeb.Sites do
         |> filter_online_only(Keyword.get(opts, :online_only, false), online_ids)
         |> filter_recently_seen(Keyword.get(opts, :recently_seen, false), online_ids)
 
-      fetch_device_search_page(query, subject, max(Keyword.fetch!(opts, :page), 1), Keyword.fetch!(opts, :page_size), online_ids)
+      fetch_device_search_page(
+        query,
+        subject,
+        max(Keyword.fetch!(opts, :page), 1),
+        Keyword.fetch!(opts, :page_size),
+        online_ids
+      )
     end
 
-    @spec get_selectable_device(Ecto.UUID.t(), Portal.Authentication.Subject.t()) :: Device.t() | nil
+    @spec get_selectable_device(Ecto.UUID.t(), Portal.Authentication.Subject.t()) ::
+            Device.t() | nil
     def get_selectable_device(device_id, subject) do
       [device_id]
       |> selectable_devices_query()
       |> Safe.scoped(subject)
       |> Safe.one()
       |> case do
-        %Device{} = device -> device |> List.wrap() |> Portal.Devices.put_latest_actor(subject) |> hd()
-        _ -> nil
+        %Device{} = device ->
+          device |> List.wrap() |> Portal.Devices.put_latest_actor(subject) |> hd()
+
+        _ ->
+          nil
       end
     end
 
@@ -1978,14 +2067,20 @@ defmodule PortalWeb.Sites do
         [devices: d],
         not exists(
           from(sd in SiteDevice,
-            where: sd.account_id == parent_as(:devices).account_id and sd.device_id == parent_as(:devices).id
+            where:
+              sd.account_id == parent_as(:devices).account_id and
+                sd.device_id == parent_as(:devices).id
           )
         )
       )
     end
 
     defp fetch_selectable_devices(device_ids, subject) do
-      case device_ids |> selectable_devices_query() |> lock("FOR UPDATE") |> Safe.scoped(subject) |> Safe.all() do
+      case device_ids
+           |> selectable_devices_query()
+           |> lock("FOR UPDATE")
+           |> Safe.scoped(subject)
+           |> Safe.all() do
         {:error, reason} -> {:error, reason}
         devices when length(devices) == length(device_ids) -> {:ok, devices}
         _devices -> {:error, :not_selectable}
@@ -2039,7 +2134,12 @@ defmodule PortalWeb.Sites do
           on: s.account_id == sd.account_id and s.id == sd.site_id,
           as: :site
         )
-        |> order_by([page: p], desc: p.selectable, desc: p.online, desc_nulls_last: p.last_seen_at, asc: p.id)
+        |> order_by([page: p],
+          desc: p.selectable,
+          desc: p.online,
+          desc_nulls_last: p.last_seen_at,
+          asc: p.id
+        )
         |> select([devices: d, page: p, site: s], {d, p.total, s.name})
         |> Safe.scoped(subject)
         |> Safe.all()
@@ -2054,7 +2154,9 @@ defmodule PortalWeb.Sites do
         rows ->
           devices =
             rows
-            |> Enum.map(fn {device, _total, _site_name} -> %{device | online?: device.id in online_ids} end)
+            |> Enum.map(fn {device, _total, _site_name} ->
+              %{device | online?: device.id in online_ids}
+            end)
             |> Portal.Devices.put_latest_actor(subject)
 
           unavailable =
@@ -2064,7 +2166,14 @@ defmodule PortalWeb.Sites do
                 do: {device.id, reason}
 
           total = rows |> List.first({nil, 0, nil}) |> elem(1)
-          %{devices: devices, unavailable: unavailable, page: page, page_size: page_size, total: total}
+
+          %{
+            devices: devices,
+            unavailable: unavailable,
+            page: page,
+            page_size: page_size,
+            total: total
+          }
       end
     end
 
@@ -2100,7 +2209,9 @@ defmodule PortalWeb.Sites do
     end
 
     defp filter_online_only(query, false, _online_ids), do: query
-    defp filter_online_only(query, true, online_ids), do: where(query, [devices: d], d.id in ^online_ids)
+
+    defp filter_online_only(query, true, online_ids),
+      do: where(query, [devices: d], d.id in ^online_ids)
 
     defp filter_recently_seen(query, false, _online_ids), do: query
 

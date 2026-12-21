@@ -41,31 +41,33 @@ defmodule Portal.Application do
   defp children do
     # Must start before the repos: they may fetch cached Entra access tokens
     # when connecting with DATABASE_ENTRA_AUTH enabled.
-    base_children = token_caches() ++ [
-      # Core services
-      Portal.Repo,
-      # Isolated connection pools (web/api/job/poller)
-      Portal.Repo.Web,
-      Portal.Repo.Api,
-      Portal.Repo.Job,
-      Portal.Repo.Poller,
-      {Task.Supervisor, name: Portal.Analytics.TaskSupervisor},
-      # Default pg scope for distributed process discovery (used by replication)
-      %{id: :pg, start: {:pg, :start_link, []}},
-      # Named pg scope for Portal.PG, isolated so a crash here does not affect replication
-      %{id: Portal.PG, start: {:pg, :start_link, [Portal.PG]}},
-      Portal.PubSub,
+    base_children =
+      token_caches() ++
+        [
+          # Core services
+          Portal.Repo,
+          # Isolated connection pools (web/api/job/poller)
+          Portal.Repo.Web,
+          Portal.Repo.Api,
+          Portal.Repo.Job,
+          Portal.Repo.Poller,
+          {Task.Supervisor, name: Portal.Analytics.TaskSupervisor},
+          # Default pg scope for distributed process discovery (used by replication)
+          %{id: :pg, start: {:pg, :start_link, []}},
+          # Named pg scope for Portal.PG, isolated so a crash here does not affect replication
+          %{id: Portal.PG, start: {:pg, :start_link, [Portal.PG]}},
+          Portal.PubSub,
 
-      # Application services
-      Portal.Presence,
-      Portal.Mailer.RateLimiter,
-      Portal.SlugRegistry.Cache,
-      Portal.FlowLogToken.AccountCache,
-      Portal.ComponentReleases,
-      Portal.OSReleases,
-      Portal.ClockDriftAlarm,
-      OpenIDConnect.Document.Cache
-    ]
+          # Application services
+          Portal.Presence,
+          Portal.Mailer.RateLimiter,
+          Portal.SlugRegistry.Cache,
+          Portal.FlowLogToken.AccountCache,
+          Portal.ComponentReleases,
+          Portal.OSReleases,
+          Portal.ClockDriftAlarm,
+          OpenIDConnect.Document.Cache
+        ]
 
     endpoint_children =
       [
@@ -194,7 +196,8 @@ defmodule Portal.Application do
     if config[:enabled] do
       [
         token_cache(Portal.Azure.TokenCache),
-        token_cache(Portal.Google.TokenCache)
+        token_cache(Portal.Google.TokenCache),
+        token_cache(Portal.Okta.TokenCache)
       ]
     else
       []

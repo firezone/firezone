@@ -70,6 +70,8 @@ defmodule Portal.Okta.ErrorHandler do
     Okta.ErrorCodes.format_error(status, nil)
   end
 
+  defp format(:throttled), do: "Firezone's key store is busy. The sync will be retried."
+  defp format(:unavailable), do: "Firezone's key store is unavailable. The sync will be retried."
   defp format({_tag, msg, _body}) when is_binary(msg), do: msg
   defp format({_tag, msg}) when is_binary(msg), do: msg
   defp format(nil), do: "Unknown error occurred"

@@ -26,6 +26,7 @@ defmodule PortalAPI.ActorControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/actors")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -182,6 +183,7 @@ defmodule PortalAPI.ActorControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       actor = actor_fixture(account: account)
       conn = get(conn, "/actors/#{actor.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -243,7 +245,11 @@ defmodule PortalAPI.ActorControllerTest do
       %{target: actor_fixture(account: account)}
     end
 
-    test "is null when the actor was never active", %{conn: conn, actor: api_actor, target: target} do
+    test "is null when the actor was never active", %{
+      conn: conn,
+      actor: api_actor,
+      target: target
+    } do
       assert %{"data" => %{"last_seen_at" => nil}} = show_actor(conn, api_actor, target)
     end
 
@@ -353,6 +359,7 @@ defmodule PortalAPI.ActorControllerTest do
   describe "create/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = post(conn, "/actors", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -446,7 +453,9 @@ defmodule PortalAPI.ActorControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/actors", actor: attrs)
 
-      assert %{"status" => 422, "validation_errors" => %{"type" => ["is invalid"]}} = json_response(conn, 422)
+      assert %{"status" => 422, "validation_errors" => %{"type" => ["is invalid"]}} =
+               json_response(conn, 422)
+
       refute Repo.get_by(Actor, account_id: account.id, email: "admin@example.com")
     end
 
@@ -471,7 +480,11 @@ defmodule PortalAPI.ActorControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/actors", actor: attrs)
 
-      assert %{"type" => "about:blank", "status" => 403, "detail" => "Service accounts limit reached"} =
+      assert %{
+               "type" => "about:blank",
+               "status" => 403,
+               "detail" => "Service accounts limit reached"
+             } =
                json_response(conn, 403)
     end
 
@@ -496,7 +509,10 @@ defmodule PortalAPI.ActorControllerTest do
       assert resp["data"]["type"] == attrs["type"]
     end
 
-    test "returns validation error when the email domain cannot be encoded", %{conn: conn, actor: api_actor} do
+    test "returns validation error when the email domain cannot be encoded", %{
+      conn: conn,
+      actor: api_actor
+    } do
       attrs = %{"name" => "Test User", "email" => "Ï@ú1å?", "type" => "account_user"}
 
       conn =
@@ -505,7 +521,9 @@ defmodule PortalAPI.ActorControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/actors", actor: attrs)
 
-      assert %{"status" => 422, "validation_errors" => %{"email" => errors}} = json_response(conn, 422)
+      assert %{"status" => 422, "validation_errors" => %{"email" => errors}} =
+               json_response(conn, 422)
+
       assert "is an invalid email address" in errors
     end
 
@@ -535,6 +553,7 @@ defmodule PortalAPI.ActorControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       actor = actor_fixture(account: account)
       conn = put(conn, "/actors/#{actor.id}", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -570,7 +589,11 @@ defmodule PortalAPI.ActorControllerTest do
       assert resp["data"]["type"] == "account_user"
     end
 
-    test "does not allow promoting a user to admin", %{conn: conn, account: account, actor: api_actor} do
+    test "does not allow promoting a user to admin", %{
+      conn: conn,
+      account: account,
+      actor: api_actor
+    } do
       actor = actor_fixture(account: account, type: :account_user)
 
       conn =
@@ -579,7 +602,9 @@ defmodule PortalAPI.ActorControllerTest do
         |> put_req_header("content-type", "application/json")
         |> put("/actors/#{actor.id}", actor: %{"type" => "account_admin_user"})
 
-      assert %{"status" => 422, "validation_errors" => %{"type" => ["is invalid"]}} = json_response(conn, 422)
+      assert %{"status" => 422, "validation_errors" => %{"type" => ["is invalid"]}} =
+               json_response(conn, 422)
+
       assert Repo.get_by!(Actor, account_id: account.id, id: actor.id).type == :account_user
     end
 
@@ -605,7 +630,9 @@ defmodule PortalAPI.ActorControllerTest do
       end
 
       fields = ~w[type email allow_email_otp_sign_in name is_disabled updated_at]a
-      assert Map.take(Repo.get_by!(Actor, account_id: account.id, id: admin.id), fields) == Map.take(admin, fields)
+
+      assert Map.take(Repo.get_by!(Actor, account_id: account.id, id: admin.id), fields) ==
+               Map.take(admin, fields)
     end
 
     test "rejects changing account_user to service_account", %{
@@ -624,6 +651,7 @@ defmodule PortalAPI.ActorControllerTest do
         |> put("/actors/#{actor.id}", actor: attrs)
 
       assert resp = json_response(conn, 422)
+
       assert resp["validation_errors"]["type"] ==
                ["cannot change a user to a service account or API client"]
 
@@ -647,6 +675,7 @@ defmodule PortalAPI.ActorControllerTest do
         |> put("/actors/#{actor.id}", actor: attrs)
 
       assert resp = json_response(conn, 422)
+
       assert resp["validation_errors"]["type"] ==
                ["is invalid"]
 
@@ -654,7 +683,11 @@ defmodule PortalAPI.ActorControllerTest do
                :account_user
     end
 
-    test "does not allow changing an API client", %{conn: conn, account: account, actor: api_actor} do
+    test "does not allow changing an API client", %{
+      conn: conn,
+      account: account,
+      actor: api_actor
+    } do
       target = actor_fixture(account: account, type: :api_client)
 
       for attrs <- [
@@ -675,7 +708,9 @@ defmodule PortalAPI.ActorControllerTest do
       end
 
       fields = ~w[type name is_disabled updated_at]a
-      assert Map.take(Repo.get_by!(Actor, account_id: account.id, id: target.id), fields) == Map.take(target, fields)
+
+      assert Map.take(Repo.get_by!(Actor, account_id: account.id, id: target.id), fields) ==
+               Map.take(target, fields)
     end
 
     test "rejects changing service_account to any other type", %{
@@ -732,21 +767,28 @@ defmodule PortalAPI.ActorControllerTest do
       refute Repo.get_by(ExternalIdentity, id: identity2.id, account_id: account.id)
     end
 
-    test "deletes portal sessions and client tokens when email is changed", %{
+    test "deletes portal sessions, client tokens and passcodes when email is changed", %{
       conn: conn,
       account: account,
       actor: api_actor
     } do
       auth_provider = userpass_provider_fixture(account: account).auth_provider
       target = actor_with_email_fixture(account: account)
-      portal_session = portal_session_fixture(account: account, actor: target, auth_provider: auth_provider)
+
+      portal_session =
+        portal_session_fixture(account: account, actor: target, auth_provider: auth_provider)
+
       client_token = client_token_fixture(account: account, actor: target)
+      {:ok, passcode} = Portal.Authentication.create_one_time_passcode(account, target)
       other_actor = actor_with_email_fixture(account: account)
 
       other_portal_session =
         portal_session_fixture(account: account, actor: other_actor, auth_provider: auth_provider)
 
       other_client_token = client_token_fixture(account: account, actor: other_actor)
+
+      {:ok, other_passcode} =
+        Portal.Authentication.create_one_time_passcode(account, other_actor)
 
       conn =
         conn
@@ -758,8 +800,15 @@ defmodule PortalAPI.ActorControllerTest do
 
       refute Repo.get_by(Portal.PortalSession, id: portal_session.id, account_id: account.id)
       refute Repo.get_by(Portal.DeviceToken, id: client_token.id, account_id: account.id)
-      assert Repo.get_by(Portal.PortalSession, id: other_portal_session.id, account_id: account.id)
+      refute Repo.get_by(Portal.OneTimePasscode, id: passcode.id, account_id: account.id)
+
+      assert Repo.get_by(Portal.PortalSession,
+               id: other_portal_session.id,
+               account_id: account.id
+             )
+
       assert Repo.get_by(Portal.DeviceToken, id: other_client_token.id, account_id: account.id)
+      assert Repo.get_by(Portal.OneTimePasscode, id: other_passcode.id, account_id: account.id)
     end
 
     test "keeps portal sessions and client tokens when email is unchanged", %{
@@ -828,6 +877,7 @@ defmodule PortalAPI.ActorControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       actor = actor_fixture(account: account)
       conn = delete(conn, "/actors/#{actor.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -869,6 +919,7 @@ defmodule PortalAPI.ActorControllerTest do
 
       refute Repo.get_by(Actor, id: actor.id, account_id: actor.account_id)
     end
+
     test "does not delete admins", %{conn: conn, account: account, actor: api_actor} do
       admin = actor_fixture(account: account, type: :account_admin_user)
 
@@ -878,7 +929,9 @@ defmodule PortalAPI.ActorControllerTest do
         |> put_req_header("content-type", "application/json")
         |> delete("/actors/#{admin.id}")
 
-      assert %{"status" => 403, "detail" => "Admins can only be managed in the portal"} = json_response(conn, 403)
+      assert %{"status" => 403, "detail" => "Admins can only be managed in the portal"} =
+               json_response(conn, 403)
+
       assert Repo.get_by(Actor, id: admin.id, account_id: account.id)
     end
 
@@ -994,7 +1047,8 @@ defmodule PortalAPI.ActorControllerTest do
       assert %{"data" => %{"is_disabled" => false, "disabled_by_directory_id" => nil}} =
                json_response(conn, 200)
 
-      assert Repo.get_by!(Actor, account_id: account.id, id: actor.id).disabled_by_directory_id == nil
+      assert Repo.get_by!(Actor, account_id: account.id, id: actor.id).disabled_by_directory_id ==
+               nil
     end
 
     test "ignores disabled_by_directory_id in the request", %{
@@ -1079,14 +1133,20 @@ defmodule PortalAPI.ActorControllerTest do
       refute legacy.id in Enum.map(json_response(conn, 200)["data"], & &1["id"])
     end
 
-    test "cannot be shown, updated or deleted", %{conn: conn, legacy: legacy, api_actor: api_actor} do
-      conn = conn |> authorize_conn(api_actor) |> put_req_header("content-type", "application/json")
+    test "cannot be shown, updated or deleted", %{
+      conn: conn,
+      legacy: legacy,
+      api_actor: api_actor
+    } do
+      conn =
+        conn |> authorize_conn(api_actor) |> put_req_header("content-type", "application/json")
 
       assert json_response(get(conn, "/actors/#{legacy.id}"), 404)
       assert json_response(put(conn, "/actors/#{legacy.id}", actor: %{name: "Renamed"}), 404)
       assert json_response(delete(conn, "/actors/#{legacy.id}"), 404)
 
-      assert %Actor{name: "Legacy Gateway", is_disabled: false} = Repo.get_by(Actor, id: legacy.id)
+      assert %Actor{name: "Legacy Gateway", is_disabled: false} =
+               Repo.get_by(Actor, id: legacy.id)
     end
 
     test "cannot be created", %{conn: conn, account: account, api_actor: api_actor} do
@@ -1097,7 +1157,14 @@ defmodule PortalAPI.ActorControllerTest do
         |> post("/actors", actor: %{name: "Gateways", type: "legacy_gateway"})
 
       assert json_response(conn, 422)
-      refute Repo.exists?(from(a in Actor, where: a.account_id == ^account.id and a.type == :legacy_gateway and a.name == "Gateways"))
+
+      refute Repo.exists?(
+               from(a in Actor,
+                 where:
+                   a.account_id == ^account.id and a.type == :legacy_gateway and
+                     a.name == "Gateways"
+               )
+             )
     end
   end
 end
