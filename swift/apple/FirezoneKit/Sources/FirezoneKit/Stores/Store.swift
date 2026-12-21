@@ -223,7 +223,7 @@ public final class Store: ObservableObject {
     // instance a UI test ends, and the revived copy races the next test's launch.
     if !MockRun.isActive {
       do {
-        try await LaunchAgentManager.syncKeepAppRunning()
+        try await LaunchAgentManager.syncLaunchAgents()
       } catch {
         Log.error(error)
       }
