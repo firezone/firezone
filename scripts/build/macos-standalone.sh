@@ -81,7 +81,7 @@ hdiutil create \
     "$staging_dmg_path"
 
 # Mount disk image for customization
-mount_dir=$(hdiutil attach "$staging_dmg_path" -readwrite -noverify -noautoopen | grep -o "/Volumes/.*")
+device=$(hdiutil attach "$staging_dmg_path" -readwrite -noverify -noautoopen | grep -o "^/dev/disk[0-9]*" | head -n 1)
 
 # Embed background image to instruct user to drag app to /Applications
 osascript <<EOF
@@ -110,12 +110,13 @@ EOF
 # Finder and Spotlight can keep the volume busy for a few seconds after the window closes.
 sync
 for attempt in 1 2 3 4 5; do
-    [ -d "$mount_dir" ] || break
-    if hdiutil detach "$mount_dir"; then
+    # The volume can unmount while ejecting its disk fails, so check the disk instead.
+    diskutil info "$device" >/dev/null 2>&1 || break
+    if hdiutil detach "$device"; then
         break
     fi
     if [ "$attempt" -eq 5 ]; then
-        hdiutil detach "$mount_dir" -force
+        hdiutil detach "$device" -force
         break
     fi
     sleep $((attempt * 2))
