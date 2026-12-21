@@ -1,9 +1,9 @@
+use ::auto_upgrade::{Component, Release};
 use anyhow::{Context, Result};
 use semver::Version;
 use serde::Deserialize;
-use std::{process::Command, time::Duration};
+use std::process::Command;
 
-const RELEASES_URL: &str = "https://rest-api.firezone.dev/releases";
 const SERVICE: &str = "firezone-gateway-upgrade.service";
 const GATEWAY_ID_PATH: &str = "/var/lib/firezone/gateway_id";
 
@@ -28,6 +28,11 @@ pub fn run() -> Result<()> {
 }
 
 pub fn status(timer: &str, verbose: bool) {
+    print!("{}", render(&status_lines(timer, verbose)));
+}
+
+fn status_lines(timer: &str, verbose: bool) -> Vec<Line> {
+    let mut lines = Vec::new();
     let enabled = command_stdout("systemctl", &["is-enabled", timer]).trim() == "enabled";
 
     if enabled {
@@ -40,52 +45,92 @@ pub fn status(timer: &str, verbose: bool) {
             &["list-timers", "--all", "--output=json", timer],
         );
 
-        println!("Automatic upgrades: enabled");
-        println!(
-            "Schedule:           {}",
-            parse_schedule(&schedule).unwrap_or("unknown")
-        );
+        lines.push(Line::field("Automatic upgrades", "enabled"));
+        lines.push(Line::field(
+            "Schedule",
+            parse_schedule(&schedule).unwrap_or("unknown"),
+        ));
         match parse_list_timers(&listed) {
             Ok(times) => {
-                println!("Next check:         {}", render_usec(times.next));
-                println!("Last check:         {}", render_usec(times.last));
+                lines.push(Line::field("Next check", render_usec(times.next)));
+                lines.push(Line::field("Last check", render_usec(times.last)));
             }
-            Err(e) => println!(
-                "Next check:         unknown, `systemctl list-timers --output=json` is not supported ({e})"
-            ),
+            Err(e) => lines.push(Line::field(
+                "Next check",
+                format!("unknown, `systemctl list-timers --output=json` is not supported ({e})"),
+            )),
         }
     } else {
-        println!("Automatic upgrades: disabled");
+        lines.push(Line::field("Automatic upgrades", "disabled"));
     }
-    println!();
+    lines.push(Line::Blank);
 
     let plan = match check() {
         Ok(plan) => plan,
         Err(e) => {
-            println!("Failed to check for upgrades: {e:#}");
-            return;
+            lines.push(Line::Text(format!("Failed to check for upgrades: {e:#}")));
+            return lines;
         }
     };
 
-    println!("Installed version:  {}", plan.installed);
-    println!("Latest version:     {}", plan.latest);
-    println!("{}", availability(&plan.installed, &plan.latest, enabled));
+    lines.push(Line::field("Installed version", plan.installed.to_string()));
+    lines.push(Line::field("Latest version", plan.latest.to_string()));
+    lines.push(Line::Text(availability(
+        &plan.installed,
+        &plan.latest,
+        enabled,
+    )));
 
     if verbose {
-        println!();
-        println!("Rollout:            {}%", plan.rollout);
+        lines.push(Line::Blank);
+        lines.push(Line::field("Rollout", format!("{}%", plan.rollout)));
         match &plan.bucket {
-            Ok(bucket) => println!("Bucket:             {bucket}"),
-            Err(e) => println!("Bucket:             unknown ({e:#})"),
+            Ok(bucket) => lines.push(Line::field("Bucket", bucket.to_string())),
+            Err(e) => lines.push(Line::field("Bucket", format!("unknown ({e:#})"))),
         }
         let last_message = command_stdout(
             "journalctl",
             &["-u", SERVICE, "-o", "json", "-n", "1", "--no-pager"],
         );
         if let Some(message) = parse_journal_message(&last_message) {
-            println!("Last output:        {message}");
+            lines.push(Line::field("Last output", message));
         }
     }
+
+    lines
+}
+
+enum Line {
+    Field(&'static str, String),
+    Text(String),
+    Blank,
+}
+
+impl Line {
+    fn field(label: &'static str, value: impl Into<String>) -> Self {
+        Self::Field(label, value.into())
+    }
+}
+
+/// Renders `lines`, aligning the values of all fields.
+fn render(lines: &[Line]) -> String {
+    let width = lines
+        .iter()
+        .filter_map(|line| match line {
+            Line::Field(label, _) => Some(label.len() + 1),
+            Line::Text(_) | Line::Blank => None,
+        })
+        .max()
+        .unwrap_or_default();
+
+    lines
+        .iter()
+        .map(|line| match line {
+            Line::Field(label, value) => format!("{:<width$} {value}\n", format!("{label}:")),
+            Line::Text(text) => format!("{text}\n"),
+            Line::Blank => "\n".to_owned(),
+        })
+        .collect()
 }
 
 fn availability(installed: &Version, latest: &Version, enabled: bool) -> String {
@@ -198,7 +243,7 @@ fn decide(installed: &Version, latest: &Version, rollout: u8, bucket: u8) -> Dec
     if latest <= installed {
         return Decision::Current;
     }
-    if !rollout::includes(rollout, bucket) {
+    if !::auto_upgrade::includes(rollout, bucket) {
         return Decision::NotRolledOut;
     }
 
@@ -206,55 +251,28 @@ fn decide(installed: &Version, latest: &Version, rollout: u8, bucket: u8) -> Dec
 }
 
 fn check() -> Result<Plan> {
-    let releases = fetch_releases()?;
+    let Release { version, rollout } = fetch_latest()?;
     let installed = installed_version()?;
-    let bucket = gateway_id().map(|id| rollout::bucket(&id, &releases.gateway));
+    let bucket = gateway_id().map(|id| ::auto_upgrade::bucket(&id, &version));
 
     Ok(Plan {
         installed,
-        latest: releases.gateway,
-        rollout: releases.gateway_rollout,
+        latest: version,
+        rollout,
         bucket,
     })
 }
 
-#[derive(Debug, Deserialize)]
-struct Releases {
-    gateway: Version,
-    #[serde(default, deserialize_with = "u8_from_str")]
-    gateway_rollout: u8,
-}
-
-fn u8_from_str<'de, D>(deserializer: D) -> Result<u8, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    String::deserialize(deserializer)?
-        .parse()
-        .map_err(serde::de::Error::custom)
-}
-
-fn fetch_releases() -> Result<Releases> {
+fn fetch_latest() -> Result<Release> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    let body = tokio::runtime::Builder::new_current_thread()
+    tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(async {
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .user_agent(format!("Firezone Gateway/{}", env!("CARGO_PKG_VERSION")))
-                .build()?
-                .get(RELEASES_URL)
-                .send()
-                .await?
-                .error_for_status()?
-                .text()
-                .await
-        })
-        .with_context(|| format!("Failed to fetch `{RELEASES_URL}`"))?;
-
-    serde_json::from_str(&body).with_context(|| format!("Failed to parse `{RELEASES_URL}`"))
+        .block_on(::auto_upgrade::fetch_latest(
+            Component::Gateway,
+            &format!("Firezone Gateway/{}", env!("CARGO_PKG_VERSION")),
+        ))
 }
 
 fn installed_version() -> Result<Version> {
@@ -306,23 +324,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_releases_with_string_rollout() {
-        let releases =
-            serde_json::from_str::<Releases>(r#"{"gateway":"1.6.9","gateway_rollout":"10"}"#)
-                .unwrap();
-
-        assert_eq!(releases.gateway, Version::new(1, 6, 9));
-        assert_eq!(releases.gateway_rollout, 10);
-    }
-
-    #[test]
-    fn missing_rollout_is_zero() {
-        let releases = serde_json::from_str::<Releases>(r#"{"gateway":"1.6.9"}"#).unwrap();
-
-        assert_eq!(releases.gateway_rollout, 0);
-    }
-
-    #[test]
     fn decides_upgrade() {
         let installed = Version::new(1, 6, 8);
         let latest = Version::new(1, 6, 9);
@@ -363,6 +364,21 @@ mod tests {
             "Version 1.6.9 will be installed automatically."
         );
         assert!(availability(&old, &new, false).starts_with("Version 1.6.9 is available."));
+    }
+
+    #[test]
+    fn aligns_fields() {
+        let lines = [
+            Line::field("Automatic upgrades", "enabled"),
+            Line::Blank,
+            Line::field("Latest version", "1.6.9"),
+            Line::Text("This Gateway is up to date.".to_owned()),
+        ];
+
+        assert_eq!(
+            render(&lines),
+            "Automatic upgrades: enabled\n\nLatest version:     1.6.9\nThis Gateway is up to date.\n"
+        );
     }
 
     #[test]

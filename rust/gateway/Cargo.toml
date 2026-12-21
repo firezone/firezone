@@ -31,6 +31,7 @@ recommends = 'firezone-archive-keyring'
 anyhow = { workspace = true }
 async-runtime = { workspace = true }
 atomicfs = { workspace = true }
+auto-upgrade = { workspace = true }
 backoff = { workspace = true }
 bin-shared = { workspace = true }
 clap = { workspace = true }
@@ -53,9 +54,7 @@ otel-attributes = { workspace = true }
 otel-instruments = { workspace = true }
 otel-metrics-export = { workspace = true }
 portal-socket = { workspace = true }
-reqwest = { workspace = true, features = ["rustls-no-provider"] }
 resolv-conf = { workspace = true }
-rollout = { workspace = true }
 rpassword = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }

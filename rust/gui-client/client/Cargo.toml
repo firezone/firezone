@@ -153,9 +153,9 @@ mimalloc = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 admx-macro = { workspace = true }
+auto-upgrade = { workspace = true }
 mimalloc = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "rustls-no-provider"] }
-rollout = { workspace = true }
 windows-native-keyring-store = { workspace = true }
 windows-security = { workspace = true }
 windows-service = { workspace = true }
