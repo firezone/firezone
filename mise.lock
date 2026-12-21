@@ -647,32 +647,36 @@ url = "https://github.com/gungraun/gungraun/releases/download/v0.20.0/gungraun-r
 url_api = "https://api.github.com/repos/gungraun/gungraun/releases/assets/591084341"
 
 [[tools."github:rorkai/App-Store-Connect-CLI"]]
-version = "4.11.0"
+version = "7.18.2"
 backend = "github:rorkai/App-Store-Connect-CLI"
-specifiers = ["4.11.0"]
+specifiers = ["7.18.2"]
 
 [tools."github:rorkai/App-Store-Connect-CLI".options]
 version_prefix = ""
 
 [tools."github:rorkai/App-Store-Connect-CLI"."platforms.linux-arm64"]
-checksum = "sha256:aa81ffabd8c755ad2aae6ff9b79267d4523bcecc5c1f9c7f4abe33b8b52ad774"
-url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/4.11.0/asc_4.11.0_linux_arm64"
-url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/535062799"
+checksum = "sha256:24ee758fcb8623bbfa59744419250c8b8f9b81ea3bbf0e5875c5704b408b92a4"
+url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/7.18.2/asc_7.18.2_linux_arm64"
+url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/876650159"
+provenance = "github-attestations"
 
 [tools."github:rorkai/App-Store-Connect-CLI"."platforms.linux-arm64-musl"]
-checksum = "sha256:aa81ffabd8c755ad2aae6ff9b79267d4523bcecc5c1f9c7f4abe33b8b52ad774"
-url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/4.11.0/asc_4.11.0_linux_arm64"
-url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/535062799"
+checksum = "sha256:24ee758fcb8623bbfa59744419250c8b8f9b81ea3bbf0e5875c5704b408b92a4"
+url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/7.18.2/asc_7.18.2_linux_arm64"
+url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/876650159"
+provenance = "github-attestations"
 
 [tools."github:rorkai/App-Store-Connect-CLI"."platforms.linux-x64"]
-checksum = "sha256:5b963646eb39d51f8b1ac44466bf5e23fc2e41ae25debaa1b221c883a17a8591"
-url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/4.11.0/asc_4.11.0_linux_amd64"
-url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/535062671"
+checksum = "sha256:999d16c5e368358175f8e7d7fb6ce5c7e997183f1991a70432e905861be6ea77"
+url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/7.18.2/asc_7.18.2_linux_amd64"
+url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/876649959"
+provenance = "github-attestations"
 
 [tools."github:rorkai/App-Store-Connect-CLI"."platforms.linux-x64-musl"]
-checksum = "sha256:5b963646eb39d51f8b1ac44466bf5e23fc2e41ae25debaa1b221c883a17a8591"
-url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/4.11.0/asc_4.11.0_linux_amd64"
-url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/535062671"
+checksum = "sha256:999d16c5e368358175f8e7d7fb6ce5c7e997183f1991a70432e905861be6ea77"
+url = "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/7.18.2/asc_7.18.2_linux_amd64"
+url_api = "https://api.github.com/repos/rorkai/App-Store-Connect-CLI/releases/assets/876649959"
+provenance = "github-attestations"
 
 [[tools."github:russellbanks/Komac"]]
 version = "2.17.2"
