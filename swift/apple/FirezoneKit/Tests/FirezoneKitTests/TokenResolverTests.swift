@@ -105,7 +105,7 @@
       try await setActive(true, on: agent)
 
       resolver.delete(from: .user(getuid()), rejected: true)
-      #expect(!keychain.isEmpty)
+      #expect(keychain.hasToken)
       #expect(resolver.resolve()?.1 == .machine)
 
       agent.invalidate()
@@ -120,10 +120,10 @@
       let resolver = keychain.resolver(server)
 
       resolver.delete(from: .machine, rejected: false)
-      #expect(!keychain.isEmpty)
+      #expect(keychain.hasToken)
 
       resolver.delete(from: .machine, rejected: true)
-      #expect(keychain.isEmpty)
+      #expect(!keychain.hasToken)
     }
 
     @Test("Without any token, there is nothing to resolve")
@@ -175,7 +175,9 @@
       _ = keychain.add(item as CFDictionary, nil)
     }
 
-    var isEmpty: Bool { keychain.isEmpty }
+    var hasToken: Bool {
+      (try? Token.load(from: .system(service: Self.service, keychain: keychain))) != nil
+    }
 
     func resolver(_ server: KeychainAgentServer) -> TokenResolver {
       TokenResolver(keychainAgents: server, service: Self.service, systemKeychain: keychain)
