@@ -8,9 +8,10 @@ import FirezoneKit
 import Foundation
 import NetworkExtension
 
-//  Entrypoint for the macOS app
+// Accepts the keychain agents' connections from launch, for every tunnel this process starts.
 let tokenResolver = TokenResolver(keychainAgents: KeychainAgentServer())
 
+//  Entrypoint for the macOS app
 autoreleasepool {
   NEProvider.startSystemExtensionMode()
 }
