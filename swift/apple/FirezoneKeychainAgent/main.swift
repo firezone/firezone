@@ -17,12 +17,7 @@ import FirezoneKit
 /// still run anything as any user.
 @MainActor
 final class KeychainAgent: NSObject, NSApplicationDelegate {
-  private static let initialRetryDelay: Duration = .milliseconds(200)
-
-  private let keychainService = UserKeychainService()
-  private var connection: NSXPCConnection?
-  private var retryDelay = initialRetryDelay
-  private var isActive = KeychainAgent.sessionIsOnConsole()
+  private let client = KeychainAgentClient(isActive: KeychainAgent.sessionIsOnConsole())
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let center = NSWorkspace.shared.notificationCenter
@@ -32,56 +27,15 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
     center.addObserver(
       self, selector: #selector(sessionDidResignActive),
       name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-    connect()
+    client.start()
   }
 
   @objc private func sessionDidBecomeActive() {
-    isActive = true
-    report()
+    Task { await client.setActive(true) }
   }
 
   @objc private func sessionDidResignActive() {
-    isActive = false
-    report()
-  }
-
-  private func connect() {
-    let connection = keychainAgentConnection(exporting: keychainService)
-    let id = ObjectIdentifier(connection)
-    // The extension may not be running yet, or may be replaced or restart. A new
-    // connection reports the current state again.
-    let closed: @Sendable () -> Void = { [weak self] in
-      Task { @MainActor in self?.reconnect(id) }
-    }
-    connection.interruptionHandler = closed
-    connection.invalidationHandler = closed
-    connection.resume()
-    self.connection = connection
-    report()
-  }
-
-  private func reconnect(_ id: ObjectIdentifier) {
-    guard let connection, ObjectIdentifier(connection) == id else { return }
-    self.connection = nil
-    connection.invalidate()
-    Log.debug("Connection to the tunnel closed, reconnecting in \(retryDelay)")
-    let delay = retryDelay
-    retryDelay = min(retryDelay * 2, .seconds(1))
-    Task {
-      try? await Task.sleep(for: delay)
-      connect()
-    }
-  }
-
-  private func report() {
-    guard let tunnel = connection?.remoteObjectProxy as? any KeychainAgentXPC else { return }
-    let active = isActive
-    tunnel.setActive(active) { [weak self] in
-      Task { @MainActor in
-        self?.retryDelay = KeychainAgent.initialRetryDelay
-        Log.info("Reported this login session as \(active ? "active" : "inactive")")
-      }
-    }
+    Task { await client.setActive(false) }
   }
 
   nonisolated private static func sessionIsOnConsole() -> Bool {
