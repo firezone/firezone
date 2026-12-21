@@ -24,7 +24,7 @@ extension FirezoneCLI {
 
       let vpnManager = try await VPNProfile.load()
 
-      try Token.deleteFromUserKeychain()
+      try Token.delete(from: .user)
       try await IPCClient.signOut(session: VPNProfile.session(for: vpnManager))
     }
   }

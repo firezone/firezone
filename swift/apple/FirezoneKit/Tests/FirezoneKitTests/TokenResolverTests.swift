@@ -141,17 +141,15 @@
 
   /// The System keychain, holding the item a provisioning script writes with
   /// `security add-generic-password -l <label> -a <account> -s <service> -D <description>
-  /// -w <token>`, and answering the keychain calls the way `SecItemCopyMatching` and
-  /// `SecItemDelete` do.
+  /// -w <token>`, and answering the keychain calls the way the Security framework does.
   private final class SystemKeychain: Keychain, @unchecked Sendable {
     static let service = "test.app-group"
     private static let returnKeys: Set<String> = [
-      kSecReturnPersistentRef as String, kSecReturnData as String,
-      kSecReturnAttributes as String,
+      kSecReturnData as String, kSecReturnAttributes as String,
     ]
 
     private let lock = NSLock()
-    private var items: [Data: [String: Any]] = [:]
+    private var items: [[String: Any]] = []
 
     init(token: String?) {
       guard let token else { return }
@@ -161,14 +159,14 @@
       #else
         let (label, account, description) = ("Firezone token", "1", "Firezone access token")
       #endif
-      items[Data(UUID().uuidString.utf8)] = [
+      items = [[
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrLabel as String: label,
         kSecAttrAccount as String: account,
         kSecAttrService as String: Self.service,
         kSecAttrDescription as String: description,
         kSecValueData as String: Data(token.utf8),
-      ]
+      ]]
     }
 
     var isEmpty: Bool { lock.withLock { items.isEmpty } }
@@ -177,34 +175,37 @@
       TokenResolver(keychainAgents: server, service: Self.service, systemKeychain: self)
     }
 
+    func add(_ attributes: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+      let attributes = attributes as? [String: Any] ?? [:]
+      lock.withLock { items.append(attributes) }
+      return errSecSuccess
+    }
+
     func copyMatching(
       _ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?
     ) -> OSStatus {
       let query = query as? [String: Any] ?? [:]
       return lock.withLock {
-        if let ref = query[kSecValuePersistentRef as String] as? Data {
-          guard let item = items[ref] else { return errSecItemNotFound }
-          result?.pointee = item as CFDictionary
-          return errSecSuccess
+        guard let item = items.first(where: { Self.matches($0, query) }) else {
+          return errSecItemNotFound
         }
-        let match = items.first { _, item in
-          query.allSatisfy { key, value in
-            Self.returnKeys.contains(key) || (item[key] as? NSObject)?.isEqual(value) == true
-          }
-        }
-        guard let ref = match?.key else { return errSecItemNotFound }
-        result?.pointee = ref as CFData
+        result?.pointee = item as CFDictionary
         return errSecSuccess
       }
     }
 
     func delete(_ query: CFDictionary) -> OSStatus {
       let query = query as? [String: Any] ?? [:]
-      guard let ref = query[kSecValuePersistentRef as String] as? Data else {
-        return errSecParam
-      }
       return lock.withLock {
-        items.removeValue(forKey: ref) == nil ? errSecItemNotFound : errSecSuccess
+        let before = items.count
+        items.removeAll { Self.matches($0, query) }
+        return items.count == before ? errSecItemNotFound : errSecSuccess
+      }
+    }
+
+    private static func matches(_ item: [String: Any], _ query: [String: Any]) -> Bool {
+      query.allSatisfy { key, value in
+        returnKeys.contains(key) || (item[key] as? NSObject)?.isEqual(value) == true
       }
     }
   }

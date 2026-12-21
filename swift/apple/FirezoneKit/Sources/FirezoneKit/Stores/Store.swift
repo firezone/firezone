@@ -127,8 +127,8 @@ public final class Store: ObservableObject {
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
       userDefaults: UserDefaults = .standard,
-      saveToken: @escaping @MainActor (Token) throws -> Void = Token.saveToUserKeychain,
-      deleteToken: @escaping @MainActor () throws -> Void = Token.deleteFromUserKeychain
+      saveToken: @escaping @MainActor (Token) throws -> Void = { try $0.save(to: .user) },
+      deleteToken: @escaping @MainActor () throws -> Void = { try Token.delete(from: .user) }
     ) {
       let sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
@@ -162,8 +162,8 @@ public final class Store: ObservableObject {
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
       userDefaults: UserDefaults = .standard,
-      saveToken: @escaping @MainActor (Token) throws -> Void = Token.saveToUserKeychain,
-      deleteToken: @escaping @MainActor () throws -> Void = Token.deleteFromUserKeychain
+      saveToken: @escaping @MainActor (Token) throws -> Void = { try $0.save(to: .user) },
+      deleteToken: @escaping @MainActor () throws -> Void = { try Token.delete(from: .user) }
     ) {
       self.configuration = configuration ?? Configuration.shared
       self.sessionNotification =

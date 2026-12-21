@@ -94,7 +94,7 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
 final class UserKeychainService: NSObject, KeychainAgentTokenXPC {
   func loadToken(reply: @escaping @Sendable (Data?, NSError?) -> Void) {
     do {
-      let token = try Token.loadFromUserKeychain()
+      let token = try Token.load(from: .user)
       Log.info("The tunnel asked for the token, " + (token == nil ? "there is none" : "found it"))
       reply(try token.map { try PropertyListEncoder().encode($0) }, nil)
     } catch {
@@ -105,7 +105,7 @@ final class UserKeychainService: NSObject, KeychainAgentTokenXPC {
 
   func deleteToken(reply: @escaping @Sendable (NSError?) -> Void) {
     do {
-      try Token.deleteFromUserKeychain()
+      try Token.delete(from: .user)
       Log.info("Deleted the token at the tunnel's request")
       reply(nil)
     } catch {

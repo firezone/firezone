@@ -229,8 +229,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func loadToken() -> (Token, TokenSource)? {
       do {
-        if let token = try Token.loadFromUserKeychain() { return (token, .user) }
-        return try Token.loadFromLegacyTunnelKeychain().map { ($0, .legacy) }
+        if let token = try Token.load(from: .user) { return (token, .user) }
+        return try Token.load(from: .legacy).map { ($0, .legacy) }
       } catch {
         Log.warning("No token for the signed-in user: \(error)")
         return nil
@@ -241,9 +241,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private func deleteToken(from source: TokenSource, rejected _: Bool) {
       do {
         if source == .legacy {
-          try Token.deleteFromLegacyTunnelKeychain()
+          try Token.delete(from: .legacy)
         } else {
-          try Token.deleteFromUserKeychain()
+          try Token.delete(from: .user)
         }
       } catch {
         Log.error(error)
@@ -254,8 +254,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// versions.
     private static func handleTokenSave(_ token: Token) {
       do {
-        try Token.saveToUserKeychain(token)
-        try Token.deleteFromLegacyTunnelKeychain()
+        try token.save(to: .user)
+        try Token.delete(from: .legacy)
       } catch {
         Log.error(error)
       }
@@ -405,7 +405,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // The app deletes the user's token itself. On iOS, this removes the item of older
         // versions; the macOS machine token stays.
         #if os(iOS)
-          do { try Token.deleteFromLegacyTunnelKeychain() } catch { Log.error(error) }
+          do { try Token.delete(from: .legacy) } catch { Log.error(error) }
         #endif
         completionHandler?(nil)
       case .pollUpdates(let request):
