@@ -58,6 +58,38 @@ defmodule PortalAPI.Sockets.ConnectionTest do
     %{port: port, account: account, actor: actor, group: group, site: site}
   end
 
+  # Counts only the connections of the calling test, which the plug marks with `$callers`.
+  def count_socket(event, measurements, metadata, owner) do
+    if Process.get(:"$callers") == [owner] do
+      Portal.Telemetry.handle_socket_metric(event, measurements, metadata, %{})
+    end
+  end
+
+  describe "socket gauge" do
+    test "counts a plain WebSocket from its upgrade until it closes", ctx do
+      # `Portal.Telemetry` owns this table, and it does not run in the test environment.
+      :portal_socket_counts = :ets.new(:portal_socket_counts, [:named_table, :public])
+
+      id = "socket-gauge-#{inspect(self())}"
+      events = [[:bandit, :request, :stop], [:bandit, :websocket, :stop]]
+      :ok = :telemetry.attach_many(id, events, &__MODULE__.count_socket/4, self())
+      on_exit(fn -> :telemetry.detach(id) end)
+
+      key = {"client", "5", false}
+      {ws, firezone_id} = connect_client(ctx)
+      {:ok, _init} = WebSocketClient.recv_message(ws, "init")
+
+      assert [{^key, 1}] = :ets.lookup(:portal_socket_counts, key)
+
+      [pid] = PG.members(client_id(firezone_id))
+      WebSocketClient.close(ws)
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+
+      assert [{^key, 0}] = :ets.lookup(:portal_socket_counts, key)
+    end
+  end
+
   describe "/client/v5" do
     test "sends init as a bare event and tracks the client's presence", ctx do
       {ws, firezone_id} = connect_client(ctx)

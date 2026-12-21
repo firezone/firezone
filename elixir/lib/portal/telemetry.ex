@@ -15,6 +15,9 @@ defmodule Portal.Telemetry do
     terraform-instructions tokens ui windows
   ]
 
+  @socket_counts :portal_socket_counts
+  @socket_key :portal_socket_key
+
   @metric_groups %{
     http: %{
       handler_id: "portal-http-metrics",
@@ -44,6 +47,13 @@ defmodule Portal.Telemetry do
       events: [
         [:phoenix, :live_view, :handle_event, :stop],
         [:phoenix, :live_component, :handle_event, :stop]
+      ]
+    },
+    sockets: %{
+      handler_id: "portal-socket-metrics",
+      events: [
+        [:bandit, :request, :stop],
+        [:bandit, :websocket, :stop]
       ]
     },
     channels: %{
@@ -88,6 +98,8 @@ defmodule Portal.Telemetry do
   @impl true
   def init(_arg) do
     config = Portal.Config.fetch_env!(:portal, __MODULE__)
+
+    :ets.new(@socket_counts, [:named_table, :public, :set, write_concurrency: true])
 
     Enum.each(@metric_groups, fn {_group, %{handler_id: id}} -> :telemetry.detach(id) end)
 
@@ -488,45 +500,98 @@ defmodule Portal.Telemetry do
       meter,
       :"portal.sockets.connected",
       fn _args ->
-        for {type, version, counts} <- connected_socket_counts(),
-            {attrs, count} <- counts do
-          attrs = Map.merge(attrs, %{"socket.type" => type, "socket.version" => version})
+        for {attrs, count} <- connected_socket_counts() do
           {count, Map.merge(node_attrs, attrs)}
         end
       end,
       [],
-      %{description: "Connected portal sockets by type and protocol version"}
+      %{description: "Connected portal sockets by type, protocol version and mTLS"}
     )
   end
 
+  # Plain WebSockets are counted by `handle_socket_metric/4`, Phoenix sockets by their pool.
   defp connected_socket_counts do
-    for {"/" <> path, handler, _opts} <- PortalAPI.Endpoint.__sockets__() do
-      [type | _version] = String.split(path, "/")
-      version = handler |> PortalAPI.Sockets.protocol_version() |> to_string()
+    plain =
+      for {{type, version, mtls?}, count} <- :ets.tab2list(@socket_counts) do
+        {%{"socket.type" => type, "socket.version" => version, "socket.mtls" => mtls?}, count}
+      end
 
-      {type, version, connected_count(handler)}
-    end
+    phoenix =
+      for {path, handler, _opts} <- PortalAPI.Endpoint.__sockets__(),
+          not plain_socket?(handler) do
+        {type, version} = socket_labels(path, handler)
+
+        {%{"socket.type" => type, "socket.version" => version}, phoenix_socket_count(handler)}
+      end
+
+    plain ++ phoenix
   end
 
   # Endpoint and socket modules, not user input.
   # sobelow_skip ["DOS.ModuleConcat"]
-  defp connected_count(handler) do
-    if Code.ensure_loaded?(handler) and function_exported?(handler, :connections, 0) do
-      for {mtls?, count} <- PortalAPI.Sockets.Connection.counts_by_mtls(handler) do
-        {%{"socket.mtls" => mtls?}, count}
-      end
-    else
-      pool = Module.concat(PortalAPI.Endpoint, handler)
+  defp phoenix_socket_count(handler) do
+    pool = Module.concat(PortalAPI.Endpoint, handler)
 
-      for {_id, partition, _type, _modules} <- Supervisor.which_children(pool),
-          is_pid(partition),
-          reduce: 0 do
-        total -> total + DynamicSupervisor.count_children(partition).active
-      end
-      |> then(&[{%{}, &1}])
+    for {_id, partition, _type, _modules} <- Supervisor.which_children(pool),
+        is_pid(partition),
+        reduce: 0 do
+      total -> total + DynamicSupervisor.count_children(partition).active
     end
   catch
-    :exit, _reason -> []
+    :exit, _reason -> 0
+  end
+
+  defp plain_socket?(handler) do
+    Code.ensure_loaded?(handler) and function_exported?(handler, :connections, 0)
+  end
+
+  defp socket_labels("/" <> path, handler) do
+    [type | _version] = String.split(path, "/")
+    {type, handler |> PortalAPI.Sockets.protocol_version() |> to_string()}
+  end
+
+  @doc false
+  @spec handle_socket_metric(list(), map(), map(), map()) :: :ok
+  def handle_socket_metric(
+        [:bandit, :request, :stop],
+        _measurements,
+        %{conn: %Plug.Conn{status: 101} = conn},
+        _config
+      ) do
+    path = String.replace_suffix(conn.request_path, "/websocket", "")
+
+    with {_path, handler, _opts} <-
+           List.keyfind(PortalAPI.Endpoint.__sockets__(), path, 0),
+         true <- plain_socket?(handler) do
+      {type, version} = socket_labels(path, handler)
+      key = {type, version, presented_certificate?(conn)}
+
+      Process.put(@socket_key, key)
+      :ets.update_counter(@socket_counts, key, 1, {key, 0})
+    end
+
+    :ok
+  end
+
+  def handle_socket_metric([:bandit, :request, :stop], _measurements, _metadata, _config),
+    do: :ok
+
+  def handle_socket_metric([:bandit, :websocket, :stop], _measurements, _metadata, _config) do
+    case Process.delete(@socket_key) do
+      nil -> :ok
+      key -> :ets.update_counter(@socket_counts, key, -1)
+    end
+
+    :ok
+  end
+
+  defp presented_certificate?(conn) do
+    connect_info = %{
+      uri: %URI{host: conn.host, port: conn.port},
+      peer_data: Plug.Conn.get_peer_data(conn)
+    }
+
+    match?({:ok, _der}, PortalAPI.Sockets.DeviceIdentity.presented_certificate(connect_info))
   end
 
   defp register_vm_instruments(meter, node_attrs) do
@@ -1297,6 +1362,7 @@ defmodule Portal.Telemetry do
     Enum.filter(Map.keys(@metric_groups), &metrics_enabled?/1)
   end
 
+  defp metric_group_handler(:sockets), do: &__MODULE__.handle_socket_metric/4
   defp metric_group_handler(:http), do: &__MODULE__.handle_http_metric/4
   defp metric_group_handler(:db), do: &__MODULE__.handle_db_metric/4
 
