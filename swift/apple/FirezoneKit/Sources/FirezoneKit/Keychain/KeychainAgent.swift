@@ -24,6 +24,10 @@
     func deleteToken(reply: @escaping @Sendable (NSError?) -> Void)
   }
 
+  /// The extension's `NEMachServiceName`. The sandbox lets the agent look up only names
+  /// that extend its app group, not the app group itself.
+  private var machServiceName: String { "\(BundleHelper.appGroupId).network-extension" }
+
   public enum KeychainAgentError: Error {
     case noActiveSession
     case userNotConnected
@@ -40,7 +44,7 @@
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     override public convenience init() {
-      let listener = NSXPCListener(machServiceName: BundleHelper.appGroupId)
+      let listener = NSXPCListener(machServiceName: machServiceName)
       listener.setConnectionCodeSigningRequirement(Peer.keychainAgent.requirement)
       self.init(listener: listener)
     }
@@ -207,7 +211,7 @@
     public convenience init(isActive: Bool) {
       self.init(tokens: UserKeychainService(), isActive: isActive) {
         let connection = NSXPCConnection(
-          machServiceName: BundleHelper.appGroupId, options: .privileged)
+          machServiceName: machServiceName, options: .privileged)
         connection.setCodeSigningRequirement(Peer.tunnel.requirement)
         return connection
       }
