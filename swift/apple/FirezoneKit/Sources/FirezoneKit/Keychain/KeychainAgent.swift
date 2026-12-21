@@ -192,17 +192,98 @@
     }
   }
 
-  /// The keychain agent's side: a connection to the extension, not yet resumed.
-  public func keychainAgentConnection(exporting tokens: any KeychainAgentTokenXPC)
-    -> NSXPCConnection
-  {
-    let connection = NSXPCConnection(
-      machServiceName: BundleHelper.appGroupId, options: .privileged)
-    connection.setCodeSigningRequirement(Peer.tunnel.requirement)
-    connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentXPC.self)
-    connection.exportedInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
-    connection.exportedObject = tokens
-    return connection
+  /// The keychain agent's side: keeps a connection to the extension, reports whether
+  /// its login session is the one on the console, and serves its user's token.
+  @MainActor
+  public final class KeychainAgentClient {
+    private static let initialRetryDelay: Duration = .milliseconds(200)
+
+    private let tokens: any KeychainAgentTokenXPC
+    private let makeConnection: () -> NSXPCConnection
+    private var connection: NSXPCConnection?
+    private var retryDelay = initialRetryDelay
+    private var isActive: Bool
+
+    public convenience init(isActive: Bool) {
+      self.init(tokens: UserKeychainService(), isActive: isActive) {
+        let connection = NSXPCConnection(
+          machServiceName: BundleHelper.appGroupId, options: .privileged)
+        connection.setCodeSigningRequirement(Peer.tunnel.requirement)
+        return connection
+      }
+    }
+
+    init(
+      tokens: any KeychainAgentTokenXPC,
+      isActive: Bool,
+      connection makeConnection: @escaping () -> NSXPCConnection
+    ) {
+      self.tokens = tokens
+      self.isActive = isActive
+      self.makeConnection = makeConnection
+    }
+
+    public func start() {
+      connect()
+    }
+
+    /// Reports `active`, returning once the extension has received it or the connection failed.
+    public func setActive(_ active: Bool) async {
+      isActive = active
+      await withCheckedContinuation { continuation in report { continuation.resume() } }
+    }
+
+    func stop() {
+      let connection = self.connection
+      self.connection = nil
+      connection?.invalidate()
+    }
+
+    private func connect() {
+      let connection = makeConnection()
+      connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentXPC.self)
+      connection.exportedInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
+      connection.exportedObject = tokens
+      let id = ObjectIdentifier(connection)
+      // The extension may not be running yet, or may be replaced or restart. A new
+      // connection reports the current state again.
+      let closed: @Sendable () -> Void = { [weak self] in
+        Task { @MainActor in self?.reconnect(id) }
+      }
+      connection.interruptionHandler = closed
+      connection.invalidationHandler = closed
+      connection.resume()
+      self.connection = connection
+      report()
+    }
+
+    private func reconnect(_ id: ObjectIdentifier) {
+      guard let connection, ObjectIdentifier(connection) == id else { return }
+      self.connection = nil
+      connection.invalidate()
+      Log.debug("Connection to the tunnel closed, reconnecting in \(retryDelay)")
+      let delay = retryDelay
+      retryDelay = min(retryDelay * 2, .seconds(1))
+      Task {
+        try? await Task.sleep(for: delay)
+        connect()
+      }
+    }
+
+    private func report(then done: @escaping @Sendable () -> Void = {}) {
+      guard
+        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ _ in done() })
+          as? any KeychainAgentXPC
+      else { return done() }
+      let active = isActive
+      tunnel.setActive(active) { [weak self] in
+        Task { @MainActor in
+          self?.retryDelay = KeychainAgentClient.initialRetryDelay
+          Log.info("Reported this login session as \(active ? "active" : "inactive")")
+          done()
+        }
+      }
+    }
   }
 
   /// Loads and deletes the token in the keychain of the user this agent runs as, for the tunnel.

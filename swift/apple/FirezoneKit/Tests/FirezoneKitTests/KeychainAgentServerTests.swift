@@ -10,6 +10,7 @@
 
   @testable import FirezoneKit
 
+  @MainActor
   @Suite("Keychain agent server", .timeLimit(.minutes(1)))
   struct KeychainAgentServerTests {
     @Test("A new session that becomes active before the old one resigns stays active")
@@ -18,20 +19,20 @@
       let server = KeychainAgentServer(listener: listener)
       defer { listener.invalidate() }
 
-      let old = connect(to: listener)
-      let new = connect(to: listener)
+      let old = KeychainAgentClient.started(on: listener)
+      let new = KeychainAgentClient.started(on: listener)
       #expect(server.activeUserID == nil)
 
-      try await setActive(true, on: old)
-      try await setActive(true, on: new)
-      try await setActive(false, on: old)
+      await old.setActive(true)
+      await new.setActive(true)
+      await old.setActive(false)
       #expect(server.activeUserID == getuid())
 
-      try await setActive(false, on: new)
+      await new.setActive(false)
       #expect(server.activeUserID == nil)
 
-      old.invalidate()
-      new.invalidate()
+      old.stop()
+      new.stop()
     }
 
     @Test("A new session that becomes active after the old one resigns is active")
@@ -40,18 +41,18 @@
       let server = KeychainAgentServer(listener: listener)
       defer { listener.invalidate() }
 
-      let old = connect(to: listener)
-      let new = connect(to: listener)
+      let old = KeychainAgentClient.started(on: listener)
+      let new = KeychainAgentClient.started(on: listener)
 
-      try await setActive(true, on: old)
-      try await setActive(false, on: old)
+      await old.setActive(true)
+      await old.setActive(false)
       #expect(server.activeUserID == nil)
 
-      try await setActive(true, on: new)
+      await new.setActive(true)
       #expect(server.activeUserID == getuid())
 
-      old.invalidate()
-      new.invalidate()
+      old.stop()
+      new.stop()
     }
 
     @Test("An agent that disconnects is no longer active")
@@ -60,11 +61,11 @@
       let server = KeychainAgentServer(listener: listener)
       defer { listener.invalidate() }
 
-      let agent = connect(to: listener)
-      try await setActive(true, on: agent)
+      let agent = KeychainAgentClient.started(on: listener)
+      await agent.setActive(true)
       #expect(server.activeUserID == getuid())
 
-      agent.invalidate()
+      agent.stop()
       try await waitUntil { server.activeUserID == nil }
     }
 
@@ -78,16 +79,16 @@
 
       let location = Token.Location(service: "test", keychain: FakeKeychain())
       try Token("the-token")?.save(to: location)
-      let signedIn = connect(to: listener, location: location)
-      let signedOut = connect(to: listener)
-      try await setActive(true, on: signedOut)
+      let signedIn = KeychainAgentClient.started(on: listener, location: location)
+      let signedOut = KeychainAgentClient.started(on: listener)
+      await signedOut.setActive(true)
       #expect(try server.activeToken() == nil)
 
-      try await setActive(true, on: signedIn)
+      await signedIn.setActive(true)
       #expect(try server.activeToken()?.token.description == "the-token")
 
-      signedIn.invalidate()
-      signedOut.invalidate()
+      signedIn.stop()
+      signedOut.stop()
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
