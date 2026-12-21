@@ -1,21 +1,23 @@
 //
-//  FakeKeychainAgent.swift
+//  KeychainAgentConnection.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
 
 #if os(macOS)
   import Foundation
-  import os
 
   @testable import FirezoneKit
 
-  /// Connects a keychain agent holding `token` to `listener`.
-  func connect(to listener: NSXPCListener, token: Token? = nil) -> NSXPCConnection {
+  /// Connects a keychain agent serving the token in `location` to `listener`.
+  func connect(
+    to listener: NSXPCListener,
+    location: Token.Location = Token.Location(service: "test", keychain: FakeKeychain())
+  ) -> NSXPCConnection {
     let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
     connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentXPC.self)
     connection.exportedInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
-    connection.exportedObject = FakeKeychainAgent(token: token)
+    connection.exportedObject = UserKeychainService(location: location)
     connection.resume()
     return connection
   }
@@ -26,23 +28,6 @@
         continuation.resume(throwing: $0)
       }
       (proxy as? any KeychainAgentXPC)?.setActive(active) { continuation.resume() }
-    }
-  }
-
-  private final class FakeKeychainAgent: NSObject, KeychainAgentTokenXPC, Sendable {
-    private let stored: OSAllocatedUnfairLock<Token?>
-
-    init(token: Token?) {
-      stored = OSAllocatedUnfairLock(initialState: token)
-    }
-
-    func loadToken(reply: @escaping @Sendable (Data?, NSError?) -> Void) {
-      reply(stored.withLock { $0 }.flatMap { try? PropertyListEncoder().encode($0) }, nil)
-    }
-
-    func deleteToken(reply: @escaping @Sendable (NSError?) -> Void) {
-      stored.withLock { $0 = nil }
-      reply(nil)
     }
   }
 #endif
