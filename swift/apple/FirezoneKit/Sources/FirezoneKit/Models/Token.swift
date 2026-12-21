@@ -62,7 +62,8 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
       var query = location.query
       query[kSecValueData] = data
-      query[kSecAttrGeneric] = try signInSettings.map { try PropertyListEncoder().encode($0) }
+      query[kSecAttrGeneric] =
+        try signInSettings.map { try PropertyListEncoder().encode($0) } ?? Data()
       let status = location.keychain.add(query as CFDictionary, nil)
       guard status == errSecSuccess else {
         throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
@@ -92,12 +93,11 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     fileprivate let query: [CFString: Any]
     fileprivate let keychain: any Keychain
 
-    /// The same location is the same keychain item, whichever keychain answers for it.
     public static func == (lhs: Location, rhs: Location) -> Bool {
       CFEqual(lhs.query as CFDictionary, rhs.query as CFDictionary)
     }
 
-    private init(service: String, extra: [CFString: Any] = [:], keychain: any Keychain) {
+    init(service: String, extra: [CFString: Any] = [:], keychain: any Keychain) {
       query = [
         kSecClass: kSecClassGenericPassword,
         kSecAttrLabel: Token.label,
@@ -108,9 +108,7 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
       self.keychain = keychain
     }
 
-    /// The signed-in user's token, in the keychain access group named after the app group:
-    /// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
-    /// keychain agent of the same macOS user.
+    /// The signed-in user's token, in the keychain access group named after the app group.
     public static var user: Location {
       user(appGroup: BundleHelper.appGroupId, keychain: SecurityKeychain())
     }

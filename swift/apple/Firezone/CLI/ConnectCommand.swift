@@ -81,7 +81,7 @@ extension FirezoneCLI {
     private func startTunnel(
       overrides: ProviderOverrides
     ) async throws -> (session: any TunnelSessionProtocol, signIn: SignInSettings) {
-      // The tunnel loads the user's token through this agent, which the app registers too.
+      // The app registers this agent too, but the CLI can be used without ever opening the app.
       do {
         try await LaunchAgentManager.syncKeychainAgent()
       } catch {
