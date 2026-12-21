@@ -30,44 +30,49 @@ import Foundation
   /// the agent compares the console user from macOS with its own. So an agent can
   /// only speak for the session it runs in. A local administrator can still run anything
   /// as any user.
-  @MainActor
-  final class KeychainAgent {
-    private var isActive: Bool
-    private let client: KeychainAgentClient
-    private var store: SCDynamicStore?
-
-    init() {
-      isActive = Self.sessionIsOnConsole(nil)
-      client = KeychainAgentClient(isActive: isActive)
+  enum KeychainAgent {
+    /// Reports each change of the console to the extension, for as long as it runs.
+    @MainActor
+    static func run() async {
+      let changes = consoleChanges()
+      var isActive = sessionIsOnConsole(nil)
+      let client = KeychainAgentClient(isActive: isActive)
+      client.start()
+      for await active in changes where active != isActive {
+        isActive = active
+        await client.setActive(active)
+      }
     }
 
+    /// Whether this session is on the console, each time the console user changes.
+    ///
     /// Watches the console user rather than AppKit's session notifications: a process
-    /// that uses AppKit registers with LaunchServices as a running Firezone app. The
-    /// store's callback holds the agent for the life of the process.
-    func start() {
-      var context = SCDynamicStoreContext(
-        version: 0, info: Unmanaged.passRetained(self).toOpaque(), retain: nil,
-        release: nil, copyDescription: nil)
-      store = SCDynamicStoreCreate(
-        nil, "dev.firezone.firezone.keychain-agent" as CFString,
-        { _, _, info in
-          guard let info else { return }
-          let agent = Unmanaged<KeychainAgent>.fromOpaque(info).takeUnretainedValue()
-          MainActor.assumeIsolated { agent.consoleUserChanged() }
-        }, &context)
-      if let store {
+    /// that uses AppKit registers with LaunchServices as a running Firezone app.
+    private static func consoleChanges() -> AsyncStream<Bool> {
+      AsyncStream { continuation in
+        let observer = ConsoleObserver(continuation)
+        var context = SCDynamicStoreContext(
+          version: 0, info: Unmanaged.passUnretained(observer).toOpaque(), retain: nil,
+          release: nil, copyDescription: nil)
+        guard
+          let store = SCDynamicStoreCreate(
+            nil, "dev.firezone.firezone.keychain-agent" as CFString,
+            { store, _, info in
+              guard let info else { return }
+              let observer = Unmanaged<ConsoleObserver>.fromOpaque(info).takeUnretainedValue()
+              observer.continuation.yield(KeychainAgent.sessionIsOnConsole(store))
+            }, &context)
+        else {
+          continuation.finish()
+          return
+        }
         let keys = [SCDynamicStoreKeyCreateConsoleUser(nil)] as CFArray
         SCDynamicStoreSetNotificationKeys(store, keys, nil)
         SCDynamicStoreSetDispatchQueue(store, .main)
+        observer.store = store
+        // Keeps the observer, which the store's callback uses, alive until the stream ends.
+        continuation.onTermination = { _ in observer.stop() }
       }
-      client.start()
-    }
-
-    private func consoleUserChanged() {
-      let active = Self.sessionIsOnConsole(store)
-      guard active != isActive else { return }
-      isActive = active
-      Task { await client.setActive(active) }
     }
 
     private static func sessionIsOnConsole(_ store: SCDynamicStore?) -> Bool {
@@ -75,17 +80,20 @@ import Foundation
       guard SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil else { return false }
       return uid == getuid()
     }
-  }
 
-  /// Starts the keychain agent and never returns: it runs until launchd stops it.
-  ///
-  /// Sleeps rather than blocks, because top-level code runs on the main queue, which
-  /// is where the agent's work happens.
-  @MainActor
-  func runKeychainAgent() async -> Never {
-    KeychainAgent().start()
-    while true {
-      try? await Task.sleep(for: .seconds(3600))
+    private final class ConsoleObserver: @unchecked Sendable {
+      let continuation: AsyncStream<Bool>.Continuation
+      var store: SCDynamicStore?
+
+      init(_ continuation: AsyncStream<Bool>.Continuation) {
+        self.continuation = continuation
+      }
+
+      func stop() {
+        guard let store else { return }
+        SCDynamicStoreSetDispatchQueue(store, nil)
+        self.store = nil
+      }
     }
   }
 
@@ -134,7 +142,9 @@ import Foundation
   // the app's keychain access group, which holds the token.
   if invokedAs == "firezone-keychain-agent" {
     Log.useKeychainAgentOutput()
-    await runKeychainAgent()
+    await KeychainAgent.run()
+    // Not reached while the agent works; launchd restarts it if it stops.
+    exit(1)
   }
 #endif
 
