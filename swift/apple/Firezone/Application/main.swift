@@ -6,12 +6,10 @@
 
 import Foundation
 
-#if os(macOS) && DEBUG
-  import FirezoneKit
-#endif
-
 #if os(macOS)
   import ArgumentParser
+  import FirezoneKit
+  import SystemConfiguration
 
   /// Runs an async command the way `@main` would. Binding the concrete type here is what
   /// picks the asynchronous `main()`; calling it on the protocol resolves to the
@@ -22,6 +20,81 @@ import Foundation
   func runHeadlessClient<Command: AsyncParsableCommand>(_ command: Command.Type) async -> Never {
     await command.main()
     command.exit()
+  }
+
+  /// Keeps a connection to the extension, reports whether this login session is the one
+  /// on the console, and hands the extension the token from this user's keychain.
+  ///
+  /// The extension can trust that report: it only accepts connections signed as the app,
+  /// it takes the user of a connection from the kernel rather than from the agent, and
+  /// the agent compares the console user from macOS with its own. So an agent can
+  /// only speak for the session it runs in. A local administrator can still run anything
+  /// as any user.
+  enum KeychainAgent {
+    /// Reports each change of the console to the extension, for as long as it runs.
+    @MainActor
+    static func run() async {
+      let changes = consoleChanges()
+      var isActive = sessionIsOnConsole(nil)
+      let client = KeychainAgentClient(isActive: isActive)
+      client.start()
+      for await active in changes where active != isActive {
+        isActive = active
+        await client.setActive(active)
+      }
+    }
+
+    /// Whether this session is on the console, each time the console user changes.
+    ///
+    /// Watches the console user rather than AppKit's session notifications: a process
+    /// that uses AppKit registers with LaunchServices as a running Firezone app.
+    private static func consoleChanges() -> AsyncStream<Bool> {
+      AsyncStream { continuation in
+        let observer = ConsoleObserver(continuation)
+        var context = SCDynamicStoreContext(
+          version: 0, info: Unmanaged.passUnretained(observer).toOpaque(), retain: nil,
+          release: nil, copyDescription: nil)
+        guard
+          let store = SCDynamicStoreCreate(
+            nil, "dev.firezone.firezone.keychain-agent" as CFString,
+            { store, _, info in
+              guard let info else { return }
+              let observer = Unmanaged<ConsoleObserver>.fromOpaque(info).takeUnretainedValue()
+              observer.continuation.yield(KeychainAgent.sessionIsOnConsole(store))
+            }, &context)
+        else {
+          continuation.finish()
+          return
+        }
+        let keys = [SCDynamicStoreKeyCreateConsoleUser(nil)] as CFArray
+        SCDynamicStoreSetNotificationKeys(store, keys, nil)
+        SCDynamicStoreSetDispatchQueue(store, .main)
+        observer.store = store
+        // Keeps the observer, which the store's callback uses, alive until the stream ends.
+        continuation.onTermination = { _ in observer.stop() }
+      }
+    }
+
+    private static func sessionIsOnConsole(_ store: SCDynamicStore?) -> Bool {
+      var uid: uid_t = 0
+      guard SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil else { return false }
+      return uid == getuid()
+    }
+
+    private final class ConsoleObserver: @unchecked Sendable {
+      let continuation: AsyncStream<Bool>.Continuation
+      var store: SCDynamicStore?
+
+      init(_ continuation: AsyncStream<Bool>.Continuation) {
+        self.continuation = continuation
+      }
+
+      func stop() {
+        guard let store else { return }
+        SCDynamicStoreSetDispatchQueue(store, nil)
+        self.store = nil
+      }
+    }
   }
 
   // The headless client is this same binary, reached through the symlink beside it at
@@ -62,6 +135,16 @@ import Foundation
     }
 
     await runHeadlessClient(FirezoneCLI.self)
+  }
+
+  // The keychain agent is this same binary too, started by launchd through the symlink
+  // Contents/MacOS/firezone-keychain-agent. Running with the app's identity gives it
+  // the app's keychain access group, which holds the token.
+  if invokedAs == "firezone-keychain-agent" {
+    Log.useKeychainAgentOutput()
+    await KeychainAgent.run()
+    // Not reached while the agent works; launchd restarts it if it stops.
+    exit(1)
   }
 #endif
 

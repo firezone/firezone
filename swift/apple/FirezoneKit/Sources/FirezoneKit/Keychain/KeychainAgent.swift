@@ -340,7 +340,8 @@
       let group = BundleHelper.appGroupId
       let team = group.prefix { $0 != "." }
       let app = group.dropFirst(team.count + 1)
-      let identifier = self == .keychainAgent ? "\(app).keychain-agent" : "\(app).network-extension"
+      // The keychain agent runs from the app's own binary.
+      let identifier = self == .keychainAgent ? "\(app)" : "\(app).network-extension"
       return """
         anchor apple generic and identifier "\(identifier)" and
         (certificate leaf[subject.OU] = "\(team)" or
