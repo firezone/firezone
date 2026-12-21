@@ -212,9 +212,10 @@ extension DeviceTrustValidationError {
       // Get the actual bundle identifier from the running app
       guard let bundleId = Bundle.main.bundleIdentifier else { return }
 
+      // The keychain agent shares the bundle identifier but has no UI.
       let runningApps = NSRunningApplication.runningApplications(
         withBundleIdentifier: bundleId
-      )
+      ).filter { $0.activationPolicy != .prohibited }
 
       guard runningApps.count > 1 else { return }
 

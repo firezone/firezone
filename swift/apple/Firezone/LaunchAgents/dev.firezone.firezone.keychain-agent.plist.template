@@ -9,7 +9,7 @@
 		<string>__PRODUCT_BUNDLE_IDENTIFIER__</string>
 	</array>
 	<key>BundleProgram</key>
-	<string>Contents/Library/LoginItems/FirezoneKeychainAgent.app/Contents/MacOS/FirezoneKeychainAgent</string>
+	<string>Contents/MacOS/firezone-keychain-agent</string>
 	<key>KeepAlive</key>
 	<true/>
 	<key>LimitLoadToSessionType</key>

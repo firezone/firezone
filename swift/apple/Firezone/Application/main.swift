@@ -6,12 +6,10 @@
 
 import Foundation
 
-#if os(macOS) && DEBUG
-  import FirezoneKit
-#endif
-
 #if os(macOS)
+  import AppKit
   import ArgumentParser
+  import FirezoneKit
 
   /// Runs an async command the way `@main` would. Binding the concrete type here is what
   /// picks the asynchronous `main()`; calling it on the protocol resolves to the
@@ -22,6 +20,43 @@ import Foundation
   func runHeadlessClient<Command: AsyncParsableCommand>(_ command: Command.Type) async -> Never {
     await command.main()
     command.exit()
+  }
+
+  /// Keeps a connection to the extension, reports whether this login session is the one
+  /// on the console, and hands the extension the token from this user's keychain.
+  ///
+  /// The extension can trust that report: it only accepts connections signed as the app,
+  /// it takes the user of a connection from the kernel rather than from the agent, and
+  /// the agent reads the console state of its own session from macOS. So an agent can
+  /// only speak for the session it runs in. A local administrator can still run anything
+  /// as any user.
+  @MainActor
+  final class KeychainAgent: NSObject, NSApplicationDelegate {
+    private let client = KeychainAgentClient(isActive: KeychainAgent.sessionIsOnConsole())
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+      let center = NSWorkspace.shared.notificationCenter
+      center.addObserver(
+        self, selector: #selector(sessionDidBecomeActive),
+        name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+      center.addObserver(
+        self, selector: #selector(sessionDidResignActive),
+        name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+      client.start()
+    }
+
+    @objc private func sessionDidBecomeActive() {
+      Task { await client.setActive(true) }
+    }
+
+    @objc private func sessionDidResignActive() {
+      Task { await client.setActive(false) }
+    }
+
+    nonisolated private static func sessionIsOnConsole() -> Bool {
+      guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+      return session[kCGSessionOnConsoleKey as String] as? Bool ?? false
+    }
   }
 
   // The headless client is this same binary, reached through the symlink beside it at
@@ -62,6 +97,19 @@ import Foundation
     }
 
     await runHeadlessClient(FirezoneCLI.self)
+  }
+
+  // The keychain agent is this same binary too, started by launchd through the symlink
+  // Contents/MacOS/firezone-keychain-agent. Running with the app's identity gives it
+  // the app's keychain access group, which holds the token.
+  if invokedAs == "firezone-keychain-agent" {
+    Log.useKeychainAgentOutput()
+    let application = NSApplication.shared
+    let delegate = KeychainAgent()
+    application.setActivationPolicy(.prohibited)
+    application.delegate = delegate
+    withExtendedLifetime(delegate) { application.run() }
+    exit(0)
   }
 #endif
 

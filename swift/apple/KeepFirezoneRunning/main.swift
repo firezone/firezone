@@ -52,9 +52,10 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
       return
     }
 
+    // The keychain agent shares the bundle identifier but has no UI.
     let runningApplications = NSRunningApplication.runningApplications(
       withBundleIdentifier: mainApp.bundleIdentifier
-    )
+    ).filter { $0.activationPolicy != .prohibited }
 
     guard runningApplications.isEmpty else {
       return

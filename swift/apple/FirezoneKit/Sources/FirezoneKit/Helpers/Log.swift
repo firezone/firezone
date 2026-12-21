@@ -48,6 +48,7 @@ public final class Log {
 
   nonisolated(unsafe) private static var isCLI = false
   nonisolated(unsafe) private static var mirrorsLog = false
+  nonisolated(unsafe) private static var isKeychainAgent = false
 
   /// Tags logs as coming from the CLI and, with `debug`, mirrors them to stderr.
   ///
@@ -62,12 +63,20 @@ public final class Log {
     mirrorsLog = debug
   }
 
+  /// Tags logs as coming from the keychain agent and writes them to its own folder.
+  ///
+  /// Like the CLI, the agent is the app's own binary. Call once at startup, before
+  /// logging anything.
+  public static func useKeychainAgentOutput() {
+    isKeychainAgent = true
+  }
+
   private static var processName: String {
     if isCLI { return "cli" }
+    if isKeychainAgent { return "keychain-agent" }
     switch Bundle.main.bundleIdentifier {
     case "dev.firezone.firezone": return "app"
     case "dev.firezone.firezone.network-extension": return "tunnel"
-    case "dev.firezone.firezone.keychain-agent": return "keychain-agent"
     default: return "unknown"
     }
   }
@@ -85,12 +94,12 @@ public final class Log {
   private static let logWriter: LogWriter? = {
     let folderURL: URL?
     switch Bundle.main.bundleIdentifier {
+    case "dev.firezone.firezone" where isKeychainAgent:
+      folderURL = SharedAccess.keychainAgentLogFolderURL
     case "dev.firezone.firezone":
       folderURL = SharedAccess.appLogFolderURL
     case "dev.firezone.firezone.network-extension":
       folderURL = SharedAccess.tunnelLogFolderURL
-    case "dev.firezone.firezone.keychain-agent":
-      folderURL = SharedAccess.keychainAgentLogFolderURL
     default:
       // Test environment or unknown bundle - no file logging
       folderURL = nil
