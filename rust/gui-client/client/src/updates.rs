@@ -1,40 +1,12 @@
 //! Module to check the Firezone API for new releases
 
 use anyhow::{Context, Result};
+use auto_upgrade::{Component, Release};
 use rand::RngExt as _;
 use semver::Version;
-use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
 use std::{str::FromStr, time::Duration};
 
 const BASE_URL: &str = "https://www.firezone.dev";
-const RELEASES_URL: &str = "https://rest-api.firezone.dev/releases";
-
-/// Response from the releases endpoint
-#[derive(Debug, Deserialize)]
-struct ApiReleasesResponse {
-    gui: Version,
-    /// Percentage of devices that should update to `gui`.
-    #[serde(default, deserialize_with = "u8_from_number_or_string")]
-    gui_rollout: u8,
-}
-
-fn u8_from_number_or_string<'de, D>(deserializer: D) -> Result<u8, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum NumberOrString {
-        Number(u8),
-        String(String),
-    }
-
-    match NumberOrString::deserialize(deserializer)? {
-        NumberOrString::Number(n) => Ok(n),
-        NumberOrString::String(s) => s.parse().map_err(serde::de::Error::custom),
-    }
-}
 
 /// Checks for newer releases on a schedule.
 pub(crate) struct Notifier {
@@ -90,7 +62,7 @@ impl Notifier {
                 Event::CheckNetwork => {
                     tracing::debug!("CheckNetwork");
                     match check().await {
-                        Ok(response) => self.fsm.handle_check(response.gui, response.gui_rollout),
+                        Ok(release) => self.fsm.handle_check(release.version, release.rollout),
                         Err(e) => tracing::debug!("Couldn't check for update: {e:#}"),
                     }
                 }
@@ -189,9 +161,9 @@ impl Checker {
             Rollout::Device(device_id) => device_id,
             Rollout::All => return true,
         };
-        let bucket = rollout_bucket(device_id, version);
+        let bucket = auto_upgrade::bucket(device_id, version);
 
-        if bucket >= rollout_percent {
+        if !auto_upgrade::includes(rollout_percent, bucket) {
             tracing::debug!(%version, %bucket, %rollout_percent, "Newer version is not rolled out to this device yet");
             return false;
         }
@@ -222,44 +194,16 @@ impl Checker {
     }
 }
 
-/// Places a device in one of 100 buckets, independently for each version.
-fn rollout_bucket(device_id: &str, version: &Version) -> u8 {
-    let hash = Sha256::digest(format!("{device_id}/{version}"));
-    let bucket = u16::from_be_bytes([hash[0], hash[1]]) % 100;
-
-    bucket as u8
-}
-
 /// Returns the latest release, even if ours is already newer
-async fn check() -> Result<ApiReleasesResponse> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?;
+async fn check() -> Result<Release> {
     let arch = std::env::consts::ARCH;
     let os = std::env::consts::OS;
-
     let user_agent = format!("Firezone Client/{} ({os}; {arch})", current_version()?);
 
-    let response = client
-        .get(RELEASES_URL)
-        .header("User-Agent", &user_agent)
-        .header("Accept", "application/json")
-        .send()
-        .await?;
+    let release = auto_upgrade::fetch_latest(Component::Gui, &user_agent).await?;
+    tracing::debug!(version = %release.version, rollout = %release.rollout, "Latest GUI version from API");
 
-    let response_status = response.status();
-
-    if !response_status.is_success() {
-        anyhow::bail!("HTTP status: {response_status} from API URL `{RELEASES_URL}`");
-    }
-
-    let api_response: ApiReleasesResponse = response
-        .json()
-        .await
-        .context("Failed to parse JSON response from releases endpoint")?;
-    tracing::debug!(version = %api_response.gui, rollout = %api_response.gui_rollout, "Latest GUI version from API");
-
-    Ok(api_response)
+    Ok(release)
 }
 
 pub(crate) fn download_url(version: &Version) -> Result<url::Url> {
@@ -360,7 +304,7 @@ mod tests {
     #[test]
     fn checker_offers_version_once_rollout_covers_device() {
         let device_id = "device".to_owned();
-        let bucket = rollout_bucket(&device_id, &v(1, 0, 1));
+        let bucket = auto_upgrade::bucket(&device_id, &v(1, 0, 1));
         let mut fsm = Checker::new(Version::new(1, 0, 0), Rollout::Device(device_id));
         assert_eq!(fsm.poll(), Event::WaitRandom);
         assert_eq!(fsm.poll(), Event::CheckNetwork);
@@ -373,62 +317,8 @@ mod tests {
         assert_eq!(fsm.poll(), Event::Notify(Some(v(1, 0, 1))));
     }
 
-    #[test]
-    fn rollout_bucket_is_deterministic_and_in_range() {
-        for i in 0..1000 {
-            let device_id = format!("device-{i}");
-            let bucket = rollout_bucket(&device_id, &v(1, 5, 9));
-
-            assert!(bucket < 100);
-            assert_eq!(bucket, rollout_bucket(&device_id, &v(1, 5, 9)));
-        }
-    }
-
-    #[test]
-    fn rollout_bucket_depends_on_version() {
-        let differs = (0..100).any(|i| {
-            let device_id = format!("device-{i}");
-
-            rollout_bucket(&device_id, &v(1, 5, 9)) != rollout_bucket(&device_id, &v(1, 5, 10))
-        });
-
-        assert!(differs);
-    }
-
     fn v(major: u64, minor: u64, patch: u64) -> Version {
         Version::new(major, minor, patch)
-    }
-
-    #[test]
-    fn api_releases_response_parsing() {
-        // Test that we can parse a valid JSON response with the "gui" field
-        let json_str = r#"{"apple":"1.2.3","android":"1.2.4","gui":"1.5.9","headless":"1.5.6","gateway":"1.4.19"}"#;
-        let response: ApiReleasesResponse = serde_json::from_str(json_str).unwrap();
-
-        assert_eq!(response.gui, Version::new(1, 5, 9));
-        assert_eq!(response.gui_rollout, 0);
-    }
-
-    #[test]
-    fn api_releases_response_rollout_parsing() {
-        let json_str = r#"{"gui":"1.5.9","gui_rollout":"25"}"#;
-        let response: ApiReleasesResponse = serde_json::from_str(json_str).unwrap();
-
-        assert_eq!(response.gui_rollout, 25);
-
-        let json_str = r#"{"gui":"1.5.9","gui_rollout":25}"#;
-        let response: ApiReleasesResponse = serde_json::from_str(json_str).unwrap();
-
-        assert_eq!(response.gui_rollout, 25);
-    }
-
-    #[test]
-    fn api_releases_response_missing_gui_field() {
-        // Test that we handle missing "gui" field appropriately
-        let json_str = r#"{"apple":"1.2.3","android":"1.2.4"}"#;
-        let result: Result<ApiReleasesResponse, _> = serde_json::from_str(json_str);
-
-        assert!(result.is_err());
     }
 
     #[test]
