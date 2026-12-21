@@ -17,40 +17,56 @@ public enum KeychainError: Error {
   case unableToGetPluginsPath
 }
 
-public enum Keychain {
-  public typealias PersistentRef = Data
+protocol Keychain: Sendable {
+  func add(_ attributes: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+  func update(_ query: CFDictionary, _ attributesToUpdate: CFDictionary) -> OSStatus
+  func copyMatching(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+  func delete(_ query: CFDictionary) -> OSStatus
+}
 
-  enum Result: Int32 {
-    case success = 0
-    case itemNotFound = -25300
+struct SecurityKeychain: Keychain {
+  func add(_ attributes: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+    SecItemAdd(attributes, result)
   }
 
-  public static func add(query: [CFString: Any]) throws {
-    var ref: CFTypeRef?
-    let status = SecItemAdd(query as CFDictionary, &ref)
+  func update(_ query: CFDictionary, _ attributesToUpdate: CFDictionary) -> OSStatus {
+    SecItemUpdate(query, attributesToUpdate)
+  }
 
-    guard status == Result.success.rawValue
+  func copyMatching(
+    _ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?
+  ) -> OSStatus {
+    SecItemCopyMatching(query, result)
+  }
+
+  func delete(_ query: CFDictionary) -> OSStatus {
+    SecItemDelete(query)
+  }
+}
+
+extension Keychain {
+  func add(query: [CFString: Any]) throws {
+    let status = add(query as CFDictionary, nil)
+
+    guard status == errSecSuccess
     else {
       throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
     }
-
-    return
   }
 
-  public static func update(
+  func update(
     query: [CFString: Any],
     attributesToUpdate: [CFString: Any]
   ) throws {
+    let status = update(query as CFDictionary, attributesToUpdate as CFDictionary)
 
-    let status = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
-
-    guard status == Result.success.rawValue
+    guard status == errSecSuccess
     else {
       throw KeychainError.appleSecError(call: "SecItemUpdate", status: status)
     }
   }
 
-  static func loadAttributes(persistentRef: PersistentRef) -> [String: Any] {
+  func loadAttributes(persistentRef: Data) -> [String: Any] {
     let query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword,
       kSecValuePersistentRef: persistentRef,
@@ -59,23 +75,23 @@ public enum Keychain {
     ]
 
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    let status = copyMatching(query as CFDictionary, &result)
 
-    guard status == Result.success.rawValue else { return [:] }
+    guard status == errSecSuccess else { return [:] }
 
     return result as? [String: Any] ?? [:]
   }
 
-  public static func search(query: [CFString: Any]) -> PersistentRef? {
+  func search(query: [CFString: Any]) -> Data? {
     let query = query.merging([
       kSecClass: kSecClassGenericPassword,
       kSecReturnPersistentRef: true,
     ]) { (_, new) in new }
 
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    let status = copyMatching(query as CFDictionary, &result)
 
-    guard status == Result.success.rawValue,
+    guard status == errSecSuccess,
       let persistentRef = result as? Data
     else {
       return nil
@@ -84,11 +100,11 @@ public enum Keychain {
     return persistentRef
   }
 
-  public static func delete(persistentRef: PersistentRef) throws {
+  func delete(persistentRef: Data) throws {
     let query = [kSecValuePersistentRef: persistentRef] as [CFString: Any]
-    let status = SecItemDelete(query as CFDictionary)
+    let status = delete(query as CFDictionary)
 
-    guard status == Result.success.rawValue || status == Result.itemNotFound.rawValue
+    guard status == errSecSuccess || status == errSecItemNotFound
     else {
       throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
     }
