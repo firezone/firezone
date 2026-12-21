@@ -12,9 +12,10 @@ defmodule PortalAPI.Protocol.Authorizations do
   @doc """
   Accepts an authorization on the receiver's connection: records the grant, caches the
   authorization, and arms its durability timer. Returns whether the flow skips ICE, which needs
-  the account feature and both devices to be capable.
+  the account feature and both devices to be capable, and whether it probes the path MTU, which
+  needs both devices to be capable.
   """
-  @spec accept(Socket.t(), Device.t(), Account.t(), map()) :: {boolean(), Socket.t()}
+  @spec accept(Socket.t(), Device.t(), Account.t(), map()) :: {boolean(), boolean(), Socket.t()}
   def accept(
         socket,
         %Device{} = receiver,
@@ -39,7 +40,10 @@ defmodule PortalAPI.Protocol.Authorizations do
       )
       |> Durability.arm_authorization(request[:policy_authorization])
 
-    {iceless_feature_enabled and initiator_capable and receiver_capable, socket}
+    use_path_mtu =
+      request[:initiator_path_mtu_capable] == true and socket.assigns.path_mtu_capable == true
+
+    {iceless_feature_enabled and initiator_capable and receiver_capable, use_path_mtu, socket}
   end
 
   @doc """

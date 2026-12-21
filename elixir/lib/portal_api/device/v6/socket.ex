@@ -19,7 +19,8 @@ defmodule PortalAPI.Device.V6.Socket do
       {:ok,
        assign(socket,
          proto_range: proto_range,
-         iceless_capable: Map.get(attrs, "frostlink") == "true"
+         iceless_capable: Map.get(attrs, "frostlink") == "true",
+         path_mtu_capable: false
        )}
     end
   end

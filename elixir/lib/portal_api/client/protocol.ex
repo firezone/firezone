@@ -268,7 +268,7 @@ defmodule PortalAPI.Client.Protocol do
   # for the pending request and the gateway it was sent to.
   def handle_info({:authorized, ref, reply}, socket) do
     if Map.has_key?(socket.assigns.pending_authorizations, ref) do
-      release_device_access(socket, ref, reply.use_iceless, reply.name, reply.slug)
+      release_device_access(socket, ref, reply)
     else
       release_gateway_authorization(socket, reply.resource_id, ref, reply)
     end
@@ -311,7 +311,7 @@ defmodule PortalAPI.Client.Protocol do
     initiator = request.initiator
     client = socket.assigns.client
 
-    {use_iceless, socket} =
+    {use_iceless, use_path_mtu, socket} =
       Authorizations.accept(socket, client, socket.assigns.subject.account, request)
 
     payload =
@@ -328,7 +328,8 @@ defmodule PortalAPI.Client.Protocol do
         ice_role: :controlled,
         resource: Views.Resource.render(request.resource, client, protocol_version(socket)),
         flow_logs_ingest_token: request.responder_token,
-        use_iceless: use_iceless
+        use_iceless: use_iceless,
+        use_path_mtu: use_path_mtu
       }
       |> maybe_put_expires_at(request.expires_at)
 
@@ -341,7 +342,8 @@ defmodule PortalAPI.Client.Protocol do
       site_id: nil,
       preshared_key: request.preshared_key,
       ice_credentials: request.ice_credentials,
-      use_iceless: use_iceless
+      use_iceless: use_iceless,
+      use_path_mtu: use_path_mtu
     })
 
     {:noreply, socket}
@@ -798,7 +800,11 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   def handle_in("set_snownet_capabilities", payload, socket) when is_map(payload) do
-    {:noreply, assign(socket, iceless_capable: payload["iceless"] == true)}
+    {:noreply,
+     assign(socket,
+       iceless_capable: payload["iceless"] == true,
+       path_mtu_capable: payload["path_mtu"] == true
+     )}
   end
 
   def handle_in("no_relays", payload, socket) do
@@ -1891,7 +1897,8 @@ defmodule PortalAPI.Client.Protocol do
       preshared_key: secrets.preshared_key,
       ice_credentials: secrets.ice_credentials,
       responder_token: secrets.responder_token,
-      initiator_iceless_capable: socket.assigns.iceless_capable
+      initiator_iceless_capable: socket.assigns.iceless_capable,
+      initiator_path_mtu_capable: socket.assigns.path_mtu_capable
     }
   end
 
@@ -1982,7 +1989,8 @@ defmodule PortalAPI.Client.Protocol do
         authorizations_cache: authorizations_cache,
         outbound_authorizations_cache: outbound_authorizations_cache,
         pending_authorizations: %{},
-        iceless_capable: Map.get(socket.assigns, :iceless_capable, false)
+        iceless_capable: Map.get(socket.assigns, :iceless_capable, false),
+        path_mtu_capable: Map.get(socket.assigns, :path_mtu_capable, false)
       )
       # Track client's presence and monitor tracker shard processes for crash recovery
       |> track_presence()
@@ -3094,6 +3102,7 @@ defmodule PortalAPI.Client.Protocol do
             gateway_ipv6: gateway.ipv6,
             gateway_ice_credentials: gateway.ice_credentials.receiver,
             use_iceless: gateway.use_iceless,
+            use_path_mtu: gateway.use_path_mtu,
             flow_logs_ingest_token: initiator_token
           }
           |> put_site_id(gateway.site_id, socket.assigns.client)
@@ -3113,7 +3122,7 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  defp release_device_access(socket, ref, use_iceless, client_name, client_slug) do
+  defp release_device_access(socket, ref, reply) do
     case Map.pop(socket.assigns.pending_authorizations, ref) do
       {nil, _} ->
         {:noreply, socket}
@@ -3123,9 +3132,10 @@ defmodule PortalAPI.Client.Protocol do
 
         initiator_payload =
           initiator_payload
-          |> Map.put(:use_iceless, use_iceless)
-          |> Map.put(:client_name, client_name)
-          |> Map.put(:client_slug, client_slug)
+          |> Map.put(:use_iceless, reply.use_iceless)
+          |> Map.put(:use_path_mtu, reply.use_path_mtu)
+          |> Map.put(:client_name, reply.name)
+          |> Map.put(:client_slug, reply.slug)
 
         Protocol.push(socket, "client_device_access_authorized", initiator_payload)
 

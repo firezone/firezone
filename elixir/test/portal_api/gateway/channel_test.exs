@@ -4383,6 +4383,67 @@ defmodule PortalAPI.Gateway.ChannelTest do
       }
     end
 
+    test "create_authorization intersects path_mtu capability without an account flag", %{
+      client: client,
+      account: account,
+      actor: actor,
+      resource: resource,
+      gateway: gateway,
+      site: site,
+      token: token,
+      subject: subject,
+      group: group
+    } do
+      update_account(account, %{features: %{iceless: false}})
+
+      socket = join_channel(gateway, site, token)
+      assert_push "init", %{relays: _}
+
+      push(socket, "set_snownet_capabilities", %{"path_mtu" => true})
+
+      for initiator_capable <- [true, false] do
+        policy_authorization =
+          policy_authorization_fixture(
+            account: account,
+            actor: actor,
+            client: client,
+            resource: resource,
+            group: group
+          )
+
+        socket_ref = make_ref()
+
+        send(
+          socket.channel_pid,
+          {:authorize, {self(), socket_ref},
+           %{
+             initiator:
+               initiator(client, Portal.DeviceFixtures.generate_public_key(), @test_user_agent),
+             subject: PortalAPI.Gateway.Views.Subject.render(subject),
+             resource: to_cache(resource),
+             policy_authorization_id: policy_authorization.id,
+             expires_at: DateTime.utc_now() |> DateTime.add(30, :second),
+             ice_credentials: %{
+               initiator: %{username: "A", password: "B"},
+               receiver: %{username: "C", password: "D"}
+             },
+             preshared_key: "PSK",
+             initiator_iceless_capable: false,
+             initiator_path_mtu_capable: initiator_capable,
+             responder_token: nil
+           }}
+        )
+
+        assert_push "authorize_flow", %{ref: ref, use_iceless: false, use_path_mtu: use_path_mtu}
+        assert use_path_mtu == initiator_capable
+
+        push_ref = push(socket, "flow_authorized", %{"ref" => ref})
+        assert_reply push_ref, :ok
+
+        assert_receive {:authorized, ^socket_ref, %{use_path_mtu: ^initiator_capable}}
+      end
+    end
+
     test "create_authorization without initiator_iceless_capable defaults to false", %{
       client: client,
       account: account,
