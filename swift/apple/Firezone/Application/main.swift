@@ -77,6 +77,18 @@ import Foundation
     }
   }
 
+  /// Starts the keychain agent and never returns: it runs until launchd stops it.
+  ///
+  /// Sleeps rather than blocks, because top-level code runs on the main queue, which
+  /// is where the agent's work happens.
+  @MainActor
+  func runKeychainAgent() async -> Never {
+    KeychainAgent().start()
+    while true {
+      try? await Task.sleep(for: .seconds(3600))
+    }
+  }
+
   // The headless client is this same binary, reached through the symlink beside it at
   // Contents/MacOS/firezone-cli, which the wrapper script Contents/Resources/bin/firezone
   // starts at its real path. Run that way it keeps the app's bundle identity, and so can
@@ -122,9 +134,7 @@ import Foundation
   // the app's keychain access group, which holds the token.
   if invokedAs == "firezone-keychain-agent" {
     Log.useKeychainAgentOutput()
-    KeychainAgent().start()
-    // Top-level code runs on the main queue, so suspend rather than block it.
-    await withUnsafeContinuation { (_: UnsafeContinuation<Never, Never>) in }
+    await runKeychainAgent()
   }
 #endif
 
