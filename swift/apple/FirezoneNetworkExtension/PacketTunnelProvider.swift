@@ -219,7 +219,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   #endif
 
   #if os(iOS)
-    private typealias TokenSource = Token.Item
+    private typealias TokenSource = Token.Location
 
     private func loadToken() -> (Token, TokenSource)? {
       do {

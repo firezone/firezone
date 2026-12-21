@@ -42,12 +42,12 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     }
   }
 
-  public static func load(from item: Item) throws -> Token? {
-    var query = item.query
+  public static func load(from location: Location) throws -> Token? {
+    var query = location.query
     query[kSecReturnData] = true
     query[kSecReturnAttributes] = true
     var result: CFTypeRef?
-    let status = item.keychain.copyMatching(query as CFDictionary, &result)
+    let status = location.keychain.copyMatching(query as CFDictionary, &result)
     if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess, let attributes = result as? [String: Any] else {
       throw KeychainError.appleSecError(call: "SecItemCopyMatching", status: status)
@@ -55,15 +55,15 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     return try Token(keychainAttributes: attributes)
   }
 
-  /// Replaces the token in `item` with this one.
-  public func save(to item: Item) throws {
+  /// Replaces the token in `location` with this one.
+  public func save(to location: Location) throws {
     do {
-      try Token.delete(from: item)
+      try Token.delete(from: location)
 
-      var query = item.query
+      var query = location.query
       query[kSecValueData] = data
       query[kSecAttrGeneric] = try signInSettings.map { try PropertyListEncoder().encode($0) }
-      let status = item.keychain.add(query as CFDictionary, nil)
+      let status = location.keychain.add(query as CFDictionary, nil)
       guard status == errSecSuccess else {
         throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
       }
@@ -72,8 +72,8 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     }
   }
 
-  public static func delete(from item: Item) throws {
-    let status = item.keychain.delete(item.query as CFDictionary)
+  public static func delete(from location: Location) throws {
+    let status = location.keychain.delete(location.query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
     }
@@ -88,7 +88,7 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
   }
 
   /// Where in the keychain a token is kept.
-  public struct Item {
+  public struct Location {
     fileprivate let query: [CFString: Any]
     fileprivate let keychain: any Keychain
 
@@ -106,8 +106,8 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     /// The signed-in user's token, in the keychain access group named after the app group:
     /// on iOS the app shares it with the tunnel, on macOS the app and CLI share it with the
     /// keychain agent of the same macOS user.
-    public static var user: Item {
-      Item(
+    public static var user: Location {
+      Location(
         service: BundleHelper.appGroupId,
         extra: [
           kSecUseDataProtectionKeychain: true,
@@ -118,8 +118,8 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
     #if os(macOS)
       /// The System keychain item, a token provisioned for the whole machine.
-      static func system(service: String, keychain: any Keychain) -> Item {
-        Item(service: service, keychain: keychain)
+      static func system(service: String, keychain: any Keychain) -> Location {
+        Location(service: service, keychain: keychain)
       }
     #endif
 
@@ -127,8 +127,8 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     // that keeps the token in the shared group.
     #if os(iOS)
       /// The tunnel's own item of older versions.
-      public static var legacy: Item {
-        Item(service: BundleHelper.appGroupId, keychain: SecurityKeychain())
+      public static var legacy: Location {
+        Location(service: BundleHelper.appGroupId, keychain: SecurityKeychain())
       }
     #endif
   }
