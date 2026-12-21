@@ -7,9 +7,9 @@
 import Foundation
 
 #if os(macOS)
-  import AppKit
   import ArgumentParser
   import FirezoneKit
+  import SystemConfiguration
 
   /// Runs an async command the way `@main` would. Binding the concrete type here is what
   /// picks the asynchronous `main()`; calling it on the protocol resolves to the
@@ -27,35 +27,53 @@ import Foundation
   ///
   /// The extension can trust that report: it only accepts connections signed as the app,
   /// it takes the user of a connection from the kernel rather than from the agent, and
-  /// the agent reads the console state of its own session from macOS. So an agent can
+  /// the agent compares the console user from macOS with its own. So an agent can
   /// only speak for the session it runs in. A local administrator can still run anything
   /// as any user.
   @MainActor
-  final class KeychainAgent: NSObject, NSApplicationDelegate {
-    private let client = KeychainAgentClient(isActive: KeychainAgent.sessionIsOnConsole())
+  final class KeychainAgent {
+    private var isActive: Bool
+    private let client: KeychainAgentClient
+    private var store: SCDynamicStore?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-      let center = NSWorkspace.shared.notificationCenter
-      center.addObserver(
-        self, selector: #selector(sessionDidBecomeActive),
-        name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
-      center.addObserver(
-        self, selector: #selector(sessionDidResignActive),
-        name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+    init() {
+      isActive = Self.sessionIsOnConsole(nil)
+      client = KeychainAgentClient(isActive: isActive)
+    }
+
+    /// Watches the console user rather than AppKit's session notifications: a process
+    /// that uses AppKit registers with LaunchServices as a running Firezone app. The
+    /// store's callback holds the agent for the life of the process.
+    func start() {
+      var context = SCDynamicStoreContext(
+        version: 0, info: Unmanaged.passRetained(self).toOpaque(), retain: nil,
+        release: nil, copyDescription: nil)
+      store = SCDynamicStoreCreate(
+        nil, "dev.firezone.firezone.keychain-agent" as CFString,
+        { _, _, info in
+          guard let info else { return }
+          let agent = Unmanaged<KeychainAgent>.fromOpaque(info).takeUnretainedValue()
+          MainActor.assumeIsolated { agent.consoleUserChanged() }
+        }, &context)
+      if let store {
+        let keys = [SCDynamicStoreKeyCreateConsoleUser(nil)] as CFArray
+        SCDynamicStoreSetNotificationKeys(store, keys, nil)
+        SCDynamicStoreSetDispatchQueue(store, .main)
+      }
       client.start()
     }
 
-    @objc private func sessionDidBecomeActive() {
-      Task { await client.setActive(true) }
+    private func consoleUserChanged() {
+      let active = Self.sessionIsOnConsole(store)
+      guard active != isActive else { return }
+      isActive = active
+      Task { await client.setActive(active) }
     }
 
-    @objc private func sessionDidResignActive() {
-      Task { await client.setActive(false) }
-    }
-
-    nonisolated private static func sessionIsOnConsole() -> Bool {
-      guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
-      return session[kCGSessionOnConsoleKey as String] as? Bool ?? false
+    private static func sessionIsOnConsole(_ store: SCDynamicStore?) -> Bool {
+      var uid: uid_t = 0
+      guard SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil else { return false }
+      return uid == getuid()
     }
   }
 
@@ -104,12 +122,9 @@ import Foundation
   // the app's keychain access group, which holds the token.
   if invokedAs == "firezone-keychain-agent" {
     Log.useKeychainAgentOutput()
-    let application = NSApplication.shared
-    let delegate = KeychainAgent()
-    application.setActivationPolicy(.prohibited)
-    application.delegate = delegate
-    withExtendedLifetime(delegate) { application.run() }
-    exit(0)
+    KeychainAgent().start()
+    // Top-level code runs on the main queue, so suspend rather than block it.
+    await withUnsafeContinuation { (_: UnsafeContinuation<Never, Never>) in }
   }
 #endif
 
