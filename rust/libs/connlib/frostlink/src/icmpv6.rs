@@ -14,18 +14,12 @@ pub(crate) enum Echo {
     Reply,
 }
 
-/// The echo reply payload with which a responder acknowledges a padded request, telling the sender
-/// that it receives path MTU probes.
-const MARKER: [u8; 1] = [0x01];
-
 /// A path probe: an ICMPv6 echo request or reply between the magic probe addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Probe {
     pub(crate) kind: Echo,
     pub(crate) id: u16,
     pub(crate) seq: u16,
-    /// A request carries padding; a reply carries the [`MARKER`].
-    pub(crate) padded: bool,
 }
 
 impl Probe {
@@ -47,16 +41,10 @@ impl Probe {
             _ => return None,
         };
 
-        let padded = match kind {
-            Echo::Request => !icmp.payload().is_empty(),
-            Echo::Reply => icmp.payload() == MARKER,
-        };
-
         Some(Self {
             kind,
             id: header.id,
             seq: header.seq,
-            padded,
         })
     }
 }
@@ -66,24 +54,9 @@ pub(crate) fn build_echo_request(id: u16, seq: u16) -> IpPacket {
         .expect("magic addresses and empty payload always fit")
 }
 
-/// Builds an echo request of `len` bytes in total.
-pub(crate) fn build_padded_echo_request(id: u16, seq: u16, len: usize) -> IpPacket {
-    ip_packet::make::icmpv6_echo_request_of_len(PROBE_SRC, PROBE_DST, seq, id, len)
-        .expect("probe sizes are between the minimum and the maximum packet size")
-}
-
-/// Builds an echo reply, carrying the [`MARKER`] if the request was padded.
-pub(crate) fn build_echo_reply(id: u16, seq: u16, padded: bool) -> IpPacket {
-    let payload: &[u8] = if padded { &MARKER } else { &[] };
-
-    ip_packet::make::icmp_reply_packet(
-        IpAddr::V6(PROBE_SRC),
-        IpAddr::V6(PROBE_DST),
-        seq,
-        id,
-        payload,
-    )
-    .expect("magic addresses and marker always fit")
+pub(crate) fn build_echo_reply(id: u16, seq: u16) -> IpPacket {
+    ip_packet::make::icmp_reply_packet(IpAddr::V6(PROBE_SRC), IpAddr::V6(PROBE_DST), seq, id, &[])
+        .expect("magic addresses and empty payload always fit")
 }
 
 #[cfg(test)]
@@ -101,32 +74,11 @@ mod tests {
 
     #[test]
     fn round_trip_echo_reply() {
-        let packet = build_echo_reply(0x0001, 0xffff, false);
+        let packet = build_echo_reply(0x0001, 0xffff);
         let probe = Probe::try_parse(&packet).expect("parses");
         assert_eq!(probe.kind, Echo::Reply);
         assert_eq!(probe.id, 0x0001);
         assert_eq!(probe.seq, 0xffff);
-    }
-
-    #[test]
-    fn padded_request_is_answered_with_marker() {
-        let request = build_padded_echo_request(1, 2, ip_packet::MAX_RECV_IP_SIZE);
-        assert_eq!(request.packet().len(), ip_packet::MAX_RECV_IP_SIZE);
-
-        let request = Probe::try_parse(&request).expect("parses");
-        assert!(request.padded);
-
-        let reply = build_echo_reply(request.id, request.seq, request.padded);
-        assert!(Probe::try_parse(&reply).expect("parses").padded);
-    }
-
-    #[test]
-    fn unpadded_request_is_answered_without_marker() {
-        let request = Probe::try_parse(&build_echo_request(1, 2)).expect("parses");
-        assert!(!request.padded);
-
-        let reply = build_echo_reply(request.id, request.seq, request.padded);
-        assert!(!Probe::try_parse(&reply).expect("parses").padded);
     }
 
     #[test]

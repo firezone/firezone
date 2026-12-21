@@ -116,55 +116,24 @@ pub fn icmpv6_packet(
     icmp_type: crate::Icmpv6Type,
     payload: &[u8],
 ) -> Result<IpPacket> {
+    let (ty, code, rest_of_hdr) = icmp_type.to_wire();
+
+    let icmp = IcmpV6 {
+        ty: ingot::icmp::IcmpV6Type(ty),
+        code,
+        checksum: 0,
+        rest_of_hdr,
+    };
+
     ipv6_packet(
         src,
         dst,
         hop_limit,
         IpProtocol::ICMP_V6,
-        icmpv6_header(icmp_type),
+        icmp,
         payload,
         MAX_IP_SIZE,
     )
-}
-
-/// Creates an ICMPv6 echo request of `len` bytes in total, its payload zeroed.
-///
-/// Unlike the other packets made here, it may exceed [`MAX_IP_SIZE`], up to [`MAX_RECV_IP_SIZE`].
-pub fn icmpv6_echo_request_of_len(
-    src: Ipv6Addr,
-    dst: Ipv6Addr,
-    seq: u16,
-    id: u16,
-    len: usize,
-) -> Result<IpPacket> {
-    let icmp = icmpv6_header(crate::Icmpv6Type::EchoRequest(crate::IcmpEchoHeader {
-        id,
-        seq,
-    }));
-    let payload_len = len
-        .checked_sub(Ipv6HeaderSlice::LEN + icmp.packet_length())
-        .context("Packet is too small for an ICMPv6 echo request")?;
-
-    ipv6_packet(
-        src,
-        dst,
-        64,
-        IpProtocol::ICMP_V6,
-        icmp,
-        &vec![0; payload_len],
-        MAX_RECV_IP_SIZE,
-    )
-}
-
-fn icmpv6_header(icmp_type: crate::Icmpv6Type) -> IcmpV6 {
-    let (ty, code, rest_of_hdr) = icmp_type.to_wire();
-
-    IcmpV6 {
-        ty: ingot::icmp::IcmpV6Type(ty),
-        code,
-        checksum: 0,
-        rest_of_hdr,
-    }
 }
 
 pub fn tcp_packet<IP>(
@@ -266,6 +235,33 @@ where
         }
         _ => bail!(IpVersionMismatch),
     }
+}
+
+/// Creates an IPv6 UDP packet that, unlike [`udp_packet`], may exceed [`MAX_IP_SIZE`], up to
+/// [`MAX_RECV_IP_SIZE`].
+pub fn oversized_udp6_packet(
+    src: Ipv6Addr,
+    dst: Ipv6Addr,
+    sport: u16,
+    dport: u16,
+    payload: &[u8],
+) -> Result<IpPacket> {
+    let udp = Udp {
+        source: sport,
+        destination: dport,
+        length: (UdpSlice::HEADER_LEN + payload.len()) as u16,
+        checksum: 0,
+    };
+
+    ipv6_packet(
+        src,
+        dst,
+        64,
+        IpProtocol::UDP,
+        udp,
+        payload,
+        MAX_RECV_IP_SIZE,
+    )
 }
 
 pub fn icmp_dest_unreachable_prohibited(original_packet: &IpPacket) -> Result<IpPacket> {

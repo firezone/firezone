@@ -58,12 +58,12 @@ pub const MAX_UDP_PAYLOAD: u16 = MAX_IP_PAYLOAD - UdpSlice::HEADER_LEN as u16;
 ///
 /// WireGuard adds its fixed 32-byte overhead and the relayed connections adds its 4 byte overhead.
 pub const MAX_FZ_PAYLOAD: usize = MAX_IP_SIZE + WG_OVERHEAD + DATA_CHANNEL_OVERHEAD;
-/// The largest UDP payload Firezone receives from a peer: a frostlink path MTU probe that fills a
+/// The largest UDP payload Firezone receives from a peer: a path MTU survey probe that fills a
 /// 1500-byte IPv4 packet.
 ///
 /// Data packets never exceed [`MAX_FZ_PAYLOAD`].
 pub const MAX_FZ_RECV_PAYLOAD: usize = 1500 - Ipv4HeaderSlice::MIN_LEN - UdpSlice::HEADER_LEN;
-/// The largest IP packet that can arrive through the tunnel, a path MTU probe.
+/// The largest IP packet that can arrive through the tunnel, a path MTU survey probe.
 pub const MAX_RECV_IP_SIZE: usize = MAX_FZ_RECV_PAYLOAD - WG_OVERHEAD;
 /// Wireguard has a 32-byte overhead (4b message type + 4b receiver idx + 8b packet counter + 16b AEAD tag)
 pub const WG_OVERHEAD: usize = 32;

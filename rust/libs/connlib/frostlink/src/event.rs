@@ -31,13 +31,4 @@ pub enum Event {
         local: SocketAddr,
         remote: SocketAddr,
     },
-    /// The largest outer IP packet, in bytes, that crossed the primary from us to the peer.
-    ///
-    /// Up to 1500 bytes. The outer IP header is counted for the pair's address family, which
-    /// on a relayed path is that of the hop between relay and peer.
-    PathMtuMeasured {
-        local: SocketAddr,
-        remote: SocketAddr,
-        mtu: u16,
-    },
 }

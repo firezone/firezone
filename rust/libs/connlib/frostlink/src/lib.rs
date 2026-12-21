@@ -47,12 +47,6 @@
 //! init with no data in between — is taken as distress ([`REKEY_DISTRESS_ATTEMPTS`]),
 //! clearing the primary and re-probing every pair. A new candidate is the same
 //! kind of signal and does the same. Pairs already probing keep their state.
-//!
-//! ## Path MTU survey
-//!
-//! Once a primary's discovery budget is spent, padded probes on it measure the
-//! largest packet the path carries ([`Event::PathMtuMeasured`]). The survey uses
-//! its own ICMP `id` and has no effect on path selection.
 
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
@@ -60,7 +54,6 @@ mod agent;
 mod candidate;
 mod event;
 mod icmpv6;
-mod mtu;
 mod retransmit;
 mod score;
 
