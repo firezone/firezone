@@ -18,7 +18,8 @@
     func userToken() async throws {
       let agents = KeychainAgents()
       defer { agents.stop() }
-      let resolver = SystemKeychain(token: "machine").resolver(agents.server)
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
 
       let agent = try agents.newClient(location: userKeychain(token: "user"))
       await agent.setActive(true)
@@ -32,7 +33,8 @@
     func userWithoutToken() async throws {
       let agents = KeychainAgents()
       defer { agents.stop() }
-      let resolver = SystemKeychain(token: "machine").resolver(agents.server)
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
 
       let agent = agents.newClient()
       await agent.setActive(true)
@@ -46,7 +48,8 @@
     func userKeychainError() async throws {
       let agents = KeychainAgents()
       defer { agents.stop() }
-      let resolver = SystemKeychain(token: "machine").resolver(agents.server)
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
 
       let keychain = FakeKeychain()
       keychain.failLoading(with: errSecInteractionNotAllowed)
@@ -61,7 +64,8 @@
     func nobodyOnConsole() {
       let agents = KeychainAgents(someoneIsOnConsole: { false })
       defer { agents.stop() }
-      let resolver = SystemKeychain(token: "machine").resolver(agents.server)
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: SystemKeychain(token: "machine").location)
 
       var resolved: (Token, TokenResolver.Source)?
       let elapsed = ContinuousClock().measure { resolved = resolver.resolve() }
@@ -74,7 +78,8 @@
     func provisionedToken() throws {
       let agents = KeychainAgents(someoneIsOnConsole: { false })
       defer { agents.stop() }
-      let resolver = SystemKeychain(token: "provisioned").resolver(agents.server)
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: SystemKeychain(token: "provisioned").location)
 
       let (token, source) = try #require(resolver.resolve())
 
@@ -88,7 +93,7 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
       let keychain = SystemKeychain(token: "machine")
-      let resolver = keychain.resolver(agents.server)
+      let resolver = TokenResolver(keychainAgents: agents.server, machineToken: keychain.location)
 
       let agent = try agents.newClient(location: userKeychain(token: "user"))
       await agent.setActive(true)
@@ -103,7 +108,7 @@
       let agents = KeychainAgents()
       defer { agents.stop() }
       let keychain = SystemKeychain(token: "machine")
-      let resolver = keychain.resolver(agents.server)
+      let resolver = TokenResolver(keychainAgents: agents.server, machineToken: keychain.location)
 
       resolver.delete(from: .machine, rejected: false)
       #expect(keychain.hasToken)
@@ -116,7 +121,8 @@
     func noToken() async throws {
       let agents = KeychainAgents()
       defer { agents.stop() }
-      let resolver = SystemKeychain(token: nil).resolver(agents.server)
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: SystemKeychain(token: nil).location)
 
       let agent = agents.newClient()
       await agent.setActive(true)
@@ -158,12 +164,8 @@
       _ = keychain.add(item as CFDictionary, nil)
     }
 
-    var hasToken: Bool {
-      (try? Token.load(from: .system(service: Self.service, keychain: keychain))) != nil
-    }
+    var location: Token.Location { .system(service: Self.service, keychain: keychain) }
 
-    func resolver(_ server: KeychainAgentServer) -> TokenResolver {
-      TokenResolver(keychainAgents: server, service: Self.service, systemKeychain: keychain)
-    }
+    var hasToken: Bool { (try? Token.load(from: location)) != nil }
   }
 #endif

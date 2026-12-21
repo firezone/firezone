@@ -19,20 +19,17 @@
     }
 
     private let keychainAgents: KeychainAgentServer
-    /// The service of the System keychain item, the app group outside of tests.
-    private let service: String
-    private let systemKeychain: any Keychain
+    private let machineToken: Token.Location
 
     public init(keychainAgents: KeychainAgentServer) {
       self.init(
-        keychainAgents: keychainAgents, service: BundleHelper.appGroupId,
-        systemKeychain: SecurityKeychain())
+        keychainAgents: keychainAgents,
+        machineToken: .system(service: BundleHelper.appGroupId, keychain: SecurityKeychain()))
     }
 
-    init(keychainAgents: KeychainAgentServer, service: String, systemKeychain: any Keychain) {
+    init(keychainAgents: KeychainAgentServer, machineToken: Token.Location) {
       self.keychainAgents = keychainAgents
-      self.service = service
-      self.systemKeychain = systemKeychain
+      self.machineToken = machineToken
     }
 
     /// The token of the user on the console, or the machine token when they have none or
@@ -48,7 +45,7 @@
         Log.error(error)
       }
       do {
-        return try Token.load(from: .system(service: service, keychain: systemKeychain))
+        return try Token.load(from: machineToken)
           .map { ($0, .machine) }
       } catch {
         Log.error(error)
@@ -63,7 +60,7 @@
         switch source {
         case .user(let userID): try keychainAgents.deleteToken(of: userID)
         case .machine where rejected:
-          try Token.delete(from: .system(service: service, keychain: systemKeychain))
+          try Token.delete(from: machineToken)
         case .machine: break
         }
       } catch {
