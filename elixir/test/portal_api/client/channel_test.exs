@@ -597,6 +597,25 @@ defmodule PortalAPI.Client.ChannelTest do
       refute Map.has_key?(log.subject, "attested_mdm_device_id")
     end
 
+    test "a session the flush cannot write stays unconfirmed without a disconnect", %{
+      client: client,
+      subject: subject
+    } do
+      session_ref = make_ref()
+      subject = put_in(subject.context.remote_ip_location_city, <<0xFF>>)
+      socket = join_channel(client, subject, session_ref: session_ref)
+      assert_push "init", _init_payload
+
+      log = capture_log(fn -> Portal.Queue.flush(Portal.Queue.name(:client_session_queue)) end)
+      assert log =~ "Failed to upsert latest sessions onto devices"
+
+      assert {^session_ref, _timer_ref} =
+               :sys.get_state(socket.channel_pid).assigns.session_durability
+
+      refute_push "disconnect", _payload
+      refute Portal.Repo.get_by(Portal.SessionLog, account_id: client.account_id)
+    end
+
     test "session_durability timer is cancelled by the queue's confirm message", %{
       client: client,
       subject: subject

@@ -156,11 +156,11 @@ defmodule Portal.QueueTest do
   end
 
   defp flush_upsert(entries, cb_opts) do
-    {persisted, revoked, missing} = Sockets.LatestSession.upsert_all(entries)
+    {persisted, revoked, missing, unconfirmed} = Sockets.LatestSession.upsert_all(entries)
 
     failed = revoked ++ missing
     dispatch_failed(failed, cb_opts)
-    dispatch_confirmed(entries, failed, cb_opts, :session_ref)
+    dispatch_confirmed(entries, failed ++ unconfirmed, cb_opts, :session_ref)
 
     persisted
   end
