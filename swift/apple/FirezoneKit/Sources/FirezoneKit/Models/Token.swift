@@ -94,7 +94,7 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
     /// The same location is the same keychain item, whichever keychain answers for it.
     public static func == (lhs: Location, rhs: Location) -> Bool {
-      NSDictionary(dictionary: lhs.query).isEqual(to: rhs.query)
+      CFEqual(lhs.query as CFDictionary, rhs.query as CFDictionary)
     }
 
     private init(service: String, extra: [CFString: Any] = [:], keychain: any Keychain) {
