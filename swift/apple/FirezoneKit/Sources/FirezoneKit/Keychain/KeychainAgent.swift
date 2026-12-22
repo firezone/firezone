@@ -16,6 +16,8 @@
   @objc public protocol KeychainAgentXPC {
     /// Reports whether the agent's login session is the one on the console.
     func setActive(_ active: Bool, reply: @escaping @Sendable () -> Void)
+    /// Adds a line of the agent's log to the extension's, which streams it to Sentry.
+    func log(_ message: String, severity: String)
   }
 
   /// Exported by the keychain agent to the extension: the token in the keychain of the
@@ -44,23 +46,27 @@
   {
     private let listener: NSXPCListener
     private let someoneIsOnConsole: @Sendable () -> Bool
+    private let writeLog: @Sendable (LogWriter.Severity, String) -> Void
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     override public convenience init() {
       let listener = NSXPCListener(machServiceName: machServiceName)
       listener.setConnectionCodeSigningRequirement(Peer.keychainAgent.requirement)
       self.init(listener: listener)
-      Peer.tunnel.checkOwnSignature()
     }
 
     init(
       listener: NSXPCListener,
       someoneIsOnConsole: @escaping @Sendable () -> Bool = {
         KeychainAgentServer.someoneIsOnConsole()
+      },
+      writeLog: @escaping @Sendable (LogWriter.Severity, String) -> Void = {
+        Log.write(severity: $0, message: $1)
       }
     ) {
       self.listener = listener
       self.someoneIsOnConsole = someoneIsOnConsole
+      self.writeLog = writeLog
       super.init()
       listener.delegate = self
       listener.resume()
@@ -128,6 +134,13 @@
       }
     }
 
+    public func log(_ message: String, severity: String) {
+      guard let connection = NSXPCConnection.current(),
+        let severity = LogWriter.Severity(rawValue: severity)
+      else { return }
+      writeLog(severity, "Keychain agent of uid \(connection.effectiveUserIdentifier): \(message)")
+    }
+
     /// One agent at most is active: the last to report active, until it reports
     /// inactive or disconnects. During a user switch the new session can become
     /// active before the old one resigns, so a resignation only clears its own slot.
@@ -155,9 +168,11 @@
       }
       if let agent { return agent }
       let userIDs = state.withLockUnchecked { $0.agents.values.map(\.userID) }
-      throw userIDs.isEmpty
-        ? KeychainAgentError.noAgentConnected
-        : KeychainAgentError.noAgentActive(connectedUserIDs: userIDs)
+      let error: KeychainAgentError =
+        userIDs.isEmpty ? .noAgentConnected : .noAgentActive(connectedUserIDs: userIDs)
+      Log.error(error)
+      Peer.tunnel.checkOwnSignature()
+      throw error
     }
 
     /// Whether a user, rather than the login window or nobody, is on the console.
@@ -208,14 +223,18 @@
   @MainActor
   public final class KeychainAgentClient {
     private static let initialRetryDelay: Duration = .milliseconds(200)
+    private static let maxPendingLogs = 100
 
     private let tokens: any KeychainAgentTokenXPC
     private let makeConnection: () -> NSXPCConnection
     private var connection: NSXPCConnection?
     private var retryDelay = initialRetryDelay
     private var isActive: Bool
-    /// Whether the last report failed, so that an outage is logged once and not on every retry.
-    private var isUnreachable = false
+    private var isConnected = false
+    /// Why the last report failed, so that retries only log a new reason.
+    private var lastError: NSError?
+    /// Lines logged while the tunnel can't be reached.
+    private var pendingLogs: [(severity: LogWriter.Severity, message: String)] = []
 
     public convenience init(isActive: Bool) {
       self.init(tokens: UserKeychainService(), isActive: isActive) {
@@ -224,7 +243,9 @@
         connection.setCodeSigningRequirement(Peer.tunnel.requirement)
         return connection
       }
-      Peer.keychainAgent.checkOwnSignature()
+      Log.forward(to: { [weak self] severity, message in
+        Task { @MainActor in self?.log(severity, message) }
+      })
     }
 
     init(
@@ -245,6 +266,21 @@
     public func setActive(_ active: Bool) async {
       isActive = active
       await withCheckedContinuation { continuation in report { continuation.resume() } }
+    }
+
+    /// Sends a log line to the tunnel once it can be reached.
+    func log(_ severity: LogWriter.Severity, _ message: String) {
+      if pendingLogs.count == Self.maxPendingLogs { pendingLogs.removeFirst() }
+      pendingLogs.append((severity, message))
+      if isConnected { sendLogs() }
+    }
+
+    private func sendLogs() {
+      guard let tunnel = connection?.remoteObjectProxy as? any KeychainAgentXPC else { return }
+      for (severity, message) in pendingLogs {
+        tunnel.log(message, severity: severity.rawValue)
+      }
+      pendingLogs = []
     }
 
     func stop() {
@@ -275,7 +311,8 @@
       guard let connection, ObjectIdentifier(connection) == id else { return }
       self.connection = nil
       connection.invalidate()
-      if !isUnreachable { Log.debug("Connection to the tunnel closed, reconnecting") }
+      if isConnected { Log.debug("Connection to the tunnel closed, reconnecting") }
+      isConnected = false
       let delay = retryDelay
       retryDelay = min(retryDelay * 2, .seconds(1))
       Task {
@@ -299,7 +336,9 @@
       tunnel.setActive(active) { [weak self] in
         Task { @MainActor in
           self?.retryDelay = KeychainAgentClient.initialRetryDelay
-          self?.isUnreachable = false
+          self?.isConnected = true
+          self?.lastError = nil
+          self?.sendLogs()
           Log.info("Reported this login session as \(active ? "active" : "inactive")")
           done()
         }
@@ -307,9 +346,11 @@
     }
 
     private func reportFailed(_ error: any Error) {
-      guard !isUnreachable else { return }
-      isUnreachable = true
+      let error = error as NSError
+      guard error.domain != lastError?.domain || error.code != lastError?.code else { return }
+      lastError = error
       Log.warning("Can't reach the tunnel, retrying until it answers: \(error)")
+      Peer.keychainAgent.checkOwnSignature()
     }
   }
 
@@ -388,7 +429,13 @@
         }
         guard status != errSecSuccess else { return }
         let reason = SecCopyErrorMessageString(status, nil) as String? ?? "unknown error"
-        Log.error("The \(self) does not meet its code signing requirement: \(reason) (\(status))")
+        Log.error(
+          NSError(
+            domain: NSOSStatusErrorDomain, code: Int(status),
+            userInfo: [
+              NSLocalizedDescriptionKey:
+                "The \(self) fails its own code signing requirement: \(reason) (\(status))"
+            ]))
       }
     }
   }
