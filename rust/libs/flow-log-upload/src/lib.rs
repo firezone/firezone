@@ -478,24 +478,29 @@ async fn upload_pending(
         blocking(move || prune(&root)).await?;
     }
 
+    let dirs = {
+        let root = root.to_owned();
+
+        match blocking(move || dirs_with_reports(&root)).await? {
+            Ok(dirs) => dirs,
+            Err(e) => {
+                tracing::warn!("Failed to walk flow-log spool: {e:#}");
+                return Ok(false);
+            }
+        }
+    };
+
+    if dirs.is_empty() {
+        tracing::trace!("No flow logs to upload");
+        return Ok(false);
+    }
+
     // Routine while the device is offline or roaming; try again next pass.
     let mut client = match IngestClient::connect(url, socket_factory).await {
         Ok(client) => client,
         Err(e) => {
             tracing::info!("Failed to open flow-log ingest connection: {e:#}");
             return Ok(false);
-        }
-    };
-
-    let dirs = {
-        let root = root.to_owned();
-
-        match blocking(move || authz_dirs(&root)).await? {
-            Ok(dirs) => dirs,
-            Err(e) => {
-                tracing::warn!("Failed to walk flow-log spool: {e:#}");
-                return Ok(false);
-            }
         }
     };
 
@@ -529,6 +534,21 @@ fn authz_dirs(root: &Path) -> Result<Vec<PathBuf>> {
 
         dirs.extend(read_dir_or_empty(&role)?.into_iter().filter(|p| p.is_dir()));
     }
+
+    Ok(dirs)
+}
+
+/// Lists the authorization directories that hold at least one report.
+fn dirs_with_reports(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut dirs = authz_dirs(root)?;
+
+    for _ in dirs.extract_if(.., |dir| match report_files(dir, 1) {
+        Ok((files, _)) => files.is_empty(),
+        Err(e) => {
+            tracing::warn!(?dir, "Failed to list flow-log reports: {e:#}");
+            true
+        }
+    }) {}
 
     Ok(dirs)
 }
@@ -1035,6 +1055,20 @@ mod tests {
             std::fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn dirs_without_reports_are_not_uploaded() {
+        let root = tempfile::tempdir().unwrap();
+        let idle = root.path().join("initiator").join("idle-pa");
+        let active = root.path().join("initiator").join("active-pa");
+        for dir in [&idle, &active] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("token"), "a-token").unwrap();
+        }
+        write_report(&active.join("f1.start.json"));
+
+        assert_eq!(dirs_with_reports(root.path()).unwrap(), [active]);
     }
 
     #[test]
