@@ -28,6 +28,9 @@
     /// a real provider would report afterwards.
     var providerLogFolderSize: Int64
 
+    /// Whether the system has the VPN configuration this session belongs to.
+    fileprivate(set) var isConfigurationInstalled = true
+
     /// Ends every start the way a provider that cannot bring the tunnel up does: the
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
@@ -74,6 +77,12 @@
 
       transition(to: .disconnecting)
       transition(to: .disconnected)
+    }
+
+    /// Removes the VPN configuration the way the user does in System Settings.
+    func removeConfiguration() {
+      isConfigurationInstalled = false
+      transition(to: .invalid)
     }
 
     /// Ends the session the way the provider does when connlib reports a disconnect.
@@ -205,19 +214,20 @@
   @MainActor
   final class MockTunnelProviderManagerFactory: TunnelProviderManagerFactory {
     private let manager: MockTunnelProviderManager
-    private let isInstalled: Bool
 
-    /// `installed` says whether a load finds the configuration; creating one hands it
-    /// out either way.
+    /// `installed` says whether a load finds the configuration before one is created.
     init(manager: MockTunnelProviderManager, installed: Bool = true) {
       self.manager = manager
-      self.isInstalled = installed
+      manager.session.isConfigurationInstalled = installed
     }
 
     func loadAllFromPreferences() async throws -> [any TunnelProviderManager] {
-      isInstalled ? [manager] : []
+      manager.session.isConfigurationInstalled ? [manager] : []
     }
 
-    func createManager() -> any TunnelProviderManager { manager }
+    func createManager() -> any TunnelProviderManager {
+      manager.session.isConfigurationInstalled = true
+      return manager
+    }
   }
 #endif

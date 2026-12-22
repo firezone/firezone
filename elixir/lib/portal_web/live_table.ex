@@ -1276,7 +1276,7 @@ defmodule PortalWeb.LiveTable do
 
     raw_filter_params = Map.get(params, "#{id}_filter", %{})
 
-    with {:ok, filter} <- params_to_filter(id, params, filter_types),
+    with {:ok, filter} <- params_to_filter(id, params, query_module, filter_types),
          custom_ranges =
            remember_custom_ranges(socket, id, filter, raw_filter_params, filter_types),
          {filter, time_presets} =
@@ -1330,6 +1330,9 @@ defmodule PortalWeb.LiveTable do
       {:error, :invalid_filter} ->
         message = "The page was reset due to invalid pagination filter."
         reset_live_table_params(socket, id, message)
+
+      {:error, {:unknown_filter, _metadata} = reason} ->
+        handle_load_error(socket, id, reason)
     end
   end
 
@@ -1526,13 +1529,23 @@ defmodule PortalWeb.LiveTable do
     |> Map.new(fn filter -> {to_string(filter.name), filter.type} end)
   end
 
-  defp params_to_filter(id, params, filter_types) do
+  # Links can carry filters the UI hides, so names are checked against every
+  # filter the query module defines, not only the displayed ones.
+  defp params_to_filter(id, params, query_module, filter_types) do
+    names =
+      query_module
+      |> Portal.Repo.Query.get_filters()
+      |> Map.new(&{to_string(&1.name), &1.name})
+
     params
     |> Map.get("#{id}_filter", [])
     |> Enum.reduce_while({:ok, []}, fn {key, value}, {:ok, acc} ->
-      case cast_filter(value, Map.get(filter_types, key)) do
+      with {:ok, value} when not is_nil(value) <- cast_filter(value, Map.get(filter_types, key)),
+           {:ok, name} <- Map.fetch(names, key) do
+        {:cont, {:ok, [{name, value} | acc]}}
+      else
         {:ok, nil} -> {:cont, {:ok, acc}}
-        {:ok, value} -> {:cont, {:ok, [{String.to_existing_atom(key), value}] ++ acc}}
+        :error -> {:halt, {:error, {:unknown_filter, name: key}}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)

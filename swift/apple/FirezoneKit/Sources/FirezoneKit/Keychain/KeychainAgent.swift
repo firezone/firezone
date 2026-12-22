@@ -28,8 +28,10 @@
   /// that extend its app group, not the app group itself.
   private var machServiceName: String { "\(BundleHelper.appGroupId).network-extension" }
 
-  public enum KeychainAgentError: Error {
-    case noActiveSession
+  public enum KeychainAgentError: Error, Equatable {
+    case nobodyOnConsole
+    case noAgentConnected
+    case noAgentActive(connectedUserIDs: [uid_t])
     case userNotConnected
     case agentFailed
   }
@@ -143,14 +145,18 @@
       let deadline = ContinuousClock.now + .seconds(5)
       var agent = activeAgent()
       if agent == nil, !someoneIsOnConsole() {
-        throw KeychainAgentError.noActiveSession
+        throw KeychainAgentError.nobodyOnConsole
       }
       while agent == nil, ContinuousClock.now < deadline {
         Thread.sleep(forTimeInterval: 0.1)
         agent = activeAgent()
       }
-      guard let agent else { throw KeychainAgentError.noActiveSession }
-      return agent
+      if let agent { return agent }
+      let userIDs = state.withLockUnchecked { $0.agents.values.map(\.userID) }
+      let error: KeychainAgentError =
+        userIDs.isEmpty ? .noAgentConnected : .noAgentActive(connectedUserIDs: userIDs)
+      Log.error(error)
+      throw error
     }
 
     /// Whether a user, rather than the login window or nobody, is on the console.
@@ -207,6 +213,8 @@
     private var connection: NSXPCConnection?
     private var retryDelay = initialRetryDelay
     private var isActive: Bool
+    /// Why the last report failed, so that retries only log a new reason.
+    private var lastError: NSError?
 
     public convenience init(isActive: Bool) {
       self.init(tokens: UserKeychainService(), isActive: isActive) {
@@ -265,7 +273,7 @@
       guard let connection, ObjectIdentifier(connection) == id else { return }
       self.connection = nil
       connection.invalidate()
-      Log.debug("Connection to the tunnel closed, reconnecting in \(retryDelay)")
+      if lastError == nil { Log.debug("Connection to the tunnel closed, reconnecting") }
       let delay = retryDelay
       retryDelay = min(retryDelay * 2, .seconds(1))
       Task {
@@ -275,18 +283,32 @@
     }
 
     private func report(then done: @escaping @Sendable () -> Void = {}) {
+      let failed: @Sendable (any Error) -> Void = { [weak self] error in
+        Task { @MainActor in
+          self?.reportFailed(error)
+          done()
+        }
+      }
       guard
-        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ @Sendable _ in done() })
+        let tunnel = connection?.remoteObjectProxyWithErrorHandler(failed)
           as? any KeychainAgentXPC
       else { return done() }
       let active = isActive
       tunnel.setActive(active) { [weak self] in
         Task { @MainActor in
           self?.retryDelay = KeychainAgentClient.initialRetryDelay
+          self?.lastError = nil
           Log.info("Reported this login session as \(active ? "active" : "inactive")")
           done()
         }
       }
+    }
+
+    private func reportFailed(_ error: any Error) {
+      let error = error as NSError
+      guard error.domain != lastError?.domain || error.code != lastError?.code else { return }
+      lastError = error
+      Log.warning("Can't reach the tunnel, retrying until it answers: \(error)")
     }
   }
 
@@ -331,8 +353,8 @@
     }
   }
 
-  // Both processes use the team-prefixed macOS app group as the service name.
-  // The App Store re-signs builds with Apple's Mac App Store application certificate.
+  // The App Store and TestFlight re-sign builds with certificates of their own, marked by the
+  // fields 6.1.9 and 6.1.25.1. Those don't name our team, so the entitlement has to.
   private enum Peer {
     case keychainAgent, tunnel
 
@@ -344,7 +366,8 @@
       return """
         anchor apple generic and identifier "\(identifier)" and
         (certificate leaf[subject.OU] = "\(team)" or
-         (certificate leaf[field.1.2.840.113635.100.6.1.9] exists and
+         ((certificate leaf[field.1.2.840.113635.100.6.1.9] exists or
+           certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists) and
           entitlement["com.apple.developer.team-identifier"] = "\(team)"))
         """
     }
