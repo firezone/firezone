@@ -19,11 +19,9 @@
     init(
       someoneIsOnConsole: @escaping @Sendable () -> Bool = {
         KeychainAgentServer.someoneIsOnConsole()
-      },
-      writeLog: @escaping @Sendable (LogWriter.Severity, String) -> Void = { _, _ in }
+      }
     ) {
-      server = KeychainAgentServer(
-        listener: listener, someoneIsOnConsole: someoneIsOnConsole, writeLog: writeLog)
+      server = KeychainAgentServer(listener: listener, someoneIsOnConsole: someoneIsOnConsole)
     }
 
     /// Starts a client serving the token in `location`.

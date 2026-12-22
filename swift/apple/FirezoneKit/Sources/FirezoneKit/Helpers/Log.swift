@@ -98,17 +98,7 @@ public final class Log {
     return LogWriter(folderURL: folderURL, logger: logger)
   }()
 
-  nonisolated(unsafe) private static var forwarder:
-    (@Sendable (LogWriter.Severity, String) -> Void)?
-
-  /// Hands every line to `forwarder` instead of streaming it to Sentry, for a process that
-  /// has another one stream its log. Call once at startup, before logging anything.
-  static func forward(to forwarder: @escaping @Sendable (LogWriter.Severity, String) -> Void) {
-    self.forwarder = forwarder
-  }
-
   private static func sentryLog(severity: LogWriter.Severity, message: String) {
-    if let forwarder { return forwarder(severity, message) }
     let attrs: [String: Any] = sentryLock.withLock {
       guard _streamingActive else { return [:] }
       return _sentryAttributes
@@ -125,16 +115,6 @@ public final class Log {
 
   public static func log(_ message: String) {
     debug(message)
-  }
-
-  static func write(severity: LogWriter.Severity, message: String) {
-    switch severity {
-    case .trace: trace(message)
-    case .debug: debug(message)
-    case .info: info(message)
-    case .warning: warning(message)
-    case .error: error(message)
-    }
   }
 
   public static func trace(_ message: String) {

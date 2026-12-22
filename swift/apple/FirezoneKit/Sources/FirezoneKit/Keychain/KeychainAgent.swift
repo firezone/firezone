@@ -16,8 +16,6 @@
   @objc public protocol KeychainAgentXPC {
     /// Reports whether the agent's login session is the one on the console.
     func setActive(_ active: Bool, reply: @escaping @Sendable () -> Void)
-    /// Adds a line of the agent's log to the extension's, which streams it to Sentry.
-    func log(_ message: String, severity: String)
   }
 
   /// Exported by the keychain agent to the extension: the token in the keychain of the
@@ -46,7 +44,6 @@
   {
     private let listener: NSXPCListener
     private let someoneIsOnConsole: @Sendable () -> Bool
-    private let writeLog: @Sendable (LogWriter.Severity, String) -> Void
     private let checkOwnSignature: () -> Void
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
@@ -61,14 +58,10 @@
       someoneIsOnConsole: @escaping @Sendable () -> Bool = {
         KeychainAgentServer.someoneIsOnConsole()
       },
-      writeLog: @escaping @Sendable (LogWriter.Severity, String) -> Void = {
-        Log.write(severity: $0, message: $1)
-      },
       checkOwnSignature: @escaping () -> Void = {}
     ) {
       self.listener = listener
       self.someoneIsOnConsole = someoneIsOnConsole
-      self.writeLog = writeLog
       self.checkOwnSignature = checkOwnSignature
       super.init()
       listener.delegate = self
@@ -135,13 +128,6 @@
           state.active = nil
         }
       }
-    }
-
-    public func log(_ message: String, severity: String) {
-      guard let connection = NSXPCConnection.current(),
-        let severity = LogWriter.Severity(rawValue: severity)
-      else { return }
-      writeLog(severity, "Keychain agent of uid \(connection.effectiveUserIdentifier): \(message)")
     }
 
     /// One agent at most is active: the last to report active, until it reports
@@ -226,7 +212,6 @@
   @MainActor
   public final class KeychainAgentClient {
     private static let initialRetryDelay: Duration = .milliseconds(200)
-    private static let maxPendingLogs = 100
 
     private let tokens: any KeychainAgentTokenXPC
     private let makeConnection: () -> NSXPCConnection
@@ -234,11 +219,8 @@
     private var connection: NSXPCConnection?
     private var retryDelay = initialRetryDelay
     private var isActive: Bool
-    private var isConnected = false
     /// Why the last report failed, so that retries only log a new reason.
     private var lastError: NSError?
-    /// Lines logged while the tunnel can't be reached.
-    private var pendingLogs: [(severity: LogWriter.Severity, message: String)] = []
 
     public convenience init(isActive: Bool) {
       self.init(
@@ -250,9 +232,6 @@
         connection.setCodeSigningRequirement(Peer.tunnel.requirement)
         return connection
       }
-      Log.forward(to: { [weak self] severity, message in
-        Task { @MainActor in self?.log(severity, message) }
-      })
     }
 
     init(
@@ -275,21 +254,6 @@
     public func setActive(_ active: Bool) async {
       isActive = active
       await withCheckedContinuation { continuation in report { continuation.resume() } }
-    }
-
-    /// Sends a log line to the tunnel once it can be reached.
-    func log(_ severity: LogWriter.Severity, _ message: String) {
-      if pendingLogs.count == Self.maxPendingLogs { pendingLogs.removeFirst() }
-      pendingLogs.append((severity, message))
-      if isConnected { sendLogs() }
-    }
-
-    private func sendLogs() {
-      guard let tunnel = connection?.remoteObjectProxy as? any KeychainAgentXPC else { return }
-      for (severity, message) in pendingLogs {
-        tunnel.log(message, severity: severity.rawValue)
-      }
-      pendingLogs = []
     }
 
     func stop() {
@@ -320,8 +284,7 @@
       guard let connection, ObjectIdentifier(connection) == id else { return }
       self.connection = nil
       connection.invalidate()
-      if isConnected { Log.debug("Connection to the tunnel closed, reconnecting") }
-      isConnected = false
+      if lastError == nil { Log.debug("Connection to the tunnel closed, reconnecting") }
       let delay = retryDelay
       retryDelay = min(retryDelay * 2, .seconds(1))
       Task {
@@ -345,9 +308,7 @@
       tunnel.setActive(active) { [weak self] in
         Task { @MainActor in
           self?.retryDelay = KeychainAgentClient.initialRetryDelay
-          self?.isConnected = true
           self?.lastError = nil
-          self?.sendLogs()
           Log.info("Reported this login session as \(active ? "active" : "inactive")")
           done()
         }

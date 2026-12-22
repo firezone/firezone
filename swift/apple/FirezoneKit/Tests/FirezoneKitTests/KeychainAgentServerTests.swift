@@ -7,7 +7,6 @@
 #if os(macOS)
   import Foundation
   import Testing
-  import os
 
   @testable import FirezoneKit
 
@@ -104,20 +103,6 @@
       #expect(throws: KeychainAgentError.noAgentActive(connectedUserIDs: [getuid()])) {
         try occupied.server.activeToken()
       }
-    }
-
-    @Test("The server writes what an agent logged before it was connected")
-    func forwardedLogs() async throws {
-      let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
-      let agents = KeychainAgents(writeLog: { severity, message in
-        lines.withLock { $0.append("\(severity) \(message)") }
-      })
-      defer { agents.stop() }
-
-      agents.newClient().log(.error, "Something broke")
-
-      try await waitUntil { !lines.withLock { $0.isEmpty } }
-      #expect(lines.withLock { $0 } == ["error Keychain agent of uid \(getuid()): Something broke"])
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
