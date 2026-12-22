@@ -114,6 +114,23 @@
       try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
     }
 
+    @Test("a VPN configuration that is removed while running can be installed again")
+    func aRemovedConfigurationCanBeInstalledAgain() async throws {
+      let app = try await signedOut()
+
+      app.tunnel.removeConfiguration()
+      try await waitUntil { app.store.vpnConfigurationManager == nil }
+
+      // The mock keeps reporting `.invalid` here, like a configuration macOS is still
+      // registering.
+      try await app.store.installVPNConfiguration()
+      #expect(app.store.vpnConfigurationManager != nil)
+
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await waitUntil { app.store.vpnStatus == .connected }
+    }
+
     @Test("enabling the Internet Resource reaches the tunnel")
     func enablingTheInternetResourceReachesTheTunnel() async throws {
       let app = try await signedOut()
@@ -252,23 +269,6 @@
       #expect(toldTheTunnel)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
-    }
-
-    @Test("a VPN configuration that is removed while running can be installed again")
-    func aRemovedConfigurationCanBeInstalledAgain() async throws {
-      let app = try await signedOut()
-
-      app.tunnel.removeConfiguration()
-      try await waitUntil { app.store.vpnConfigurationManager == nil }
-
-      // The mock keeps reporting `.invalid` here, like a configuration macOS is still
-      // registering.
-      try await app.store.installVPNConfiguration()
-      #expect(app.store.vpnConfigurationManager != nil)
-
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
     }
 
     private struct App {
