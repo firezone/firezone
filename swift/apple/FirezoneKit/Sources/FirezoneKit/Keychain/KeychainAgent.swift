@@ -6,7 +6,6 @@
 
 #if os(macOS)
   import Foundation
-  import Security
   import SystemConfiguration
   import os
 
@@ -44,25 +43,22 @@
   {
     private let listener: NSXPCListener
     private let someoneIsOnConsole: @Sendable () -> Bool
-    private let checkOwnSignature: () -> Void
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     override public convenience init() {
       let listener = NSXPCListener(machServiceName: machServiceName)
       listener.setConnectionCodeSigningRequirement(Peer.keychainAgent.requirement)
-      self.init(listener: listener, checkOwnSignature: Peer.tunnel.checkOwnSignature)
+      self.init(listener: listener)
     }
 
     init(
       listener: NSXPCListener,
       someoneIsOnConsole: @escaping @Sendable () -> Bool = {
         KeychainAgentServer.someoneIsOnConsole()
-      },
-      checkOwnSignature: @escaping () -> Void = {}
+      }
     ) {
       self.listener = listener
       self.someoneIsOnConsole = someoneIsOnConsole
-      self.checkOwnSignature = checkOwnSignature
       super.init()
       listener.delegate = self
       listener.resume()
@@ -160,7 +156,6 @@
       let error: KeychainAgentError =
         userIDs.isEmpty ? .noAgentConnected : .noAgentActive(connectedUserIDs: userIDs)
       Log.error(error)
-      checkOwnSignature()
       throw error
     }
 
@@ -215,7 +210,6 @@
 
     private let tokens: any KeychainAgentTokenXPC
     private let makeConnection: () -> NSXPCConnection
-    private let checkOwnSignature: () -> Void
     private var connection: NSXPCConnection?
     private var retryDelay = initialRetryDelay
     private var isActive: Bool
@@ -223,10 +217,7 @@
     private var lastError: NSError?
 
     public convenience init(isActive: Bool) {
-      self.init(
-        tokens: UserKeychainService(), isActive: isActive,
-        checkOwnSignature: Peer.keychainAgent.checkOwnSignature
-      ) {
+      self.init(tokens: UserKeychainService(), isActive: isActive) {
         let connection = NSXPCConnection(
           machServiceName: machServiceName, options: .privileged)
         connection.setCodeSigningRequirement(Peer.tunnel.requirement)
@@ -237,12 +228,10 @@
     init(
       tokens: any KeychainAgentTokenXPC,
       isActive: Bool,
-      checkOwnSignature: @escaping () -> Void = {},
       connection makeConnection: @escaping () -> NSXPCConnection
     ) {
       self.tokens = tokens
       self.isActive = isActive
-      self.checkOwnSignature = checkOwnSignature
       self.makeConnection = makeConnection
     }
 
@@ -320,7 +309,6 @@
       guard error.domain != lastError?.domain || error.code != lastError?.code else { return }
       lastError = error
       Log.warning("Can't reach the tunnel, retrying until it answers: \(error)")
-      checkOwnSignature()
     }
   }
 
@@ -382,31 +370,6 @@
            certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists) and
           entitlement["com.apple.developer.team-identifier"] = "\(team)"))
         """
-    }
-
-    /// Logs an error if this process, being `self`, doesn't meet the requirement the other
-    /// side has for it. XPC drops such a connection without telling either side why.
-    func checkOwnSignature() {
-      Task.detached {
-        var code: SecCode?
-        var requirement: SecRequirement?
-        var status = SecCodeCopySelf([], &code)
-        if status == errSecSuccess {
-          status = SecRequirementCreateWithString(self.requirement as CFString, [], &requirement)
-        }
-        if status == errSecSuccess, let code {
-          status = SecCodeCheckValidity(code, [], requirement)
-        }
-        guard status != errSecSuccess else { return }
-        let reason = SecCopyErrorMessageString(status, nil) as String? ?? "unknown error"
-        Log.error(
-          NSError(
-            domain: NSOSStatusErrorDomain, code: Int(status),
-            userInfo: [
-              NSLocalizedDescriptionKey:
-                "The \(self) fails its own code signing requirement: \(reason) (\(status))"
-            ]))
-      }
     }
   }
 #endif
