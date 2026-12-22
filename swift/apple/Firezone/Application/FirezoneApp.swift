@@ -184,7 +184,7 @@ extension DeviceTrustValidationError {
     var store: Store?
 
     private let launchedAt = ContinuousClock.now
-    private let keychainAgent = KeychainAgentClient(isActive: AppDelegate.sessionIsOnConsole())
+    private lazy var keychainAgent = KeychainAgentClient(isActive: Self.sessionIsOnConsole())
     private var arbiter: CopyArbiter?
     private var isRunning = false
     /// Whether another copy was there at launch or since. Usually the user opened it, and
@@ -239,9 +239,7 @@ extension DeviceTrustValidationError {
     private func arbitrateCopies() async {
       let isLaunchdCopy = LaunchAgentManager.isLaunchdCopy
       var expectsLaunchdCopy = false
-      if isLaunchdCopy {
-        startKeychainAgent()
-      } else {
+      if !isLaunchdCopy {
         // Nobody else running means launchd isn't running this version of the app.
         expectsLaunchdCopy = await LaunchAgentManager.register(restart: !sawOtherCopy)
       }
@@ -299,9 +297,8 @@ extension DeviceTrustValidationError {
 
       if LaunchAgentManager.isLaunchdCopy {
         Task { await LaunchAgentManager.removeLoginItem() }
-      } else if !MockRun.isActive {
-        startKeychainAgent()
       }
+      if !MockRun.isActive { startServingToken() }
 
       if store.isMenuBarIconShown {
         // Show alert for macOS 15.0.x which has issues with Network Extensions.
@@ -316,7 +313,8 @@ extension DeviceTrustValidationError {
       exit(0)
     }
 
-    private func startKeychainAgent() {
+    /// Lets the extension, which can't read the user's keychain, ask this app for the token.
+    private func startServingToken() {
       let center = NSWorkspace.shared.notificationCenter
       center.addObserver(
         self, selector: #selector(sessionDidBecomeActive),
