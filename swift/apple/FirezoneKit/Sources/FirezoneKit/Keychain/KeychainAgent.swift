@@ -317,7 +317,7 @@
       let error = error as NSError
       guard error.domain != lastError?.domain || error.code != lastError?.code else { return }
       lastError = error
-      Log.warning("Can't reach the tunnel, retrying until it answers: \(error)")
+      Log.info("Can't reach the tunnel, retrying until it answers: \(error)")
     }
   }
 
