@@ -23,8 +23,10 @@ struct FirezoneApp: App {
   @StateObject private var errorHandler = GlobalErrorHandler()
 
   init() {
-    // Initialize Telemetry as early as possible
-    Telemetry.start()
+    #if os(iOS)
+      // Initialize Telemetry as early as possible
+      Telemetry.start()
+    #endif
 
     installCertificateParser()
 
@@ -43,9 +45,11 @@ struct FirezoneApp: App {
       let store = Store()
     #endif
 
-    // Not `.task` on a view: the main window closes right after launch on macOS, and
-    // startup must not be cancelled with it.
-    Task { await store.start() }
+    #if os(iOS)
+      Task { await store.start() }
+    #else
+      store.isMenuBarIconShown = !LaunchAgentManager.isEnabled
+    #endif
 
     _store = StateObject(wrappedValue: store)
 
@@ -70,7 +74,7 @@ struct FirezoneApp: App {
         )
       settingsScene(store: store)
 
-      MenuBarExtra {
+      MenuBarExtra(isInserted: $store.isMenuBarIconShown) {
         MenuBarView()
           .environmentObject(store)
           .onReceive(connectingAnimationPublisher) { _ in
@@ -179,21 +183,44 @@ extension DeviceTrustValidationError {
 
     var store: Store?
 
+    private let launchedAt = ContinuousClock.now
+    private let keychainAgent = KeychainAgentClient(isActive: AppDelegate.sessionIsOnConsole())
+    private var arbiter: CopyArbiter?
+    private var isRunning = false
+    /// Whether another copy was there at launch or since. Usually the user opened it, and
+    /// expects to see this one take its place.
+    private var sawOtherCopy = false
+    private var cancellables: Set<AnyCancellable> = []
+
     func applicationWillFinishLaunching(_ notification: Notification) {
-      // Enforce single instance BEFORE the app fully launches
-      enforceSingleInstance()
+      // The copy the user opened may exit before this one has finished launching.
+      sawOtherCopy = !LaunchAgentManager.otherCopies().isEmpty
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-      if let store {
-        AppView.subscribeToGlobalEvents(store: store)
-      }
-
       // SwiftUI will show the first window group, so close it on launch
       _ = AppView.WindowDefinition.allCases.map { $0.window()?.close() }
 
-      // Show alert for macOS 15.0.x which has issues with Network Extensions.
-      maybeShowOutdatedAlert()
+      if LaunchAgentManager.isEnabled {
+        Task { await arbitrateCopies() }
+      } else {
+        run()
+      }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+      false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+      guard isRunning else {
+        sawOtherCopy = true
+        return false
+      }
+      guard let store, !store.isMenuBarIconShown else { return true }
+
+      store.reopen()
+      return false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -208,35 +235,110 @@ extension DeviceTrustValidationError {
       Log.log("\(#function) - app is about to quit")
     }
 
-    private func enforceSingleInstance() {
-      // Get the actual bundle identifier from the running app
-      guard let bundleId = Bundle.main.bundleIdentifier else { return }
-
-      let runningApps = NSRunningApplication.runningApplications(
-        withBundleIdentifier: bundleId
-      )
-
-      guard runningApps.count > 1 else { return }
-
-      for app in runningApps where app != NSRunningApplication.current {
-        Task { @MainActor in
-          let alert = NSAlert()
-          alert.messageText = "Another Firezone Instance Detected"
-          alert.informativeText = """
-            Another instance of Firezone is already running. \
-            Please quit the other instance from the menu bar to continue.
-
-            Location: \(app.bundleURL?.path ?? "Unknown")
-            """
-          alert.alertStyle = .warning
-          alert.addButton(withTitle: "OK")
-
-          _ = await MacOSAlert.show(alert)
-
-          // Exit this instance since we can't terminate the other one
-          NSApp.terminate(nil)
-        }
+    /// Settles which copy of the app runs, and keeps checking for as long as this one does.
+    private func arbitrateCopies() async {
+      let isLaunchdCopy = LaunchAgentManager.isLaunchdCopy
+      var expectsLaunchdCopy = false
+      if isLaunchdCopy {
+        startKeychainAgent()
+      } else {
+        // Nobody else running means launchd isn't running this version of the app.
+        expectsLaunchdCopy = await LaunchAgentManager.register(restart: !sawOtherCopy)
       }
+
+      arbiter = CopyArbiter(
+        isLaunchdCopy: isLaunchdCopy, pid: getpid(), expectsLaunchdCopy: expectsLaunchdCopy,
+        now: .now)
+      NSWorkspace.shared.publisher(for: \.runningApplications)
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _ in self?.checkCopies() }
+        .store(in: &cancellables)
+
+      while true {
+        checkCopies()
+        let isSettling = !isRunning && !isLaunchdCopy
+        try? await Task.sleep(for: isSettling ? .milliseconds(250) : .seconds(5))
+      }
+    }
+
+    private func checkCopies() {
+      let others = LaunchAgentManager.otherCopies()
+      if !others.isEmpty { sawOtherCopy = true }
+
+      guard
+        let decision = arbiter?.decide(
+          others: others, isOutdated: LaunchAgentManager.isOutdated(), now: .now)
+      else { return }
+
+      switch decision {
+      case .run where !isRunning:
+        Log.info("Running, \(launchedAt.duration(to: .now)) after launch")
+        if !LaunchAgentManager.isLaunchdCopy {
+          store?.showMenuBarIcon(because: "launchd runs no other copy")
+        } else if sawOtherCopy {
+          store?.showMenuBarIcon(because: "Firezone was opened")
+        }
+        run()
+      case .yield:
+        exitKeepingTunnel("Leaving it to the copies with pid \(others)")
+      case .replace:
+        exitKeepingTunnel("The app on disk has another version")
+      case .run, .wait:
+        break
+      }
+    }
+
+    private func run() {
+      guard let store else { return }
+
+      isRunning = true
+      Telemetry.start()
+      AppView.subscribeToGlobalEvents(store: store)
+      Task { await store.start() }
+
+      if LaunchAgentManager.isLaunchdCopy {
+        Task { await LaunchAgentManager.removeLoginItem() }
+      } else if !MockRun.isActive {
+        startKeychainAgent()
+      }
+
+      if store.isMenuBarIconShown {
+        // Show alert for macOS 15.0.x which has issues with Network Extensions.
+        maybeShowOutdatedAlert()
+      }
+    }
+
+    /// Exits without `applicationShouldTerminate`, which stops the tunnel.
+    private func exitKeepingTunnel(_ reason: String) -> Never {
+      Log.info("Exiting \(launchedAt.duration(to: .now)) after launch: \(reason)")
+      Log.flush()
+      exit(0)
+    }
+
+    private func startKeychainAgent() {
+      let center = NSWorkspace.shared.notificationCenter
+      center.addObserver(
+        self, selector: #selector(sessionDidBecomeActive),
+        name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+      center.addObserver(
+        self, selector: #selector(sessionDidResignActive),
+        name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+      // The extension refuses a process whose bundle was replaced on disk.
+      keychainAgent.onDisconnect = { [weak self] in self?.checkCopies() }
+      keychainAgent.start()
+    }
+
+    @objc private func sessionDidBecomeActive() {
+      Task { await keychainAgent.setActive(true) }
+    }
+
+    @objc private func sessionDidResignActive() {
+      Task { await keychainAgent.setActive(false) }
+    }
+
+    nonisolated private static func sessionIsOnConsole() -> Bool {
+      guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+      return session[kCGSessionOnConsoleKey as String] as? Bool ?? false
     }
 
     private func maybeShowOutdatedAlert() {

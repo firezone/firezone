@@ -59,12 +59,24 @@ public final class Store: ObservableObject {
     // replacement; the user only needs telling once per run.
     private var shownRestartAlert = false
 
+    @Published private(set) var showsMenuBarIcon = true
+
+    /// Whether the menu bar icon is shown. The app keeps running without it, but looks quit.
+    ///
+    /// `MenuBarExtra` writes the value it was given back all the time, and publishing that
+    /// would make it do so again.
+    public var isMenuBarIconShown: Bool {
+      get { showsMenuBarIcon }
+      set { if newValue != showsMenuBarIcon { showsMenuBarIcon = newValue } }
+    }
+
     public var quitMenuTitle: String {
+      let verb = LaunchAgentManager.isLaunchdCopy ? "Hide" : "Quit"
       switch vpnStatus {
       case .connected, .connecting:
-        return "Disconnect and Quit"
+        return "Disconnect and \(verb)"
       default:
-        return "Quit"
+        return verb
       }
     }
   #endif
@@ -97,7 +109,6 @@ public final class Store: ObservableObject {
     var providerConfiguration: [String: String]
     var internetResourceEnabled: Bool
     var logFilter: String
-    var startOnLogin: Bool
   }
 
   // Track which session expired alerts have been shown to prevent duplicates
@@ -219,16 +230,6 @@ public final class Store: ObservableObject {
   /// `async` so the caller decides how to run it; the app fires and forgets, but that is
   /// its call to make, not this function's.
   public func start() async {
-    // A mocked run leaves launchd alone: the keep-app-running agent resurrects every
-    // instance a UI test ends, and the revived copy races the next test's launch.
-    if !MockRun.isActive {
-      do {
-        try await LaunchAgentManager.syncLaunchAgents()
-      } catch {
-        Log.error(error)
-      }
-    }
-
     await startupSequence()
     await initNotifications()
   }
@@ -245,10 +246,43 @@ public final class Store: ObservableObject {
       menuBarOpenRequested = true
     }
 
+    /// Disconnects and quits, or hides the app where launchd would start it again.
     public func quitApp() {
-      SharedAccess.clearAppRunning()
       requestStop()
-      NSApp.terminate(nil)
+      guard LaunchAgentManager.isLaunchdCopy else {
+        NSApp.terminate(nil)
+        return
+      }
+
+      Log.info("Hiding the menu bar icon: quit")
+      isMenuBarIconShown = false
+      for window in NSApp.windows where window.styleMask.contains(.closable) { window.close() }
+    }
+
+    public func showMenuBarIcon(because reason: String) {
+      Log.info("Showing the menu bar icon: \(reason)")
+      isMenuBarIconShown = true
+    }
+
+    /// Shows the icon of the hidden app, which is what starting it means to the user.
+    public func reopen() {
+      showMenuBarIcon(because: "Firezone was opened")
+      // Without a configuration, startup is still to come and connects by itself.
+      guard vpnConfigurationManager != nil else { return }
+      Task { do { try await maybeAutoConnect() } catch { Log.error(error) } }
+    }
+
+    private func showMenuBarIconIfNeeded() {
+      guard !isMenuBarIconShown else { return }
+
+      let status = vpnConfigurationManager?.session()?.status ?? .invalid
+      if configuration.startOnLogin {
+        showMenuBarIcon(because: "it starts on login")
+      } else if [.connected, .connecting, .reasserting].contains(status) {
+        showMenuBarIcon(because: "the tunnel is connected")
+      } else {
+        Log.info("Leaving the menu bar icon hidden: disconnected and not started on login")
+      }
     }
 
     /// Returns the appropriate icon name from asset catalog for the given state
@@ -399,6 +433,9 @@ public final class Store: ObservableObject {
         Log.debug("Startup: initVPNConfiguration")
         try await initVPNConfiguration()
         Telemetry.setEnvironmentOrClose(configuration.apiURL)
+        #if os(macOS)
+          showMenuBarIconIfNeeded()
+        #endif
         guard vpnConfigurationManager != nil else {
           Log.debug("Startup: no VPN configuration, skipping the remaining startup")
           return
@@ -482,6 +519,10 @@ public final class Store: ObservableObject {
         stoppedTunnel = false
       }
 
+      if stoppedTunnel, !isMenuBarIconShown {
+        showMenuBarIcon(because: "the tunnel is connected")
+      }
+
       defer {
         if stoppedTunnel, let session {
           do {
@@ -503,9 +544,8 @@ public final class Store: ObservableObject {
     // Try to load existing configuration
     if let manager = try await VPNConfigurationManager.load(using: tunnelManagerFactory) {
       try await manager.loadConfiguration(into: configuration, userDefaults: userDefaults)
-      await seedInitialSyncedSnapshot()
+      lastSyncedSnapshot = currentSnapshot()
       self.vpnConfigurationManager = manager
-      SharedAccess.markAppRunning()
     } else {
       self.vpnStatus = .invalid
     }
@@ -538,6 +578,11 @@ public final class Store: ObservableObject {
   }
 
   private func maybeAutoConnect() async throws {
+    #if os(macOS)
+      // To the user, Firezone hasn't started while it is hidden.
+      guard isMenuBarIconShown else { return }
+    #endif
+
     if configuration.connectOnStart {
       try await manager().save(configuration: configuration)
       try await manager().enable()
@@ -563,10 +608,9 @@ public final class Store: ObservableObject {
     )
 
     try await manager().loadConfiguration(into: configuration, userDefaults: userDefaults)
-    await seedInitialSyncedSnapshot()
+    lastSyncedSnapshot = currentSnapshot()
 
     try await setupTunnelObservers()
-    SharedAccess.markAppRunning()
   }
 
   func manager() throws -> VPNConfigurationManager {
@@ -596,29 +640,11 @@ public final class Store: ObservableObject {
     try await setupTunnelObservers()
   }
 
-  /// Establishes `lastSyncedSnapshot` after the VPN configuration is loaded and
-  /// performs the one-shot reconciliation of OS-level state (LoginItem) that
-  /// isn't covered by simply mirroring `providerConfiguration` to disk.
-  ///
-  /// If the LoginItem sync fails we deliberately leave `startOnLogin` inverted
-  /// in the snapshot so the next `syncConfiguration` pass diffs and retries.
-  private func seedInitialSyncedSnapshot() async {
-    var snapshot = currentSnapshot()
-    do {
-      try await LoginItemManager.syncStartOnLogin(startOnLogin: configuration.startOnLogin)
-    } catch {
-      Log.error(error)
-      snapshot.startOnLogin.toggle()
-    }
-    lastSyncedSnapshot = snapshot
-  }
-
   private func currentSnapshot() -> ConfigurationSnapshot {
     ConfigurationSnapshot(
       providerConfiguration: configuration.toProviderConfiguration(),
       internetResourceEnabled: configuration.internetResourceEnabled,
-      logFilter: configuration.logFilter,
-      startOnLogin: configuration.startOnLogin
+      logFilter: configuration.logFilter
     )
   }
 
@@ -647,10 +673,6 @@ public final class Store: ObservableObject {
     // Advance `synced` per-field only after each step's async work succeeds so a
     // failure in one step doesn't lose the retry signal for the others.
     do {
-      if synced.startOnLogin != target.startOnLogin {
-        try await LoginItemManager.syncStartOnLogin(startOnLogin: target.startOnLogin)
-        synced.startOnLogin = target.startOnLogin
-      }
       if synced.providerConfiguration != target.providerConfiguration {
         try await manager().save(providerConfiguration: target.providerConfiguration)
         synced.providerConfiguration = target.providerConfiguration

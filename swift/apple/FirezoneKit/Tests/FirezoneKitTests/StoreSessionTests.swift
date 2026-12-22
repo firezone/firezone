@@ -254,6 +254,18 @@
       #expect(app.notifications.shown.isEmpty)
     }
 
+    @Test(
+      "a hidden app shows its menu bar icon if the tunnel is connected",
+      arguments: [("welcome", false), ("connected", true)])
+    func hiddenAppShowsItsIconIfConnected(scenario: String, isShown: Bool) async {
+      let store = Store.mock(scenario: .named(scenario))
+      store.isMenuBarIconShown = false
+
+      await store.start()
+
+      #expect(store.isMenuBarIconShown == isShown)
+    }
+
     private struct App {
       let store: Store
       let tunnel: MockTunnelSession

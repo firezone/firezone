@@ -32,15 +32,6 @@ extension FirezoneCLI {
     mutating func run() async throws {
       Log.useCLIOutput(debug: global.debug)
 
-      if foreground {
-        // Supervising ties the tunnel's lifetime to ours, so the menu bar app should stay
-        // closed for as long as we run. The helper that keeps it alive watches for this,
-        // and would otherwise open the app the moment we stop, since we share its bundle
-        // identifier. The app marks itself again the next time someone launches it. A
-        // one-shot connect is over in seconds, so it leaves the sentinel alone.
-        SharedAccess.clearAppRunning()
-      }
-
       // Only what was actually asked for. The VPN profile is shared with the app, so
       // anything left unset here keeps the value the app stored.
       let logFilter = Self.setting(nil, "FIREZONE_LOG_FILTER")
@@ -82,11 +73,7 @@ extension FirezoneCLI {
       overrides: ProviderOverrides
     ) async throws -> (session: any TunnelSessionProtocol, signIn: SignInSettings) {
       // The app registers this agent too, but the CLI can be used without ever opening the app.
-      do {
-        try await LaunchAgentManager.syncKeychainAgent()
-      } catch {
-        Log.warning("Could not register the keychain agent: \(error)")
-      }
+      await LaunchAgentManager.register()
 
       let factory = NETunnelProviderManagerFactory()
       let vpnManager: VPNConfigurationManager

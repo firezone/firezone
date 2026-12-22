@@ -11,7 +11,7 @@
 
   // TODO: Make the reply-block methods of both protocols `async` once the minimum is macOS 14.
 
-  /// Exported by the extension to the keychain agent, which runs once in every login session.
+  /// Exported by the extension to the keychain agent, which the app runs in every login session.
   @objc public protocol KeychainAgentXPC {
     /// Reports whether the agent's login session is the one on the console.
     func setActive(_ active: Bool, reply: @escaping @Sendable () -> Void)
@@ -47,7 +47,7 @@
 
     override public convenience init() {
       let listener = NSXPCListener(machServiceName: machServiceName)
-      listener.setConnectionCodeSigningRequirement(Peer.keychainAgent.requirement)
+      listener.setConnectionCodeSigningRequirement(Peer.app.requirement)
       self.init(listener: listener)
     }
 
@@ -204,6 +204,12 @@
 
   /// The keychain agent's side: keeps a connection to the extension, reports whether
   /// its login session is the one on the console, and serves its user's token.
+  ///
+  /// The extension can trust that report: it only accepts connections signed as the app, it
+  /// takes the user of a connection from the kernel rather than from the agent, and the
+  /// agent reads the console state of its own session from macOS. So an agent can only
+  /// speak for the session it runs in. A local administrator can still run anything as any
+  /// user.
   @MainActor
   public final class KeychainAgentClient {
     private static let initialRetryDelay: Duration = .milliseconds(200)
@@ -215,6 +221,8 @@
     private var isActive: Bool
     /// Why the last report failed, so that retries only log a new reason.
     private var lastError: NSError?
+    /// Called each time the connection closes or can't be made.
+    public var onDisconnect: () -> Void = {}
 
     public convenience init(isActive: Bool) {
       self.init(tokens: UserKeychainService(), isActive: isActive) {
@@ -273,6 +281,7 @@
       guard let connection, ObjectIdentifier(connection) == id else { return }
       self.connection = nil
       connection.invalidate()
+      onDisconnect()
       if lastError == nil { Log.debug("Connection to the tunnel closed, reconnecting") }
       let delay = retryDelay
       retryDelay = min(retryDelay * 2, .seconds(1))
@@ -356,13 +365,13 @@
   // The App Store and TestFlight re-sign builds with certificates of their own, marked by the
   // fields 6.1.9 and 6.1.25.1. Those don't name our team, so the entitlement has to.
   private enum Peer {
-    case keychainAgent, tunnel
+    case app, tunnel
 
     var requirement: String {
       let group = BundleHelper.appGroupId
       let team = group.prefix { $0 != "." }
       let app = group.dropFirst(team.count + 1)
-      let identifier = self == .keychainAgent ? "\(app).keychain-agent" : "\(app).network-extension"
+      let identifier = self == .app ? "\(app)" : "\(app).network-extension"
       return """
         anchor apple generic and identifier "\(identifier)" and
         (certificate leaf[subject.OU] = "\(team)" or

@@ -67,7 +67,6 @@ public final class Log {
     switch Bundle.main.bundleIdentifier {
     case "dev.firezone.firezone": return "app"
     case "dev.firezone.firezone.network-extension": return "tunnel"
-    case "dev.firezone.firezone.keychain-agent": return "keychain-agent"
     default: return "unknown"
     }
   }
@@ -89,14 +88,17 @@ public final class Log {
       folderURL = SharedAccess.appLogFolderURL
     case "dev.firezone.firezone.network-extension":
       folderURL = SharedAccess.tunnelLogFolderURL
-    case "dev.firezone.firezone.keychain-agent":
-      folderURL = SharedAccess.keychainAgentLogFolderURL
     default:
       // Test environment or unknown bundle - no file logging
       folderURL = nil
     }
     return LogWriter(folderURL: folderURL, logger: logger)
   }()
+
+  /// Waits until everything logged so far is in the log file.
+  public static func flush() {
+    logWriter?.flush()
+  }
 
   private static func sentryLog(severity: LogWriter.Severity, message: String) {
     let attrs: [String: Any] = sentryLock.withLock {
@@ -375,6 +377,10 @@ final class LogWriter: @unchecked Sendable {
 
     self.fd = newFd
     return newFd
+  }
+
+  func flush() {
+    workQueue.sync {}
   }
 
   func write(severity: Severity, message: String) {

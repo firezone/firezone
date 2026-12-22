@@ -28,11 +28,13 @@ public struct AppView: View {
     private static var cancellables: Set<AnyCancellable> = []
     public static func subscribeToGlobalEvents(store: Store) {
       store.$vpnStatus
-        .combineLatest(store.$systemExtensionStatus)
+        .combineLatest(store.$systemExtensionStatus, store.$showsMenuBarIcon)
         .receive(on: DispatchQueue.main)
         // Prevents flurry of windows from opening
         .debounce(for: .seconds(0.3), scheduler: DispatchQueue.main)
-        .sink(receiveValue: { vpnStatus, systemExtensionStatus in
+        .sink(receiveValue: { vpnStatus, systemExtensionStatus, showsMenuBarIcon in
+          guard showsMenuBarIcon else { return }
+
           // Open window in case permissions are revoked
           if vpnStatus == .invalid || systemExtensionStatus?.isUsable != true {
             WindowDefinition.main.openWindow()

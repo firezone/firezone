@@ -9,7 +9,20 @@
 		<string>__PRODUCT_BUNDLE_IDENTIFIER__</string>
 	</array>
 	<key>BundleProgram</key>
-	<string>Contents/Library/LoginItems/KeepFirezoneRunning.app/Contents/MacOS/KeepFirezoneRunning</string>
+	<string>Contents/MacOS/Firezone</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>Firezone</string>
+		<string>--background</string>
+	</array>
+	<!-- launchd does not apply the app's LSEnvironment. -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>SWIFT_UNEXPECTED_EXECUTOR_LOG_LEVEL</key>
+		<string>1</string>
+		<key>SWIFT_IS_CURRENT_EXECUTOR_LEGACY_MODE_OVERRIDE</key>
+		<string>nocrash</string>
+	</dict>
 	<key>KeepAlive</key>
 	<true/>
 	<key>LimitLoadToSessionType</key>
@@ -17,6 +30,6 @@
 		<string>Aqua</string>
 	</array>
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Interactive</string>
 </dict>
 </plist>
