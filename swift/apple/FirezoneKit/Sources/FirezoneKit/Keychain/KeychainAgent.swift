@@ -47,12 +47,13 @@
     private let listener: NSXPCListener
     private let someoneIsOnConsole: @Sendable () -> Bool
     private let writeLog: @Sendable (LogWriter.Severity, String) -> Void
+    private let checkOwnSignature: () -> Void
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     override public convenience init() {
       let listener = NSXPCListener(machServiceName: machServiceName)
       listener.setConnectionCodeSigningRequirement(Peer.keychainAgent.requirement)
-      self.init(listener: listener)
+      self.init(listener: listener, checkOwnSignature: Peer.tunnel.checkOwnSignature)
     }
 
     init(
@@ -62,11 +63,13 @@
       },
       writeLog: @escaping @Sendable (LogWriter.Severity, String) -> Void = {
         Log.write(severity: $0, message: $1)
-      }
+      },
+      checkOwnSignature: @escaping () -> Void = {}
     ) {
       self.listener = listener
       self.someoneIsOnConsole = someoneIsOnConsole
       self.writeLog = writeLog
+      self.checkOwnSignature = checkOwnSignature
       super.init()
       listener.delegate = self
       listener.resume()
@@ -171,7 +174,7 @@
       let error: KeychainAgentError =
         userIDs.isEmpty ? .noAgentConnected : .noAgentActive(connectedUserIDs: userIDs)
       Log.error(error)
-      Peer.tunnel.checkOwnSignature()
+      checkOwnSignature()
       throw error
     }
 
@@ -227,6 +230,7 @@
 
     private let tokens: any KeychainAgentTokenXPC
     private let makeConnection: () -> NSXPCConnection
+    private let checkOwnSignature: () -> Void
     private var connection: NSXPCConnection?
     private var retryDelay = initialRetryDelay
     private var isActive: Bool
@@ -237,7 +241,10 @@
     private var pendingLogs: [(severity: LogWriter.Severity, message: String)] = []
 
     public convenience init(isActive: Bool) {
-      self.init(tokens: UserKeychainService(), isActive: isActive) {
+      self.init(
+        tokens: UserKeychainService(), isActive: isActive,
+        checkOwnSignature: Peer.keychainAgent.checkOwnSignature
+      ) {
         let connection = NSXPCConnection(
           machServiceName: machServiceName, options: .privileged)
         connection.setCodeSigningRequirement(Peer.tunnel.requirement)
@@ -251,10 +258,12 @@
     init(
       tokens: any KeychainAgentTokenXPC,
       isActive: Bool,
+      checkOwnSignature: @escaping () -> Void = {},
       connection makeConnection: @escaping () -> NSXPCConnection
     ) {
       self.tokens = tokens
       self.isActive = isActive
+      self.checkOwnSignature = checkOwnSignature
       self.makeConnection = makeConnection
     }
 
@@ -350,7 +359,7 @@
       guard error.domain != lastError?.domain || error.code != lastError?.code else { return }
       lastError = error
       Log.warning("Can't reach the tunnel, retrying until it answers: \(error)")
-      Peer.keychainAgent.checkOwnSignature()
+      checkOwnSignature()
     }
   }
 
