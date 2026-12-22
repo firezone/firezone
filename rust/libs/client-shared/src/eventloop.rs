@@ -69,7 +69,7 @@ pub struct Eventloop {
 
     metrics_exporter: otel_metrics_export::ExporterHandle,
     uptime: otel_instruments::Uptime,
-    memory_sampler: otel_metrics_export::MemorySampler,
+    memory_sampler: otel_instruments::MemorySampler,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -190,7 +190,7 @@ impl Eventloop {
         let (portal_cmd_tx, portal_cmd_rx) = mpsc::channel(128);
         let clock = Clock::new();
         let uptime = otel_instruments::Uptime::new(clock.now());
-        let memory_sampler = otel_metrics_export::MemorySampler::new(clock.now());
+        let memory_sampler = otel_instruments::MemorySampler::new(clock.now());
 
         let mut tunnel = ClientTunnel::new(
             tcp_socket_factory.clone(),

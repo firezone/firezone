@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use otel_instruments::Histogram;
+use opentelemetry::metrics::Histogram;
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -16,7 +16,7 @@ pub struct MemorySampler {
 impl MemorySampler {
     pub fn new(now: jiff::Timestamp) -> Self {
         Self {
-            memory_usage: otel_instruments::process_memory_usage(),
+            memory_usage: crate::process_memory_usage(),
             next_sample: now,
         }
     }

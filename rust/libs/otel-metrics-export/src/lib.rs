@@ -2,7 +2,6 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
-mod memory;
 mod pipeline;
 
 use std::{
@@ -28,7 +27,6 @@ use socket_factory::{SocketFactory, TcpSocket};
 use tokio::sync::{mpsc, oneshot, watch};
 use url::{Origin, Url};
 
-pub use memory::MemorySampler;
 pub use pipeline::install_meter_provider;
 
 const MIN_EXPORT_INTERVAL: Duration = Duration::from_secs(10);

@@ -55,7 +55,7 @@ pub struct Eventloop {
 
     metrics_exporter: otel_metrics_export::Exporter,
     uptime: otel_instruments::Uptime,
-    memory_sampler: otel_metrics_export::MemorySampler,
+    memory_sampler: otel_instruments::MemorySampler,
 
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
@@ -114,7 +114,7 @@ impl Eventloop {
         });
 
         let uptime = otel_instruments::Uptime::new(clock.now());
-        let memory_sampler = otel_metrics_export::MemorySampler::new(clock.now());
+        let memory_sampler = otel_instruments::MemorySampler::new(clock.now());
         Ok(Self {
             clock,
             tunnel: Some(tunnel),
