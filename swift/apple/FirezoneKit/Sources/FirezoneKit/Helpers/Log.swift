@@ -62,15 +62,6 @@ public final class Log {
     mirrorsLog = debug
   }
 
-  nonisolated(unsafe) private static var forwarder:
-    (@Sendable (LogWriter.Severity, String) -> Void)?
-
-  /// Hands every line to `forwarder` instead of streaming it to Sentry, for a process that
-  /// has another one stream its log. Call once at startup, before logging anything.
-  static func forward(to forwarder: @escaping @Sendable (LogWriter.Severity, String) -> Void) {
-    self.forwarder = forwarder
-  }
-
   private static var processName: String {
     if isCLI { return "cli" }
     switch Bundle.main.bundleIdentifier {
@@ -106,6 +97,15 @@ public final class Log {
     }
     return LogWriter(folderURL: folderURL, logger: logger)
   }()
+
+  nonisolated(unsafe) private static var forwarder:
+    (@Sendable (LogWriter.Severity, String) -> Void)?
+
+  /// Hands every line to `forwarder` instead of streaming it to Sentry, for a process that
+  /// has another one stream its log. Call once at startup, before logging anything.
+  static func forward(to forwarder: @escaping @Sendable (LogWriter.Severity, String) -> Void) {
+    self.forwarder = forwarder
+  }
 
   private static func sentryLog(severity: LogWriter.Severity, message: String) {
     if let forwarder { return forwarder(severity, message) }
