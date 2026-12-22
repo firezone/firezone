@@ -7172,7 +7172,7 @@ dependencies = [
 [[package]]
 name = "sanstun"
 version = "0.2.0"
-source = "git+https://github.com/firezone/sanstun?branch=renew-unused-sessions#196bdcd10b9d38698b86470b2a945f3f4eb6d06a"
+source = "git+https://github.com/firezone/sanstun?branch=renew-unused-sessions#41b2b228bcc38409a2221c5c39d8b6836ca5c75c"
 dependencies = [
  "blake2",
  "chacha20",
