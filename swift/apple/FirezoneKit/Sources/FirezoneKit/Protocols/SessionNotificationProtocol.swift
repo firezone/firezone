@@ -30,6 +30,12 @@ public protocol SessionNotificationProtocol: AnyObject {
   func showDisconnectedNotification(_ message: String, requiresSignIn: Bool)
 
   #if os(macOS)
+    /// Shows a notification saying why Firezone couldn't connect.
+    func showConnectionFailedNotification(_ message: String)
+
+    /// Shows an alert saying why Firezone couldn't connect.
+    func showConnectionFailedAlert(_ message: String)
+
     /// Shows an alert asking the user to restart to finish a system extension update.
     func showRestartRequiredAlertMacOS()
 
