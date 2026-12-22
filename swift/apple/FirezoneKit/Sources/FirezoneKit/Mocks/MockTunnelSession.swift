@@ -14,6 +14,16 @@
   /// the statuses a start or stop would.
   ///
   /// The app drives tunnel sessions from the main actor.
+  ///
+  /// macOS behaviour that no test checks against the real thing:
+  /// - A start goes through connecting to connected, or to disconnected when it fails, and
+  ///   a stop through disconnecting to disconnected. Here that happens before the call
+  ///   returns; the real calls only ask, and the status follows later.
+  /// - The error a failed start or a cancelled tunnel ends with is what
+  ///   `fetchLastDisconnectError` returns, until the next start.
+  /// - Removing the VPN configuration makes the status invalid.
+  /// - Messages are answered in every status. The real provider only answers while its
+  ///   process runs, which is why `IPCClient` starts a stopped tunnel first.
   @MainActor
   final class MockTunnelSession: @preconcurrency TunnelSessionProtocol {
     private(set) var status: NEVPNStatus
@@ -45,6 +55,7 @@
     private(set) var starts: [[String: Any]] = []
     private(set) var messages: [ProviderMessage] = []
     private var lastDisconnectError: (any Error)?
+    private var isCycleStarted = false
     private var statusObservers: [AsyncStream<NEVPNStatus>.Continuation] = []
 
     init(
@@ -62,6 +73,7 @@
     // swiftlint:disable:next discouraged_optional_collection
     func startTunnel(options: [String: Any]?) throws {
       starts.append(options ?? [:])
+      isCycleStarted = options?["cycleStart"] as? Bool == true
       lastDisconnectError = nil
       transition(to: .connecting)
 
@@ -138,12 +150,16 @@
           responseHandler(nil)
         }
       case .getStatus:
-        // Named by the portal, or up and waiting on it, like the provider. A mock
-        // session is never asked while stopped, so that answer does not arise.
+        // Named by the portal, or up and waiting on it, like the provider. A cycle start
+        // wakes the provider without a tunnel.
         let status: TunnelStatus =
-          accountSlug != nil || actorName != nil
-          ? .connected(accountSlug: accountSlug, actorName: actorName)
-          : .connecting
+          if isCycleStarted {
+            .disconnected
+          } else if accountSlug != nil || actorName != nil {
+            .connected(accountSlug: accountSlug, actorName: actorName)
+          } else {
+            .connecting
+          }
         do {
           responseHandler(try PropertyListEncoder().encode(status))
         } catch {
