@@ -14,10 +14,10 @@ defmodule Portal.Parsers.BanditTest do
     for {name, content_type, body, status, reason} <- [
           {"invalid UTF-8 form", @form, "a=%FF", 400, "Bad Request"},
           {"oversized form", @form, String.duplicate("a", 1_000_001), 413,
-           "Request Entity Too Large"},
+           "Content Too Large"},
           {"malformed JSON", @json, "{", 400, "Bad Request"},
           {"oversized JSON", @json, String.duplicate(" ", 8_000_001), 413,
-           "Request Entity Too Large"}
+           "Content Too Large"}
         ] do
       test "#{name} renders #{status} with the conn returned by the body read", %{port: port} do
         response =
