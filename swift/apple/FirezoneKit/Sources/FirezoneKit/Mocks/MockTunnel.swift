@@ -398,6 +398,12 @@
   #endif
 
   #if os(macOS)
+    /// Reports the scenario's status for the system extension.
+    ///
+    /// macOS behaviour that no test checks against the real thing:
+    /// - An install changes nothing and answers at once. The real one can wait for the user's
+    ///   approval in System Settings, and replaces an older version.
+    /// - A replacement needs no restart unless the scenario says so. macOS decides that itself.
     @MainActor
     private final class MockSystemExtensionManager: SystemExtensionManagerProtocol {
       private let status: SystemExtensionStatus
@@ -426,6 +432,13 @@
   /// Both platforms use it: the real `SessionNotification` reaches
   /// `UNUserNotificationCenter`, which raises rather than returning an error when
   /// the process has no app bundle, so it cannot be built from a test.
+  ///
+  /// macOS behaviour that no test checks against the real thing:
+  /// - Asking for permission changes nothing. The real prompt appears once, and the user can
+  ///   change the answer later in System Settings.
+  /// - Everything is kept as shown. The real notification center drops what the user has not
+  ///   allowed.
+  /// - Nobody clicks a notification, so the actions it offers stay untested.
   @MainActor
   final class MockSessionNotification: SessionNotificationProtocol {
     enum Shown: Equatable {

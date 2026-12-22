@@ -8,6 +8,13 @@
   import Foundation
 
   /// Keeps items in memory and answers the keychain calls the way the Security framework does.
+  ///
+  /// macOS behaviour that no test checks against the real thing:
+  /// - Any caller can use any access group. The real keychain refuses a process whose
+  ///   entitlements do not name the group.
+  /// - Items are always readable. Real ones can be locked, or need the user's consent.
+  /// - Adding an item twice keeps both. The real call fails with `errSecDuplicateItem`.
+  /// - A load returns all attributes of the item, whatever the query asks for.
   final class FakeKeychain: Keychain, @unchecked Sendable {
     private static let returnKeys: Set<String> = [
       kSecReturnData as String, kSecReturnAttributes as String,
