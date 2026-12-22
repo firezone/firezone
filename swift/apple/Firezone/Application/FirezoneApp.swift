@@ -190,6 +190,7 @@ extension DeviceTrustValidationError {
     /// Whether another copy was there at launch or since. Usually the user opened it, and
     /// expects to see this one take its place.
     private var sawOtherCopy = false
+    private var lastOthers: Set<pid_t> = []
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -249,18 +250,22 @@ extension DeviceTrustValidationError {
         now: .now)
       NSWorkspace.shared.publisher(for: \.runningApplications)
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in self?.checkCopies() }
+        .sink { [weak self] _ in self?.checkCopies(trigger: "publisher") }
         .store(in: &cancellables)
 
       while true {
-        let isSettled = checkCopies() == .run
+        let isSettled = checkCopies(trigger: "timer") == .run
         try? await Task.sleep(for: isSettled ? .seconds(5) : .milliseconds(500))
       }
     }
 
     @discardableResult
-    private func checkCopies() -> CopyArbiter.Decision? {
+    private func checkCopies(trigger: String) -> CopyArbiter.Decision? {
       let others = LaunchAgentManager.otherCopies()
+      if others != lastOthers {
+        lastOthers = others
+        Log.info("Other copies: \(others), noticed by the \(trigger)")
+      }
       if !others.isEmpty { sawOtherCopy = true }
 
       guard
@@ -280,7 +285,7 @@ extension DeviceTrustValidationError {
       case .yield:
         exitKeepingTunnel("Leaving it to the copies with pid \(others)")
       case .replace:
-        exitKeepingTunnel("The app on disk has another version")
+        exitKeepingTunnel("The app on disk has another version, noticed by the \(trigger)")
       case .run, .wait:
         break
       }
@@ -323,7 +328,7 @@ extension DeviceTrustValidationError {
         self, selector: #selector(sessionDidResignActive),
         name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
       // The extension refuses a process whose bundle was replaced on disk.
-      keychainAgent.onDisconnect = { [weak self] in self?.checkCopies() }
+      keychainAgent.onDisconnect = { [weak self] in self?.checkCopies(trigger: "disconnect") }
       keychainAgent.start()
     }
 
