@@ -381,6 +381,80 @@ defmodule PortalWeb.Settings.AccountTest do
     end
   end
 
+  describe "billing address" do
+    setup %{conn: conn, account: account, actor: actor} do
+      account =
+        update_account(account, %{
+          metadata: %{
+            stripe: %{
+              customer_id: "cus_#{account.id}",
+              subscription_id: "sub_test",
+              product_name: "Starter"
+            }
+          }
+        })
+
+      %{conn: authorize_conn(conn, actor), account: account}
+    end
+
+    @billing_address %{
+      "line1" => "1 Main St",
+      "city" => "Oakland",
+      "state" => "CA",
+      "postal_code" => "94607",
+      "country" => "US"
+    }
+
+    defp stub_stripe(lv, account, address) do
+      customer = %{"id" => account.metadata.stripe.customer_id, "address" => address}
+      path = "/v1/customers/#{customer["id"]}"
+
+      Portal.Mocks.Stripe.stub(
+        [
+          {"GET", path, 200, customer},
+          {"POST", path, 200, Map.put(customer, "address", @billing_address)},
+          {"POST", "/v1/subscriptions/sub_test", 200, %{}}
+        ] ++ Portal.Mocks.Stripe.mock_create_billing_session_endpoint(account)
+      )
+
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+    end
+
+    test "collects a missing address before opening the portal", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, %{"country" => "US"})
+
+      lv |> element("button", "Manage plan") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
+      assert has_element?(lv, "#billing-address-form option[value='US'][selected]")
+
+      incomplete = Map.put(@billing_address, "postal_code", "")
+      html = lv |> form("#billing-address-form", billing_address: incomplete) |> render_submit()
+      assert html =~ "can&#39;t be blank"
+
+      lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
+      {url, _flash} = assert_redirect(lv)
+      assert url =~ "billing.stripe.com"
+    end
+
+    test "opens the portal directly when the address is complete", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
+
+      lv |> element("button", "Manage plan") |> render_click()
+      {url, _flash} = assert_redirect(lv)
+      assert url =~ "billing.stripe.com"
+    end
+
+    test "is not available on the Enterprise plan", %{conn: conn, account: account} do
+      account = update_account(account, metadata: %{stripe: %{product_name: "Enterprise"}})
+
+      assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
+        live(conn, ~p"/#{account}/settings/account/billing_address")
+      end
+    end
+  end
+
   describe "index (default action)" do
     test "renders account settings page with account slug", %{
       conn: conn,

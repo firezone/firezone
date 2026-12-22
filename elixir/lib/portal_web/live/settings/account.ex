@@ -2,6 +2,7 @@ defmodule PortalWeb.Settings.Account do
   use PortalWeb, :live_view
   import Ecto.Changeset
   alias Portal.Account
+  alias Portal.Account.Metadata.Stripe.BillingAddress
   alias Portal.Accounts.Deletion
   alias Portal.Billing
   alias Portal.Mailer.InternalEmail
@@ -60,7 +61,8 @@ defmodule PortalWeb.Settings.Account do
         account_form: to_form(account_changeset(account, %{}, slug_history)),
         usage: if(connected?(socket), do: load_usage(account, socket.assigns.subject)),
         usage_panel: nil,
-        swag_form: nil
+        swag_form: nil,
+        billing_address_form: nil
       )
       |> Reauthentication.require_recent_sign_in(events: &sensitive_change?/3)
 
@@ -99,8 +101,21 @@ defmodule PortalWeb.Settings.Account do
     end
   end
 
+  def handle_params(_params, _uri, %{assigns: %{live_action: :billing_address}} = socket) do
+    %{account: account, billing_provisioned: provisioned, billing_plan_type: plan} =
+      socket.assigns
+
+    if provisioned and plan != :enterprise do
+      address = account.metadata.stripe.billing_address || %BillingAddress{}
+      form = to_form(BillingAddress.changeset(address, %{}), as: :billing_address)
+      {:noreply, assign(socket, usage_panel: nil, swag_form: nil, billing_address_form: form)}
+    else
+      raise PortalWeb.LiveErrors.NotFoundError
+    end
+  end
+
   def handle_params(_params, _uri, socket) do
-    {:noreply, assign(socket, usage_panel: nil, swag_form: nil)}
+    {:noreply, assign(socket, usage_panel: nil, swag_form: nil, billing_address_form: nil)}
   end
 
   # The static render shows a skeleton instead, so usage is only counted once,
@@ -564,6 +579,8 @@ defmodule PortalWeb.Settings.Account do
 
       <.swag_panel account={@account} form={@swag_form} />
 
+      <.billing_address_panel form={@billing_address_form} />
+
       <.edit_account_panel
         open={@edit_account_open}
         form={@account_form}
@@ -1007,6 +1024,79 @@ defmodule PortalWeb.Settings.Account do
     """
   end
 
+  attr :form, :any, default: nil
+
+  defp billing_address_panel(assigns) do
+    ~H"""
+    <div
+      id="billing-address-panel"
+      class={[
+        "absolute inset-y-0 right-0 z-20",
+        "w-full lg:w-3/4 xl:w-96",
+        "flex flex-col bg-surface border-l border-border shadow-xl",
+        "transition-transform duration-200",
+        @form && "translate-x-0",
+        is_nil(@form) && "translate-x-full"
+      ]}
+    >
+      <.form
+        :if={@form}
+        id="billing-address-form"
+        for={@form}
+        phx-change="change_billing_address"
+        phx-submit="submit_billing_address"
+        as={:billing_address}
+        class="flex flex-col h-full overflow-hidden"
+      >
+        <Form.panel_header title="Billing address" close_event="close_billing_address" />
+        <div class="flex-1 overflow-y-auto p-5 space-y-5">
+          <p class="text-sm text-body">
+            Add your company's billing address to manage your plan. We use it to work out
+            sales tax and show it on your invoices.
+          </p>
+          <Form.input
+            field={@form[:country]}
+            type="select"
+            label="Country"
+            prompt="Select your country"
+            options={Portal.Geo.all_country_options!()}
+            required
+          />
+          <Form.input
+            field={@form[:line1]}
+            label="Street address"
+            autocomplete="address-line1"
+            required
+          />
+          <Form.input
+            field={@form[:line2]}
+            label="Suite, unit or floor (optional)"
+            autocomplete="address-line2"
+          />
+          <Form.input field={@form[:city]} label="City" autocomplete="address-level2" required />
+          <div class="grid grid-cols-2 gap-3">
+            <Form.input
+              field={@form[:state]}
+              label="State or region"
+              autocomplete="address-level1"
+            />
+            <Form.input field={@form[:postal_code]} label="Postal code" autocomplete="postal-code" />
+          </div>
+        </div>
+
+        <Form.panel_footer>
+          <Form.panel_footer_button type="button" phx-click="close_billing_address">
+            Cancel
+          </Form.panel_footer_button>
+          <Form.panel_footer_button type="submit" style="primary">
+            Save and continue
+          </Form.panel_footer_button>
+        </Form.panel_footer>
+      </.form>
+    </div>
+    """
+  end
+
   defp feature_enabled?(account, feature) do
     features = account.features || %Portal.Accounts.Features{}
     Map.get(features, feature) == true
@@ -1259,25 +1349,56 @@ defmodule PortalWeb.Settings.Account do
       socket.assigns.marketing_attribution
     )
 
-    with {:ok, billing_portal_url} <-
-           Billing.billing_portal_url(
-             socket.assigns.account,
-             url(~p"/#{socket.assigns.account}/settings/account"),
-             socket.assigns.subject
-           ) do
-      {:noreply, redirect(socket, external: billing_portal_url)}
-    else
-      {:error, reason} ->
-        Logger.error("Failed to get billing portal URL",
-          reason: inspect(reason),
-          account_id: socket.assigns.account.id
-        )
+    case Billing.prepare_billing(socket.assigns.account, socket.assigns.subject) do
+      {:ok, account} ->
+        redirect_to_billing_portal(assign(socket, account: account))
 
+      {:error, :billing_address_required, account} ->
         {:noreply,
-         assign(socket,
-           error: "Billing portal is temporarily unavailable, please try again later."
-         )}
+         socket
+         |> assign(account: account)
+         |> push_patch(to: ~p"/#{account}/settings/account/billing_address")}
+
+      {:error, reason} ->
+        billing_unavailable(socket, reason)
     end
+  end
+
+  def handle_event("close_billing_address", _params, socket) do
+    {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/account")}
+  end
+
+  def handle_event(
+        "change_billing_address",
+        %{"billing_address" => params},
+        %{assigns: %{billing_address_form: %{}}} = socket
+      ) do
+    changeset = params |> Billing.billing_address_changeset() |> Map.put(:action, :validate)
+    {:noreply, assign_billing_address_form(socket, changeset)}
+  end
+
+  def handle_event(
+        "submit_billing_address",
+        %{"billing_address" => params},
+        %{assigns: %{billing_address_form: %{}}} = socket
+      ) do
+    %{account: account, subject: subject} = socket.assigns
+
+    case Billing.update_billing_address(account, params, subject) do
+      {:ok, account} ->
+        redirect_to_billing_portal(assign(socket, account: account))
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign_billing_address_form(socket, changeset)}
+
+      {:error, reason} ->
+        billing_unavailable(socket, reason)
+    end
+  end
+
+  def handle_event(event, _params, socket)
+      when event in ["change_billing_address", "submit_billing_address"] do
+    {:noreply, socket}
   end
 
   def handle_event("cancel_account_deletion", _params, socket) do
@@ -1473,6 +1594,32 @@ defmodule PortalWeb.Settings.Account do
   defp billing_currency(:eu), do: "EUR"
 
   defp region_transfer_enabled?(region), do: region != :on_prem
+
+  defp assign_billing_address_form(socket, changeset) do
+    assign(socket, billing_address_form: to_form(changeset, as: :billing_address))
+  end
+
+  defp redirect_to_billing_portal(socket) do
+    %{account: account, subject: subject} = socket.assigns
+
+    case Billing.billing_portal_url(account, url(~p"/#{account}/settings/account"), subject) do
+      {:ok, billing_portal_url} ->
+        {:noreply, redirect(socket, external: billing_portal_url)}
+
+      {:error, reason} ->
+        billing_unavailable(socket, reason)
+    end
+  end
+
+  defp billing_unavailable(socket, reason) do
+    Logger.error("Failed to open the billing portal",
+      reason: inspect(reason),
+      account_id: socket.assigns.account.id
+    )
+
+    {:noreply,
+     assign(socket, error: "Billing portal is temporarily unavailable, please try again later.")}
+  end
 
   defp swag_changeset(params) do
     types = Map.new(@swag_fields, &{&1, :string})

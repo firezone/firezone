@@ -378,6 +378,7 @@ defmodule PortalWeb.Router do
         live "/account", Account
         live "/account/usage/:item", Account, :usage
         live "/account/swag", Account, :swag
+        live "/account/billing_address", Account, :billing_address
 
         scope "/api_clients", ApiClients do
           live "/", Index

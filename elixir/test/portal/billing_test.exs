@@ -1185,6 +1185,144 @@ defmodule Portal.BillingTest do
     end
   end
 
+  describe "prepare_billing/2 and update_billing_address/3" do
+    @address %{
+      "line1" => "1 Main St",
+      "line2" => nil,
+      "city" => "Oakland",
+      "state" => "CA",
+      "postal_code" => "94607",
+      "country" => "US"
+    }
+
+    setup %{account: account} do
+      account =
+        update_account(account, %{
+          metadata: %{
+            stripe: %{
+              customer_id: "cus_#{account.id}",
+              subscription_id: "sub_test123",
+              product_name: "Starter"
+            }
+          }
+        })
+
+      actor = actor_fixture(type: :account_admin_user, account: account)
+      subject = Portal.SubjectFixtures.subject_fixture(account: account, actor: actor)
+      %{account: account, subject: subject}
+    end
+
+    defp stub_billing(account, address, opts \\ []) do
+      test_pid = self()
+      customer_path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      customer = %{"id" => account.metadata.stripe.customer_id, "address" => address}
+
+      Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        send(test_pid, {conn.method, conn.request_path, URI.decode_query(body)})
+
+        {status, response} =
+          case {conn.method, conn.request_path} do
+            {"GET", ^customer_path} -> {200, customer}
+            {"POST", ^customer_path} -> opts[:customer] || {200, customer}
+            {"POST", "/v1/subscriptions/sub_test123"} -> opts[:subscription] || {200, %{}}
+          end
+
+        conn |> Plug.Conn.put_status(status) |> Req.Test.json(response)
+      end)
+    end
+
+    @invalid_location {400, %{"error" => %{"code" => "customer_tax_location_invalid"}}}
+
+    test "turns on automatic tax and stores a complete address", ctx do
+      stub_billing(ctx.account, @address)
+
+      assert {:ok, account} = Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+      assert account.metadata.stripe.billing_address.postal_code == "94607"
+      assert account.metadata.stripe.product_name == "Starter"
+
+      assert_received {"POST", "/v1/subscriptions/sub_test123", params}
+      assert params == %{"automatic_tax[enabled]" => "true", "proration_behavior" => "none"}
+    end
+
+    test "asks for an address when Stripe has none or only a country", ctx do
+      for address <- [nil, %{"country" => "US"}, Map.put(@address, "state", "")] do
+        stub_billing(ctx.account, address)
+
+        assert {:error, :billing_address_required, _account} =
+                 Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+
+        refute_received {"POST", _path, _params}
+      end
+    end
+
+    test "does not need a state or postal code outside the US and Canada", ctx do
+      stub_billing(ctx.account, %{"line1" => "1 Quay", "city" => "Dublin", "country" => "IE"})
+      assert {:ok, _account} = Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+    end
+
+    test "asks for an address when Stripe cannot locate the saved one", ctx do
+      stub_billing(ctx.account, @address, subscription: @invalid_location)
+
+      assert {:error, :billing_address_required, _account} =
+               Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+    end
+
+    test "still opens billing when automatic tax cannot be enabled", ctx do
+      stub_billing(ctx.account, @address, subscription: {400, %{"error" => %{}}})
+
+      log =
+        capture_log(fn ->
+          assert {:ok, _account} = Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+        end)
+
+      assert log =~ "Cannot enable automatic tax"
+    end
+
+    test "saves the address to Stripe and the account", ctx do
+      stub_billing(ctx.account, @address)
+
+      assert {:ok, account} =
+               Portal.Billing.update_billing_address(ctx.account, @address, ctx.subject)
+
+      assert account.metadata.stripe.billing_address.city == "Oakland"
+      customer_path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      assert_received {"POST", ^customer_path, params}
+      assert params["address[line1]"] == "1 Main St"
+      assert params["address[line2]"] == ""
+      assert params["tax[validate_location]"] == "immediately"
+      assert_received {"POST", "/v1/subscriptions/sub_test123", _params}
+    end
+
+    test "returns a form error for incomplete and unverifiable addresses", ctx do
+      stub_billing(ctx.account, nil, customer: @invalid_location)
+
+      assert {:error, changeset} =
+               Portal.Billing.update_billing_address(
+                 ctx.account,
+                 Map.delete(@address, "postal_code"),
+                 ctx.subject
+               )
+
+      assert "can't be blank" in errors_on(changeset).postal_code
+      refute_received {"POST", _path, _params}
+
+      assert {:error, changeset} =
+               Portal.Billing.update_billing_address(ctx.account, @address, ctx.subject)
+
+      assert "could not be verified, check the full address" in errors_on(changeset).line1
+    end
+
+    test "rejects subjects that cannot manage billing", ctx do
+      subject = %{ctx.subject | actor: %{ctx.subject.actor | type: :account_user}}
+
+      assert {:error, :unauthorized} = Portal.Billing.prepare_billing(ctx.account, subject)
+
+      assert {:error, :unauthorized} =
+               Portal.Billing.update_billing_address(ctx.account, @address, subject)
+    end
+  end
+
   describe "billing_portal_url/3" do
     test "returns error when subject is not admin", %{account: account} do
       account =

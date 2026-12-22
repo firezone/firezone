@@ -24,6 +24,17 @@ defmodule Portal.Billing.Stripe.APIClient do
     request(api_token, :post, "customers/#{customer_id}", body)
   end
 
+  # Stripe rejects the update when it cannot find a tax location for the address.
+  def update_customer_address(api_token, customer_id, address) do
+    body =
+      for {key, value} <- address, into: %{"tax[validate_location]" => "immediately"} do
+        {"address[#{key}]", value || ""}
+      end
+      |> URI.encode_query(:www_form)
+
+    request(api_token, :post, "customers/#{customer_id}", body)
+  end
+
   def fetch_customer(api_token, customer_id) do
     request(api_token, :get, "customers/#{customer_id}")
   end
@@ -83,6 +94,16 @@ defmodule Portal.Billing.Stripe.APIClient do
       )
 
     request(api_token, :post, "subscriptions", body)
+  end
+
+  def enable_automatic_tax(api_token, subscription_id) do
+    body =
+      URI.encode_query(
+        %{"automatic_tax[enabled]" => true, "proration_behavior" => "none"},
+        :www_form
+      )
+
+    request(api_token, :post, "subscriptions/#{subscription_id}", body)
   end
 
   def fetch_promotion_code(api_token, code) do
