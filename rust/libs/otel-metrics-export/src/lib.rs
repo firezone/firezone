@@ -32,6 +32,8 @@ pub use pipeline::install_meter_provider;
 const MIN_EXPORT_INTERVAL: Duration = Duration::from_secs(10);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
+/// A sampling timer drains the battery of mobile devices.
+const SAMPLE_MEMORY_ON_EXPORT: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
 /// Owns the thread exporting metrics to the portal.
 ///
@@ -50,13 +52,15 @@ pub struct ExporterHandle {
 }
 
 impl Exporter {
-    /// Spawns the export thread, which samples the process' memory usage and exports nothing until [`Exporter::configure`] provides a token.
+    /// Spawns the export thread, which exports nothing until [`Exporter::configure`] provides a token.
     pub fn spawn(socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Self {
         let (config, rx) = watch::channel(None);
         let (flush, flush_rx) = mpsc::unbounded_channel();
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
-            tokio::spawn(sample_memory_usage());
+            if !SAMPLE_MEMORY_ON_EXPORT {
+                tokio::spawn(sample_memory_usage());
+            }
             run(rx, flush_rx, socket_factory).await;
         });
 
@@ -254,6 +258,7 @@ async fn run(
     let mut last_export = Instant::now();
     let mut retry_at = Instant::now();
     let export_duration = otel_instruments::metrics_export_duration();
+    let memory_usage = otel_instruments::process_memory_usage();
 
     loop {
         let Some(current) = config.borrow_and_update().clone() else {
@@ -301,6 +306,10 @@ async fn run(
         };
 
         last_export = Instant::now();
+
+        if SAMPLE_MEMORY_ON_EXPORT {
+            record_memory_usage(&memory_usage);
+        }
 
         let result = export(&current, &mut connection).await;
         drop(flush);
@@ -350,12 +359,16 @@ async fn sample_memory_usage() {
     let memory_usage = otel_instruments::process_memory_usage();
 
     loop {
-        match process_memory::usage() {
-            Ok(bytes) => memory_usage.record(bytes, &[]),
-            Err(e) => tracing::debug!("Failed to read memory usage: {e:#}"),
-        }
+        record_memory_usage(&memory_usage);
 
         tokio::time::sleep(MEMORY_SAMPLE_INTERVAL).await;
+    }
+}
+
+fn record_memory_usage(memory_usage: &otel_instruments::Histogram<u64>) {
+    match process_memory::usage() {
+        Ok(bytes) => memory_usage.record(bytes, &[]),
+        Err(e) => tracing::debug!("Failed to read memory usage: {e:#}"),
     }
 }
 
