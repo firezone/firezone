@@ -1279,19 +1279,16 @@ defmodule Portal.BillingTest do
       assert log =~ "Cannot enable automatic tax"
     end
 
-    test "saves the address to Stripe and the account", ctx do
+    test "saves the address to Stripe", ctx do
       stub_billing(ctx.account, @address)
 
-      assert {:ok, account} =
-               Portal.Billing.update_billing_address(ctx.account, @address, ctx.subject)
+      assert :ok = Portal.Billing.update_billing_address(ctx.account, @address, ctx.subject)
 
-      assert account.metadata.stripe.billing_address.city == "Oakland"
-      customer_path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      customer_path = "/v1/customers/#{ctx.account.metadata.stripe.customer_id}"
       assert_received {"POST", ^customer_path, params}
       assert params["address[line1]"] == "1 Main St"
       assert params["address[line2]"] == ""
       assert params["tax[validate_location]"] == "immediately"
-      assert_received {"POST", "/v1/subscriptions/sub_test123", _params}
     end
 
     test "returns a form error for incomplete and unverifiable addresses", ctx do

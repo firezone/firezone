@@ -951,76 +951,53 @@ defmodule PortalWeb.Settings.Account do
     assigns = assign(assigns, shirt_sizes: @shirt_sizes)
 
     ~H"""
-    <div
-      id="swag-panel"
-      class={[
-        "absolute inset-y-0 right-0 z-20",
-        "w-full lg:w-3/4 xl:w-96",
-        "flex flex-col bg-surface border-l border-border shadow-xl",
-        "transition-transform duration-200",
-        @form && "translate-x-0",
-        is_nil(@form) && "translate-x-full"
-      ]}
+    <.form_panel
+      id="swag"
+      form={@form}
+      title="Get Firezone swag"
+      submit_label="Send request"
+      submit_disabled={@form && not @form.source.valid?}
+      close_event="close_swag"
+      phx-change="change_swag"
+      phx-submit="submit_swag"
     >
-      <.form
-        :if={@form}
-        id="swag-form"
-        for={@form}
-        phx-change="change_swag"
-        phx-submit="submit_swag"
-        as={:swag}
-        class="flex flex-col h-full overflow-hidden"
-      >
-        <Form.panel_header title="Get Firezone swag" close_event="close_swag" />
-        <div class="flex-1 overflow-y-auto p-5 space-y-5">
-          <div class="flex items-center justify-center gap-4 rounded border border-border bg-raised p-4">
-            <img
-              src={~p"/images/swag-shirt.png"}
-              alt="Black Firezone T-shirt with the orange Firezone logo"
-              class="h-28 object-contain"
-            />
-            <img
-              src={~p"/images/swag-sticker.png"}
-              alt="Firezone sticker"
-              class="h-24 object-contain"
-            />
-          </div>
-          <p class="text-sm text-body">
-            A Firezone T-shirt and a sticker pack, on the house. Tell us your size and where to
-            send it. We ship within the continental US only.
-          </p>
-          <Form.input field={@form[:name]} label="Full name" autocomplete="name" required />
-          <Form.input
-            field={@form[:address]}
-            label="Street address"
-            autocomplete="street-address"
-            required
-          />
-          <Form.input field={@form[:city]} label="City" autocomplete="address-level2" required />
-          <div class="grid grid-cols-2 gap-3">
-            <Form.input field={@form[:state]} label="State" autocomplete="address-level1" required />
-            <Form.input field={@form[:zip]} label="Zip code" autocomplete="postal-code" required />
-          </div>
-          <Form.input
-            field={@form[:shirt_size]}
-            type="select"
-            label="T-shirt size"
-            prompt="Select your size"
-            options={@shirt_sizes}
-            required
-          />
-        </div>
-
-        <Form.panel_footer>
-          <Form.panel_footer_button type="button" phx-click="close_swag">
-            Cancel
-          </Form.panel_footer_button>
-          <Form.panel_footer_button type="submit" style="primary" disabled={not @form.source.valid?}>
-            Send request
-          </Form.panel_footer_button>
-        </Form.panel_footer>
-      </.form>
-    </div>
+      <div class="flex items-center justify-center gap-4 rounded border border-border bg-raised p-4">
+        <img
+          src={~p"/images/swag-shirt.png"}
+          alt="Black Firezone T-shirt with the orange Firezone logo"
+          class="h-28 object-contain"
+        />
+        <img
+          src={~p"/images/swag-sticker.png"}
+          alt="Firezone sticker"
+          class="h-24 object-contain"
+        />
+      </div>
+      <p class="text-sm text-body">
+        A Firezone T-shirt and a sticker pack, on the house. Tell us your size and where to
+        send it. We ship within the continental US only.
+      </p>
+      <Form.input field={@form[:name]} label="Full name" autocomplete="name" required />
+      <Form.input
+        field={@form[:address]}
+        label="Street address"
+        autocomplete="street-address"
+        required
+      />
+      <Form.input field={@form[:city]} label="City" autocomplete="address-level2" required />
+      <div class="grid grid-cols-2 gap-3">
+        <Form.input field={@form[:state]} label="State" autocomplete="address-level1" required />
+        <Form.input field={@form[:zip]} label="Zip code" autocomplete="postal-code" required />
+      </div>
+      <Form.input
+        field={@form[:shirt_size]}
+        type="select"
+        label="T-shirt size"
+        prompt="Select your size"
+        options={@shirt_sizes}
+        required
+      />
+    </.form_panel>
     """
   end
 
@@ -1028,8 +1005,64 @@ defmodule PortalWeb.Settings.Account do
 
   defp billing_address_panel(assigns) do
     ~H"""
+    <.form_panel
+      id="billing-address"
+      form={@form}
+      title="Billing address"
+      submit_label="Save and continue"
+      close_event="close_billing_address"
+      phx-change="change_billing_address"
+      phx-submit="submit_billing_address"
+    >
+      <p class="text-sm text-body">
+        Add your company's billing address to manage your plan. We use it to work out
+        sales tax and show it on your invoices.
+      </p>
+      <Form.input
+        field={@form[:country]}
+        type="select"
+        label="Country"
+        prompt="Select your country"
+        options={Portal.Geo.all_country_options!()}
+        required
+      />
+      <Form.input
+        field={@form[:line1]}
+        label="Street address"
+        autocomplete="address-line1"
+        required
+      />
+      <Form.input
+        field={@form[:line2]}
+        label="Suite, unit or floor (optional)"
+        autocomplete="address-line2"
+      />
+      <Form.input field={@form[:city]} label="City" autocomplete="address-level2" required />
+      <div class="grid grid-cols-2 gap-3">
+        <Form.input
+          field={@form[:state]}
+          label="State or region"
+          autocomplete="address-level1"
+        />
+        <Form.input field={@form[:postal_code]} label="Postal code" autocomplete="postal-code" />
+      </div>
+    </.form_panel>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :form, :any, required: true
+  attr :title, :string, required: true
+  attr :submit_label, :string, required: true
+  attr :submit_disabled, :boolean, default: false
+  attr :close_event, :string, required: true
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  defp form_panel(assigns) do
+    ~H"""
     <div
-      id="billing-address-panel"
+      id={"#{@id}-panel"}
       class={[
         "absolute inset-y-0 right-0 z-20",
         "w-full lg:w-3/4 xl:w-96",
@@ -1041,55 +1074,22 @@ defmodule PortalWeb.Settings.Account do
     >
       <.form
         :if={@form}
-        id="billing-address-form"
+        id={"#{@id}-form"}
         for={@form}
-        phx-change="change_billing_address"
-        phx-submit="submit_billing_address"
-        as={:billing_address}
         class="flex flex-col h-full overflow-hidden"
+        {@rest}
       >
-        <Form.panel_header title="Billing address" close_event="close_billing_address" />
+        <Form.panel_header title={@title} close_event={@close_event} />
         <div class="flex-1 overflow-y-auto p-5 space-y-5">
-          <p class="text-sm text-body">
-            Add your company's billing address to manage your plan. We use it to work out
-            sales tax and show it on your invoices.
-          </p>
-          <Form.input
-            field={@form[:country]}
-            type="select"
-            label="Country"
-            prompt="Select your country"
-            options={Portal.Geo.all_country_options!()}
-            required
-          />
-          <Form.input
-            field={@form[:line1]}
-            label="Street address"
-            autocomplete="address-line1"
-            required
-          />
-          <Form.input
-            field={@form[:line2]}
-            label="Suite, unit or floor (optional)"
-            autocomplete="address-line2"
-          />
-          <Form.input field={@form[:city]} label="City" autocomplete="address-level2" required />
-          <div class="grid grid-cols-2 gap-3">
-            <Form.input
-              field={@form[:state]}
-              label="State or region"
-              autocomplete="address-level1"
-            />
-            <Form.input field={@form[:postal_code]} label="Postal code" autocomplete="postal-code" />
-          </div>
+          {render_slot(@inner_block)}
         </div>
 
         <Form.panel_footer>
-          <Form.panel_footer_button type="button" phx-click="close_billing_address">
+          <Form.panel_footer_button type="button" phx-click={@close_event}>
             Cancel
           </Form.panel_footer_button>
-          <Form.panel_footer_button type="submit" style="primary">
-            Save and continue
+          <Form.panel_footer_button type="submit" style="primary" disabled={@submit_disabled}>
+            {@submit_label}
           </Form.panel_footer_button>
         </Form.panel_footer>
       </.form>
@@ -1349,19 +1349,7 @@ defmodule PortalWeb.Settings.Account do
       socket.assigns.marketing_attribution
     )
 
-    case Billing.prepare_billing(socket.assigns.account, socket.assigns.subject) do
-      {:ok, account} ->
-        redirect_to_billing_portal(assign(socket, account: account))
-
-      {:error, :billing_address_required, account} ->
-        {:noreply,
-         socket
-         |> assign(account: account)
-         |> push_patch(to: ~p"/#{account}/settings/account/billing_address")}
-
-      {:error, reason} ->
-        billing_unavailable(socket, reason)
-    end
+    open_billing_portal(socket)
   end
 
   def handle_event("close_billing_address", _params, socket) do
@@ -1385,8 +1373,8 @@ defmodule PortalWeb.Settings.Account do
     %{account: account, subject: subject} = socket.assigns
 
     case Billing.update_billing_address(account, params, subject) do
-      {:ok, account} ->
-        redirect_to_billing_portal(assign(socket, account: account))
+      :ok ->
+        open_billing_portal(socket)
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_billing_address_form(socket, changeset)}
@@ -1599,12 +1587,19 @@ defmodule PortalWeb.Settings.Account do
     assign(socket, billing_address_form: to_form(changeset, as: :billing_address))
   end
 
-  defp redirect_to_billing_portal(socket) do
+  defp open_billing_portal(socket) do
     %{account: account, subject: subject} = socket.assigns
+    return_url = url(~p"/#{account}/settings/account")
 
-    case Billing.billing_portal_url(account, url(~p"/#{account}/settings/account"), subject) do
-      {:ok, billing_portal_url} ->
-        {:noreply, redirect(socket, external: billing_portal_url)}
+    with {:ok, account} <- Billing.prepare_billing(account, subject),
+         {:ok, billing_portal_url} <- Billing.billing_portal_url(account, return_url, subject) do
+      {:noreply, redirect(socket, external: billing_portal_url)}
+    else
+      {:error, :billing_address_required, account} ->
+        {:noreply,
+         socket
+         |> assign(account: account)
+         |> push_patch(to: ~p"/#{account}/settings/account/billing_address")}
 
       {:error, reason} ->
         billing_unavailable(socket, reason)

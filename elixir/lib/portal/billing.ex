@@ -948,10 +948,10 @@ defmodule Portal.Billing do
   end
 
   @doc """
-  Saves the billing address to Stripe and the account, then turns on automatic tax.
+  Saves the billing address to Stripe. `prepare_billing/2` copies it to the account.
   """
   @spec update_billing_address(Portal.Account.t(), map(), Authentication.Subject.t()) ::
-          {:ok, Portal.Account.t()} | {:error, Ecto.Changeset.t() | term()}
+          :ok | {:error, Ecto.Changeset.t() | term()}
   def update_billing_address(
         %Portal.Account{} = account,
         attrs,
@@ -963,20 +963,17 @@ defmodule Portal.Billing do
 
     with :ok <- authorize_billing(account, subject),
          {:ok, address} <- Ecto.Changeset.apply_action(changeset, :update),
-         {:ok, customer} <-
-           APIClient.update_customer_address(secret_key, customer_id, Map.from_struct(address)),
-         {:ok, account} <- store_billing_address(account, customer["address"]) do
-      enable_automatic_tax(account)
-    end
-    |> case do
-      {:error, :billing_address_required, _account} ->
-        {:error, unverified_address(changeset)}
-
+         {:ok, _customer} <-
+           APIClient.update_customer_address(secret_key, customer_id, Map.from_struct(address)) do
+      :ok
+    else
       {:error, {400, %{"error" => %{"code" => "customer_tax_location_invalid"}}}} ->
-        {:error, unverified_address(changeset)}
+        message = "could not be verified, check the full address"
+        changeset = Ecto.Changeset.add_error(changeset, :line1, message)
+        {:error, %{changeset | action: :update}}
 
-      result ->
-        result
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -1036,12 +1033,6 @@ defmodule Portal.Billing do
     else
       {:error, :unauthorized}
     end
-  end
-
-  defp unverified_address(changeset) do
-    changeset
-    |> Ecto.Changeset.add_error(:line1, "could not be verified, check the full address")
-    |> Map.put(:action, :update)
   end
 
   # Reads the account again under the lock that Stripe events of the customer take,

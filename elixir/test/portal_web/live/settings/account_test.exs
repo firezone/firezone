@@ -412,7 +412,7 @@ defmodule PortalWeb.Settings.AccountTest do
       Portal.Mocks.Stripe.stub(
         [
           {"GET", path, 200, customer},
-          {"POST", path, 200, Map.put(customer, "address", @billing_address)},
+          {"POST", path, 200, customer},
           {"POST", "/v1/subscriptions/sub_test", 200, %{}}
         ] ++ Portal.Mocks.Stripe.mock_create_billing_session_endpoint(account)
       )
@@ -432,9 +432,13 @@ defmodule PortalWeb.Settings.AccountTest do
       html = lv |> form("#billing-address-form", billing_address: incomplete) |> render_submit()
       assert html =~ "can&#39;t be blank"
 
+      stub_stripe(lv, account, @billing_address)
       lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
       {url, _flash} = assert_redirect(lv)
       assert url =~ "billing.stripe.com"
+
+      account = Portal.Repo.get!(Portal.Account, account.id)
+      assert account.metadata.stripe.billing_address.postal_code == "94607"
     end
 
     test "opens the portal directly when the address is complete", %{conn: conn, account: account} do
