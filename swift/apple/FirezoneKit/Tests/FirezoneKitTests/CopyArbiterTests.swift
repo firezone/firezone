@@ -73,16 +73,6 @@
       #expect(opened.decide(others: [12], at: 1, isOutdated: true) == .replace)
     }
 
-    @Test("a copy the user opened asks them to quit one of an older release")
-    func asksToQuitOlderCopy() {
-      let opened = Copy(pid: 10, expectsLaunchdCopy: true)
-
-      #expect(opened.decide(others: [5], at: 0, hasOlder: true) == .wait)
-      #expect(opened.decide(others: [5], at: 6, hasOlder: true) == .askToQuitOlder)
-      #expect(opened.decide(others: [], at: 7) == .wait)
-      #expect(opened.decide(others: [], at: 10) == .run)
-    }
-
     private final class Copy {
       private let launchedAt = ContinuousClock.now
       private var arbiter: CopyArbiter
@@ -94,11 +84,10 @@
       }
 
       func decide(
-        others: Set<pid_t>, at seconds: Double, hasOlder: Bool = false, isOutdated: Bool = false
+        others: Set<pid_t>, at seconds: Double, isOutdated: Bool = false
       ) -> CopyArbiter.Decision {
         arbiter.decide(
-          others: others, hasOlder: hasOlder, isOutdated: isOutdated,
-          now: launchedAt + .seconds(seconds))
+          others: others, isOutdated: isOutdated, now: launchedAt + .seconds(seconds))
       }
     }
   }
