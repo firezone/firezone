@@ -32,6 +32,13 @@ pub struct DeviceInfo {
     pub firebase_installation_id: Option<String>,
 }
 
+/// Whether a Gateway upgrades itself to new releases.
+#[derive(Debug, Clone, Copy)]
+pub enum AutoUpgrades {
+    Enabled,
+    Disabled,
+}
+
 #[derive(Clone)]
 pub struct LoginUrl<TFinish> {
     url: Url,
@@ -133,6 +140,7 @@ impl LoginUrl<PublicKeyParam> {
         device_id: String,
         device_serial: Option<String>,
         device_uuid: Option<String>,
+        auto_upgrades: AutoUpgrades,
     ) -> Result<Self, LoginUrlError<E>> {
         let external_id = if uuid::Uuid::from_str(&device_id).is_ok() {
             hex::encode(sha2::Sha256::digest(device_id))
@@ -140,7 +148,7 @@ impl LoginUrl<PublicKeyParam> {
             device_id
         };
 
-        let url = get_websocket_path(
+        let mut url = get_websocket_path(
             url.try_into().map_err(LoginUrlError::InvalidUrl)?,
             "gateway",
             Some("v4"),
@@ -155,6 +163,13 @@ impl LoginUrl<PublicKeyParam> {
                 ..Default::default()
             },
         )?;
+        url.query_pairs_mut().append_pair(
+            "auto_upgrade_enabled",
+            match auto_upgrades {
+                AutoUpgrades::Enabled => "true",
+                AutoUpgrades::Disabled => "false",
+            },
+        );
 
         let (host, port) = parse_host(&url)?;
 
@@ -544,6 +559,7 @@ mod tests {
             "some-id".to_owned(),
             Some("serial".to_owned()),
             Some("uuid".to_owned()),
+            AutoUpgrades::Enabled,
         )
         .unwrap();
         let url = login_url.to_url(PublicKeyParam([0; 32]));
@@ -556,6 +572,7 @@ mod tests {
                 (Cow::Borrowed("external_id"), Cow::Borrowed("some-id")),
                 (Cow::Borrowed("device_serial"), Cow::Borrowed("serial")),
                 (Cow::Borrowed("device_uuid"), Cow::Borrowed("uuid")),
+                (Cow::Borrowed("auto_upgrade_enabled"), Cow::Borrowed("true")),
                 (
                     Cow::Borrowed("public_key"),
                     Cow::Borrowed("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")

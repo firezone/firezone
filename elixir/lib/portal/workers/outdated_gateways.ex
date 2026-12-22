@@ -29,6 +29,7 @@ defmodule Portal.Workers.OutdatedGateways do
       incompatible_client_count = Database.count_incompatible_for(account, latest_version)
 
       all_online_gateways_for_account(account)
+      |> Enum.reject(& &1.auto_upgrade_enabled)
       |> Enum.filter(&Device.gateway_outdated?/1)
       |> send_notifications(account, incompatible_client_count)
     end)

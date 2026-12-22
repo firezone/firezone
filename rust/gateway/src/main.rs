@@ -246,6 +246,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         firezone_id,
         device_info::serial(),
         device_info::uuid(),
+        manage::auto_upgrades(),
     )
     .context("Failed to construct URL for logging into portal")?;
 
