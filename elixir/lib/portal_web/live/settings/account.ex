@@ -1097,7 +1097,7 @@ defmodule PortalWeb.Settings.Account do
       phx-change="change_billing_address"
       phx-submit="submit_billing_address"
     >
-      <Core.flash :if={@continue_to_portal} kind={:info_inline} class="mb-0!">
+      <Core.flash :if={@continue_to_portal} kind={:info_inline}>
         Your billing address is required to manage your Firezone plan.
       </Core.flash>
       <Form.input

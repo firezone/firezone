@@ -1045,7 +1045,7 @@ defmodule PortalWeb.Components.Form do
       >
         <.panel_header title={@title} close_event={@close_event} />
         <div class="flex-1 overflow-y-auto p-5 space-y-5">
-          <Core.flash :if={@form.errors[:base]} kind={:error_inline} class="mb-0!">
+          <Core.flash :if={@form.errors[:base]} kind={:error_inline}>
             {Core.translate_error(@form.errors[:base])}
           </Core.flash>
           {render_slot(@inner_block)}
