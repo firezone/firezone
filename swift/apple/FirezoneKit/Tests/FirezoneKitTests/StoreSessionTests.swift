@@ -153,6 +153,18 @@
       }
     }
 
+    @Test(
+      "a hidden app shows its menu bar icon if the tunnel is connected",
+      arguments: [("welcome", false), ("connected", true)])
+    func hiddenAppShowsItsIconIfConnected(scenario: String, isShown: Bool) async {
+      let store = Store.mock(scenario: .named(scenario))
+      store.isMenuBarIconShown = false
+
+      await store.start()
+
+      #expect(store.isMenuBarIconShown == isShown)
+    }
+
     @Test("an unreachable resource is reported by name")
     func anUnreachableResourceIsReported() async throws {
       let app = try await signedOut()
@@ -252,18 +264,6 @@
       #expect(toldTheTunnel)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
-    }
-
-    @Test(
-      "a hidden app shows its menu bar icon if the tunnel is connected",
-      arguments: [("welcome", false), ("connected", true)])
-    func hiddenAppShowsItsIconIfConnected(scenario: String, isShown: Bool) async {
-      let store = Store.mock(scenario: .named(scenario))
-      store.isMenuBarIconShown = false
-
-      await store.start()
-
-      #expect(store.isMenuBarIconShown == isShown)
     }
 
     private struct App {
