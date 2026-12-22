@@ -1079,6 +1079,12 @@ defmodule PortalWeb.LiveTableTest do
     end
   end
 
+  defmodule NameFilterQuery do
+    def filters do
+      [%Portal.Repo.Filter{name: :name, title: "Name", type: {:string, :websearch}}]
+    end
+  end
+
   describe "handle_live_tables_params/3" do
     setup do
       subject = subject_fixture()
@@ -1091,7 +1097,7 @@ defmodule PortalWeb.LiveTableTest do
         }
         |> put_uri_assigns("/actors")
         |> assign_live_table("table-id",
-          query_module: Actor.Query,
+          query_module: NameFilterQuery,
           sortable_fields: [
             {:actors, :name}
           ],
@@ -1149,6 +1155,24 @@ defmodule PortalWeb.LiveTableTest do
 
       handle_live_tables_params(socket, %{}, "/actors")
       refute_receive {:callback, _socket, _list_opts}
+    end
+
+    test "resets the page when a filter name is unknown", %{socket: socket} do
+      socket = %{socket | assigns: Map.put(socket.assigns, :flash, %{})}
+
+      # The name is not a literal atom anywhere, so no such atom exists.
+      socket =
+        handle_live_tables_params(
+          socket,
+          %{"table-id_filter" => %{"no_such_filter_name" => "foo"}},
+          "/actors"
+        )
+
+      assert socket.assigns.flash == %{
+               "error" => "The page was reset due to use of undefined pagination filter."
+             }
+
+      refute_received {:callback, _socket, _list_opts}
     end
 
     test "raises if the table params are invalid" do
