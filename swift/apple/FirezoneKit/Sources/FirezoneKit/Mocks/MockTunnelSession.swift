@@ -183,6 +183,13 @@
     )
   }
 
+  /// One VPN configuration, as `NETunnelProviderManager` represents it.
+  ///
+  /// macOS behaviour that no test checks against the real thing:
+  /// - Changes take effect as soon as they are made. The real manager needs a save for
+  ///   that, and a load replaces unsaved changes with what the system has.
+  /// - Saving and loading always succeed. The real calls fail when the user declines to add
+  ///   the configuration, or when another process changed it since the last load.
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {
     var isEnabled = true
@@ -191,38 +198,63 @@
     var tunnelSession: (any TunnelSessionProtocol)? { session }
     // Only the system would read this, to launch the extension; the mock never talks to
     // the system, so the shipped identifier serves as well as a derived one.
-    let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"
+    static let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"
+    var extensionBundleIdentifier: String { Self.extensionBundleIdentifier }
 
     let session: MockTunnelSession
+    private(set) var saveCount = 0
 
-    init(session: MockTunnelSession, configuration: Configuration) {
+    init(
+      session: MockTunnelSession = MockTunnelSession(status: .disconnected),
+      protocolConfiguration: NETunnelProviderProtocol
+    ) {
       self.session = session
-
-      let proto = NETunnelProviderProtocol()
-      proto.providerConfiguration = configuration.toProviderConfiguration()
-      proto.providerBundleIdentifier = extensionBundleIdentifier
-      proto.serverAddress = "Firezone"
-      protocolConfiguration = proto
+      self.protocolConfiguration = protocolConfiguration
     }
 
-    func saveToPreferences() async throws {}
+    convenience init(session: MockTunnelSession, configuration: Configuration) {
+      let proto = NETunnelProviderProtocol()
+      proto.providerConfiguration = configuration.toProviderConfiguration()
+      proto.providerBundleIdentifier = Self.extensionBundleIdentifier
+      proto.serverAddress = "Firezone"
+      self.init(session: session, protocolConfiguration: proto)
+    }
+
+    func saveToPreferences() async throws {
+      saveCount += 1
+    }
+
     func loadFromPreferences() async throws {}
   }
 
+  /// The VPN configurations the system has for the app.
+  ///
   /// Both factory methods hand back the same manager, so session identity survives a
   /// reload and `Store` can subscribe to one mock session for the life of the app.
+  ///
+  /// macOS behaviour that no test checks against the real thing:
+  /// - A created configuration is installed at once. The real one is only installed by its
+  ///   first save, after the user allowed it.
+  /// - Loading returns every configuration a test sets up, also one for another extension.
+  ///   The real call decides itself which configurations belong to the app.
   @MainActor
   final class MockTunnelProviderManagerFactory: TunnelProviderManagerFactory {
     private let manager: MockTunnelProviderManager
+    private let otherManagers: [MockTunnelProviderManager]
 
-    /// `installed` says whether a load finds the configuration before one is created.
-    init(manager: MockTunnelProviderManager, installed: Bool = true) {
+    /// `installed` says whether a load finds `manager` before one is created.
+    init(
+      manager: MockTunnelProviderManager,
+      otherManagers: [MockTunnelProviderManager] = [],
+      installed: Bool = true
+    ) {
       self.manager = manager
+      self.otherManagers = otherManagers
       manager.session.isConfigurationInstalled = installed
     }
 
     func loadAllFromPreferences() async throws -> [any TunnelProviderManager] {
-      manager.session.isConfigurationInstalled ? [manager] : []
+      (manager.session.isConfigurationInstalled ? [manager] : []) + otherManagers
     }
 
     func createManager() -> any TunnelProviderManager {
