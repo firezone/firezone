@@ -45,8 +45,6 @@ pub struct Eventloop {
     tun_device_manager: TunDeviceManager,
     resolver: TokioResolver,
 
-    /// Flow-log spool root.
-    flow_logs_dir: std::path::PathBuf,
     flow_log_uploader: flow_log_upload::Uploader,
 
     /// The `--flow-logs` flag.
@@ -93,7 +91,6 @@ impl Eventloop {
         tunnel: GatewayTunnel,
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
-        flow_logs_dir: std::path::PathBuf,
         flow_log_uploader: flow_log_upload::Uploader,
         local_flow_logs: bool,
         account_slug: account_slug::Cache,
@@ -120,7 +117,6 @@ impl Eventloop {
             tunnel: Some(tunnel),
             tun_device_manager,
             resolver: dns_resolver()?,
-            flow_logs_dir,
             flow_log_uploader,
             local_flow_logs,
             account_slug,
@@ -436,8 +432,11 @@ impl Eventloop {
                 let token = &msg.flow_logs_ingest_token;
 
                 if token.claims().uploads_enabled {
-                    match flow_log_writer::write_token(&self.flow_logs_dir, token.as_str())
-                        .context("Failed to persist flow-log ingest token")
+                    match flow_log_writer::write_token(
+                        self.flow_log_uploader.spool_root(),
+                        token.as_str(),
+                    )
+                    .context("Failed to persist flow-log ingest token")
                     {
                         Ok(()) => {}
                         Err(e)

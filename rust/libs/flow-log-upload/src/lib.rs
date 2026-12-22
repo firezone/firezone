@@ -126,6 +126,10 @@ enum Command {
 }
 
 impl Uploader {
+    pub fn spool_root(&self) -> &Path {
+        &self.spool_root
+    }
+
     /// Persists the portal's upload config into the spool root and wakes the uploader to apply it.
     ///
     /// An `interval_secs` of `0` means uploads are disabled: any persisted config is

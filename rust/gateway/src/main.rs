@@ -259,8 +259,7 @@ async fn try_main(cli: Cli) -> Result<()> {
         .map(|ip| ip.into())
         .collect::<BTreeSet<_>>();
 
-    let flow_log_uploader =
-        flow_log_upload::spawn(flow_logs_dir.clone(), Arc::new(tcp_socket_factory));
+    let flow_log_uploader = flow_log_upload::spawn(flow_logs_dir, Arc::new(tcp_socket_factory));
 
     let max_partition_time = cli
         .partition
@@ -309,7 +308,6 @@ async fn try_main(cli: Cli) -> Result<()> {
             tunnel,
             portal,
             tun_device_manager,
-            flow_logs_dir,
             flow_log_uploader,
             local_flow_logs,
             account_slug,

@@ -1031,7 +1031,6 @@ impl<'a> Handler<'a> {
             .with_additional_host_candidates(
                 self.advanced_settings.additional_host_candidates.clone(),
             )
-            .with_flow_logs_dir(known_dirs::flow_logs())
             .with_flow_log_uploader(self.flow_log_uploader.clone());
         let (connlib, event_stream) = client_shared::Session::connect(
             Arc::new(tcp_socket_factory),
