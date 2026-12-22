@@ -291,7 +291,9 @@ async fn connect_one(
             hyper::client::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
         builder.timer(hyper_util::rt::TokioTimer::default());
         builder.keep_alive_timeout(Duration::from_secs(1));
-        builder.keep_alive_while_idle(true);
+        // Wakes up the device (and its radio) for nothing otherwise.
+        // The first request after an idle period sends a PING right away, so a dead connection is still detected.
+        builder.keep_alive_while_idle(false);
         builder.keep_alive_interval(Some(Duration::from_secs(5)));
 
         let (sender, conn) = builder
@@ -327,7 +329,15 @@ async fn connect_one(
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::{
+        net::{IpAddr, Ipv4Addr},
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::{TcpListener, TcpStream},
+    };
 
     use super::*;
 
@@ -359,5 +369,82 @@ mod tests {
 
         assert!(response1.status().is_success());
         assert!(response2.status().is_success());
+    }
+
+    #[tokio::test]
+    async fn idle_connection_is_silent_and_detected_as_dead_on_next_request() {
+        let server = doh_test_server::DohTestServer::spawn(Ipv4Addr::LOCALHOST)
+            .await
+            .unwrap();
+        let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let proxy_port = proxy.local_addr().unwrap().port();
+        let server_port = server.url().port();
+        let from_client = Arc::new(AtomicUsize::new(0));
+        let blackhole = Arc::new(AtomicBool::new(false));
+
+        let _proxy = AbortOnDropHandle::new(tokio::spawn({
+            let from_client = from_client.clone();
+            let blackhole = blackhole.clone();
+
+            async move {
+                let (client, _) = proxy.accept().await.unwrap();
+                let server = TcpStream::connect((Ipv4Addr::LOCALHOST, server_port))
+                    .await
+                    .unwrap();
+                let (mut client_rx, mut client_tx) = client.into_split();
+                let (mut server_rx, mut server_tx) = server.into_split();
+
+                let upstream = async {
+                    let mut buf = [0; 4096];
+
+                    loop {
+                        let n = client_rx.read(&mut buf).await.unwrap();
+                        from_client.fetch_add(n, Ordering::Relaxed);
+
+                        if n == 0 {
+                            return;
+                        }
+                        if !blackhole.load(Ordering::Relaxed) {
+                            server_tx.write_all(&buf[..n]).await.unwrap();
+                        }
+                    }
+                };
+                let downstream = tokio::io::copy(&mut server_rx, &mut client_tx);
+
+                let _ = futures::future::join(upstream, downstream).await;
+            }
+        }));
+
+        let http_client = HttpClient::new(
+            "127.0.0.1".to_owned(),
+            proxy_port,
+            vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            TlsConfig::new(server.root_cert_store()),
+            Arc::new(socket_factory::tcp),
+        )
+        .await
+        .unwrap();
+        let request = || {
+            http::Request::get(format!("https://127.0.0.1:{proxy_port}/"))
+                .body(Bytes::new())
+                .unwrap()
+        };
+
+        http_client.send_request(request()).unwrap().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await; // Let the exchange settle.
+
+        let before_idle = from_client.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_eq!(from_client.load(Ordering::Relaxed), before_idle);
+
+        blackhole.store(true, Ordering::Relaxed);
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            http_client.send_request(request()).unwrap(),
+        )
+        .await
+        .expect("a dead connection should be detected quickly");
+        assert!(result.is_err());
+        assert!(http_client.is_closed());
     }
 }

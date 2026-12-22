@@ -29,7 +29,7 @@ webpki-roots = { workspace = true }
 dns-types = { workspace = true }
 doh-test-server = { workspace = true }
 futures = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 
 [lints]
 workspace = true
