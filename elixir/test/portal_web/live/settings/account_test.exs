@@ -425,7 +425,7 @@ defmodule PortalWeb.Settings.AccountTest do
       stub_stripe(lv, account, %{"country" => "US"})
 
       lv |> element("button", "Manage plan") |> render_click()
-      assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
       assert has_element?(lv, "#billing-address-form option[value='US'][selected]")
 
       incomplete = Map.put(@billing_address, "postal_code", "")
@@ -450,8 +450,43 @@ defmodule PortalWeb.Settings.AccountTest do
       assert url =~ "billing.stripe.com"
     end
 
-    test "is not available on the Enterprise plan", %{conn: conn, account: account} do
-      account = update_account(account, metadata: %{stripe: %{product_name: "Enterprise"}})
+    test "edits the address from the account page on any plan", %{conn: conn, account: account} do
+      for product_name <- ["Starter", "Enterprise"] do
+        account =
+          update_account(account,
+            metadata: %{stripe: %{product_name: product_name, billing_address: nil}}
+          )
+
+        {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+        stub_stripe(lv, account, @billing_address)
+        assert has_element?(lv, "#billing-details", "No billing address")
+
+        lv |> element("#edit-billing-address", "Add address") |> render_click()
+        assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
+
+        lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
+        assert_patch(lv, ~p"/#{account}/settings/account")
+        assert has_element?(lv, "#billing-details", "Oakland, CA 94607")
+        assert has_element?(lv, "#billing-details", "United States")
+        assert has_element?(lv, "#edit-billing-address", "Edit address")
+      end
+    end
+
+    test "shows an error when Stripe is unavailable", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Portal.Mocks.Stripe.stub([{"GET", path, 400, %{"error" => %{}}}])
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        lv |> element("button", "Manage plan") |> render_click()
+      end)
+
+      assert render(lv) =~ "Billing is temporarily unavailable"
+    end
+
+    test "is not available without billing", %{conn: conn, account: account} do
+      account = update_account(account, metadata: %{stripe: %{customer_id: nil}})
 
       assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
         live(conn, ~p"/#{account}/settings/account/billing_address")
@@ -707,8 +742,9 @@ defmodule PortalWeb.Settings.AccountTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/settings/account")
 
-      html = render_click(lv, "open_edit_account")
-      assert html =~ "Edit Account"
+      refute has_element?(lv, "#account-form")
+      render_click(lv, "open_edit_account")
+      assert has_element?(lv, "#account-form")
     end
 
     test "validates name length", %{conn: conn, account: account, actor: actor} do
@@ -743,8 +779,7 @@ defmodule PortalWeb.Settings.AccountTest do
 
       html = render(lv)
       assert html =~ new_name
-      # Panel slides back off-screen after save (translate-x-full = hidden)
-      assert html =~ "translate-x-full"
+      refute has_element?(lv, "#account-form")
     end
   end
 

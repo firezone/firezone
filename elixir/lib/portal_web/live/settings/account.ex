@@ -62,7 +62,8 @@ defmodule PortalWeb.Settings.Account do
         usage: if(connected?(socket), do: load_usage(account, socket.assigns.subject)),
         usage_panel: nil,
         swag_form: nil,
-        billing_address_form: nil
+        billing_address_form: nil,
+        continue_to_portal: false
       )
       |> Reauthentication.require_recent_sign_in(events: &sensitive_change?/3)
 
@@ -101,14 +102,16 @@ defmodule PortalWeb.Settings.Account do
     end
   end
 
-  def handle_params(_params, _uri, %{assigns: %{live_action: :billing_address}} = socket) do
-    %{account: account, billing_provisioned: provisioned, billing_plan_type: plan} =
-      socket.assigns
+  def handle_params(params, _uri, %{assigns: %{live_action: :billing_address}} = socket) do
+    if socket.assigns.billing_provisioned do
+      stripe = socket.assigns.account.metadata.stripe
+      changeset = BillingAddress.changeset(stripe.billing_address || %BillingAddress{}, %{})
 
-    if provisioned and plan != :enterprise do
-      address = account.metadata.stripe.billing_address || %BillingAddress{}
-      form = to_form(BillingAddress.changeset(address, %{}), as: :billing_address)
-      {:noreply, assign(socket, usage_panel: nil, swag_form: nil, billing_address_form: form)}
+      {:noreply,
+       socket
+       |> assign(usage_panel: nil, swag_form: nil)
+       |> assign(continue_to_portal: params["continue"] == "portal")
+       |> assign_billing_address_form(changeset)}
     else
       raise PortalWeb.LiveErrors.NotFoundError
     end
@@ -142,7 +145,7 @@ defmodule PortalWeb.Settings.Account do
       >
         <:actions>
           <Form.button phx-click="open_edit_account" size="xs">
-            <Core.icon name="ri-pencil-line" class="w-3 h-3" /> Edit
+            <Core.icon name="ri-pencil-line" class="w-3 h-3" /> Edit name and slug
           </Form.button>
         </:actions>
       </Navigation.settings_nav>
@@ -165,11 +168,7 @@ defmodule PortalWeb.Settings.Account do
               :if={@billing_provisioned}
               class="space-y-1.5 pt-2 border-t border-border"
             >
-              <dt class="text-[10px] text-subtle">Billing Email</dt>
-              <dd class="text-xs text-body font-medium">
-                {@account.metadata.stripe.billing_email}
-              </dd>
-              <dt class="text-[10px] text-subtle mt-4">Support Type</dt>
+              <dt class="text-[10px] text-subtle">Support Type</dt>
               <dd class="text-xs text-body capitalize font-medium">
                 {billing_support_label(@account.metadata.stripe.support_type)}
               </dd>
@@ -469,6 +468,30 @@ defmodule PortalWeb.Settings.Account do
             />
           </div>
 
+          <SettingsComponents.section
+            :if={@billing_provisioned}
+            id="billing-details"
+            title="Billing details"
+            class="mt-8 max-w-2xl"
+          >
+            <:actions>
+              <Form.button
+                id="edit-billing-address"
+                patch={~p"/#{@account}/settings/account/billing_address"}
+                size="xs"
+              >
+                {if(@account.metadata.stripe.billing_address, do: "Edit address", else: "Add address")}
+              </Form.button>
+            </:actions>
+            <Core.list>
+              <:item title="Legal name">{@account.legal_name}</:item>
+              <:item title="Billing email">{@account.metadata.stripe.billing_email}</:item>
+              <:item title="Billing address">
+                <.billing_address address={@account.metadata.stripe.billing_address} />
+              </:item>
+            </Core.list>
+          </SettingsComponents.section>
+
           <div :if={@data_residency_region != :on_prem} id="data-residency" class="mt-8 max-w-2xl">
             <h3 class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-4">
               Data Residency
@@ -579,15 +602,43 @@ defmodule PortalWeb.Settings.Account do
 
       <.swag_panel account={@account} form={@swag_form} />
 
-      <.billing_address_panel form={@billing_address_form} />
+      <.billing_address_panel
+        form={@billing_address_form}
+        continue_to_portal={@continue_to_portal}
+      />
 
       <.edit_account_panel
-        open={@edit_account_open}
-        form={@account_form}
+        form={if(@edit_account_open, do: @account_form)}
         account={@account}
         slug_changes_left={slug_changes_left(@slug_history)}
       />
     </div>
+    """
+  end
+
+  attr :address, :any, required: true
+
+  defp billing_address(%{address: nil} = assigns) do
+    ~H"""
+    <span class="text-subtle">No billing address</span>
+    """
+  end
+
+  defp billing_address(assigns) do
+    %{city: city, state: state, postal_code: postal_code, country: country} = assigns.address
+    region = join_present([state, postal_code], " ")
+
+    lines = [
+      assigns.address.line1,
+      assigns.address.line2,
+      join_present([city, region], ", "),
+      country && Portal.Geo.country_common_name!(country)
+    ]
+
+    assigns = assign(assigns, lines: Enum.filter(lines, &present?/1))
+
+    ~H"""
+    <span :for={line <- @lines} class="block">{line}</span>
     """
   end
 
@@ -851,7 +902,6 @@ defmodule PortalWeb.Settings.Account do
     """
   end
 
-  attr :open, :boolean, required: true
   attr :form, :any, required: true
   attr :account, :any, required: true
   attr :slug_changes_left, :integer, required: true
@@ -864,83 +914,60 @@ defmodule PortalWeb.Settings.Account do
       )
 
     ~H"""
-    <div class={[
-      "absolute inset-y-0 right-0 z-20",
-      "w-full lg:w-3/4 xl:w-96",
-      "flex flex-col bg-surface border-l border-border shadow-xl",
-      "transition-transform duration-200",
-      @open && "translate-x-0",
-      not @open && "translate-x-full"
-    ]}>
-      <div class="flex items-center justify-between px-5 py-4 border-b border-border">
-        <h2 class="text-sm font-semibold text-heading">Edit Account</h2>
-        <Form.icon_button icon="ri-close-line" title="Close (Esc)" phx-click="close_edit_account" />
+    <Form.form_panel
+      id="account"
+      form={@form}
+      title="Edit name and slug"
+      submit_label="Save"
+      submit_disabled={@form && not @form.source.valid?}
+      close_event="close_edit_account"
+      phx-change="change_account"
+      phx-submit="submit_account"
+    >
+      <Form.input
+        field={@form[:name]}
+        label="Account Name"
+        phx-debounce="300"
+      />
+      <div :if={not Account.slug_changes_enabled?(@account)}>
+        <Form.input field={@form[:slug]} type="readonly" label="Account Slug" />
+        <p id="slug-help" class="mt-2 text-xs text-subtle">
+          The slug is the first part of your portal URL and what users type to sign in.
+          Slug changes are available on the Team plan and higher.
+        </p>
       </div>
-
-      <.form
-        id="account-form"
-        for={@form}
-        phx-change="change_account"
-        phx-submit="submit_account"
-        as={:account}
-        class="flex flex-col flex-1 overflow-hidden"
-      >
-        <div class="flex-1 overflow-y-auto p-5 space-y-5">
-          <Form.input
-            field={@form[:name]}
-            label="Account Name"
-            phx-debounce="300"
-          />
-          <div :if={not Account.slug_changes_enabled?(@account)}>
-            <Form.input field={@form[:slug]} type="readonly" label="Account Slug" />
-            <p id="slug-help" class="mt-2 text-xs text-subtle">
-              The slug is the first part of your portal URL and what users type to sign in.
-              Slug changes are available on the Team plan and higher.
-            </p>
-          </div>
-          <div :if={Account.slug_changes_enabled?(@account)}>
-            <Form.input
-              field={@form[:slug]}
-              label="Account Slug"
-              phx-debounce="300"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <div id="slug-help" class="mt-2 space-y-1.5 text-xs text-subtle">
-              <p>
-                The slug is the first part of your portal URL and what users type to sign in.
-                Lowercase letters, numbers, and underscores only.
-              </p>
-              <p>
-                Old slugs keep working: links that use them redirect to the new slug,
-                and no other account can claim them. Your account ID
-                <span class="font-mono text-heading">{@account.id}</span>
-                always works in place of the slug.
-              </p>
-              <p>
-                You can pick up to {@slug_changes_per_window} new slugs every {@slug_change_window_days} days.
-                Switching back to a slug you used before does not count.
-                <span :if={@slug_changes_left > 0} class="text-heading">
-                  {@slug_changes_left} left.
-                </span>
-                <span :if={@slug_changes_left == 0} class="text-warning">
-                  None left right now.
-                </span>
-              </p>
-            </div>
-          </div>
+      <div :if={Account.slug_changes_enabled?(@account)}>
+        <Form.input
+          field={@form[:slug]}
+          label="Account Slug"
+          phx-debounce="300"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div id="slug-help" class="mt-2 space-y-1.5 text-xs text-subtle">
+          <p>
+            The slug is the first part of your portal URL and what users type to sign in.
+            Lowercase letters, numbers, and underscores only.
+          </p>
+          <p>
+            Old slugs keep working: links that use them redirect to the new slug,
+            and no other account can claim them. Your account ID
+            <span class="font-mono text-heading">{@account.id}</span>
+            always works in place of the slug.
+          </p>
+          <p>
+            You can pick up to {@slug_changes_per_window} new slugs every {@slug_change_window_days} days.
+            Switching back to a slug you used before does not count.
+            <span :if={@slug_changes_left > 0} class="text-heading">
+              {@slug_changes_left} left.
+            </span>
+            <span :if={@slug_changes_left == 0} class="text-warning">
+              None left right now.
+            </span>
+          </p>
         </div>
-
-        <Form.panel_footer>
-          <Form.panel_footer_button type="button" phx-click="close_edit_account">
-            Cancel
-          </Form.panel_footer_button>
-          <Form.panel_footer_button type="submit" style="primary" disabled={not @form.source.valid?}>
-            Save
-          </Form.panel_footer_button>
-        </Form.panel_footer>
-      </.form>
-    </div>
+      </div>
+    </Form.form_panel>
     """
   end
 
@@ -951,7 +978,7 @@ defmodule PortalWeb.Settings.Account do
     assigns = assign(assigns, shirt_sizes: @shirt_sizes)
 
     ~H"""
-    <.form_panel
+    <Form.form_panel
       id="swag"
       form={@form}
       title="Get Firezone swag"
@@ -997,26 +1024,26 @@ defmodule PortalWeb.Settings.Account do
         options={@shirt_sizes}
         required
       />
-    </.form_panel>
+    </Form.form_panel>
     """
   end
 
   attr :form, :any, default: nil
+  attr :continue_to_portal, :boolean, required: true
 
   defp billing_address_panel(assigns) do
     ~H"""
-    <.form_panel
+    <Form.form_panel
       id="billing-address"
       form={@form}
       title="Billing address"
-      submit_label="Save and continue"
+      submit_label={if(@continue_to_portal, do: "Save and continue", else: "Save")}
       close_event="close_billing_address"
       phx-change="change_billing_address"
       phx-submit="submit_billing_address"
     >
       <p class="text-sm text-body">
-        Add your company's billing address to manage your plan. We use it to work out
-        sales tax and show it on your invoices.
+        Your billing address is required to manage your Firezone plan.
       </p>
       <Form.input
         field={@form[:country]}
@@ -1046,54 +1073,7 @@ defmodule PortalWeb.Settings.Account do
         />
         <Form.input field={@form[:postal_code]} label="Postal code" autocomplete="postal-code" />
       </div>
-    </.form_panel>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :form, :any, required: true
-  attr :title, :string, required: true
-  attr :submit_label, :string, required: true
-  attr :submit_disabled, :boolean, default: false
-  attr :close_event, :string, required: true
-  attr :rest, :global
-  slot :inner_block, required: true
-
-  defp form_panel(assigns) do
-    ~H"""
-    <div
-      id={"#{@id}-panel"}
-      class={[
-        "absolute inset-y-0 right-0 z-20",
-        "w-full lg:w-3/4 xl:w-96",
-        "flex flex-col bg-surface border-l border-border shadow-xl",
-        "transition-transform duration-200",
-        @form && "translate-x-0",
-        is_nil(@form) && "translate-x-full"
-      ]}
-    >
-      <.form
-        :if={@form}
-        id={"#{@id}-form"}
-        for={@form}
-        class="flex flex-col h-full overflow-hidden"
-        {@rest}
-      >
-        <Form.panel_header title={@title} close_event={@close_event} />
-        <div class="flex-1 overflow-y-auto p-5 space-y-5">
-          {render_slot(@inner_block)}
-        </div>
-
-        <Form.panel_footer>
-          <Form.panel_footer_button type="button" phx-click={@close_event}>
-            Cancel
-          </Form.panel_footer_button>
-          <Form.panel_footer_button type="submit" style="primary" disabled={@submit_disabled}>
-            {@submit_label}
-          </Form.panel_footer_button>
-        </Form.panel_footer>
-      </.form>
-    </div>
+    </Form.form_panel>
     """
   end
 
@@ -1373,8 +1353,15 @@ defmodule PortalWeb.Settings.Account do
     %{account: account, subject: subject} = socket.assigns
 
     case Billing.update_billing_address(account, params, subject) do
-      :ok ->
-        open_billing_portal(socket)
+      {:ok, account} when socket.assigns.continue_to_portal ->
+        open_billing_portal(assign(socket, account: account))
+
+      {:ok, account} ->
+        {:noreply,
+         socket
+         |> assign(account: account)
+         |> put_flash(:success, "Billing address saved.")
+         |> push_patch(to: ~p"/#{account}/settings/account")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_billing_address_form(socket, changeset)}
@@ -1583,6 +1570,12 @@ defmodule PortalWeb.Settings.Account do
 
   defp region_transfer_enabled?(region), do: region != :on_prem
 
+  defp join_present(values, separator) do
+    values |> Enum.filter(&present?/1) |> Enum.join(separator)
+  end
+
+  defp present?(value), do: value not in [nil, ""]
+
   defp assign_billing_address_form(socket, changeset) do
     assign(socket, billing_address_form: to_form(changeset, as: :billing_address))
   end
@@ -1599,7 +1592,7 @@ defmodule PortalWeb.Settings.Account do
         {:noreply,
          socket
          |> assign(account: account)
-         |> push_patch(to: ~p"/#{account}/settings/account/billing_address")}
+         |> push_patch(to: ~p"/#{account}/settings/account/billing_address?continue=portal")}
 
       {:error, reason} ->
         billing_unavailable(socket, reason)
@@ -1613,7 +1606,7 @@ defmodule PortalWeb.Settings.Account do
     )
 
     {:noreply,
-     assign(socket, error: "Billing portal is temporarily unavailable, please try again later.")}
+     put_flash(socket, :error, "Billing is temporarily unavailable. Please try again later.")}
   end
 
   defp swag_changeset(params) do

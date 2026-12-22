@@ -948,10 +948,10 @@ defmodule Portal.Billing do
   end
 
   @doc """
-  Saves the billing address to Stripe. `prepare_billing/2` copies it to the account.
+  Saves the billing address to Stripe and the account.
   """
   @spec update_billing_address(Portal.Account.t(), map(), Authentication.Subject.t()) ::
-          :ok | {:error, Ecto.Changeset.t() | term()}
+          {:ok, Portal.Account.t()} | {:error, Ecto.Changeset.t() | term()}
   def update_billing_address(
         %Portal.Account{} = account,
         attrs,
@@ -963,9 +963,9 @@ defmodule Portal.Billing do
 
     with :ok <- authorize_billing(account, subject),
          {:ok, address} <- Ecto.Changeset.apply_action(changeset, :update),
-         {:ok, _customer} <-
+         {:ok, customer} <-
            APIClient.update_customer_address(secret_key, customer_id, Map.from_struct(address)) do
-      :ok
+      store_billing_address(account, customer["address"])
     else
       {:error, {400, %{"error" => %{"code" => "customer_tax_location_invalid"}}}} ->
         message = "could not be verified, check the full address"
