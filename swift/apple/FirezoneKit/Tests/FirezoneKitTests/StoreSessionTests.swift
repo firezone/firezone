@@ -35,8 +35,8 @@
       type: .dns
     )
 
-    @Test("signing in starts the tunnel with the token")
-    func signingInStartsTheTunnelWithTheToken() async throws {
+    @Test("signing in saves the token and starts the tunnel without it")
+    func signingInSavesTheTokenAndStartsTheTunnel() async throws {
       let app = try await signedOut()
 
       try await app.store.signIn(
@@ -44,8 +44,40 @@
 
       let start = try #require(app.tunnel.starts.last)
       #expect(start["authentication"] as? String == "tokenAndCertificate")
-      #expect(start["token"] as? String == Self.token)
+      #expect(start["token"] == nil)
+      #expect(try savedToken(app.tunnel)?.description == Self.token)
       try await waitUntil { app.store.vpnStatus == .connected }
+    }
+
+    @Test("connect on start starts the tunnel without a token of a signed-in user")
+    func connectOnStartStartsTheTunnelWithoutAToken() async throws {
+      // Set before the mock, which copies it into the VPN profile the store loads on start.
+      let configuration = Configuration(userDefaults: UserDefaults.makeTestDefaults())
+      configuration.connectOnStart = true
+      let store = Store.mock(scenario: .named("welcome"), configuration: configuration)
+
+      await store.start()
+
+      let tunnel = try #require(try store.manager().session() as? MockTunnelSession)
+      let start = try #require(tunnel.starts.last)
+      #expect(start["token"] == nil)
+      #expect(try savedToken(tunnel) == nil)
+      #expect(tunnel.status == .connected)
+    }
+
+    @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
+    func aTokenTheKeychainRefusesFailsTheSignIn() async throws {
+      let app = try await signedOut()
+      app.tunnel.keychain.failAdding(with: errSecNotAvailable)
+      let startsBefore = app.tunnel.starts.count
+
+      await #expect(throws: Token.SaveError.self) {
+        try await app.store.signIn(
+          token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      }
+
+      #expect(app.tunnel.starts.count == startsBefore)
+      #expect(app.store.configuration.signedInWith == nil)
     }
 
     @Test(
@@ -60,9 +92,7 @@
 
       try await app.store.signIn(token: Self.token, signInSettings: captured)
 
-      let start = try #require(app.tunnel.starts.last)
-      let settingsData = try #require(start["signInSettings"] as? Data)
-      #expect(try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == captured)
+      #expect(try savedToken(app.tunnel)?.signInSettings == captured)
       #expect(configuration.signedInWith == captured)
       #expect(configuration.signInSettings.apiURL == "wss://next.example.com")
       #expect(
@@ -262,8 +292,13 @@
         return false
       }
       #expect(toldTheTunnel)
+      #expect(try savedToken(app.tunnel) == nil)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
+    }
+
+    private func savedToken(_ tunnel: MockTunnelSession) throws -> Token? {
+      try Token.load(from: tunnel.tokenLocation)
     }
 
     private struct App {

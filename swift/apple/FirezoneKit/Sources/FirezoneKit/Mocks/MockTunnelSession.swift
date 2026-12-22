@@ -32,6 +32,11 @@
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
 
+    /// The keychain the app keeps the signed-in user's token in, for the provider to load.
+    let keychain = FakeKeychain()
+    nonisolated var tokenLocation: Token.Location {
+      .user(appGroup: "test.app-group", keychain: keychain)
+    }
     /// The options of every start, cycle starts included.
     private(set) var starts: [[String: Any]] = []
     private(set) var messages: [ProviderMessage] = []
