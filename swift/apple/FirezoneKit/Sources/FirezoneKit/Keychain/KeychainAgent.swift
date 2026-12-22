@@ -6,6 +6,7 @@
 
 #if os(macOS)
   import Foundation
+  import Security
   import SystemConfiguration
   import os
 
@@ -28,8 +29,10 @@
   /// that extend its app group, not the app group itself.
   private var machServiceName: String { "\(BundleHelper.appGroupId).network-extension" }
 
-  public enum KeychainAgentError: Error {
-    case noActiveSession
+  public enum KeychainAgentError: Error, Equatable {
+    case nobodyOnConsole
+    case noAgentConnected
+    case noAgentActive(connectedUserIDs: [uid_t])
     case userNotConnected
     case agentFailed
   }
@@ -47,6 +50,7 @@
       let listener = NSXPCListener(machServiceName: machServiceName)
       listener.setConnectionCodeSigningRequirement(Peer.keychainAgent.requirement)
       self.init(listener: listener)
+      Peer.tunnel.checkOwnSignature()
     }
 
     init(
@@ -143,14 +147,17 @@
       let deadline = ContinuousClock.now + .seconds(5)
       var agent = activeAgent()
       if agent == nil, !someoneIsOnConsole() {
-        throw KeychainAgentError.noActiveSession
+        throw KeychainAgentError.nobodyOnConsole
       }
       while agent == nil, ContinuousClock.now < deadline {
         Thread.sleep(forTimeInterval: 0.1)
         agent = activeAgent()
       }
-      guard let agent else { throw KeychainAgentError.noActiveSession }
-      return agent
+      if let agent { return agent }
+      let userIDs = state.withLockUnchecked { $0.agents.values.map(\.userID) }
+      throw userIDs.isEmpty
+        ? KeychainAgentError.noAgentConnected
+        : KeychainAgentError.noAgentActive(connectedUserIDs: userIDs)
     }
 
     /// Whether a user, rather than the login window or nobody, is on the console.
@@ -207,6 +214,8 @@
     private var connection: NSXPCConnection?
     private var retryDelay = initialRetryDelay
     private var isActive: Bool
+    /// Whether the last report failed, so that an outage is logged once and not on every retry.
+    private var isUnreachable = false
 
     public convenience init(isActive: Bool) {
       self.init(tokens: UserKeychainService(), isActive: isActive) {
@@ -215,6 +224,7 @@
         connection.setCodeSigningRequirement(Peer.tunnel.requirement)
         return connection
       }
+      Peer.keychainAgent.checkOwnSignature()
     }
 
     init(
@@ -265,7 +275,7 @@
       guard let connection, ObjectIdentifier(connection) == id else { return }
       self.connection = nil
       connection.invalidate()
-      Log.debug("Connection to the tunnel closed, reconnecting in \(retryDelay)")
+      if !isUnreachable { Log.debug("Connection to the tunnel closed, reconnecting") }
       let delay = retryDelay
       retryDelay = min(retryDelay * 2, .seconds(1))
       Task {
@@ -275,18 +285,31 @@
     }
 
     private func report(then done: @escaping @Sendable () -> Void = {}) {
+      let failed: @Sendable (any Error) -> Void = { [weak self] error in
+        Task { @MainActor in
+          self?.reportFailed(error)
+          done()
+        }
+      }
       guard
-        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ @Sendable _ in done() })
+        let tunnel = connection?.remoteObjectProxyWithErrorHandler(failed)
           as? any KeychainAgentXPC
       else { return done() }
       let active = isActive
       tunnel.setActive(active) { [weak self] in
         Task { @MainActor in
           self?.retryDelay = KeychainAgentClient.initialRetryDelay
+          self?.isUnreachable = false
           Log.info("Reported this login session as \(active ? "active" : "inactive")")
           done()
         }
       }
+    }
+
+    private func reportFailed(_ error: any Error) {
+      guard !isUnreachable else { return }
+      isUnreachable = true
+      Log.warning("Can't reach the tunnel, retrying until it answers: \(error)")
     }
   }
 
@@ -348,6 +371,25 @@
            certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists) and
           entitlement["com.apple.developer.team-identifier"] = "\(team)"))
         """
+    }
+
+    /// Logs an error if this process, being `self`, doesn't meet the requirement the other
+    /// side has for it. XPC drops such a connection without telling either side why.
+    func checkOwnSignature() {
+      Task.detached {
+        var code: SecCode?
+        var requirement: SecRequirement?
+        var status = SecCodeCopySelf([], &code)
+        if status == errSecSuccess {
+          status = SecRequirementCreateWithString(self.requirement as CFString, [], &requirement)
+        }
+        if status == errSecSuccess, let code {
+          status = SecCodeCheckValidity(code, [], requirement)
+        }
+        guard status != errSecSuccess else { return }
+        let reason = SecCopyErrorMessageString(status, nil) as String? ?? "unknown error"
+        Log.error("The \(self) does not meet its code signing requirement: \(reason) (\(status))")
+      }
     }
   }
 #endif
