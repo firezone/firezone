@@ -257,13 +257,13 @@ extension DeviceTrustValidationError {
         .store(in: &cancellables)
 
       while true {
-        checkCopies()
-        let isSettling = !isRunning && !isLaunchdCopy
-        try? await Task.sleep(for: isSettling ? .milliseconds(250) : .seconds(5))
+        let isSettled = checkCopies() == .run
+        try? await Task.sleep(for: isSettled ? .seconds(5) : .milliseconds(500))
       }
     }
 
-    private func checkCopies() {
+    @discardableResult
+    private func checkCopies() -> CopyArbiter.Decision? {
       let others = LaunchAgentManager.otherCopies()
       if !others.isEmpty { sawOtherCopy = true }
 
@@ -271,7 +271,7 @@ extension DeviceTrustValidationError {
         let decision = arbiter?.decide(
           others: others, hasOlder: LaunchAgentManager.hasCopyFromBeforeInstall(),
           isOutdated: LaunchAgentManager.isOutdated(), now: .now)
-      else { return }
+      else { return nil }
 
       switch decision {
       case .run where !isRunning:
@@ -291,6 +291,7 @@ extension DeviceTrustValidationError {
       case .run, .wait:
         break
       }
+      return decision
     }
 
     private func askToQuitOlderCopy() {
