@@ -14,7 +14,11 @@ struct FirezoneCLI: AsyncParsableCommand {
     commandName: "firezone",
     abstract: "Firezone CLI",
     version: versionString,
-    subcommands: [
+    subcommands: subcommands
+  )
+
+  private static var subcommands: [any ParsableCommand.Type] {
+    let subcommands: [any ParsableCommand.Type] = [
       Connect.self,
       Disconnect.self,
       SignOut.self,
@@ -24,7 +28,12 @@ struct FirezoneCLI: AsyncParsableCommand {
       HostCandidates.self,
       Extension.self,
     ]
-  )
+    #if DEBUG
+      return subcommands + [Probe.self]
+    #else
+      return subcommands
+    #endif
+  }
 
   @OptionGroup var global: GlobalOptions
 

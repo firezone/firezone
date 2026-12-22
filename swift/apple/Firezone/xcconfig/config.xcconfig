@@ -23,3 +23,6 @@ MARKETING_VERSION=1.5.26
 // Keep telemetry off unless an official release build explicitly opts in. This
 // also covers CI jobs that invoke `xcodebuild` directly instead of a release script.
 FIREZONE_NO_TELEMETRY = true
+
+// `ProbeTunnelProvider` records how macOS runs a tunnel, see `firezone probe`. Debug builds only.
+PACKET_TUNNEL_PROVIDER_CLASS = PacketTunnelProvider
