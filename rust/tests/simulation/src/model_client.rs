@@ -2,7 +2,6 @@ use super::{
     DeviceListing, DeviceListingQuery, QueryId,
     dns_records::DnsRecords,
     network::ExecMutScope,
-    probe::Remote,
     real_client::RealClient,
     resource::{
         CidrResource, DevicePoolResource, DnsResource, EditEffect, InternetResource, Resource,
@@ -96,18 +95,6 @@ pub struct ModelClient {
     #[debug(skip)]
     connection_resets: Vec<Timestamp>,
 
-    // TODO: Remove with classic ICE.
-    /// Per Gateway, the instants at which this client sent a packet on that
-    /// connection.
-    #[debug(skip)]
-    gateway_send_times: BTreeMap<GatewayId, BTreeSet<Timestamp>>,
-
-    // TODO: Remove with classic ICE.
-    /// Per peer Client, the instants at which this client sent a packet on that
-    /// connection.
-    #[debug(skip)]
-    client_send_times: BTreeMap<ClientId, BTreeSet<Timestamp>>,
-
     /// Per peer, the pools the portal authorised us to reach it through.
     #[debug(skip)]
     outbound_peer_authorizations: BTreeMap<ClientId, BTreeSet<ResourceId>>,
@@ -153,8 +140,6 @@ impl ModelClient {
             routes: Default::default(),
             gateways_by_site: Default::default(),
             connection_resets: Default::default(),
-            gateway_send_times: Default::default(),
-            client_send_times: Default::default(),
             outbound_peer_authorizations: Default::default(),
             inbound_peer_authorizations: Default::default(),
             rejected_inbound_peer_authorizations: Default::default(),
@@ -437,11 +422,6 @@ impl ModelClient {
         gateways: &BTreeSet<GatewayId>,
         now: Timestamp,
     ) {
-        // TODO: Remove with classic ICE.
-        for gateway in gateways {
-            self.gateway_send_times.remove(gateway);
-        }
-
         let affected = self
             .authorizations
             .iter()
@@ -480,14 +460,7 @@ impl ModelClient {
     ///
     /// Only the connection to that Gateway goes; the ICE state towards our peers, which
     /// `connection_resets` tracks, is untouched.
-    pub(crate) fn close_gateway_connection(
-        &mut self,
-        gateway: GatewayId,
-        resources: &BTreeSet<ResourceId>,
-    ) {
-        // TODO: Remove with classic ICE.
-        self.gateway_send_times.remove(&gateway);
-
+    pub(crate) fn close_gateway_connection(&mut self, resources: &BTreeSet<ResourceId>) {
         let affected = resources
             .iter()
             .copied()
@@ -506,14 +479,8 @@ impl ModelClient {
     }
 
     pub(crate) fn reset_connections(&mut self, now: Timestamp) {
-        // TODO: Remove with classic ICE: the reset instant and the send times only serve the loss windows.
+        // TODO: Remove with classic ICE: the reset instant only serves the loss window.
         self.connection_resets.push(now);
-
-        // A reset tears the connection down; a subsequent packet re-establishes it
-        // (buffered, then sent) rather than hitting a dead WireGuard session, so the
-        // idle history that drives the re-key tolerance must start fresh.
-        self.gateway_send_times.clear();
-        self.client_send_times.clear();
 
         self.authorizations.clear();
         self.dns_resource_resolutions.clear();
@@ -622,25 +589,6 @@ impl ModelClient {
         match dst {
             IpAddr::V4(_) => self.tunnel_ip4.into(),
             IpAddr::V6(_) => self.tunnel_ip6.into(),
-        }
-    }
-
-    // TODO: Remove with classic ICE, together with its callers.
-    pub(crate) fn note_sent(&mut self, remote: Option<Remote>, now: Timestamp) {
-        match remote {
-            Some(Remote::Gateway(gateway)) => {
-                self.gateway_send_times
-                    .entry(gateway)
-                    .or_default()
-                    .insert(now);
-            }
-            Some(Remote::Client(client)) => {
-                self.client_send_times
-                    .entry(client)
-                    .or_default()
-                    .insert(now);
-            }
-            None => {}
         }
     }
 
@@ -1404,32 +1352,6 @@ impl ModelClient {
 
     pub(crate) fn set_system_dns_resolvers(&mut self, servers: &[IpAddr]) {
         self.system_dns_resolvers = servers.to_vec();
-    }
-
-    // TODO: Remove with classic ICE.
-    pub(crate) fn last_packet_sent_to_gateway_before(
-        &self,
-        gateway: GatewayId,
-        at: Timestamp,
-    ) -> Option<Timestamp> {
-        self.gateway_send_times
-            .get(&gateway)?
-            .range(..at)
-            .next_back()
-            .copied()
-    }
-
-    // TODO: Remove with classic ICE.
-    pub(crate) fn last_packet_sent_to_client_before(
-        &self,
-        client: ClientId,
-        at: Timestamp,
-    ) -> Option<Timestamp> {
-        self.client_send_times
-            .get(&client)?
-            .range(..at)
-            .next_back()
-            .copied()
     }
 
     // TODO: Remove with classic ICE.
