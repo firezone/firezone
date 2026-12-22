@@ -38,6 +38,21 @@ defmodule PortalWeb.Logs.FlowLogsTest do
       refute html =~ "coming soon"
     end
 
+    test "shows a flash error when the URL has an unknown filter", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      conn = authorize_conn(conn, actor)
+
+      path =
+        ~p"/#{account}/logs/flow_logs?flow_logs_filter[search]=10.0.0.1&flow_logs_filter[no_such_filter_name]=foo"
+
+      assert {:ok, _lv, html} = conn |> live(path) |> follow_redirect(conn)
+
+      assert html =~ "The page was reset due to use of undefined pagination filter."
+    end
+
     test "shows only the last 24 hours unless a time window is chosen", %{
       conn: conn,
       account: account,
