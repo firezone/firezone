@@ -719,7 +719,8 @@ fn connect(
     let config = client_shared::SessionConfig::default()
         .with_internet_resource_active(is_internet_resource_active)
         .with_additional_host_candidates(additional_host_candidates)
-        .with_flow_logs_dir(flow_logs_dir);
+        .with_flow_logs_dir(flow_logs_dir)
+        .with_flow_log_uploader(uploader.clone());
     let (session, events) = client_shared::Session::connect(
         tcp_socket_factory,
         udp_socket_factory,

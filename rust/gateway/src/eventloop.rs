@@ -47,6 +47,7 @@ pub struct Eventloop {
 
     /// Flow-log spool root.
     flow_logs_dir: std::path::PathBuf,
+    flow_log_uploader: flow_log_upload::Uploader,
 
     /// The `--flow-logs` flag.
     local_flow_logs: bool,
@@ -93,6 +94,7 @@ impl Eventloop {
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
         flow_logs_dir: std::path::PathBuf,
+        flow_log_uploader: flow_log_upload::Uploader,
         local_flow_logs: bool,
         account_slug: account_slug::Cache,
         metrics_exporter: otel_metrics_export::Exporter,
@@ -119,6 +121,7 @@ impl Eventloop {
             tun_device_manager,
             resolver: dns_resolver()?,
             flow_logs_dir,
+            flow_log_uploader,
             local_flow_logs,
             account_slug,
             uptime,
@@ -529,13 +532,14 @@ impl Eventloop {
                     .state_mut()
                     .set_flow_logs_enabled(flow_logs.upload_enabled() || self.local_flow_logs);
 
-                match flow_log_upload::configure_uploads(
-                    &self.flow_logs_dir,
-                    &flow_logs.api_url,
-                    flow_logs.upload_interval_secs,
-                    flow_logs.upload_batch_size,
-                )
-                .context("Failed to persist flow-log upload config")
+                match self
+                    .flow_log_uploader
+                    .configure(
+                        &flow_logs.api_url,
+                        flow_logs.upload_interval_secs,
+                        flow_logs.upload_batch_size,
+                    )
+                    .context("Failed to persist flow-log upload config")
                 {
                     Ok(()) => {}
                     Err(e)

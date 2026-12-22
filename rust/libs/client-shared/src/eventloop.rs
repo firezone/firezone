@@ -62,6 +62,7 @@ pub struct Eventloop {
     /// Flow-log spool root; the reports themselves are spooled by the
     /// entrypoint's `flow_log_writer` layer.
     flow_logs_dir: Option<std::path::PathBuf>,
+    flow_log_uploader: Option<flow_log_upload::Uploader>,
 
     /// The `--flow-logs` flag: keeps flow tracking on even when the portal has
     /// uploads disabled.
@@ -183,6 +184,7 @@ impl Eventloop {
             dns_servers,
             additional_host_candidates,
             flow_logs_dir,
+            flow_log_uploader,
             local_flow_logs,
         } = config;
         let (portal_event_tx, portal_event_rx) = mpsc::channel(128);
@@ -220,6 +222,7 @@ impl Eventloop {
             tunnel: Some(tunnel),
             resolver_bypass,
             flow_logs_dir,
+            flow_log_uploader,
             local_flow_logs,
             uptime,
             metrics_exporter,
@@ -669,14 +672,14 @@ impl Eventloop {
                         || self.local_flow_logs,
                 );
 
-                if let Some(spool_root) = &self.flow_logs_dir {
-                    match flow_log_upload::configure_uploads(
-                        spool_root,
-                        &flow_logs.api_url,
-                        flow_logs.upload_interval_secs,
-                        flow_logs.upload_batch_size,
-                    )
-                    .context("Failed to persist flow-log upload config")
+                if let Some(uploader) = &self.flow_log_uploader {
+                    match uploader
+                        .configure(
+                            &flow_logs.api_url,
+                            flow_logs.upload_interval_secs,
+                            flow_logs.upload_batch_size,
+                        )
+                        .context("Failed to persist flow-log upload config")
                     {
                         Ok(()) => {}
                         Err(e)

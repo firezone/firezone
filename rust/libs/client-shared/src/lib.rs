@@ -285,6 +285,7 @@ pub struct SessionConfig {
     pub(crate) dns_servers: Vec<IpAddr>,
     pub(crate) additional_host_candidates: Vec<IpAddr>,
     pub(crate) flow_logs_dir: Option<PathBuf>,
+    pub(crate) flow_log_uploader: Option<flow_log_upload::Uploader>,
     pub(crate) local_flow_logs: bool,
 }
 
@@ -306,6 +307,11 @@ impl SessionConfig {
 
     pub fn with_flow_logs_dir(mut self, dir: Option<PathBuf>) -> Self {
         self.flow_logs_dir = dir;
+        self
+    }
+
+    pub fn with_flow_log_uploader(mut self, uploader: Option<flow_log_upload::Uploader>) -> Self {
+        self.flow_log_uploader = uploader;
         self
     }
 
