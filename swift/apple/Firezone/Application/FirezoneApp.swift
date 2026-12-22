@@ -190,6 +190,7 @@ extension DeviceTrustValidationError {
     /// Whether another copy was there at launch or since. Usually the user opened it, and
     /// expects to see this one take its place.
     private var sawOtherCopy = false
+    private var olderCopyAlert: NSAlert?
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -215,6 +216,7 @@ extension DeviceTrustValidationError {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
       guard isRunning else {
         sawOtherCopy = true
+        if LaunchAgentManager.hasCopyFromBeforeInstall() { askToQuitOlderCopy() }
         return false
       }
       guard let store, !store.isMenuBarIconShown else { return true }
@@ -267,7 +269,8 @@ extension DeviceTrustValidationError {
 
       guard
         let decision = arbiter?.decide(
-          others: others, isOutdated: LaunchAgentManager.isOutdated(), now: .now)
+          others: others, hasOlder: LaunchAgentManager.hasCopyFromBeforeInstall(),
+          isOutdated: LaunchAgentManager.isOutdated(), now: .now)
       else { return }
 
       switch decision {
@@ -283,8 +286,30 @@ extension DeviceTrustValidationError {
         exitKeepingTunnel("Leaving it to the copies with pid \(others)")
       case .replace:
         exitKeepingTunnel("The app on disk has another version")
+      case .askToQuitOlder:
+        askToQuitOlderCopy()
       case .run, .wait:
         break
+      }
+    }
+
+    private func askToQuitOlderCopy() {
+      guard olderCopyAlert == nil else { return }
+
+      Log.info("Asking the user to quit an older version of Firezone")
+      let alert = NSAlert()
+      alert.messageText = "An older version of Firezone is still running"
+      alert.informativeText = "Quit it from the menu bar to start the new version."
+      alert.alertStyle = .warning
+      alert.addButton(withTitle: "OK")
+      olderCopyAlert = alert
+
+      Task {
+        _ = await MacOSAlert.show(alert)
+        olderCopyAlert = nil
+        if !LaunchAgentManager.isLaunchdCopy, LaunchAgentManager.hasCopyFromBeforeInstall() {
+          exitKeepingTunnel("An older version is still running")
+        }
       }
     }
 
@@ -292,6 +317,7 @@ extension DeviceTrustValidationError {
       guard let store else { return }
 
       isRunning = true
+      if let window = olderCopyAlert?.window { window.sheetParent?.endSheet(window) }
       Telemetry.start()
       AppView.subscribeToGlobalEvents(store: store)
       Task { await store.start() }

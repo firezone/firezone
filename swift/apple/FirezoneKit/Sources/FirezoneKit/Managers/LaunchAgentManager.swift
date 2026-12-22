@@ -68,6 +68,25 @@
         .subtracting([getpid()])
     }
 
+    /// Whether another copy was started before the app on disk was installed.
+    ///
+    /// Such a copy soon exits by itself, unless its release is too old to know that it should.
+    /// The date the installer last touched the executable can't come from the package, unlike
+    /// its creation and modification dates.
+    @MainActor
+    public static func hasCopyFromBeforeInstall() -> Bool {
+      guard let executable = Bundle.main.executableURL,
+        let installedAt = try? executable.resourceValues(forKeys: [.attributeModificationDateKey])
+          .attributeModificationDate
+      else { return false }
+
+      return otherCopies().contains { pid in
+        guard let launchedAt = NSRunningApplication(processIdentifier: pid)?.launchDate
+        else { return false }
+        return launchedAt < installedAt
+      }
+    }
+
     /// Whether the app on disk has another build version than this process.
     ///
     /// An installer may be writing the file, so one that can't be read is no change.
@@ -86,7 +105,8 @@
   ///
   /// The launchd copy stays, and waits until it is alone. A copy the user opened exits once
   /// another has been there for a moment. The one with the highest pid takes longer, so one
-  /// of several is left even without a launchd copy.
+  /// of several is left even without a launchd copy. A copy of an older release never exits
+  /// for another one, so the user has to quit it.
   public struct CopyArbiter {
     public enum Decision: Equatable {
       case run, wait
@@ -94,6 +114,8 @@
       case yield
       /// Exit in favour of the version on disk.
       case replace
+      /// Ask the user to quit the copy of an older release.
+      case askToQuitOlder
     }
 
     private let isLaunchdCopy: Bool
@@ -112,7 +134,7 @@
     }
 
     public mutating func decide(
-      others: Set<pid_t>, isOutdated: Bool, now: ContinuousClock.Instant
+      others: Set<pid_t>, hasOlder: Bool, isOutdated: Bool, now: ContinuousClock.Instant
     ) -> Decision {
       if others != self.others {
         self.others = others
@@ -125,6 +147,8 @@
         return expectsLaunchdCopy && elapsed < .seconds(3) ? .wait : .run
       }
       if isLaunchdCopy { return .wait }
+      // A copy that knows to make way for the version on disk checks for it every 5 s.
+      if hasOlder { return elapsed < .seconds(6) ? .wait : .askToQuitOlder }
 
       let hasHighestPID = others.allSatisfy { $0 < pid }
       return elapsed < .seconds(hasHighestPID ? 2 : 1) ? .wait : .yield
