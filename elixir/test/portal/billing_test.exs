@@ -1185,7 +1185,7 @@ defmodule Portal.BillingTest do
     end
   end
 
-  describe "prepare_billing/2 and update_billing_address/3" do
+  describe "prepare_billing/2 and billing details" do
     @address %{
       "line1" => "1 Main St",
       "line2" => nil,
@@ -1314,6 +1314,32 @@ defmodule Portal.BillingTest do
       assert "could not be verified, check the full address" in errors_on(changeset).line1
     end
 
+    test "saves the billing email to Stripe and the account", ctx do
+      customer = %{"email" => "billing@example.com"}
+      stub_billing(ctx.account, @address, customer: {200, customer})
+      attrs = %{"billing_email" => " billing@example.com "}
+
+      assert {:ok, account} = Portal.Billing.update_billing_email(ctx.account, attrs, ctx.subject)
+      assert account.metadata.stripe.billing_email == "billing@example.com"
+      assert account.metadata.stripe.product_name == "Starter"
+
+      customer_path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      assert_received {"POST", ^customer_path, ^customer}
+    end
+
+    test "rejects an invalid billing email", ctx do
+      stub_billing(ctx.account, @address)
+
+      for email <- ["", "not-an-email"] do
+        attrs = %{"billing_email" => email}
+
+        assert {:error, %Ecto.Changeset{}} =
+                 Portal.Billing.update_billing_email(ctx.account, attrs, ctx.subject)
+      end
+
+      refute_received {"POST", _path, _params}
+    end
+
     test "rejects subjects that cannot manage billing", ctx do
       subject = %{ctx.subject | actor: %{ctx.subject.actor | type: :account_user}}
 
@@ -1321,6 +1347,11 @@ defmodule Portal.BillingTest do
 
       assert {:error, :unauthorized} =
                Portal.Billing.update_billing_address(ctx.account, @address, subject)
+
+      attrs = %{"billing_email" => "billing@example.com"}
+
+      assert {:error, :unauthorized} =
+               Portal.Billing.update_billing_email(ctx.account, attrs, subject)
     end
   end
 

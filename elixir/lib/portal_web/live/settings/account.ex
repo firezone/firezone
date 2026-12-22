@@ -63,6 +63,7 @@ defmodule PortalWeb.Settings.Account do
         usage_panel: nil,
         swag_form: nil,
         billing_address_form: nil,
+        billing_email_form: nil,
         continue_to_portal: false
       )
       |> Reauthentication.require_recent_sign_in(events: &sensitive_change?/3)
@@ -102,23 +103,32 @@ defmodule PortalWeb.Settings.Account do
     end
   end
 
-  def handle_params(params, _uri, %{assigns: %{live_action: :billing_address}} = socket) do
-    if socket.assigns.billing_provisioned do
-      stripe = socket.assigns.account.metadata.stripe
-      changeset = BillingAddress.changeset(stripe.billing_address || %BillingAddress{}, %{})
+  def handle_params(params, _uri, %{assigns: %{live_action: action}} = socket)
+      when action in [:billing_address, :billing_email] do
+    %{account: account, billing_provisioned: provisioned, billing_plan_type: plan} =
+      socket.assigns
 
-      {:noreply,
-       socket
-       |> assign(usage_panel: nil, swag_form: nil)
-       |> assign(continue_to_portal: params["continue"] == "portal")
-       |> assign_billing_address_form(changeset)}
+    if provisioned and plan != :enterprise do
+      socket = close_panels(socket)
+      stripe = account.metadata.stripe
+
+      case action do
+        :billing_address ->
+          changeset = BillingAddress.changeset(stripe.billing_address || %BillingAddress{}, %{})
+          socket = assign(socket, continue_to_portal: params["continue"] == "portal")
+          {:noreply, assign_billing_address_form(socket, changeset)}
+
+        :billing_email ->
+          changeset = change(stripe)
+          {:noreply, assign_billing_email_form(socket, changeset)}
+      end
     else
       raise PortalWeb.LiveErrors.NotFoundError
     end
   end
 
   def handle_params(_params, _uri, socket) do
-    {:noreply, assign(socket, usage_panel: nil, swag_form: nil, billing_address_form: nil)}
+    {:noreply, close_panels(socket)}
   end
 
   # The static render shows a skeleton instead, so usage is only counted once,
@@ -145,7 +155,7 @@ defmodule PortalWeb.Settings.Account do
       >
         <:actions>
           <Form.button phx-click="open_edit_account" size="xs">
-            <Core.icon name="ri-pencil-line" class="w-3 h-3" /> Edit name and slug
+            <Core.icon name="ri-pencil-line" class="w-3 h-3" /> Edit
           </Form.button>
         </:actions>
       </Navigation.settings_nav>
@@ -168,7 +178,24 @@ defmodule PortalWeb.Settings.Account do
               :if={@billing_provisioned}
               class="space-y-1.5 pt-2 border-t border-border"
             >
-              <dt class="text-[10px] text-subtle">Support Type</dt>
+              <.billing_detail
+                label="Billing Email"
+                edit_path={
+                  @billing_plan_type != :enterprise && ~p"/#{@account}/settings/account/billing_email"
+                }
+              >
+                {@account.metadata.stripe.billing_email || "Not set"}
+              </.billing_detail>
+              <.billing_detail
+                label="Billing Address"
+                edit_path={
+                  @billing_plan_type != :enterprise &&
+                    ~p"/#{@account}/settings/account/billing_address"
+                }
+              >
+                <.billing_address address={@account.metadata.stripe.billing_address} />
+              </.billing_detail>
+              <dt class="text-[10px] text-subtle mt-4">Support Type</dt>
               <dd class="text-xs text-body capitalize font-medium">
                 {billing_support_label(@account.metadata.stripe.support_type)}
               </dd>
@@ -468,30 +495,6 @@ defmodule PortalWeb.Settings.Account do
             />
           </div>
 
-          <SettingsComponents.section
-            :if={@billing_provisioned}
-            id="billing-details"
-            title="Billing details"
-            class="mt-8 max-w-2xl"
-          >
-            <:actions>
-              <Form.button
-                id="edit-billing-address"
-                patch={~p"/#{@account}/settings/account/billing_address"}
-                size="xs"
-              >
-                {if(@account.metadata.stripe.billing_address, do: "Edit address", else: "Add address")}
-              </Form.button>
-            </:actions>
-            <Core.list>
-              <:item title="Legal name">{@account.legal_name}</:item>
-              <:item title="Billing email">{@account.metadata.stripe.billing_email}</:item>
-              <:item title="Billing address">
-                <.billing_address address={@account.metadata.stripe.billing_address} />
-              </:item>
-            </Core.list>
-          </SettingsComponents.section>
-
           <div :if={@data_residency_region != :on_prem} id="data-residency" class="mt-8 max-w-2xl">
             <h3 class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-4">
               Data Residency
@@ -602,6 +605,8 @@ defmodule PortalWeb.Settings.Account do
 
       <.swag_panel account={@account} form={@swag_form} />
 
+      <.billing_email_panel form={@billing_email_form} />
+
       <.billing_address_panel
         form={@billing_address_form}
         continue_to_portal={@continue_to_portal}
@@ -616,11 +621,32 @@ defmodule PortalWeb.Settings.Account do
     """
   end
 
+  attr :label, :string, required: true
+  attr :edit_path, :any, required: true, doc: "No edit button is shown when this is false"
+  slot :inner_block, required: true
+
+  defp billing_detail(assigns) do
+    ~H"""
+    <dt class="text-[10px] text-subtle not-first:mt-4">{@label}</dt>
+    <dd class="flex items-start justify-between gap-2 text-xs text-body font-medium">
+      <div class="min-w-0 break-words">{render_slot(@inner_block)}</div>
+      <Form.icon_button
+        :if={@edit_path}
+        icon="ri-pencil-line"
+        title={"Edit #{String.downcase(@label)}"}
+        size="xs"
+        class="shrink-0"
+        phx-click={JS.patch(@edit_path)}
+      />
+    </dd>
+    """
+  end
+
   attr :address, :any, required: true
 
   defp billing_address(%{address: nil} = assigns) do
     ~H"""
-    <span class="text-subtle">No billing address</span>
+    Not set
     """
   end
 
@@ -917,7 +943,7 @@ defmodule PortalWeb.Settings.Account do
     <Form.form_panel
       id="account"
       form={@form}
-      title="Edit name and slug"
+      title="Edit Account"
       submit_label="Save"
       submit_disabled={@form && not @form.source.valid?}
       close_event="close_edit_account"
@@ -1029,6 +1055,32 @@ defmodule PortalWeb.Settings.Account do
   end
 
   attr :form, :any, default: nil
+
+  defp billing_email_panel(assigns) do
+    ~H"""
+    <Form.form_panel
+      id="billing-email"
+      form={@form}
+      title="Billing email"
+      submit_label="Save"
+      close_event="close_billing_panel"
+      phx-change="change_billing_email"
+      phx-submit="submit_billing_email"
+    >
+      <p class="text-sm text-body">Invoices and receipts are sent to this address.</p>
+      <Form.input
+        field={@form[:billing_email]}
+        type="email"
+        label="Billing email"
+        autocomplete="email"
+        phx-debounce="300"
+        required
+      />
+    </Form.form_panel>
+    """
+  end
+
+  attr :form, :any, default: nil
   attr :continue_to_portal, :boolean, required: true
 
   defp billing_address_panel(assigns) do
@@ -1038,7 +1090,7 @@ defmodule PortalWeb.Settings.Account do
       form={@form}
       title="Billing address"
       submit_label={if(@continue_to_portal, do: "Save and continue", else: "Save")}
-      close_event="close_billing_address"
+      close_event="close_billing_panel"
       phx-change="change_billing_address"
       phx-submit="submit_billing_address"
     >
@@ -1332,7 +1384,7 @@ defmodule PortalWeb.Settings.Account do
     open_billing_portal(socket)
   end
 
-  def handle_event("close_billing_address", _params, socket) do
+  def handle_event("close_billing_panel", _params, socket) do
     {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/account")}
   end
 
@@ -1357,11 +1409,7 @@ defmodule PortalWeb.Settings.Account do
         open_billing_portal(assign(socket, account: account))
 
       {:ok, account} ->
-        {:noreply,
-         socket
-         |> assign(account: account)
-         |> put_flash(:success, "Billing address saved.")
-         |> push_patch(to: ~p"/#{account}/settings/account")}
+        billing_saved(socket, account, "Billing address updated.")
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_billing_address_form(socket, changeset)}
@@ -1371,8 +1419,36 @@ defmodule PortalWeb.Settings.Account do
     end
   end
 
+  def handle_event(
+        "change_billing_email",
+        %{"billing_email" => params},
+        %{assigns: %{billing_email_form: %{}}} = socket
+      ) do
+    changeset = params |> Billing.billing_email_changeset() |> Map.put(:action, :validate)
+    {:noreply, assign_billing_email_form(socket, changeset)}
+  end
+
+  def handle_event(
+        "submit_billing_email",
+        %{"billing_email" => params},
+        %{assigns: %{billing_email_form: %{}}} = socket
+      ) do
+    %{account: account, subject: subject} = socket.assigns
+
+    case Billing.update_billing_email(account, params, subject) do
+      {:ok, account} ->
+        billing_saved(socket, account, "Billing email updated.")
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign_billing_email_form(socket, changeset)}
+
+      {:error, reason} ->
+        billing_unavailable(socket, reason)
+    end
+  end
+
   def handle_event(event, _params, socket)
-      when event in ["change_billing_address", "submit_billing_address"] do
+      when event in ~w[change_billing_address submit_billing_address change_billing_email submit_billing_email] do
     {:noreply, socket}
   end
 
@@ -1575,6 +1651,27 @@ defmodule PortalWeb.Settings.Account do
   end
 
   defp present?(value), do: value not in [nil, ""]
+
+  defp close_panels(socket) do
+    assign(socket,
+      usage_panel: nil,
+      swag_form: nil,
+      billing_address_form: nil,
+      billing_email_form: nil
+    )
+  end
+
+  defp assign_billing_email_form(socket, changeset) do
+    assign(socket, billing_email_form: to_form(changeset, as: :billing_email))
+  end
+
+  defp billing_saved(socket, account, message) do
+    {:noreply,
+     socket
+     |> assign(account: account)
+     |> put_flash(:success, message)
+     |> push_patch(to: ~p"/#{account}/settings/account")}
+  end
 
   defp assign_billing_address_form(socket, changeset) do
     assign(socket, billing_address_form: to_form(changeset, as: :billing_address))

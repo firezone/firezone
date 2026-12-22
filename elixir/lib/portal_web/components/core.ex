@@ -434,12 +434,14 @@ defmodule PortalWeb.Components.Core do
 
   def list(assigns) do
     ~H"""
-    <dl class="divide-y divide-border">
-      <div :for={item <- @item} class="flex gap-4 py-2 text-xs sm:gap-8">
-        <dt class="w-1/4 flex-none text-subtle">{item.title}</dt>
-        <dd class="min-w-0 break-words text-body font-medium">{render_slot(item)}</dd>
-      </div>
-    </dl>
+    <div class="mt-14">
+      <dl class="-my-4 divide-y divide-border">
+        <div :for={item <- @item} class="flex gap-4 py-4 text-sm leading-6 sm:gap-8">
+          <dt class="w-1/4 flex-none text-subtle">{item.title}</dt>
+          <dd class="text-body font-medium">{render_slot(item)}</dd>
+        </div>
+      </dl>
+    </div>
     """
   end
 

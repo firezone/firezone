@@ -450,25 +450,53 @@ defmodule PortalWeb.Settings.AccountTest do
       assert url =~ "billing.stripe.com"
     end
 
-    test "edits the address from the account page on any plan", %{conn: conn, account: account} do
-      for product_name <- ["Starter", "Enterprise"] do
-        account =
-          update_account(account,
-            metadata: %{stripe: %{product_name: product_name, billing_address: nil}}
-          )
+    test "edits the address from the plan card", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
 
-        {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
-        stub_stripe(lv, account, @billing_address)
-        assert has_element?(lv, "#billing-details", "No billing address")
+      lv |> element("button[title='Edit billing address']") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
 
-        lv |> element("#edit-billing-address", "Add address") |> render_click()
-        assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
+      lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
+      assert_patch(lv, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "Oakland, CA 94607")
+      assert has_element?(lv, "dd", "United States of America")
+    end
 
-        lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
-        assert_patch(lv, ~p"/#{account}/settings/account")
-        assert has_element?(lv, "#billing-details", "Oakland, CA 94607")
-        assert has_element?(lv, "#billing-details", "United States")
-        assert has_element?(lv, "#edit-billing-address", "Edit address")
+    test "edits the billing email from the plan card", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Portal.Mocks.Stripe.stub([{"POST", path, 200, %{"email" => "new@example.com"}}])
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+
+      lv |> element("button[title='Edit billing email']") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_email")
+
+      form = form(lv, "#billing-email-form", billing_email: %{billing_email: "nope"})
+      assert render_change(form) =~ "is an invalid email address"
+
+      lv
+      |> form("#billing-email-form", billing_email: %{billing_email: "new@example.com"})
+      |> render_submit()
+
+      assert_patch(lv, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "new@example.com")
+    end
+
+    test "is read-only on the Enterprise plan", %{conn: conn, account: account} do
+      account =
+        update_account(account,
+          metadata: %{stripe: %{product_name: "Enterprise", billing_address: @billing_address}}
+        )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "Oakland, CA 94607")
+      refute has_element?(lv, "button[title^='Edit billing']")
+
+      for path <- ["billing_address", "billing_email"] do
+        assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
+          live(conn, "/#{account.slug}/settings/account/#{path}")
+        end
       end
     end
 

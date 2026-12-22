@@ -24,6 +24,11 @@ defmodule Portal.Billing.Stripe.APIClient do
     request(api_token, :post, "customers/#{customer_id}", body)
   end
 
+  def update_customer_email(api_token, customer_id, email) do
+    body = URI.encode_query(%{"email" => email}, :www_form)
+    request(api_token, :post, "customers/#{customer_id}", body)
+  end
+
   # Stripe rejects the update when it cannot find a tax location for the address.
   def update_customer_address(api_token, customer_id, address) do
     body =

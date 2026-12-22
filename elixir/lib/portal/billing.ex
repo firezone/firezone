@@ -938,7 +938,7 @@ defmodule Portal.Billing do
     with :ok <- authorize_billing(account, subject),
          {:ok, customer} <-
            APIClient.fetch_customer(secret_key, account.metadata.stripe.customer_id),
-         {:ok, account} <- store_billing_address(account, customer["address"]) do
+         {:ok, account} <- store_billing_details(account, %{billing_address: customer["address"]}) do
       if billing_address_changeset(customer["address"] || %{}).valid? do
         enable_automatic_tax(account)
       else
@@ -965,7 +965,7 @@ defmodule Portal.Billing do
          {:ok, address} <- Ecto.Changeset.apply_action(changeset, :update),
          {:ok, customer} <-
            APIClient.update_customer_address(secret_key, customer_id, Map.from_struct(address)) do
-      store_billing_address(account, customer["address"])
+      store_billing_details(account, %{billing_address: customer["address"]})
     else
       {:error, {400, %{"error" => %{"code" => "customer_tax_location_invalid"}}}} ->
         message = "could not be verified, check the full address"
@@ -997,6 +997,35 @@ defmodule Portal.Billing do
     |> validate_length(:state, max: 100)
     |> validate_length(:postal_code, max: 20)
     |> validate_inclusion(:country, Portal.Geo.all_country_codes!())
+  end
+
+  @doc """
+  Saves the billing email to Stripe and the account.
+  """
+  @spec update_billing_email(Portal.Account.t(), map(), Authentication.Subject.t()) ::
+          {:ok, Portal.Account.t()} | {:error, Ecto.Changeset.t() | term()}
+  def update_billing_email(
+        %Portal.Account{} = account,
+        attrs,
+        %Authentication.Subject{} = subject
+      ) do
+    secret_key = fetch_config!(:secret_key)
+    customer_id = account.metadata.stripe.customer_id
+    changeset = billing_email_changeset(attrs)
+
+    with :ok <- authorize_billing(account, subject),
+         {:ok, %{billing_email: email}} <- Ecto.Changeset.apply_action(changeset, :update),
+         {:ok, customer} <- APIClient.update_customer_email(secret_key, customer_id, email) do
+      store_billing_details(account, %{billing_email: customer["email"]})
+    end
+  end
+
+  def billing_email_changeset(attrs) do
+    %Portal.Account.Metadata.Stripe{}
+    |> Ecto.Changeset.cast(attrs, [:billing_email])
+    |> Portal.Changeset.trim_change(:billing_email)
+    |> Ecto.Changeset.validate_required([:billing_email])
+    |> Portal.Changeset.validate_email(:billing_email)
   end
 
   def billing_portal_url(
@@ -1037,13 +1066,13 @@ defmodule Portal.Billing do
 
   # Reads the account again under the lock that Stripe events of the customer take,
   # because an update writes all of its metadata.
-  defp store_billing_address(account, address) do
+  defp store_billing_details(account, attrs) do
     EventHandler.with_current_account(account.metadata.stripe.customer_id, fn
       nil ->
         {:error, :account_not_found}
 
       current ->
-        Database.update_billing_address(current, address)
+        Database.update_billing_details(current, attrs)
     end)
   end
 
@@ -1115,9 +1144,9 @@ defmodule Portal.Billing do
       |> Safe.update()
     end
 
-    def update_billing_address(%Account{} = account, address) do
+    def update_billing_details(%Account{} = account, attrs) do
       account
-      |> cast(%{metadata: %{stripe: %{billing_address: address}}}, [])
+      |> cast(%{metadata: %{stripe: attrs}}, [])
       |> cast_embed(:metadata)
       |> update()
     end

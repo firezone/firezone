@@ -29,34 +29,4 @@ defmodule PortalWeb.Settings.Components do
     </div>
     """
   end
-
-  @doc """
-  A titled block of a settings page, with optional actions beside the title.
-
-  ## Examples
-
-      <SettingsComponents.section id="billing-details" title="Billing details">
-        <:actions><Form.button size="xs">Edit</Form.button></:actions>
-        ...
-      </SettingsComponents.section>
-  """
-  attr :id, :string, default: nil
-  attr :title, :string, required: true
-  attr :class, :any, default: nil
-  slot :actions
-  slot :inner_block, required: true
-
-  def section(assigns) do
-    ~H"""
-    <section id={@id} class={@class}>
-      <div class="flex items-center justify-between gap-4 mb-3">
-        <h3 class="text-[10px] font-semibold tracking-widest uppercase text-subtle">{@title}</h3>
-        <div :if={@actions != []} class="flex items-center gap-2 shrink-0">
-          {render_slot(@actions)}
-        </div>
-      </div>
-      {render_slot(@inner_block)}
-    </section>
-    """
-  end
 end

@@ -1030,9 +1030,9 @@ defmodule PortalWeb.Components.Form do
       class={[
         "absolute inset-y-0 right-0 z-20",
         "w-full lg:w-3/4 xl:w-96",
-        "flex flex-col bg-surface border-l border-border shadow-xl",
+        "flex flex-col bg-surface border-l border-border",
         "transition-transform duration-200",
-        @form && "translate-x-0",
+        @form && "translate-x-0 shadow-xl",
         is_nil(@form) && "translate-x-full"
       ]}
     >
