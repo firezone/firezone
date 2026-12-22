@@ -211,6 +211,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   #if os(macOS)
     private typealias TokenSource = TokenResolver.Source
 
+    private var usesMachineToken: Bool { tokenSource == .machine }
+
     private func loadToken() -> (Token, TokenSource)? { tokenResolver.resolve() }
 
     private func deleteToken(from source: TokenSource, rejected: Bool) {
@@ -220,6 +222,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
   #if os(iOS)
     private typealias TokenSource = Token.Location
+
+    private var usesMachineToken: Bool { false }
 
     private func loadToken() -> (Token, TokenSource)? {
       do {
@@ -405,8 +409,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
           return
         }
 
+        let usesMachineToken = self.usesMachineToken
         Task { @Sendable in
-          let updates = await adapter.pollUpdates(request)
+          let updates = await adapter.pollUpdates(request, usesMachineToken: usesMachineToken)
           completionHandler?(updates)
         }
       case .getStatus:

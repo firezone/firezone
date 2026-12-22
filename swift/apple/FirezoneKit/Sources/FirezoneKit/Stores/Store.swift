@@ -23,6 +23,9 @@ public final class Store: ObservableObject {
   /// The actor the portal named in `init`, `nil` until it arrives.
   @Published private(set) var actorName: String?
 
+  /// Whether the running tunnel uses the token of the machine rather than of this user.
+  private(set) var usesMachineToken = false
+
   /// The client certificate the settings screen can display.
   @Published private(set) var deviceTrustCertificateSummary: DeviceTrustCertificateSummary?
   @Published private(set) var favorites: Favorites
@@ -700,6 +703,17 @@ public final class Store: ObservableObject {
     self.decision = try await sessionNotification.askUserForNotificationPermissions()
   }
 
+  /// Stops the tunnel because the app quits. One on the machine's token isn't this user's
+  /// to stop, for example when they log out.
+  public func stopOnTermination() {
+    guard !usesMachineToken else {
+      Log.info("Leaving the tunnel up, it uses the machine token")
+      return
+    }
+
+    requestStop()
+  }
+
   public func requestStop() {
     // No manager or no session is no tunnel, which is where stopping was headed anyway.
     guard let session = try? manager().session() else { return }
@@ -938,6 +952,7 @@ public final class Store: ObservableObject {
     resourceList = ResourceList.loading
     tunnelStateHash = Data()
     actorName = nil
+    usesMachineToken = false
     Log.setStreamingActive(false)
   }
 
@@ -991,6 +1006,7 @@ public final class Store: ObservableObject {
 
       tunnelStateHash = stateHash
       Log.setStreamingActive(state.isLogStreamingActive)
+      usesMachineToken = state.usesMachineToken
 
       if let resources = state.resources {
         resourceList = ResourceList.loaded(resources)

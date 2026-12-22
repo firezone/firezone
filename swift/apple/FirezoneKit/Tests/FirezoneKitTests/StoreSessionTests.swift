@@ -180,6 +180,24 @@
       }
     }
 
+    @Test("quitting stops the user's tunnel but not one on the machine token")
+    func quittingLeavesTheMachinesTunnelUp() async throws {
+      let app = try await signedOut()
+      app.tunnel.usesMachineToken = true
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await waitUntil { app.store.usesMachineToken }
+
+      app.store.stopOnTermination()
+      #expect(app.tunnel.status == .connected)
+
+      app.tunnel.usesMachineToken = false
+      try await waitUntil { !app.store.usesMachineToken }
+
+      app.store.stopOnTermination()
+      #expect(app.tunnel.status == .disconnected)
+    }
+
     @Test("a new log filter reaches the tunnel")
     func aNewLogFilterReachesTheTunnel() async throws {
       let app = try await signedOut()
