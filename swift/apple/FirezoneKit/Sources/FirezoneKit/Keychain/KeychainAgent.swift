@@ -276,7 +276,7 @@
 
     private func report(then done: @escaping @Sendable () -> Void = {}) {
       guard
-        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ _ in done() })
+        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ @Sendable _ in done() })
           as? any KeychainAgentXPC
       else { return done() }
       let active = isActive
@@ -331,8 +331,8 @@
     }
   }
 
-  // Both processes use the team-prefixed macOS app group as the service name.
-  // The App Store re-signs builds with Apple's Mac App Store application certificate.
+  // The App Store and TestFlight re-sign builds with certificates of their own, marked by the
+  // fields 6.1.9 and 6.1.25.1. Those don't name our team, so the entitlement has to.
   private enum Peer {
     case keychainAgent, tunnel
 
@@ -345,7 +345,8 @@
       return """
         anchor apple generic and identifier "\(identifier)" and
         (certificate leaf[subject.OU] = "\(team)" or
-         (certificate leaf[field.1.2.840.113635.100.6.1.9] exists and
+         ((certificate leaf[field.1.2.840.113635.100.6.1.9] exists or
+           certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists) and
           entitlement["com.apple.developer.team-identifier"] = "\(team)"))
         """
     }
