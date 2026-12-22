@@ -454,7 +454,7 @@ defmodule PortalWeb.Settings.AccountTest do
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
       stub_stripe(lv, account, @billing_address)
 
-      lv |> element("button[title='Edit billing address']") |> render_click()
+      lv |> element("a[title='Edit billing address']") |> render_click()
       assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
 
       lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
@@ -469,7 +469,7 @@ defmodule PortalWeb.Settings.AccountTest do
       Portal.Mocks.Stripe.stub([{"POST", path, 200, %{"email" => "new@example.com"}}])
       Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
 
-      lv |> element("button[title='Edit billing email']") |> render_click()
+      lv |> element("a[title='Edit billing email']") |> render_click()
       assert_patch(lv, ~p"/#{account}/settings/account/billing_email")
 
       form = form(lv, "#billing-email-form", billing_email: %{billing_email: "nope"})
@@ -483,6 +483,35 @@ defmodule PortalWeb.Settings.AccountTest do
       assert has_element?(lv, "dd", "new@example.com")
     end
 
+    test "shows Stripe errors in the form", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account/billing_email")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+      form = form(lv, "#billing-email-form", billing_email: %{billing_email: "new@example.com"})
+
+      Portal.Mocks.Stripe.stub([{"POST", path, 400, %{"error" => %{"param" => "email"}}}])
+      assert render_submit(form) =~ "is not a valid email address"
+
+      Portal.Mocks.Stripe.stub([{"POST", path, 400, %{"error" => %{}}}])
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert render_submit(form) =~ "Your changes could not be saved."
+      end)
+
+      assert has_element?(lv, "#billing-email-form input[value='new@example.com']")
+    end
+
+    test "explains the address only on the way to the portal", %{conn: conn, account: account} do
+      path = ~p"/#{account}/settings/account/billing_address"
+      message = "Your billing address is required to manage your Firezone plan."
+
+      {:ok, _lv, html} = live(conn, path)
+      refute html =~ message
+
+      {:ok, _lv, html} = live(conn, path <> "?continue=portal")
+      assert html =~ message
+    end
+
     test "is read-only on the Enterprise plan", %{conn: conn, account: account} do
       account =
         update_account(account,
@@ -491,7 +520,7 @@ defmodule PortalWeb.Settings.AccountTest do
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
       assert has_element?(lv, "dd", "Oakland, CA 94607")
-      refute has_element?(lv, "button[title^='Edit billing']")
+      refute has_element?(lv, "a[title^='Edit billing']")
 
       for path <- ["billing_address", "billing_email"] do
         assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->

@@ -628,16 +628,19 @@ defmodule PortalWeb.Settings.Account do
   defp billing_detail(assigns) do
     ~H"""
     <dt class="text-[10px] text-subtle not-first:mt-4">{@label}</dt>
-    <dd class="flex items-start justify-between gap-2 text-xs text-body font-medium">
+    <dd class="flex items-center justify-between gap-2 text-xs text-body font-medium">
       <div class="min-w-0 break-words">{render_slot(@inner_block)}</div>
-      <Form.icon_button
+      <Form.button
         :if={@edit_path}
-        icon="ri-pencil-line"
-        title={"Edit #{String.downcase(@label)}"}
+        patch={@edit_path}
         size="xs"
+        icon="ri-pencil-line"
         class="shrink-0"
-        phx-click={JS.patch(@edit_path)}
-      />
+        title={"Edit #{String.downcase(@label)}"}
+        aria-label={"Edit #{String.downcase(@label)}"}
+      >
+        Edit
+      </Form.button>
     </dd>
     """
   end
@@ -1094,9 +1097,9 @@ defmodule PortalWeb.Settings.Account do
       phx-change="change_billing_address"
       phx-submit="submit_billing_address"
     >
-      <p class="text-sm text-body">
+      <Core.flash :if={@continue_to_portal} kind={:info_inline} class="mb-0!">
         Your billing address is required to manage your Firezone plan.
-      </p>
+      </Core.flash>
       <Form.input
         field={@form[:country]}
         type="select"
@@ -1697,7 +1700,7 @@ defmodule PortalWeb.Settings.Account do
   end
 
   defp billing_unavailable(socket, reason) do
-    Logger.error("Failed to open the billing portal",
+    Logger.error("Billing request failed",
       reason: inspect(reason),
       account_id: socket.assigns.account.id
     )
