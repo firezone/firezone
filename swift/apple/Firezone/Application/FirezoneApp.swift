@@ -224,11 +224,23 @@ extension DeviceTrustValidationError {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-      // Stopping is a request rather than an operation to wait on, so there is
-      // nothing left for the app to defer its termination for once it is made.
-      store?.requestStop()
+      // launchd starts its copy again unless the session ends, for example after the App
+      // Store quit it for an update, so the tunnel stays up for that one.
+      if !LaunchAgentManager.isLaunchdCopy || isSessionEnding {
+        // Stopping is a request rather than an operation to wait on, so there is
+        // nothing left for the app to defer its termination for once it is made.
+        store?.requestStop()
+      }
 
       return .terminateNow
+    }
+
+    /// Whether macOS asks the app to quit because of a logout, restart or shutdown.
+    private var isSessionEnding: Bool {
+      let event = NSAppleEventManager.shared().currentAppleEvent
+      let reason = event?.attributeDescriptor(forKeyword: kAEQuitReason)?.typeCodeValue
+      Log.info("Asked to quit, reason: 0x\(String(reason ?? 0, radix: 16))")
+      return [kAEReallyLogOut, kAERestart, kAEShutDown].contains(reason)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
