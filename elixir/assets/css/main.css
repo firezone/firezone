@@ -256,12 +256,44 @@ html {
   opacity: 0.6;
 }
 
+/* Fills the line in the brand color once the browser is verified. */
+.packet-tunnel::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: calc(50% - 0.5px);
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--brand) 25%,
+    var(--brand) 75%,
+    transparent
+  );
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+[data-turnstile-status="verified"] .packet-tunnel::after {
+  transform: scaleX(1);
+  transition: transform 0.5s ease-out;
+}
+
+[data-turnstile-status="verified"] .packet-tunnel-packets {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.3s ease-out,
+    visibility 0.3s;
+}
+
 .packet-tunnel-mark {
   position: absolute;
   top: 0;
   left: 50%;
   height: 100%;
   padding-inline: 0.375rem;
+  z-index: 1;
   transform: translateX(-50%);
   background: var(--surface);
 }
@@ -312,6 +344,10 @@ html {
 @media (prefers-reduced-motion: reduce) {
   .packet-tunnel-packet {
     display: none;
+  }
+
+  [data-turnstile-status="verified"] .packet-tunnel::after {
+    transition: none;
   }
 }
 

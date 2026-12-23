@@ -32,7 +32,9 @@ export const Turnstile = {
     this.removed = false;
     this.target = this.el.querySelector("[data-turnstile-widget]");
     this.errorEl = this.el.querySelector("[data-turnstile-error]");
-    this.pendingEl = this.el.querySelector("[data-turnstile-pending]");
+    this.statusEl = this.el.querySelector("[data-turnstile-status]");
+    this.verifyingEl = this.el.querySelector("[data-turnstile-verifying]");
+    this.verifiedEl = this.el.querySelector("[data-turnstile-verified]");
     this.fill("");
 
     this.handleEvent("turnstile:reset", () => {
@@ -74,8 +76,15 @@ export const Turnstile = {
 
   fill(token) {
     this.ready = token !== "";
-    this.pendingEl.hidden = this.ready;
-    if (this.ready) this.errorEl.hidden = true;
+    this.statusEl.dataset.turnstileStatus = this.ready
+      ? "verified"
+      : "verifying";
+    this.verifyingEl.hidden = this.ready;
+    this.verifiedEl.hidden = !this.ready;
+    if (this.ready) {
+      this.statusEl.hidden = false;
+      this.errorEl.hidden = true;
+    }
 
     document
       .querySelectorAll("input[data-turnstile-token]")
@@ -86,7 +95,7 @@ export const Turnstile = {
 
   fail() {
     this.fill("");
-    this.pendingEl.hidden = true;
+    this.statusEl.hidden = true;
     this.errorEl.hidden = false;
   },
 
