@@ -13,6 +13,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private var adapter: Adapter?
   /// Where the token of the running session came from.
   private var tokenSource: TokenSource?
+  #if os(macOS)
+    private var logoutObserver: LogoutObserver?
+  #endif
   /// Task for consuming commands from Adapter. Uses CancellableTask for RAII cleanup.
   private var commandConsumerTask: CancellableTask?
 
@@ -190,6 +193,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       Log.log("Provider command consumer finished")
     }
 
+    #if os(macOS)
+      if case .user(let userID) = source { stopOnLogout(of: userID) }
+    #endif
+
     // Start the adapter asynchronously. The Task only captures Sendable values:
     // - adapter: actor (Sendable)
     // - completionHandler: @Sendable
@@ -217,6 +224,18 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func deleteToken(from source: TokenSource, rejected: Bool) {
       tokenResolver.delete(from: source, rejected: rejected)
+    }
+
+    /// Ends the user's access to Resources with their login session.
+    private func stopOnLogout(of userID: uid_t) {
+      logoutObserver = LogoutObserver(userID: userID) { [weak self] in
+        Log.info("uid \(userID) logged out, stopping their tunnel")
+        self?.logoutObserver = nil
+        self?.cancelTunnelWithError(nil)
+      }
+      if logoutObserver == nil {
+        Log.warning("Can't tell when uid \(userID) logs out, their tunnel will stay up")
+      }
     }
   #endif
 
@@ -283,6 +302,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     Log.log("stopTunnel: Reason: \(Self.describe(reason))")
 
     logCleanupTask = nil
+    #if os(macOS)
+      logoutObserver = nil
+    #endif
 
     // Cancel command consumer - CancellableTask handles cancellation on deinit
     commandConsumerTask = nil
