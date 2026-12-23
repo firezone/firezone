@@ -107,7 +107,7 @@ defmodule PortalWeb.SignUp do
         real_ip: PortalWeb.Authentication.real_ip(socket)
       )
 
-    {:ok, socket, temporary_assigns: [form: %Phoenix.HTML.Form{}]}
+    {:ok, Turnstile.await_token(socket), temporary_assigns: [form: %Phoenix.HTML.Form{}]}
   end
 
   def handle_params(_params, _uri, %{assigns: %{live_action: :pending}} = socket) do
@@ -251,6 +251,7 @@ defmodule PortalWeb.SignUp do
       :if={@step == :choose}
       form={@form}
       turnstile_error={@turnstile_error}
+      turnstile_ready?={@turnstile_ready?}
       query_params={@query_params}
       website_attribution={@website_attribution}
     />
@@ -278,6 +279,7 @@ defmodule PortalWeb.SignUp do
 
   attr :form, :any, required: true
   attr :turnstile_error, :string, default: nil
+  attr :turnstile_ready?, :boolean, required: true
   attr :query_params, :map, required: true
   attr :website_attribution, :map, default: nil
 
@@ -292,7 +294,7 @@ defmodule PortalWeb.SignUp do
     <div id="sign-up-options" role="group" aria-label="Sign up options" class="flex flex-col gap-2">
       <.form for={%{}} id="google-sign-up" action={~p"/sign_up/google"} method="post">
         <Turnstile.token_input id="google-turnstile-token" />
-        <button type="submit" class={option_button_style()}>
+        <button type="submit" disabled={not @turnstile_ready?} class={option_button_style()}>
           <Core.provider_icon provider="google" size="md" />
           <span class="flex-1 text-left">Continue with <strong>Google</strong></span>
           <.option_arrow />
@@ -301,7 +303,7 @@ defmodule PortalWeb.SignUp do
 
       <.form for={%{}} id="github-sign-up" action={~p"/sign_up/github"} method="post">
         <Turnstile.token_input id="github-turnstile-token" />
-        <button type="submit" class={option_button_style()}>
+        <button type="submit" disabled={not @turnstile_ready?} class={option_button_style()}>
           <Core.provider_icon provider="github" size="md" />
           <span class="flex-1 text-left">Continue with <strong>GitHub</strong></span>
           <.option_arrow />
@@ -311,6 +313,7 @@ defmodule PortalWeb.SignUp do
       <button
         id="email-sign-up-toggle"
         type="button"
+        disabled={not @turnstile_ready?}
         aria-controls="email-link-form"
         aria-expanded={to_string(email_form_open?(@form, @turnstile_error))}
         phx-click={
@@ -347,8 +350,9 @@ defmodule PortalWeb.SignUp do
           </div>
           <button
             type="submit"
+            disabled={not @turnstile_ready?}
             phx-disable-with="Sending..."
-            class="shrink-0 px-4 py-2 rounded border border-transparent text-sm font-semibold bg-brand text-white hover:bg-brand-dark transition-colors"
+            class="shrink-0 px-4 py-2 rounded border border-transparent text-sm font-semibold bg-brand text-white hover:bg-brand-dark transition-colors disabled:opacity-60 disabled:pointer-events-none"
           >
             Continue
           </button>
@@ -831,7 +835,7 @@ defmodule PortalWeb.SignUp do
 
   # Matches the provider buttons on the account sign-in page.
   defp option_button_style do
-    "w-full flex items-center gap-3 px-4 py-3 rounded border-2 border-border bg-surface hover:border-brand hover:shadow-sm aria-expanded:border-brand aria-expanded:bg-brand-muted transition-all duration-150 group text-sm font-medium text-heading"
+    "w-full flex items-center gap-3 px-4 py-3 rounded border-2 border-border bg-surface hover:border-brand hover:shadow-sm aria-expanded:border-brand aria-expanded:bg-brand-muted transition-all duration-150 group text-sm font-medium text-heading disabled:opacity-60 disabled:pointer-events-none"
   end
 
   defp option_arrow(assigns) do
@@ -1030,6 +1034,10 @@ defmodule PortalWeb.SignUp do
 
   # ── Event handlers ────────────────────────────────────────────────────────────
 
+  def handle_event("turnstile_ready", params, socket) do
+    {:noreply, Turnstile.put_ready(socket, params)}
+  end
+
   def handle_event("validate_email", %{"email_form" => attrs}, socket) do
     changeset = attrs |> PortalWeb.EmailForm.changeset() |> Map.put(:action, :validate)
     {:noreply, assign(socket, form: to_form(changeset, as: :email_form), turnstile_error: nil)}
@@ -1214,7 +1222,9 @@ defmodule PortalWeb.SignUp do
 
   defp honeypot_filled?(attrs), do: String.trim(Map.get(attrs, "phone") || "") != ""
 
-  defp reset_turnstile(%{assigns: %{step: :email_sent}} = socket), do: socket
+  defp reset_turnstile(%{assigns: %{step: :email_sent}} = socket),
+    do: Turnstile.await_token(socket)
+
   defp reset_turnstile(socket), do: Turnstile.reset(socket)
 
   defp survey_attrs(%Portal.SignUpSurvey{} = survey), do: Map.from_struct(survey)

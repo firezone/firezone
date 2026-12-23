@@ -20,6 +20,9 @@ defmodule PortalWeb.Components.Turnstile do
       class="my-1"
     >
       <div data-turnstile-widget></div>
+      <p data-turnstile-pending role="status" class="text-sm text-subtle text-center my-2">
+        Verifying your browser...
+      </p>
       <p data-turnstile-error role="alert" hidden class="text-sm text-error mt-1">
         We couldn't load the verification check. If a blocker is on, allow challenges.cloudflare.com and reload this page.
       </p>
@@ -43,10 +46,17 @@ defmodule PortalWeb.Components.Turnstile do
   def error_message(_reason),
     do: "Please complete the verification and try again."
 
+  # Submit buttons stay disabled until the widget reports a token.
+  def await_token(socket),
+    do: assign(socket, turnstile_ready?: not Portal.Turnstile.enabled?())
+
+  def put_ready(socket, %{"ready" => ready?}) when is_boolean(ready?),
+    do: assign(socket, turnstile_ready?: ready? or not Portal.Turnstile.enabled?())
+
   # Tokens are single use, so the widget must issue a new one after every attempt.
   def reset(socket) do
     if Portal.Turnstile.enabled?(),
-      do: Phoenix.LiveView.push_event(socket, "turnstile:reset", %{}),
+      do: socket |> await_token() |> Phoenix.LiveView.push_event("turnstile:reset", %{}),
       else: socket
   end
 end
