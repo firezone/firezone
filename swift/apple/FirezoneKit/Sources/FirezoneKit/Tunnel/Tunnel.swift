@@ -32,7 +32,7 @@ public final class Tunnel {
   /// Where the token of the running session came from.
   private var tokenSource: TokenSource?
   #if os(macOS)
-    private var logoutObserver: LogoutObserver?
+    private var logoutObserver: AnyObject?
     /// Set while a start waits for its token.
     private var tokenTask: CancellableTask?
   #endif
@@ -52,15 +52,22 @@ public final class Tunnel {
   private let connlib: any Connlib.Bindings
 
   #if os(macOS)
+    /// Calls back once the user has logged out, for as long as its result is kept. `nil` if it
+    /// can't tell.
+    public typealias ObserveLogout = (uid_t, _ onLogout: @escaping () -> Void) -> AnyObject?
+
     private let tokenResolver: TokenResolver
+    private let observeLogout: ObserveLogout
 
     public init(
       connlib: any Connlib.Bindings, defaults: UserDefaults,
-      tokenResolver: TokenResolver
+      tokenResolver: TokenResolver,
+      observeLogout: @escaping ObserveLogout = LogoutObserver.init(userID:onLogout:)
     ) {
       self.connlib = connlib
       self.defaults = defaults
       self.tokenResolver = tokenResolver
+      self.observeLogout = observeLogout
       migrateFirezoneId()
     }
   #else
@@ -258,7 +265,7 @@ public final class Tunnel {
     /// Ends the user's access to Resources with their login session.
     private func stopOnLogout(of userID: uid_t) {
       let bridge = TunnelBridge(self)
-      logoutObserver = LogoutObserver(userID: userID) { [weak self] in
+      logoutObserver = observeLogout(userID) { [weak self] in
         Log.info("uid \(userID) logged out, stopping their tunnel")
         // Cancelling the tunnel ourselves doesn't make the system call `stopTunnel`.
         self?.stop(reason: .userLogout) { bridge.cancelTunnel() }
