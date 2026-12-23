@@ -44,7 +44,7 @@ import SwiftUI
           ) {
             Text(
               """
-              Firezone notifies you when your session ends.
+              Firezone notifies you when something needs your attention.
               Click the button below, then choose "Allow" in the notification that appears.
               """
             )
