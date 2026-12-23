@@ -319,6 +319,7 @@ public final class Store: ObservableObject {
   }
 
   private func handleVPNStatusChange(newVPNStatus: NEVPNStatus) async throws {
+    let isInitialStatus = self.vpnStatus == nil
     self.vpnStatus = newVPNStatus
 
     if newVPNStatus == .connected {
@@ -365,10 +366,27 @@ public final class Store: ObservableObject {
               // The system started the tunnel while signed out.
               Log.info(error.localizedDescription)
             case .packetTunnelProvider(.providerConfigurationIsInvalid),
-              .packetTunnelProvider(.firezoneIdIsInvalid),
-              .unknown:
+              .packetTunnelProvider(.firezoneIdIsInvalid):
               // Not worded for the user, so only reported, which is how we learn about new ones.
               Log.error(error)
+            case .unknown:
+              let nsError = error as NSError
+              Log.info("Tunnel stopped with \(nsError.domain) code \(nsError.code)")
+              Log.error(error)
+
+              // When the app launches, macOS still returns the error of the last attempt.
+              guard !isInitialStatus else { return }
+              // Being offline is common and nothing that reinstalling fixes.
+              guard
+                nsError.domain != NEVPNConnectionErrorDomain
+                  || nsError.code != NEVPNConnectionError.noNetworkAvailable.rawValue
+              else { return }
+
+              Task { @MainActor in
+                self.sessionNotification.showDisconnectedNotification(
+                  "Firezone couldn't connect. Try again or reinstall Firezone if the issue persists.",
+                  requiresSignIn: false)
+              }
             }
           }
         } catch {
