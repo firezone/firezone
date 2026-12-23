@@ -1271,68 +1271,41 @@ defmodule PortalWeb.LiveTable do
     query_module = Map.fetch!(socket.assigns.query_module_by_table_id, id)
     enforced_filters = Map.fetch!(socket.assigns.enforced_filters_by_table_id, id)
     sortable_fields = Map.fetch!(socket.assigns.sortable_fields_by_table_id, id)
-    filter_types = filter_types(socket, id)
     limit = Map.fetch!(socket.assigns.limit_by_table_id, id)
+    order_by = params |> Map.get("#{id}_order_by", "") |> parse_order_by(sortable_fields)
+    raw_filter = Map.get(params, "#{id}_filter", %{})
 
-    raw_filter_params = Map.get(params, "#{id}_filter", %{})
-
-    with {:ok, filter} <- params_to_filter(id, params, query_module, filter_types),
-         custom_ranges =
-           remember_custom_ranges(socket, id, filter, raw_filter_params, filter_types),
-         {filter, time_presets} =
-           resolve_time_ranges(filter, raw_filter_params, filter_types, DateTime.utc_now()),
+    with {:ok, filter, time_ranges} <- parse_filter(raw_filter, query_module, DateTime.utc_now()),
          filter = enforced_filters ++ filter,
          {:ok, page} <- params_to_page(id, limit, params),
-         {:ok, order_by} <- params_to_order_by(sortable_fields, id, params) do
-      list_opts = [
-        page: page,
-        filter: filter,
-        order_by: List.wrap(order_by)
-      ]
-
-      case maybe_apply_callback(socket, id, list_opts) do
-        {:ok, socket} ->
-          socket
-          |> assign(
-            filter_form_by_table_id:
-              put_table_state(
-                socket,
-                id,
-                :filter_form_by_table_id,
-                filter_to_form(filter, raw_filter_params, id, time_presets)
-              ),
-            custom_timeranges_by_table_id:
-              put_table_state(socket, id, :custom_timeranges_by_table_id, custom_ranges),
-            order_by_table_id:
-              put_table_state(
-                socket,
-                id,
-                :order_by_table_id,
-                maybe_use_default_order_by(query_module, order_by)
-              ),
-            list_opts_by_table_id:
-              put_table_state(
-                socket,
-                id,
-                :list_opts_by_table_id,
-                list_opts
-              )
-          )
-
-        {:error, reason} ->
-          handle_load_error(socket, id, reason)
-      end
+         list_opts = [page: page, filter: filter, order_by: List.wrap(order_by)],
+         {:ok, socket} <- maybe_apply_callback(socket, id, list_opts) do
+      assign(socket,
+        filter_form_by_table_id:
+          put_table_state(
+            socket,
+            id,
+            :filter_form_by_table_id,
+            filter_to_form(filter, id, time_ranges)
+          ),
+        custom_timeranges_by_table_id:
+          put_table_state(
+            socket,
+            id,
+            :custom_timeranges_by_table_id,
+            remember_custom_ranges(socket, id, time_ranges)
+          ),
+        order_by_table_id:
+          put_table_state(
+            socket,
+            id,
+            :order_by_table_id,
+            maybe_use_default_order_by(query_module, order_by)
+          ),
+        list_opts_by_table_id: put_table_state(socket, id, :list_opts_by_table_id, list_opts)
+      )
     else
-      {:error, :invalid_page} ->
-        message = "The page was reset due to invalid pagination page."
-        reset_live_table_params(socket, id, message)
-
-      {:error, :invalid_filter} ->
-        message = "The page was reset due to invalid pagination filter."
-        reset_live_table_params(socket, id, message)
-
-      {:error, {:unknown_filter, _metadata} = reason} ->
-        handle_load_error(socket, id, reason)
+      {:error, reason} -> handle_load_error(socket, id, reason)
     end
   end
 
@@ -1341,17 +1314,18 @@ defmodule PortalWeb.LiveTable do
     reset_live_table_params(socket, id, message)
   end
 
+  defp handle_load_error(socket, id, :invalid_filter) do
+    message = "The page was reset due to invalid pagination filter."
+    reset_live_table_params(socket, id, message)
+  end
+
   defp handle_load_error(socket, id, {:unknown_filter, _metadata}) do
     message = "The page was reset due to use of undefined pagination filter."
     reset_live_table_params(socket, id, message)
   end
 
-  defp handle_load_error(socket, id, {:invalid_type, _metadata}) do
-    message = "The page was reset due to invalid value of a pagination filter."
-    reset_live_table_params(socket, id, message)
-  end
-
-  defp handle_load_error(socket, id, {:invalid_value, _metadata}) do
+  defp handle_load_error(socket, id, {reason, _metadata})
+       when reason in [:invalid_type, :invalid_value] do
     message = "The page was reset due to invalid value of a pagination filter."
     reset_live_table_params(socket, id, message)
   end
@@ -1523,26 +1497,30 @@ defmodule PortalWeb.LiveTable do
     end
   end
 
-  defp filter_types(socket, id) do
-    socket.assigns.filters_by_table_id
-    |> Map.get(id, [])
-    |> Map.new(fn filter -> {to_string(filter.name), filter.type} end)
+  # Links can carry filters the UI hides, so this covers every filter the query
+  # module defines, not only the displayed ones.
+  defp filter_definitions(query_module) do
+    query_module
+    |> Portal.Repo.Query.get_filters()
+    |> Map.new(&{to_string(&1.name), &1})
   end
 
-  # Links can carry filters the UI hides, so names are checked against every
-  # filter the query module defines, not only the displayed ones.
-  defp params_to_filter(id, params, query_module, filter_types) do
-    names =
-      query_module
-      |> Portal.Repo.Query.get_filters()
-      |> Map.new(&{to_string(&1.name), &1.name})
+  # Returns the filters to query with, and what the form needs to know about
+  # each time range.
+  defp parse_filter(raw_filter, query_module, now) do
+    definitions = filter_definitions(query_module)
 
-    params
-    |> Map.get("#{id}_filter", [])
-    |> Enum.reduce_while({:ok, []}, fn {key, value}, {:ok, acc} ->
-      with {:ok, value} when not is_nil(value) <- cast_filter(value, Map.get(filter_types, key)),
-           {:ok, name} <- Map.fetch(names, key) do
-        {:cont, {:ok, [{name, value} | acc]}}
+    with {:ok, filter} <- cast_filters(raw_filter, definitions) do
+      {filter, time_ranges} = resolve_time_ranges(filter, definitions, now)
+      {:ok, filter, time_ranges}
+    end
+  end
+
+  defp cast_filters(raw_filter, definitions) when is_map(raw_filter) do
+    Enum.reduce_while(raw_filter, {:ok, []}, fn {key, value}, {:ok, acc} ->
+      with {:ok, definition} <- Map.fetch(definitions, key),
+           {:ok, value} when not is_nil(value) <- cast_filter(value, definition.type) do
+        {:cont, {:ok, [{definition.name, value} | acc]}}
       else
         {:ok, nil} -> {:cont, {:ok, acc}}
         :error -> {:halt, {:error, {:unknown_filter, name: key}}}
@@ -1551,10 +1529,11 @@ defmodule PortalWeb.LiveTable do
     end)
   end
 
-  defp cast_filter(value, :boolean) when value in ["true", true], do: {:ok, true}
-  defp cast_filter(value, :boolean) when value in ["false", false], do: {:ok, false}
-  defp cast_filter("", :integer), do: {:ok, nil}
-  defp cast_filter(value, :integer) when is_integer(value), do: {:ok, value}
+  defp cast_filters(_raw_filter, _definitions), do: {:error, :invalid_filter}
+
+  defp cast_filter("", _type), do: {:ok, nil}
+
+  defp cast_filter(value, :boolean) when value in ["true", "false"], do: {:ok, value == "true"}
 
   defp cast_filter(value, :integer) when is_binary(value) do
     case Integer.parse(value) do
@@ -1564,157 +1543,95 @@ defmodule PortalWeb.LiveTable do
   end
 
   defp cast_filter(value, {:range, :datetime}) when is_map(value) do
-    case Map.drop(value, ["preset", "mode"]) do
-      bounds when map_size(bounds) == 0 -> {:ok, nil}
-      bounds -> cast_filter(bounds)
+    with {:ok, from} <- parse_datetime(value["from"]),
+         {:ok, to} <- parse_datetime(value["to"]) do
+      range = if from || to, do: %Portal.Repo.Filter.Range{from: from, to: to}
+      {:ok, %{range: range, preset: value["preset"], mode: value["mode"]}}
     end
   end
 
-  defp cast_filter(value, _type), do: cast_filter(value)
-
-  defp cast_filter(%{"from" => from_raw, "to" => to_raw}) do
-    case {parse_datetime(from_raw), parse_datetime(to_raw)} do
-      {{:ok, from}, {:ok, to}} -> {:ok, %Portal.Repo.Filter.Range{from: from, to: to}}
-      {{:ok, from}, :empty} -> {:ok, %Portal.Repo.Filter.Range{from: from}}
-      {:empty, {:ok, to}} -> {:ok, %Portal.Repo.Filter.Range{to: to}}
-      {:empty, :empty} -> {:ok, nil}
-      _ -> {:error, :invalid_filter}
-    end
-  end
-
-  defp cast_filter(%{"from" => from_raw}) do
-    case parse_datetime(from_raw) do
-      {:ok, from} -> {:ok, %Portal.Repo.Filter.Range{from: from}}
-      :empty -> {:ok, nil}
-      :error -> {:error, :invalid_filter}
-    end
-  end
-
-  defp cast_filter(%{"to" => to_raw}) do
-    case parse_datetime(to_raw) do
-      {:ok, to} -> {:ok, %Portal.Repo.Filter.Range{to: to}}
-      :empty -> {:ok, nil}
-      :error -> {:error, :invalid_filter}
-    end
-  end
-
-  # A datetime range filter that only carries the UTC/Local mode sub-field
-  # (no actual `from`/`to` bounds) is meaningless for filtering, but we keep
-  # `mode` in the URL so the toggle's state survives reloads. Treat it as
-  # "no filter" rather than letting it fall through to the numeric-keys
-  # clause, which would reject it as invalid.
-  defp cast_filter(%{"mode" => _} = map) when map_size(map) == 1, do: {:ok, nil}
-
-  defp cast_filter(""), do: {:ok, nil}
-  defp cast_filter(binary) when is_binary(binary), do: {:ok, binary}
-
-  defp cast_filter(value) when is_list(value) do
+  defp cast_filter(value, {:list, _type}) when is_list(value) do
     case Enum.reject(value, &(&1 in [nil, ""])) do
       [] -> {:ok, nil}
       cleaned -> {:ok, cleaned}
     end
   end
 
-  # URL-encoded list (key[0]=v1&key[1]=v2) decodes to a map with numeric keys;
-  # convert it back to a positional list before validation.
-  defp cast_filter(%{} = map) when map_size(map) > 0 do
-    keys = Map.keys(map)
-
-    if Enum.all?(keys, &numeric_key?/1) do
-      cleaned =
-        map
-        |> Enum.sort_by(fn {k, _} -> String.to_integer(k) end)
-        |> Enum.map(fn {_, v} -> v end)
-        |> Enum.reject(&(&1 in [nil, ""]))
-
-      if cleaned == [], do: {:ok, nil}, else: {:ok, cleaned}
+  # URL-encoded list (key[0]=v1&key[1]=v2) decodes to a map with numeric keys.
+  defp cast_filter(value, {:list, _type} = type) when is_map(value) do
+    if Enum.all?(Map.keys(value), &numeric_key?/1) do
+      value
+      |> Enum.sort_by(fn {key, _value} -> String.to_integer(key) end)
+      |> Enum.map(fn {_key, value} -> value end)
+      |> cast_filter(type)
     else
       {:error, :invalid_filter}
     end
   end
 
-  defp cast_filter(_other), do: {:error, :invalid_filter}
+  defp cast_filter(value, :string) when is_binary(value), do: {:ok, value}
+  defp cast_filter(value, {:string, _type}) when is_binary(value), do: {:ok, value}
+  defp cast_filter(_value, _type), do: {:error, :invalid_filter}
 
-  defp numeric_key?(key) when is_binary(key) do
+  defp numeric_key?(key) do
     case Integer.parse(key) do
       {n, ""} when n >= 0 -> true
       _ -> false
     end
   end
 
-  defp numeric_key?(_), do: false
-
   # Accepts both full ISO 8601 (`2024-05-26T12:00:00Z`) and the format produced
   # by `<input type="datetime-local">` (`2024-05-26T12:00` or with seconds),
   # which has no offset; the latter is interpreted as UTC.
-  defp parse_datetime(""), do: :empty
-  defp parse_datetime(nil), do: :empty
+  defp parse_datetime(value) when value in [nil, ""], do: {:ok, nil}
 
   defp parse_datetime(value) when is_binary(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, dt, _offset} ->
-        {:ok, dt}
-
-      {:error, :missing_offset} ->
-        case NaiveDateTime.from_iso8601(value) do
-          {:ok, naive} -> {:ok, DateTime.from_naive!(naive, "Etc/UTC")}
-          _ -> :error
-        end
-
-      _ ->
-        :error
+    with {:error, :missing_offset} <- DateTime.from_iso8601(value),
+         {:ok, naive} <- NaiveDateTime.from_iso8601(value) do
+      DateTime.from_naive(naive, "Etc/UTC")
+    else
+      {:ok, datetime, _offset} -> {:ok, datetime}
+      {:error, _reason} -> {:error, :invalid_filter}
     end
   end
 
-  defp parse_datetime(_), do: :error
+  defp parse_datetime(_value), do: {:error, :invalid_filter}
 
   @doc false
-  def filter_to_form(filter, as), do: filter_to_form(filter, %{}, as)
-
-  @doc false
-  def filter_to_form(filter, raw_filter_params, as),
-    do: filter_to_form(filter, raw_filter_params, as, [])
-
-  @doc false
-  def filter_to_form(filter, raw_filter_params, as, time_presets) do
+  def filter_to_form(filter, as, time_ranges \\ []) do
     # Note: we don't support nesting, :and or :where on the UI yet
-    base =
-      for {key, value} <- filter, into: %{} do
-        {Atom.to_string(key), value}
-      end
+    base = Map.new(filter, fn {key, value} -> {Atom.to_string(key), value} end)
 
     # The default preset is not an active filter, see `active_filters/2`.
-    preset_marks =
-      Enum.reduce(time_presets, %{}, fn {key, preset}, acc ->
-        acc
-        |> Map.put("#{key}_preset", preset)
-        |> Map.put("#{key}_default", preset == @default_time_preset)
-      end)
-
-    base
-    |> Map.merge(preset_marks)
-    |> add_filter_form_extras(raw_filter_params)
+    time_ranges
+    |> Enum.reduce(base, fn {key, time_range}, acc ->
+      Map.merge(acc, %{
+        "#{key}_preset" => time_range.preset,
+        "#{key}_default" => time_range.preset == @default_time_preset,
+        "#{key}_mode" => time_range[:mode]
+      })
+    end)
     |> to_form(as: as)
   end
 
   # Every `{:range, :datetime}` filter is bounded below. A preset gives the
   # last N hours or days, the custom range fills in whichever bound the user
   # left out, and no setting at all means the default preset. Returns the
-  # effective ranges and the preset each filter ended up with.
-  defp resolve_time_ranges(filter, raw_filter_params, filter_types, now) do
+  # filters with the effective ranges, and per range the preset it ended up
+  # with, the UTC/Local display mode and the custom bounds the user set.
+  defp resolve_time_ranges(filter, definitions, now) do
     now = DateTime.add(DateTime.truncate(now, :second), -now.second, :second)
 
-    for {name, {:range, :datetime}} <- filter_types, reduce: {filter, []} do
-      {filter, presets} ->
-        key = String.to_existing_atom(name)
-        preset = raw_filter_params |> Map.get(name) |> preset_param()
-        {range, preset} = resolve_time_range(preset, Keyword.get(filter, key), now)
-        {Keyword.put(filter, key, range), [{key, preset} | presets]}
+    for {_key, %{name: name, type: {:range, :datetime}}} <- definitions, reduce: {filter, []} do
+      {filter, time_ranges} ->
+        parsed = Keyword.get(filter, name, %{range: nil, preset: nil, mode: nil})
+        {range, preset} = resolve_time_range(parsed.preset, parsed.range, now)
+        custom = if preset == "custom", do: parsed.range
+        time_range = %{preset: preset, mode: parsed.mode, custom: custom}
+
+        {Keyword.put(filter, name, range), [{name, time_range} | time_ranges]}
     end
   end
-
-  defp preset_param(%{"preset" => preset}) when is_binary(preset), do: preset
-  defp preset_param(_raw), do: nil
 
   defp resolve_time_range(preset, parsed, now) do
     case List.keyfind(@time_presets, preset, 0) do
@@ -1753,25 +1670,16 @@ defmodule PortalWeb.LiveTable do
   # The last custom range the user set stays on the socket, so switching to a
   # preset and back to Custom does not lose it. Only the bounds the user set
   # are kept, not the ones filled in for display.
-  defp remember_custom_ranges(socket, id, filter, raw_filter_params, filter_types) do
-    remembered = Map.get(socket.assigns[:custom_timeranges_by_table_id] || %{}, id, %{})
-
-    for {name, {:range, :datetime}} <- filter_types, reduce: remembered do
-      remembered ->
-        key = String.to_existing_atom(name)
-        preset = raw_filter_params |> Map.get(name) |> preset_param()
-        parsed = Keyword.get(filter, key)
-
-        if not is_nil(parsed) and is_nil(duration(List.keyfind(@time_presets, preset, 0))) do
-          Map.put(remembered, key, parsed)
-        else
-          remembered
-        end
+  defp remember_custom_ranges(socket, id, time_ranges) do
+    for {name, %{custom: %Portal.Repo.Filter.Range{} = range}} <- time_ranges,
+        into: remembered_ranges(socket, id) do
+      {to_string(name), range}
     end
   end
 
-  defp duration({_preset, _label, seconds}), do: seconds
-  defp duration(nil), do: nil
+  defp remembered_ranges(socket, id) do
+    Map.get(socket.assigns[:custom_timeranges_by_table_id] || %{}, id, %{})
+  end
 
   # Only the Custom preset carries From and To. The default preset is the
   # same as no setting, so it is left out of the URL. Switching back to
@@ -1779,7 +1687,7 @@ defmodule PortalWeb.LiveTable do
   defp normalize_time_presets(filter, remembered) do
     Map.new(filter, fn
       {key, %{"preset" => "custom"} = value} ->
-        {key, restore_custom_range(value, remembered_range(remembered, key))}
+        {key, restore_custom_range(value, remembered[key])}
 
       {key, %{"preset" => preset} = value} when is_binary(preset) ->
         value = Map.drop(value, ["from", "to"])
@@ -1788,12 +1696,6 @@ defmodule PortalWeb.LiveTable do
 
       other ->
         other
-    end)
-  end
-
-  defp remembered_range(remembered, key) do
-    Enum.find_value(remembered, fn {name, range} ->
-      if Atom.to_string(name) == key, do: range
     end)
   end
 
@@ -1819,29 +1721,6 @@ defmodule PortalWeb.LiveTable do
       |> NaiveDateTime.to_iso8601()
 
     Map.put(value, name, iso)
-  end
-
-  # Some sub-fields (e.g. the UTC/Local mode on a datetime range filter)
-  # are display-only and don't survive `cast_filter` — particularly when the
-  # user toggles mode without setting any bounds, since `cast_filter` returns
-  # `{:ok, nil}` and drops the key from the cast result entirely. Read the
-  # mode straight off the raw params so the re-render reflects the URL state.
-  defp add_filter_form_extras(base, raw_filter_params) do
-    Enum.reduce(raw_filter_params, base, fn
-      {key, %{"mode" => mode}}, acc when mode in ["utc", "local"] ->
-        Map.put(acc, "#{key}_mode", mode)
-
-      _, acc ->
-        acc
-    end)
-  end
-
-  defp params_to_order_by(sortable_fields, id, params) do
-    order_by =
-      Map.get(params, "#{id}_order_by", "")
-      |> parse_order_by(sortable_fields)
-
-    {:ok, order_by}
   end
 
   defp parse_order_by(order_by, sortable_fields) do
@@ -1909,7 +1788,9 @@ defmodule PortalWeb.LiveTable do
 
   # A filter chip's remove button.
   def handle_live_table_event("filter", %{"remove" => field, "table_id" => id}, socket) do
-    if Map.has_key?(filter_types(socket, id), field) do
+    query_module = Map.fetch!(socket.assigns.query_module_by_table_id, id)
+
+    if Map.has_key?(filter_definitions(query_module), field) do
       reset_filter(socket, id, field)
     else
       {:noreply, socket}
@@ -1917,8 +1798,7 @@ defmodule PortalWeb.LiveTable do
   end
 
   def handle_live_table_event("filter", %{"table_id" => id} = params, socket) do
-    remembered = Map.get(socket.assigns[:custom_timeranges_by_table_id] || %{}, id, %{})
-    filter = params |> Map.get(id, %{}) |> normalize_time_presets(remembered)
+    filter = params |> Map.get(id, %{}) |> normalize_time_presets(remembered_ranges(socket, id))
 
     update_query_params(socket, fn query_params ->
       query_params
@@ -2046,14 +1926,6 @@ defmodule PortalWeb.LiveTable do
     flatten_filter(rest, key_prefix, acc)
   end
 
-  defp flatten_filter([{key, %{"date" => _} = datetime_range_filter} | rest], key_prefix, acc) do
-    if value = normalize_datetime_filter(datetime_range_filter) do
-      flatten_filter(rest, key_prefix, Map.put(acc, "#{key_prefix}[#{key}]", value))
-    else
-      flatten_filter(rest, key_prefix, acc)
-    end
-  end
-
   # A list of plain values (e.g. multi-select checkboxes) stays as a list in
   # the query-param map so `update_query_params` can emit `key[]=v` URL parts;
   # an empty/blank list is dropped to keep clean URLs.
@@ -2073,23 +1945,6 @@ defmodule PortalWeb.LiveTable do
 
   defp flatten_filter([{key, value} | rest], key_prefix, acc) do
     flatten_filter(rest, key_prefix, Map.put(acc, "#{key_prefix}[#{key}]", value))
-  end
-
-  defp normalize_datetime_filter(params) do
-    with {:ok, date} <- Date.from_iso8601(params["date"]),
-         {:ok, time} <- normalize_time_filter(params["time"] || "00:00:00") do
-      DateTime.new!(date, time) |> DateTime.to_iso8601()
-    else
-      _other -> nil
-    end
-  end
-
-  defp normalize_time_filter(time) when byte_size(time) == 5 do
-    Time.from_iso8601(time <> ":00")
-  end
-
-  defp normalize_time_filter(time) do
-    Time.from_iso8601(time)
   end
 
   defp pluralize(word) do
