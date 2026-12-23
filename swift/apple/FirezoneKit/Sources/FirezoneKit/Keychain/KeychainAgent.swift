@@ -26,7 +26,12 @@
 
   /// The extension's `NEMachServiceName`. The sandbox lets the agent look up only names
   /// that extend its app group, not the app group itself.
-  private var machServiceName: String { "\(BundleHelper.appGroupId).network-extension" }
+  ///
+  /// It differs for every build because launchd can start a new extension while it still has
+  /// the old one. The new one would then never get a name that both of them use.
+  private var machServiceName: String {
+    "\(BundleHelper.appGroupId).network-extension.\(BundleHelper.buildNumber)"
+  }
 
   public enum KeychainAgentError: Error, Equatable {
     case nobodyOnConsole
