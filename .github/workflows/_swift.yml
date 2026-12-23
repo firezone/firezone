@@ -86,7 +86,7 @@ jobs:
     permissions:
       security-events: write # trivy SARIF upload from setup-mise
     env:
-      XCODE_VERSION: "26.2"
+      XCODE_VERSION: "26.6"
     steps:
       - uses: actions/checkout@v7.0.1
       - run: sudo xcode-select --switch "$(find /Applications -maxdepth 1 -name "Xcode*${XCODE_VERSION}*.app" | sort -V | tail -n 1)"
