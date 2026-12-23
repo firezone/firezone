@@ -24,7 +24,7 @@
           """
       )
 
-      @Argument(help: "The scenarios to run, all if omitted.")
+      @Argument(help: "The scenarios to run, all but slow-start if omitted.")
       var names: [String] = []
 
       @MainActor
@@ -49,7 +49,8 @@
 
         let recorder = Recorder(manager: manager, session: session)
         recorder.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
-        for scenario in Self.scenarios where names.isEmpty || names.contains(scenario.name) {
+        for scenario in Self.scenarios
+        where names.isEmpty ? scenario.name != "slow-start" : names.contains(scenario.name) {
           recorder.log("=== \(scenario.name): \(scenario.question)")
           do {
             try await scenario.run(recorder)
@@ -140,6 +141,11 @@
         probe.start(["neverComplete": true])
         await probe.wait(2)
         probe.stop()
+      },
+      Scenario(name: "slow-start", question: "How long may a start take? Watches for 10 minutes.") {
+        probe in
+        probe.start(["neverComplete": true])
+        await probe.wait(600)
       },
       Scenario(name: "start-during-stop", question: "Does a start wait for the stop?") { probe in
         probe.start(["stopTakes": 3])
