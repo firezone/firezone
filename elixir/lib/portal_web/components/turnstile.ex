@@ -17,28 +17,37 @@ defmodule PortalWeb.Components.Turnstile do
       phx-hook="Turnstile"
       phx-update="ignore"
       data-sitekey={Portal.Turnstile.site_key()}
-      class="my-1"
+      class="my-4"
     >
-      <div data-turnstile-widget class="flex justify-center"></div>
+      <%!-- Everything shares one slot, sized for Cloudflare's widget, so the page never moves --%>
       <div
         data-turnstile-status="verifying"
-        role="status"
-        class="my-3 text-center text-sm text-subtle"
+        class="group/turnstile grid min-h-[65px] items-center text-center text-sm *:[grid-area:1/1]"
       >
-        <div class="packet-tunnel mb-1.5" aria-hidden="true">
-          <div class="packet-tunnel-packets">
-            <span class="packet-tunnel-packet"></span>
-            <span class="packet-tunnel-packet"></span>
-            <span class="packet-tunnel-packet"></span>
-          </div>
-          <img src="/images/logo.svg" class="packet-tunnel-mark" alt="" />
+        <div
+          data-turnstile-widget
+          class="z-10 flex justify-center group-data-[turnstile-status=verified]/turnstile:invisible group-data-[turnstile-status=error]/turnstile:invisible"
+        >
         </div>
-        <span data-turnstile-verifying>Verifying your browser...</span>
-        <span data-turnstile-verified hidden>Browser verified</span>
+        <div
+          role="status"
+          class="text-subtle group-data-[turnstile-status=interactive]/turnstile:invisible group-data-[turnstile-status=error]/turnstile:invisible"
+        >
+          <div class="packet-tunnel mb-1.5" aria-hidden="true">
+            <div class="packet-tunnel-packets">
+              <span class="packet-tunnel-packet"></span>
+              <span class="packet-tunnel-packet"></span>
+              <span class="packet-tunnel-packet"></span>
+            </div>
+            <img src="/images/logo.svg" class="packet-tunnel-mark" alt="" />
+          </div>
+          <span data-turnstile-verifying>Verifying your browser...</span>
+          <span data-turnstile-verified hidden>Browser verified</span>
+        </div>
+        <p data-turnstile-error role="alert" hidden class="text-error">
+          We couldn't load the verification check. If a blocker is on, allow challenges.cloudflare.com and reload this page.
+        </p>
       </div>
-      <p data-turnstile-error role="alert" hidden class="text-sm text-error text-center mt-1">
-        We couldn't load the verification check. If a blocker is on, allow challenges.cloudflare.com and reload this page.
-      </p>
     </div>
     """
   end

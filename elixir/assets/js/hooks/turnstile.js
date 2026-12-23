@@ -54,6 +54,7 @@ export const Turnstile = {
           // The hidden inputs rendered by the server carry the token.
           "response-field": false,
           callback: (token) => this.fill(token),
+          "before-interactive-callback": () => this.showStatus("interactive"),
           "expired-callback": () => this.fill(""),
           "error-callback": () => this.fail(),
           "unsupported-callback": () => this.fail(),
@@ -76,15 +77,11 @@ export const Turnstile = {
 
   fill(token) {
     this.ready = token !== "";
-    this.statusEl.dataset.turnstileStatus = this.ready
-      ? "verified"
-      : "verifying";
-    this.verifyingEl.hidden = this.ready;
-    this.verifiedEl.hidden = !this.ready;
-    if (this.ready) {
-      this.statusEl.hidden = false;
-      this.errorEl.hidden = true;
-    }
+
+    // After a click, Cloudflare's widget shows its own success state.
+    if (!this.ready) this.showStatus("verifying");
+    else if (this.statusEl.dataset.turnstileStatus !== "interactive")
+      this.showStatus("verified");
 
     document
       .querySelectorAll("input[data-turnstile-token]")
@@ -95,8 +92,14 @@ export const Turnstile = {
 
   fail() {
     this.fill("");
-    this.statusEl.hidden = true;
-    this.errorEl.hidden = false;
+    this.showStatus("error");
+  },
+
+  showStatus(status) {
+    this.statusEl.dataset.turnstileStatus = status;
+    this.verifyingEl.hidden = status === "verified";
+    this.verifiedEl.hidden = status !== "verified";
+    this.errorEl.hidden = status !== "error";
   },
 
   pushReady() {
