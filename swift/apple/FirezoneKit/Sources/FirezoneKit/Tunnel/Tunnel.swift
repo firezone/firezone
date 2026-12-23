@@ -24,6 +24,10 @@ public protocol PacketTunnelProvider: AnyObject {
 extension NEPacketTunnelProvider: PacketTunnelProvider {}
 
 /// Runs the tunnel on behalf of the network extension's `NEPacketTunnelProvider`.
+///
+/// The system may call us on any thread, so the entry points are `nonisolated` and go through the
+/// main queue, which keeps the calls in order.
+@MainActor
 public final class Tunnel {
   /// Set when the tunnel starts. Weak because the provider owns this object.
   private weak var provider: (any PacketTunnelProvider)?
@@ -48,48 +52,63 @@ public final class Tunnel {
   private var logCleanupTask: CancellableTask?
 
   private var logExportState: LogExportState = .idle
-  private let defaults: UserDefaults
+  private let firezoneId: FirezoneId
   private let connlib: any Connlib.Bindings
 
   #if os(macOS)
     /// Calls back once the user has logged out, for as long as its result is kept. `nil` if it
     /// can't tell.
-    public typealias ObserveLogout = (uid_t, _ onLogout: @escaping () -> Void) -> AnyObject?
+    public typealias ObserveLogout =
+      @Sendable (uid_t, _ onLogout: @escaping @MainActor () -> Void) -> AnyObject?
 
     private let tokenResolver: TokenResolver
     private let observeLogout: ObserveLogout
 
-    public init(
+    nonisolated public init(
       connlib: any Connlib.Bindings, defaults: UserDefaults,
       tokenResolver: TokenResolver,
       observeLogout: @escaping ObserveLogout = LogoutObserver.init(userID:onLogout:)
     ) {
       self.connlib = connlib
-      self.defaults = defaults
+      self.firezoneId = Self.loadFirezoneId(from: defaults)
       self.tokenResolver = tokenResolver
       self.observeLogout = observeLogout
-      migrateFirezoneId()
     }
   #else
-    public init(
+    nonisolated public init(
       connlib: any Connlib.Bindings, defaults: UserDefaults
     ) {
       self.connlib = connlib
-      self.defaults = defaults
-      migrateFirezoneId()
+      self.firezoneId = Self.loadFirezoneId(from: defaults)
     }
   #endif
 
-  public func start(
+  nonisolated public func start(
     on provider: any PacketTunnelProvider,
     // swiftlint:disable:next discouraged_optional_collection - Apple API signature
     options: [String: NSObject]?,
     completionHandler: @escaping @Sendable (Error?) -> Void
   ) {
+    let isCycleStart = options?["cycleStart"] as? Bool == true
+    let identityReference = options?["identityReference"] as? Data
+    nonisolated(unsafe) let provider = provider
+    DispatchQueue.main.async {
+      self.start(
+        on: provider, isCycleStart: isCycleStart, identityReference: identityReference,
+        completionHandler: completionHandler)
+    }
+  }
+
+  private func start(
+    on provider: any PacketTunnelProvider,
+    isCycleStart: Bool,
+    identityReference: Data?,
+    completionHandler: @escaping @Sendable (Error?) -> Void
+  ) {
     self.provider = provider
 
     // Dummy start to attach a utun for cleanup later
-    if options?["cycleStart"] as? Bool == true {
+    if isCycleStart {
       Log.info("Cycle start requested - extension awakened and temporarily starting tunnel")
       completionHandler(nil)
       return
@@ -103,16 +122,19 @@ public final class Tunnel {
     let profileIdentityReference =
       (provider.protocolConfiguration as? NETunnelProviderProtocol)?.identityReference
 
-    let identityReference =
-      options?["identityReference"] as? Data ?? profileIdentityReference
+    let identityReference = identityReference ?? profileIdentityReference
 
     #if os(macOS)
-      let bridge = TunnelBridge(self)
-      tokenTask = CancellableTask { @Sendable [tokenResolver] in
+      tokenTask = CancellableTask { @MainActor [weak self, tokenResolver] in
         let resolved = await tokenResolver.resolve()
-        await bridge.start(
-          with: resolved, identityReference: identityReference, completionHandler: completionHandler
-        )
+        // The tunnel may have been stopped meanwhile.
+        guard !Task.isCancelled, let self else {
+          completionHandler(PacketTunnelProviderError.credentialNotConfigured)
+          return
+        }
+        self.start(
+          with: resolved, identityReference: identityReference,
+          completionHandler: completionHandler)
       }
     #else
       start(
@@ -121,7 +143,7 @@ public final class Tunnel {
     #endif
   }
 
-  fileprivate func start(
+  private func start(
     with resolved: (Token, TokenSource)?,
     identityReference: Data?,
     completionHandler: @escaping @Sendable (Error?) -> Void
@@ -148,14 +170,6 @@ public final class Tunnel {
     #if os(iOS)
       let needsTokenSave = source == .legacy || token.signInSettings == nil
     #endif
-
-    // The firezone id should be initialized by now
-    guard let rawId = defaults.string(forKey: "firezoneId")
-    else {
-      completionHandler(PacketTunnelProviderError.firezoneIdIsInvalid)
-      return
-    }
-    let firezoneId = FirezoneId(uuid: rawId)
 
     let providerConfiguration: [String: String]
     do {
@@ -222,10 +236,9 @@ public final class Tunnel {
     self.adapter = adapter
 
     // Start command consumer loop
-    let handler = TunnelBridge(self)
-    commandConsumerTask = CancellableTask { @Sendable in
+    commandConsumerTask = CancellableTask { @MainActor [weak self] in
       for await command in commandReceiver.stream {
-        handler.handle(command)
+        self?.handleProviderCommand(command)
       }
       Log.log("Provider command consumer finished")
     }
@@ -254,7 +267,7 @@ public final class Tunnel {
   }
 
   #if os(macOS)
-    fileprivate typealias TokenSource = TokenResolver.Source
+    private typealias TokenSource = TokenResolver.Source
 
     private var usesMachineToken: Bool { tokenSource == .machine }
 
@@ -264,11 +277,12 @@ public final class Tunnel {
 
     /// Ends the user's access to Resources with their login session.
     private func stopOnLogout(of userID: uid_t) {
-      let bridge = TunnelBridge(self)
       logoutObserver = observeLogout(userID) { [weak self] in
         Log.info("uid \(userID) logged out, stopping their tunnel")
         // Cancelling the tunnel ourselves doesn't make the system call `stopTunnel`.
-        self?.stop(reason: .userLogout) { bridge.cancelTunnel() }
+        self?.endSession(reason: .userLogout) {
+          DispatchQueue.main.async { self?.provider?.cancelTunnelWithError(nil) }
+        }
       }
       if logoutObserver == nil {
         Log.info("Can't tell when uid \(userID) logs out, their tunnel will stay up")
@@ -277,7 +291,7 @@ public final class Tunnel {
   #endif
 
   #if os(iOS)
-    fileprivate typealias TokenSource = Token.Location
+    private typealias TokenSource = Token.Location
 
     private var usesMachineToken: Bool { false }
 
@@ -298,7 +312,7 @@ public final class Tunnel {
 
     /// Saves the token as the signed-in user's, who from then on owns the item of older
     /// versions.
-    private static func handleTokenSave(_ token: Token) {
+    nonisolated private static func handleTokenSave(_ token: Token) {
       do {
         try token.save(to: .user)
         try Token.delete(from: .legacy)
@@ -322,7 +336,15 @@ public final class Tunnel {
   // This can be called by the system, or initiated by connlib.
   // When called by the system, we call Adapter.stop() from here.
   // When initiated by connlib, we've already called stop() there.
-  public func stop(
+  nonisolated public func stop(
+    reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void
+  ) {
+    DispatchQueue.main.async {
+      self.endSession(reason: reason, completionHandler: completionHandler)
+    }
+  }
+
+  private func endSession(
     reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void
   ) {
     Log.log("stopTunnel: Reason: \(Self.describe(reason))")
@@ -378,7 +400,7 @@ public final class Tunnel {
   // It would be helpful to be able to encapsulate Errors here. To do that
   // we need to update ProviderMessage to encode/decode Result to and from Data.
   // TODO: Move to a more abstract IPC protocol
-  public func handleMessage(
+  nonisolated public func handleMessage(
     _ message: Data, completionHandler: (@Sendable (Data?) -> Void)?
   ) {
     let providerMessage: ProviderMessage
@@ -391,8 +413,16 @@ public final class Tunnel {
       return
     }
 
+    DispatchQueue.main.async {
+      self.handle(providerMessage, completionHandler: completionHandler)
+    }
+  }
+
+  private func handle(
+    _ message: ProviderMessage, completionHandler: (@Sendable (Data?) -> Void)?
+  ) {
     do {
-      switch providerMessage {
+      switch message {
 
       case .setInternetResourceEnabled(let enabled):
         let adapter = self.adapter
@@ -484,13 +514,7 @@ public final class Tunnel {
           }
         }
       case .getEncodedFirezoneId:
-        guard let rawId = defaults.string(forKey: "firezoneId") else {
-          Log.error(PacketTunnelProviderError.firezoneIdIsInvalid)
-          completionHandler?(nil)
-          return
-        }
-        let encodedId = FirezoneId(uuid: rawId).encoded(by: connlib)
-        completionHandler?(encodedId.data(using: .utf8))
+        completionHandler?(firezoneId.encoded(by: connlib).data(using: .utf8))
       case .clearLogs:
         clearLogs(completionHandler)
       case .getLogFolderSize:
@@ -604,7 +628,7 @@ public final class Tunnel {
     }
   }
 
-  private static func performLogCleanup(_ connlib: any Connlib.Bindings) {
+  nonisolated private static func performLogCleanup(_ connlib: any Connlib.Bindings) {
     guard let connlibDir = SharedAccess.connlibLogFolderURL?.path,
       let tunnelDir = SharedAccess.tunnelLogFolderURL?.path
     else {
@@ -619,45 +643,27 @@ public final class Tunnel {
     }
   }
 
-  // Firezone ID migration. Can be removed once most clients migrate past 1.4.15.
-  private func migrateFirezoneId() {
-    let filename = "firezone-id"
+  nonisolated private static func loadFirezoneId(from defaults: UserDefaults) -> FirezoneId {
     let key = "firezoneId"
 
-    // 1. Try to load from file, deleting it
-    if let containerURL = SharedAccess.baseFolderURL,
-      let idFromFile = try? String(contentsOf: containerURL.appendingPathComponent(filename))
+    // Older versions kept it in a file. Can be removed once most clients migrate past 1.4.15.
+    if let file = SharedAccess.baseFolderURL?.appendingPathComponent("firezone-id"),
+      let idFromFile = try? String(contentsOf: file)
     {
       defaults.set(idFromFile, forKey: key)
-      try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(filename))
-      return
+      try? FileManager.default.removeItem(at: file)
+      return FirezoneId(uuid: idFromFile)
     }
 
-    // 2. Try to load from dict
-    if defaults.string(forKey: key) != nil {
-      return
-    }
+    if let id = defaults.string(forKey: key) { return FirezoneId(uuid: id) }
 
-    // 3. Generate and save new one
-    defaults.set(FirezoneId.generate().uuid, forKey: key)
+    let id = FirezoneId.generate()
+    defaults.set(id.uuid, forKey: key)
+    return id
   }
 
-  #if os(macOS)
-    /// **Must be called on the main thread**, see `handleProviderCommand`.
-    fileprivate func cancelTunnel() { provider?.cancelTunnelWithError(nil) }
-  #endif
-
   /// Handle commands from the Adapter via channel.
-  ///
-  /// **Must be called on the main thread.** NEPacketTunnelProvider's properties and methods
-  /// have undocumented main-thread requirements:
-  /// - `reasserting`: Reading/writing from background threads silently returns stale values
-  /// - `cancelTunnelWithError(_:)`: May not properly signal the system from background threads
-  /// - `setTunnelNetworkSettings(_:completionHandler:)`: Works from any thread but we keep
-  ///   it consistent with other calls
-  ///
-  /// The caller (`TunnelBridge.handle`) dispatches to main before calling.
-  fileprivate func handleProviderCommand(_ command: ProviderCommand) {
+  private func handleProviderCommand(_ command: ProviderCommand) {
     switch command {
     case .cancelWithError(let sendableError):
       if sendableError.requiresSignIn, let tokenSource {
@@ -687,60 +693,6 @@ public final class Tunnel {
       provider.setTunnelNetworkSettings(neSettings) { error in
         responseSender.send(error?.localizedDescription)
       }
-    }
-  }
-}
-
-/// Sendable wrapper for reaching the `Tunnel` from a concurrent task.
-///
-/// Marked @unchecked Sendable because Tunnel is not Sendable, but it is only
-/// accessed on the main thread here.
-private final class TunnelBridge: @unchecked Sendable {
-  private weak var tunnel: Tunnel?
-
-  init(_ tunnel: Tunnel) {
-    self.tunnel = tunnel
-  }
-
-  #if os(macOS)
-    /// Continues a start that waited for its token, unless the tunnel was stopped meanwhile.
-    @MainActor
-    func start(
-      with resolved: (Token, TokenResolver.Source)?,
-      identityReference: Data?,
-      completionHandler: @escaping @Sendable (Error?) -> Void
-    ) {
-      guard !Task.isCancelled, let tunnel else {
-        completionHandler(PacketTunnelProviderError.credentialNotConfigured)
-        return
-      }
-      tunnel.start(
-        with: resolved, identityReference: identityReference, completionHandler: completionHandler)
-    }
-
-    func cancelTunnel() {
-      DispatchQueue.main.async { self.tunnel?.cancelTunnel() }
-    }
-  #endif
-
-  func handle(_ command: ProviderCommand) {
-    // NEPacketTunnelProvider properties like `reasserting` require main-thread access.
-    // Without this, property reads silently fail and channel responses never arrive.
-    DispatchQueue.main.async {
-      guard let tunnel = self.tunnel else {
-        Log.warning("CommandHandler: tunnel deallocated, dropping command")
-        // Respond to channels to prevent callers from hanging indefinitely
-        switch command {
-        case .getReasserting(let sender):
-          sender.send(false)
-        case .applyNetworkSettings(_, let sender):
-          sender.send("Provider unavailable")
-        case .cancelWithError, .setReasserting, .startLogCleanupTask:
-          break  // Fire-and-forget commands, no response needed
-        }
-        return
-      }
-      tunnel.handleProviderCommand(command)
     }
   }
 }

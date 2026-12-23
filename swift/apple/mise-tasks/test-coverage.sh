@@ -7,7 +7,7 @@ FIREZONE_KIT_DIR="${APPLE_DIR}/FirezoneKit"
 
 echo "Running FirezoneKit tests with coverage..."
 cd "${FIREZONE_KIT_DIR}"
-swift test --enable-code-coverage
+swift test --enable-code-coverage --sanitize=thread
 
 echo "Converting coverage to lcov format..."
 BIN_PATH=$(swift build --show-bin-path)
