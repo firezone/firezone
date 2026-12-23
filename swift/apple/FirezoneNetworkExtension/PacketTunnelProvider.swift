@@ -15,6 +15,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private var tokenSource: TokenSource?
   #if os(macOS)
     private var logoutObserver: LogoutObserver?
+    /// Set while a start waits for its token.
+    private var tokenTask: CancellableTask?
   #endif
   /// Task for consuming commands from Adapter. Uses CancellableTask for RAII cleanup.
   private var commandConsumerTask: CancellableTask?
@@ -90,16 +92,39 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     let profileIdentityReference =
       (protocolConfiguration as? NETunnelProviderProtocol)?.identityReference
 
-    // The token loads synchronously, from the keychain or the keychain agent. Every
-    // session requires one, including starts initiated by the system or an older app.
-    guard case (var token, let source)? = loadToken() else {
+    let identityReference =
+      options?["identityReference"] as? Data ?? profileIdentityReference
+
+    #if os(macOS)
+      let provider = PacketTunnelProviderActorBridge(self)
+      tokenTask = CancellableTask { @Sendable in
+        let resolved = await tokenResolver.resolve()
+        await provider.startTunnel(
+          with: resolved, identityReference: identityReference, completionHandler: completionHandler
+        )
+      }
+    #else
+      startTunnel(
+        with: loadToken(), identityReference: identityReference,
+        completionHandler: completionHandler)
+    #endif
+  }
+
+  fileprivate func startTunnel(
+    with resolved: (Token, TokenSource)?,
+    identityReference: Data?,
+    completionHandler: @escaping @Sendable (Error?) -> Void
+  ) {
+    #if os(macOS)
+      tokenTask = nil
+    #endif
+
+    // Every session requires a token, including starts initiated by the system or an older app.
+    guard case (var token, let source)? = resolved else {
       completionHandler(PacketTunnelProviderError.credentialNotConfigured)
       return
     }
     tokenSource = source
-
-    let identityReference =
-      options?["identityReference"] as? Data ?? profileIdentityReference
 
     Log.info(
       "VPN client certificate "
@@ -216,11 +241,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   #if os(macOS)
-    private typealias TokenSource = TokenResolver.Source
+    fileprivate typealias TokenSource = TokenResolver.Source
 
     private var usesMachineToken: Bool { tokenSource == .machine }
-
-    private func loadToken() -> (Token, TokenSource)? { tokenResolver.resolve() }
 
     private func deleteToken(from source: TokenSource, rejected: Bool) {
       tokenResolver.delete(from: source, rejected: rejected)
@@ -240,7 +263,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   #endif
 
   #if os(iOS)
-    private typealias TokenSource = Token.Location
+    fileprivate typealias TokenSource = Token.Location
 
     private var usesMachineToken: Bool { false }
 
@@ -303,6 +326,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     logCleanupTask = nil
     #if os(macOS)
+      tokenTask = nil
       logoutObserver = nil
     #endif
 
@@ -438,10 +462,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
       case .getStatus:
         let adapter = self.adapter
+        #if os(macOS)
+          let isWaitingForToken = tokenTask != nil
+        #else
+          let isWaitingForToken = false
+        #endif
         Task { @Sendable in
-          // A cycle start never sets `adapter`, and a real start sets it before it
-          // reports anything, so its absence means no tunnel rather than a young one.
-          let status = await adapter?.tunnelStatus() ?? .disconnected
+          // A cycle start never sets `adapter`, and a real start sets it once it has a
+          // token, so without either there is no tunnel rather than a young one.
+          let status =
+            await adapter?.tunnelStatus() ?? (isWaitingForToken ? .connecting : .disconnected)
           do {
             completionHandler?(try PropertyListEncoder().encode(status))
           } catch {
@@ -666,6 +696,23 @@ private final class PacketTunnelProviderActorBridge: @unchecked Sendable {
   fileprivate init(_ provider: PacketTunnelProvider) {
     self.provider = provider
   }
+
+  #if os(macOS)
+    /// Continues a start that waited for its token, unless the tunnel was stopped meanwhile.
+    @MainActor
+    func startTunnel(
+      with resolved: (Token, TokenResolver.Source)?,
+      identityReference: Data?,
+      completionHandler: @escaping @Sendable (Error?) -> Void
+    ) {
+      guard !Task.isCancelled, let provider else {
+        completionHandler(PacketTunnelProviderError.credentialNotConfigured)
+        return
+      }
+      provider.startTunnel(
+        with: resolved, identityReference: identityReference, completionHandler: completionHandler)
+    }
+  #endif
 
   func handle(_ command: ProviderCommand) {
     guard let provider else {

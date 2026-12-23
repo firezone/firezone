@@ -29,7 +29,9 @@
         { store, _, info in
           guard let info else { return }
           let user = Unmanaged<User>.fromOpaque(info).takeUnretainedValue()
-          if !LogoutObserver.isLoggedIn(user.id, in: store) { user.onLogout() }
+          let isLoggedIn = LogoutObserver.isLoggedIn(user.id, in: store)
+          Log.info("Login sessions changed, uid \(user.id) is logged \(isLoggedIn ? "in" : "out")")
+          if !isLoggedIn { user.onLogout() }
         }, &context)
       guard let store,
         SCDynamicStoreSetNotificationKeys(store, [Self.consoleUserKey] as CFArray, nil),

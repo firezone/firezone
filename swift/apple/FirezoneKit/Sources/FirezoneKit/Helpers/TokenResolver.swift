@@ -20,6 +20,7 @@
 
     private let keychainAgents: KeychainAgentServer
     private let machineToken: Token.Location
+    private let agentTimeout: Duration
 
     public init() {
       self.init(
@@ -27,26 +28,38 @@
         machineToken: .system(service: BundleHelper.appGroupId, keychain: SecurityKeychain()))
     }
 
-    init(keychainAgents: KeychainAgentServer, machineToken: Token.Location) {
+    init(
+      keychainAgents: KeychainAgentServer, machineToken: Token.Location,
+      agentTimeout: Duration = .seconds(5)
+    ) {
       self.keychainAgents = keychainAgents
       self.machineToken = machineToken
+      self.agentTimeout = agentTimeout
     }
 
     /// The token of the user on the console, or the machine token when they have none or
-    /// nobody is on the console.
-    public func resolve() -> (Token, Source)? {
+    /// nobody is on the console. Without a machine token to fall back to, it waits for the
+    /// user's keychain agent until cancelled.
+    public func resolve() async -> (Token, Source)? {
+      let machine = loadMachineToken()
       do {
+        try await keychainAgents.waitForActiveAgent(timeout: machine == nil ? nil : agentTimeout)
         if let active = try keychainAgents.activeToken() {
           return (active.token, .user(active.userID))
         }
+      } catch is CancellationError {
+        return nil
       } catch let error as KeychainAgentError {
         Log.warning("No token from the user on the console: \(error)")
       } catch {
         Log.error(error)
       }
+      return machine.map { ($0, .machine) }
+    }
+
+    private func loadMachineToken() -> Token? {
       do {
         return try Token.load(from: machineToken)
-          .map { ($0, .machine) }
       } catch {
         Log.error(error)
         return nil

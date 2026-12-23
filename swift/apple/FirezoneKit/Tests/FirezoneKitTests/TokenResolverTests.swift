@@ -24,7 +24,7 @@
       let agent = try agents.newClient(location: keychain(token: "user"))
       await agent.setActive(true)
 
-      let resolved = resolver.resolve()
+      let resolved = await resolver.resolve()
       #expect(resolved?.0.description == "user")
       #expect(resolved?.1 == .user(getuid()))
     }
@@ -39,7 +39,7 @@
       let agent = agents.newClient()
       await agent.setActive(true)
 
-      let resolved = resolver.resolve()
+      let resolved = await resolver.resolve()
       #expect(resolved?.0.description == "machine")
       #expect(resolved?.1 == .machine)
     }
@@ -57,32 +57,72 @@
       let agent = agents.newClient(location: location)
       await agent.setActive(true)
 
-      #expect(resolver.resolve()?.1 == .machine)
+      #expect(await resolver.resolve()?.1 == .machine)
     }
 
     @Test("Without anyone on the console, the machine token is used without waiting")
-    func nobodyOnConsole() throws {
+    func nobodyOnConsole() async throws {
       let agents = KeychainAgents(someoneIsOnConsole: { false })
       defer { agents.stop() }
       let resolver = TokenResolver(
         keychainAgents: agents.server, machineToken: try keychain(token: "machine"))
 
       var resolved: (Token, TokenResolver.Source)?
-      let elapsed = ContinuousClock().measure { resolved = resolver.resolve() }
+      let elapsed = await ContinuousClock().measure { resolved = await resolver.resolve() }
 
       #expect(resolved?.1 == .machine)
       #expect(elapsed < .seconds(1))
     }
 
+    @Test("When no agent connects in time, the machine token is used")
+    func noAgent() async throws {
+      let agents = KeychainAgents(someoneIsOnConsole: { true })
+      defer { agents.stop() }
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: try keychain(token: "machine"),
+        agentTimeout: .milliseconds(50))
+
+      #expect(await resolver.resolve()?.1 == .machine)
+    }
+
+    @Test("Without a machine token, the user's token is awaited past the timeout")
+    func lateAgent() async throws {
+      let agents = KeychainAgents(someoneIsOnConsole: { true })
+      defer { agents.stop() }
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: try keychain(token: nil),
+        agentTimeout: .milliseconds(50))
+
+      let resolving = Task { await resolver.resolve() }
+      try await Task.sleep(for: .milliseconds(200))
+      let agent = try agents.newClient(location: keychain(token: "user"))
+      await agent.setActive(true)
+
+      #expect(await resolving.value?.0.description == "user")
+    }
+
+    @Test("Waiting for the user's token ends when cancelled")
+    func cancelled() async throws {
+      let agents = KeychainAgents(someoneIsOnConsole: { true })
+      defer { agents.stop() }
+      let resolver = TokenResolver(
+        keychainAgents: agents.server, machineToken: try keychain(token: nil))
+
+      let resolving = Task { await resolver.resolve() }
+      resolving.cancel()
+
+      #expect(await resolving.value?.1 == nil)
+    }
+
     @Test("A System keychain item without sign-in settings is the machine token")
-    func provisionedToken() throws {
+    func provisionedToken() async throws {
       let agents = KeychainAgents(someoneIsOnConsole: { false })
       defer { agents.stop() }
 
       let resolver = TokenResolver(
         keychainAgents: agents.server, machineToken: provisionedKeychain(token: "provisioned"))
 
-      let (token, source) = try #require(resolver.resolve())
+      let (token, source) = try #require(await resolver.resolve())
 
       #expect(token.description == "provisioned")
       #expect(token.signInSettings == nil)
@@ -101,7 +141,7 @@
 
       resolver.delete(from: .user(getuid()), rejected: true)
       #expect(try Token.load(from: machine) != nil)
-      #expect(resolver.resolve()?.1 == .machine)
+      #expect(await resolver.resolve()?.1 == .machine)
     }
 
     @Test("The machine token is deleted only once rejected")
@@ -128,7 +168,7 @@
       let agent = agents.newClient()
       await agent.setActive(true)
 
-      #expect(resolver.resolve()?.1 == nil)
+      #expect(await resolver.resolve()?.1 == nil)
     }
   }
 

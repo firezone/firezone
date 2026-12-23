@@ -146,7 +146,12 @@ struct TunnelWatcher {
       guard let error = await lastDisconnectError(),
         PacketTunnelProviderError.isCredentialNotConfigured(error)
       else {
-        return CLIError("Timed out waiting for the tunnel to connect.")
+        return CLIError(
+          """
+          Timed out waiting for the tunnel to connect. If you just logged in, Firezone's \
+          background item may still be starting. Otherwise, check that it is turned on in \
+          System Settings under Login Items & Extensions.
+          """)
       }
 
       return CLIError("No token found. \(signInInstructions)")
