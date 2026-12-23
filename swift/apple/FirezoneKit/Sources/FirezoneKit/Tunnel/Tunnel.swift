@@ -4,7 +4,6 @@
 //  LICENSE: Apache-2.0
 //
 
-import FirezoneKit
 import Foundation
 import NetworkExtension
 
@@ -13,7 +12,7 @@ import NetworkExtension
 /// The members mirror Apple's API exactly, which lets the class conform without a wrapper.
 /// Tests need the protocol: outside a network extension, `NEPacketTunnelProvider()` is `nil`
 /// despite its type, so they can't create a subclass either.
-protocol PacketTunnelProvider: AnyObject {
+public protocol PacketTunnelProvider: AnyObject {
   var protocolConfiguration: NEVPNProtocol { get }
   var reasserting: Bool { get set }
   func setTunnelNetworkSettings(
@@ -25,7 +24,7 @@ protocol PacketTunnelProvider: AnyObject {
 extension NEPacketTunnelProvider: PacketTunnelProvider {}
 
 /// Runs the tunnel on behalf of the network extension's `NEPacketTunnelProvider`.
-final class Tunnel {
+public final class Tunnel {
   /// Set when the tunnel starts. Weak because the provider owns this object.
   private weak var provider: (any PacketTunnelProvider)?
 
@@ -55,7 +54,7 @@ final class Tunnel {
   #if os(macOS)
     private let tokenResolver: TokenResolver
 
-    init(
+    public init(
       connlib: any Connlib.Bindings, defaults: UserDefaults,
       tokenResolver: TokenResolver
     ) {
@@ -65,7 +64,7 @@ final class Tunnel {
       migrateFirezoneId()
     }
   #else
-    init(
+    public init(
       connlib: any Connlib.Bindings, defaults: UserDefaults
     ) {
       self.connlib = connlib
@@ -74,7 +73,7 @@ final class Tunnel {
     }
   #endif
 
-  func start(
+  public func start(
     on provider: any PacketTunnelProvider,
     // swiftlint:disable:next discouraged_optional_collection - Apple API signature
     options: [String: NSObject]?,
@@ -316,7 +315,7 @@ final class Tunnel {
   // This can be called by the system, or initiated by connlib.
   // When called by the system, we call Adapter.stop() from here.
   // When initiated by connlib, we've already called stop() there.
-  func stop(
+  public func stop(
     reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void
   ) {
     Log.log("stopTunnel: Reason: \(Self.describe(reason))")
@@ -372,7 +371,7 @@ final class Tunnel {
   // It would be helpful to be able to encapsulate Errors here. To do that
   // we need to update ProviderMessage to encode/decode Result to and from Data.
   // TODO: Move to a more abstract IPC protocol
-  func handleMessage(
+  public func handleMessage(
     _ message: Data, completionHandler: (@Sendable (Data?) -> Void)?
   ) {
     let providerMessage: ProviderMessage

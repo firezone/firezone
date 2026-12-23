@@ -4,7 +4,6 @@
 //  LICENSE: Apache-2.0
 //
 
-import FirezoneKit
 import Foundation
 
 /// A device identifier that stores a raw UUID and can produce
