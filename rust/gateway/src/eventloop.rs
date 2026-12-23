@@ -432,11 +432,10 @@ impl Eventloop {
                 let token = &msg.flow_logs_ingest_token;
 
                 if token.claims().uploads_enabled {
-                    match flow_log_writer::write_token(
-                        self.flow_log_uploader.spool_root(),
-                        token.as_str(),
-                    )
-                    .context("Failed to persist flow-log ingest token")
+                    match self
+                        .flow_log_uploader
+                        .add_token(token.as_str())
+                        .context("Failed to persist flow-log ingest token")
                     {
                         Ok(()) => {}
                         Err(e)

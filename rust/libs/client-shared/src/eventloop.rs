@@ -1032,7 +1032,8 @@ fn persist_ingest_token(uploader: Option<&flow_log_upload::Uploader>, token: &In
         return;
     }
 
-    match flow_log_writer::write_token(uploader.spool_root(), token.as_str())
+    match uploader
+        .add_token(token.as_str())
         .context("Failed to persist flow-log ingest token")
     {
         Ok(()) => {}

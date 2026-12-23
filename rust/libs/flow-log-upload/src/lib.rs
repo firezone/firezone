@@ -146,6 +146,11 @@ impl Uploader {
         Ok(())
     }
 
+    /// Persists an authorization's ingest token, which authenticates the upload of its reports.
+    pub fn add_token(&self, token: &str) -> Result<()> {
+        flow_log_writer::write_token(&self.spool_root, token)
+    }
+
     /// Wakes the uploader to run a pass now; returns whether the thread was
     /// alive to see it.
     pub fn nudge(&self) -> bool {

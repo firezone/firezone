@@ -11,6 +11,7 @@ backoff = { workspace = true }
 base64 = { workspace = true, features = ["std"] }
 bytes = { workspace = true }
 flow-log-spool = { workspace = true }
+flow-log-writer = { workspace = true }
 http = { workspace = true }
 http-client = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
