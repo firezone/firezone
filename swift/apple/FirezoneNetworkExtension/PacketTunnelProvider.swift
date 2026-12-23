@@ -203,6 +203,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       internetResourceEnabled: internetResourceEnabled,
       additionalHostCandidates: additionalHostCandidates,
       identityReference: identityReference,
+      connlib: UniFFIBindings(),
       providerCommandSender: commandSender
     )
 
@@ -663,8 +664,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       }
       let error: Error =
         sendableError.requiresSignIn
-        ? FirezoneKit.ConnlibError.sessionExpired(sendableError.message)
-        : FirezoneKit.ConnlibError.disconnected(sendableError.message)
+        ? Connlib.Error.sessionExpired(sendableError.message)
+        : Connlib.Error.disconnected(sendableError.message)
       cancelTunnelWithError(error)
 
     case .setReasserting(let value):

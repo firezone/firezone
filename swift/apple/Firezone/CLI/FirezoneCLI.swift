@@ -95,7 +95,7 @@ enum VPNProfile {
   /// An empty hash never matches the snapshot's, so the provider always sends the whole
   /// thing rather than reporting it unchanged.
   @MainActor
-  static func state(from session: any TunnelProviderSession) async -> ConnlibState? {
+  static func state(from session: any TunnelProviderSession) async -> Connlib.State? {
     do {
       return try await IPCClient.pollUpdates(session: session, currentHash: Data()).state
     } catch {
