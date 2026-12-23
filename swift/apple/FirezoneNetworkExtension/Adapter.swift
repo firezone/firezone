@@ -178,7 +178,7 @@ actor Adapter {
 
     // Applies the configured filter to the logger the extension installed at
     // startup; connlib reads the flow-log spool back off it when connecting.
-    try configureLogger(
+    try connlib.configureLogging(
       logDir: SharedAccess.connlibLogFolderURL?.path ?? "/tmp/firezone",
       logFilter: logFilter,
       flowLogsDir: SharedAccess.flowLogsFolderURL?.path
@@ -260,7 +260,7 @@ actor Adapter {
       }
     }
 
-    Log.setStreamingCheck { isLogStreamingActive() }
+    Log.setStreamingCheck { [connlib] in connlib.isStreamingLogs }
 
     // Wait for tunnel to be ready (first tunInterfaceUpdated event)
     try await withTaskCancellationHandler {
@@ -466,7 +466,7 @@ actor Adapter {
       self.accountSlug = accountSlug
       self.actorName = actorName
       Telemetry.setUser(
-        firezoneId: FirezoneId(uuid: deviceId).encoded,
+        firezoneId: FirezoneId(uuid: deviceId).encoded(by: connlib),
         accountSlug: accountSlug
       )
 

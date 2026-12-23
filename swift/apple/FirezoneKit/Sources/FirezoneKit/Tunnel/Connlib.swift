@@ -16,6 +16,22 @@ public enum Connlib {
     func openSession(_ config: Config) throws -> (
       session: any Session, events: any EventStream
     )
+
+    /// Installs connlib's logger on the first call and only changes the filter afterwards.
+    func configureLogging(logDir: String, logFilter: String, flowLogsDir: String?) throws
+    /// Whether logs should currently be streamed to Sentry.
+    var isStreamingLogs: Bool { get }
+
+    /// How often `enforceLogSizeLimit` should run.
+    var logCleanupInterval: Duration { get }
+    /// Deletes the oldest logs beyond connlib's default limit and returns how many bytes it freed.
+    func enforceLogSizeLimit(in logDirs: [String]) -> UInt64
+
+    /// Uploads the recorded flow logs, blocking until done or timed out.
+    func uploadFlowLogs(in spoolDir: String)
+
+    /// The form of a device ID that Sentry and analytics use.
+    func hash(deviceId: String) -> String
   }
 
   public struct Config: Sendable {

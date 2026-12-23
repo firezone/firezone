@@ -32,6 +32,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private var logExportState: LogExportState = .idle
   // swiftlint:disable:next no_userdefaults_standard - NetworkExtension DI entry point uses shared UserDefaults store
   private let defaults = UserDefaults.standard
+  private let connlib = UniFFIBindings()
 
   override init() {
     // Initialize Telemetry as early as possible.
@@ -203,7 +204,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       internetResourceEnabled: internetResourceEnabled,
       additionalHostCandidates: additionalHostCandidates,
       identityReference: identityReference,
-      connlib: UniFFIBindings(),
+      connlib: connlib,
       providerCommandSender: commandSender
     )
 
@@ -409,7 +410,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
 
         do {
-          try configureLogger(
+          try connlib.configureLogging(
             logDir: logDir,
             logFilter: logFilter,
             flowLogsDir: SharedAccess.flowLogsFolderURL?.path
@@ -489,7 +490,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
           completionHandler?(nil)
           return
         }
-        let encodedId = FirezoneId(uuid: rawId).encoded
+        let encodedId = FirezoneId(uuid: rawId).encoded(by: connlib)
         completionHandler?(encodedId.data(using: .utf8))
       case .clearLogs:
         clearLogs(completionHandler)
@@ -503,9 +504,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         exportLogs(handler)
       case .drainFlowLogs:
         // Ack after the drain: the app stops the tunnel on the response, reaping us.
-        Task.detached(priority: .utility) { @Sendable in
+        Task.detached(priority: .utility) { @Sendable [connlib] in
           if let spoolDir = SharedAccess.flowLogsFolderURL?.path {
-            drainFlowLogs(spoolDir: spoolDir)
+            connlib.uploadFlowLogs(in: spoolDir)
           }
 
           completionHandler?(nil)
@@ -592,22 +593,19 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   func startLogCleanupTask() {
-    let maxSizeMb = logCleanupDefaultMaxSizeMb()
-    let intervalNs = UInt64(logCleanupDefaultIntervalSecs()) * 1_000_000_000
-
     // Run cleanup in background task - both immediately and at the default interval
-    logCleanupTask = CancellableTask {
-      Self.performLogCleanup(maxSizeMb: maxSizeMb)
+    logCleanupTask = CancellableTask { [connlib] in
+      Self.performLogCleanup(connlib)
 
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: intervalNs)
+        try? await Task.sleep(for: connlib.logCleanupInterval)
         guard !Task.isCancelled else { break }
-        Self.performLogCleanup(maxSizeMb: maxSizeMb)
+        Self.performLogCleanup(connlib)
       }
     }
   }
 
-  private static func performLogCleanup(maxSizeMb: UInt32) {
+  private static func performLogCleanup(_ connlib: any Connlib.Bindings) {
     guard let connlibDir = SharedAccess.connlibLogFolderURL?.path,
       let tunnelDir = SharedAccess.tunnelLogFolderURL?.path
     else {
@@ -615,7 +613,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       return
     }
 
-    let deletedBytes = enforceLogSizeCap(logDirs: [connlibDir, tunnelDir], maxSizeMb: maxSizeMb)
+    let deletedBytes = connlib.enforceLogSizeLimit(in: [connlibDir, tunnelDir])
     if deletedBytes > 0 {
       let deletedMb = deletedBytes / 1024 / 1024
       Log.info("Cleaned up \(deletedMb) MB of old logs")
