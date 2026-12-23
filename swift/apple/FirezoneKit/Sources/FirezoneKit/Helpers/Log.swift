@@ -275,7 +275,7 @@ final class LogWriter: @unchecked Sendable {
   }
 
   // All log writes happen in the workQueue
-  private let workQueue: DispatchQueue
+  let workQueue: DispatchQueue
   private let logger: Logger
   private var fd: FileDescriptor
   private let dateFormatter: ISO8601DateFormatter

@@ -78,7 +78,7 @@
       lock.withLock { savedProfile = nil }
       system.async {
         self.transition(to: .invalid)
-        nonisolated(unsafe) let tunnel = self.releaseTunnel()
+        let tunnel = self.releaseTunnel()
         self.calls.async { tunnel?.stop(reason: .configurationRemoved) {} }
       }
     }
@@ -151,7 +151,7 @@
 
       nonisolated(unsafe) let respond = responseHandler
       calls.async {
-        nonisolated(unsafe) let tunnel = self.tunnelForNextCall()
+        let tunnel = self.tunnelForNextCall()
         DispatchQueue.main.async { tunnel.handleMessage(messageData) { respond?($0) } }
       }
     }

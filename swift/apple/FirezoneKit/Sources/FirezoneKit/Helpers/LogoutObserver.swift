@@ -16,7 +16,7 @@
     private let store: SCDynamicStore
 
     /// `nil` if macOS doesn't list a login session of the user to begin with.
-    public init?(userID: uid_t, onLogout: @escaping () -> Void) {
+    public init?(userID: uid_t, onLogout: @escaping @MainActor () -> Void) {
       let user = User(id: userID, onLogout: onLogout)
       var context = SCDynamicStoreContext(
         version: 0,
@@ -31,7 +31,8 @@
           let user = Unmanaged<User>.fromOpaque(info).takeUnretainedValue()
           let isLoggedIn = LogoutObserver.isLoggedIn(user.id, in: store)
           Log.info("Login sessions changed, uid \(user.id) is logged \(isLoggedIn ? "in" : "out")")
-          if !isLoggedIn { user.onLogout() }
+          let onLogout = user.onLogout
+          if !isLoggedIn { MainActor.assumeIsolated { onLogout() } }
         }, &context)
       guard let store,
         SCDynamicStoreSetNotificationKeys(store, [Self.consoleUserKey] as CFArray, nil),
@@ -56,9 +57,9 @@
 
     private final class User {
       let id: uid_t
-      let onLogout: () -> Void
+      let onLogout: @MainActor () -> Void
 
-      init(id: uid_t, onLogout: @escaping () -> Void) {
+      init(id: uid_t, onLogout: @escaping @MainActor () -> Void) {
         self.id = id
         self.onLogout = onLogout
       }

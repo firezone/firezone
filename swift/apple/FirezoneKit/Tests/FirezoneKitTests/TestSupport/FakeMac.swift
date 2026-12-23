@@ -104,8 +104,8 @@
   @MainActor
   private final class LoginSession {
     private final class Observation {
-      let onLogout: () -> Void
-      init(_ onLogout: @escaping () -> Void) { self.onLogout = onLogout }
+      let onLogout: @MainActor () -> Void
+      init(_ onLogout: @escaping @MainActor () -> Void) { self.onLogout = onLogout }
     }
 
     private weak var observation: Observation?
