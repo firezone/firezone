@@ -13,26 +13,6 @@ import SwiftUI
     @State private var askedForNotifications = false
 
     var body: some View {
-      HStack(spacing: 0) {
-        VStack(spacing: 16) {
-          Image(nsImage: NSApp.applicationIconImage)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 100)
-          Text("Let's get your Mac ready.")
-            .font(.title3)
-        }
-        .frame(width: 270)
-        .frame(maxHeight: .infinity)
-        .background(Color.primary.opacity(0.04))
-        Divider()
-        steps
-          .padding(32)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-    }
-
-    private var steps: some View {
       VStack(spacing: 4) {
         SetupStepView(
           number: 1, title: "Enable the system extension", state: systemExtensionStep
@@ -79,6 +59,8 @@ import SwiftUI
       .buttonStyle(.borderedProminent)
       .controlSize(.large)
       .animation(.default, value: [systemExtensionStep, notificationsStep, vpnConfigurationStep])
+      .padding(32)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     func installSystemExtension() {

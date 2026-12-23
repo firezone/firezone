@@ -79,7 +79,9 @@
         let app = launchApp(scenario: "welcome", appearance: appearance, window: "main")
         defer { app.terminate() }
 
-        capture(try onlyWindow(of: app), as: "first-time", in: appearance)
+        let window = try onlyWindow(of: app)
+        try waitForIcon(in: window)
+        capture(window, as: "first-time", in: appearance)
       }
     }
 

@@ -129,10 +129,20 @@ public struct AppView: View {
             ProgressView()
             Text("Getting things ready... this should only take a few seconds.")
           }
-        } else if needsSetup || showsSetup {
-          SetupView()
         } else {
-          FirstTimeView()
+          let isSettingUp = needsSetup || showsSetup
+
+          HStack(spacing: 0) {
+            SidePanel(message: isSettingUp ? "Let's get your Mac ready." : "All set.")
+            // Overlaps the two screens while one fades into the other.
+            ZStack {
+              if isSettingUp {
+                SetupView()
+              } else {
+                FirstTimeView()
+              }
+            }
+          }
         }
       }
       .task(id: needsSetup) {
@@ -140,7 +150,7 @@ public struct AppView: View {
           // Longer than it takes the window to close, where it does.
           try? await Task.sleep(for: .seconds(1.5))
         }
-        showsSetup = needsSetup
+        withAnimation { showsSetup = needsSetup }
       }
     #endif
   }
