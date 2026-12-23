@@ -455,7 +455,12 @@
       let deadline = Date().addingTimeInterval(10)
 
       while Date() < deadline {
-        if icon.exists, hasColor(icon.screenshot().pngRepresentation) { return }
+        // An image that is not laid out yet cannot be photographed, which fails the test.
+        if icon.exists, !icon.frame.isEmpty, window.frame.contains(icon.frame),
+          hasColor(icon.screenshot().pngRepresentation)
+        {
+          return
+        }
 
         Thread.sleep(forTimeInterval: 0.5)
       }
