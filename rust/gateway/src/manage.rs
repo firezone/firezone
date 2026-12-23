@@ -38,21 +38,21 @@ pub enum Command {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum AutoUpgrade {
-    /// Enable the upgrade timer.
+    /// Enable automatic upgrades.
     Enable {
         /// When to check for upgrades, as a systemd `OnCalendar` expression, e.g. "daily".
         #[arg(long)]
         schedule: Option<String>,
     },
-    /// Disable the upgrade timer, keeping its schedule.
+    /// Disable automatic upgrades, keeping the schedule.
     Disable,
-    /// Show whether this Gateway would upgrade now and when the timer runs next.
+    /// Show whether automatic upgrades are enabled and which version is available.
     Status {
         /// Also show details of the staged rollout and the last check's output.
         #[arg(long)]
         verbose: bool,
     },
-    /// Upgrade to the newest release if its staged rollout includes this Gateway.
+    /// Check for a new version now and install it if it has been rolled out to this Gateway.
     Run,
 }
 
