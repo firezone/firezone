@@ -67,98 +67,88 @@
 
     @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
     func aTokenTheKeychainRefusesFailsTheSignIn() async throws {
-      let app = try await signedOut()
-      app.tunnel.keychain.failAdding(with: errSecNotAvailable)
-      let startsBefore = app.tunnel.starts.count
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = await mac.launchApp()
+      mac.userKeychain.failAdding(with: errSecNotAvailable)
 
-      await #expect(throws: Token.SaveError.self) {
-        try await app.store.signIn(
-          token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      }
+      await #expect(throws: Token.SaveError.self) { try await store.signIn(token: "user") }
 
-      #expect(app.tunnel.starts.count == startsBefore)
-      #expect(app.store.configuration.signedInWith == nil)
+      #expect(mac.tunnel.status == .disconnected)
+      #expect(mac.connlib.sessions.isEmpty)
+      #expect(store.configuration.signedInWith == nil)
     }
 
     @Test(
       "sign-in uses its captured settings while saved edits remain available for the next sign-in")
     func signingInUsesCapturedSettings() async throws {
-      let app = try await signedOut()
-      let configuration = app.store.configuration
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = await mac.launchApp()
+      let configuration = store.configuration
       let captured = configuration.signInSettings
       configuration.authURL = "https://next.example.com"
       configuration.apiURL = "wss://next.example.com"
       configuration.accountSlug = "next-account"
 
-      try await app.store.signIn(token: Self.token, signInSettings: captured)
+      try await store.signIn(token: "user", signInSettings: captured)
 
-      #expect(try savedToken(app.tunnel)?.signInSettings == captured)
+      let session = try await mac.connlib.acceptSession()
+      #expect(session.config.apiURL == captured.apiURL)
       #expect(configuration.signedInWith == captured)
       #expect(configuration.signInSettings.apiURL == "wss://next.example.com")
       #expect(
-        configuration.toProviderConfiguration()[Configuration.Keys.apiURL]
+        mac.tunnel.profile?.providerConfiguration?[Configuration.Keys.apiURL] as? String
           == "wss://next.example.com")
-    }
-
-    @Test("resources reach the store")
-    func resourcesReachTheStore() async throws {
-      let app = try await signedOut()
-      app.tunnel.resources = [Self.engineeringWiki]
-
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-
-      try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
     }
 
     @Test(
       "the portal account does not overwrite the configured slug",
       arguments: ["", "configured-account"])
     func portalAccountDoesNotOverwriteConfiguredSlug(configuredSlug: String) async throws {
-      let app = try await signedOut()
-      app.store.configuration.accountSlug = configuredSlug
-      app.tunnel.actorName = "Jane Doe"
-      app.tunnel.accountSlug = "acme-corp"
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = await mac.launchApp()
+      store.configuration.accountSlug = configuredSlug
 
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await store.signIn(token: "user")
+      try await mac.connlib.acceptSession(accountSlug: "acme-corp", actorName: "Jane Doe")
 
-      try await waitUntil { app.store.actorName == "Jane Doe" }
-      #expect(app.store.sessionHeading == "Signed in as Jane Doe")
-      #expect(app.store.configuration.accountSlug == configuredSlug)
+      try await waitUntil { store.actorName == "Jane Doe" }
+      #expect(store.sessionHeading == "Signed in as Jane Doe")
+      #expect(store.configuration.accountSlug == configuredSlug)
     }
 
-    @Test("a resource update after the session is up reaches the store")
-    func aLaterResourceUpdateReachesTheStore() async throws {
-      let app = try await signedOut()
-      app.tunnel.resources = []
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+    @Test("resources and later updates to them reach the store")
+    func resourcesReachTheStore() async throws {
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = await mac.launchApp()
+      try await store.signIn(token: "user")
+      let session = try await mac.connlib.acceptSession(resources: [])
       try await waitUntil {
-        if case .loaded = app.store.resourceList { return true }
+        if case .loaded = store.resourceList { return true }
         return false
       }
 
-      app.tunnel.resources = [Self.engineeringWiki]
+      session.emit(.resourcesUpdated([Self.engineeringWiki]))
 
-      try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
+      try await waitUntil { store.resourceList.asArray() == [Self.engineeringWiki] }
     }
 
     @Test("a VPN configuration that is removed while running can be installed again")
     func aRemovedConfigurationCanBeInstalledAgain() async throws {
-      let app = try await signedOut()
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = try await signedIn(mac)
 
-      app.tunnel.removeConfiguration()
-      try await waitUntil { app.store.vpnConfigurationManager == nil }
+      mac.tunnel.removeProfile()
+      try await waitUntil { store.vpnConfigurationManager == nil }
 
-      // The mock keeps reporting `.invalid` here, like a configuration macOS is still
-      // registering.
-      try await app.store.installVPNConfiguration()
-      #expect(app.store.vpnConfigurationManager != nil)
-
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
+      try await store.installVPNConfiguration()
+      try await store.signIn(token: "user")
+      try await mac.connlib.acceptSession()
+      try await waitUntil { store.vpnStatus == .connected }
     }
 
     @Test(
@@ -175,22 +165,16 @@
       #expect(notifications.askedForPermission == asks)
     }
 
-    @Test("enabling the Internet Resource reaches the tunnel")
-    func enablingTheInternetResourceReachesTheTunnel() async throws {
-      let app = try await signedOut()
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
-      // The setting is process-wide, so leave it the way the next test expects it.
-      defer { app.store.configuration.internetResourceEnabled = false }
+    @Test("enabling the Internet Resource reaches connlib")
+    func enablingTheInternetResourceReachesConnlib() async throws {
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = try await signedIn(mac)
 
-      app.store.configuration.internetResourceEnabled = true
+      store.configuration.internetResourceEnabled = true
 
       try await waitUntil {
-        app.tunnel.messages.contains {
-          if case .setInternetResourceEnabled(true) = $0 { return true }
-          return false
-        }
+        mac.connlib.sessions.last?.commands.contains(.setInternetResourceState(true)) == true
       }
     }
 
@@ -214,18 +198,14 @@
 
     @Test("a new log filter reaches the tunnel")
     func aNewLogFilterReachesTheTunnel() async throws {
-      let app = try await signedOut()
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
-      // The setting is process-wide, so leave it the way the next test expects it.
-      let logFilter = app.store.configuration.logFilter
-      defer { app.store.configuration.logFilter = logFilter }
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = try await signedIn(mac)
 
-      app.store.configuration.logFilter = "trace"
+      store.configuration.logFilter = "trace"
 
       try await waitUntil {
-        app.tunnel.messages.contains {
+        mac.tunnel.messages.contains {
           if case .setLogFilter("trace") = $0 { return true }
           return false
         }
@@ -234,18 +214,15 @@
 
     @Test("an unreachable resource is reported by name")
     func anUnreachableResourceIsReported() async throws {
-      let app = try await signedOut()
-      app.tunnel.resources = [Self.engineeringWiki]
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = try await signedIn(mac, resources: [Self.engineeringWiki])
+      try await waitUntil { store.resourceList.asArray() == [Self.engineeringWiki] }
 
-      app.tunnel.notifications = [
-        UnreachableResource(resourceId: Self.engineeringWiki.id, reason: .offline)
-      ]
+      mac.connlib.sessions.last?.emit(.allGatewaysOffline(resourceId: Self.engineeringWiki.id))
 
       try await waitUntil {
-        app.notifications.shown.contains {
+        mac.notifications.shown.contains {
           if case .resource(let title, _) = $0 {
             return title == "Failed to connect to 'Engineering wiki'"
           }
@@ -256,19 +233,18 @@
 
     @Test("a disconnect says why and clears the session")
     func aDisconnectSaysWhyAndClearsTheSession() async throws {
-      let app = try await signedOut()
-      app.tunnel.resources = [Self.engineeringWiki]
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = try await signedIn(mac, resources: [Self.engineeringWiki])
+      try await waitUntil { store.resourceList.asArray() == [Self.engineeringWiki] }
 
-      app.tunnel.disconnect(with: Connlib.Error.disconnected("the portal hung up"))
+      mac.connlib.sessions.last?.emit(Self.disconnected(because: "the portal hung up"))
 
       try await waitUntil {
-        app.notifications.shown.contains(.disconnected("the portal hung up", requiresSignIn: false))
+        mac.notifications.shown == [.disconnected("the portal hung up", requiresSignIn: false)]
       }
-      #expect(app.store.vpnStatus == .disconnected)
-      #expect(app.store.resourceList.asArray().isEmpty)
+      #expect(store.vpnStatus == .disconnected)
+      #expect(store.resourceList.asArray().isEmpty)
     }
 
     @Test("a disconnect that requires signing in again says so")
@@ -287,64 +263,56 @@
       #expect(app.store.vpnStatus == .disconnected)
     }
 
-    @Test("a tunnel that fails to come up reports the failure")
-    func aTunnelThatFailsToComeUpReportsTheFailure() async throws {
-      let app = try await signedOut()
-      app.tunnel.startFailure = Connlib.Error.disconnected("connlib failed to start")
+    @Test("a disconnect before the tunnel is up says why")
+    func aDisconnectBeforeTheTunnelIsUpSaysWhy() async throws {
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = await mac.launchApp()
+      try await store.signIn(token: "user")
+      try await waitUntil { !mac.connlib.sessions.isEmpty }
 
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      mac.connlib.sessions.last?.emit(Self.disconnected(because: "the account is disabled"))
 
       try await waitUntil {
-        app.notifications.shown.contains(
-          .disconnected("connlib failed to start", requiresSignIn: false))
+        mac.notifications.shown == [.disconnected("the account is disabled", requiresSignIn: false)]
       }
-      #expect(app.store.vpnStatus == .disconnected)
+      #expect(store.vpnStatus == .disconnected)
     }
 
-    @Test("a sign-in that macOS fails to start says so")
-    func aSignInMacOSFailsToStartSaysSo() async throws {
-      let app = try await signedOut()
-      app.tunnel.startFailure = NSError(domain: NEVPNConnectionErrorDomain, code: 12)
+    @Test("a sign-in that fails for an unknown reason says so")
+    func aSignInThatFailsForAnUnknownReasonSaysSo() async throws {
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = await mac.launchApp()
+      mac.connlib.failConnecting(with: CocoaError(.featureUnsupported))
 
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await store.signIn(token: "user")
 
       try await waitUntil {
-        if case .disconnected(_, requiresSignIn: false) = app.notifications.shown.last {
+        if case .disconnected(_, requiresSignIn: false) = mac.notifications.shown.last {
           return true
         }
         return false
       }
     }
 
-    @Test("losing the network shows nothing")
-    func losingTheNetworkShowsNothing() async throws {
-      let app = try await signedOut()
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
-
-      app.tunnel.disconnect(
-        with: NSError(
+    @Test(
+      "a failure that the user can do nothing about shows nothing",
+      arguments: [
+        PacketTunnelProviderError.providerConfigurationIsInvalid,
+        NSError(
           domain: NEVPNConnectionErrorDomain,
-          code: NEVPNConnectionError.noNetworkAvailable.rawValue))
+          code: NEVPNConnectionError.noNetworkAvailable.rawValue),
+      ] as [any Error])
+    func aFailureTheUserCanDoNothingAboutShowsNothing(error: any Error) async throws {
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let store = try await signedIn(mac)
 
-      try await waitUntil { app.store.vpnStatus == .disconnected }
-      #expect(app.notifications.shown.isEmpty)
-    }
+      mac.tunnel.cancelTunnelWithError(error)
 
-    @Test("a disconnect connlib did not word shows nothing")
-    func aDisconnectConnlibDidNotWordShowsNothing() async throws {
-      let app = try await signedOut()
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
-
-      app.tunnel.disconnect(with: PacketTunnelProviderError.providerConfigurationIsInvalid)
-
-      try await waitUntil { app.store.vpnStatus == .disconnected }
-      #expect(app.notifications.shown.isEmpty)
+      try await waitUntil { store.vpnStatus == .disconnected }
+      #expect(mac.notifications.shown.isEmpty)
     }
 
     @Test("signing out tells the tunnel and stops it without an alert")
@@ -364,6 +332,19 @@
       #expect(try savedToken(app.tunnel) == nil)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
+    }
+
+    private static func disconnected(because reason: String) -> Connlib.Event {
+      .disconnected(userMessage: reason, logMessage: reason, requiresSignIn: false)
+    }
+
+    /// The app with a session that connlib and the portal have brought up.
+    private func signedIn(_ mac: FakeMac, resources: [Resource] = []) async throws -> Store {
+      let store = await mac.launchApp()
+      try await store.signIn(token: "user")
+      try await mac.connlib.acceptSession(resources: resources)
+      try await waitUntil { store.vpnStatus == .connected }
+      return store
     }
 
     private func savedToken(_ tunnel: MockTunnelSession) throws -> Token? {
