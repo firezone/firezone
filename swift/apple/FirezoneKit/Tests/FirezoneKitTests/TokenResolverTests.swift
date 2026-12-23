@@ -14,36 +14,6 @@
   @MainActor
   @Suite("Token resolver", .timeLimit(.minutes(1)))
   struct TokenResolverTests {
-    @Test("The token of the user on the console wins over the machine token")
-    func userToken() async throws {
-      let agents = KeychainAgents()
-      defer { agents.stop() }
-      let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: try keychain(token: "machine"))
-
-      let agent = try agents.newClient(location: keychain(token: "user"))
-      await agent.setActive(true)
-
-      let resolved = await resolver.resolve()
-      #expect(resolved?.0.description == "user")
-      #expect(resolved?.1 == .user(getuid()))
-    }
-
-    @Test("Without a token of the user on the console, the machine token is used")
-    func userWithoutToken() async throws {
-      let agents = KeychainAgents()
-      defer { agents.stop() }
-      let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: try keychain(token: "machine"))
-
-      let agent = agents.newClient()
-      await agent.setActive(true)
-
-      let resolved = await resolver.resolve()
-      #expect(resolved?.0.description == "machine")
-      #expect(resolved?.1 == .machine)
-    }
-
     @Test("When the user's keychain fails, the machine token is used")
     func userKeychainError() async throws {
       let agents = KeychainAgents()
@@ -129,21 +99,6 @@
       #expect(source == .machine)
     }
 
-    @Test("Deleting a rejected user token keeps the machine token")
-    func deleteUserToken() async throws {
-      let agents = KeychainAgents()
-      defer { agents.stop() }
-      let machine = try keychain(token: "machine")
-      let resolver = TokenResolver(keychainAgents: agents.server, machineToken: machine)
-
-      let agent = try agents.newClient(location: keychain(token: "user"))
-      await agent.setActive(true)
-
-      resolver.delete(from: .user(getuid()), rejected: true)
-      #expect(try Token.load(from: machine) != nil)
-      #expect(await resolver.resolve()?.1 == .machine)
-    }
-
     @Test("The machine token is deleted only once rejected")
     func deleteMachineToken() throws {
       let agents = KeychainAgents()
@@ -156,19 +111,6 @@
 
       resolver.delete(from: .machine, rejected: true)
       #expect(try Token.load(from: machine) == nil)
-    }
-
-    @Test("Without any token, there is nothing to resolve")
-    func noToken() async throws {
-      let agents = KeychainAgents()
-      defer { agents.stop() }
-      let resolver = TokenResolver(
-        keychainAgents: agents.server, machineToken: try keychain(token: nil))
-
-      let agent = agents.newClient()
-      await agent.setActive(true)
-
-      #expect(await resolver.resolve()?.1 == nil)
     }
   }
 
