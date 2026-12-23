@@ -53,6 +53,16 @@
       }
     }
 
+    /// The setup screen once the system extension is enabled.
+    func testGrantNotifications() throws {
+      for appearance in Appearance.allCases {
+        let app = launchApp(scenario: "grant-notifications", appearance: appearance, window: "main")
+        defer { app.terminate() }
+
+        capture(try onlyWindow(of: app), as: "grant-notifications", in: appearance)
+      }
+    }
+
     /// macOS draws the signed-out screen as `FirstTimeView`, so the images keep
     /// that name while the scenario keeps the state's.
     func testFirstTime() throws {

@@ -67,6 +67,7 @@ struct GrantVPNView: View {
           Text(
             """
             Firezone needs you to enable a System Extension and allow a VPN configuration in order to function.
+            Notifications are optional and tell you when your session ends.
             """
           )
           .font(.title2)
@@ -74,14 +75,21 @@ struct GrantVPNView: View {
           .padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 15))
           // The buttons share a row, so they sit right under the steps whichever
           // column runs longer, with no spacer for macOS 15 to size as unbounded.
-          Grid(alignment: .top, horizontalSpacing: 60, verticalSpacing: 10) {
+          Grid(alignment: .top, horizontalSpacing: 30, verticalSpacing: 10) {
             GridRow {
               Text("Step 1: Enable the system extension")
-                .font(.title)
+                .font(.title2)
                 .strikethrough(isInstalled(), color: .primary)
-              Text("Step 2: Allow the VPN configuration")
-                .font(.title)
-                .opacity(stepTwoOpacity)
+                .frame(width: Self.stepWidth)
+              Text("Step 2: Allow notifications")
+                .font(.title2)
+                .strikethrough(hasDecidedOnNotifications, color: .primary)
+                .opacity(laterStepsOpacity)
+                .frame(width: Self.stepWidth)
+              Text("Step 3: Allow the VPN configuration")
+                .font(.title2)
+                .opacity(laterStepsOpacity)
+                .frame(width: Self.stepWidth)
             }
             GridRow {
               Text(
@@ -94,6 +102,16 @@ struct GrantVPNView: View {
               )
               .font(.body)
               .opacity(isInstalled() ? 0.5 : 1.0)
+              .frame(width: Self.stepWidth)
+              Text(
+                """
+                1. Click the "Allow Notifications" button below.
+                2. Choose "Allow" in the notification that appears.
+                """
+              )
+              .font(.body)
+              .opacity(canAskForNotifications ? 1.0 : 0.5)
+              .frame(width: Self.stepWidth)
               Text(
                 """
                 1. Click the "Grant VPN Permission" button below.
@@ -101,7 +119,8 @@ struct GrantVPNView: View {
                 """
               )
               .font(.body)
-              .opacity(stepTwoOpacity)
+              .opacity(laterStepsOpacity)
+              .frame(width: Self.stepWidth)
             }
             GridRow {
               Button(
@@ -117,6 +136,18 @@ struct GrantVPNView: View {
               .disabled(isInstalled())
               Button(
                 action: {
+                  grantNotifications()
+                },
+                label: {
+                  Label("Allow Notifications", systemImage: "bell")
+                }
+              )
+              .buttonStyle(.borderedProminent)
+              .controlSize(.large)
+              .disabled(!canAskForNotifications)
+              .opacity(canAskForNotifications ? 1.0 : 0.5)
+              Button(
+                action: {
                   installVPNConfiguration()
                 },
                 label: {
@@ -126,7 +157,7 @@ struct GrantVPNView: View {
               .buttonStyle(.borderedProminent)
               .controlSize(.large)
               .disabled(!isInstalled())
-              .opacity(stepTwoOpacity)
+              .opacity(laterStepsOpacity)
             }
           }
           Spacer()
@@ -144,6 +175,17 @@ struct GrantVPNView: View {
           // The window has a tendency to go to the background after installing
           // the system extension
           NSApp.activate(ignoringOtherApps: true)
+        } catch {
+          Log.error(error)
+          MacOSAlert.show(for: error)
+        }
+      }
+    }
+
+    func grantNotifications() {
+      Task {
+        do {
+          try await store.grantNotifications()
         } catch {
           Log.error(error)
           MacOSAlert.show(for: error)
@@ -177,8 +219,20 @@ struct GrantVPNView: View {
       return store.systemExtensionStatus == .installed
     }
 
-    private var stepTwoOpacity: Double {
+    // Fits all three steps next to each other in the window's default width.
+    private static let stepWidth: CGFloat = 270
+
+    private var laterStepsOpacity: Double {
       isInstalled() ? 1.0 : 0.5
+    }
+
+    /// macOS only prompts once, so a refusal completes the step like a permission does.
+    private var hasDecidedOnNotifications: Bool {
+      store.decision != nil && store.decision != .notDetermined
+    }
+
+    private var canAskForNotifications: Bool {
+      isInstalled() && store.decision == .notDetermined
     }
   #endif
 

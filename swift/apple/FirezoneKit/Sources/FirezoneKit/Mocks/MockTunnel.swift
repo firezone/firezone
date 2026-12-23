@@ -441,6 +441,7 @@
 
     var signInHandler: () async -> Void = {}
     private(set) var shown: [Shown] = []
+    private(set) var askedForPermission = false
 
     private let decision: UNAuthorizationStatus
 
@@ -448,7 +449,11 @@
       self.decision = decision
     }
 
-    func askUserForNotificationPermissions() async throws -> UNAuthorizationStatus { decision }
+    func askUserForNotificationPermissions() async throws -> UNAuthorizationStatus {
+      askedForPermission = true
+      return decision
+    }
+
     func loadAuthorizationStatus() async -> UNAuthorizationStatus { decision }
 
     func showResourceNotification(title: String, body: String) async {

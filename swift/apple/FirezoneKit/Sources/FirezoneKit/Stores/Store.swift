@@ -484,6 +484,16 @@ public final class Store: ObservableObject {
 
   private func initNotifications() async {
     self.decision = await self.sessionNotification.loadAuthorizationStatus()
+
+    #if os(macOS)
+      // The setup screen asks for permission, but it is optional there, and a Mac set up
+      // through MDM never shows that screen.
+      guard decision == .notDetermined, vpnConfigurationManager != nil,
+        systemExtensionStatus != .needsInstall
+      else { return }
+
+      do { try await grantNotifications() } catch { Log.error(error) }
+    #endif
   }
 
   private func initSystemExtension() async throws {
