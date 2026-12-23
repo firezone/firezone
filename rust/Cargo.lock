@@ -7173,7 +7173,7 @@ dependencies = [
 [[package]]
 name = "sanstun"
 version = "0.2.0"
-source = "git+https://github.com/firezone/sanstun?branch=main#446578f81e807ad6a12f9dde2dc29c5f3a287320"
+source = "git+https://github.com/firezone/sanstun?branch=main#7823a7f32ffef955c43088250bc563d32d6eaa2b"
 dependencies = [
  "blake2",
  "chacha20",

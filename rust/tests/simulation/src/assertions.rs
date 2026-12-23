@@ -4,7 +4,7 @@ use super::{
     model_gateway::ModelGateway,
     probe::{
         Answer, DnsNatObservation, DnsNatSessions, ExpectedOutcome, ExpectedProbe,
-        InvalidDnsNatObservation, KnownLoss, ProbeId, ProbeProtocol, ProbeRequest, ProbeTrace,
+        InvalidDnsNatObservation, ProbeId, ProbeProtocol, ProbeRequest, ProbeTrace,
         ReceivedRequest, ReceivedResponse, RejectionRemote, RejectionResponse, Remote,
         RemoteResponse, Route, SubmittedRequest, TraceRequirement, remote_response,
     },
@@ -106,8 +106,8 @@ fn assert_probes(
             trace.completed_streams.as_slice(),
         ) {
             // TODO: Remove with classic ICE.
-            (TraceRequirement::ExactOrLoss(reason), [], [], []) => {
-                tracing::debug!(target: "assertions", id = ?expected.id, ?reason, "Probe has only its request submission where loss is allowed");
+            (TraceRequirement::ExactOrLoss, [], [], []) => {
+                tracing::debug!(target: "assertions", id = ?expected.id, "Probe has only its request submission where loss is allowed");
                 continue;
             }
             (_, [], [], []) if dns_nat_limited => {
@@ -123,7 +123,7 @@ fn assert_probes(
                 continue;
             }
             (TraceRequirement::Exact, _, _, _) => {}
-            (TraceRequirement::ExactOrLoss(_), _, _, _) => {}
+            (TraceRequirement::ExactOrLoss, _, _, _) => {}
         }
 
         match expected.outcome {
@@ -288,14 +288,6 @@ fn assert_round_trip(
     );
     let [received_response] = trace.received_responses.as_slice() else {
         if trace.received_responses.is_empty() && response == RemoteResponse::Nothing {
-            return;
-        }
-        // TODO: Remove with classic ICE.
-        if trace.received_responses.is_empty()
-            && expected.trace_requirement
-                == TraceRequirement::ExactOrLoss(KnownLoss::WireGuardRekey)
-        {
-            tracing::debug!(target: "assertions", id = ?expected.id, "Probe response was lost during rekeying");
             return;
         }
 
