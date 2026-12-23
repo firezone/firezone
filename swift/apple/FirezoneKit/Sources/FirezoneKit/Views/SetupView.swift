@@ -73,7 +73,10 @@ import SwiftUI
         .controlSize(.large)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
         .frame(width: 520)
-        .animation(.default, value: [systemExtensionStep, notificationsStep, vpnConfigurationStep])
+        .animation(
+          .easeInOut(duration: 0.35),
+          value: [systemExtensionStep, notificationsStep, vpnConfigurationStep]
+        )
       }
       .padding(20)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -174,6 +177,7 @@ import SwiftUI
       HStack(alignment: .firstTextBaseline, spacing: 12) {
         icon
           .font(.title2)
+          .transition(.scale.combined(with: .opacity))
         VStack(alignment: .leading, spacing: 10) {
           Text(title)
             .font(.title3)
@@ -187,6 +191,8 @@ import SwiftUI
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .padding(12)
+      // The content unfolds from under the title instead of being drawn over the next step.
+      .clipped()
     }
 
     @ViewBuilder private var icon: some View {
