@@ -161,6 +161,20 @@
       try await waitUntil { app.store.vpnStatus == .connected }
     }
 
+    @Test(
+      "launching only asks for notifications once setup is complete and they are undecided",
+      arguments: [
+        ("grant-vpn", false), ("grant-notifications", false),
+        ("skipped-notifications", true), ("welcome", false),
+      ])
+    func launchAsksForNotifications(scenario: String, asks: Bool) async throws {
+      let store = Store.mock(scenario: .named(scenario))
+      await store.start()
+
+      let notifications = try #require(store.sessionNotification as? MockSessionNotification)
+      #expect(notifications.askedForPermission == asks)
+    }
+
     @Test("enabling the Internet Resource reaches the tunnel")
     func enablingTheInternetResourceReachesTheTunnel() async throws {
       let app = try await signedOut()
