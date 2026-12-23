@@ -401,7 +401,7 @@
 
   #if os(macOS)
     @MainActor
-    private final class MockSystemExtensionManager: SystemExtensionManagerProtocol {
+    final class MockSystemExtensionManager: SystemExtensionManagerProtocol {
       private let status: SystemExtensionStatus
 
       init(status: SystemExtensionStatus) {
@@ -417,7 +417,7 @@
     /// The real `UpdateChecker` would poll firezone.dev on a timer, which neither a demo
     /// nor a test should be doing.
     @MainActor
-    private final class MockUpdateChecker: UpdateCheckerProtocol {
+    final class MockUpdateChecker: UpdateCheckerProtocol {
       let downloadURL: URL? = nil
     }
   #endif

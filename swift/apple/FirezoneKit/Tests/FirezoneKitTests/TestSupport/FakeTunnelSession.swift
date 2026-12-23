@@ -64,12 +64,31 @@
       if isNew { transition(to: .disconnected) }
     }
 
+    /// The status becomes `invalid`, also while connected (#7680). Unproven: the provider is
+    /// stopped with `.configurationRemoved`.
+    func removeProfile() {
+      lock.withLock { savedProfile = nil }
+      system.async {
+        self.transition(to: .invalid)
+        nonisolated(unsafe) let tunnel = self.releaseTunnel()
+        self.calls.async { tunnel?.stop(reason: .configurationRemoved) {} }
+      }
+    }
+
     // MARK: - What the app sees
 
     var status: NEVPNStatus { lock.withLock { currentStatus } }
 
     func statusUpdates() -> AsyncStream<NEVPNStatus> {
       AsyncStream { continuation in lock.withLock { observers.append(continuation) } }
+    }
+
+    /// Finishes every `statusUpdates()`, as an app that quits no longer receives them.
+    func endStatusUpdates() {
+      lock.withLock {
+        for observer in observers { observer.finish() }
+        observers.removeAll()
+      }
     }
 
     /// Throws without a saved profile or with a disabled one (`profile`). Unless the session is
