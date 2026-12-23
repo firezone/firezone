@@ -135,18 +135,16 @@ public enum IPCClient {
   public static func status(
     session: any TunnelSessionProtocol, wakeIfStopped: Bool = true
   ) async throws -> TunnelStatus {
-    let isCycleStart = wakeIfStopped ? try await maybeCycleStart(session) : false
+    let answer = try await withProvider(of: session, wakeIfStopped: wakeIfStopped) {
+      var answer = try await send(.getStatus, to: session)
 
-    defer {
-      if isCycleStart { session.stopTunnel() }
-    }
+      // The extension answers empty for a moment after it has started or been replaced.
+      for _ in 1..<statusAttempts where answer == nil {
+        try await Task.sleep(for: statusRetryInterval)
+        answer = try await send(.getStatus, to: session)
+      }
 
-    var answer = try await send(.getStatus, to: session)
-
-    // The extension answers empty for a moment after it has started or been replaced.
-    for _ in 1..<statusAttempts where answer == nil {
-      try await Task.sleep(for: statusRetryInterval)
-      answer = try await send(.getStatus, to: session)
+      return answer
     }
 
     guard let data = answer else {
@@ -234,11 +232,6 @@ public enum IPCClient {
 
   @MainActor
   static func exportLogs(session: any TunnelSessionProtocol, fd: FileDescriptor) async throws {
-    let isCycleStart = try await maybeCycleStart(session)
-    defer {
-      if isCycleStart { session.stopTunnel() }
-    }
-
     let message = ProviderMessage.exportLogs
     let encodedMessage = try encoder.encode(message)
 
@@ -260,12 +253,14 @@ public enum IPCClient {
       }
     }
 
-    while true {
-      let chunk = try await nextChunk()
+    try await withProvider(of: session) {
+      while true {
+        let chunk = try await nextChunk()
 
-      try fd.writeAll(chunk.data)
+        try fd.writeAll(chunk.data)
 
-      if chunk.done { break }
+        if chunk.done { break }
+      }
     }
   }
 
@@ -280,13 +275,26 @@ public enum IPCClient {
     message: ProviderMessage,
     cycleStartIfStopped: Bool = true
   ) async throws -> Data? {
-    let isCycleStart = cycleStartIfStopped ? try await maybeCycleStart(session) : false
-
-    defer {
-      if isCycleStart { session.stopTunnel() }
+    try await withProvider(of: session, wakeIfStopped: cycleStartIfStopped) {
+      try await send(message, to: session)
     }
+  }
 
-    return try await send(message, to: session)
+  /// Runs `body`, for which a stopped tunnel is woken first and stopped again after.
+  ///
+  /// Returns once that stop is complete: macOS silently drops a start that arrives before.
+  @MainActor
+  private static func withProvider<Answer: Sendable>(
+    of session: any TunnelSessionProtocol,
+    wakeIfStopped: Bool = true,
+    _ body: @MainActor () async throws -> Answer
+  ) async throws -> Answer {
+    guard wakeIfStopped, try await maybeCycleStart(session) else { return try await body() }
+
+    let result: Result<Answer, any Swift.Error>
+    do { result = .success(try await body()) } catch { result = .failure(error) }
+    _ = await stopIfRunning(session: session)
+    return try result.get()
   }
 
   @MainActor

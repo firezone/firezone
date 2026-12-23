@@ -18,10 +18,12 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
   private(set) var stopTunnelCallCount = 0
   private(set) var sentMessages: [ProviderMessage] = []
   private let responseData: Data?
+  private let stopTakes: Duration?
 
-  init(status: NEVPNStatus, responseData: Data? = nil) {
+  init(status: NEVPNStatus, responseData: Data? = nil, stopTakes: Duration? = nil) {
     self.status = status
     self.responseData = responseData
+    self.stopTakes = stopTakes
   }
 
   // swiftlint:disable:next discouraged_optional_collection
@@ -40,7 +42,15 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
 
   func stopTunnel() {
     stopTunnelCallCount += 1
-    status = .disconnected
+    guard let stopTakes else {
+      status = .disconnected
+      return
+    }
+
+    Task { @MainActor in
+      try? await Task.sleep(for: stopTakes)
+      status = .disconnected
+    }
   }
 
   func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
@@ -144,6 +154,16 @@ struct IPCClientTests {
     #expect(session.startTunnelCallCount == 1)
     #expect(session.startTunnelOptions?["cycleStart"] as? Bool == true)
     #expect(session.stopTunnelCallCount == 1)
+  }
+
+  @Test("A tunnel woken for a message is down again once the answer is returned")
+  func waitsForTheStopOfAWokenTunnel() async throws {
+    let session = RecordingTunnelSession(status: .disconnected, stopTakes: .milliseconds(50))
+
+    try await IPCClient.drainFlowLogs(session: session)
+
+    #expect(session.stopTunnelCallCount == 1)
+    #expect(session.status == .disconnected)
   }
 
   @Test("A running tunnel is stopped and reported")
