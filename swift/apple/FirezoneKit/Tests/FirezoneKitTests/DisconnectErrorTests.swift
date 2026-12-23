@@ -5,7 +5,6 @@
 //
 
 import Foundation
-import NetworkExtension
 import Testing
 
 @testable import FirezoneKit
@@ -30,15 +29,6 @@ struct DisconnectErrorTests {
     let error = NSError(domain: PacketTunnelProviderError.errorDomain, code: 2)
 
     #expect(DisconnectError(error) == .packetTunnelProvider(.credentialNotConfigured))
-  }
-
-  @Test("A VPN configuration of a missing app is recognised by its code")
-  func vpnAppNotInstalled() {
-    let error = NSError(
-      domain: NEVPNConnectionErrorDomain,
-      code: NEVPNConnectionError.pluginDisabled.rawValue)
-
-    #expect(DisconnectError(error) == .vpnAppNotInstalled)
   }
 
   @Test("Any other error is unknown")

@@ -369,7 +369,7 @@ public final class Store: ObservableObject {
               .packetTunnelProvider(.firezoneIdIsInvalid):
               // Not worded for the user, so only reported, which is how we learn about new ones.
               Log.error(error)
-            case .vpnAppNotInstalled, .unknown:
+            case .unknown:
               let nsError = error as NSError
               Log.info("Tunnel stopped with \(nsError.domain) code \(nsError.code)")
               Log.error(error)
@@ -377,13 +377,10 @@ public final class Store: ObservableObject {
               // When the app launches, macOS still returns the error of the last attempt.
               guard !isInitialStatus else { return }
 
-              let message =
-                DisconnectError(error) == .vpnAppNotInstalled
-                ? "Firezone couldn't connect. Remove the Firezone VPN configuration in System Settings, then add it again from the Firezone menu."
-                : "The connection failed. Try again. If it keeps failing, restart your Mac or contact your administrator."
               Task { @MainActor in
                 self.sessionNotification.showDisconnectedNotification(
-                  message, requiresSignIn: false)
+                  "Firezone couldn't connect. Try again or restart your Mac.",
+                  requiresSignIn: false)
               }
             }
           }
