@@ -63,6 +63,23 @@
       #expect(!app.usesMachineToken)
     }
 
+    @Test("Logging out ends the user's session, although the app does not stop it")
+    func loggingOut() async throws {
+      let mac = try await FakeMac()
+      defer { mac.shutDown() }
+      let app = await mac.launchApp()
+      try await app.signIn(token: "user")
+      let session = try await mac.connlib.acceptSession()
+      try await waitUntil { app.vpnStatus == .connected }
+
+      mac.logOut()
+
+      try await waitUntil { mac.tunnel.status == .disconnected }
+      #expect(session.hasEnded)
+      #expect(mac.tunnel.disconnectError == nil)
+      #expect(try Token.load(from: mac.userToken) != nil)
+    }
+
     @Test("Connecting on start without any token stays disconnected and says nothing")
     func connectOnStartWithoutToken() async throws {
       let mac = try await FakeMac(connectOnStart: true)

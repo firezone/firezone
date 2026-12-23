@@ -25,6 +25,7 @@
     let userToken: Token.Location
     let machineToken = Token.Location.system(service: "test", keychain: FakeKeychain())
 
+    private let loginSession = LoginSession()
     private let agents = KeychainAgents(someoneIsOnConsole: { true })
     private let appDefaults = UserDefaults.makeTestDefaults()
 
@@ -34,10 +35,10 @@
 
       let tokenResolver = TokenResolver(keychainAgents: agents.server, machineToken: machineToken)
       let extensionDefaults = UserDefaults.makeTestDefaults()
-      tunnel = FakeTunnelSession { [connlib] in
+      tunnel = FakeTunnelSession { [connlib, loginSession] in
         Tunnel(
           connlib: connlib, defaults: extensionDefaults,
-          tokenResolver: tokenResolver)
+          tokenResolver: tokenResolver, observeLogout: loginSession.observeLogout)
       }
 
       let configuration = Configuration(userDefaults: appDefaults)
@@ -85,11 +86,39 @@
       tunnel.endStatusUpdates()
     }
 
+    /// Logs the user out, which also ends the app.
+    func logOut() {
+      tunnel.endStatusUpdates()
+      agents.stop()
+      loginSession.end()
+    }
+
     /// Turns the VPN on the way the user does in System Settings, without the app.
     func turnOnVPN() throws {
       if let profile = tunnel.profile { tunnel.saveProfile(profile, isEnabled: true) }
       try tunnel.startTunnel(options: nil)
     }
+  }
+
+  /// Imitates `LogoutObserver`, which calls back on the main queue.
+  @MainActor
+  private final class LoginSession {
+    private final class Observation {
+      let onLogout: () -> Void
+      init(_ onLogout: @escaping () -> Void) { self.onLogout = onLogout }
+    }
+
+    private weak var observation: Observation?
+
+    nonisolated var observeLogout: Tunnel.ObserveLogout {
+      { _, onLogout in
+        nonisolated(unsafe) let observation = Observation(onLogout)
+        MainActor.assumeIsolated { self.observation = observation }
+        return observation
+      }
+    }
+
+    func end() { observation?.onLogout() }
   }
 
   extension Store {
