@@ -30,8 +30,9 @@ public struct AppView: View {
       store.$vpnStatus
         .combineLatest(store.$systemExtensionStatus)
         .receive(on: DispatchQueue.main)
-        // Prevents flurry of windows from opening
-        .debounce(for: .seconds(0.3), scheduler: DispatchQueue.main)
+        // Prevents flurry of windows from opening, and lets the setup screen show its last
+        // step as done before the window closes
+        .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
         .sink(receiveValue: { vpnStatus, systemExtensionStatus in
           // Open window in case permissions are revoked
           if vpnStatus == .invalid || systemExtensionStatus?.isUsable != true {
@@ -86,6 +87,14 @@ public struct AppView: View {
 
       return bool
     }
+
+    // Outlasts `needsSetup` for a moment, so that the last step is seen to be done.
+    @State private var showsSetup = false
+
+    private var needsSetup: Bool {
+      store.systemExtensionStatus == .needsInstall
+        || (store.vpnStatus == .invalid && store.vpnConfigurationManager == nil)
+    }
   #endif
 
   public init() {}
@@ -114,18 +123,24 @@ public struct AppView: View {
         }
       }
     #elseif os(macOS)
-      switch (store.systemExtensionStatus, store.vpnStatus) {
-      case (nil, nil):
-        VStack {
-          ProgressView()
-          Text("Getting things ready... this should only take a few seconds.")
+      ZStack {
+        if store.systemExtensionStatus == nil && store.vpnStatus == nil {
+          VStack {
+            ProgressView()
+            Text("Getting things ready... this should only take a few seconds.")
+          }
+        } else if needsSetup || showsSetup {
+          SetupView()
+        } else {
+          FirstTimeView()
         }
-      case (.needsInstall, _):
-        SetupView()
-      case (_, .invalid) where store.vpnConfigurationManager == nil:
-        SetupView()
-      default:
-        FirstTimeView()
+      }
+      .task(id: needsSetup) {
+        if !needsSetup {
+          // Longer than it takes the window to close, where it does.
+          try? await Task.sleep(for: .seconds(1.5))
+        }
+        showsSetup = needsSetup
       }
     #endif
   }

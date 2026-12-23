@@ -73,10 +73,7 @@ import SwiftUI
         .controlSize(.large)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
         .frame(width: 520)
-        .animation(
-          .easeInOut(duration: 0.35),
-          value: [systemExtensionStep, notificationsStep, vpnConfigurationStep]
-        )
+        .animation(.default, value: [systemExtensionStep, notificationsStep, vpnConfigurationStep])
       }
       .padding(20)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -143,7 +140,8 @@ import SwiftUI
       switch store.decision {
       case nil, .notDetermined:
         if skippedNotifications { return .skipped }
-        return isInstalled() ? .current : .upcoming
+        // With a VPN configuration in place, setup is over once the extension is enabled.
+        return isInstalled() && store.vpnConfigurationManager == nil ? .current : .upcoming
       case .denied:
         return .skipped
       default:
@@ -177,7 +175,6 @@ import SwiftUI
       HStack(alignment: .firstTextBaseline, spacing: 12) {
         icon
           .font(.title2)
-          .transition(.scale.combined(with: .opacity))
         VStack(alignment: .leading, spacing: 10) {
           Text(title)
             .font(.title3)
