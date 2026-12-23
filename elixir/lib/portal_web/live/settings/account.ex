@@ -627,18 +627,18 @@ defmodule PortalWeb.Settings.Account do
 
   defp billing_detail(assigns) do
     ~H"""
-    <dt class="text-[10px] text-subtle not-first:mt-4">{@label}</dt>
-    <dd class="text-xs text-body font-medium break-words">
-      {render_slot(@inner_block)}
+    <dt class="flex items-center justify-between text-[10px] text-subtle not-first:mt-4">
+      {@label}
       <Form.icon_button
         :if={@edit_path}
         icon="ri-pencil-line"
         title={"Edit #{String.downcase(@label)}"}
         size="xs"
-        class="inline-flex! align-middle relative -top-px"
+        class="-my-1 -mr-1"
         phx-click={JS.patch(@edit_path)}
       />
-    </dd>
+    </dt>
+    <dd class="text-xs text-body font-medium break-words">{render_slot(@inner_block)}</dd>
     """
   end
 
