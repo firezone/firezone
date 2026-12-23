@@ -63,6 +63,7 @@ defmodule Portal.Device do
           identifier_for_vendor: String.t() | nil,
           firebase_installation_id: String.t() | nil,
           hostname: String.t() | nil,
+          auto_upgrade_enabled: boolean(),
           last_attested_device_serial: String.t() | nil,
           last_attested_device_uuid: String.t() | nil,
           last_attested_mdm_device_id: String.t() | nil,
@@ -133,6 +134,7 @@ defmodule Portal.Device do
     field :enrolled_token_id, :binary_id
 
     # Gateway-only
+    field :auto_upgrade_enabled, :boolean, default: false
     has_one :site_device, Portal.SiteDevice, foreign_key: :device_id, references: :id
     has_one :site, through: [:site_device, :site]
 

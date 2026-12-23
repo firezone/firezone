@@ -436,14 +436,16 @@ APPLE_IOS_APP_PROVISIONING_PROFILE
 APPLE_IOS_NE_PROVISIONING_PROFILE
 APPLE_MACOS_APP_PROVISIONING_PROFILE
 APPLE_MACOS_NE_PROVISIONING_PROFILE
+APPLE_MACOS_KEYCHAIN_AGENT_PROVISIONING_PROFILE
 ```
 
 1. Go to
    [Apple Developer](https://developer.apple.com/account/resources/profiles/list)
 1. Click the "+" button to generate a new provisioning profile for App Store
 1. Select the appropriate app ID and distribution certificate you just created.
-   You'll need a provisioning profile for each app and network extension, so 4
-   total (mac app, mac network extension, ios app, ios network extension).
+   You'll need a provisioning profile for each app, network extension and the
+   keychain agent, so 5 total (mac app, mac network extension, mac keychain
+   agent, ios app, ios network extension).
 1. Download the resulting provisioning profiles.
 1. Encode to base64 and save each using the secrets names above:
 
@@ -477,6 +479,7 @@ APPLE_STANDALONE_MAC_INSTALLER_CERTIFICATE_BASE64
 APPLE_STANDALONE_MAC_INSTALLER_CERTIFICATE_P12_PASSWORD
 APPLE_STANDALONE_MACOS_APP_PROVISIONING_PROFILE
 APPLE_STANDALONE_MACOS_NE_PROVISIONING_PROFILE
+APPLE_STANDALONE_MACOS_KEYCHAIN_AGENT_PROVISIONING_PROFILE
 ```
 
 ## Code signing during development
@@ -487,5 +490,5 @@ missing. If it complains that your login was rejected, sign in again under Xcode
 -> Settings -> Accounts.
 
 Release builds never do this. They are given the profiles above by UUID through
-`APP_PROFILE_ID` and `NE_PROFILE_ID`, which the build scripts extract from the
-secrets.
+`APP_PROFILE_ID`, `NE_PROFILE_ID` and `KEYCHAIN_AGENT_PROFILE_ID`, which the
+build scripts extract from the secrets.

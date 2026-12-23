@@ -252,6 +252,25 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert connected_gateway.last_seen_remote_ip_location_lon == 30.5167
     end
 
+    test "stores whether auto-upgrades are enabled" do
+      gateway = gateway_fixture()
+      token = gateway_token_fixture(gateway: gateway)
+
+      for {params, expected} <- [
+            {[], false},
+            {[auto_upgrade_enabled: "true"], true},
+            {[auto_upgrade_enabled: "false"], false}
+          ] do
+        attrs = connect_attrs([token: encode_gateway_token(token)] ++ params)
+        assert {:ok, _socket} = connect(Socket, attrs, connect_info: build_connect_info())
+
+        persisted =
+          Portal.Repo.get_by!(Portal.Device, account_id: gateway.account_id, id: gateway.id)
+
+        assert persisted.auto_upgrade_enabled == expected
+      end
+    end
+
     test "updates an existing multi-owner gateway's hardware metadata without changing its name" do
       account = account_fixture()
       site = site_fixture(account: account)
