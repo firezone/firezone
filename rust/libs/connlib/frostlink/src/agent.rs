@@ -230,9 +230,10 @@ const MAX_REMOTE_PER_KIND: usize = 6;
 const PRIMARY_HYSTERESIS_FRACTION: f64 = 0.2;
 const PRIMARY_HYSTERESIS_FLOOR: Duration = Duration::from_millis(10);
 
-/// Whether a measured pair should displace the primary: a better bucket, a
-/// clear RTT win within the same bucket, or a higher priority when the RTTs are
-/// a wash-out. The margin keeps jitter between two live pairs from flapping the
+/// Whether a measured pair should displace the primary: a better bucket, any
+/// measurement within the same bucket while the primary has none, a clear RTT
+/// win within the same bucket, or a higher priority when the RTTs are a
+/// wash-out. The margin keeps jitter between two live pairs from flapping the
 /// primary; the wash-out band is half of it so that two pairs whose RTTs differ
 /// by about the margin can't flap between an RTT win and a priority win.
 fn beats_primary(new: &PairScore, cur: &PairScore, cur_rtt: Option<Duration>) -> bool {
@@ -241,7 +242,7 @@ fn beats_primary(new: &PairScore, cur: &PairScore, cur_rtt: Option<Duration>) ->
     }
 
     let Some(cur_rtt) = cur_rtt else {
-        return false;
+        return true;
     };
 
     let margin = PRIMARY_HYSTERESIS_FLOOR.max(cur_rtt.mul_f64(PRIMARY_HYSTERESIS_FRACTION));
@@ -526,6 +527,9 @@ impl Agent {
 
                 tracing::trace!(local = %path.0, remote = %path.1, "Replaying cached HandshakeResponse");
 
+                // The copy that took the cached response may have come over another path.
+                self.adopt_establishing_path(path);
+
                 self.pending_transmits.push_back(Transmit {
                     local: path.0,
                     remote: path.1,
@@ -542,20 +546,7 @@ impl Agent {
 
         self.register_peer_reflexive(path, now);
 
-        // The init that *establishes* the session hands us a working
-        // path for free: it arrived over the relay fan-out (the worst
-        // tier), so adopting it as the preliminary primary is sound:
-        // probing can only promote away from a relay, never get trapped.
-        // Without this the responder stays pathless until its first
-        // probe reply and its connection drops inbound data until then.
-        //
-        // A *mid-session* init (a re-key) is different: it rides the
-        // peer's primary, which may be a better tier we haven't validated
-        // for our own sending, so it must not move our primary; probing
-        // decides. Hence we only adopt on the establishing init.
-        if !self.session_confirmed && self.primary.is_none() && self.pairs.contains_key(&path) {
-            self.set_primary(path);
-        }
+        self.adopt_establishing_path(path);
 
         // Distinct inits with no data in between mean the peer isn't
         // hearing us: WireGuard distress.
@@ -949,6 +940,27 @@ impl Agent {
                 "Discovered peer-reflexive remote candidate",
             );
             self.add_remote_candidate(Candidate::peer_reflexive(pair.1), now);
+        }
+    }
+
+    /// The init that *establishes* the session arrives over the peer's relay
+    /// fan-out (the worst tier), so adopting its path as the preliminary
+    /// primary is sound: probing can only promote away from a relay, never get
+    /// trapped. Without this the responder stays pathless until its first
+    /// probe reply and its connection drops inbound data until then.
+    ///
+    /// Only a relay pair is adopted: an init's source address is not
+    /// authenticated, and a copy from anywhere else must not become the path
+    /// we send on. A *mid-session* init (a re-key) rides the peer's primary,
+    /// which may be a better tier we haven't validated for our own sending, so
+    /// it must not move our primary either; probing decides.
+    fn adopt_establishing_path(&mut self, path: (SocketAddr, SocketAddr)) {
+        if self.session_confirmed || self.primary.is_some() {
+            return;
+        }
+
+        if self.pairs.get(&path).is_some_and(PairState::involves_relay) {
+            self.set_primary(path);
         }
     }
 
