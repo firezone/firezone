@@ -89,5 +89,4 @@ defmodule Portal.MembershipFixtures do
 
     membership
   end
-
 end

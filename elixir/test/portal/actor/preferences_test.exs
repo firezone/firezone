@@ -28,7 +28,9 @@ defmodule Portal.Actor.PreferencesTest do
   describe "changeset/2" do
     test "does not let the profile form change getting_started" do
       prefs = %Preferences{getting_started: :pending}
-      changeset = Preferences.changeset(prefs, %{start_page: "devices", getting_started: "dismissed"})
+
+      changeset =
+        Preferences.changeset(prefs, %{start_page: "devices", getting_started: "dismissed"})
 
       assert Ecto.Changeset.apply_changes(changeset).getting_started == :pending
     end

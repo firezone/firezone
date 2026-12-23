@@ -82,7 +82,11 @@ defmodule PortalWeb.Actors.Components do
       |> assign(assigns.token_state)
 
     assigns =
-      assign(assigns, :disabling_directory_name, disabling_directory_name(assigns.actor, assigns.identities))
+      assign(
+        assigns,
+        :disabling_directory_name,
+        disabling_directory_name(assigns.actor, assigns.identities)
+      )
 
     ~H"""
     <div class="flex flex-col h-full overflow-hidden">
@@ -287,8 +291,7 @@ defmodule PortalWeb.Actors.Components do
               class="flex items-center justify-between gap-2 px-5 py-2.5 bg-raised"
             >
               <span class="text-xs text-body truncate">
-                Delete this identity?
-                <span class="block text-subtle">This cannot be undone.</span>
+                Delete this identity? <span class="block text-subtle">This cannot be undone.</span>
               </span>
               <div class="flex items-center gap-1.5 shrink-0">
                 <Form.button type="button" phx-click="cancel_delete_identity" size="xs">
@@ -313,7 +316,10 @@ defmodule PortalWeb.Actors.Components do
                     <p class="text-sm font-medium text-heading truncate">
                       {identity_display_name(identity)}
                     </p>
-                    <Core.provider_icon provider={Core.provider_type_from_issuer(identity.issuer)} size="xs" />
+                    <Core.provider_icon
+                      provider={Core.provider_type_from_issuer(identity.issuer)}
+                      size="xs"
+                    />
                   </div>
                   <p :if={identity.email} class="text-xs text-subtle truncate mt-0.5">
                     {identity.email}
@@ -430,7 +436,10 @@ defmodule PortalWeb.Actors.Components do
                       {identity.preferred_username}
                     </dd>
                   </div>
-                  <div :if={Ecto.assoc_loaded?(identity.sync_state) && identity.sync_state && identity.sync_state.synced_at}>
+                  <div :if={
+                    Ecto.assoc_loaded?(identity.sync_state) && identity.sync_state &&
+                      identity.sync_state.synced_at
+                  }>
                     <dt class="text-[10px] font-semibold tracking-widest uppercase text-subtle">
                       Last Synced
                     </dt>
@@ -459,8 +468,7 @@ defmodule PortalWeb.Actors.Components do
               class="flex items-center justify-between gap-2 px-5 py-2.5 bg-raised"
             >
               <span class="text-xs text-body truncate">
-                Revoke this session?
-                <span class="block text-subtle">This cannot be undone.</span>
+                Revoke this session? <span class="block text-subtle">This cannot be undone.</span>
               </span>
               <div class="flex items-center gap-1.5 shrink-0">
                 <Form.button type="button" phx-click="cancel_delete_token" size="xs">
@@ -560,8 +568,7 @@ defmodule PortalWeb.Actors.Components do
               class="flex items-center justify-between gap-2 px-5 py-2.5 bg-raised"
             >
               <span class="text-xs text-body truncate">
-                Revoke this session?
-                <span class="block text-subtle">This cannot be undone.</span>
+                Revoke this session? <span class="block text-subtle">This cannot be undone.</span>
               </span>
               <div class="flex items-center gap-1.5 shrink-0">
                 <Form.button type="button" phx-click="cancel_delete_session" size="xs">
@@ -700,7 +707,12 @@ defmodule PortalWeb.Actors.Components do
 
         <div :if={is_nil(@created_token) and @adding_token} class="px-5 py-4 space-y-4">
           <p class="text-sm font-medium text-heading">New Token</p>
-          <form id="create-token-form" phx-change="validate_token" phx-submit="create_token" class="space-y-4">
+          <form
+            id="create-token-form"
+            phx-change="validate_token"
+            phx-submit="create_token"
+            class="space-y-4"
+          >
             <div>
               <label class="block text-xs font-medium text-body mb-1.5">
                 Token expiration
@@ -738,8 +750,7 @@ defmodule PortalWeb.Actors.Components do
                 class="flex items-center justify-between gap-2 px-5 py-2.5 bg-raised"
               >
                 <span class="text-xs text-body truncate">
-                  Delete this token?
-                  <span class="block text-subtle">This cannot be undone.</span>
+                  Delete this token? <span class="block text-subtle">This cannot be undone.</span>
                 </span>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <Form.button type="button" phx-click="cancel_delete_token" size="xs">
@@ -838,7 +849,11 @@ defmodule PortalWeb.Actors.Components do
               navigate={~p"/#{@account}/groups/#{row.group.id}"}
               class="flex items-center gap-3 px-5 py-3 flex-1 min-w-0 hover:bg-raised group/item"
             >
-              <Core.provider_icon provider={Core.provider_type_from_group(row)} size="sm" variant="circle" />
+              <Core.provider_icon
+                provider={Core.provider_type_from_group(row)}
+                size="sm"
+                variant="circle"
+              />
               <span class="flex-1 text-sm font-medium text-heading group-hover/item:text-brand transition-colors truncate">
                 {row.group.name}
               </span>
@@ -963,9 +978,7 @@ defmodule PortalWeb.Actors.Components do
             Disable
           </Form.action_button>
           <div
-            :if={
-              !@actor.is_disabled and @actor.id != @subject.actor.id and @confirm_disable_actor
-            }
+            :if={!@actor.is_disabled and @actor.id != @subject.actor.id and @confirm_disable_actor}
             class="px-3 py-2.5 rounded border border-border bg-raised"
           >
             <p class="text-xs font-medium text-heading mb-1">Disable this actor?</p>
@@ -1188,9 +1201,7 @@ defmodule PortalWeb.Actors.Components do
           account={@account}
         />
       </div>
-      <Form.panel_footer
-        :if={is_nil(@pending_email_change)}
-      >
+      <Form.panel_footer :if={is_nil(@pending_email_change)}>
         <Form.panel_footer_button type="button" phx-click="cancel_actor_edit_form">
           Cancel
         </Form.panel_footer_button>
@@ -1604,7 +1615,10 @@ defmodule PortalWeb.Actors.Components do
     ~H"""
     <section class="min-w-0 rounded border border-border bg-surface overflow-hidden">
       <div class="flex items-center justify-between px-2.5 py-1.5 border-b border-border bg-raised shrink-0">
-        <h4 class={["text-[10px] font-semibold uppercase tracking-wider", @title_class || "text-subtle"]}>
+        <h4 class={[
+          "text-[10px] font-semibold uppercase tracking-wider",
+          @title_class || "text-subtle"
+        ]}>
           {@title}
         </h4>
         <span class="text-[10px] text-subtle">{@count}</span>
@@ -1672,7 +1686,12 @@ defmodule PortalWeb.Actors.Components do
   attr :size, :string, default: "md"
 
   defp avatar(assigns) do
-    assigns = assign(assigns, :photo?, not is_nil(assigns.identity_id) and not is_nil(assigns.etag) and Portal.Avatars.enabled?())
+    assigns =
+      assign(
+        assigns,
+        :photo?,
+        not is_nil(assigns.identity_id) and not is_nil(assigns.etag) and Portal.Avatars.enabled?()
+      )
 
     ~H"""
     <div
@@ -1696,7 +1715,10 @@ defmodule PortalWeb.Actors.Components do
           actor_type_icon_bg_color(@type)
         ]}
       >
-        <.actor_type_icon actor={%{type: @type}} class={[avatar_icon_size(@size), actor_type_icon_text_color(@type)]} />
+        <.actor_type_icon
+          actor={%{type: @type}}
+          class={[avatar_icon_size(@size), actor_type_icon_text_color(@type)]}
+        />
       </div>
     </div>
     """
@@ -1820,9 +1842,13 @@ defmodule PortalWeb.Actors.Components do
   end
 
   defp identity_display_name(identity) do
-    full_name = [identity.given_name, identity.family_name] |> Enum.reject(&blank?/1) |> Enum.join(" ")
+    full_name =
+      [identity.given_name, identity.family_name] |> Enum.reject(&blank?/1) |> Enum.join(" ")
 
-    Enum.find([identity.name, full_name, identity.email, extract_idp_id(identity.idp_id)], &(not blank?(&1)))
+    Enum.find(
+      [identity.name, full_name, identity.email, extract_idp_id(identity.idp_id)],
+      &(not blank?(&1))
+    )
   end
 
   defp blank?(value), do: is_nil(value) or String.trim(value) == ""

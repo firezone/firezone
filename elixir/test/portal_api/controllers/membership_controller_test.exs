@@ -24,6 +24,7 @@ defmodule PortalAPI.MembershipControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       group = group_fixture(account: account)
       conn = get(conn, "/groups/#{group.id}/memberships")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -586,7 +587,9 @@ defmodule PortalAPI.MembershipControllerTest do
 
       assert %{"data" => %{"actor_ids" => [id]}} = json_response(conn, 200)
       assert id == member.id
-      assert Repo.aggregate(from(m in Portal.Membership, where: m.group_id == ^group.id), :count) == 1
+
+      assert Repo.aggregate(from(m in Portal.Membership, where: m.group_id == ^group.id), :count) ==
+               1
     end
 
     test "PATCH removing an actor that is not a member is a no-op", %{
@@ -699,7 +702,8 @@ defmodule PortalAPI.MembershipControllerTest do
                  json_response(response, 422)
       end
 
-      assert Repo.get_by!(Portal.Membership, account_id: account.id, id: membership.id).actor_id == actor.id
+      assert Repo.get_by!(Portal.Membership, account_id: account.id, id: membership.id).actor_id ==
+               actor.id
     end
 
     test "PATCH rejects a malformed uuid in remove", %{

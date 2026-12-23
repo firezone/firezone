@@ -1,5 +1,5 @@
 {
-  "originHash" : "d9b5d5f771caa9c53aa98891477e1efd58c922651981d3e39112491d3f89640b",
+  "originHash" : "41d5827a8dd175df86cd29989a82219d214c5706f73ed4df6c68b6d84d8d076b",
   "pins" : [
     {
       "identity" : "sentry-cocoa",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-system",
       "state" : {
-        "revision" : "640e5755b5826f4437eaeedd366fd776737db62c",
-        "version" : "1.9.0"
+        "revision" : "97add3185a407c9c2a8b5a09578c49bda2706dba",
+        "version" : "1.9.1"
       }
     }
   ],

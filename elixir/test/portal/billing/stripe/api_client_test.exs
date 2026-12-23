@@ -41,25 +41,32 @@ defmodule Portal.Billing.Stripe.APIClientTest do
     test "does not retry a server error, since Stripe would replay it" do
       Req.Test.expect(APIClient, fn conn -> Plug.Conn.send_resp(conn, 500, "{}") end)
 
-      assert {:error, :retry_later} = APIClient.create_customer("test_token", "Test", "test@example.com", %{})
+      assert {:error, :retry_later} =
+               APIClient.create_customer("test_token", "Test", "test@example.com", %{})
     end
 
     test "retries a server error when Stripe says a retry can help" do
       Req.Test.expect(APIClient, fn conn ->
-        conn |> Plug.Conn.put_resp_header("stripe-should-retry", "true") |> Plug.Conn.send_resp(503, "{}")
+        conn
+        |> Plug.Conn.put_resp_header("stripe-should-retry", "true")
+        |> Plug.Conn.send_resp(503, "{}")
       end)
 
       Req.Test.expect(APIClient, fn conn -> Req.Test.json(conn, %{"id" => "cus_retried"}) end)
 
       assert {:ok, %{"id" => "cus_retried"}} =
-               APIClient.update_customer_metadata("test_token", "cus_retried", %{account_slug: "acme"})
+               APIClient.update_customer_metadata("test_token", "cus_retried", %{
+                 account_slug: "acme"
+               })
     end
 
     test "gives up after two retries" do
       Req.Test.expect(APIClient, 3, fn conn -> Plug.Conn.send_resp(conn, 429, "{}") end)
 
       assert {:error, {429, _body}} =
-               APIClient.update_customer_metadata("test_token", "cus_limited", %{account_slug: "acme"})
+               APIClient.update_customer_metadata("test_token", "cus_limited", %{
+                 account_slug: "acme"
+               })
     end
 
     test "does not retry a DELETE" do
@@ -76,8 +83,11 @@ defmodule Portal.Billing.Stripe.APIClientTest do
         Req.Test.json(conn, %{"id" => "cus_test"})
       end)
 
-      assert {:ok, _customer} = APIClient.update_customer_metadata("test_token", "cus_test", %{account_slug: "a"})
-      assert {:ok, _customer} = APIClient.update_customer_metadata("test_token", "cus_test", %{account_slug: "b"})
+      assert {:ok, _customer} =
+               APIClient.update_customer_metadata("test_token", "cus_test", %{account_slug: "a"})
+
+      assert {:ok, _customer} =
+               APIClient.update_customer_metadata("test_token", "cus_test", %{account_slug: "b"})
 
       assert_received {:key, [first]}
       assert_received {:key, [second]}

@@ -220,7 +220,8 @@ defmodule Portal.Repo.Seeds do
           type: :device_pool,
           name: "Load test group devices",
           address_description: "The devices of the Load test group's members",
-          device_membership_criteria: Portal.Resource.DeviceMembershipCriteria.actor_group(group.id)
+          device_membership_criteria:
+            Portal.Resource.DeviceMembershipCriteria.actor_group(group.id)
         },
         admin_subject
       )
@@ -350,7 +351,10 @@ defmodule Portal.Repo.Seeds do
       )
       |> Ecto.Changeset.put_change(:type, :client)
       |> Ecto.Changeset.put_change(:account_id, subject.account.id)
-      |> Portal.Devices.put_free_slug(subject.account.id, Portal.Devices.owner_name(subject.actor))
+      |> Portal.Devices.put_free_slug(
+        subject.account.id,
+        Portal.Devices.owner_name(subject.actor)
+      )
       |> Device.changeset()
       |> Safe.unscoped()
       |> Safe.insert()
@@ -646,7 +650,8 @@ defmodule Portal.Repo.Seeds do
         ),
       flow_start: Map.fetch!(attrs, :flow_start),
       flow_end: flow_end,
-      last_packet: if(closed?, do: Map.get(attrs, :last_packet, DateTime.add(flow_end, -1, :second))),
+      last_packet:
+        if(closed?, do: Map.get(attrs, :last_packet, DateTime.add(flow_end, -1, :second))),
       tx_packets: if(closed?, do: Map.get(attrs, :tx_packets, 120)),
       rx_packets: if(closed?, do: Map.get(attrs, :rx_packets, 96)),
       tx_bytes: if(closed?, do: Map.get(attrs, :tx_bytes, 600_000)),
@@ -712,8 +717,7 @@ defmodule Portal.Repo.Seeds do
        resource_row(name: "Prod DB", address: "10.0.0.42", type: "cidr")},
       {17, admin_subj, "groups", :update, group_a, group_a_updated},
       {28, admin_subj, "resources", :update, resource_a, resource_a_updated},
-      {42, admin_subj, "policies", :insert, nil,
-       policy_row(name: "Contractors read-only")},
+      {42, admin_subj, "policies", :insert, nil, policy_row(name: "Contractors read-only")},
       {55, admin_subj, "actors", :update, actor_a, actor_a_updated},
       {70, admin_subj, "auth_providers", :update, provider_a, provider_a_updated},
       {90, admin_subj, "groups", :insert, nil, group_row(name: "Contractors")},
@@ -726,11 +730,10 @@ defmodule Portal.Repo.Seeds do
       {60 * 6, admin_subj, "sites", :insert, nil, site_row(name: "us-east-2")},
       {60 * 8, admin_subj, "device_tokens", :insert, nil,
        gateway_token_row(name: "us-east-2 provisioning")},
-      {60 * 12, admin_subj, "api_tokens", :insert, nil,
-       api_token_row(name: "terraform-ci")},
+      {60 * 12, admin_subj, "api_tokens", :insert, nil, api_token_row(name: "terraform-ci")},
       {60 * 24, admin_subj, "policies", :delete, policy_row(name: "Legacy VPN"), nil},
-      {60 * 26, nil, "workers", :delete,
-       %{"queue" => "default", "attempts" => 3, "count" => 481}, nil},
+      {60 * 26, nil, "workers", :delete, %{"queue" => "default", "attempts" => 3, "count" => 481},
+       nil},
       {60 * 30, admin_subj, "actors", :update, actor_b, actor_b_updated},
       {60 * 48, admin_subj, "resources", :insert, nil,
        resource_row(name: "GitHub", address: "github.com", type: "dns")},
@@ -1077,7 +1080,6 @@ defmodule Portal.Repo.Seeds do
     }
   end
 
-
   # ---------------------------------------------------------------------------
   # Device posture inventory
   # ---------------------------------------------------------------------------
@@ -1187,9 +1189,35 @@ defmodule Portal.Repo.Seeds do
     kiosk_intune_id = "7e4a9c13-2b68-4f05-a3d7-16c8e0b492f5"
     macbook_air_iru_id = "d3927f5a-6c40-4e81-b2a9-5087c1d6e34b"
 
-    admin = attest_posture_client(clients.admin_laptop, admin_intune_id, "FVFHF246Q72Z", issuer, "3A7F2C91", now)
-    surface = attest_posture_client(clients.user_surface, surface_intune_id, "046120283253", issuer, "5B1D8E04", now)
-    iphone = attest_posture_client(clients.user_iphone, iphone_iru_id, "DX3QK7WPL9GH", issuer, "9E4C6A72", now)
+    admin =
+      attest_posture_client(
+        clients.admin_laptop,
+        admin_intune_id,
+        "FVFHF246Q72Z",
+        issuer,
+        "3A7F2C91",
+        now
+      )
+
+    surface =
+      attest_posture_client(
+        clients.user_surface,
+        surface_intune_id,
+        "046120283253",
+        issuer,
+        "5B1D8E04",
+        now
+      )
+
+    iphone =
+      attest_posture_client(
+        clients.user_iphone,
+        iphone_iru_id,
+        "DX3QK7WPL9GH",
+        issuer,
+        "9E4C6A72",
+        now
+      )
 
     # An MDM template that stamps a device id and nothing else. Neither of these
     # attests a serial, so the only serial the list can show for them is the one
@@ -1232,7 +1260,11 @@ defmodule Portal.Repo.Seeds do
     seed_sentinelone_devices(account, sentinelone, now, admin, rendering)
 
     IO.puts("Device posture providers created")
-    IO.puts("  Contoso Intune, Iru Apple Fleet, Defender for Endpoint, Santa Workshop, SentinelOne Production, Sophos Central")
+
+    IO.puts(
+      "  Contoso Intune, Iru Apple Fleet, Defender for Endpoint, Santa Workshop, SentinelOne Production, Sophos Central"
+    )
+
     IO.puts("  #{admin.name}: attested, matched by MDM device id")
     IO.puts("  #{surface.name}: attested, matched by MDM device id and linked into Defender")
     IO.puts("  #{iphone.name}: attested with a revoked certificate")
@@ -1241,7 +1273,14 @@ defmodule Portal.Repo.Seeds do
     IO.puts("  #{macbook_air.name}: attested a device id only, serial comes from Iru")
     IO.puts("")
 
-    %{intune: intune, iru: iru, defender: defender, santa: santa, sentinelone: sentinelone, sophos: sophos}
+    %{
+      intune: intune,
+      iru: iru,
+      defender: defender,
+      santa: santa,
+      sentinelone: sentinelone,
+      sophos: sophos
+    }
   end
 
   # A disabled provider's rows count as absent, so seeded providers stay
@@ -1352,14 +1391,16 @@ defmodule Portal.Repo.Seeds do
 
         %{
           intune_id: Ecto.UUID.generate(),
-          device_name: "#{intune_prefix(os)}-#{String.pad_leading(Integer.to_string(100 + i), 3, "0")}",
+          device_name:
+            "#{intune_prefix(os)}-#{String.pad_leading(Integer.to_string(100 + i), 3, "0")}",
           serial_number: serial,
           operating_system: os,
           os_version: version,
           model: model,
           manufacturer: manufacturer,
           device_enrollment_type: enrollment,
-          compliance_state: Enum.at(~w[compliant compliant compliant noncompliant inGracePeriod], rem(i, 5)),
+          compliance_state:
+            Enum.at(~w[compliant compliant compliant noncompliant inGracePeriod], rem(i, 5)),
           person: i + 2
         }
       end
@@ -1373,7 +1414,8 @@ defmodule Portal.Repo.Seeds do
         posture_provider_id: provider.id,
         intune_id: row.intune_id,
         device_name: row.device_name,
-        managed_device_name: "#{login}_#{String.replace(row.model, " ", "")}_#{8 + rem(i, 4)}/#{1 + rem(i, 28)}/2026",
+        managed_device_name:
+          "#{login}_#{String.replace(row.model, " ", "")}_#{8 + rem(i, 4)}/#{1 + rem(i, 28)}/2026",
         serial_number: row.serial_number,
         entra_device_id: Map.get(row, :entra_device_id, Ecto.UUID.generate()),
         enrollment_profile_name: "Corporate Devices",
@@ -1447,14 +1489,16 @@ defmodule Portal.Repo.Seeds do
 
         %{
           iru_id: Ecto.UUID.generate(),
-          device_name: "#{posture_person(i + 3) |> elem(1)}-#{String.downcase(String.replace(model, " ", "-"))}",
+          device_name:
+            "#{posture_person(i + 3) |> elem(1)}-#{String.downcase(String.replace(model, " ", "-"))}",
           serial_number: apple_serial(i * 31),
           platform: platform,
           os_name: os_name,
           os_version: version,
           model: model,
           model_identifier: identifier,
-          blueprint_name: Enum.at(["Standard Laptop", "Engineering Laptop", "Mobile Standard"], rem(i, 3)),
+          blueprint_name:
+            Enum.at(["Standard Laptop", "Engineering Laptop", "Mobile Standard"], rem(i, 3)),
           person: i + 3
         }
       end
@@ -1515,7 +1559,8 @@ defmodule Portal.Repo.Seeds do
         ssv_enabled: mac?,
         bootstrap_token_escrowed: mac?,
         secure_boot_level: if(mac?, do: "full", else: nil),
-        startup_settings_collected_at: if(mac?, do: DateTime.add(now, -(30 + i), :minute), else: nil),
+        startup_settings_collected_at:
+          if(mac?, do: DateTime.add(now, -(30 + i), :minute), else: nil),
         activation_lock_supported: true,
         device_activation_lock_enabled: rem(i, 4) == 0,
         activation_lock_collected_at: DateTime.add(now, -(30 + i), :minute),
@@ -1547,7 +1592,8 @@ defmodule Portal.Repo.Seeds do
         %{
           defender_id: Base.encode16(:crypto.hash(:sha, "defender-seed-#{i}"), case: :lower),
           entra_device_id: Ecto.UUID.generate(),
-          computer_dns_name: "#{defender_prefix(platform)}-#{String.pad_leading(Integer.to_string(200 + i), 3, "0")}.#{@posture_domain}",
+          computer_dns_name:
+            "#{defender_prefix(platform)}-#{String.pad_leading(Integer.to_string(200 + i), 3, "0")}.#{@posture_domain}",
           os_platform: platform,
           version: version,
           os_build: build,
@@ -1695,7 +1741,8 @@ defmodule Portal.Repo.Seeds do
         {os_name, revision, os_type, model, machine_type, serial} = sentinelone_hardware(i)
 
         %{
-          computer_name: "#{sentinelone_prefix(os_type)}-#{String.pad_leading(Integer.to_string(300 + i), 3, "0")}",
+          computer_name:
+            "#{sentinelone_prefix(os_type)}-#{String.pad_leading(Integer.to_string(300 + i), 3, "0")}",
           serial_number: serial,
           model_name: model,
           machine_type: machine_type,
@@ -1832,8 +1879,8 @@ defmodule Portal.Repo.Seeds do
         {"iOS", "18.6", "iPhone 15", "Apple", "appleUserEnrollment", apple_serial(index * 3)}
 
       _ ->
-        {"Windows", "10.0.22631.4602", "ThinkPad X1 Carbon Gen 12", "LENOVO", "windowsAzureADJoin",
-         lenovo_serial(index)}
+        {"Windows", "10.0.22631.4602", "ThinkPad X1 Carbon Gen 12", "LENOVO",
+         "windowsAzureADJoin", lenovo_serial(index)}
     end
   end
 
@@ -1917,12 +1964,38 @@ defmodule Portal.Repo.Seeds do
     %{
       members: size,
       people: length(people),
-      intune: insert_fleet_rows(Intune.Device, members, &fleet_intune_row(&1, account, providers.intune, now)),
-      iru: insert_fleet_rows(Iru.Device, members, &fleet_iru_row(&1, account, providers.iru, now)),
-      defender: insert_fleet_rows(Defender.Device, members, &fleet_defender_row(&1, account, providers.defender, now)),
-      santa: insert_fleet_rows(Santa.Device, members, &fleet_santa_row(&1, account, providers.santa, now)),
-      sentinelone: insert_fleet_rows(SentinelOne.Device, members, &fleet_sentinelone_row(&1, account, providers.sentinelone, now)),
-      sophos: insert_fleet_rows(Sophos.Device, members, &fleet_sophos_row(&1, account, providers.sophos, now)),
+      intune:
+        insert_fleet_rows(
+          Intune.Device,
+          members,
+          &fleet_intune_row(&1, account, providers.intune, now)
+        ),
+      iru:
+        insert_fleet_rows(Iru.Device, members, &fleet_iru_row(&1, account, providers.iru, now)),
+      defender:
+        insert_fleet_rows(
+          Defender.Device,
+          members,
+          &fleet_defender_row(&1, account, providers.defender, now)
+        ),
+      santa:
+        insert_fleet_rows(
+          Santa.Device,
+          members,
+          &fleet_santa_row(&1, account, providers.santa, now)
+        ),
+      sentinelone:
+        insert_fleet_rows(
+          SentinelOne.Device,
+          members,
+          &fleet_sentinelone_row(&1, account, providers.sentinelone, now)
+        ),
+      sophos:
+        insert_fleet_rows(
+          Sophos.Device,
+          members,
+          &fleet_sophos_row(&1, account, providers.sophos, now)
+        ),
       clients: members |> Enum.map(&fleet_client(&1, account, now)) |> Enum.count(& &1)
     }
   end
@@ -1951,7 +2024,12 @@ defmodule Portal.Repo.Seeds do
           email: "#{login}@#{@posture_domain}"
         })
 
-      %{actor: actor, display_name: "#{first} #{last}", login: login, department: Enum.random(@fleet_departments)}
+      %{
+        actor: actor,
+        display_name: "#{first} #{last}",
+        login: login,
+        department: Enum.random(@fleet_departments)
+      }
     end
   end
 
@@ -2027,7 +2105,8 @@ defmodule Portal.Repo.Seeds do
   defp fleet_in_sophos?(:windows_server), do: chance(30)
   defp fleet_in_sophos?(_profile), do: false
 
-  defp fleet_client_kind(profile, _mdm) when profile in [:linux_server, :windows_server], do: :none
+  defp fleet_client_kind(profile, _mdm) when profile in [:linux_server, :windows_server],
+    do: :none
 
   defp fleet_client_kind(_profile, mdm) do
     case weighted([{:none, 60}, {:attested, 22}, {:serial, 10}, {:bare, 8}]) do
@@ -2045,7 +2124,14 @@ defmodule Portal.Repo.Seeds do
         {"EliteBook 840 G11", "HP"}
       ])
 
-    version = weighted([{"10.0.26100.4652", 45}, {"10.0.26100.2894", 25}, {"10.0.22631.5472", 20}, {"10.0.19045.6093", 10}])
+    version =
+      weighted([
+        {"10.0.26100.4652", 45},
+        {"10.0.26100.2894", 25},
+        {"10.0.22631.5472", 20},
+        {"10.0.19045.6093", 10}
+      ])
+
     {"Windows", version, model, manufacturer, nil}
   end
 
@@ -2064,34 +2150,53 @@ defmodule Portal.Repo.Seeds do
 
   defp fleet_hardware(:iphone) do
     {model, identifier} =
-      Enum.random([{"iPhone 16 Pro", "iPhone17,1"}, {"iPhone 15", "iPhone15,4"}, {"iPhone 13", "iPhone14,5"}])
+      Enum.random([
+        {"iPhone 16 Pro", "iPhone17,1"},
+        {"iPhone 15", "iPhone15,4"},
+        {"iPhone 13", "iPhone14,5"}
+      ])
 
-    {"iOS", weighted([{"18.6", 55}, {"18.5", 25}, {"17.7.2", 15}, {"16.7.10", 5}]), model, "Apple", identifier}
+    {"iOS", weighted([{"18.6", 55}, {"18.5", 25}, {"17.7.2", 15}, {"16.7.10", 5}]), model,
+     "Apple", identifier}
   end
 
   defp fleet_hardware(:ipad) do
-    {model, identifier} = Enum.random([{"iPad Pro 11-inch (M4)", "iPad16,3"}, {"iPad Air 11-inch (M2)", "iPad14,8"}])
+    {model, identifier} =
+      Enum.random([{"iPad Pro 11-inch (M4)", "iPad16,3"}, {"iPad Air 11-inch (M2)", "iPad14,8"}])
+
     {"iPadOS", weighted([{"18.6", 70}, {"17.7.2", 30}]), model, "Apple", identifier}
   end
 
   defp fleet_hardware(:android) do
-    {model, manufacturer} = Enum.random([{"Pixel 9", "Google"}, {"Galaxy S24", "samsung"}, {"Pixel 8a", "Google"}])
+    {model, manufacturer} =
+      Enum.random([{"Pixel 9", "Google"}, {"Galaxy S24", "samsung"}, {"Pixel 8a", "Google"}])
+
     {"Android", weighted([{"15", 60}, {"14", 30}, {"13", 10}]), model, manufacturer, nil}
   end
 
   defp fleet_hardware(:linux_server) do
-    {model, manufacturer} = Enum.random([{"PowerEdge R660", "Dell Inc."}, {"Standard_D4s_v5", "Microsoft Azure"}])
+    {model, manufacturer} =
+      Enum.random([{"PowerEdge R660", "Dell Inc."}, {"Standard_D4s_v5", "Microsoft Azure"}])
+
     {"Ubuntu", weighted([{"24.04.2 LTS", 70}, {"22.04.5 LTS", 30}]), model, manufacturer, nil}
   end
 
   defp fleet_hardware(:windows_server) do
-    {model, manufacturer} = Enum.random([{"PowerEdge R750", "Dell Inc."}, {"Standard_D8s_v5", "Microsoft Azure"}])
-    {"Windows Server", weighted([{"10.0.20348.3807", 60}, {"10.0.26100.4652", 40}]), model, manufacturer, nil}
+    {model, manufacturer} =
+      Enum.random([{"PowerEdge R750", "Dell Inc."}, {"Standard_D8s_v5", "Microsoft Azure"}])
+
+    {"Windows Server", weighted([{"10.0.20348.3807", 60}, {"10.0.26100.4652", 40}]), model,
+     manufacturer, nil}
   end
 
-  defp fleet_serial(profile, index) when profile in [:mac_laptop, :iphone, :ipad], do: apple_serial(10_000 + index * 7)
+  defp fleet_serial(profile, index) when profile in [:mac_laptop, :iphone, :ipad],
+    do: apple_serial(10_000 + index * 7)
+
   defp fleet_serial(:android, index), do: "R5CX" <> serial_chunk(index * 48_611, 7)
-  defp fleet_serial(:windows_laptop, index) when rem(index, 3) == 0, do: lenovo_serial(10_000 + index)
+
+  defp fleet_serial(:windows_laptop, index) when rem(index, 3) == 0,
+    do: lenovo_serial(10_000 + index)
+
   defp fleet_serial(_profile, index), do: dell_tag(50_000 + index)
 
   defp fleet_hostname(profile, person, index) do
@@ -2110,7 +2215,17 @@ defmodule Portal.Repo.Seeds do
 
   defp fleet_intune_row(%{mdm: :intune} = member, account, provider, now) do
     person = member.person
-    compliance_state = weighted([{"compliant", 78}, {"noncompliant", 10}, {"inGracePeriod", 6}, {"unknown", 3}, {"error", 2}, {"conflict", 1}])
+
+    compliance_state =
+      weighted([
+        {"compliant", 78},
+        {"noncompliant", 10},
+        {"inGracePeriod", 6},
+        {"unknown", 3},
+        {"error", 2},
+        {"conflict", 1}
+      ])
+
     personal? = chance(15)
     windows? = member.profile == :windows_laptop
     total_storage = Enum.random([256, 512, 1_024, 2_048]) * 1_073_741_824
@@ -2121,7 +2236,8 @@ defmodule Portal.Repo.Seeds do
         posture_provider_id: provider.id,
         intune_id: member.intune_id,
         device_name: member.hostname,
-        managed_device_name: "#{person.login}_#{String.replace(member.os_name, " ", "")}_#{Calendar.strftime(member.enrolled_at, "%-m/%-d/%Y")}",
+        managed_device_name:
+          "#{person.login}_#{String.replace(member.os_name, " ", "")}_#{Calendar.strftime(member.enrolled_at, "%-m/%-d/%Y")}",
         serial_number: member.serial,
         entra_device_id: member.entra_id,
         enrollment_profile_name: if(personal?, do: "BYOD", else: "Corporate Devices"),
@@ -2136,20 +2252,32 @@ defmodule Portal.Repo.Seeds do
         manufacturer: member.manufacturer,
         udid: Ecto.UUID.generate(),
         wifi_mac_address: posture_mac(2_000 + member.index),
-        ethernet_mac_address: if(member.mobile?, do: nil, else: posture_mac(6_000 + member.index)),
+        ethernet_mac_address:
+          if(member.mobile?, do: nil, else: posture_mac(6_000 + member.index)),
         total_storage_space_bytes: total_storage,
         free_storage_space_bytes: div(total_storage * (5 + :rand.uniform(80)), 100),
         physical_memory_bytes: Enum.random([8, 16, 32, 64]) * 1_073_741_824,
         compliance_state: compliance_state,
         compliance_grace_period_expiration_at:
-          if(compliance_state == "inGracePeriod", do: DateTime.add(now, :rand.uniform(10), :day), else: nil),
-        management_state: weighted([{"managed", 95}, {"retirePending", 3}, {"wipePending", 1}, {"unhealthy", 1}]),
-        management_agent: if(member.profile == :android, do: "googleCloudDevicePolicyController", else: "mdm"),
+          if(compliance_state == "inGracePeriod",
+            do: DateTime.add(now, :rand.uniform(10), :day),
+            else: nil
+          ),
+        management_state:
+          weighted([{"managed", 95}, {"retirePending", 3}, {"wipePending", 1}, {"unhealthy", 1}]),
+        management_agent:
+          if(member.profile == :android, do: "googleCloudDevicePolicyController", else: "mdm"),
         managed_device_owner_type: if(personal?, do: "personal", else: "company"),
         device_enrollment_type: fleet_enrollment_type(member.profile, personal?),
         device_registration_state: weighted([{"registered", 97}, {"notRegistered", 3}]),
         partner_reported_threat_state:
-          weighted([{"secured", 55}, {"unknown", 30}, {"lowSeverity", 8}, {"mediumSeverity", 5}, {"highSeverity", 2}]),
+          weighted([
+            {"secured", 55},
+            {"unknown", 30},
+            {"lowSeverity", 8},
+            {"mediumSeverity", 5},
+            {"highSeverity", 2}
+          ]),
         jail_broken: member.compromised?,
         is_encrypted: member.encrypted?,
         is_supervised: member.apple? and not personal?,
@@ -2158,7 +2286,10 @@ defmodule Portal.Repo.Seeds do
         last_sync_at: member.last_active_at,
         management_certificate_expires_at: DateTime.add(now, -5 + :rand.uniform(370), :day),
         android_security_patch_level:
-          if(member.profile == :android, do: Enum.random([~D[2026-09-05], ~D[2026-08-05], ~D[2026-06-05], ~D[2026-02-05]]), else: nil),
+          if(member.profile == :android,
+            do: Enum.random([~D[2026-09-05], ~D[2026-08-05], ~D[2026-06-05], ~D[2026-02-05]]),
+            else: nil
+          ),
         attestation_supported: windows?,
         attestation_secure_boot: windows? and chance(92),
         attestation_bit_locker_enabled: windows? and member.encrypted?,
@@ -2179,11 +2310,21 @@ defmodule Portal.Repo.Seeds do
   defp fleet_intune_row(_member, _account, _provider, _now), do: []
 
   defp fleet_enrollment_type(:windows_laptop, _personal?),
-    do: weighted([{"windowsAzureADJoin", 70}, {"windowsAutoEnrollment", 20}, {"windowsBulkAzureDomainJoin", 10}])
+    do:
+      weighted([
+        {"windowsAzureADJoin", 70},
+        {"windowsAutoEnrollment", 20},
+        {"windowsBulkAzureDomainJoin", 10}
+      ])
 
-  defp fleet_enrollment_type(:mac_laptop, personal?), do: if(personal?, do: "userEnrollment", else: "appleBulkWithUser")
-  defp fleet_enrollment_type(:android, personal?), do: if(personal?, do: "androidEnterpriseWorkProfile", else: "androidEnterpriseFullyManaged")
-  defp fleet_enrollment_type(_apple_mobile, personal?), do: if(personal?, do: "appleUserEnrollment", else: "appleBulkWithUser")
+  defp fleet_enrollment_type(:mac_laptop, personal?),
+    do: if(personal?, do: "userEnrollment", else: "appleBulkWithUser")
+
+  defp fleet_enrollment_type(:android, personal?),
+    do: if(personal?, do: "androidEnterpriseWorkProfile", else: "androidEnterpriseFullyManaged")
+
+  defp fleet_enrollment_type(_apple_mobile, personal?),
+    do: if(personal?, do: "appleUserEnrollment", else: "appleBulkWithUser")
 
   defp fleet_iru_row(%{mdm: :iru} = member, account, provider, now) do
     person = member.person
@@ -2220,21 +2361,29 @@ defmodule Portal.Repo.Seeds do
         blueprint_id: Ecto.UUID.generate(),
         blueprint_name:
           if(mac?,
-            do: weighted([{"Standard Laptop", 60}, {"Engineering Laptop", 30}, {"Executive Laptop", 10}]),
+            do:
+              weighted([
+                {"Standard Laptop", 60},
+                {"Engineering Laptop", 30},
+                {"Executive Laptop", 10}
+              ]),
             else: "Mobile Standard"
           ),
         mdm_enabled: chance(98),
         agent_installed: mac? and chance(95),
-        agent_version: if(mac?, do: weighted([{"5.4.1", 60}, {"5.3.0", 30}, {"5.2.2", 10}]), else: nil),
+        agent_version:
+          if(mac?, do: weighted([{"5.4.1", 60}, {"5.3.0", 30}, {"5.2.2", 10}]), else: nil),
         is_missing: chance(1),
         is_removed: chance(1),
         first_enrolled_at: member.enrolled_at,
         last_enrolled_at: member.enrolled_at,
         last_check_in_at: member.last_active_at,
-        tags: Enum.take_random(~w[engineering remote contractor executive lab], :rand.uniform(3) - 1),
+        tags:
+          Enum.take_random(~w[engineering remote contractor executive lab], :rand.uniform(3) - 1),
         inventory_collected_at: collected_at,
         filevault_enabled: filevault?,
-        filevault_key_type: if(filevault?, do: weighted([{"Personal", 80}, {"Institutional", 20}]), else: nil),
+        filevault_key_type:
+          if(filevault?, do: weighted([{"Personal", 80}, {"Institutional", 20}]), else: nil),
         filevault_key_escrowed: filevault? and chance(90),
         filevault_collected_at: if(mac?, do: collected_at, else: nil),
         firewall_enabled: mac? and chance(80),
@@ -2242,12 +2391,14 @@ defmodule Portal.Repo.Seeds do
         firewall_collected_at: if(mac?, do: collected_at, else: nil),
         gatekeeper_enabled: mac? and chance(96),
         gatekeeper_trusted_developers: mac? and chance(90),
-        xprotect_version: if(mac?, do: weighted([{"5312", 70}, {"5308", 20}, {"5290", 10}]), else: nil),
+        xprotect_version:
+          if(mac?, do: weighted([{"5312", 70}, {"5308", 20}, {"5290", 10}]), else: nil),
         gatekeeper_collected_at: if(mac?, do: collected_at, else: nil),
         sip_enabled: mac? and chance(97),
         ssv_enabled: mac? and chance(97),
         bootstrap_token_escrowed: mac? and chance(85),
-        secure_boot_level: if(mac?, do: weighted([{"full", 85}, {"medium", 10}, {"off", 5}]), else: nil),
+        secure_boot_level:
+          if(mac?, do: weighted([{"full", 85}, {"medium", 10}, {"off", 5}]), else: nil),
         startup_settings_collected_at: if(mac?, do: collected_at, else: nil),
         activation_lock_supported: true,
         device_activation_lock_enabled: chance(25),
@@ -2266,17 +2417,26 @@ defmodule Portal.Repo.Seeds do
     server? = member.server?
     cloud? = member.manufacturer == "Microsoft Azure"
     last_ip = fleet_ip(10, 20, rem(member.index, 250), 10 + rem(member.index * 7, 200))
-    health = weighted([{"Active", 85}, {"Inactive", 8}, {"ImpairedCommunication", 5}, {"NoSensorData", 2}])
+
+    health =
+      weighted([
+        {"Active", 85},
+        {"Inactive", 8},
+        {"ImpairedCommunication", 5},
+        {"NoSensorData", 2}
+      ])
 
     [
       %{
         account_id: account.id,
         posture_provider_id: provider.id,
-        defender_id: Base.encode16(:crypto.hash(:sha, "defender-fleet-#{member.index}"), case: :lower),
+        defender_id:
+          Base.encode16(:crypto.hash(:sha, "defender-fleet-#{member.index}"), case: :lower),
         computer_dns_name: "#{String.downcase(member.hostname)}.#{@posture_domain}",
         entra_device_id: if(member.mdm == :intune, do: member.entra_id, else: nil),
         entra_joined: member.mdm == :intune,
-        machine_tags: Enum.take_random(~w[engineering corp-managed pci high-value lab], :rand.uniform(3) - 1),
+        machine_tags:
+          Enum.take_random(~w[engineering corp-managed pci high-value lab], :rand.uniform(3) - 1),
         os_platform: os_platform,
         version: version,
         os_build: build,
@@ -2284,12 +2444,26 @@ defmodule Portal.Repo.Seeds do
         os_architecture: "64-bit",
         last_ip_address: last_ip,
         last_external_ip_address: fleet_ip(203, 0, 113, 1 + rem(member.index * 3, 250)),
-        agent_version: weighted([{"10.8760.26100.3212", 60}, {"10.8760.26100.2894", 30}, {"10.8750.22621.4602", 10}]),
+        agent_version:
+          weighted([
+            {"10.8760.26100.3212", 60},
+            {"10.8760.26100.2894", 30},
+            {"10.8750.22621.4602", 10}
+          ]),
         health_status: health,
-        onboarding_status: weighted([{"Onboarded", 94}, {"InsufficientInfo", 4}, {"CanBeOnboarded", 2}]),
-        managed_by: if(member.mdm == :intune, do: "Intune", else: weighted([{"MDE", 70}, {"Unknown", 30}])),
+        onboarding_status:
+          weighted([{"Onboarded", 94}, {"InsufficientInfo", 4}, {"CanBeOnboarded", 2}]),
+        managed_by:
+          if(member.mdm == :intune, do: "Intune", else: weighted([{"MDE", 70}, {"Unknown", 30}])),
         managed_by_status: weighted([{"Success", 92}, {"Failed", 5}, {"NotApplicable", 3}]),
-        risk_score: weighted([{"None", 55}, {"Informational", 15}, {"Low", 15}, {"Medium", 10}, {"High", 5}]),
+        risk_score:
+          weighted([
+            {"None", 55},
+            {"Informational", 15},
+            {"Low", 15},
+            {"Medium", 10},
+            {"High", 5}
+          ]),
         exposure_level: weighted([{"Low", 55}, {"Medium", 35}, {"High", 8}, {"None", 2}]),
         device_value: if(server? or chance(8), do: "High", else: "Normal"),
         rbac_group_id: if(server?, do: 141, else: 140),
@@ -2326,7 +2500,9 @@ defmodule Portal.Repo.Seeds do
   end
 
   defp fleet_defender_os(%{profile: :windows_server, os_version: version}) do
-    if String.starts_with?(version, "10.0.26100."), do: {"WindowsServer2025", "24H2", 26_100}, else: {"WindowsServer2022", "21H2", 20_348}
+    if String.starts_with?(version, "10.0.26100."),
+      do: {"WindowsServer2025", "24H2", 26_100},
+      else: {"WindowsServer2022", "21H2", 20_348}
   end
 
   defp fleet_defender_os(%{profile: :mac_laptop, os_version: version}), do: {"macOS", version, 0}
@@ -2359,8 +2535,10 @@ defmodule Portal.Repo.Seeds do
         last_sync_at: member.last_active_at,
         rule_sync_at: member.last_active_at,
         last_preflight_at: member.last_active_at,
-        last_preflight_ip: fleet_ip(10, 30, rem(member.index, 250), 20 + rem(member.index * 5, 200)),
-        temporary_monitor_mode_ends_at: if(chance(3), do: DateTime.add(now, :rand.uniform(240), :minute), else: nil),
+        last_preflight_ip:
+          fleet_ip(10, 30, rem(member.index, 250), 20 + rem(member.index * 5, 200)),
+        temporary_monitor_mode_ends_at:
+          if(chance(3), do: DateTime.add(now, :rand.uniform(240), :minute), else: nil),
         tags: Enum.take_random(~w[engineering developer designer], :rand.uniform(2) - 1),
         tags_locked: false,
         tags_truncated: false,
@@ -2419,10 +2597,12 @@ defmodule Portal.Repo.Seeds do
         encrypted_applications: chance(90),
         firewall_enabled: chance(88),
         network_quarantine_enabled: infected? and chance(40),
-        apps_vulnerability_status: weighted([{"up_to_date", 70}, {"patch_required", 25}, {"not_applicable", 5}]),
+        apps_vulnerability_status:
+          weighted([{"up_to_date", 70}, {"patch_required", 25}, {"not_applicable", 5}]),
         scan_status: scan_status,
         scan_started_at: scanned_at,
-        scan_finished_at: if(scan_status == "finished", do: DateTime.add(scanned_at, 41, :minute), else: nil),
+        scan_finished_at:
+          if(scan_status == "finished", do: DateTime.add(scanned_at, 41, :minute), else: nil),
         last_successful_scan_at: scanned_at,
         mitigation_mode: weighted([{"protect", 85}, {"detect", 15}]),
         mitigation_mode_suspicious: weighted([{"detect", 70}, {"protect", 30}]),
@@ -2452,6 +2632,7 @@ defmodule Portal.Repo.Seeds do
   # Linux endpoints often report no hardware serial to Sophos.
   defp fleet_sophos_row(%{sophos?: true} = member, account, provider, now) do
     {platform, os_name} = fleet_sophos_os(member)
+
     [major, minor, build] =
       (String.split(member.os_version, ".") ++ ["0", "0", "0"])
       |> Enum.take(3)
@@ -2478,7 +2659,12 @@ defmodule Portal.Repo.Seeds do
         health_overall: overall,
         health_threats_status: threats,
         health_services_status: services,
-        health_service_details: [%{"name" => "Sophos MCS Client", "status" => if(services == "good", do: "running", else: "stopped")}],
+        health_service_details: [
+          %{
+            "name" => "Sophos MCS Client",
+            "status" => if(services == "good", do: "running", else: "stopped")
+          }
+        ],
         os_is_server: member.server?,
         os_platform: platform,
         os_name: os_name,
@@ -2487,13 +2673,20 @@ defmodule Portal.Repo.Seeds do
         os_build: build,
         ipv4_addresses: ["10.50.#{rem(member.index, 250)}.#{30 + rem(member.index * 3, 200)}"],
         mac_addresses: [posture_mac(9_000 + member.index)],
-        group_id: if(member.server?, do: "7b1e7c5a-2f0a-4a39-9d4e-2a8f8c1e0b01", else: "7b1e7c5a-2f0a-4a39-9d4e-2a8f8c1e0b02"),
+        group_id:
+          if(member.server?,
+            do: "7b1e7c5a-2f0a-4a39-9d4e-2a8f8c1e0b01",
+            else: "7b1e7c5a-2f0a-4a39-9d4e-2a8f8c1e0b02"
+          ),
         group_name: if(member.server?, do: "Servers", else: member.person.department),
         associated_person_name: if(member.server?, do: nil, else: member.person.display_name),
         associated_person_via_login: if(member.server?, do: nil, else: member.person.login),
         tamper_protection_supported: true,
         tamper_protection_enabled: chance(90),
-        assigned_products: [%{"code" => "interceptX", "version" => "2024.3.1.5", "status" => "installed"}, %{"code" => "xdr", "version" => "2024.3.1.5", "status" => "installed"}],
+        assigned_products: [
+          %{"code" => "interceptX", "version" => "2024.3.1.5", "status" => "installed"},
+          %{"code" => "xdr", "version" => "2024.3.1.5", "status" => "installed"}
+        ],
         last_seen_at: member.last_active_at,
         last_agent_update_at: DateTime.add(member.last_active_at, -:rand.uniform(14), :day),
         serial_number: if(platform != "linux" or chance(50), do: member.serial),
@@ -2517,8 +2710,15 @@ defmodule Portal.Repo.Seeds do
   defp fleet_sophos_os(%{profile: :windows_server}), do: {"windows", "Windows Server"}
   defp fleet_sophos_os(_member), do: {"windows", "Windows 11 Pro"}
 
-  defp fleet_sentinelone_os(%{profile: :windows_laptop}), do: {"windows", "Windows 11 Pro", "laptop"}
-  defp fleet_sentinelone_os(%{profile: :windows_server, os_version: version}), do: {"windows", "Windows Server #{if(String.starts_with?(version, "10.0.26100."), do: "2025", else: "2022")}", "server"}
+  defp fleet_sentinelone_os(%{profile: :windows_laptop}),
+    do: {"windows", "Windows 11 Pro", "laptop"}
+
+  defp fleet_sentinelone_os(%{profile: :windows_server, os_version: version}),
+    do:
+      {"windows",
+       "Windows Server #{if(String.starts_with?(version, "10.0.26100."), do: "2025", else: "2022")}",
+       "server"}
+
   defp fleet_sentinelone_os(%{profile: :mac_laptop}), do: {"macos", "macOS", "laptop"}
   defp fleet_sentinelone_os(_member), do: {"linux", "Ubuntu", "server"}
 
@@ -2549,8 +2749,11 @@ defmodule Portal.Repo.Seeds do
       |> Safe.unscoped()
       |> Safe.insert()
       |> case do
-        {:ok, client} -> client
-        {:error, changeset} -> raise Ecto.InvalidChangesetError, action: :insert, changeset: changeset
+        {:ok, client} ->
+          client
+
+        {:error, changeset} ->
+          raise Ecto.InvalidChangesetError, action: :insert, changeset: changeset
       end
 
     attested =
@@ -2559,7 +2762,8 @@ defmodule Portal.Repo.Seeds do
 
         [
           last_attested_device_serial: member.serial,
-          last_attested_mdm_device_id: if(member.mdm == :intune, do: member.intune_id, else: member.iru_id),
+          last_attested_mdm_device_id:
+            if(member.mdm == :intune, do: member.intune_id, else: member.iru_id),
           last_attested_cert_serial: cert_serial,
           last_attested_cert_fingerprint: posture_fingerprint(cert_serial),
           last_attested_cert_issuer: posture_issuer_der("Contoso Device CA"),
@@ -3015,7 +3219,10 @@ defmodule Portal.Repo.Seeds do
           )
           |> Ecto.Changeset.put_change(:type, :client)
           |> Ecto.Changeset.put_change(:account_id, subject.account.id)
-          |> Portal.Devices.put_free_slug(subject.account.id, Portal.Devices.owner_name(subject.actor))
+          |> Portal.Devices.put_free_slug(
+            subject.account.id,
+            Portal.Devices.owner_name(subject.actor)
+          )
           |> Device.changeset()
           |> Safe.unscoped()
           |> Safe.insert()
@@ -3339,13 +3546,13 @@ defmodule Portal.Repo.Seeds do
 
     posture_providers =
       seed_device_posture(account, %{
-      admin_laptop: admin_laptop,
-      user_surface: user_windows_laptop,
-      user_iphone: user_iphone,
-      user_rendering_station: user_linux_laptop,
-      user_kiosk: user_kiosk,
-      user_macbook_air: user_macbook_air
-    })
+        admin_laptop: admin_laptop,
+        user_surface: user_windows_laptop,
+        user_iphone: user_iphone,
+        user_rendering_station: user_linux_laptop,
+        user_kiosk: user_kiosk,
+        user_macbook_air: user_macbook_air
+      })
 
     IO.puts("Created Groups: ")
 
@@ -4210,10 +4417,19 @@ defmodule Portal.Repo.Seeds do
 
     # Last, so the fleet's auto-assigned tunnel addresses cannot collide with
     # the hand-picked ones the Clients and Gateways above are seeded with.
-    fleet = seed_posture_fleet(account, posture_providers, DateTime.utc_now() |> DateTime.truncate(:microsecond))
+    fleet =
+      seed_posture_fleet(
+        account,
+        posture_providers,
+        DateTime.utc_now() |> DateTime.truncate(:microsecond)
+      )
 
     IO.puts("Device posture fleet seeded (#{fleet.members} devices, SEED_FLEET_SIZE to change)")
-    IO.puts("  Intune #{fleet.intune}, Iru #{fleet.iru}, Defender #{fleet.defender}, Santa #{fleet.santa}, SentinelOne #{fleet.sentinelone}, Sophos #{fleet.sophos}")
+
+    IO.puts(
+      "  Intune #{fleet.intune}, Iru #{fleet.iru}, Defender #{fleet.defender}, Santa #{fleet.santa}, SentinelOne #{fleet.sentinelone}, Sophos #{fleet.sophos}"
+    )
+
     IO.puts("  #{fleet.clients} Firezone Clients across #{fleet.people} people")
   end
 end

@@ -16,6 +16,8 @@ defmodule Portal.Repo.Migrations.NormalizeFlowLogsTimestamps do
     execute("SET LOCAL timezone TO 'UTC'")
     execute("SET LOCAL lock_timeout TO '5s'")
 
-    execute(~s|ALTER TABLE "flow_logs" ALTER COLUMN "flow_end" TYPE #{target_type}, ALTER COLUMN "flow_start" TYPE #{target_type}, ALTER COLUMN "inserted_at" TYPE #{target_type}|)
+    execute(
+      ~s|ALTER TABLE "flow_logs" ALTER COLUMN "flow_end" TYPE #{target_type}, ALTER COLUMN "flow_start" TYPE #{target_type}, ALTER COLUMN "inserted_at" TYPE #{target_type}|
+    )
   end
 end

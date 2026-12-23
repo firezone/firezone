@@ -32,18 +32,29 @@ defmodule PortalWeb.OIDCTest do
 
     test "setup and sign-up request the domains scope; sign-in keeps identity scopes" do
       assert {:ok, %{config: config}} = OIDC.setup_verification("google", [])
-      assert config.scope == "openid email profile https://www.googleapis.com/auth/admin.directory.domain.readonly"
+
+      assert config.scope ==
+               "openid email profile https://www.googleapis.com/auth/admin.directory.domain.readonly"
+
       assert {:ok, %{config: signup}} = OIDC.setup_verification("google_sign_up", [])
       assert signup.scope == config.scope
       assert {:ok, signin} = OIDC.config_for_provider(%Portal.Google.AuthProvider{})
       refute signin[:scope] =~ "admin.directory"
     end
 
-    test "a Workspace account is verified through its domain list, never hd alone", %{config: config} do
+    test "a Workspace account is verified through its domain list, never hd alone", %{
+      config: config
+    } do
       google_setup_token(%{"hd" => "Primary.Example"})
+
       Req.Test.expect(Portal.Google.APIClient, fn conn ->
-        Req.Test.json(conn, %{"domains" => [%{"domainName" => "primary.example", "verified" => true, "isPrimary" => true}]})
+        Req.Test.json(conn, %{
+          "domains" => [
+            %{"domainName" => "primary.example", "verified" => true, "isPrimary" => true}
+          ]
+        })
       end)
+
       assert {:ok, %{domains: ["primary.example"], name: "primary.example"}} =
                OIDC.verify_google_callback(config, "code", "test-verifier")
     end
@@ -72,47 +83,84 @@ defmodule PortalWeb.OIDCTest do
 
     test "sign-up returns the claims, userinfo and the proven domains", %{config: config} do
       google_setup_token(%{"hd" => "workspace.example"})
+
       Req.Test.expect(Portal.Google.APIClient, fn conn ->
-        Req.Test.json(conn, %{"domains" => [
-          %{"domainName" => "workspace.example", "verified" => true, "isPrimary" => true},
-          %{"domainName" => "other.example", "verified" => true}]})
+        Req.Test.json(conn, %{
+          "domains" => [
+            %{"domainName" => "workspace.example", "verified" => true, "isPrimary" => true},
+            %{"domainName" => "other.example", "verified" => true}
+          ]
+        })
       end)
-      assert {:ok, %{claims: %{"sub" => "353690423699814251281"}, userinfo: {:ok, _}, domains: domains}} =
+
+      assert {:ok,
+              %{claims: %{"sub" => "353690423699814251281"}, userinfo: {:ok, _}, domains: domains}} =
                OIDC.verify_google_sign_up_callback(config, "code", "test-verifier")
+
       assert domains == ["workspace.example", "other.example"]
 
       google_setup_token(%{})
-      Req.Test.stub(Portal.Google.APIClient, fn _conn -> flunk("personal accounts must not read Workspace domains") end)
-      assert {:ok, %{domains: nil}} = OIDC.verify_google_sign_up_callback(config, "code", "test-verifier")
+
+      Req.Test.stub(Portal.Google.APIClient, fn _conn ->
+        flunk("personal accounts must not read Workspace domains")
+      end)
+
+      assert {:ok, %{domains: nil}} =
+               OIDC.verify_google_sign_up_callback(config, "code", "test-verifier")
 
       google_setup_token(%{"hd" => "workspace.example"})
-      Req.Test.expect(Portal.Google.APIClient, fn conn -> Plug.Conn.send_resp(conn, 403, "forbidden") end)
+
+      Req.Test.expect(Portal.Google.APIClient, fn conn ->
+        Plug.Conn.send_resp(conn, 403, "forbidden")
+      end)
+
       assert {:error, :google_workspace_verification_failed} =
                OIDC.verify_google_sign_up_callback(config, "code", "test-verifier")
     end
 
     test "reads verified primary, secondary, and alias domains", %{config: config} do
       google_setup_token(%{"hd" => "secondary.example"})
+
       Req.Test.expect(Portal.Google.APIClient, fn conn ->
         assert conn.request_path == "/admin/directory/v1/customer/my_customer/domains"
         assert Plug.Conn.get_req_header(conn, "authorization") == ["Bearer setup-access-token"]
-        Req.Test.json(conn, %{"domains" => [
-          %{"domainName" => "PRIMARY.EXAMPLE", "verified" => true, "isPrimary" => true,
-            "domainAliases" => [%{"domainAliasName" => "alias.example", "verified" => true}]},
-          %{"domainName" => "secondary.example", "verified" => true},
-          %{"domainName" => "unverified.example", "verified" => false}
-        ]})
+
+        Req.Test.json(conn, %{
+          "domains" => [
+            %{
+              "domainName" => "PRIMARY.EXAMPLE",
+              "verified" => true,
+              "isPrimary" => true,
+              "domainAliases" => [%{"domainAliasName" => "alias.example", "verified" => true}]
+            },
+            %{"domainName" => "secondary.example", "verified" => true},
+            %{"domainName" => "unverified.example", "verified" => false}
+          ]
+        })
       end)
+
       assert {:ok, %{name: "PRIMARY.EXAMPLE", domains: domains}} =
                OIDC.verify_google_callback(config, "code", "test-verifier")
+
       assert domains == ["secondary.example", "alias.example", "primary.example"]
     end
 
-    for overrides <- [%{"hd" => nil}, %{"hd" => ""}, %{"email_verified" => false}, %{"hd" => "example.com", "email_verified" => false}] do
+    for overrides <- [
+          %{"hd" => nil},
+          %{"hd" => ""},
+          %{"email_verified" => false},
+          %{"hd" => "example.com", "email_verified" => false}
+        ] do
       @google_claim_overrides overrides
-      test "rejects setup without verified Workspace identity #{inspect(overrides)}", %{config: config} do
+      test "rejects setup without verified Workspace identity #{inspect(overrides)}", %{
+        config: config
+      } do
         google_setup_token(@google_claim_overrides)
-        Req.Test.stub(Portal.Google.APIClient, fn _conn -> flunk("must verify identity before reading domains") end)
+
+        Req.Test.stub(Portal.Google.APIClient, fn _conn ->
+          flunk("must verify identity before reading domains")
+        end)
+
         assert {:error, _} = OIDC.verify_google_callback(config, "code", "test-verifier")
       end
     end
@@ -121,7 +169,11 @@ defmodule PortalWeb.OIDCTest do
       @personal_google_email email
       test "verifies a personal account without domain restrictions: #{email}", %{config: config} do
         google_setup_token(%{"email" => @personal_google_email})
-        Req.Test.stub(Portal.Google.APIClient, fn _conn -> flunk("personal accounts must not read Workspace domains") end)
+
+        Req.Test.stub(Portal.Google.APIClient, fn _conn ->
+          flunk("personal accounts must not read Workspace domains")
+        end)
+
         assert {:ok, %{issuer: _, domains: nil, name: nil}} =
                  OIDC.verify_google_callback(config, "code", "test-verifier")
       end
@@ -129,27 +181,43 @@ defmodule PortalWeb.OIDCTest do
 
     test "fails setup if the administrator cannot list domains", %{config: config} do
       google_setup_token(%{"hd" => "example.com"})
-      Req.Test.expect(Portal.Google.APIClient, fn conn -> Plug.Conn.send_resp(conn, 403, "forbidden") end)
+
+      Req.Test.expect(Portal.Google.APIClient, fn conn ->
+        Plug.Conn.send_resp(conn, 403, "forbidden")
+      end)
+
       assert {:error, _} = OIDC.verify_google_callback(config, "code", "test-verifier")
     end
 
     test "fails setup when the signed hd is not a verified customer domain", %{config: config} do
       google_setup_token(%{"hd" => "other.example"})
+
       Req.Test.expect(Portal.Google.APIClient, fn conn ->
         Req.Test.json(conn, %{"domains" => [%{"domainName" => "example.com", "verified" => true}]})
       end)
+
       assert {:error, _} = OIDC.verify_google_callback(config, "code", "test-verifier")
     end
 
-    for {hd, result} <- [{"example.com", :ok}, {"secondary.example", :ok},
-                         {"other.example", :error}, {"sub.example.com", :error}, {nil, :error}] do
+    for {hd, result} <- [
+          {"example.com", :ok},
+          {"secondary.example", :ok},
+          {"other.example", :error},
+          {"sub.example.com", :error},
+          {nil, :error}
+        ] do
       @google_hd hd
       @google_expected_result result
       test "checks the signed hd at sign-in: #{inspect(hd)}" do
-        token = Mocks.OIDC.default_claims()
+        token =
+          Mocks.OIDC.default_claims()
           |> Map.put("hd", @google_hd)
           |> Mocks.OIDC.sign_openid_connect_token()
-        provider = %Portal.Google.AuthProvider{workspace_domains: ["example.com", "secondary.example"]}
+
+        provider = %Portal.Google.AuthProvider{
+          workspace_domains: ["example.com", "secondary.example"]
+        }
+
         assert {@google_expected_result, _} = OIDC.verify_token(provider, token, "test-verifier")
       end
     end
@@ -169,17 +237,28 @@ defmodule PortalWeb.OIDCTest do
       claims = Mocks.OIDC.default_claims()
       personal = Mocks.OIDC.sign_openid_connect_token(claims)
       workspace = claims |> Map.put("hd", "example.com") |> Mocks.OIDC.sign_openid_connect_token()
-      assert {:ok, _} = OIDC.verify_token(%Portal.Google.AuthProvider{}, personal, "test-verifier")
-      assert {:error, _} = OIDC.verify_token(%Portal.Google.AuthProvider{}, workspace, "test-verifier")
-      assert {:error, _} = OIDC.verify_token(%Portal.Google.AuthProvider{workspace_domains: []}, personal, "test-verifier")
-    end
 
+      assert {:ok, _} =
+               OIDC.verify_token(%Portal.Google.AuthProvider{}, personal, "test-verifier")
+
+      assert {:error, _} =
+               OIDC.verify_token(%Portal.Google.AuthProvider{}, workspace, "test-verifier")
+
+      assert {:error, _} =
+               OIDC.verify_token(
+                 %Portal.Google.AuthProvider{workspace_domains: []},
+                 personal,
+                 "test-verifier"
+               )
+    end
   end
 
   defp google_setup_token(overrides) do
-    token = Mocks.OIDC.default_claims()
+    token =
+      Mocks.OIDC.default_claims()
       |> Map.merge(overrides)
       |> Mocks.OIDC.sign_openid_connect_token()
+
     Mocks.OIDC.set_token_response(%{"id_token" => token, "access_token" => "setup-access-token"})
   end
 
@@ -254,7 +333,12 @@ defmodule PortalWeb.OIDCTest do
 
       for type <- ["google", "okta", "oidc"] do
         assert {:ok, url} =
-                 OIDC.build_verification_uri(type, config, "verification-verifier", "signed-state")
+                 OIDC.build_verification_uri(
+                   type,
+                   config,
+                   "verification-verifier",
+                   "signed-state"
+                 )
 
         params = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
 
@@ -284,7 +368,8 @@ defmodule PortalWeb.OIDCTest do
                  additional_params: additional_params
                )
 
-      query_params = url |> URI.parse() |> Map.fetch!(:query) |> URI.query_decoder() |> Enum.to_list()
+      query_params =
+        url |> URI.parse() |> Map.fetch!(:query) |> URI.query_decoder() |> Enum.to_list()
 
       assert Enum.filter(query_params, &match?({"state", _value}, &1)) == [
                {"state", "trusted-state"}
@@ -300,7 +385,7 @@ defmodule PortalWeb.OIDCTest do
 
       assert Enum.filter(query_params, &match?({"code_challenge", _value}, &1)) == [
                {"code_challenge", pkce_challenge(verifier)}
-      ]
+             ]
     end
   end
 

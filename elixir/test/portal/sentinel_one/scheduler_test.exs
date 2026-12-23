@@ -49,5 +49,4 @@ defmodule Portal.SentinelOne.SchedulerTest do
     assert [job] = all_enqueued(worker: Sync)
     assert job.args["posture_provider_id"] == enabled.id
   end
-
 end

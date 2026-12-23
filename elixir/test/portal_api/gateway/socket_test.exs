@@ -48,7 +48,10 @@ defmodule PortalAPI.Gateway.SocketTest do
                )
 
       assert existing.assigns.gateway.id == provisioned.id
-      assert {:error, {:rate_limit, _}} = Portal.Devices.provision_gateway(site, "blocked", subject)
+
+      assert {:error, {:rate_limit, _}} =
+               Portal.Devices.provision_gateway(site, "blocked", subject)
+
       assert Repo.aggregate(Portal.Device, :count, :id) == 2
     end
 
@@ -166,7 +169,9 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert is_nil(gateway.identifier_for_vendor)
       assert is_nil(gateway.firebase_installation_id)
 
-      persisted = Portal.Repo.get_by!(Portal.Device, account_id: gateway.account_id, id: gateway.id)
+      persisted =
+        Portal.Repo.get_by!(Portal.Device, account_id: gateway.account_id, id: gateway.id)
+
       assert socket.assigns.site.id == token.site_id
       assert persisted.name == "reported-name"
       assert persisted.device_serial == "reported-serial"
@@ -326,7 +331,9 @@ defmodule PortalAPI.Gateway.SocketTest do
       site = site_fixture(account: account)
       token = gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
 
-      assert connect(Socket, connect_attrs(token: token), connect_info: build_connect_info(token: token)) ==
+      assert connect(Socket, connect_attrs(token: token),
+               connect_info: build_connect_info(token: token)
+             ) ==
                {:error, :invalid_token}
 
       assert Repo.aggregate(Portal.Device, :count, :id) == 0
@@ -357,7 +364,9 @@ defmodule PortalAPI.Gateway.SocketTest do
       other_site = site_fixture(account: account)
 
       Portal.Repo.update_all(
-        from(sd in Portal.SiteDevice, where: sd.account_id == ^account.id and sd.device_id == ^gateway.id),
+        from(sd in Portal.SiteDevice,
+          where: sd.account_id == ^account.id and sd.device_id == ^gateway.id
+        ),
         set: [site_id: other_site.id]
       )
 
@@ -473,7 +482,9 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert Repo.get_by!(Portal.Device, id: gateway.id).firezone_id == gateway.firezone_id
 
       site_token = gateway_token_fixture(account: account, site: site)
-      attrs = connect_attrs(token: encode_gateway_token(site_token), external_id: holder.firezone_id)
+
+      attrs =
+        connect_attrs(token: encode_gateway_token(site_token), external_id: holder.firezone_id)
 
       assert {:ok, socket} = connect(Socket, attrs, connect_info: build_connect_info())
       assert socket.assigns.gateway.id == holder.id
@@ -498,7 +509,10 @@ defmodule PortalAPI.Gateway.SocketTest do
       old_site = site_fixture(account: account)
       new_site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: old_site)
-      authorization = policy_authorization_fixture(account: account, gateway: gateway, site: old_site)
+
+      authorization =
+        policy_authorization_fixture(account: account, gateway: gateway, site: old_site)
+
       token = gateway_token_fixture(account: account, site: new_site)
       attrs = connect_attrs(token: encode_gateway_token(token), external_id: gateway.firezone_id)
 
@@ -572,14 +586,20 @@ defmodule PortalAPI.Gateway.SocketTest do
       |> Repo.update!()
 
       token_a = gateway_token_fixture(account: account, site: site_a)
-      attrs_a = connect_attrs(token: encode_gateway_token(token_a), external_id: gateway_a.firezone_id)
+
+      attrs_a =
+        connect_attrs(token: encode_gateway_token(token_a), external_id: gateway_a.firezone_id)
+
       assert {:ok, socket_a} = connect(Socket, attrs_a, connect_info: build_connect_info())
       assert socket_a.assigns.gateway.id == gateway_a.id
 
       :ok = Portal.PG.join(gateway_a.id)
 
       token_b = gateway_token_fixture(account: account, site: site_b)
-      attrs_b = connect_attrs(token: encode_gateway_token(token_b), external_id: gateway_a.firezone_id)
+
+      attrs_b =
+        connect_attrs(token: encode_gateway_token(token_b), external_id: gateway_a.firezone_id)
+
       assert {:ok, socket_b} = connect(Socket, attrs_b, connect_info: build_connect_info())
       assert socket_b.assigns.gateway.id == gateway_b.id
       assert socket_b.assigns.site.id == site_b.id
@@ -607,7 +627,8 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert [%Portal.SiteDevice{site_id: site_id}] =
                Repo.all(
                  from(sd in Portal.SiteDevice,
-                   where: sd.account_id == ^account.id and sd.device_id == ^first.assigns.gateway.id
+                   where:
+                     sd.account_id == ^account.id and sd.device_id == ^first.assigns.gateway.id
                  )
                )
 
@@ -620,7 +641,9 @@ defmodule PortalAPI.Gateway.SocketTest do
       token = gateway_token_fixture(gateway: gateway)
 
       Repo.delete_all(
-        from(sd in Portal.SiteDevice, where: sd.account_id == ^account.id and sd.device_id == ^gateway.id)
+        from(sd in Portal.SiteDevice,
+          where: sd.account_id == ^account.id and sd.device_id == ^gateway.id
+        )
       )
 
       attrs = connect_attrs(token: encode_gateway_token(token))
@@ -809,11 +832,19 @@ defmodule PortalAPI.Gateway.SocketTest do
       site = site_fixture(account: account)
       token = gateway_token_fixture(account: account, site: site) |> encode_gateway_token()
       key = Portal.DeviceCAFixtures.device_key()
-      gateway = keyed_device(gateway_fixture(account: account, site: site, firezone_id: "fz-1"), key)
+
+      gateway =
+        keyed_device(gateway_fixture(account: account, site: site, firezone_id: "fz-1"), key)
+
       %{account: account, site: site, token: token, key: key, gateway: gateway}
     end
 
-    test "finds the gateway that the certificate names", %{site: site, gateway: gateway, key: key, token: token} do
+    test "finds the gateway that the certificate names", %{
+      site: site,
+      gateway: gateway,
+      key: key,
+      token: token
+    } do
       assert {:ok, socket} = key_connect(gateway, key, token, external_id: "fz-2")
       assert socket.assigns.gateway.id == gateway.id
       assert socket.assigns.site.id == site.id
@@ -821,32 +852,55 @@ defmodule PortalAPI.Gateway.SocketTest do
     end
 
     test "never moves a gateway to another site", %{account: account, gateway: gateway, key: key} do
-      other_token = gateway_token_fixture(account: account, site: site_fixture(account: account)) |> encode_gateway_token()
+      other_token =
+        gateway_token_fixture(account: account, site: site_fixture(account: account))
+        |> encode_gateway_token()
+
       assert key_connect(gateway, key, other_token) == {:error, :device_key_conflict}
     end
 
-    test "refuses a certificate whose gateway was deleted", %{gateway: gateway, key: key, token: token} do
+    test "refuses a certificate whose gateway was deleted", %{
+      gateway: gateway,
+      key: key,
+      token: token
+    } do
       info = key_connect_info(gateway, key, token)
       Repo.delete!(gateway)
 
-      assert connect(Socket, connect_attrs([]), connect_info: info) == {:error, :device_certificate_invalid}
+      assert connect(Socket, connect_attrs([]), connect_info: info) ==
+               {:error, :device_certificate_invalid}
     end
 
-    test "refuses a certificate whose gateway has another key", %{gateway: gateway, key: key, token: token} do
+    test "refuses a certificate whose gateway has another key", %{
+      gateway: gateway,
+      key: key,
+      token: token
+    } do
       info = key_connect_info(gateway, key, token)
       keyed_device(gateway, Portal.DeviceCAFixtures.device_key())
 
-      assert connect(Socket, connect_attrs([]), connect_info: info) == {:error, :device_certificate_invalid}
+      assert connect(Socket, connect_attrs([]), connect_info: info) ==
+               {:error, :device_certificate_invalid}
     end
 
-    test "a connect without the key never finds a gateway with a key", %{gateway: gateway, token: token} do
-      assert {:ok, socket} = connect(Socket, connect_attrs(external_id: "fz-1"), connect_info: build_connect_info(token: token))
+    test "a connect without the key never finds a gateway with a key", %{
+      gateway: gateway,
+      token: token
+    } do
+      assert {:ok, socket} =
+               connect(Socket, connect_attrs(external_id: "fz-1"),
+                 connect_info: build_connect_info(token: token)
+               )
 
       refute socket.assigns.gateway.id == gateway.id
       assert is_nil(socket.assigns.gateway.key_hash)
     end
 
-    test "a newer connection with the key replaces the first", %{gateway: gateway, key: key, token: token} do
+    test "a newer connection with the key replaces the first", %{
+      gateway: gateway,
+      key: key,
+      token: token
+    } do
       assert {:ok, socket} = key_connect(gateway, key, token)
       :ok = Portal.PG.join(socket.assigns.gateway.id)
 
@@ -854,17 +908,27 @@ defmodule PortalAPI.Gateway.SocketTest do
       assert next.assigns.gateway.id == socket.assigns.gateway.id
     end
 
-    test "refuses a certificate from another CA on the mTLS host", %{account: account, key: key, token: token} do
+    test "refuses a certificate from another CA on the mTLS host", %{
+      account: account,
+      key: key,
+      token: token
+    } do
       other_account = account_fixture()
-      certificate = Portal.DeviceCAFixtures.device_certificate(other_account, Ecto.UUID.generate(), key)
+
+      certificate =
+        Portal.DeviceCAFixtures.device_certificate(other_account, Ecto.UUID.generate(), key)
 
       info = fn ->
         build_connect_info(token: token, host: "mtls.firezone.test", client_cert: certificate)
       end
 
-      assert connect(Socket, connect_attrs([]), connect_info: info.()) == {:error, :device_untrusted}
+      assert connect(Socket, connect_attrs([]), connect_info: info.()) ==
+               {:error, :device_untrusted}
+
       assert {:ok, _ca} = Portal.DeviceCA.ensure(account.id)
-      assert connect(Socket, connect_attrs([]), connect_info: info.()) == {:error, :device_untrusted}
+
+      assert connect(Socket, connect_attrs([]), connect_info: info.()) ==
+               {:error, :device_untrusted}
     end
 
     test "refuses a certificate from an earlier CA of the account", %{
@@ -877,7 +941,8 @@ defmodule PortalAPI.Gateway.SocketTest do
       Portal.DeviceCertificateAuthority |> Repo.get_by!(account_id: account.id) |> Repo.delete!()
       {:ok, _ca} = Portal.DeviceCA.ensure(account.id)
 
-      assert connect(Socket, connect_attrs([]), connect_info: info) == {:error, :device_certificate_invalid}
+      assert connect(Socket, connect_attrs([]), connect_info: info) ==
+               {:error, :device_certificate_invalid}
     end
 
     test "a token for one gateway connects it only with its key", %{gateway: gateway, key: key} do
@@ -918,11 +983,16 @@ defmodule PortalAPI.Gateway.SocketTest do
       %{account: account, site: site, token: token, encoded: encode_gateway_token(token)}
     end
 
-    test "refuses a new gateway at the limit and keeps the enrolled one", %{token: token, encoded: encoded} do
+    test "refuses a new gateway at the limit and keeps the enrolled one", %{
+      token: token,
+      encoded: encoded
+    } do
       info = build_connect_info(token: encoded)
       attrs = connect_attrs(external_id: "fz-1")
       assert {:ok, first} = connect(Socket, attrs, connect_info: info)
-      assert Repo.get_by!(Portal.Device, id: first.assigns.gateway.id).enrolled_token_id == token.id
+
+      assert Repo.get_by!(Portal.Device, id: first.assigns.gateway.id).enrolled_token_id ==
+               token.id
 
       assert connect(Socket, connect_attrs(external_id: "fz-2"), connect_info: info) ==
                {:error, :enrollment_limit_reached}
@@ -933,12 +1003,15 @@ defmodule PortalAPI.Gateway.SocketTest do
 
     test "deleting a gateway frees its place", %{encoded: encoded} do
       info = build_connect_info(token: encoded)
-      assert {:ok, first} = connect(Socket, connect_attrs(external_id: "fz-1"), connect_info: info)
+
+      assert {:ok, first} =
+               connect(Socket, connect_attrs(external_id: "fz-1"), connect_info: info)
+
       Repo.delete!(first.assigns.gateway)
 
-      assert {:ok, _socket} = connect(Socket, connect_attrs(external_id: "fz-2"), connect_info: info)
+      assert {:ok, _socket} =
+               connect(Socket, connect_attrs(external_id: "fz-2"), connect_info: info)
     end
-
   end
 
   describe "id/1" do
@@ -958,7 +1031,8 @@ defmodule PortalAPI.Gateway.SocketTest do
     build_connect_info(
       token: token,
       host: "mtls.firezone.test",
-      client_cert: Portal.DeviceCAFixtures.device_certificate(%{id: device.account_id}, device.id, key)
+      client_cert:
+        Portal.DeviceCAFixtures.device_certificate(%{id: device.account_id}, device.id, key)
     )
   end
 

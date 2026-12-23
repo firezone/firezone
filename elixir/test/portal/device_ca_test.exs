@@ -15,22 +15,29 @@ defmodule Portal.DeviceCATest do
       assert :public_key.pkix_is_self_signed(ca.certificate)
 
       certificate = :public_key.pkix_decode_cert(ca.certificate, :otp)
-      assert {:ok, {{:ECPoint, <<4, _x::binary-size(48), _y::binary-size(48)>>}, {:namedCurve, {1, 3, 132, 0, 34}}} =
-               public_key} = Portal.Crypto.X509.subject_public_key(certificate)
+
+      assert {:ok,
+              {{:ECPoint, <<4, _x::binary-size(48), _y::binary-size(48)>>},
+               {:namedCurve, {1, 3, 132, 0, 34}}} =
+                public_key} = Portal.Crypto.X509.subject_public_key(certificate)
 
       assert :public_key.pkix_verify(ca.certificate, public_key)
 
       assert Portal.Crypto.X509.signature_algorithm(certificate) == "ecdsa-with-SHA384"
       assert Portal.Crypto.X509.ca_certificate?(certificate)
       assert Portal.Crypto.X509.key_cert_sign_allowed?(certificate)
-      assert Portal.Crypto.X509.subject_common_name(certificate) == "Firezone device CA " <> account.id
+
+      assert Portal.Crypto.X509.subject_common_name(certificate) ==
+               "Firezone device CA " <> account.id
     end
 
     test "shows the CA as the account's system trust anchor" do
       account = account_fixture()
       {:ok, ca} = DeviceCA.ensure(account.id)
 
-      trust_anchor = Repo.get_by!(Portal.TrustAnchor, account_id: account.id) |> Repo.preload(:certificates)
+      trust_anchor =
+        Repo.get_by!(Portal.TrustAnchor, account_id: account.id) |> Repo.preload(:certificates)
+
       assert trust_anchor.system
       assert trust_anchor.name == "Firezone device CA"
       assert [%{system: true, fingerprint: fingerprint}] = trust_anchor.certificates
@@ -91,7 +98,8 @@ defmodule Portal.DeviceCATest do
     end
 
     test "refuses a key that is not P-256" do
-      {:ECPrivateKey, _, _, curve, point, _} = private_key = :public_key.generate_key({:namedCurve, :secp384r1})
+      {:ECPrivateKey, _, _, curve, point, _} =
+        private_key = :public_key.generate_key({:namedCurve, :secp384r1})
 
       assert DeviceCA.verify_csr(csr(point, private_key, curve)) == {:error, :unsupported_key}
     end
@@ -115,19 +123,26 @@ defmodule Portal.DeviceCATest do
       assert {:ok, _result} = :public_key.pkix_path_validation(ca.certificate, [certificate], [])
 
       otp = :public_key.pkix_decode_cert(certificate, :otp)
+
       assert {:ok, {{:ECPoint, ^point}, {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}}}} =
                Portal.Crypto.X509.subject_public_key(otp)
 
       assert Portal.Crypto.X509.signature_algorithm(otp) == "ecdsa-with-SHA384"
-      assert Portal.Crypto.X509.subject_common_name(otp) == Base.encode16(DeviceCA.key_hash(point), case: :lower)
+
+      assert Portal.Crypto.X509.subject_common_name(otp) ==
+               Base.encode16(DeviceCA.key_hash(point), case: :lower)
+
       assert Portal.Crypto.X509.san_uris(otp) == [
                "firezone://account-id/#{account.id}",
                "firezone://device-id/#{device_id}"
              ]
+
       assert Portal.Crypto.X509.client_auth_eku?(otp)
       refute Portal.Crypto.X509.ca_certificate?(otp)
 
-      lifetime = DateTime.diff(Portal.Crypto.X509.not_after(otp), Portal.Crypto.X509.not_before(otp), :day)
+      lifetime =
+        DateTime.diff(Portal.Crypto.X509.not_after(otp), Portal.Crypto.X509.not_before(otp), :day)
+
       assert lifetime == 90
     end
   end
@@ -138,7 +153,9 @@ defmodule Portal.DeviceCATest do
       device_id = Ecto.UUID.generate()
       key = Portal.DeviceCAFixtures.device_key()
       certificate = Portal.DeviceCAFixtures.device_certificate(account, device_id, key)
-      not_after = certificate |> :public_key.pkix_decode_cert(:otp) |> Portal.Crypto.X509.not_after()
+
+      not_after =
+        certificate |> :public_key.pkix_decode_cert(:otp) |> Portal.Crypto.X509.not_after()
 
       assert DeviceCA.verify_certificate(account.id, certificate) ==
                {:ok, %{device_id: device_id, key_hash: key.key_hash, not_after: not_after}}
@@ -146,12 +163,20 @@ defmodule Portal.DeviceCATest do
 
     test "tells apart a certificate from another CA" do
       account = account_fixture()
-      certificate = Portal.DeviceCAFixtures.device_certificate(account_fixture(), Ecto.UUID.generate())
+
+      certificate =
+        Portal.DeviceCAFixtures.device_certificate(account_fixture(), Ecto.UUID.generate())
 
       assert {:ok, _ca} = DeviceCA.ensure(account.id)
-      assert DeviceCA.verify_certificate(account.id, certificate) == {:error, :not_device_ca_certificate}
-      assert DeviceCA.verify_certificate(account_fixture().id, certificate) == {:error, :not_device_ca_certificate}
-      assert DeviceCA.verify_certificate(account.id, "not a certificate") == {:error, :not_device_ca_certificate}
+
+      assert DeviceCA.verify_certificate(account.id, certificate) ==
+               {:error, :not_device_ca_certificate}
+
+      assert DeviceCA.verify_certificate(account_fixture().id, certificate) ==
+               {:error, :not_device_ca_certificate}
+
+      assert DeviceCA.verify_certificate(account.id, "not a certificate") ==
+               {:error, :not_device_ca_certificate}
     end
 
     test "refuses a certificate from an earlier CA of the account" do
@@ -161,9 +186,9 @@ defmodule Portal.DeviceCATest do
       Repo.delete_all(from(ca in DeviceCertificateAuthority, where: ca.account_id == ^account.id))
       assert {:ok, _ca} = DeviceCA.ensure(account.id)
 
-      assert DeviceCA.verify_certificate(account.id, certificate) == {:error, :invalid_device_certificate}
+      assert DeviceCA.verify_certificate(account.id, certificate) ==
+               {:error, :invalid_device_certificate}
     end
-
   end
 
   describe "Local" do
@@ -183,7 +208,10 @@ defmodule Portal.DeviceCATest do
     end
 
     test "signs only with a key from the database" do
-      assert DeviceCA.Local.sign(%{key_id: "https://vault.example.test/keys/a/1", private_key: nil}, :crypto.hash(:sha384, "")) ==
+      assert DeviceCA.Local.sign(
+               %{key_id: "https://vault.example.test/keys/a/1", private_key: nil},
+               :crypto.hash(:sha384, "")
+             ) ==
                {:error, :unknown_key}
     end
   end
@@ -196,7 +224,12 @@ defmodule Portal.DeviceCATest do
 
       changeset =
         %DeviceCertificateAuthority{}
-        |> Ecto.Changeset.change(account_id: account.id, key_id: "a", private_key: "b", certificate: "c")
+        |> Ecto.Changeset.change(
+          account_id: account.id,
+          key_id: "a",
+          private_key: "b",
+          certificate: "c"
+        )
         |> DeviceCertificateAuthority.changeset()
 
       assert {:error, changeset} = Repo.insert(changeset)
@@ -205,7 +238,9 @@ defmodule Portal.DeviceCATest do
   end
 
   defp device_key do
-    {:ECPrivateKey, _, _, _, point, _} = private_key = :public_key.generate_key({:namedCurve, :secp256r1})
+    {:ECPrivateKey, _, _, _, point, _} =
+      private_key = :public_key.generate_key({:namedCurve, :secp256r1})
+
     {point, private_key}
   end
 
@@ -216,11 +251,17 @@ defmodule Portal.DeviceCATest do
         {:CertificationRequestInfo_subjectPKInfo_algorithm, {1, 2, 840, 10_045, 2, 1},
          {:asn1_OPENTYPE, :public_key.der_encode(:EcpkParameters, curve)}}, point}, []}
 
-    signature = :public_key.sign(:public_key.der_encode(:CertificationRequestInfo, info), :sha256, private_key)
+    signature =
+      :public_key.sign(
+        :public_key.der_encode(:CertificationRequestInfo, info),
+        :sha256,
+        private_key
+      )
 
     :public_key.der_encode(
       :CertificationRequest,
-      {:CertificationRequest, info, {:CertificationRequest_signatureAlgorithm, {1, 2, 840, 10_045, 4, 3, 2}, :asn1_NOVALUE},
+      {:CertificationRequest, info,
+       {:CertificationRequest_signatureAlgorithm, {1, 2, 840, 10_045, 4, 3, 2}, :asn1_NOVALUE},
        signature}
     )
   end

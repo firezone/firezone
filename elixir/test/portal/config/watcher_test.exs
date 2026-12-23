@@ -6,9 +6,11 @@ defmodule Portal.Config.WatcherTest do
   setup do
     app = :"watcher_test_#{System.unique_integer([:positive])}"
     {:ok, storage} = Agent.start_link(fn -> nil end)
+
     on_exit(fn ->
       for key <- [:feedback, :mailer], do: Application.delete_env(app, key)
     end)
+
     %{app: app, storage: storage}
   end
 

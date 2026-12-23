@@ -172,7 +172,11 @@ defmodule Portal.Telemetry.DevAggregator do
     route = metadata[:route] || "(unrouted)"
     endpoint = endpoint_name(metadata.conn)
     duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
-    send(pid, {:request, endpoint, route, metadata.conn.method, metadata.conn.status || 0, duration_ms})
+
+    send(
+      pid,
+      {:request, endpoint, route, metadata.conn.method, metadata.conn.status || 0, duration_ms}
+    )
   end
 
   def handle_telemetry_event([:phoenix, :endpoint, :start], _measurements, metadata, %{pid: pid}) do
@@ -341,7 +345,10 @@ defmodule Portal.Telemetry.DevAggregator do
 
       s ->
         avg = div(s.total_ms, s.count)
-        Logger.info("[metrics]   #{s.count} queries  avg=#{avg}ms  min=#{s.min_ms}ms  max=#{s.max_ms}ms")
+
+        Logger.info(
+          "[metrics]   #{s.count} queries  avg=#{avg}ms  min=#{s.min_ms}ms  max=#{s.max_ms}ms"
+        )
     end
   end
 

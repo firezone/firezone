@@ -18,7 +18,10 @@ defmodule PortalAPI.Error do
 
     conn
     |> Plug.Conn.put_resp_header("retry-after", Integer.to_string(retry_after))
-    |> ProblemDetails.send(429, "Too many devices registered. Retry after #{retry_after} seconds.")
+    |> ProblemDetails.send(
+      429,
+      "Too many devices registered. Retry after #{retry_after} seconds."
+    )
   end
 
   def handle(conn, {:error, :not_found}) do

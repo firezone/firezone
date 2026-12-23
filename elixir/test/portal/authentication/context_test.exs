@@ -15,4 +15,10 @@ defmodule Portal.Authentication.ContextTest do
 
     assert context.user_agent == String.duplicate("é", 255)
   end
+
+  test "build/4 replaces bytes that are not valid UTF-8 in the user agent" do
+    context = Context.build({127, 0, 0, 1}, <<"Linux/24.04 connlib/1.3.0 ", 0xFF>>, [], :client)
+
+    assert context.user_agent == "Linux/24.04 connlib/1.3.0 \uFFFD"
+  end
 end

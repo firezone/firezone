@@ -61,10 +61,10 @@ jobs:
       TARGET: ${{ fromJSON('{"x86_64":"x86_64-unknown-linux-musl","aarch64":"aarch64-unknown-linux-musl","armv7":"armv7-unknown-linux-musleabihf"}')[matrix.arch] }}
       RESOLVED_SHA: ${{ inputs.sha || github.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ env.RESOLVED_SHA }}
-      - uses: ./.github/actions/setup-rust-binary-cache
+      - uses: $/.github/actions/setup-rust-binary-cache
         id: binary-cache
         with:
           path: rust/target/${{ env.TARGET }}/${{ inputs.profile }}/${{ inputs.package }}
@@ -72,19 +72,19 @@ jobs:
       # Restored binaries skip the `cargo build` below, so the toolchains only
       # needed to compile them are skipped too. Stamping in the commit SHA
       # still needs mise.
-      - uses: ./.github/actions/setup-musl
+      - uses: $/.github/actions/setup-musl
         if: steps.binary-cache.outputs.cache-hit != 'true'
         with:
           target: ${{ env.TARGET }}
-      - uses: ./.github/actions/setup-rust-stable
+      - uses: $/.github/actions/setup-rust-stable
         if: steps.binary-cache.outputs.cache-hit != 'true'
         with:
           targets: ${{ env.TARGET }}
-      - uses: ./.github/actions/setup-rust-sccache
+      - uses: $/.github/actions/setup-rust-sccache
         if: steps.binary-cache.outputs.cache-hit != 'true'
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           # Stamping the SHA shells out to coreutils only, so a restored binary
           # needs `mise` as a task runner but none of its tools.
@@ -135,7 +135,7 @@ jobs:
             > "$BINARY.manifest.json"
           mise install aqua:sigstore/cosign
           mise exec -- cosign sign-blob --yes --bundle "$BINARY.sigstore.json" "$BINARY.manifest.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ inputs.prefix && format('{0}-', inputs.prefix) || '' }}${{ inputs.name }}-${{ env.RESOLVED_SHA }}-binary-${{ matrix.arch }}
           path: |

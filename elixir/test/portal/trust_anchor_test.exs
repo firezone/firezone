@@ -25,7 +25,8 @@ defmodule Portal.TrustAnchorTest do
       {:ok, _ca} = Portal.DeviceCA.ensure(account.id)
       trust_anchor = Repo.get_by!(TrustAnchor, account_id: account.id, system: true)
 
-      changeset = trust_anchor |> Ecto.Changeset.change(name: "Renamed") |> TrustAnchor.changeset()
+      changeset =
+        trust_anchor |> Ecto.Changeset.change(name: "Renamed") |> TrustAnchor.changeset()
 
       assert %{base: ["is managed by Firezone"]} = errors_on(changeset)
     end
@@ -391,7 +392,11 @@ defmodule Portal.TrustAnchorTest do
         |> TrustAnchor.changeset()
         |> Repo.insert()
 
-      assert %{certificates: [%{fingerprint: ["this certificate is already used by another trust anchor"]}]} =
+      assert %{
+               certificates: [
+                 %{fingerprint: ["this certificate is already used by another trust anchor"]}
+               ]
+             } =
                errors_on(changeset)
     end
 

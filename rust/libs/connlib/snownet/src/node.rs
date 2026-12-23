@@ -1091,7 +1091,7 @@ where
                 let allocation = match self.allocations.get_mut_by_server(from) {
                     allocations::MutAllocationRef::Connected(_, allocation) => allocation,
                     allocations::MutAllocationRef::Disconnected => {
-                        tracing::debug!(
+                        tracing::trace!(
                             %from,
                             packet = %hex::encode(packet),
                             "Packet was a STUN message but we are no longer connected to this relay"
@@ -1109,7 +1109,7 @@ where
                     return ControlFlow::Break(());
                 }
 
-                tracing::debug!("Packet was a STUN message but not accepted");
+                tracing::trace!("Packet was a STUN message but not accepted");
 
                 ControlFlow::Break(()) // Stop processing the packet.
             }
@@ -1123,7 +1123,7 @@ where
                 let allocation = match self.allocations.get_mut_by_server(from) {
                     allocations::MutAllocationRef::Connected(_, allocation) => allocation,
                     allocations::MutAllocationRef::Disconnected => {
-                        tracing::debug!(
+                        tracing::trace!(
                             %from,
                             "Packet was a channel-data message but we are no longer connected to this relay"
                         );
@@ -1139,7 +1139,7 @@ where
                 let message = cd.payload();
 
                 let Some((from, socket)) = allocation.decapsulate(from, cd, now) else {
-                    tracing::debug!("Packet was a channel data message but not accepted"); // i.e. unbound channel etc
+                    tracing::trace!("Packet was a channel data message but not accepted"); // i.e. unbound channel etc
 
                     return ControlFlow::Break(()); // Stop processing the packet.
                 };
@@ -1190,7 +1190,7 @@ where
         );
 
         if !handled {
-            tracing::debug!(
+            tracing::trace!(
                 "Agent did not handle STUN packet assigned by local ufrag or STUN Transaction ID"
             );
         }
@@ -1209,7 +1209,7 @@ where
         let parsed_packet = match self.interface.receive(from, packet, now) {
             Ok(sanstun::Received::Message(parsed_packet)) => parsed_packet,
             Ok(sanstun::Received::SendCookieReply(reply)) => {
-                tracing::debug!(%from, "Replying with cookie under load");
+                tracing::trace!(%from, "Replying with cookie under load");
 
                 self.reply_on_arrival_path(destination, from, &reply, now);
 
@@ -1217,7 +1217,7 @@ where
             }
             // If the packet is not a WireGuard packet, bail early.
             Err(sanstun::Error::InvalidPacket) => {
-                tracing::debug!(packet = %hex::encode(packet));
+                tracing::trace!(packet = %hex::encode(packet));
 
                 return ControlFlow::Break(Err(anyhow::Error::msg("Not a WireGuard packet")));
             }

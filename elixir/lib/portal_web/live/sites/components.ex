@@ -23,7 +23,12 @@ defmodule PortalWeb.Sites.Components do
           <Form.icon_button icon="ri-close-line" title="Close (Esc)" phx-click="close_new_site_panel" />
         </div>
         <div class="flex-1 overflow-y-auto px-5 py-4">
-          <.form id="new-site-form" for={@form} phx-change="new_site_change" phx-submit="new_site_submit">
+          <.form
+            id="new-site-form"
+            for={@form}
+            phx-change="new_site_change"
+            phx-submit="new_site_submit"
+          >
             <div class="space-y-4">
               <Form.input
                 label="Name"
@@ -296,8 +301,7 @@ defmodule PortalWeb.Sites.Components do
           "flex items-center gap-1.5 px-1 py-2.5 mr-5 text-xs font-medium border-b-2 transition-colors",
           if(@tab == :gateways,
             do: "border-brand text-brand",
-            else:
-              "border-transparent text-body hover:text-heading hover:border-border-strong"
+            else: "border-transparent text-body hover:text-heading hover:border-border-strong"
           )
         ]}
       >
@@ -319,8 +323,7 @@ defmodule PortalWeb.Sites.Components do
           "flex items-center gap-1.5 px-1 py-2.5 mr-5 text-xs font-medium border-b-2 transition-colors",
           if(@tab == :resources,
             do: "border-brand text-brand",
-            else:
-              "border-transparent text-body hover:text-heading hover:border-border-strong"
+            else: "border-transparent text-body hover:text-heading hover:border-border-strong"
           )
         ]}
       >
@@ -433,6 +436,7 @@ defmodule PortalWeb.Sites.Components do
   def site_gateways_tab(assigns) do
     assigns =
       assign(assigns, :legacy_token_ids, MapSet.new(assigns.gateway_tokens, & &1.id))
+
     ~H"""
     <div class="flex-1 overflow-y-auto">
       <ul>
@@ -968,7 +972,8 @@ defmodule PortalWeb.Sites.Components do
     do: "Offline, never seen. It routes for this site once it connects."
 
   defp offline_note(%{last_seen_at: last_seen_at}),
-    do: "Offline, last seen #{PortalWeb.Format.relative_datetime(last_seen_at)}. It routes for this site once it connects."
+    do:
+      "Offline, last seen #{PortalWeb.Format.relative_datetime(last_seen_at)}. It routes for this site once it connects."
 
   defp unavailable_reasons(%{unavailable: unavailable}) do
     Map.new(unavailable, fn
@@ -1251,14 +1256,19 @@ defmodule PortalWeb.Sites.Components do
       >
         <p class="text-xs text-error">
           <span class="font-medium">Delete this Site?</span>
-          <br />
-          All associated gateways and resources will also be permanently deleted.
+          <br /> All associated gateways and resources will also be permanently deleted.
         </p>
         <div class="flex items-center gap-2">
           <Form.button type="button" phx-click="cancel_delete_site" size="xs">
             Cancel
           </Form.button>
-          <Form.button type="button" phx-click="delete_site" style="danger" size="xs" class="font-medium">
+          <Form.button
+            type="button"
+            phx-click="delete_site"
+            style="danger"
+            size="xs"
+            class="font-medium"
+          >
             Delete site
           </Form.button>
         </div>
@@ -1284,7 +1294,10 @@ defmodule PortalWeb.Sites.Components do
       <div class="shrink-0 px-5 py-3 border-t border-border bg-raised flex items-center justify-between gap-4">
         <p class="text-xs text-subtle">
           Gateway not connecting? See our
-          <Navigation.website_link path="/kb/administer/troubleshooting" fragment="gateway-not-connecting">
+          <Navigation.website_link
+            path="/kb/administer/troubleshooting"
+            fragment="gateway-not-connecting"
+          >
             troubleshooting guide.
           </Navigation.website_link>
         </p>
@@ -1368,8 +1381,7 @@ defmodule PortalWeb.Sites.Components do
         "flex items-center justify-center gap-1.5 px-3 py-2 rounded text-xs font-medium border transition-colors",
         if(@deploy_tab == @value,
           do: "border-brand bg-brand-muted text-brand",
-          else:
-            "border-border text-body hover:text-heading hover:bg-raised"
+          else: "border-border text-body hover:text-heading hover:bg-raised"
         )
       ]}
     >
@@ -1527,7 +1539,8 @@ defmodule PortalWeb.Sites.Components do
     ~H"""
     <div class="p-5 space-y-4">
       <p class="text-xs text-body">
-        Add this token to the <code class="font-mono">firezone_tokens</code> input of the Firezone Gateway module:
+        Add this token to the <code class="font-mono">firezone_tokens</code>
+        input of the Firezone Gateway module:
       </p>
       <Core.code_block
         id="deploy-code-terraform"
@@ -1780,8 +1793,7 @@ defmodule PortalWeb.Sites.Components do
               "#{@resource_form[:ip_stack].value}" == "" or
                 "#{@resource_form[:ip_stack].value}" == "dual",
               do: "bg-brand text-white",
-              else:
-                "bg-surface text-body hover:text-heading"
+              else: "bg-surface text-body hover:text-heading"
             )
           ]}
         >
@@ -1794,8 +1806,7 @@ defmodule PortalWeb.Sites.Components do
             if(
               "#{@resource_form[:ip_stack].value}" == "ipv4_only",
               do: "bg-brand text-white",
-              else:
-                "bg-surface text-body hover:text-heading"
+              else: "bg-surface text-body hover:text-heading"
             )
           ]}
         >
@@ -1808,8 +1819,7 @@ defmodule PortalWeb.Sites.Components do
             if(
               "#{@resource_form[:ip_stack].value}" == "ipv6_only",
               do: "bg-brand text-white",
-              else:
-                "bg-surface text-body hover:text-heading"
+              else: "bg-surface text-body hover:text-heading"
             )
           ]}
         >

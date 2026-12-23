@@ -8,7 +8,10 @@ defmodule Portal.Sophos.ErrorHandlerTest do
   test "disables and unverifies the provider when Sophos denies access" do
     provider = sophos_posture_provider_fixture()
 
-    ErrorHandler.handle(sync_error(%Req.Response{status: 401, body: %{"error" => "Unauthorized"}}), provider.id)
+    ErrorHandler.handle(
+      sync_error(%Req.Response{status: 401, body: %{"error" => "Unauthorized"}}),
+      provider.id
+    )
 
     provider = reload(provider)
     assert provider.is_disabled

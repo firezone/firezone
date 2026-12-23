@@ -32,7 +32,8 @@ defmodule PortalWeb.SignUpReview do
   error when any MX host is denied. Otherwise asks the approvers to review it and
   returns `:pending_review`.
   """
-  @spec check(map(), String.t() | nil, :inet.ip_address()) :: :ok | :pending_review | {:error, String.t()}
+  @spec check(map(), String.t() | nil, :inet.ip_address()) ::
+          :ok | :pending_review | {:error, String.t()}
   def check(%{email: email} = registration_claims, user_agent, real_ip) do
     with true <- SignUpReviewRequest.enabled?(),
          false <- PortalWeb.SignUp.owner_email_registered?(email),
@@ -49,7 +50,9 @@ defmodule PortalWeb.SignUpReview do
   @doc "Decrypts a sign-up held for review, unless it is older than 72 hours."
   @spec decrypt_review(String.t()) :: {:ok, map()} | :error
   def decrypt_review(encrypted_review) do
-    case Phoenix.Token.decrypt(PortalWeb.Endpoint, @review_salt, encrypted_review, max_age: @max_age) do
+    case Phoenix.Token.decrypt(PortalWeb.Endpoint, @review_salt, encrypted_review,
+           max_age: @max_age
+         ) do
       {:ok, review} -> {:ok, review}
       {:error, _reason} -> :error
     end
@@ -110,7 +113,11 @@ defmodule PortalWeb.SignUpReview do
         :allowed
 
       true ->
-        Logger.info("Sign-up held for review", email_domain: domain, mx_hosts: Enum.join(hosts, ","))
+        Logger.info("Sign-up held for review",
+          email_domain: domain,
+          mx_hosts: Enum.join(hosts, ",")
+        )
+
         {:review, mail_servers}
     end
   end
@@ -172,7 +179,11 @@ defmodule PortalWeb.SignUpReview do
         {:ok, hosts}
 
       {:error, reason} ->
-        Logger.info("MX lookup failed during sign-up", email_domain: domain, reason: inspect(reason))
+        Logger.info("MX lookup failed during sign-up",
+          email_domain: domain,
+          reason: inspect(reason)
+        )
+
         :error
     end
   end

@@ -103,7 +103,8 @@ defmodule PortalWeb.OAuthController do
         |> PortalWeb.Cookie.OAuthClient.put(client)
         |> redirect(to: ~p"/#{account}/oauth/authorize?#{query}")
 
-      accounts -> render_chooser(conn, params, client, nil, accounts)
+      accounts ->
+        render_chooser(conn, params, client, nil, accounts)
     end
   end
 

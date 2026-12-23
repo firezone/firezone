@@ -14,7 +14,12 @@ defmodule PortalWeb.Cookie.PendingIdentity do
   @cookie_key_prefix "pending_identity_"
 
   def put(conn, %__MODULE__{} = cookie) do
-    Plug.Conn.put_resp_cookie(conn, cookie_key(cookie.pending_identity_id), to_binary(cookie), cookie_options())
+    Plug.Conn.put_resp_cookie(
+      conn,
+      cookie_key(cookie.pending_identity_id),
+      to_binary(cookie),
+      cookie_options()
+    )
   end
 
   def delete(conn, %__MODULE__{} = cookie) do
@@ -31,7 +36,9 @@ defmodule PortalWeb.Cookie.PendingIdentity do
 
   def fetch(conn) do
     conn = Plug.Conn.fetch_query_params(conn)
-    pending_identity_id = conn.params["pending_identity_id"] || conn.query_params["pending_identity_id"]
+
+    pending_identity_id =
+      conn.params["pending_identity_id"] || conn.query_params["pending_identity_id"]
 
     fetch(conn, pending_identity_id)
   end

@@ -39,9 +39,18 @@ defmodule Portal.Analytics.ConfigurationChangesTest do
               {"account_admin_user", "node"}
             ] do
           [event] =
-            ConfigurationChanges.events([
-              entry(subject: %{"actor_id" => @actor_id, "actor_type" => actor_type, "user_agent" => user_agent})
-            ], @accounts)
+            ConfigurationChanges.events(
+              [
+                entry(
+                  subject: %{
+                    "actor_id" => @actor_id,
+                    "actor_type" => actor_type,
+                    "user_agent" => user_agent
+                  }
+                )
+              ],
+              @accounts
+            )
 
           event["properties"]["source"]
         end
@@ -51,8 +60,11 @@ defmodule Portal.Analytics.ConfigurationChangesTest do
 
     test "names provider tables by kind and type" do
       objects =
-        for table <- ~w[okta_directories google_auth_providers datadog_log_sinks intune_posture_providers] do
-          [%{"properties" => properties}] = ConfigurationChanges.events([entry(object: table)], @accounts)
+        for table <-
+              ~w[okta_directories google_auth_providers datadog_log_sinks intune_posture_providers] do
+          [%{"properties" => properties}] =
+            ConfigurationChanges.events([entry(object: table)], @accounts)
+
           {properties["object"], properties["object_type"]}
         end
 
@@ -65,12 +77,15 @@ defmodule Portal.Analytics.ConfigurationChangesTest do
     end
 
     test "skips changes without an actor and objects that aren't configuration" do
-      assert ConfigurationChanges.events([
-               entry(subject: nil),
-               entry(object: "memberships"),
-               entry(object: "devices"),
-               entry(object: "one_time_passcodes")
-             ], @accounts) == []
+      assert ConfigurationChanges.events(
+               [
+                 entry(subject: nil),
+                 entry(object: "memberships"),
+                 entry(object: "devices"),
+                 entry(object: "one_time_passcodes")
+               ],
+               @accounts
+             ) == []
     end
 
     test "never sends object data" do

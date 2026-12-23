@@ -39,5 +39,4 @@ defmodule Portal.Santa.SchedulerTest do
     assert job.args["posture_provider_id"] == enabled.id
     assert job.args["account_id"] == enabled.account_id
   end
-
 end

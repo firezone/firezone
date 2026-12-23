@@ -114,7 +114,11 @@ defmodule Portal.Google.SyncTest do
 
       log =
         capture_log(fn ->
-          assert :ok = perform_job(Sync, %{"account_id" => Ecto.UUID.generate(), "directory_id" => fake_directory_id})
+          assert :ok =
+                   perform_job(Sync, %{
+                     "account_id" => Ecto.UUID.generate(),
+                     "directory_id" => fake_directory_id
+                   })
         end)
 
       assert log =~ "Google directory not found, disabled, or account disabled, skipping"
@@ -145,7 +149,11 @@ defmodule Portal.Google.SyncTest do
 
       log =
         capture_log(fn ->
-          assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+          assert :ok =
+                   perform_job(Sync, %{
+                     "account_id" => directory.account_id,
+                     "directory_id" => directory.id
+                   })
         end)
 
       assert log =~ "Google directory not found, disabled, or account disabled, skipping"
@@ -164,7 +172,11 @@ defmodule Portal.Google.SyncTest do
 
       log =
         capture_log(fn ->
-          assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+          assert :ok =
+                   perform_job(Sync, %{
+                     "account_id" => directory.account_id,
+                     "directory_id" => directory.id
+                   })
         end)
 
       assert log =~ "Google directory not found, disabled, or account disabled, skipping"
@@ -194,7 +206,11 @@ defmodule Portal.Google.SyncTest do
       base_directory = Repo.get_by!(Portal.Directory, id: directory.id, account_id: account.id)
 
       actor =
-        Portal.ActorFixtures.actor_fixture(account: account, name: "Old Name", email: "old@example.com")
+        Portal.ActorFixtures.actor_fixture(
+          account: account,
+          name: "Old Name",
+          email: "old@example.com"
+        )
         |> Ecto.Changeset.change(created_by_directory_id: directory.id)
         |> Repo.update!()
 
@@ -247,10 +263,17 @@ defmodule Portal.Google.SyncTest do
 
       Req.Test.expect(APIClient, fn conn ->
         assert String.contains?(conn.request_path, "/groups/group1/members")
-        Req.Test.json(conn, %{"members" => [%{"id" => "user1", "type" => "USER", "email" => "new@example.com"}]})
+
+        Req.Test.json(conn, %{
+          "members" => [%{"id" => "user1", "type" => "USER", "email" => "new@example.com"}]
+        })
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       actor = Repo.get_by!(Portal.Actor, id: actor.id)
       assert actor.name == "New Name"
@@ -281,11 +304,15 @@ defmodule Portal.Google.SyncTest do
 
       Req.Test.expect(APIClient, fn conn ->
         assert String.contains?(conn.request_path, "/groups")
-        Req.Test.json(conn, %{"groups" => [%{"id" => "group1", "name" => "DevOps", "email" => "devops@example.com"}]})
+
+        Req.Test.json(conn, %{
+          "groups" => [%{"id" => "group1", "name" => "DevOps", "email" => "devops@example.com"}]
+        })
       end)
 
       Req.Test.expect(APIClient, fn conn ->
         assert String.contains?(conn.request_path, "/orgunits")
+
         Req.Test.json(conn, %{
           "organizationUnits" => [
             %{"orgUnitId" => "ou1", "name" => "Engineering", "orgUnitPath" => "/Engineering"}
@@ -309,10 +336,17 @@ defmodule Portal.Google.SyncTest do
 
       Req.Test.expect(APIClient, fn conn ->
         assert String.contains?(conn.request_path, "/groups/group1/members")
-        Req.Test.json(conn, %{"members" => [%{"id" => "user1", "type" => "USER", "email" => "user@example.com"}]})
+
+        Req.Test.json(conn, %{
+          "members" => [%{"id" => "user1", "type" => "USER", "email" => "user@example.com"}]
+        })
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       identity = Repo.get_by!(Portal.ExternalIdentity, account_id: account.id, id: identity.id)
       assert identity.picture == "https://lh3.googleusercontent.com/a/sign-in-photo"
@@ -378,7 +412,11 @@ defmodule Portal.Google.SyncTest do
         })
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Verify directory was updated with synced_at
       updated_directory = Repo.get!(Portal.Google.Directory, directory.id)
@@ -446,7 +484,11 @@ defmodule Portal.Google.SyncTest do
         respond_with_batch_users(conn, [%{"id" => "user1", "primaryEmail" => "user1@example.com"}])
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       identities = Repo.all(Portal.ExternalIdentity)
       assert Enum.map(identities, & &1.idp_id) == ["user1"]
@@ -747,7 +789,11 @@ defmodule Portal.Google.SyncTest do
 
       # No group members, no org unit members, no get_user calls
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       updated_directory = Repo.get!(Portal.Google.Directory, directory.id)
       assert updated_directory.synced_at != nil
@@ -774,13 +820,17 @@ defmodule Portal.Google.SyncTest do
       Req.Test.expect(APIClient, fn conn -> Req.Test.json(conn, %{"organizationUnits" => []}) end)
 
       Req.Test.expect(APIClient, fn conn ->
-        Req.Test.json(conn, %{"members" => [%{"id" => "user1", "type" => "USER", "email" => "user1@example.com"}]})
+        Req.Test.json(conn, %{
+          "members" => [%{"id" => "user1", "type" => "USER", "email" => "user1@example.com"}]
+        })
       end)
 
       Req.Test.expect(APIClient, fn conn ->
         boundary = "missing_flags"
-        body = "--#{boundary}\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" <>
-          JSON.encode!(%{"id" => "user1"}) <> "\r\n--#{boundary}--"
+
+        body =
+          "--#{boundary}\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" <>
+            JSON.encode!(%{"id" => "user1"}) <> "\r\n--#{boundary}--"
 
         conn
         |> Plug.Conn.put_resp_header("content-type", "multipart/mixed; boundary=#{boundary}")
@@ -861,7 +911,11 @@ defmodule Portal.Google.SyncTest do
         ])
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Verify old identity was deleted
       refute Repo.get_by(Portal.ExternalIdentity, id: old_identity.id)
@@ -952,10 +1006,18 @@ defmodule Portal.Google.SyncTest do
         ])
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       identities = Repo.all(Portal.ExternalIdentity)
-      assert Enum.sort(Enum.map(identities, & &1.email)) == ["active@example.com", "suspended@example.com"]
+
+      assert Enum.sort(Enum.map(identities, & &1.email)) == [
+               "active@example.com",
+               "suspended@example.com"
+             ]
 
       suspended = Repo.get_by!(Portal.Actor, email: "suspended@example.com")
       assert suspended.is_disabled
@@ -999,7 +1061,12 @@ defmodule Portal.Google.SyncTest do
 
       expect_google_group_sync_round(members, [active, to_suspend])
       assert :ok = perform_job(Sync, args)
-      identity = Repo.get_by!(Portal.ExternalIdentity, directory_id: directory.id, idp_id: "user_to_suspend")
+
+      identity =
+        Repo.get_by!(Portal.ExternalIdentity,
+          directory_id: directory.id,
+          idp_id: "user_to_suspend"
+        )
 
       expect_google_group_sync_round(members, [active, Map.put(to_suspend, "suspended", true)])
       assert :ok = perform_job(Sync, args)
@@ -1074,7 +1141,11 @@ defmodule Portal.Google.SyncTest do
         })
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       assert Repo.all(Portal.ExternalIdentity) == []
       assert Repo.all(Portal.Membership) == []
@@ -1128,7 +1199,11 @@ defmodule Portal.Google.SyncTest do
         Req.Test.json(conn, %{"organizationUnits" => []})
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Verify the legacy key was used by checking the JWT assertion
       assert_receive {:token_request, body}
@@ -1197,7 +1272,11 @@ defmodule Portal.Google.SyncTest do
         ])
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Verify both users were synced
       identities = Repo.all(Portal.ExternalIdentity)
@@ -1274,7 +1353,11 @@ defmodule Portal.Google.SyncTest do
         Req.Test.json(conn, %{"members" => []})
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Verify group1 (seed) and group2 (discovered via BFS) both exist as portal groups
       groups = Repo.all(Portal.Group) |> Enum.sort_by(& &1.idp_id)
@@ -1339,7 +1422,9 @@ defmodule Portal.Google.SyncTest do
         |> Plug.Conn.send_resp(200, body)
       end)
 
-      assert_raise SyncError, fn -> perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id}) end
+      assert_raise SyncError, fn ->
+        perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      end
 
       assert Repo.get_by(Portal.ExternalIdentity, id: identity.id, account_id: account.id)
     end
@@ -1409,11 +1494,19 @@ defmodule Portal.Google.SyncTest do
         flunk("unexpected extra request to #{conn.request_path}")
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       identities = Repo.all(Portal.ExternalIdentity)
       assert Enum.map(identities, & &1.idp_id) |> Enum.sort() == ["user1", "user2"]
-      assert Enum.map(identities, & &1.email) |> Enum.sort() == ["user1@example.com", "user2@example.co.nz"]
+
+      assert Enum.map(identities, & &1.email) |> Enum.sort() == [
+               "user1@example.com",
+               "user2@example.co.nz"
+             ]
 
       memberships = Repo.all(Portal.Membership)
       assert length(memberships) == 2
@@ -1541,7 +1634,11 @@ defmodule Portal.Google.SyncTest do
         ])
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       identities = Repo.all(Portal.ExternalIdentity)
       assert Enum.map(identities, & &1.idp_id) == ["user1"]
@@ -1652,7 +1749,11 @@ defmodule Portal.Google.SyncTest do
         ])
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # All three portal groups were created
       groups = Repo.all(Portal.Group) |> Enum.sort_by(& &1.idp_id)
@@ -1752,7 +1853,11 @@ defmodule Portal.Google.SyncTest do
 
       # No get_group("group1") call — it's already in visited, BFS skips it
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       groups = Repo.all(Portal.Group) |> Enum.sort_by(& &1.idp_id)
       assert Enum.map(groups, & &1.idp_id) == ["group1", "group2"]
@@ -1812,7 +1917,11 @@ defmodule Portal.Google.SyncTest do
 
       # No group2 members call — it was skipped
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Only group1 exists; deleted_group was silently skipped
       groups = Repo.all(Portal.Group)
@@ -1865,7 +1974,11 @@ defmodule Portal.Google.SyncTest do
 
       # No members call for external_group — it was skipped
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Only group1 exists; external_group was silently skipped
       groups = Repo.all(Portal.Group)
@@ -1952,7 +2065,11 @@ defmodule Portal.Google.SyncTest do
         Req.Test.json(conn, %{"members" => []})
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       groups = Repo.all(Portal.Group) |> Enum.sort_by(& &1.idp_id)
       assert length(groups) == 2
@@ -1981,7 +2098,7 @@ defmodule Portal.Google.SyncTest do
           idp_id: "group-devops",
           name: "DevOps",
           type: :static,
-          entity_type: :group,
+          entity_type: :group
         }
         |> Repo.insert()
 
@@ -1998,7 +2115,11 @@ defmodule Portal.Google.SyncTest do
         Req.Test.json(conn, %{"organizationUnits" => []})
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Stale group was not synced this run — delete_unsynced removes it
       refute Repo.get_by(Portal.Group, id: existing_group.id)
@@ -2022,7 +2143,7 @@ defmodule Portal.Google.SyncTest do
           idp_id: "ou-engineering",
           name: "Engineering",
           type: :static,
-          entity_type: :org_unit,
+          entity_type: :org_unit
         }
         |> Repo.insert()
 
@@ -2038,7 +2159,11 @@ defmodule Portal.Google.SyncTest do
 
       # No org units API call expected (orgunit_sync_enabled: false)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Stale org unit was not synced this run — delete_unsynced removes it
       refute Repo.get_by(Portal.Group, id: existing_ou.id)
@@ -2063,7 +2188,7 @@ defmodule Portal.Google.SyncTest do
           idp_id: "group-devops",
           name: "DevOps",
           type: :static,
-          entity_type: :group,
+          entity_type: :group
         }
         |> Repo.insert()
 
@@ -2075,7 +2200,7 @@ defmodule Portal.Google.SyncTest do
           idp_id: "ou-engineering",
           name: "Engineering",
           type: :static,
-          entity_type: :org_unit,
+          entity_type: :org_unit
         }
         |> Repo.insert()
 
@@ -2084,7 +2209,11 @@ defmodule Portal.Google.SyncTest do
         Req.Test.json(conn, %{"access_token" => "test_token", "expires_in" => 3600})
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Both are stale — delete_unsynced removes them
       refute Repo.get_by(Portal.Group, id: existing_group.id)
@@ -2110,7 +2239,7 @@ defmodule Portal.Google.SyncTest do
           idp_id: "group-devops",
           name: "DevOps",
           type: :static,
-          entity_type: :group,
+          entity_type: :group
         }
         |> Repo.insert()
 
@@ -2129,7 +2258,11 @@ defmodule Portal.Google.SyncTest do
         Req.Test.json(conn, %{"organizationUnits" => []})
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Non-matching group is stale — delete_unsynced removes it
       refute Repo.get_by(Portal.Group, id: non_matching_group.id)
@@ -2166,7 +2299,11 @@ defmodule Portal.Google.SyncTest do
 
       # No get_user calls — no members
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
 
       # Verify org unit was created
       groups = Repo.all(Portal.Group)
@@ -2258,7 +2395,11 @@ defmodule Portal.Google.SyncTest do
 
       log =
         capture_log(fn ->
-          assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+          assert :ok =
+                   perform_job(Sync, %{
+                     "account_id" => directory.account_id,
+                     "directory_id" => directory.id
+                   })
         end)
 
       assert log =~ "Reconnected 1 orphaned policies after sync"
@@ -2467,7 +2608,12 @@ defmodule Portal.Google.SyncTest do
         ])
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
+
       assert Repo.aggregate(Portal.Group, :count, :id) == 1
       assert Repo.aggregate(Portal.Membership, :count, :id) == 1
     end
@@ -2566,7 +2712,12 @@ defmodule Portal.Google.SyncTest do
         })
       end)
 
-      assert :ok = perform_job(Sync, %{"account_id" => directory.account_id, "directory_id" => directory.id})
+      assert :ok =
+               perform_job(Sync, %{
+                 "account_id" => directory.account_id,
+                 "directory_id" => directory.id
+               })
+
       assert Repo.aggregate(Portal.ExternalIdentity, :count, :id) == 1
       assert Repo.aggregate(Portal.Membership, :count, :id) == 1
     end
@@ -3029,7 +3180,8 @@ defmodule Portal.Google.SyncTest do
       assert String.contains?(conn.request_path, "/groups/group1/members")
 
       Req.Test.json(conn, %{
-        "members" => Enum.map(users, &%{"id" => &1["id"], "type" => "USER", "email" => &1["primaryEmail"]})
+        "members" =>
+          Enum.map(users, &%{"id" => &1["id"], "type" => "USER", "email" => &1["primaryEmail"]})
       })
     end)
   end

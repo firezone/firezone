@@ -38,15 +38,21 @@ defmodule Portal.AvatarStorageHelpers do
 
         "GET" when conn.request_path == "/avatars" ->
           prefix = fetch_query_params(conn).query_params["prefix"]
+
           blobs =
             for {name, {_body, _type, modified}} <- Agent.get(store, & &1),
                 String.starts_with?(name, prefix),
                 into: "" do
               modified = Calendar.strftime(modified, "%a, %d %b %Y %H:%M:%S GMT")
+
               "<Blob><Name>#{name}</Name><Properties><Last-Modified>#{modified}</Last-Modified></Properties></Blob>"
             end
 
-          send_resp(conn, 200, "<EnumerationResults><Blobs>#{blobs}</Blobs><NextMarker /></EnumerationResults>")
+          send_resp(
+            conn,
+            200,
+            "<EnumerationResults><Blobs>#{blobs}</Blobs><NextMarker /></EnumerationResults>"
+          )
 
         "GET" ->
           case Agent.get(store, &Map.fetch(&1, name)) do
@@ -62,7 +68,12 @@ defmodule Portal.AvatarStorageHelpers do
   @doc """
   The stored blobs as `%{name => {body, content_type}}`.
   """
-  def blobs(store), do: Agent.get(store, &Map.new(&1, fn {name, {body, type, _modified}} -> {name, {body, type}} end))
+  def blobs(store),
+    do:
+      Agent.get(
+        store,
+        &Map.new(&1, fn {name, {body, type, _modified}} -> {name, {body, type}} end)
+      )
 
   @doc """
   The blob of a photo version, the identity's current one unless given.
@@ -77,7 +88,10 @@ defmodule Portal.AvatarStorageHelpers do
   """
   def put_blob(store, name, body, opts \\ []) do
     type = Keyword.get(opts, :type, "image/jpeg")
-    modified = Keyword.get_lazy(opts, :modified_at, fn -> DateTime.add(DateTime.utc_now(), -1, :day) end)
+
+    modified =
+      Keyword.get_lazy(opts, :modified_at, fn -> DateTime.add(DateTime.utc_now(), -1, :day) end)
+
     Agent.update(store, &Map.put(&1, name, {body, type, modified}))
   end
 end

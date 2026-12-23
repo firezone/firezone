@@ -31,6 +31,8 @@ defmodule Portal.SiteDevice do
     |> assoc_constraint(:site)
     |> assoc_constraint(:device)
     |> unique_constraint([:account_id, :site_id, :device_id], name: :site_devices_pkey)
-    |> unique_constraint([:account_id, :device_id], name: :site_devices_account_id_device_id_index)
+    |> unique_constraint([:account_id, :device_id],
+      name: :site_devices_account_id_device_id_index
+    )
   end
 end

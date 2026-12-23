@@ -39,15 +39,15 @@ jobs:
       # Bencher only measures on Linux. PRs from forks and Dependabot have no access to its API key.
       BENCHER: ${{ startsWith(matrix.runs-on, 'ubuntu') && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-rust-stable
-      - uses: ./.github/actions/setup-rust-sccache
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-rust-stable
+      - uses: $/.github/actions/setup-rust-sccache
         with:
           azure-connection-string: ${{ secrets.SCCACHE_AZURE_CONNECTION_STRING }}
       # Runs each benchmark once, so a broken one fails here instead of on Bencher.
       - name: Test bench
         run: cargo bench -p tunnel-bench --bench throughput -- --test
-      - uses: bencherdev/bencher@ee597380226aee1d6a6e09646842ccbe3921878a # v0.6.18
+      - uses: bencherdev/bencher@v0.6.18
         if: env.BENCHER == 'true'
       - name: Push image to the Bencher registry
         if: env.BENCHER == 'true'

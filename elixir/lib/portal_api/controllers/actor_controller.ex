@@ -16,7 +16,12 @@ defmodule PortalAPI.ActorController do
   operation :index,
     summary: "List Actors",
     parameters: [
-      limit: [in: :query, description: "Limit Users returned", schema: PortalAPI.Pagination.limit_schema(), example: 10],
+      limit: [
+        in: :query,
+        description: "Limit Users returned",
+        schema: PortalAPI.Pagination.limit_schema(),
+        example: 10
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string],
       name: [in: :query, description: "Filter to Actors with this exact name", type: :string],
       email: [in: :query, description: "Filter to Actors with this exact email", type: :string],
@@ -230,7 +235,13 @@ defmodule PortalAPI.ActorController do
     ],
     responses:
       [ok: {"ActorResponse", "application/json", PortalAPI.Schemas.Actor.Response}] ++
-        ProblemDetails.responses([:bad_request, :unauthorized, :forbidden, :too_many_requests, :not_found])
+        ProblemDetails.responses([
+          :bad_request,
+          :unauthorized,
+          :forbidden,
+          :too_many_requests,
+          :not_found
+        ])
 
   # coveralls-ignore-stop
 
@@ -300,6 +311,7 @@ defmodule PortalAPI.ActorController do
     alias Portal.DeviceToken
     alias Portal.ExternalIdentity
     alias Portal.OAuthToken
+    alias Portal.OneTimePasscode
     alias Portal.PortalSession
     alias Portal.Safe
 
@@ -430,7 +442,8 @@ defmodule PortalAPI.ActorController do
       with {:ok, actor} <- update_actor_changeset(changeset, subject),
            {count, _} when is_integer(count) <- clear_identities_for_actor(actor_id, subject),
            {count, _} when is_integer(count) <- clear_portal_sessions_for_actor(actor_id, subject),
-           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject) do
+           {count, _} when is_integer(count) <- clear_client_tokens_for_actor(actor_id, subject),
+           {count, _} when is_integer(count) <- clear_passcodes_for_actor(actor_id, subject) do
         {:ok, actor}
       end
     end
@@ -494,6 +507,12 @@ defmodule PortalAPI.ActorController do
     defp clear_client_tokens_for_actor(actor_id, subject) do
       from(t in DeviceToken, where: t.actor_id == ^actor_id)
       |> Portal.Authentication.delete_client_tokens(subject)
+    end
+
+    defp clear_passcodes_for_actor(actor_id, subject) do
+      from(p in OneTimePasscode, where: p.actor_id == ^actor_id)
+      |> Safe.scoped(subject)
+      |> Safe.delete_all()
     end
   end
 end

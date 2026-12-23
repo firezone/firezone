@@ -59,10 +59,15 @@ defmodule Portal.Workers.SignUpFollowUp do
 
   defp deliver(actor, stage) do
     if enabled?() and
-         :email in Portal.Actor.Preferences.channels(actor.preferences, :product_feedback_requests) do
+         :email in Portal.Actor.Preferences.channels(
+           actor.preferences,
+           :product_feedback_requests
+         ) do
       actor
       |> Mailer.SignUpFollowUpEmail.follow_up_email(config(), stage)
-      |> Mailer.deliver_with_rate_limit(rate_limit_key: {:sign_up_follow_up, actor.account_id, stage})
+      |> Mailer.deliver_with_rate_limit(
+        rate_limit_key: {:sign_up_follow_up, actor.account_id, stage}
+      )
       |> case do
         {:ok, _result} -> :ok
         {:error, reason} -> {:error, reason}

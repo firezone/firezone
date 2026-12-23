@@ -111,25 +111,39 @@ defmodule PortalWeb.VerificationControllerTest do
     for {domains, name} <- [{["example.com"], "example.com"}, {nil, nil}] do
       @google_domains domains
       @google_name name
-      test "passes Google verification result #{inspect(domains)} to the active settings flow", %{conn: conn} do
-      parent = self()
-      lv_pid = spawn(fn ->
-        receive do
-          {:google_verify_complete, issuer, domains, name, verification_ref, {from, ref}} ->
-            send(parent, {:google_verified, issuer, domains, name, verification_ref})
-            send(from, {:verification_ack, ref})
-        end
-      end)
-      verification_ref = Ecto.UUID.generate()
-      token = sign_oidc_result(conn, %{ok: true, type: "google-auth-provider",
-        issuer: "https://accounts.google.com", domains: @google_domains, name: @google_name,
-        lv_pid: serialize_pid(lv_pid), verification_ref: verification_ref})
-      conn = get(conn, ~p"/verification/oidc", %{"result" => token})
-      assert conn.resp_body =~ "Verification Successful"
-      assert_received {:google_verified, "https://accounts.google.com", @google_domains,
-        @google_name, ^verification_ref}
-    end
+      test "passes Google verification result #{inspect(domains)} to the active settings flow", %{
+        conn: conn
+      } do
+        parent = self()
 
+        lv_pid =
+          spawn(fn ->
+            receive do
+              {:google_verify_complete, issuer, domains, name, verification_ref, {from, ref}} ->
+                send(parent, {:google_verified, issuer, domains, name, verification_ref})
+                send(from, {:verification_ack, ref})
+            end
+          end)
+
+        verification_ref = Ecto.UUID.generate()
+
+        token =
+          sign_oidc_result(conn, %{
+            ok: true,
+            type: "google-auth-provider",
+            issuer: "https://accounts.google.com",
+            domains: @google_domains,
+            name: @google_name,
+            lv_pid: serialize_pid(lv_pid),
+            verification_ref: verification_ref
+          })
+
+        conn = get(conn, ~p"/verification/oidc", %{"result" => token})
+        assert conn.resp_body =~ "Verification Successful"
+
+        assert_received {:google_verified, "https://accounts.google.com", @google_domains,
+                         @google_name, ^verification_ref}
+      end
     end
 
     test "with failure result token, sends failure message to LV and renders failure", %{
@@ -165,7 +179,9 @@ defmodule PortalWeb.VerificationControllerTest do
 
     test "with success result token missing verification_ref, renders failure", %{conn: conn} do
       lv_pid_string = PortalWeb.OIDC.serialize_pid(self())
-      token = sign_oidc_result(conn, %{ok: true, issuer: "https://example.com", lv_pid: lv_pid_string})
+
+      token =
+        sign_oidc_result(conn, %{ok: true, issuer: "https://example.com", lv_pid: lv_pid_string})
 
       conn = get(conn, ~p"/verification/oidc", %{"result" => token})
 
@@ -250,7 +266,9 @@ defmodule PortalWeb.VerificationControllerTest do
       refute_received {:entra_verify_complete, _issuer, _tenant_id, _verification_ref, _ack_to}
     end
 
-    test "renders a signed authorization failure and notifies the active verification", %{conn: conn} do
+    test "renders a signed authorization failure and notifies the active verification", %{
+      conn: conn
+    } do
       verification_ref = Ecto.UUID.generate()
 
       token =
@@ -308,8 +326,7 @@ defmodule PortalWeb.VerificationControllerTest do
       assert conn.status == 200
       assert conn.resp_body =~ "Verification Successful"
 
-      assert_received {:entra_directory_sync_complete_received, @tenant_id,
-                       ^verification_ref}
+      assert_received {:entra_directory_sync_complete_received, @tenant_id, ^verification_ref}
     end
 
     test "rejects a non-admin user even when the directory app already has tenant access", %{
@@ -343,15 +360,15 @@ defmodule PortalWeb.VerificationControllerTest do
 
       assert conn.resp_body =~ "Verification Successful"
 
-      assert "/v1.0/users/#{principal_id}/transitiveMemberOf/microsoft.graph.directoryRole" in
-               drain_entra_api_request_paths()
+      assert "/v1.0/users/#{principal_id}/transitiveMemberOf/microsoft.graph.directoryRole" in drain_entra_api_request_paths()
     end
 
     test "probes required Graph endpoints after verifying the signed principal ID", %{conn: conn} do
       stub_directory_access()
       lv_pid = verification_ack_process()
 
-      conn = get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, lv_pid)})
+      conn =
+        get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, lv_pid)})
 
       assert conn.resp_body =~ "Verification Successful"
       paths = drain_entra_api_request_paths()
@@ -380,7 +397,8 @@ defmodule PortalWeb.VerificationControllerTest do
         )
       end)
 
-      conn = get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, self())})
+      conn =
+        get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, self())})
 
       assert conn.resp_body =~ "Unauthorized"
       assert conn.resp_body =~ "Invalid credentials"
@@ -413,7 +431,8 @@ defmodule PortalWeb.VerificationControllerTest do
         |> Plug.Conn.send_resp(404, JSON.encode!(%{}))
       end)
 
-      conn = get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, self())})
+      conn =
+        get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, self())})
 
       assert conn.resp_body =~ "Verification failed (HTTP 404)"
     end
@@ -423,7 +442,8 @@ defmodule PortalWeb.VerificationControllerTest do
         Req.Test.transport_error(req_conn, :econnrefused)
       end)
 
-      conn = get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, self())})
+      conn =
+        get(conn, ~p"/verification/entra", %{"result" => directory_result_token(conn, self())})
 
       assert conn.resp_body =~ "Failed to verify directory access"
     end
@@ -437,8 +457,10 @@ defmodule PortalWeb.VerificationControllerTest do
         spawn(fn ->
           receive do
             {:intune_posture_provider_complete, tenant_id, verification_ref, {from, ref}} ->
-              send(parent, {:intune_posture_provider_complete_received, tenant_id,
-                            verification_ref})
+              send(
+                parent,
+                {:intune_posture_provider_complete_received, tenant_id, verification_ref}
+              )
 
               send(from, {:verification_ack, ref})
           end
@@ -461,8 +483,7 @@ defmodule PortalWeb.VerificationControllerTest do
       assert conn.status == 200
       assert conn.resp_body =~ "Verification Successful"
 
-      assert_received {:intune_posture_provider_complete_received, @tenant_id,
-                       ^verification_ref}
+      assert_received {:intune_posture_provider_complete_received, @tenant_id, ^verification_ref}
     end
 
     # The Intune app registration has no directory read, so wids is the only

@@ -4,19 +4,23 @@ defmodule Portal.Repo.Migrations.AllowMultipleGoogleAuthProviders do
   def up do
     execute("CREATE EXTENSION IF NOT EXISTS btree_gist")
 
-    create constraint(:google_auth_providers, :google_workspace_domains_must_not_be_empty,
-      check: """
-      workspace_domains IS NULL OR (
-        cardinality(workspace_domains) > 0
-        AND array_position(workspace_domains, NULL) IS NULL
-        AND array_position(workspace_domains, '') IS NULL
+    create(
+      constraint(:google_auth_providers, :google_workspace_domains_must_not_be_empty,
+        check: """
+        workspace_domains IS NULL OR (
+          cardinality(workspace_domains) > 0
+          AND array_position(workspace_domains, NULL) IS NULL
+          AND array_position(workspace_domains, '') IS NULL
+        )
+        """
       )
-      """
     )
 
-    create unique_index(:google_auth_providers, [:account_id],
-      where: "workspace_domains IS NULL",
-      name: :google_auth_providers_account_id_unrestricted_index
+    create(
+      unique_index(:google_auth_providers, [:account_id],
+        where: "workspace_domains IS NULL",
+        name: :google_auth_providers_account_id_unrestricted_index
+      )
     )
 
     # The exact set of normalized domains, rather than the interval between
@@ -39,15 +43,17 @@ defmodule Portal.Repo.Migrations.AllowMultipleGoogleAuthProviders do
     END
     """)
 
-    create constraint(:google_auth_providers, :google_auth_providers_workspace_domains_excl,
-      exclude: """
-      gist (account_id WITH =, (google_workspace_domains_as_multirange(workspace_domains)) WITH &&)
-      WHERE (workspace_domains IS NOT NULL)
-      """
+    create(
+      constraint(:google_auth_providers, :google_auth_providers_workspace_domains_excl,
+        exclude: """
+        gist (account_id WITH =, (google_workspace_domains_as_multirange(workspace_domains)) WITH &&)
+        WHERE (workspace_domains IS NOT NULL)
+        """
+      )
     )
 
-    drop index(:google_auth_providers, [:account_id],
-      name: :google_auth_providers_account_id_index
+    drop(
+      index(:google_auth_providers, [:account_id], name: :google_auth_providers_account_id_index)
     )
   end
 
@@ -60,15 +66,21 @@ defmodule Portal.Repo.Migrations.AllowMultipleGoogleAuthProviders do
     END $$
     """)
 
-    create unique_index(:google_auth_providers, [:account_id],
-      name: :google_auth_providers_account_id_index
+    create(
+      unique_index(:google_auth_providers, [:account_id],
+        name: :google_auth_providers_account_id_index
+      )
     )
 
-    drop constraint(:google_auth_providers, :google_auth_providers_workspace_domains_excl)
-    drop index(:google_auth_providers, [:account_id],
-      name: :google_auth_providers_account_id_unrestricted_index
+    drop(constraint(:google_auth_providers, :google_auth_providers_workspace_domains_excl))
+
+    drop(
+      index(:google_auth_providers, [:account_id],
+        name: :google_auth_providers_account_id_unrestricted_index
+      )
     )
-    drop constraint(:google_auth_providers, :google_workspace_domains_must_not_be_empty)
+
+    drop(constraint(:google_auth_providers, :google_workspace_domains_must_not_be_empty))
     execute("DROP FUNCTION google_workspace_domains_as_multirange(text[])")
     execute("DROP TYPE google_workspace_domain_range")
   end

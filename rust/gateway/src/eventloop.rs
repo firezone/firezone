@@ -34,6 +34,10 @@ use crate::{RELEASE, account_slug};
 /// How long we allow a DNS resolution via hickory.
 const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long we allow the lookup of one record type, so that one stalled type
+/// still leaves time to use the answers of the other within [`DNS_RESOLUTION_TIMEOUT`].
+const DNS_RECORD_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct Eventloop {
     clock: Clock,
     // Tunnel is `Option` because we need to take ownership on shutdown.
@@ -51,6 +55,7 @@ pub struct Eventloop {
 
     metrics_exporter: otel_metrics_export::Exporter,
     uptime: otel_instruments::Uptime,
+    memory_sampler: otel_instruments::MemorySampler,
 
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
@@ -109,6 +114,7 @@ impl Eventloop {
         });
 
         let uptime = otel_instruments::Uptime::new(clock.now());
+        let memory_sampler = otel_instruments::MemorySampler::new(clock.now());
         Ok(Self {
             clock,
             tunnel: Some(tunnel),
@@ -118,6 +124,7 @@ impl Eventloop {
             local_flow_logs,
             account_slug,
             uptime,
+            memory_sampler,
             metrics_exporter,
             resolve_tasks: futures_bounded::FuturesTupleSet::new(
                 || futures_bounded::Delay::tokio(DNS_RESOLUTION_TIMEOUT),
@@ -283,6 +290,8 @@ impl Eventloop {
         }
 
         let now = self.clock.now();
+        self.memory_sampler.handle_wakeup(now);
+
         if let Some(tunnel) = self.tunnel.as_mut() {
             if let Poll::Ready(event) = tunnel.poll_next_event(cx, now) {
                 return Poll::Ready(CombinedEvent::Tunnel(event));
@@ -406,7 +415,7 @@ impl Eventloop {
                 return Err(e);
             }
 
-            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+            if let Some(u) = e.any_downcast_ref::<tunnel::DroppedPacket>() {
                 tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }
@@ -661,7 +670,16 @@ async fn resolve_record(
     record_type: RecordType,
 ) -> Vec<IpAddr> {
     let started_at = Instant::now();
-    let result = resolver.lookup(domain.to_string(), record_type).await;
+    let Ok(result) = tokio::time::timeout(
+        DNS_RECORD_TIMEOUT,
+        resolver.lookup(domain.to_string(), record_type),
+    )
+    .await
+    else {
+        tracing::debug!(%domain, %record_type, "DNS lookup timed out");
+
+        return Vec::new();
+    };
 
     dns_lookup_duration.record(
         started_at.elapsed().as_secs_f64(),

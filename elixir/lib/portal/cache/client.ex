@@ -268,7 +268,10 @@ defmodule Portal.Cache.Client do
       Enum.map(raw_connectable, fn resource ->
         case resource.type do
           :device_pool ->
-            %{resource | devices: render_pool_devices(resource.id, pool_members, device_addresses)}
+            %{
+              resource
+              | devices: render_pool_devices(resource.id, pool_members, device_addresses)
+            }
 
           _ ->
             resource
@@ -1042,6 +1045,5 @@ defmodule Portal.Cache.Client do
           end)
       end
     end
-
   end
 end

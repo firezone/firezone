@@ -316,8 +316,7 @@ defmodule PortalWeb.Components.Navigation do
               :if={settings_active?}
               class="absolute inset-y-0 left-0 w-[3px] bg-brand"
               aria-hidden="true"
-            >
-            </span>
+            ></span>
             <Core.icon name="ri-settings-3-line" class="w-4 h-4 shrink-0" />
             <span
               data-sidebar-label
@@ -378,7 +377,11 @@ defmodule PortalWeb.Components.Navigation do
   slot :inner_block, required: true
   attr :current_path, :string, required: true
   attr :badge, :string, default: nil
-  attr :match, :string, default: nil, doc: "Prefix used for the active-state check; defaults to navigate. Set to a shared parent when one sidebar item covers multiple sibling routes."
+
+  attr :match, :string,
+    default: nil,
+    doc:
+      "Prefix used for the active-state check; defaults to navigate. Set to a shared parent when one sidebar item covers multiple sibling routes."
 
   def sidebar_item(assigns) do
     active? = sidebar_item_active?(assigns.current_path, assigns.match || assigns.navigate)
@@ -400,8 +403,7 @@ defmodule PortalWeb.Components.Navigation do
           :if={@active?}
           class="absolute inset-y-0 left-0 w-[3px] bg-brand"
           aria-hidden="true"
-        >
-        </span>
+        ></span>
         <Core.icon name={@icon} class="w-4 h-4 shrink-0" />
         <span
           data-sidebar-label

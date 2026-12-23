@@ -3,7 +3,7 @@ defmodule TrailingWhitespaceFormatter do
   @behaviour Mix.Tasks.Format
 
   @impl Mix.Tasks.Format
-  def features(_opts), do: [extensions: ~w(.heex .ex .exs)]
+  def features(_opts), do: [extensions: ~w(.heex)]
 
   @impl Mix.Tasks.Format
   def format(contents, _opts) do

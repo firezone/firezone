@@ -54,7 +54,11 @@ defmodule Portal.FlowLogToken do
   attribution claims; `account_id`, `iat` and `exp` are stamped by this function.
   """
   @spec mint(Account.t(), map(), DateTime.t()) :: String.t()
-  def mint(%Account{ingest_signing_key: key, id: account_id}, attribution, authorization_expires_at) do
+  def mint(
+        %Account{ingest_signing_key: key, id: account_id},
+        attribution,
+        authorization_expires_at
+      ) do
     exp =
       authorization_expires_at
       |> DateTime.add(@reporting_grace_seconds, :second)
@@ -159,7 +163,8 @@ defmodule Portal.FlowLogToken do
 
   defp fetch_account(account_id) do
     with {:ok, account_id} <- Ecto.UUID.cast(account_id),
-         %Account{} = account <- AccountCache.fetch(account_id, fn -> Database.fetch_account(account_id) end) do
+         %Account{} = account <-
+           AccountCache.fetch(account_id, fn -> Database.fetch_account(account_id) end) do
       {:ok, account}
     else
       nil -> {:error, :unknown_account}

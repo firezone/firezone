@@ -72,6 +72,7 @@ defmodule PortalAPI.Schemas.FlowLogIngest do
         outers: %Schema{
           type: :array,
           minItems: 1,
+          maxItems: 16,
           description: "Ordered outer transport paths accumulated over the flow's lifetime.",
           items: @outer
         },
@@ -89,7 +90,8 @@ defmodule PortalAPI.Schemas.FlowLogIngest do
       },
       oneOf: [
         %Schema{
-          description: "An open report may include paths known so far, but omits its end time and counters.",
+          description:
+            "An open report may include paths known so far, but omits its end time and counters.",
           not: %Schema{anyOf: @any_close_only_field}
         },
         %Schema{

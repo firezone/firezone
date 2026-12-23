@@ -18,7 +18,8 @@ defmodule Portal.Revocation.FailureTest do
     end
 
     test "an address we cannot speak to stops the fetching at once" do
-      fields = Failure.error_fields(endpoint(), :ocsp, :unsupported_url_scheme, DateTime.utc_now())
+      fields =
+        Failure.error_fields(endpoint(), :ocsp, :unsupported_url_scheme, DateTime.utc_now())
 
       assert fields[:ocsp_is_disabled] == true
     end

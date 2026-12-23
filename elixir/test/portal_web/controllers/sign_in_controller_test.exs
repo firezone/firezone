@@ -46,7 +46,10 @@ defmodule PortalWeb.SignInControllerTest do
     end
 
     for region <- [:us, :eu] do
-      test "tells the Client the #{region} region on Firezone Cloud", %{conn: conn, account: account} do
+      test "tells the Client the #{region} region on Firezone Cloud", %{
+        conn: conn,
+        account: account
+      } do
         Portal.Config.put_env_override(:data_residency_region, unquote(region))
         actor = actor_fixture(account: account, type: :account_admin_user)
 
@@ -57,7 +60,8 @@ defmodule PortalWeb.SignInControllerTest do
           state: "STATE"
         }
 
-        %{value: signed_value} = PortalWeb.Cookie.ClientAuth.put(conn, client_auth_cookie).resp_cookies["client_auth"]
+        %{value: signed_value} =
+          PortalWeb.Cookie.ClientAuth.put(conn, client_auth_cookie).resp_cookies["client_auth"]
 
         query_params =
           conn
@@ -73,10 +77,11 @@ defmodule PortalWeb.SignInControllerTest do
       end
     end
 
-    test "puts the result in the fragment of the https callback URL when the Client asks for it", %{
-      conn: conn,
-      account: account
-    } do
+    test "puts the result in the fragment of the https callback URL when the Client asks for it",
+         %{
+           conn: conn,
+           account: account
+         } do
       client_auth_cookie = %PortalWeb.Cookie.ClientAuth{
         actor_name: "Jane",
         fragment: "test_fragment_value",
@@ -85,7 +90,8 @@ defmodule PortalWeb.SignInControllerTest do
         callback: "https"
       }
 
-      %{value: signed_value} = PortalWeb.Cookie.ClientAuth.put(conn, client_auth_cookie).resp_cookies["client_auth"]
+      %{value: signed_value} =
+        PortalWeb.Cookie.ClientAuth.put(conn, client_auth_cookie).resp_cookies["client_auth"]
 
       uri =
         conn
@@ -114,7 +120,8 @@ defmodule PortalWeb.SignInControllerTest do
         callback: "http"
       }
 
-      %{value: signed_value} = PortalWeb.Cookie.ClientAuth.put(conn, client_auth_cookie).resp_cookies["client_auth"]
+      %{value: signed_value} =
+        PortalWeb.Cookie.ClientAuth.put(conn, client_auth_cookie).resp_cookies["client_auth"]
 
       location =
         conn
@@ -212,7 +219,9 @@ defmodule PortalWeb.SignInControllerTest do
       conn = get(conn, "/.well-known/assetlinks.json")
 
       assert ["application/json" <> _] = get_resp_header(conn, "content-type")
-      assert [%{"target" => %{"package_name" => "dev.firezone.android"}}] = JSON.decode!(response(conn, 200))
+
+      assert [%{"target" => %{"package_name" => "dev.firezone.android"}}] =
+               JSON.decode!(response(conn, 200))
     end
   end
 

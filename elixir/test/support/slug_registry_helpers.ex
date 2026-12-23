@@ -30,7 +30,10 @@ defmodule Portal.SlugRegistryHelpers do
   end
 
   def empty_table(%{method: "POST", request_path: "/slugs"} = conn), do: send_resp(conn, 204, "")
-  def empty_table(%{method: "GET", request_path: "/slugs()"} = conn), do: Req.Test.json(conn, %{"value" => []})
+
+  def empty_table(%{method: "GET", request_path: "/slugs()"} = conn),
+    do: Req.Test.json(conn, %{"value" => []})
+
   def empty_table(%{method: "GET"} = conn), do: send_resp(conn, 404, "")
   def empty_table(%{method: "DELETE"} = conn), do: send_resp(conn, 404, "")
 

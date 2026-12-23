@@ -9,7 +9,7 @@ runs:
   steps:
     - name: Setup musl for x86_64
       if: ${{ inputs.target == 'x86_64-unknown-linux-musl' }}
-      uses: ./.github/actions/apt-install
+      uses: $/.github/actions/apt-install
       with:
         packages: musl-tools
 

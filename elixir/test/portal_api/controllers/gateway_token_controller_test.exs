@@ -22,6 +22,7 @@ defmodule PortalAPI.GatewayTokenControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       site = site_fixture(%{account: account})
       conn = post(conn, "/sites/#{site.id}/gateway_tokens")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -258,6 +259,7 @@ defmodule PortalAPI.GatewayTokenControllerTest do
       site = site_fixture(%{account: account})
       token = gateway_token_fixture(account: account, site: site)
       conn = delete(conn, "/sites/#{site.id}/gateway_tokens/#{token.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -334,6 +336,7 @@ defmodule PortalAPI.GatewayTokenControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       site = site_fixture(%{account: account})
       conn = delete(conn, "/sites/#{site.id}/gateway_tokens")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

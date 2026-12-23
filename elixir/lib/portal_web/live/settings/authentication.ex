@@ -229,7 +229,9 @@ defmodule PortalWeb.Settings.Authentication do
     values = verified_values(previous, "entra")
 
     if value in Enum.drop(values, 1) do
-      fields = Map.put(verification_fields(previous), :tenant_ids, Enum.reject(values, &(&1 == value)))
+      fields =
+        Map.put(verification_fields(previous), :tenant_ids, Enum.reject(values, &(&1 == value)))
+
       attrs = provider_attrs(previous)
 
       attrs =
@@ -239,7 +241,10 @@ defmodule PortalWeb.Settings.Authentication do
 
       changeset = changeset(previous.data, attrs, socket, fields)
 
-      {:noreply, socket |> clear_verification_state() |> assign(form: to_form(changeset), verification_error: nil)}
+      {:noreply,
+       socket
+       |> clear_verification_state()
+       |> assign(form: to_form(changeset), verification_error: nil)}
     else
       {:noreply, socket}
     end
@@ -452,7 +457,10 @@ defmodule PortalWeb.Settings.Authentication do
     end
   end
 
-  def handle_info({:google_verify_complete, issuer, domains, _name, verification_ref, ack_to}, socket) do
+  def handle_info(
+        {:google_verify_complete, issuer, domains, _name, verification_ref, ack_to},
+        socket
+      ) do
     if socket.assigns.type == "google" and active_verification?(socket, verification_ref) do
       maybe_send_verification_ack(ack_to)
       {:noreply, complete_google_verification(socket, issuer, domains)}
@@ -500,7 +508,9 @@ defmodule PortalWeb.Settings.Authentication do
         changeset(previous.data, attrs, socket, %{tenant_ids: tenant_ids})
 
       maybe_send_verification_ack(ack_to)
-      {:noreply, assign(socket, active_verification: nil, verification_error: nil, form: to_form(changeset))}
+
+      {:noreply,
+       assign(socket, active_verification: nil, verification_error: nil, form: to_form(changeset))}
     else
       maybe_send_verification_ack(ack_to)
       {:noreply, socket}
@@ -508,7 +518,10 @@ defmodule PortalWeb.Settings.Authentication do
   end
 
   def handle_info({:entra_verify_complete, issuer, tenant_id, verification_ref, ack_to}, socket) do
-    handle_info({:entra_verify_complete, issuer, tenant_id, nil, verification_ref, ack_to}, socket)
+    handle_info(
+      {:entra_verify_complete, issuer, tenant_id, nil, verification_ref, ack_to},
+      socket
+    )
   end
 
   def handle_info({:entra_verify_complete, issuer, tenant_id, ack_to}, socket) do
@@ -838,7 +851,7 @@ defmodule PortalWeb.Settings.Authentication do
           </table>
         </div>
 
-    <!-- Add Provider Panel -->
+        <!-- Add Provider Panel -->
         <div
           id="add-provider-panel"
           class={[
@@ -936,7 +949,7 @@ defmodule PortalWeb.Settings.Authentication do
             </div>
           </div>
 
-    <!-- New Provider Form -->
+          <!-- New Provider Form -->
           <div
             :if={@live_action == :new and assigns[:form] != nil}
             class="flex flex-col h-full overflow-hidden"
@@ -987,7 +1000,7 @@ defmodule PortalWeb.Settings.Authentication do
         </div>
       </div>
 
-    <!-- Edit Provider Panel -->
+      <!-- Edit Provider Panel -->
       <div
         id="edit-provider-panel"
         class={[
@@ -1164,7 +1177,10 @@ defmodule PortalWeb.Settings.Authentication do
                   <p>
                     Delete this provider? This will immediately sign out all users authenticated via this provider and cannot be undone.
                   </p>
-                  <p :if={@referencing_policy_count > 0} id={"provider-#{@provider.id}-policy-warning"}>
+                  <p
+                    :if={@referencing_policy_count > 0}
+                    id={"provider-#{@provider.id}-policy-warning"}
+                  >
                     {@referencing_policy_count} {ngettext(
                       "policy references",
                       "policies reference",
@@ -1717,8 +1733,7 @@ defmodule PortalWeb.Settings.Authentication do
                   Claim
                 </span>
                 <span class="text-xs text-body">
-                  Trust the email address only when the identity provider returns
-                  <code class="text-xs"><strong>email_verified=true</strong></code>.
+                  Trust the email address only when the identity provider returns <code class="text-xs"><strong>email_verified=true</strong></code>.
                   Authentication fails when the claim is missing or false.
                   <strong class="block mt-1">Default.</strong>
                 </span>
@@ -1744,8 +1759,7 @@ defmodule PortalWeb.Settings.Authentication do
                 </span>
                 <span class="text-xs text-body">
                   Send a one-time passcode to the claimed email address before linking a new OIDC identity.
-                  Use this when the provider cannot reliably send
-                  <code class="text-xs"><strong>email_verified=true</strong></code>.
+                  Use this when the provider cannot reliably send <code class="text-xs"><strong>email_verified=true</strong></code>.
                 </span>
               </label>
             </div>
@@ -1844,18 +1858,25 @@ defmodule PortalWeb.Settings.Authentication do
   defp verified_organizations(assigns) do
     toggles? = assigns.type == "google" and assigns.verified_domains != []
 
-    assigns = assign(assigns,
-      values: if(toggles?, do: assigns.verified_domains, else: verified_values(assigns.form.source, assigns.type)),
-      toggles?: toggles?,
-      enabled: get_field(assigns.form.source, :workspace_domains) || [],
-      label: if(assigns.type == "entra", do: "tenant", else: "domain"),
-      verified?: verified?(assigns.form)
-    )
+    assigns =
+      assign(assigns,
+        values:
+          if(toggles?,
+            do: assigns.verified_domains,
+            else: verified_values(assigns.form.source, assigns.type)
+          ),
+        toggles?: toggles?,
+        enabled: get_field(assigns.form.source, :workspace_domains) || [],
+        label: if(assigns.type == "entra", do: "tenant", else: "domain"),
+        verified?: verified?(assigns.form)
+      )
 
     ~H"""
     <div class="pt-4 border-t border-border space-y-3">
       <p class="text-[10px] font-semibold tracking-widest uppercase text-subtle">
-        {if @type == "google" and @values == [], do: "Verification", else: "Verified #{if @type == "entra", do: "tenants", else: "domains"}"}
+        {if @type == "google" and @values == [],
+          do: "Verification",
+          else: "Verified #{if @type == "entra", do: "tenants", else: "domains"}"}
         <span :if={@type == "entra" or not @verified?} class="text-error">*</span>
       </p>
       <p :if={@type == "google" and @values != []} class="text-xs text-subtle">
@@ -1898,7 +1919,10 @@ defmodule PortalWeb.Settings.Authentication do
             </tr>
           </thead>
           <tbody class="divide-y divide-border bg-surface">
-            <tr :for={{value, index} <- Enum.with_index(@values)} id={"verified-organization-#{index}"}>
+            <tr
+              :for={{value, index} <- Enum.with_index(@values)}
+              id={"verified-organization-#{index}"}
+            >
               <td class="px-3 py-2 font-mono text-xs text-body break-all">
                 {value}
                 <span :if={@toggles? and index == 0} class="ml-1 font-sans text-subtle">
@@ -2052,8 +2076,11 @@ defmodule PortalWeb.Settings.Authentication do
   defp provider_organizations(%Google.AuthProvider{workspace_domains: [_ | _] = domains}),
     do: Enum.join(domains, ", ")
 
-  defp provider_organizations(%Google.AuthProvider{workspace_domains: nil, is_legacy_unrestricted: true}),
-    do: "Unrestricted Google accounts"
+  defp provider_organizations(%Google.AuthProvider{
+         workspace_domains: nil,
+         is_legacy_unrestricted: true
+       }),
+       do: "Unrestricted Google accounts"
 
   defp provider_organizations(%Google.AuthProvider{workspace_domains: nil}),
     do: "Personal Google accounts"
@@ -2304,7 +2331,9 @@ defmodule PortalWeb.Settings.Authentication do
     end
   end
 
-  defp stale_event?("submit_provider", %{live_action: action}) when action not in [:new, :edit], do: true
+  defp stale_event?("submit_provider", %{live_action: action}) when action not in [:new, :edit],
+    do: true
+
   defp stale_event?(_event, _assigns), do: false
 
   defmodule Database do

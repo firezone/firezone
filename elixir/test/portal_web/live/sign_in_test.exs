@@ -159,7 +159,10 @@ defmodule PortalWeb.SignInTest do
       refute has_element?(lv, "#other-region-portal")
     end
 
-    test "renders the sign-in on a branded card for small screens", %{conn: conn, account: account} do
+    test "renders the sign-in on a branded card for small screens", %{
+      conn: conn,
+      account: account
+    } do
       {:ok, lv, _html} = live(conn, ~p"/#{account}/sign_in")
 
       assert has_element?(lv, "#auth-brand-mobile", "Firezone")
@@ -171,8 +174,19 @@ defmodule PortalWeb.SignInTest do
       {:ok, lv, html} = live(conn, ~p"/#{account}/sign_in")
 
       assert html =~ "Meant to sign in from a client instead?"
-      assert has_element?(lv, "#sign-in-footer p.text-sm", "Meant to sign in from a client instead?")
-      assert has_element?(lv, "#sign-in-footer p.text-sm.mt-1", "Looking for a different account?")
+
+      assert has_element?(
+               lv,
+               "#sign-in-footer p.text-sm",
+               "Meant to sign in from a client instead?"
+             )
+
+      assert has_element?(
+               lv,
+               "#sign-in-footer p.text-sm.mt-1",
+               "Looking for a different account?"
+             )
+
       assert has_element?(lv, "#sign-in-footer a[href='/sign_in']", "See recently used accounts.")
       refute has_element?(lv, "#sign-in-footer.border-t")
     end
@@ -185,7 +199,9 @@ defmodule PortalWeb.SignInTest do
       end
     end
 
-    test "redirects missing client account slug to root /sign_in with params preserved", %{conn: conn} do
+    test "redirects missing client account slug to root /sign_in with params preserved", %{
+      conn: conn
+    } do
       for client <- @client_sign_in_types do
         params = %{
           "as" => client,

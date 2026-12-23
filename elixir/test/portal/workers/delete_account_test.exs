@@ -11,9 +11,19 @@ defmodule Portal.Workers.DeleteAccountTest do
 
   describe "perform/1" do
     test "queues the delete of the account's profile photos" do
-      Portal.Config.put_env_override(:avatars_container_url, "https://avatars.example.com/avatars")
-      scheduled_deletion_at = DateTime.utc_now() |> DateTime.add(-1, :day) |> DateTime.truncate(:second)
-      account = update_account(account_fixture(), is_disabled: true, scheduled_deletion_at: scheduled_deletion_at)
+      Portal.Config.put_env_override(
+        :avatars_container_url,
+        "https://avatars.example.com/avatars"
+      )
+
+      scheduled_deletion_at =
+        DateTime.utc_now() |> DateTime.add(-1, :day) |> DateTime.truncate(:second)
+
+      account =
+        update_account(account_fixture(),
+          is_disabled: true,
+          scheduled_deletion_at: scheduled_deletion_at
+        )
 
       assert :ok = perform_job(DeleteAccount, %{"account_id" => account.id})
 

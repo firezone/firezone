@@ -58,7 +58,11 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
   end
 
   describe "index (default action)" do
-    test "loads the trust anchors only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the trust anchors only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       conn = authorize_conn(conn, actor)
 
       static = conn |> get(~p"/#{account}/settings/trust_anchors") |> html_response(200)
@@ -134,7 +138,11 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
   end
 
   describe "device CA" do
-    test "lists the account's device CA as read only", %{conn: conn, account: account, actor: actor} do
+    test "lists the account's device CA as read only", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {:ok, ca} = Portal.DeviceCA.ensure(account.id)
       conn = authorize_conn(conn, actor)
 
@@ -175,21 +183,29 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
     test "cannot be added a second time", %{conn: conn, account: account, actor: actor} do
       {:ok, ca} = Portal.DeviceCA.ensure(account.id)
 
-      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/trust_anchors/new")
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/trust_anchors/new")
 
       html =
         lv
-        |> form("#trust-anchor-new-form", trust_anchor: %{name: "Copy", certs: [X509.pem_encode(ca.certificate)]})
+        |> form("#trust-anchor-new-form",
+          trust_anchor: %{name: "Copy", certs: [X509.pem_encode(ca.certificate)]}
+        )
         |> render_submit()
 
       assert html =~ "already used by another trust anchor"
       assert Repo.aggregate(TrustAnchor, :count) == 1
     end
 
-    test "does not show another account's device CA", %{conn: conn, account: account, actor: actor} do
+    test "does not show another account's device CA", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {:ok, _ca} = Portal.DeviceCA.ensure(account_fixture().id)
 
-      {:ok, _lv, html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/trust_anchors")
+      {:ok, _lv, html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/trust_anchors")
 
       assert html =~ "No trust anchors yet"
       refute html =~ "Firezone device CA"
@@ -276,6 +292,7 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
 
       assert [href] = Floki.attribute(download_link, "href")
       assert "data:application/x-pem-file;base64," <> encoded = href
+
       assert {:ok, [{:Certificate, der, :not_encrypted}]} =
                encoded |> Base.decode64!() |> X509.pem_decode()
 
@@ -303,9 +320,7 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
         |> live(~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}")
 
       lv
-      |> element(
-        "a[href='#{~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit"}']"
-      )
+      |> element("a[href='#{~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit"}']")
       |> render_click()
 
       assert_patch(lv, ~p"/#{account}/settings/trust_anchors/#{trust_anchor.id}/edit")
@@ -349,6 +364,7 @@ defmodule PortalWeb.Settings.TrustAnchors.IndexTest do
         crl_urls: ["http://crl.test.invalid/ec-ca.crl"],
         crl_number: 42
       )
+
       crl_revocation_fixture(
         account: account,
         issuer: issuer,

@@ -11,7 +11,8 @@ defmodule PortalWeb.WebsiteAttributionTest do
         "/sign_up?fz_website_id=#{distinct_id}&fz_website_path=%2Fpricing&fz_mktg=true&fz_oppref=ref"
       )
 
-    params = conn |> get_session() |> WebsiteAttribution.fetch() |> WebsiteAttribution.query_params()
+    params =
+      conn |> get_session() |> WebsiteAttribution.fetch() |> WebsiteAttribution.query_params()
 
     assert params == %{
              "fz_website_id" => distinct_id,
@@ -23,7 +24,10 @@ defmodule PortalWeb.WebsiteAttributionTest do
     other_portal = build_conn() |> get("/sign_up?" <> URI.encode_query(params))
     assert redirected_to(other_portal) == "/sign_up"
 
-    assert %{"distinct_id" => ^distinct_id, "marketing" => %{"marketing_allowed" => true, "oppref" => "ref"}} =
+    assert %{
+             "distinct_id" => ^distinct_id,
+             "marketing" => %{"marketing_allowed" => true, "oppref" => "ref"}
+           } =
              WebsiteAttribution.fetch(get_session(other_portal))
   end
 
@@ -41,7 +45,9 @@ defmodule PortalWeb.WebsiteAttributionTest do
     assert WebsiteAttribution.query_params(nil) == %{}
   end
 
-  test "marketing-only handoff stores consent independently of PostHog and cleans the URL", %{conn: conn} do
+  test "marketing-only handoff stores consent independently of PostHog and cleans the URL", %{
+    conn: conn
+  } do
     conn = get(conn, "/sign_up?fz_mktg=true&fz_oppref=click%2Breference&utm_source=openai")
     assert redirected_to(conn) == "/sign_up?utm_source=openai"
     assert %{"marketing" => marketing} = WebsiteAttribution.fetch(get_session(conn))
@@ -51,7 +57,12 @@ defmodule PortalWeb.WebsiteAttributionTest do
   end
 
   test "Google click IDs are preserved with consent and removed from the URL", %{conn: conn} do
-    conn = get(conn, "/sign_up?fz_mktg=true&fz_gclid=google-click&fz_gbraid=app-braid&fz_wbraid=web-braid")
+    conn =
+      get(
+        conn,
+        "/sign_up?fz_mktg=true&fz_gclid=google-click&fz_gbraid=app-braid&fz_wbraid=web-braid"
+      )
+
     assert redirected_to(conn) == "/sign_up"
     marketing = WebsiteAttribution.fetch(get_session(conn))["marketing"]
     assert marketing["gclid"] == "google-click"
@@ -68,9 +79,13 @@ defmodule PortalWeb.WebsiteAttributionTest do
   end
 
   test "opt-out replaces saved marketing consent and removes click matching", %{conn: conn} do
-    conn = init_test_session(conn, website_attribution: %{
-      "marketing" => %{"marketing_allowed" => true, "oppref" => "old-click"}
-    })
+    conn =
+      init_test_session(conn,
+        website_attribution: %{
+          "marketing" => %{"marketing_allowed" => true, "oppref" => "old-click"}
+        }
+      )
+
     conn = get(conn, "/sign_up?fz_mktg=false&fz_oppref=ignored")
     assert %{"marketing" => marketing} = WebsiteAttribution.fetch(get_session(conn))
     refute marketing["marketing_allowed"]
@@ -93,8 +108,15 @@ defmodule PortalWeb.WebsiteAttributionTest do
   end
 
   test "direct signup uses the country default without website parameters", %{conn: conn} do
-    for {country, allowed} <- [{"US", true}, {"CA", true}, {"DE", false}, {"NO", false},
-                               {"GB", false}, {"XX", false}, {"", false}] do
+    for {country, allowed} <- [
+          {"US", true},
+          {"CA", true},
+          {"DE", false},
+          {"NO", false},
+          {"GB", false},
+          {"XX", false},
+          {"", false}
+        ] do
       result = conn |> put_req_header("x-geo-location-region", country) |> get("/sign_up")
       marketing = WebsiteAttribution.fetch(get_session(result))["marketing"]
       assert marketing["marketing_allowed"] == allowed
@@ -108,7 +130,9 @@ defmodule PortalWeb.WebsiteAttributionTest do
     denied = get(conn, "/sign_up?fz_mktg=false")
     refute WebsiteAttribution.fetch(get_session(denied))["marketing"]["marketing_allowed"]
 
-    revisit = denied |> recycle() |> put_req_header("x-geo-location-region", "US") |> get("/sign_up")
+    revisit =
+      denied |> recycle() |> put_req_header("x-geo-location-region", "US") |> get("/sign_up")
+
     refute WebsiteAttribution.fetch(get_session(revisit))["marketing"]["marketing_allowed"]
 
     gpc = conn |> put_req_header("sec-gpc", "1") |> get("/sign_up?fz_mktg=true")
@@ -118,7 +142,10 @@ defmodule PortalWeb.WebsiteAttributionTest do
   test "regional allowance is re-evaluated when the visitor changes region", %{conn: conn} do
     first = conn |> put_req_header("x-geo-location-region", "US") |> get("/sign_up")
     assert WebsiteAttribution.fetch(get_session(first))["marketing"]["marketing_allowed"]
-    second = first |> recycle() |> put_req_header("x-geo-location-region", "DE") |> get("/sign_up/email")
+
+    second =
+      first |> recycle() |> put_req_header("x-geo-location-region", "DE") |> get("/sign_up/email")
+
     refute WebsiteAttribution.fetch(get_session(second))["marketing"]["marketing_allowed"]
   end
 
@@ -126,5 +153,4 @@ defmodule PortalWeb.WebsiteAttributionTest do
     result = conn |> put_req_header("x-geo-location-region", "DE") |> get("/sign_up?fz_mktg=true")
     assert WebsiteAttribution.fetch(get_session(result))["marketing"]["marketing_allowed"]
   end
-
 end

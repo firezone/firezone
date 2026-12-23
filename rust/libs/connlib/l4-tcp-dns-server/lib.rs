@@ -198,7 +198,7 @@ async fn send_response(
     response: oneshot::Receiver<dns_types::Response>,
 ) -> Result<Step> {
     let response = response.await.context("No response for TCP DNS query")?;
-    let response = response.into_bytes(u16::MAX); // DNS over TCP has a 16-bit length field, we can't encode anything bigger than that.
+    let response = response.into_tcp_bytes(); // DNS over TCP has a 16-bit length field, we can't encode anything bigger than that.
 
     let len = response.len() as u16;
     let len = len.to_be_bytes();

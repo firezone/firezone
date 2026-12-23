@@ -123,7 +123,12 @@ defmodule Portal.Changes.Hooks.ClientsTest do
       data = Map.put(old_data, "verified_at", nil)
 
       inbound =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: client)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: client
+        )
 
       assert :ok == on_update(0, old_data, data)
       assert Repo.get_by(Portal.PolicyAuthorization, id: inbound.id)
@@ -149,7 +154,10 @@ defmodule Portal.Changes.Hooks.ClientsTest do
       other = client_fixture(account: account)
 
       pool =
-        Portal.ResourceFixtures.device_pool_resource_fixture(account: account, devices: [client, other])
+        Portal.ResourceFixtures.device_pool_resource_fixture(
+          account: account,
+          devices: [client, other]
+        )
 
       old_data = %{"id" => client.id, "type" => "client", "account_id" => client.account_id}
 

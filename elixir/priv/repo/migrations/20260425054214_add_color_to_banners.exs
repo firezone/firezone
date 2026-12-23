@@ -3,7 +3,7 @@ defmodule Portal.Repo.Migrations.AddColorToBanners do
 
   def change do
     alter table(:banners) do
-      add :color, :string, default: "warning", null: false
+      add(:color, :string, default: "warning", null: false)
     end
   end
 end

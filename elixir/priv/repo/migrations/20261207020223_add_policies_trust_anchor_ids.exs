@@ -14,7 +14,9 @@ defmodule Portal.Repo.Migrations.AddPoliciesTrustAnchorIds do
     execute("ALTER TABLE policies DROP CONSTRAINT IF EXISTS policies_device_trust_check")
 
     create(
-      constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('none', 'off', 'any', 'organization', 'selected')")
+      constraint(:policies, :policies_device_trust_check,
+        check: "device_trust IN ('none', 'off', 'any', 'organization', 'selected')"
+      )
     )
 
     execute("""
@@ -31,9 +33,18 @@ defmodule Portal.Repo.Migrations.AddPoliciesTrustAnchorIds do
   def down do
     execute("SET LOCAL lock_timeout TO '2s'")
     execute("UPDATE policies SET device_trust = 'none' WHERE device_trust = 'off'")
-    execute("UPDATE policies SET device_trust = 'organization' WHERE device_trust IN ('any', 'selected')")
+
+    execute(
+      "UPDATE policies SET device_trust = 'organization' WHERE device_trust IN ('any', 'selected')"
+    )
+
     execute("ALTER TABLE policies DROP CONSTRAINT IF EXISTS policies_device_trust_check")
-    create(constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('none', 'organization')"))
+
+    create(
+      constraint(:policies, :policies_device_trust_check,
+        check: "device_trust IN ('none', 'organization')"
+      )
+    )
 
     alter table(:policies) do
       remove_if_exists(:trust_anchor_ids, {:array, :binary_id})

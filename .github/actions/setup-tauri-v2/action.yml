@@ -11,7 +11,7 @@ runs:
   steps:
     - name: Cache apt packages
       if: ${{ runner.os == 'Linux' }}
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache@v6.1.0
       id: apt-cache
       with:
         path: ~/apt-cache
@@ -31,13 +31,13 @@ runs:
       if: ${{ runner.os == 'Linux' }}
       # `gnome-keyring` is only needed to launch the Tauri GUI, but installing it
       # here keeps the non-GUI jobs on a single apt transaction.
-      uses: ./.github/actions/apt-install
+      uses: $/.github/actions/apt-install
       with:
         packages: build-essential curl file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev wget gnome-keyring
 
     - name: Install Tauri runtime deps
       if: ${{ runner.os == 'Linux' && inputs.runtime == 'true' }}
-      uses: ./.github/actions/apt-install
+      uses: $/.github/actions/apt-install
       with:
         packages: at-spi2-core xvfb
         update: "false"
@@ -63,7 +63,7 @@ runs:
         Write-Host "WebView2 runtime versions found: $($installed -join ', ')"
         "installed=$(if ($installed) { 'true' } else { 'false' })" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       shell: pwsh
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - uses: actions/cache@v6.1.0
       if: ${{ runner.os == 'Windows' && inputs.runtime == 'true' && steps.webview2.outputs.installed != 'true' }}
       id: cache-webview2-installer
       with:

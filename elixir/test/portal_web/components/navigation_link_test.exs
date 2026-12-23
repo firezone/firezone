@@ -27,6 +27,7 @@ defmodule PortalWeb.Components.NavigationLinkTest do
 
       assert Floki.attribute(html, "a", "href") == ["/resources"]
       assert Floki.attribute(html, "a", "data-phx-link") == [kind]
+
       assert Floki.attribute(html, "a", "data-phx-link-state") ==
                [if(replace, do: "replace", else: "push")]
     end

@@ -27,8 +27,9 @@ defmodule Portal.Analytics.PostHog do
   @spec identify_actor(Portal.Actor.t(), Portal.Account.t(), attribution() | nil) :: :ok
   def identify_actor(_actor, _account, nil), do: :ok
 
-  def identify_actor(_actor, _account, attribution) when not is_map_key(attribution, "distinct_id"),
-    do: :ok
+  def identify_actor(_actor, _account, attribution)
+      when not is_map_key(attribution, "distinct_id"),
+      do: :ok
 
   def identify_actor(actor, account, attribution) do
     {event, distinct_id, properties} = identify_event(actor, account, attribution)
@@ -131,7 +132,8 @@ defmodule Portal.Analytics.PostHog do
     }
   end
 
-  defp put_deployment(event, deployment), do: Map.update!(event, "properties", &Map.merge(&1, deployment))
+  defp put_deployment(event, deployment),
+    do: Map.update!(event, "properties", &Map.merge(&1, deployment))
 
   defp post(config, path, body) do
     body = Map.put(body, "api_key", Keyword.fetch!(config, :project_api_key))

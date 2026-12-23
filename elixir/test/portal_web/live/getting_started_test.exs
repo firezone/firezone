@@ -60,13 +60,23 @@ defmodule PortalWeb.GettingStartedTest do
       %{actor: actor}
     end
 
-    test "sees the goal chooser, greeted by first name", %{conn: conn, account: account, actor: actor} do
+    test "sees the goal chooser, greeted by first name", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       view = open_sites(conn, account, actor)
 
       assert has_element?(view, "#getting-started-modal", "Welcome to Firezone, Ada")
       assert has_element?(view, "#getting-started-modal", "What would you like to do first?")
       assert has_element?(view, "#getting-started-goal-device_mesh", "Connect my devices")
-      assert has_element?(view, "#getting-started-goal-remote_access", "Reach a remote network or service")
+
+      assert has_element?(
+               view,
+               "#getting-started-goal-remote_access",
+               "Reach a remote network or service"
+             )
+
       assert has_element?(view, "#getting-started-explore", "I'll explore on my own")
     end
 
@@ -80,7 +90,13 @@ defmodule PortalWeb.GettingStartedTest do
       view |> element("#getting-started-goal-device_mesh") |> render_click()
 
       assert has_element?(view, "#getting-started-modal h3", "Connect your devices")
-      assert has_element?(view, "#getting-started-mesh-step-0", "Install Firezone on this computer")
+
+      assert has_element?(
+               view,
+               "#getting-started-mesh-step-0",
+               "Install Firezone on this computer"
+             )
+
       assert getting_started(actor) == :device_mesh
     end
 
@@ -94,11 +110,21 @@ defmodule PortalWeb.GettingStartedTest do
       view |> element("#getting-started-goal-remote_access") |> render_click()
 
       assert has_element?(view, "#getting-started-modal h3", "Reach a remote network or service")
-      assert has_element?(view, "#getting-started-remote-step-0", "Install Firezone on this computer")
+
+      assert has_element?(
+               view,
+               "#getting-started-remote-step-0",
+               "Install Firezone on this computer"
+             )
+
       assert getting_started(actor) == :remote_access
     end
 
-    test "exploring on their own dismisses the guide", %{conn: conn, account: account, actor: actor} do
+    test "exploring on their own dismisses the guide", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       view = open_sites(conn, account, actor)
 
       view |> element("#getting-started-explore") |> render_click()
@@ -145,7 +171,11 @@ defmodule PortalWeb.GettingStartedTest do
       refute has_element?(view, "#getting-started-modal")
     end
 
-    test "keeps the chooser closed when the page re-renders", %{conn: conn, account: account, actor: actor} do
+    test "keeps the chooser closed when the page re-renders", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       view = open_sites(conn, account, actor)
       view |> element("#getting-started-explore") |> render_click()
 
@@ -155,7 +185,11 @@ defmodule PortalWeb.GettingStartedTest do
       refute has_element?(view, "#getting-started-modal")
     end
 
-    test "is greeted without a name when it is blank", %{conn: conn, account: account, actor: actor} do
+    test "is greeted without a name when it is blank", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       actor = actor |> Ecto.Changeset.change(name: " ") |> Portal.Repo.update!()
 
       view = open_sites(conn, account, actor)
@@ -242,7 +276,10 @@ defmodule PortalWeb.GettingStartedTest do
       end
     end
 
-    test "the sidebar entry reopens the chooser before a goal is picked", %{conn: conn, account: account} do
+    test "the sidebar entry reopens the chooser before a goal is picked", %{
+      conn: conn,
+      account: account
+    } do
       actor = admin_actor_fixture(account: account) |> put_getting_started(:closed)
       view = open_sites(conn, account, actor)
       refute has_element?(view, "#getting-started-modal")
@@ -325,7 +362,6 @@ defmodule PortalWeb.GettingStartedTest do
       view
     end
 
-
     test "walks through all three steps as devices come online and connect", %{
       conn: conn,
       account: account,
@@ -335,7 +371,13 @@ defmodule PortalWeb.GettingStartedTest do
 
       # Step 1: this computer
       assert has_element?(view, "#getting-started-mesh-step-0")
-      assert has_element?(view, "#getting-started-status-0", "Waiting for this computer to sign in")
+
+      assert has_element?(
+               view,
+               "#getting-started-status-0",
+               "Waiting for this computer to sign in"
+             )
+
       assert has_element?(view, "#getting-started-continue[disabled]")
 
       first = client_fixture(account: account, actor: actor, name: "ada-laptop") |> online()
@@ -347,7 +389,13 @@ defmodule PortalWeb.GettingStartedTest do
       # Step 2: another computer
       continue(view)
       assert has_element?(view, "#getting-started-mesh-step-1")
-      assert has_element?(view, "#getting-started-mesh-step-1 #getting-started-client-macos", account.slug)
+
+      assert has_element?(
+               view,
+               "#getting-started-mesh-step-1 #getting-started-client-macos",
+               account.slug
+             )
+
       assert has_element?(view, "#getting-started-continue[disabled]")
 
       second = client_fixture(account: account, actor: actor, name: "ada-desktop") |> online()
@@ -356,7 +404,13 @@ defmodule PortalWeb.GettingStartedTest do
 
       # Step 3: ping the second from the first
       continue(view)
-      assert has_element?(view, "#getting-started-mesh-step-2", "Ping ada-desktop from ada-laptop")
+
+      assert has_element?(
+               view,
+               "#getting-started-mesh-step-2",
+               "Ping ada-desktop from ada-laptop"
+             )
+
       assert has_element?(view, "#getting-started-ping", "ping #{Portal.Device.fqdn(second)}")
       assert has_element?(view, "#getting-started-continue[disabled]")
 
@@ -375,7 +429,11 @@ defmodule PortalWeb.GettingStartedTest do
       assert getting_started(actor) == :completed
     end
 
-    test "ignores devices that belong to someone else", %{conn: conn, account: account, actor: actor} do
+    test "ignores devices that belong to someone else", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       view = open_mesh(conn, account, actor)
 
       other = actor_fixture(account: account)
@@ -387,7 +445,11 @@ defmodule PortalWeb.GettingStartedTest do
       assert has_element?(view, "#getting-started-continue[disabled]")
     end
 
-    test "ignores a connection to a device outside the two", %{conn: conn, account: account, actor: actor} do
+    test "ignores a connection to a device outside the two", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       first = client_fixture(account: account, actor: actor) |> online()
       client_fixture(account: account, actor: actor) |> online()
       gateway = gateway_fixture(account: account)
@@ -395,7 +457,13 @@ defmodule PortalWeb.GettingStartedTest do
       view = open_mesh(conn, account, actor)
       assert has_element?(view, "#getting-started-mesh-step-2")
 
-      policy_authorization_fixture(account: account, actor: actor, client: first, gateway: gateway)
+      policy_authorization_fixture(
+        account: account,
+        actor: actor,
+        client: first,
+        gateway: gateway
+      )
+
       Process.sleep(100)
 
       refute status_done?(view, 2)
@@ -409,7 +477,11 @@ defmodule PortalWeb.GettingStartedTest do
       assert has_element?(view, "#getting-started-mesh-step-0")
     end
 
-    test "reopening picks up at the first step that isn't done", %{conn: conn, account: account, actor: actor} do
+    test "reopening picks up at the first step that isn't done", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       client_fixture(account: account, actor: actor) |> online()
 
       view = open_mesh(conn, account, actor)
@@ -519,7 +591,12 @@ defmodule PortalWeb.GettingStartedTest do
       assert has_element?(view, "#getting-started-remote-step-1", "What do you want to reach?")
       submit_address(view, "wiki.example.internal")
 
-      resource = Portal.Repo.get_by!(Portal.Resource, account_id: account.id, name: "wiki.example.internal")
+      resource =
+        Portal.Repo.get_by!(Portal.Resource,
+          account_id: account.id,
+          name: "wiki.example.internal"
+        )
+
       assert resource.type == :dns
       assert resource.address == "wiki.example.internal"
       assert resource.site_id == site.id
@@ -532,7 +609,12 @@ defmodule PortalWeb.GettingStartedTest do
 
       # Step 3: the Gateway, with an install command for a pre-created Gateway
       assert has_element?(view, "#getting-started-remote-step-2", "Install a Gateway")
-      assert has_element?(view, "#getting-started-gateway-debian-install", "apt install -y firezone-gateway")
+
+      assert has_element?(
+               view,
+               "#getting-started-gateway-debian-install",
+               "apt install -y firezone-gateway"
+             )
 
       assert has_element?(
                view,
@@ -541,6 +623,7 @@ defmodule PortalWeb.GettingStartedTest do
              )
 
       assert has_element?(view, "#getting-started-gateway-debian-token")
+
       assert %{getting_started_resource_id: resource_id, getting_started_gateway_id: gateway_id} =
                preferences(actor)
 
@@ -607,7 +690,11 @@ defmodule PortalWeb.GettingStartedTest do
       assert getting_started(actor) == :completed
     end
 
-    test "labels the kind of address as it is typed", %{conn: conn, account: account, actor: actor} do
+    test "labels the kind of address as it is typed", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       client_fixture(account: account, actor: actor) |> online()
       view = open_remote(conn, account, actor)
 
@@ -648,7 +735,9 @@ defmodule PortalWeb.GettingStartedTest do
       submit_address(view, "10.0.1.20")
 
       resource = Portal.Repo.get_by!(Portal.Resource, account_id: account.id, name: "10.0.1.20")
-      assert Portal.Repo.get_by!(Portal.Site, account_id: account.id, id: resource.site_id).name == "Default Site"
+
+      assert Portal.Repo.get_by!(Portal.Site, account_id: account.id, id: resource.site_id).name ==
+               "Default Site"
     end
 
     test "reopening reuses the Gateway it created instead of making another", %{
@@ -687,7 +776,11 @@ defmodule PortalWeb.GettingStartedTest do
 
       assert {:error, {:redirect, %{to: to}}} = submit_address(view, "wiki.example.internal")
       assert to == PortalWeb.Reauthentication.sign_in_path(account, ~p"/#{account}/sites")
-      refute Portal.Repo.get_by(Portal.Resource, account_id: account.id, name: "wiki.example.internal")
+
+      refute Portal.Repo.get_by(Portal.Resource,
+               account_id: account.id,
+               name: "wiki.example.internal"
+             )
     end
 
     test "asks an old session to sign in again before making a Gateway token", %{
@@ -742,7 +835,12 @@ defmodule PortalWeb.GettingStartedTest do
       assert gateway_count(account) == count
     end
 
-    test "suggests a host to reach in a network", %{conn: conn, account: account, actor: actor, site: site} do
+    test "suggests a host to reach in a network", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      site: site
+    } do
       client_fixture(account: account, actor: actor) |> online()
       gateway_fixture(account: account, site: site) |> online()
       view = open_remote(conn, account, actor)
@@ -750,11 +848,21 @@ defmodule PortalWeb.GettingStartedTest do
       submit_address(view, "10.0.0.0/16")
       continue(view)
 
-      assert has_element?(view, "#getting-started-remote-step-3", "Reach something in 10.0.0.0/16")
+      assert has_element?(
+               view,
+               "#getting-started-remote-step-3",
+               "Reach something in 10.0.0.0/16"
+             )
+
       assert has_element?(view, "#getting-started-try", "ping 10.0.0.1")
     end
 
-    test "has no command to suggest for a wildcard name", %{conn: conn, account: account, actor: actor, site: site} do
+    test "has no command to suggest for a wildcard name", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      site: site
+    } do
       client_fixture(account: account, actor: actor) |> online()
       gateway_fixture(account: account, site: site) |> online()
       view = open_remote(conn, account, actor)
@@ -762,7 +870,12 @@ defmodule PortalWeb.GettingStartedTest do
       submit_address(view, "*.example.internal")
       continue(view)
 
-      assert has_element?(view, "#getting-started-remote-step-3", "Reach a host in *.example.internal")
+      assert has_element?(
+               view,
+               "#getting-started-remote-step-3",
+               "Reach a host in *.example.internal"
+             )
+
       refute has_element?(view, "#getting-started-try")
     end
 
@@ -773,7 +886,12 @@ defmodule PortalWeb.GettingStartedTest do
 
       view |> element("#getting-started-back", "Back") |> render_click()
 
-      assert has_element?(view, "#getting-started-status-resource", "wiki.example.internal was added")
+      assert has_element?(
+               view,
+               "#getting-started-status-resource",
+               "wiki.example.internal was added"
+             )
+
       refute has_element?(view, "#getting-started-address-form")
       refute has_element?(view, "#getting-started-continue[disabled]")
     end
@@ -785,7 +903,11 @@ defmodule PortalWeb.GettingStartedTest do
       %{actor: actor}
     end
 
-    test "is offered on the first step in place of back", %{conn: conn, account: account, actor: actor} do
+    test "is offered on the first step in place of back", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       view = open_sites(conn, account, actor)
       view |> element("#open-getting-started") |> render_click()
 
@@ -842,21 +964,37 @@ defmodule PortalWeb.GettingStartedTest do
     end
 
     for {user_agent, tab, download} <- [
-          {"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)", "macos", "firezone-client-macos/latest"},
-          {"Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "windows", "firezone-client-gui-windows/latest/x86_64"},
-          {"Mozilla/5.0 (X11; Linux x86_64)", "linux", "firezone-client-gui-linux/latest/x86_64.deb"}
+          {"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)", "macos",
+           "firezone-client-macos/latest"},
+          {"Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "windows",
+           "firezone-client-gui-windows/latest/x86_64"},
+          {"Mozilla/5.0 (X11; Linux x86_64)", "linux",
+           "firezone-client-gui-linux/latest/x86_64.deb"}
         ] do
-      test "starts on the #{tab} steps for a #{tab} browser", %{conn: conn, account: account, actor: actor} do
+      test "starts on the #{tab} steps for a #{tab} browser", %{
+        conn: conn,
+        account: account,
+        actor: actor
+      } do
         view = open_with_user_agent(conn, account, actor, unquote(user_agent))
 
-        assert has_element?(view, ~s(#getting-started-client-tabs-#{unquote(tab)}[aria-selected="true"]))
-        assert has_element?(view, ~s(#getting-started-client-#{unquote(tab)} a[href*="#{unquote(download)}"]))
+        assert has_element?(
+                 view,
+                 ~s(#getting-started-client-tabs-#{unquote(tab)}[aria-selected="true"])
+               )
+
+        assert has_element?(
+                 view,
+                 ~s(#getting-started-client-#{unquote(tab)} a[href*="#{unquote(download)}"])
+               )
+
         assert has_element?(view, "#getting-started-client-#{unquote(tab)}", account.slug)
       end
     end
 
     test "switches platform", %{conn: conn, account: account, actor: actor} do
-      view = open_with_user_agent(conn, account, actor, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")
+      view =
+        open_with_user_agent(conn, account, actor, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")
 
       view |> element("#getting-started-client-tabs-linux") |> render_click()
 
@@ -864,23 +1002,33 @@ defmodule PortalWeb.GettingStartedTest do
       refute has_element?(view, "#getting-started-client-macos")
     end
 
-    test "tells the Client where this deployment is", %{conn: conn, account: account, actor: actor} do
+    test "tells the Client where this deployment is", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       Portal.Config.put_env_override(:web_external_url, "https://eu.app.firezone.dev/")
       Portal.Config.put_env_override(:api_url_override, nil)
       Portal.Config.put_env_override(:api_external_url, "https://eu.api.firezone.dev/")
 
-      view = open_with_user_agent(conn, account, actor, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")
+      view =
+        open_with_user_agent(conn, account, actor, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")
 
       assert has_element?(view, "#getting-started-client-urls", "https://eu.app.firezone.dev/")
       assert has_element?(view, "#getting-started-client-urls", "https://eu.api.firezone.dev/")
     end
 
-    test "skips the settings step for the default URLs", %{conn: conn, account: account, actor: actor} do
+    test "skips the settings step for the default URLs", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       Portal.Config.put_env_override(:web_external_url, "https://app.firezone.dev/")
       Portal.Config.put_env_override(:api_url_override, nil)
       Portal.Config.put_env_override(:api_external_url, "https://api.firezone.dev/")
 
-      view = open_with_user_agent(conn, account, actor, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")
+      view =
+        open_with_user_agent(conn, account, actor, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")
 
       assert has_element?(view, "#getting-started-client-macos")
       refute has_element?(view, "#getting-started-client-urls")

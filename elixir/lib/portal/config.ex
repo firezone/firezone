@@ -35,8 +35,11 @@ defmodule Portal.Config do
   def fetch_azure_settings!(env \\ System.get_env()) do
     endpoints =
       case env_var_to_config!(Definitions, :azure_app_configuration_endpoint, env) do
-        [_ | _] = endpoints -> endpoints
-        _unset -> raise "AZURE_APP_CONFIGURATION_ENDPOINT must be set when CONFIG_ADAPTER is azure"
+        [_ | _] = endpoints ->
+          endpoints
+
+        _unset ->
+          raise "AZURE_APP_CONFIGURATION_ENDPOINT must be set when CONFIG_ADAPTER is azure"
       end
 
     settings =
@@ -57,7 +60,11 @@ defmodule Portal.Config do
     exception ->
       with path when is_binary(path) <- cache_path,
            {:ok, settings} <- Azure.read_cache(path) do
-        IO.puts(:stderr, "App Configuration unavailable, booting from #{path}: " <> Exception.message(exception))
+        IO.puts(
+          :stderr,
+          "App Configuration unavailable, booting from #{path}: " <> Exception.message(exception)
+        )
+
         settings
       else
         _ -> reraise exception, __STACKTRACE__
@@ -71,7 +78,8 @@ defmodule Portal.Config do
       IO.puts(:stderr, "Could not write #{path}: " <> Exception.message(exception))
   end
 
-  defp azure_values(settings), do: Map.new(settings, fn {key, %{value: value}} -> {key, value} end)
+  defp azure_values(settings),
+    do: Map.new(settings, fn {key, %{value: value}} -> {key, value} end)
 
   defp azure_settings!(env) do
     case :persistent_term.get(@azure_settings_key, nil) do

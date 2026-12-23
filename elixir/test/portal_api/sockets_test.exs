@@ -5,6 +5,35 @@ defmodule PortalAPI.SocketsTest do
 
   alias PortalAPI.Sockets
 
+  describe "protocol_version/1" do
+    test "is the version in the path of every socket" do
+      for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),
+          [_kind | version] = String.split(path, "/") do
+        expected =
+          case version do
+            [] -> 1
+            ["v" <> number] -> String.to_integer(number)
+          end
+
+        assert Sockets.protocol_version(socket) == expected, "/#{path}"
+      end
+    end
+
+    test "is above every client and gateway version for the unshipped device socket" do
+      versions =
+        for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),
+            [kind | _version] = String.split(path, "/"),
+            kind in ["client", "gateway"],
+            do: Sockets.protocol_version(socket)
+
+      assert Sockets.protocol_version(PortalAPI.Device.V6.Channel) > Enum.max(versions)
+    end
+
+    test "is 1 for an unversioned module" do
+      assert Sockets.protocol_version(PortalAPI.Client.Channel) == 1
+    end
+  end
+
   describe "extract_token/2" do
     test "returns token from x-authorization header with Bearer prefix" do
       params = %{}

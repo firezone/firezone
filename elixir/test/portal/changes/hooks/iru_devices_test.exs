@@ -42,7 +42,9 @@ defmodule Portal.Changes.Hooks.IruDevicesTest do
     }
   end
 
-  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{provider: provider} do
+  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{
+    provider: provider
+  } do
     row = iru_device_fixture(provider: provider, filevault_enabled: true)
     later = DateTime.add(DateTime.utc_now(), 3600)
 
@@ -55,6 +57,11 @@ defmodule Portal.Changes.Hooks.IruDevicesTest do
 
     assert :ok == on_delete(11, wal(row))
 
-    assert_receive %Change{op: :delete, lsn: 11, old_struct: %Iru.Device{iru_id: "mdm-1"}, struct: nil}
+    assert_receive %Change{
+      op: :delete,
+      lsn: 11,
+      old_struct: %Iru.Device{iru_id: "mdm-1"},
+      struct: nil
+    }
   end
 end

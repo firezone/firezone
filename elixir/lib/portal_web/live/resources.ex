@@ -34,7 +34,9 @@ defmodule PortalWeb.Resources do
       socket
       |> assign(stale: false)
       |> assign(page_title: "Resources")
-      |> assign_async(:resources_count, fn -> {:ok, %{resources_count: Database.count_resources(subject)}} end)
+      |> assign_async(:resources_count, fn ->
+        {:ok, %{resources_count: Database.count_resources(subject)}}
+      end)
       |> assign(
         selected_resource: nil,
         selected_resource_pool_member_ids: [],
@@ -157,7 +159,8 @@ defmodule PortalWeb.Resources do
     socket = LiveTable.handle_live_tables_params(socket, params, uri)
 
     # The site only labels the filter notice, so the static render goes without it.
-    filter_site = if connected?(socket), do: filter_site_from_params(params, socket.assigns.subject)
+    filter_site =
+      if connected?(socket), do: filter_site_from_params(params, socket.assigns.subject)
 
     {:noreply,
      socket
@@ -166,7 +169,10 @@ defmodule PortalWeb.Resources do
   end
 
   defp stale_event?(event, %{resource_form: %{form: nil}}) when event in @form_events, do: true
-  defp stale_event?(event, %{selected_resource: nil}) when event in @selected_resource_events, do: true
+
+  defp stale_event?(event, %{selected_resource: nil}) when event in @selected_resource_events,
+    do: true
+
   defp stale_event?(_event, _assigns), do: false
 
   defp resource_state_assigns(socket, overrides \\ []) do
@@ -340,7 +346,9 @@ defmodule PortalWeb.Resources do
     {:noreply,
      socket
      |> put_flash(:error, message)
-     |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources"))}
+     |> push_patch(
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources")
+     )}
   end
 
   defp resources_index_path(socket),
@@ -353,7 +361,11 @@ defmodule PortalWeb.Resources do
     do: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources/#{resource_id}")
 
   defp edit_resource_path(socket, resource_id),
-    do: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources/#{resource_id}/edit")
+    do:
+      LiveTable.live_table_path(
+        socket,
+        ~p"/#{socket.assigns.account}/resources/#{resource_id}/edit"
+      )
 
   defp cancel_resource_form_path(socket) do
     case socket.assigns.resource_panel.view do
@@ -411,7 +423,9 @@ defmodule PortalWeb.Resources do
         </:action>
         <:stats>
           <.async_result :let={count} assign={@resources_count}>
-            <:loading><Core.badge type="primary">Loading...</Core.badge></:loading>
+            <:loading>
+              <Core.badge type="primary">Loading...</Core.badge>
+            </:loading>
             <Core.dual_badge type="primary">
               <:left>{count}</:left>
               <:right>Total</:right>
@@ -494,7 +508,10 @@ defmodule PortalWeb.Resources do
               </td>
               <td class="px-4 py-3 text-body text-xs">Internet</td>
               <td class="px-4 py-3">
-                <ResourceComponents.resource_status_badge resource={@internet_resource} online_site_ids={@online_site_ids} />
+                <ResourceComponents.resource_status_badge
+                  resource={@internet_resource}
+                  online_site_ids={@online_site_ids}
+                />
               </td>
             </tr>
           </:prepend_rows>
@@ -658,7 +675,10 @@ defmodule PortalWeb.Resources do
       do: LiveTable.handle_live_table_event(event, params, socket)
 
   def handle_event("close_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources")
+     )}
   end
 
   def handle_event("open_new_form", _params, socket) do
@@ -694,7 +714,13 @@ defmodule PortalWeb.Resources do
         %{"tab" => tab},
         %{assigns: %{selected_resource: %Resource{} = resource}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources/#{resource}", tab: tab))}
+    {:noreply,
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources/#{resource}",
+           tab: tab
+         )
+     )}
   end
 
   def handle_event(
@@ -712,7 +738,13 @@ defmodule PortalWeb.Resources do
       ) do
     {:noreply,
      push_patch(socket,
-       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources/#{resource.id}", tab: "authorizations", page: page)
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/resources/#{resource.id}",
+           tab: "authorizations",
+           page: page
+         )
      )}
   end
 
@@ -777,7 +809,13 @@ defmodule PortalWeb.Resources do
           {:noreply,
            socket
            |> LiveTable.reload_live_table!("resources")
-           |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources/#{resource.id}"))}
+           |> push_patch(
+             to:
+               LiveTable.live_table_path(
+                 socket,
+                 ~p"/#{socket.assigns.account}/resources/#{resource.id}"
+               )
+           )}
 
         {:error, changeset} ->
           changeset = Map.put(changeset, :action, :validate)
@@ -799,7 +837,13 @@ defmodule PortalWeb.Resources do
           {:noreply,
            socket
            |> LiveTable.reload_live_table!("resources")
-           |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources/#{updated_resource.id}"))}
+           |> push_patch(
+             to:
+               LiveTable.live_table_path(
+                 socket,
+                 ~p"/#{socket.assigns.account}/resources/#{updated_resource.id}"
+               )
+           )}
 
         {:error, changeset} ->
           changeset = Map.put(changeset, :action, :validate)
@@ -815,7 +859,10 @@ defmodule PortalWeb.Resources do
 
   def handle_event("handle_keydown", %{"key" => "Escape"}, socket)
       when not is_nil(socket.assigns.selected_resource) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket) do
@@ -1054,10 +1101,16 @@ defmodule PortalWeb.Resources do
 
     cond do
       days == [] or on == "" or off == "" ->
-        {:noreply, merge_state(socket, :resource_grant, tod_pending_error: "Must choose day, on-time, and off-time")}
+        {:noreply,
+         merge_state(socket, :resource_grant,
+           tod_pending_error: "Must choose day, on-time, and off-time"
+         )}
 
       not valid_tod_range?(on, off) ->
-        {:noreply, merge_state(socket, :resource_grant, tod_pending_error: "End time must be after start time")}
+        {:noreply,
+         merge_state(socket, :resource_grant,
+           tod_pending_error: "End time must be after start time"
+         )}
 
       true ->
         {:noreply,
@@ -1228,7 +1281,9 @@ defmodule PortalWeb.Resources do
          socket
          |> put_flash(:success, "Resource \"#{resource.name}\" was deleted.")
          |> LiveTable.reload_live_table!("resources")
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources"))}
+         |> push_patch(
+           to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/resources")
+         )}
 
       {:error, _} ->
         {:noreply,
@@ -1349,7 +1404,8 @@ defmodule PortalWeb.Resources do
     form = socket.assigns.resource_form
 
     if form.device_search_results && key == device_search_key(form) do
-      results = merge_device_search_refill(form.device_search_results, fresh, form.selected_devices)
+      results =
+        merge_device_search_refill(form.device_search_results, fresh, form.selected_devices)
 
       # Devices added while the top-up was running may have used up the reserve again.
       socket
@@ -1393,14 +1449,21 @@ defmodule PortalWeb.Resources do
       length(results.reserve) <= @device_search_refill_threshold and
         results.total > shown_through + length(results.reserve)
 
-    if not form.device_search_refilling? and (low_reserve? or (results.devices == [] and results.total > 0)) do
+    if not form.device_search_refilling? and
+         (low_reserve? or (results.devices == [] and results.total > 0)) do
       key = device_search_key(form)
       subject = socket.assigns.subject
 
       socket
       |> merge_state(:resource_form, device_search_refilling?: true)
       |> start_async(:device_search_refill, fn ->
-        {key, Database.search_devices(form.device_search, subject, form.selected_devices, device_search_opts(form))}
+        {key,
+         Database.search_devices(
+           form.device_search,
+           subject,
+           form.selected_devices,
+           device_search_opts(form)
+         )}
       end)
     else
       socket
@@ -1408,8 +1471,9 @@ defmodule PortalWeb.Resources do
   end
 
   # The results were closed (or the search cleared) while the refill was running.
-  defp merge_device_search_refill(results, fresh, _selected) when is_nil(results) or is_nil(fresh),
-    do: results
+  defp merge_device_search_refill(results, fresh, _selected)
+       when is_nil(results) or is_nil(fresh),
+       do: results
 
   # The page shifted (e.g. its last device was added), so show the fresh results as they are.
   defp merge_device_search_refill(%{page: page}, %{page: fresh_page} = fresh, _selected)
@@ -1460,21 +1524,37 @@ defmodule PortalWeb.Resources do
       # drop any search still in flight: typing then never queues up behind stale searches.
       socket
       |> cancel_async(:device_search)
-      |> merge_state(:resource_form, device_search_loading?: true, device_search_refilling?: false)
+      |> merge_state(:resource_form,
+        device_search_loading?: true,
+        device_search_refilling?: false
+      )
       |> start_async(:device_search, fn ->
-        Database.search_devices(form.device_search, subject, form.selected_devices, device_search_opts(form, opts))
+        Database.search_devices(
+          form.device_search,
+          subject,
+          form.selected_devices,
+          device_search_opts(form, opts)
+        )
       end)
     end
   end
 
   # Devices may have been added from the previous results while this search was running.
-  defp without_selected_devices(%{devices: devices, reserve: reserve, total: total} = results, selected) do
+  defp without_selected_devices(
+         %{devices: devices, reserve: reserve, total: total} = results,
+         selected
+       ) do
     selected_ids = MapSet.new(selected, & &1.id)
     keep? = &(not MapSet.member?(selected_ids, &1.id))
     {devices, dropped} = Enum.split_with(devices, keep?)
     {reserve, dropped_reserve} = Enum.split_with(reserve, keep?)
 
-    %{results | devices: devices, reserve: reserve, total: total - length(dropped) - length(dropped_reserve)}
+    %{
+      results
+      | devices: devices,
+        reserve: reserve,
+        total: total - length(dropped) - length(dropped_reserve)
+    }
   end
 
   defp without_selected_devices(results, _selected), do: results
@@ -1528,7 +1608,8 @@ defmodule PortalWeb.Resources do
       resource_form_device_search: assigns.resource_form.device_search,
       resource_form_device_search_results: assigns.resource_form.device_search_results,
       resource_form_device_search_online_only: assigns.resource_form.device_search_online_only?,
-      resource_form_device_search_recently_seen: assigns.resource_form.device_search_recently_seen?,
+      resource_form_device_search_recently_seen:
+        assigns.resource_form.device_search_recently_seen?,
       resource_form_device_search_loading: assigns.resource_form.device_search_loading?,
       filter_ports: resource_filter_ports(assigns.resource_form.form),
       filter_errors: resource_filter_errors(assigns.resource_form.form)
@@ -1616,7 +1697,9 @@ defmodule PortalWeb.Resources do
     @update_fields ~w[address address_description name type device_membership_criteria ip_stack site_id]a
 
     defdelegate get_device(device_id, subject), to: Components.Database
-    defdelegate search_devices(search_term, subject, selected_devices, opts), to: Components.Database
+
+    defdelegate search_devices(search_term, subject, selected_devices, opts),
+      to: Components.Database
 
     def all_sites(subject) do
       from(s in Site, as: :sites)
@@ -1690,7 +1773,10 @@ defmodule PortalWeb.Resources do
     end
 
     # The form's "Members" choice and the picked devices become the membership criteria.
-    defp normalize_pool_attrs(%{"type" => "device_pool", "members" => "own_devices"} = attrs, _ids) do
+    defp normalize_pool_attrs(
+           %{"type" => "device_pool", "members" => "own_devices"} = attrs,
+           _ids
+         ) do
       put_criteria(attrs, Resource.DeviceMembershipCriteria.own_devices())
     end
 
@@ -1698,21 +1784,34 @@ defmodule PortalWeb.Resources do
       put_criteria(attrs, Resource.DeviceMembershipCriteria.devices(ids))
     end
 
-    defp normalize_pool_attrs(%{"type" => "device_pool", "members" => "all_devices"} = attrs, _ids) do
+    defp normalize_pool_attrs(
+           %{"type" => "device_pool", "members" => "all_devices"} = attrs,
+           _ids
+         ) do
       put_criteria(attrs, Resource.DeviceMembershipCriteria.all_devices())
     end
 
-    defp normalize_pool_attrs(%{"type" => "device_pool", "members" => "actor_group"} = attrs, _ids) do
+    defp normalize_pool_attrs(
+           %{"type" => "device_pool", "members" => "actor_group"} = attrs,
+           _ids
+         ) do
       case Ecto.UUID.cast(attrs["group_id"]) do
-        {:ok, group_id} -> put_criteria(attrs, Resource.DeviceMembershipCriteria.actor_group(group_id))
-        :error -> Map.put(attrs, "device_membership_criteria", nil)
+        {:ok, group_id} ->
+          put_criteria(attrs, Resource.DeviceMembershipCriteria.actor_group(group_id))
+
+        :error ->
+          Map.put(attrs, "device_membership_criteria", nil)
       end
     end
 
     defp normalize_pool_attrs(attrs, _device_ids), do: attrs
 
     defp put_criteria(attrs, criteria) do
-      Map.put(attrs, "device_membership_criteria", Resource.DeviceMembershipCriteria.to_map(criteria))
+      Map.put(
+        attrs,
+        "device_membership_criteria",
+        Resource.DeviceMembershipCriteria.to_map(criteria)
+      )
     end
 
     def update_resource(resource, attrs, selected_devices, subject) do
@@ -1832,13 +1931,19 @@ defmodule PortalWeb.Resources do
     # Counts with the same rule the portal authorizes by, so the badge and the pool agree.
     def pool_counts(subject, group_id) do
       counts = %{
-        own_devices: count_criteria_devices(Resource.DeviceMembershipCriteria.own_devices(), subject),
-        all_devices: count_criteria_devices(Resource.DeviceMembershipCriteria.all_devices(), subject)
+        own_devices:
+          count_criteria_devices(Resource.DeviceMembershipCriteria.own_devices(), subject),
+        all_devices:
+          count_criteria_devices(Resource.DeviceMembershipCriteria.all_devices(), subject)
       }
 
       case Ecto.UUID.cast(group_id) do
         {:ok, id} ->
-          Map.put(counts, :actor_group, count_criteria_devices(Resource.DeviceMembershipCriteria.actor_group(id), subject))
+          Map.put(
+            counts,
+            :actor_group,
+            count_criteria_devices(Resource.DeviceMembershipCriteria.actor_group(id), subject)
+          )
 
         :error ->
           counts
@@ -1942,7 +2047,13 @@ defmodule PortalWeb.Resources do
         as: :receiving_devices
       )
       |> select(
-        [policy_authorizations: pa, groups: g, actors: a, initiating_devices: id, receiving_devices: rd],
+        [
+          policy_authorizations: pa,
+          groups: g,
+          actors: a,
+          initiating_devices: id,
+          receiving_devices: rd
+        ],
         %{
           authorization: pa,
           group: g,
@@ -1985,7 +2096,10 @@ defmodule PortalWeb.Resources do
     def insert_policy(attrs, subject) do
       changeset =
         %Portal.Policy{}
-        |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
+        |> cast(
+          attrs,
+          ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a
+        )
         |> validate_required(~w[group_id resource_id]a)
         |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
         |> Portal.Policy.changeset()
@@ -2009,7 +2123,8 @@ defmodule PortalWeb.Resources do
     end
 
     def disable_policy_for_group(resource, group_id, subject) do
-      with %Policy{} = policy <- fetch_policy_for_group(resource, group_id, subject, state: :enabled) do
+      with %Policy{} = policy <-
+             fetch_policy_for_group(resource, group_id, subject, state: :enabled) do
         set_policy_is_disabled(policy, subject, true)
       end
     end

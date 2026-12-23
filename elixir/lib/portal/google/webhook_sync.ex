@@ -195,7 +195,8 @@ defmodule Portal.Google.WebhookSync do
         :ok
 
       identity ->
-        {deleted, _} = Database.delete_unsynced_org_unit_memberships(directory, identity, synced_at)
+        {deleted, _} =
+          Database.delete_unsynced_org_unit_memberships(directory, identity, synced_at)
 
         Logger.debug("Resynced org unit memberships from Google user notification",
           google_directory_id: directory.id,

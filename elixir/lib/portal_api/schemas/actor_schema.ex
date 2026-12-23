@@ -6,7 +6,8 @@ defmodule PortalAPI.Schemas.Actor do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Actor, internal: [
+             for: Portal.Actor,
+             internal: [
                :account_id,
                :avatar_etag,
                :avatar_identity_id,

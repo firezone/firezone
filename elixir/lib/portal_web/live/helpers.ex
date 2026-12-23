@@ -21,7 +21,9 @@ defmodule PortalWeb.Live.Helpers do
   @spec drop_stale_events(Phoenix.LiveView.Socket.t(), (String.t(), map() -> boolean())) ::
           Phoenix.LiveView.Socket.t()
   def drop_stale_events(socket, stale?) do
-    Phoenix.LiveView.attach_hook(socket, :drop_stale_events, :handle_event, fn event, _params, socket ->
+    Phoenix.LiveView.attach_hook(socket, :drop_stale_events, :handle_event, fn event,
+                                                                               _params,
+                                                                               socket ->
       if stale?.(event, socket.assigns) do
         {:halt, socket}
       else
@@ -31,7 +33,10 @@ defmodule PortalWeb.Live.Helpers do
   end
 
   defp message_tag(message) when is_struct(message), do: message.__struct__
-  defp message_tag(message) when is_tuple(message) and tuple_size(message) > 0, do: elem(message, 0)
+
+  defp message_tag(message) when is_tuple(message) and tuple_size(message) > 0,
+    do: elem(message, 0)
+
   defp message_tag(message) when is_atom(message), do: message
   defp message_tag(_message), do: :unknown
 end

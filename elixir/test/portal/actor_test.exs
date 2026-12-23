@@ -342,7 +342,12 @@ defmodule Portal.ActorTest do
       account = account_fixture()
 
       assert {:error, changeset} =
-               %Actor{account_id: account.id, type: :legacy_gateway, name: "Gateways", email: "g@example.com"}
+               %Actor{
+                 account_id: account.id,
+                 type: :legacy_gateway,
+                 name: "Gateways",
+                 email: "g@example.com"
+               }
                |> change()
                |> Actor.changeset()
                |> Repo.insert()

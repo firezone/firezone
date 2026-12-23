@@ -68,12 +68,18 @@ defmodule PortalWeb.ResourcesTest do
       assert html =~ "Notice Site"
     end
 
-    test "loads the table only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the table only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       resource_fixture(account: account)
 
       conn = authorize_conn(conn, actor)
 
-      static = conn |> get(~p"/#{account}/resources") |> html_response(200) |> Floki.parse_document!()
+      static =
+        conn |> get(~p"/#{account}/resources") |> html_response(200) |> Floki.parse_document!()
+
       assert [_] = Floki.find(static, "#resources-skeleton")
       assert Floki.find(static, "#resources-rows tr") == []
 
@@ -220,6 +226,7 @@ defmodule PortalWeb.ResourcesTest do
         )
 
       actor = admin_actor_fixture(account: account)
+
       _internet_resource =
         internet_resource_fixture(account: account, name: "Starter Hidden Internet Resource")
 
@@ -530,14 +537,30 @@ defmodule PortalWeb.ResourcesTest do
       html = render_click(lv, "add_device", %{"device_id" => device.id})
       assert html =~ "No devices found"
       assert has_element?(lv, "input[name='device_search'][value='Workstation']")
-      assert has_element?(lv, "button[phx-click='remove_device'][phx-value-device_id='#{device.id}']")
-      refute has_element?(lv, "button[phx-click='add_device'][phx-value-device_id='#{device.id}']")
+
+      assert has_element?(
+               lv,
+               "button[phx-click='remove_device'][phx-value-device_id='#{device.id}']"
+             )
+
+      refute has_element?(
+               lv,
+               "button[phx-click='add_device'][phx-value-device_id='#{device.id}']"
+             )
 
       # Removing it puts it back into the results for the same search.
       render_click(lv, "remove_device", %{"device_id" => device.id})
       render_async(lv)
-      refute has_element?(lv, "button[phx-click='remove_device'][phx-value-device_id='#{device.id}']")
-      assert has_element?(lv, "button[phx-click='add_device'][phx-value-device_id='#{device.id}']")
+
+      refute has_element?(
+               lv,
+               "button[phx-click='remove_device'][phx-value-device_id='#{device.id}']"
+             )
+
+      assert has_element?(
+               lv,
+               "button[phx-click='add_device'][phx-value-device_id='#{device.id}']"
+             )
 
       # Device details live in a popover on the info icon rather than the whole card.
       assert has_element?(lv, "[role='tooltip'] dd", device.id)
@@ -557,7 +580,9 @@ defmodule PortalWeb.ResourcesTest do
       online_device = client_fixture(account: account, actor: actor, name: "Bulk Online")
       :ok = Portal.Presence.Devices.Account.track(online_device)
 
-      assert %{devices: devices, total: 11, page: 1} = Database.search_devices("Bulk", subject, [])
+      assert %{devices: devices, total: 11, page: 1} =
+               Database.search_devices("Bulk", subject, [])
+
       assert length(devices) == 10
       assert [%{id: id, online?: true} | _] = devices
       assert id == online_device.id
@@ -609,10 +634,15 @@ defmodule PortalWeb.ResourcesTest do
       assert first |> Enum.concat(second) |> Enum.concat(third) |> Enum.uniq() |> length() == 25
 
       # A page past the end falls back to the last page.
-      assert %{page: 3, total: 25, devices: last_page} = Database.search_devices("Paged", subject, [], page: 99)
+      assert %{page: 3, total: 25, devices: last_page} =
+               Database.search_devices("Paged", subject, [], page: 99)
+
       assert Enum.map(last_page, & &1.id) == third
       assert %{page: 1} = Database.search_devices("Paged", subject, [], page: 0)
-      assert %{page: 1, total: 0, devices: []} = Database.search_devices("Nope", subject, [], page: 2)
+
+      assert %{page: 1, total: 0, devices: []} =
+               Database.search_devices("Nope", subject, [], page: 2)
+
       assert Database.search_devices("", subject, []) == nil
     end
 
@@ -631,7 +661,9 @@ defmodule PortalWeb.ResourcesTest do
 
       own = client_fixture(account: account, actor: actor, name: "Isolated Own")
 
-      assert %{devices: [%{id: id}], reserve: [], total: 1} = Database.search_devices("Isolated", subject, [])
+      assert %{devices: [%{id: id}], reserve: [], total: 1} =
+               Database.search_devices("Isolated", subject, [])
+
       assert id == own.id
     end
 
@@ -643,7 +675,10 @@ defmodule PortalWeb.ResourcesTest do
       assert %{devices: [], total: 0} = Database.search_devices("Picker Gateway", subject, [])
     end
 
-    test "device picker search filters by online and recently seen", %{account: account, actor: actor} do
+    test "device picker search filters by online and recently seen", %{
+      account: account,
+      actor: actor
+    } do
       subject = admin_subject_fixture(account: account, actor: actor)
 
       online = client_fixture(account: account, actor: actor, name: "Filter Online")
@@ -656,7 +691,10 @@ defmodule PortalWeb.ResourcesTest do
       set_last_seen_at(stale, DateTime.add(DateTime.utc_now(), -45, :day))
 
       ids = fn search, opts ->
-        search |> Database.search_devices(subject, [], opts) |> Map.fetch!(:devices) |> Enum.map(& &1.id)
+        search
+        |> Database.search_devices(subject, [], opts)
+        |> Map.fetch!(:devices)
+        |> Enum.map(& &1.id)
       end
 
       assert ids.("Filter", online_only: true) == [online.id]
@@ -708,7 +746,12 @@ defmodule PortalWeb.ResourcesTest do
       assert has_element?(lv, "button[aria-label='Next page'][disabled]")
 
       # Adding and removing a device keeps the current page and search.
-      on_page = Enum.find(devices, &has_element?(lv, "button[phx-click='add_device'][phx-value-device_id='#{&1.id}']"))
+      on_page =
+        Enum.find(
+          devices,
+          &has_element?(lv, "button[phx-click='add_device'][phx-value-device_id='#{&1.id}']")
+        )
+
       render_click(lv, "add_device", %{"device_id" => on_page.id})
       assert render(lv) =~ "11–14 of 14"
 
@@ -719,15 +762,27 @@ defmodule PortalWeb.ResourcesTest do
 
       # Toggling a filter returns to the first page.
       html =
-        click_and_await(lv, "button[phx-click='toggle_device_search_filter'][phx-value-filter='online_only']")
+        click_and_await(
+          lv,
+          "button[phx-click='toggle_device_search_filter'][phx-value-filter='online_only']"
+        )
 
       assert result_count(lv) == 1
       assert html =~ online.name
       refute has_element?(lv, "button[aria-label='Next page']")
 
-      assert has_element?(lv, "button[role='switch'][phx-value-filter='online_only'][aria-checked='true']")
+      assert has_element?(
+               lv,
+               "button[role='switch'][phx-value-filter='online_only'][aria-checked='true']"
+             )
+
       assert has_element?(lv, "button[phx-value-filter='online_only'] .ri-checkbox-fill")
-      assert has_element?(lv, "button[role='switch'][phx-value-filter='recently_seen'][aria-checked='false']")
+
+      assert has_element?(
+               lv,
+               "button[role='switch'][phx-value-filter='recently_seen'][aria-checked='false']"
+             )
+
       assert has_element?(lv, "button[phx-value-filter='recently_seen'] .ri-checkbox-blank-line")
     end
 
@@ -757,7 +812,11 @@ defmodule PortalWeb.ResourcesTest do
 
       assert result_count(lv) == 1
       refute has_element?(lv, "button[phx-click='add_device'][phx-value-device_id='#{late.id}']")
-      assert has_element?(lv, "button[phx-click='remove_device'][phx-value-device_id='#{device.id}']")
+
+      assert has_element?(
+               lv,
+               "button[phx-click='remove_device'][phx-value-device_id='#{device.id}']"
+             )
     end
 
     test "adding the last result on a page loads the previous page", %{
@@ -785,7 +844,10 @@ defmodule PortalWeb.ResourcesTest do
       assert html =~ "11–11 of 11"
 
       [last_on_page] =
-        Enum.filter(devices, &has_element?(lv, "button[phx-click='add_device'][phx-value-device_id='#{&1.id}']"))
+        Enum.filter(
+          devices,
+          &has_element?(lv, "button[phx-click='add_device'][phx-value-device_id='#{&1.id}']")
+        )
 
       render_click(lv, "add_device", %{"device_id" => last_on_page.id})
       render_async(lv)
@@ -1218,7 +1280,10 @@ defmodule PortalWeb.ResourcesTest do
       assert html =~ "Upgrade your plan to unlock policy conditions and device posture checks."
       assert length(Floki.find(Floki.parse_fragment!(html), "[data-locked-section]")) == 1
       assert [_, _] = String.split(html, "Upgrade to Unlock")
-      assert :binary.match(html, "Flow log reporting") < :binary.match(html, "data-locked-section")
+
+      assert :binary.match(html, "Flow log reporting") <
+               :binary.match(html, "data-locked-section")
+
       assert html =~ "Upgrade to Unlock"
       assert html =~ ~s(href="/#{account.slug}/settings/account")
       assert html =~ ~s(data-locked-section="policy-restrictions")
@@ -1565,7 +1630,10 @@ defmodule PortalWeb.ResourcesTest do
 
       resource = Repo.get_by!(Portal.Resource, account_id: account.id, name: "Laptops")
       assert resource.type == :device_pool
-      assert resource.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.own_devices()
+
+      assert resource.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.own_devices()
+
       assert is_nil(resource.address)
       assert is_nil(resource.site_id)
     end
@@ -1585,7 +1653,10 @@ defmodule PortalWeb.ResourcesTest do
         |> render_change()
 
       assert html =~ "Requires a recent Firezone client"
-      assert html =~ "https://www.firezone.dev/kb/concepts/resources?utm_source=product#device-pools"
+
+      assert html =~
+               "https://www.firezone.dev/kb/concepts/resources?utm_source=product#device-pools"
+
       assert html =~ "See supported versions"
 
       for {id, label, hint} <- [
@@ -1678,7 +1749,9 @@ defmodule PortalWeb.ResourcesTest do
       assert html =~ "created successfully"
 
       resource = Repo.get_by!(Portal.Resource, account_id: account.id, name: "Everything")
-      assert resource.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.all_devices()
+
+      assert resource.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.all_devices()
     end
 
     test "creates a group pool from the members choice and the picked group", %{
@@ -1715,7 +1788,8 @@ defmodule PortalWeb.ResourcesTest do
 
       assert html =~ "created successfully"
 
-      resource = Repo.get_by!(Portal.Resource, account_id: account.id, name: "Engineering laptops")
+      resource =
+        Repo.get_by!(Portal.Resource, account_id: account.id, name: "Engineering laptops")
 
       assert resource.device_membership_criteria ==
                Portal.Resource.DeviceMembershipCriteria.actor_group(group.id)
@@ -1742,9 +1816,15 @@ defmodule PortalWeb.ResourcesTest do
       refute Repo.get_by(Portal.Resource, account_id: account.id, name: "Nobody")
     end
 
-    test "edits a group pool with its group preselected", %{conn: conn, account: account, actor: actor} do
+    test "edits a group pool with its group preselected", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       group = group_fixture(account: account, name: "Engineering")
-      resource = actor_group_pool_resource_fixture(account: account, group: group, name: "Group pool")
+
+      resource =
+        actor_group_pool_resource_fixture(account: account, group: group, name: "Group pool")
 
       {:ok, lv, html} =
         conn
@@ -1763,7 +1843,9 @@ defmodule PortalWeb.ResourcesTest do
 
       updated = Repo.get_by!(Portal.Resource, account_id: account.id, id: resource.id)
       assert updated.name == "Renamed"
-      assert updated.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.actor_group(group.id)
+
+      assert updated.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.actor_group(group.id)
     end
 
     test "does not warn when only the devices a pool names change", %{
@@ -1863,7 +1945,10 @@ defmodule PortalWeb.ResourcesTest do
       updated = Repo.get_by!(Portal.Resource, account_id: account.id, id: resource.id)
       assert updated.name == "Own Devices"
       assert updated.type == :device_pool
-      assert updated.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.own_devices()
+
+      assert updated.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.own_devices()
+
       assert is_nil(updated.address)
     end
 
@@ -2254,7 +2339,10 @@ defmodule PortalWeb.ResourcesTest do
       actor: actor
     } do
       group = group_fixture(account: account, name: "Engineering")
-      resource = actor_group_pool_resource_fixture(account: account, group: group, name: "Group pool")
+
+      resource =
+        actor_group_pool_resource_fixture(account: account, group: group, name: "Group pool")
+
       conn = authorize_conn(conn, actor)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/resources")
@@ -2372,6 +2460,7 @@ defmodule PortalWeb.ResourcesTest do
                "#pool-member-#{device.id}-detail-dns-name-code",
                Portal.Device.fqdn(device)
              )
+
       assert html =~ "SERIAL-1234"
       assert has_element?(lv, ~s|a[href="/#{account.slug}/devices/#{device.id}"]|)
 
@@ -2541,6 +2630,7 @@ defmodule PortalWeb.ResourcesTest do
   defp site_select(html) do
     html |> Floki.parse_document!() |> Floki.find("#resource_site_id")
   end
+
   describe "live table filters across panel operations" do
     setup %{account: account} do
       site = site_fixture(account: account)
@@ -2679,7 +2769,8 @@ defmodule PortalWeb.ResourcesTest do
         policy = policy_fixture(account: account, group: group, resource: resource)
         ids = %{group_id: group.id}
 
-        {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/resources/#{resource}/edit")
+        {:ok, lv, _html} =
+          conn |> authorize_conn(actor) |> live(~p"/#{account}/resources/#{resource}/edit")
 
         render_click(lv, "close_panel")
         assert_patch(lv, ~p"/#{account}/resources")
@@ -2688,8 +2779,12 @@ defmodule PortalWeb.ResourcesTest do
         render_click(lv, unquote(event), params)
 
         assert render(lv) =~ resource.name
-        assert Repo.get_by(Resource, account_id: account.id, id: resource.id).name == resource.name
-        assert Repo.get_by(Policy, account_id: account.id, id: policy.id).is_disabled == policy.is_disabled
+
+        assert Repo.get_by(Resource, account_id: account.id, id: resource.id).name ==
+                 resource.name
+
+        assert Repo.get_by(Policy, account_id: account.id, id: policy.id).is_disabled ==
+                 policy.is_disabled
       end
     end
   end

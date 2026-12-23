@@ -96,6 +96,7 @@ defmodule Portal.Workers.PartitionLogTables do
     defp maintain_partitions(config, today) do
       parent = config.parent
       cutoff = Date.add(today, -config.retention_days)
+
       existing =
         partitions(parent, config.prefix)
         |> Enum.map(fn partition ->

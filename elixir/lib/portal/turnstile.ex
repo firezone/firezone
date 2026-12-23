@@ -22,8 +22,11 @@ defmodule Portal.Turnstile do
 
   defp key(name) do
     case config()[name] do
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      _other -> nil
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      _other ->
+        nil
     end
   end
 

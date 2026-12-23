@@ -6,8 +6,7 @@ defmodule PortalAPI.Schemas.IruPostureProvider do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Iru.PostureProvider,
-             internal: [:error_email_count]}
+             for: Portal.Iru.PostureProvider, internal: [:error_email_count]}
     OpenApiSpex.schema(%{
       title: "IruPostureProvider",
       description: "Iru (formerly Kandji) posture provider",
@@ -46,8 +45,8 @@ defmodule PortalAPI.Schemas.IruPostureProvider do
       ]
     })
 
-    def map(%Portal.Iru.PostureProvider{posture_provider: %{name: name}}, _map), do: %{type: "iru", name: name}
-
+    def map(%Portal.Iru.PostureProvider{posture_provider: %{name: name}}, _map),
+      do: %{type: "iru", name: name}
   end
 
   defmodule UpdateRequest do

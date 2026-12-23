@@ -31,7 +31,6 @@ pub use pipeline::install_meter_provider;
 
 const MIN_EXPORT_INTERVAL: Duration = Duration::from_secs(10);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
-const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 const IO_WINDOW: Duration = Duration::from_secs(1);
 
 /// Owns the thread exporting metrics to the portal.
@@ -51,13 +50,12 @@ pub struct ExporterHandle {
 }
 
 impl Exporter {
-    /// Spawns the export thread, which samples the process' memory usage and IO bottlenecks and exports nothing until [`Exporter::configure`] provides a token.
+    /// Spawns the export thread, which samples IO bottlenecks and exports nothing until [`Exporter::configure`] provides a token.
     pub fn spawn(socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Self {
         let (config, rx) = watch::channel(None);
         let (flush, flush_rx) = mpsc::unbounded_channel();
 
         let thread = async_runtime::spawn_thread("fz-metrics-export", move || async move {
-            tokio::spawn(sample_memory_usage());
             tokio::spawn(sample_io_windows());
             run(rx, flush_rx, socket_factory).await;
         });
@@ -345,19 +343,6 @@ async fn run(
                 tracing::debug!(%status, body = %String::from_utf8_lossy(response.body()), "Failed to export metrics");
             }
         }
-    }
-}
-
-async fn sample_memory_usage() {
-    let memory_usage = otel_instruments::process_memory_usage();
-
-    loop {
-        match process_memory::usage() {
-            Ok(bytes) => memory_usage.record(bytes, &[]),
-            Err(e) => tracing::debug!("Failed to read memory usage: {e:#}"),
-        }
-
-        tokio::time::sleep(MEMORY_SAMPLE_INTERVAL).await;
     }
 }
 

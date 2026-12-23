@@ -17,3 +17,17 @@ pub fn elevation_check() -> Result<bool> {
 pub fn install() -> Result<()> {
     bail!("not implemented")
 }
+
+#[expect(clippy::unused_async, reason = "Matches the Windows signature")]
+pub(crate) async fn start_downloaded_update() -> Option<std::process::Child> {
+    None
+}
+
+#[expect(clippy::unused_async, reason = "Matches the Windows signature")]
+pub(crate) async fn check_for_updates(
+    _: String,
+    _: tokio::sync::watch::Sender<Option<semver::Version>>,
+) {
+}
+
+pub fn enable_debug_update_check() {}

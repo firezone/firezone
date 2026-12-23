@@ -113,10 +113,17 @@ defmodule Portal.TrustAnchor do
     end
   end
 
-  defp validate_trust_anchor_limit(%Ecto.Changeset{data: %__MODULE__{} = data} = changeset, subject)
+  defp validate_trust_anchor_limit(
+         %Ecto.Changeset{data: %__MODULE__{} = data} = changeset,
+         subject
+       )
        when data.__meta__.state == :built do
     if Database.count_trust_anchors(subject) >= @max_trust_anchors do
-      add_error(changeset, :name, "an account may have at most #{@max_trust_anchors} trust anchors")
+      add_error(
+        changeset,
+        :name,
+        "an account may have at most #{@max_trust_anchors} trust anchors"
+      )
     else
       changeset
     end
@@ -124,14 +131,21 @@ defmodule Portal.TrustAnchor do
 
   defp validate_trust_anchor_limit(changeset, _subject), do: changeset
 
-  defp validate_certificate_limit(%Ecto.Changeset{data: %__MODULE__{} = data} = changeset, subject) do
+  defp validate_certificate_limit(
+         %Ecto.Changeset{data: %__MODULE__{} = data} = changeset,
+         subject
+       ) do
     case get_change(changeset, :certs) do
       certs when is_list(certs) ->
         trust_anchor_id = if data.__meta__.state == :loaded, do: data.id
         {others, own} = Database.count_certificates(subject, trust_anchor_id)
 
         if length(certs) > own and others + length(certs) > @max_certificates do
-          add_error(changeset, :certs, "an account may have at most #{@max_certificates} CA certificates")
+          add_error(
+            changeset,
+            :certs,
+            "an account may have at most #{@max_certificates} CA certificates"
+          )
         else
           changeset
         end

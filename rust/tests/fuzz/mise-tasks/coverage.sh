@@ -10,7 +10,7 @@ source ./helpers.sh
 
 binary="$fuzz_target_dir/fuzz-coverage/x86_64-unknown-linux-gnu/release/fuzz"
 llvm_bin="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin"
-RUSTFLAGS="${RUSTFLAGS:-} --cfg no_fuzzing -C instrument-coverage -C debuginfo=line-tables-only" \
+RUSTFLAGS="${RUSTFLAGS:-} --cfg no_fuzzing --cfg deterministic_hash -C instrument-coverage -C debuginfo=line-tables-only" \
     cargo build --locked --release -p fuzz --bin fuzz \
     --target x86_64-unknown-linux-gnu --target-dir "$fuzz_target_dir/fuzz-coverage"
 

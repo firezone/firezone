@@ -1,5 +1,8 @@
 use std::{
-    sync::{Arc, LazyLock},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -7,6 +10,7 @@ use ::sentry::transports::{RateLimiter, TokioTransportThread, TokioTransportThre
 use anyhow::Result;
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header};
+use tokio::sync::Notify;
 
 use crate::ingest;
 
@@ -17,9 +21,19 @@ pub(crate) const INGEST_HOST: &str = "sentry.firezone.dev";
 
 static CLIENT: LazyLock<ingest::Client> = LazyLock::new(|| ingest::Client::new(INGEST_HOST));
 
+/// Wakes up a send that is waiting to be retried.
+static RETRY_NOW: Notify = Notify::const_new();
+
+/// How many envelopes queue up while Sentry is unreachable, e.g. while the network is down.
+const CHANNEL_CAPACITY: usize = 100;
+
+const MIN_RETRY_DELAY: Duration = Duration::from_secs(1);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+
 /// Drops the current connection so the next request reconnects.
 pub(crate) fn reset_client() {
     CLIENT.reset();
+    RETRY_NOW.notify_one();
 }
 
 pub(crate) fn warmup_connection() {
@@ -83,8 +97,13 @@ impl TransportFactory for Factory {
 /// so the queueing, back-pressure and rate-limit handling are identical to the
 /// reqwest-based transport; only the HTTP send is swapped for our loop-free,
 /// self-healing [`ingest::Client`].
+///
+/// A failed send is retried until it succeeds, so envelopes queue up in the
+/// thread's channel while Sentry is unreachable. Once the transport shuts down,
+/// each envelope is only tried once.
 struct SentryTransport {
     thread: TokioTransportThread,
+    shutdown: Arc<AtomicBool>,
 }
 
 impl SentryTransport {
@@ -96,26 +115,68 @@ impl SentryTransport {
         let auth = dsn.to_auth(Some(&options.user_agent)).to_string();
         let url = dsn.envelope_api_url().to_string();
 
-        let thread = TokioTransportThreadOptions::new(move |envelope, mut rate_limiter| {
-            // The request is built outside the async block so that `url` and `auth`
-            // can be borrowed from the reused closure.
-            let request = build_request(&url, &auth, &envelope);
+        let shutdown = Arc::new(AtomicBool::new(false));
 
-            async move {
-                match request {
-                    Ok(request) => match CLIENT.send_request(request).await {
-                        Ok(response) => update_rate_limits(&mut rate_limiter, &response),
-                        Err(e) => tracing::debug!("Failed to send envelope to Sentry: {e:#}"),
-                    },
-                    Err(e) => tracing::debug!("Failed to build Sentry request: {e:#}"),
+        let thread = TokioTransportThreadOptions::new({
+            let shutdown = shutdown.clone();
+
+            move |envelope, mut rate_limiter| {
+                let url = url.clone();
+                let auth = auth.clone();
+                let shutdown = shutdown.clone();
+
+                async move {
+                    let mut delay = MIN_RETRY_DELAY;
+
+                    loop {
+                        let request = match build_request(&url, &auth, &envelope) {
+                            Ok(request) => request,
+                            Err(e) => {
+                                tracing::debug!("Failed to build Sentry request: {e:#}");
+                                break;
+                            }
+                        };
+
+                        match CLIENT.send_request(request).await {
+                            Ok(response) => {
+                                update_rate_limits(&mut rate_limiter, &response);
+                                break;
+                            }
+                            Err(e) if shutdown.load(Ordering::Relaxed) => {
+                                tracing::debug!("Failed to send envelope to Sentry: {e:#}");
+                                break;
+                            }
+                            Err(e) => {
+                                tracing::debug!(
+                                    retry_in = ?delay,
+                                    "Failed to send envelope to Sentry: {e:#}"
+                                );
+
+                                let _ = tokio::time::timeout(delay, RETRY_NOW.notified()).await;
+                                delay = (delay * 2).min(MAX_RETRY_DELAY);
+                            }
+                        }
+                    }
+
+                    rate_limiter
                 }
-
-                rate_limiter
             }
         })
+        .with_channel_capacity(CHANNEL_CAPACITY)
         .spawn_thread();
 
-        Self { thread }
+        Self { thread, shutdown }
+    }
+
+    fn stop_retrying(&self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+        RETRY_NOW.notify_one();
+    }
+}
+
+impl Drop for SentryTransport {
+    fn drop(&mut self) {
+        self.stop_retrying();
     }
 }
 
@@ -129,6 +190,7 @@ impl Transport for SentryTransport {
     }
 
     fn shutdown(&self, timeout: Duration) -> bool {
+        self.stop_retrying();
         self.flush(timeout)
     }
 }

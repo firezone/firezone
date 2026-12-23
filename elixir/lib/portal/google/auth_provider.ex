@@ -54,7 +54,8 @@ defmodule Portal.Google.AuthProvider do
     |> check_constraint(:workspace_domains, name: :google_legacy_unrestricted_requires_no_domains)
     |> exclusion_constraint(:workspace_domains,
       name: :google_auth_providers_workspace_domains_excl,
-      message: "A domain is already verified on another Google authentication provider in this account."
+      message:
+        "A domain is already verified on another Google authentication provider in this account."
     )
     |> validate_length(:issuer, min: 1, max: 2_000)
     |> validate_number(:portal_session_lifetime_secs,
@@ -69,7 +70,8 @@ defmodule Portal.Google.AuthProvider do
     |> assoc_constraint(:auth_provider)
     |> unique_constraint(:workspace_domains,
       name: :google_auth_providers_account_id_unrestricted_index,
-      message: "Only one Google authentication provider without Workspace domains is allowed per account."
+      message:
+        "Only one Google authentication provider without Workspace domains is allowed per account."
     )
     |> check_constraint(:context, name: :context_must_be_valid)
   end

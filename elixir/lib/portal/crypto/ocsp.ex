@@ -233,8 +233,10 @@ defmodule Portal.Crypto.Ocsp do
 
   defp decode_time(time) when is_list(time), do: time |> List.to_string() |> decode_time()
 
-  defp decode_time(<<year::binary-4, month::binary-2, day::binary-2, hour::binary-2,
-                     minute::binary-2, second::binary-2, "Z">>) do
+  defp decode_time(
+         <<year::binary-4, month::binary-2, day::binary-2, hour::binary-2, minute::binary-2,
+           second::binary-2, "Z">>
+       ) do
     with {:ok, date} <- Date.new(int(year), int(month), int(day)),
          {:ok, time} <- Time.new(int(hour), int(minute), int(second)) do
       DateTime.new!(date, time)

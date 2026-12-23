@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache iproute2 nftables jq bash \
     && apk upgrade --no-cache

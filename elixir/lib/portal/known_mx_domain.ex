@@ -22,7 +22,8 @@ defmodule Portal.KnownMxDomain do
   """
   @spec format() :: Regex.t()
   def format,
-    do: ~r/\A(?=.{1,253}\z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z/
+    do:
+      ~r/\A(?=.{1,253}\z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z/
 
   @doc "Lowercases a domain and strips surrounding whitespace and dots."
   @spec normalize(String.t()) :: String.t()

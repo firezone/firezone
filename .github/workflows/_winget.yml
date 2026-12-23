@@ -38,15 +38,15 @@ jobs:
       contents: read
       security-events: write # trivy SARIF upload from setup-mise
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           install_args: --cd rust/gui-client github:russellbanks/Komac
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@v3.4.0
         id: app-token
         with:
           client-id: ${{ vars.BOT_CLIENT_ID }}

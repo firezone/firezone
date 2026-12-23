@@ -274,20 +274,20 @@ where
                 dropped_packets_counter.record_error(
                     otel_instruments::Interface::Tun,
                     otel_instruments::Direction::Transmit,
-                    &e,
+                    &anyhow::Error::from(e),
                     num_segments,
                 );
 
                 gso_failed = true;
             }
             Err(e) => {
+                tracing::warn!("Failed to write to TUN FD: {e}");
                 dropped_packets_counter.record_error(
                     otel_instruments::Interface::Tun,
                     otel_instruments::Direction::Transmit,
-                    &e,
+                    &anyhow::Error::from(e),
                     num_segments,
                 );
-                tracing::warn!("Failed to write to TUN FD: {e}");
             }
         }
     }

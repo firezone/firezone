@@ -75,7 +75,7 @@ defmodule PortalWeb.Settings.DNS do
         </div>
       </div>
 
-    <!-- Edit Panel -->
+      <!-- Edit Panel -->
       <div
         id="edit-dns-panel"
         class={[

@@ -20,6 +20,18 @@ defmodule PortalAPI.Sockets do
   }
 
   @doc """
+  Returns the protocol version of a socket or channel module: the `N` of
+  its `VN` segment, or 1 for the unversioned module.
+  """
+  @spec protocol_version(module()) :: pos_integer()
+  def protocol_version(module) do
+    Enum.find_value(Module.split(module), 1, fn
+      "V" <> version -> String.to_integer(version)
+      _segment -> nil
+    end)
+  end
+
+  @doc """
   Extracts the token from connection parameters or headers.
 
   Checks the `x-authorization` header first (expecting "Bearer {token}" format),
@@ -368,9 +380,15 @@ defmodule PortalAPI.Sockets do
           where: pa.expires_at > ^now
         )
 
-      from(pa in active, where: pa.initiating_device_id == ^device_id, select: pa.receiving_device_id)
+      from(pa in active,
+        where: pa.initiating_device_id == ^device_id,
+        select: pa.receiving_device_id
+      )
       |> union(
-        ^from(pa in active, where: pa.receiving_device_id == ^device_id, select: pa.initiating_device_id)
+        ^from(pa in active,
+          where: pa.receiving_device_id == ^device_id,
+          select: pa.initiating_device_id
+        )
       )
       |> Portal.Safe.unscoped()
       |> Portal.Safe.all()

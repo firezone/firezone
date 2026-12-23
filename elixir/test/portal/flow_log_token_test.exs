@@ -60,14 +60,22 @@ defmodule Portal.FlowLogTokenTest do
       impostor = %{account | ingest_signing_key: :crypto.strong_rand_bytes(32)}
 
       token =
-        FlowLogToken.mint(impostor, flow_log_token_claims(), DateTime.add(DateTime.utc_now(), 3600, :second))
+        FlowLogToken.mint(
+          impostor,
+          flow_log_token_claims(),
+          DateTime.add(DateTime.utc_now(), 3600, :second)
+        )
 
       assert {:error, :invalid} = FlowLogToken.verify(token)
     end
 
     test "rejects a tampered token", %{account: account} do
       token =
-        FlowLogToken.mint(account, flow_log_token_claims(), DateTime.add(DateTime.utc_now(), 3600, :second))
+        FlowLogToken.mint(
+          account,
+          flow_log_token_claims(),
+          DateTime.add(DateTime.utc_now(), 3600, :second)
+        )
 
       assert {:error, :invalid} = FlowLogToken.verify(token <> "x")
     end
@@ -79,7 +87,9 @@ defmodule Portal.FlowLogTokenTest do
       expires_at = DateTime.add(DateTime.utc_now(), 3600, :second)
 
       assert {:ok, _claims, _account} =
-               account |> FlowLogToken.mint(flow_log_token_claims(), expires_at) |> FlowLogToken.verify()
+               account
+               |> FlowLogToken.mint(flow_log_token_claims(), expires_at)
+               |> FlowLogToken.verify()
 
       new_key = :crypto.strong_rand_bytes(32)
 
@@ -88,9 +98,15 @@ defmodule Portal.FlowLogTokenTest do
         |> Portal.Safe.unscoped()
         |> Portal.Safe.update_all(set: [ingest_signing_key: new_key])
 
-      token = FlowLogToken.mint(%{account | ingest_signing_key: new_key}, flow_log_token_claims(), expires_at)
+      token =
+        FlowLogToken.mint(
+          %{account | ingest_signing_key: new_key},
+          flow_log_token_claims(),
+          expires_at
+        )
 
-      assert {:ok, _claims, %Portal.Account{ingest_signing_key: ^new_key}} = FlowLogToken.verify(token)
+      assert {:ok, _claims, %Portal.Account{ingest_signing_key: ^new_key}} =
+               FlowLogToken.verify(token)
     end
   end
 
@@ -102,7 +118,11 @@ defmodule Portal.FlowLogTokenTest do
       }
 
       token =
-        FlowLogToken.mint(account, flow_log_token_claims(), DateTime.add(DateTime.utc_now(), 3600, :second))
+        FlowLogToken.mint(
+          account,
+          flow_log_token_claims(),
+          DateTime.add(DateTime.utc_now(), 3600, :second)
+        )
 
       assert {:error, :unknown_account} = FlowLogToken.verify(token)
     end
@@ -119,7 +139,10 @@ defmodule Portal.FlowLogTokenTest do
       forged =
         account.ingest_signing_key
         |> JOSE.JWK.from_oct()
-        |> JOSE.JWT.sign(%{"alg" => "HS512"}, %{"account_id" => account.id, "exp" => 9_999_999_999})
+        |> JOSE.JWT.sign(%{"alg" => "HS512"}, %{
+          "account_id" => account.id,
+          "exp" => 9_999_999_999
+        })
         |> JOSE.JWS.compact()
         |> elem(1)
 
@@ -135,7 +158,11 @@ defmodule Portal.FlowLogTokenTest do
       }
 
       token =
-        FlowLogToken.mint(account, flow_log_token_claims(), DateTime.add(DateTime.utc_now(), 3600, :second))
+        FlowLogToken.mint(
+          account,
+          flow_log_token_claims(),
+          DateTime.add(DateTime.utc_now(), 3600, :second)
+        )
 
       assert FlowLogToken.unverified_account_id(token) == account.id
     end

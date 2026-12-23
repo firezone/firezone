@@ -263,7 +263,10 @@ defmodule PortalWeb.Components.Page do
       <.form :let={f} for={%{}} action={@action}>
         <div class="flex flex-col sm:flex-row gap-2">
           <label class="flex flex-1 min-w-0 items-center rounded border bg-input border-input-border cursor-text focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus/30 transition-colors">
-            <span id="account-slug-host" class="shrink-0 pl-3 text-sm text-subtle whitespace-nowrap select-none">
+            <span
+              id="account-slug-host"
+              class="shrink-0 pl-3 text-sm text-subtle whitespace-nowrap select-none"
+            >
               <span class="hidden sm:inline">{@scheme}://</span>{@host}/
             </span>
             <input

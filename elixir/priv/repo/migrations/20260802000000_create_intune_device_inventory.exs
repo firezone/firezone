@@ -12,11 +12,7 @@ defmodule Portal.Repo.Migrations.CreateIntuneDeviceInventory do
       add(:type, :string, null: false)
     end
 
-    create(
-      constraint(:device_integrations, :type_must_be_valid,
-        check: "type IN ('intune')"
-      )
-    )
+    create(constraint(:device_integrations, :type_must_be_valid, check: "type IN ('intune')"))
 
     create(
       unique_index(:device_integrations, [:account_id, :type],

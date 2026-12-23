@@ -64,7 +64,11 @@ defmodule PortalAPI.IntuneDeviceControllerTest do
     assert data["operating_system"] == "Windows"
   end
 
-  test "is forbidden when the account feature is off", %{conn: conn, actor: actor, account: account} do
+  test "is forbidden when the account feature is off", %{
+    conn: conn,
+    actor: actor,
+    account: account
+  } do
     disable_device_posture(account)
 
     response = conn |> authorize_conn(actor) |> get("/intune_devices") |> json_response(403)

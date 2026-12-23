@@ -206,7 +206,10 @@ defmodule Portal.RepoTest do
       empty_metadata = %Portal.Repo.Paginator.Metadata{limit: 50, count: 0}
 
       assert list(queryable, query_module) == {:ok, [], empty_metadata}
-      assert list(queryable, query_module, limit: 1000) == {:ok, [], %{empty_metadata | limit: 100}}
+
+      assert list(queryable, query_module, limit: 1000) ==
+               {:ok, [], %{empty_metadata | limit: 100}}
+
       assert list(queryable, query_module, limit: 1) == {:ok, [], %{empty_metadata | limit: 1}}
       assert list(queryable, query_module, limit: -1) == {:ok, [], %{empty_metadata | limit: 1}}
     end
@@ -689,7 +692,9 @@ defmodule Portal.RepoTest do
 
       [payload, signature] = String.split(cursor, ".", parts: 2)
       replacement = if binary_part(signature, 0, 1) == "A", do: "B", else: "A"
-      modified_cursor = payload <> "." <> replacement <> binary_part(signature, 1, byte_size(signature) - 1)
+
+      modified_cursor =
+        payload <> "." <> replacement <> binary_part(signature, 1, byte_size(signature) - 1)
 
       assert list(queryable, query_module, page: [cursor: modified_cursor]) ==
                {:error, :invalid_cursor}

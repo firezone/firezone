@@ -213,7 +213,10 @@ defmodule PortalWeb.Logs.JSONDiff do
 
   defp text_diff(assigns) do
     ~H"""
-    <span class="json-diff-textdiff-body">"<span :for={seg <- @segments} class={textdiff_class(seg.op)}>{seg.text}</span>"</span>
+    <span class="json-diff-textdiff-body">"<span
+      :for={seg <- @segments}
+      class={textdiff_class(seg.op)}
+    >{seg.text}</span>"</span>
     """
   end
 

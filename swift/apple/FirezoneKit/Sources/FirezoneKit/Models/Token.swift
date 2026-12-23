@@ -7,7 +7,7 @@
 
 import Foundation
 
-public struct Token: CustomStringConvertible, Sendable {
+public struct Token: Codable, CustomStringConvertible, Sendable {
   #if DEBUG
     private static let label = "Firezone token (debug)"
     private static let account = "1 (debug)"
@@ -17,15 +17,6 @@ public struct Token: CustomStringConvertible, Sendable {
     private static let account = "1"
     private static let description = "Firezone access token"
   #endif
-
-  private static var query: [CFString: Any] {
-    [
-      kSecAttrLabel: label,
-      kSecAttrAccount: account,
-      kSecAttrService: BundleHelper.appGroupId,
-      kSecAttrDescription: description,
-    ]
-  }
 
   private var data: Data
   public var signInSettings: SignInSettings?
@@ -51,57 +42,78 @@ public struct Token: CustomStringConvertible, Sendable {
     }
   }
 
-  public static func delete() throws {
-    guard let tokenRef = Keychain.search(query: query)
-    else { return }
-
-    try Keychain.delete(persistentRef: tokenRef)
+  public static func load(from location: Location) throws -> Token? {
+    var query = location.query
+    query[kSecReturnData] = true
+    query[kSecReturnAttributes] = true
+    var result: CFTypeRef?
+    let status = location.keychain.copyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let attributes = result as? [String: Any] else {
+      throw KeychainError.appleSecError(call: "SecItemCopyMatching", status: status)
+    }
+    return try Token(keychainAttributes: attributes)
   }
 
-  // Upsert token to Keychain
-  public func save() throws {
-    let metadata = try signInSettings.map {
-      try PropertyListEncoder().encode($0)
+  /// Replaces the token in `location` with this one.
+  public func save(to location: Location) throws {
+    try Token.delete(from: location)
+
+    var query = location.query
+    query[kSecValueData] = data
+    query[kSecAttrGeneric] =
+      try signInSettings.map { try PropertyListEncoder().encode($0) } ?? Data()
+    let status = location.keychain.add(query as CFDictionary, nil)
+    guard status == errSecSuccess else {
+      throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
     }
-    let attributes: [CFString: Any] = [
-      kSecValueData: data,
-      kSecAttrGeneric: metadata ?? Data(),
-    ]
-
-    if let existingRef = Keychain.search(query: Token.query) {
-      let updateQuery = Token.query.merging([
-        kSecClass: kSecClassGenericPassword
-      ]) { (_, new) in new }
-
-      do {
-        try Keychain.update(
-          query: updateQuery,
-          attributesToUpdate: attributes
-        )
-        return
-      } catch let error as KeychainError {
-        // If update fails due to permissions (item owned by different code signature),
-        // delete the old item and add a fresh one
-        if case .appleSecError("SecItemUpdate", errSecWrPerm) = error {
-          try Keychain.delete(persistentRef: existingRef)
-        } else {
-          throw error
-        }
-      }
-    }
-
-    let query = Token.query.merging(attributes) { (_, new) in new }
-      .merging([kSecClass: kSecClassGenericPassword]) { (_, new) in new }
-
-    try Keychain.add(query: query)
   }
 
-  // Attempt to load token from Keychain
-  public static func load() throws -> Token? {
+  public static func delete(from location: Location) throws {
+    let status = location.keychain.delete(location.query as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw KeychainError.appleSecError(call: "SecItemDelete", status: status)
+    }
+  }
 
-    guard let tokenRef = Keychain.search(query: query)
-    else { return nil }
+  /// Where in the keychain a token is kept.
+  public struct Location: Equatable {
+    fileprivate let query: [CFString: Any]
+    fileprivate let keychain: any Keychain
 
-    return try Token(keychainAttributes: Keychain.loadAttributes(persistentRef: tokenRef))
+    public static func == (lhs: Location, rhs: Location) -> Bool {
+      CFEqual(lhs.query as CFDictionary, rhs.query as CFDictionary)
+    }
+
+    init(service: String, extra: [CFString: Any] = [:], keychain: any Keychain) {
+      query = [
+        kSecClass: kSecClassGenericPassword,
+        kSecAttrLabel: Token.label,
+        kSecAttrAccount: Token.account,
+        kSecAttrService: service,
+        kSecAttrDescription: Token.description,
+      ].merging(extra) { _, new in new }
+      self.keychain = keychain
+    }
+
+    /// The item shared through the app group.
+    public static var appGroup: Location {
+      Location(service: BundleHelper.appGroupId, keychain: SecurityKeychain())
+    }
+
+    /// The signed-in user's token, in the keychain access group named after the app group.
+    public static var user: Location {
+      user(appGroup: BundleHelper.appGroupId, keychain: SecurityKeychain())
+    }
+
+    static func user(appGroup: String, keychain: any Keychain) -> Location {
+      Location(
+        service: appGroup,
+        extra: [
+          kSecUseDataProtectionKeychain: true,
+          kSecAttrAccessGroup: appGroup,
+        ],
+        keychain: keychain)
+    }
   }
 }

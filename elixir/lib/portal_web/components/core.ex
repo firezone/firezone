@@ -795,12 +795,15 @@ defmodule PortalWeb.Components.Core do
   """
   attr :open, :boolean, required: true
   attr :close_event, :string, required: true
+
   attr :button_class, :any,
     default:
       "flex items-center justify-center w-7 h-7 rounded text-subtle hover:text-heading hover:bg-raised transition-colors"
+
   attr :menu_class, :any,
     default:
       "absolute right-0 top-full mt-1 w-44 rounded-md border border-border bg-elevated shadow-lg z-10 py-1"
+
   attr :icon_class, :string, default: "w-4 h-4"
   attr :trigger_icon, :string, default: "ri-more-2-line"
   attr :rest, :global
@@ -1195,7 +1198,11 @@ defmodule PortalWeb.Components.Core do
 
   attr :size, :string, default: "md", values: ~w[xs sm md lg xl]
   attr :variant, :string, default: "plain", values: ~w[plain circle square]
-  attr :icon_class, :string, default: nil, doc: "extra classes for the icon, e.g. responsive sizes"
+
+  attr :icon_class, :string,
+    default: nil,
+    doc: "extra classes for the icon, e.g. responsive sizes"
+
   attr :rest, :global
 
   def provider_icon(assigns) do
@@ -1590,8 +1597,7 @@ defmodule PortalWeb.Components.Core do
         "after:bg-white after:rounded-full after:shadow-sm after:transition-transform",
         "peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full",
         toggle_size(@size)
-      ]}>
-      </span>
+      ]}></span>
       <span :if={@label && @label_position == "after"} class={["ms-2", @label_class]}>
         {@label}
       </span>
@@ -1637,8 +1643,7 @@ defmodule PortalWeb.Components.Core do
       <span
         :if={@dot and is_nil(@icon)}
         class={["w-1.5 h-1.5 rounded-full shrink-0", badge_dot_class(@style)]}
-      >
-      </span>
+      ></span>
       {render_slot(@inner_block)}
     </span>
     """

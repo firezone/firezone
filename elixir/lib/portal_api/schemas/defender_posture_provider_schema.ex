@@ -6,8 +6,7 @@ defmodule PortalAPI.Schemas.DefenderPostureProvider do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Defender.PostureProvider,
-             internal: [:error_email_count]}
+             for: Portal.Defender.PostureProvider, internal: [:error_email_count]}
     OpenApiSpex.schema(%{
       title: "DefenderPostureProvider",
       description: "Microsoft Defender for Endpoint posture provider",
@@ -44,8 +43,8 @@ defmodule PortalAPI.Schemas.DefenderPostureProvider do
       ]
     })
 
-    def map(%Portal.Defender.PostureProvider{posture_provider: %{name: name}}, _map), do: %{type: "defender", name: name}
-
+    def map(%Portal.Defender.PostureProvider{posture_provider: %{name: name}}, _map),
+      do: %{type: "defender", name: name}
   end
 
   defmodule UpdateRequest do

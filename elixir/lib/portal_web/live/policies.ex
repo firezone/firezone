@@ -27,7 +27,9 @@ defmodule PortalWeb.Policies do
       socket
       |> assign(stale: false)
       |> assign(page_title: "Policies")
-      |> assign_async(:policies_count, fn -> {:ok, %{policies_count: Database.count_policies(subject)}} end)
+      |> assign_async(:policies_count, fn ->
+        {:ok, %{policies_count: Database.count_policies(subject)}}
+      end)
       |> assign(selected_policy: nil, policy_providers: [], policy_disabled_providers: [])
       |> assign(
         policy_authorizations: [],
@@ -85,7 +87,8 @@ defmodule PortalWeb.Policies do
              policy_authorizations_page: page,
              policy_authorizations_has_next: has_next,
              policy_authorizations_expanded_id: nil
-           ] ++ provider_assigns(socket.assigns.subject) ++
+           ] ++
+             provider_assigns(socket.assigns.subject) ++
              policy_filter_assigns(params, socket.assigns.subject) ++
              show_policy_assigns(socket, tab)
          )}
@@ -124,7 +127,8 @@ defmodule PortalWeb.Policies do
            [
              selected_policy: policy,
              return_to: uri_path(uri)
-           ] ++ provider_assigns(socket.assigns.subject) ++
+           ] ++
+             provider_assigns(socket.assigns.subject) ++
              policy_filter_assigns(params, socket.assigns.subject) ++
              edit_policy_assigns(socket, policy, form)
          )}
@@ -227,7 +231,9 @@ defmodule PortalWeb.Policies do
         </:action>
         <:stats>
           <.async_result :let={count} assign={@policies_count}>
-            <:loading><Core.badge type="primary">Loading...</Core.badge></:loading>
+            <:loading>
+              <Core.badge type="primary">Loading...</Core.badge>
+            </:loading>
             <Core.dual_badge type="primary">
               <:left>{count}</:left>
               <:right>Total</:right>
@@ -286,7 +292,11 @@ defmodule PortalWeb.Policies do
           <:col :let={policy} label="Group" class="w-36 lg:w-72">
             <%= if policy.group do %>
               <div class="flex items-center gap-2">
-                <Core.provider_icon provider={Core.provider_type_from_group(policy.group)} size="xs" variant="circle" />
+                <Core.provider_icon
+                  provider={Core.provider_type_from_group(policy.group)}
+                  size="xs"
+                  variant="circle"
+                />
                 <Navigation.link
                   navigate={~p"/#{@account}/groups/#{policy.group}"}
                   class="text-sm text-body truncate hover:text-heading transition-colors"
@@ -418,8 +428,13 @@ defmodule PortalWeb.Policies do
   end
 
   defp stale_event?(event, %{policy_panel: %{form: nil}}) when event in @form_events, do: true
-  defp stale_event?(event, %{selected_policy: nil}) when event in @selected_policy_events, do: true
-  defp stale_event?("save_policy_breaking_change", %{policy_confirm: %{breaking_params: nil}}), do: true
+
+  defp stale_event?(event, %{selected_policy: nil}) when event in @selected_policy_events,
+    do: true
+
+  defp stale_event?("save_policy_breaking_change", %{policy_confirm: %{breaking_params: nil}}),
+    do: true
+
   defp stale_event?(_event, _assigns), do: false
 
   defp base_policy_assigns(socket) do
@@ -506,7 +521,13 @@ defmodule PortalWeb.Policies do
          socket
          |> put_flash(:success, "Policy updated successfully.")
          |> LiveTable.reload_live_table!("policies")
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{updated.id}"))}
+         |> push_patch(
+           to:
+             LiveTable.live_table_path(
+               socket,
+               ~p"/#{socket.assigns.account}/policies/#{updated.id}"
+             )
+         )}
 
       {:error, :reauthentication_required} ->
         {:noreply, Reauthentication.redirect_to_sign_in(socket)}
@@ -532,7 +553,10 @@ defmodule PortalWeb.Policies do
       do: LiveTable.handle_live_table_event(event, params, socket)
 
   def handle_event("close_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies")
+     )}
   end
 
   def handle_event(
@@ -540,7 +564,13 @@ defmodule PortalWeb.Policies do
         %{"tab" => tab},
         %{assigns: %{selected_policy: %Policy{} = policy}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy}", tab: tab))}
+    {:noreply,
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy}",
+           tab: tab
+         )
+     )}
   end
 
   def handle_event("switch_policy_tab", _params, %{assigns: %{selected_policy: nil}} = socket) do
@@ -554,11 +584,19 @@ defmodule PortalWeb.Policies do
       ) do
     {:noreply,
      push_patch(socket,
-       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy.id}", tab: "authorizations", page: page)
+       to:
+         LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy.id}",
+           tab: "authorizations",
+           page: page
+         )
      )}
   end
 
-  def handle_event("change_policy_authorizations_page", _params, %{assigns: %{selected_policy: nil}} = socket) do
+  def handle_event(
+        "change_policy_authorizations_page",
+        _params,
+        %{assigns: %{selected_policy: nil}} = socket
+      ) do
     {:noreply, socket}
   end
 
@@ -582,7 +620,10 @@ defmodule PortalWeb.Policies do
 
   def handle_event("handle_keydown", %{"key" => "Escape"}, socket)
       when not is_nil(socket.assigns.selected_policy) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket) do
@@ -642,8 +683,19 @@ defmodule PortalWeb.Policies do
      |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies"))}
   end
 
-  def handle_event("open_edit_form", _params, %{assigns: %{selected_policy: %Policy{} = policy}} = socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy.id}/edit"))}
+  def handle_event(
+        "open_edit_form",
+        _params,
+        %{assigns: %{selected_policy: %Policy{} = policy}} = socket
+      ) do
+    {:noreply,
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/policies/#{policy.id}/edit"
+         )
+     )}
   end
 
   def handle_event("open_edit_form", _params, %{assigns: %{selected_policy: nil}} = socket) do
@@ -661,7 +713,10 @@ defmodule PortalWeb.Policies do
   end
 
   def handle_event("open_new_policy_form", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/new"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/new")
+     )}
   end
 
   def handle_event("postures_" <> _rest = event, params, socket) do
@@ -702,7 +757,13 @@ defmodule PortalWeb.Policies do
            socket
            |> put_flash(:success, "Policy created successfully.")
            |> LiveTable.reload_live_table!("policies")
-           |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/policies/#{policy.id}"))}
+           |> push_patch(
+             to:
+               LiveTable.live_table_path(
+                 socket,
+                 ~p"/#{socket.assigns.account}/policies/#{policy.id}"
+               )
+           )}
 
         {:error, :reauthentication_required} ->
           {:noreply, Reauthentication.redirect_to_sign_in(socket)}
@@ -806,7 +867,8 @@ defmodule PortalWeb.Policies do
   end
 
   def handle_event("start_add_tod_range", _params, socket) do
-    {:noreply, merge_state(socket, :policy_conditions, tod_adding?: true, tod_pending: @tod_pending_empty)}
+    {:noreply,
+     merge_state(socket, :policy_conditions, tod_adding?: true, tod_pending: @tod_pending_empty)}
   end
 
   def handle_event("cancel_tod_range", _params, socket) do
@@ -837,10 +899,16 @@ defmodule PortalWeb.Policies do
 
     cond do
       days == [] or on == "" or off == "" ->
-        {:noreply, merge_state(socket, :policy_conditions, tod_pending_error: "Must choose day, on-time, and off-time")}
+        {:noreply,
+         merge_state(socket, :policy_conditions,
+           tod_pending_error: "Must choose day, on-time, and off-time"
+         )}
 
       not valid_tod_range?(on, off) ->
-        {:noreply, merge_state(socket, :policy_conditions, tod_pending_error: "End time must be after start time")}
+        {:noreply,
+         merge_state(socket, :policy_conditions,
+           tod_pending_error: "End time must be after start time"
+         )}
 
       true ->
         {:noreply,
@@ -924,7 +992,10 @@ defmodule PortalWeb.Policies do
     {:noreply, mark_stale_if_unreflected(socket, change)}
   end
 
-  def handle_info({:panel_change_resource, _resource}, %{assigns: %{policy_panel: %{form: nil}}} = socket) do
+  def handle_info(
+        {:panel_change_resource, _resource},
+        %{assigns: %{policy_panel: %{form: nil}}} = socket
+      ) do
     {:noreply, socket}
   end
 
@@ -969,7 +1040,10 @@ defmodule PortalWeb.Policies do
 
   defp new_policy(attrs, %Authentication.Subject{} = subject) do
     %Policy{}
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
+    |> cast(
+      attrs,
+      ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a
+    )
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()
@@ -986,7 +1060,10 @@ defmodule PortalWeb.Policies do
 
   defp change_policy(%Policy{} = policy, attrs \\ %{}) do
     policy
-    |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a)
+    |> cast(
+      attrs,
+      ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a
+    )
     |> validate_required(~w[group_id resource_id]a)
     |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
     |> Policy.changeset()
@@ -1270,7 +1347,13 @@ defmodule PortalWeb.Policies do
           as: :okta_directory
         )
         |> select(
-          [groups: g, directory: d, google_directory: gd, entra_directory: ed, okta_directory: od],
+          [
+            groups: g,
+            directory: d,
+            google_directory: gd,
+            entra_directory: ed,
+            okta_directory: od
+          ],
           %{
             group: g,
             directory_name: fragment("COALESCE(?, ?, ?)", gd.name, ed.name, od.name),
@@ -1303,7 +1386,13 @@ defmodule PortalWeb.Policies do
           as: :okta_directory
         )
         |> select(
-          [groups: g, directory: d, google_directory: gd, entra_directory: ed, okta_directory: od],
+          [
+            groups: g,
+            directory: d,
+            google_directory: gd,
+            entra_directory: ed,
+            okta_directory: od
+          ],
           %{
             group: g,
             directory_name: fragment("COALESCE(?, ?, ?)", gd.name, ed.name, od.name),
@@ -1331,7 +1420,8 @@ defmodule PortalWeb.Policies do
       |> Enum.group_by(&option_group_label/1)
       |> Enum.sort_by(fn {{idx, _label}, _} -> idx end)
       |> Enum.map(fn {{_idx, label}, rows} ->
-        {label, rows |> Enum.sort_by(& &1.group.name) |> Enum.map(&{&1.group.id, &1.group.name, &1})}
+        {label,
+         rows |> Enum.sort_by(& &1.group.name) |> Enum.map(&{&1.group.id, &1.group.name, &1})}
       end)
     end
 

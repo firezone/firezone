@@ -140,7 +140,12 @@ defmodule Portal.Billing.Stripe.APIClient do
 
     case request(api_token, :get, "invoiceitems?#{query}") do
       {:ok, %{"has_more" => true, "data" => data}} ->
-        list_all_customer_invoice_items(api_token, customer_id, List.last(data)["id"], acc ++ data)
+        list_all_customer_invoice_items(
+          api_token,
+          customer_id,
+          List.last(data)["id"],
+          acc ++ data
+        )
 
       {:ok, %{"has_more" => false, "data" => data}} ->
         {:ok, acc ++ data}
@@ -220,7 +225,9 @@ defmodule Portal.Billing.Stripe.APIClient do
     end
   end
 
-  defp retryable?(%Req.TransportError{reason: reason}), do: reason in [:timeout, :econnrefused, :closed]
+  defp retryable?(%Req.TransportError{reason: reason}),
+    do: reason in [:timeout, :econnrefused, :closed]
+
   defp retryable?(_exception), do: false
 
   defp idempotency_key_header(:post, opts),

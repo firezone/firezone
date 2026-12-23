@@ -16,8 +16,7 @@ defmodule Portal.SentinelOneFixtures do
       id: id,
       account_id: account.id,
       name: name,
-      management_url:
-        Map.get(attrs, :management_url, "https://tenant-#{unique}.sentinelone.net"),
+      management_url: Map.get(attrs, :management_url, "https://tenant-#{unique}.sentinelone.net"),
       api_token: Map.get(attrs, :api_token, "sentinelone-test-api-token-#{unique}"),
       is_verified: Map.get(attrs, :is_verified, true),
       is_disabled: Map.get(attrs, :is_disabled, false),
@@ -51,8 +50,7 @@ defmodule Portal.SentinelOneFixtures do
       agent_version: Map.get(attrs, :agent_version, "24.1.4.257"),
       is_active: Map.get(attrs, :is_active, true),
       infected: Map.get(attrs, :infected, false),
-      synced_at:
-        Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
+      synced_at: Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
     }
 
     %Portal.SentinelOne.Device{}

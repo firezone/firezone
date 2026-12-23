@@ -247,7 +247,13 @@ defmodule Portal.DeviceFixtures do
     Portal.Repo.insert_all(
       Portal.DeviceActor,
       for device <- devices do
-        %{account_id: account.id, device_id: device.id, actor_id: actor.id, first_seen_at: now, last_seen_at: now}
+        %{
+          account_id: account.id,
+          device_id: device.id,
+          actor_id: actor.id,
+          first_seen_at: now,
+          last_seen_at: now
+        }
       end
     )
 
@@ -259,7 +265,9 @@ defmodule Portal.DeviceFixtures do
   """
   def record_last_seen(device, last_seen_at) do
     Portal.Repo.update_all(
-      from(da in Portal.DeviceActor, where: da.account_id == ^device.account_id and da.device_id == ^device.id),
+      from(da in Portal.DeviceActor,
+        where: da.account_id == ^device.account_id and da.device_id == ^device.id
+      ),
       set: [last_seen_at: last_seen_at]
     )
 
@@ -436,7 +444,9 @@ defmodule Portal.DeviceFixtures do
     attrs = Enum.into(attrs, %{})
     certificate = Map.fetch!(attrs, :certificate)
     issuer_der = Map.fetch!(attrs, :issuer_der)
-    {:Certificate, tbs, _algorithm, _signature} = :public_key.der_decode(:Certificate, certificate)
+
+    {:Certificate, tbs, _algorithm, _signature} =
+      :public_key.der_decode(:Certificate, certificate)
 
     client =
       attrs

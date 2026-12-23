@@ -26,15 +26,20 @@ defmodule Portal.Config.AzureTest do
   end
 
   defp imds(resource),
-    do: "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=#{URI.encode_www_form(resource)}"
+    do:
+      "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=#{URI.encode_www_form(resource)}"
 
   test "returns unlabeled settings across pages" do
     http_get =
       http_get([
         {imds("https://azconfig.io"), token("store-token")},
         {"#{@endpoint}/kv?label=%00",
-         page([%{"key" => "LOG_LEVEL", "value" => "info", "tags" => %{"mode" => "live"}}], "/kv?after=1")},
-        {"#{@endpoint}/kv?after=1", page([%{"key" => "WEB_EXTERNAL_URL", "value" => "https://app.example.com"}])}
+         page(
+           [%{"key" => "LOG_LEVEL", "value" => "info", "tags" => %{"mode" => "live"}}],
+           "/kv?after=1"
+         )},
+        {"#{@endpoint}/kv?after=1",
+         page([%{"key" => "WEB_EXTERNAL_URL", "value" => "https://app.example.com"}])}
       ])
 
     assert Azure.fetch_settings!([@endpoint <> "/"], "client-id", http_get) == %{
@@ -44,7 +49,10 @@ defmodule Portal.Config.AzureTest do
 
     assert_received {:get, token_url, [{"Metadata", "true"}]}
     assert token_url =~ "client_id=client-id"
-    assert_received {:get, "#{@endpoint}/kv?label=%00&api-version=2023-11-01", [{"Authorization", "Bearer store-token"}]}
+
+    assert_received {:get, "#{@endpoint}/kv?label=%00&api-version=2023-11-01",
+                     [{"Authorization", "Bearer store-token"}]}
+
     refute_received {:get, "http://169.254.169.254" <> _, _headers}
   end
 
@@ -58,17 +66,22 @@ defmodule Portal.Config.AzureTest do
            %{
              "key" => "SECRET_KEY_BASE",
              "content_type" => @key_vault_reference,
-             "value" => JSON.encode!(%{"uri" => "https://fzconfigtest.vault.azure.net/secrets/secret-key-base/v1"})
+             "value" =>
+               JSON.encode!(%{
+                 "uri" => "https://fzconfigtest.vault.azure.net/secrets/secret-key-base/v1"
+               })
            }
          ])},
-        {"https://fzconfigtest.vault.azure.net/secrets/secret-key-base/v1", {:ok, 200, JSON.encode!(%{"value" => "s3cret"})}}
+        {"https://fzconfigtest.vault.azure.net/secrets/secret-key-base/v1",
+         {:ok, 200, JSON.encode!(%{"value" => "s3cret"})}}
       ])
 
     assert Azure.fetch_settings!([@endpoint], "client-id", http_get) == %{
              "SECRET_KEY_BASE" => %{value: "s3cret", mode: :boot}
            }
 
-    assert_received {:get, "https://fzconfigtest.vault.azure.net/secrets/secret-key-base/v1?api-version=7.4",
+    assert_received {:get,
+                     "https://fzconfigtest.vault.azure.net/secrets/secret-key-base/v1?api-version=7.4",
                      [{"Authorization", "Bearer vault-token"}]}
   end
 
@@ -82,14 +95,17 @@ defmodule Portal.Config.AzureTest do
            %{
              "key" => "SECRET_KEY_BASE",
              "content_type" => @key_vault_reference,
-             "value" => JSON.encode!(%{"uri" => "https://attacker.example.com/secrets/secret-key-base"})
+             "value" =>
+               JSON.encode!(%{"uri" => "https://attacker.example.com/secrets/secret-key-base"})
            }
          ])}
       ])
 
-    assert_raise RuntimeError, "SECRET_KEY_BASE references a secret outside Azure Key Vault", fn ->
-      Azure.fetch_settings!([@endpoint], "client-id", http_get)
-    end
+    assert_raise RuntimeError,
+                 "SECRET_KEY_BASE references a secret outside Azure Key Vault",
+                 fn ->
+                   Azure.fetch_settings!([@endpoint], "client-id", http_get)
+                 end
 
     refute_received {:get, "https://attacker.example.com" <> _, _headers}
   end
@@ -104,8 +120,8 @@ defmodule Portal.Config.AzureTest do
     assert_raise RuntimeError,
                  "no App Configuration endpoint could be read: request to fzconfigtest.azconfig.io failed with HTTP 403",
                  fn ->
-      Azure.fetch_settings!([@endpoint], "client-id", http_get)
-    end
+                   Azure.fetch_settings!([@endpoint], "client-id", http_get)
+                 end
   end
 
   test "falls back to the next endpoint" do

@@ -177,8 +177,12 @@ defmodule PortalAPI.Protocol.Session do
 
   # Disabling an account is broadcast as its deletion. X.509 credentials have no token row for
   # the account hook to delete, so the connection cuts itself.
-  defp device_change(%Change{op: :delete, old_struct: %Account{id: id}}, %Device{account_id: id}, socket),
-    do: disconnect(socket)
+  defp device_change(
+         %Change{op: :delete, old_struct: %Account{id: id}},
+         %Device{account_id: id},
+         socket
+       ),
+       do: disconnect(socket)
 
   # Fail closed if a disable is ever broadcast as an update.
   defp device_change(%Change{op: :update, struct: %Account{is_disabled: true}}, _device, socket),

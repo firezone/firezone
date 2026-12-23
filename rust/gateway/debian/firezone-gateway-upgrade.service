@@ -1,0 +1,8 @@
+[Unit]
+Description=Upgrade the Firezone Gateway to the newest release in its staged rollout
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/firezone-gateway auto-upgrade run

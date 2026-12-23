@@ -43,12 +43,18 @@ defmodule PortalWeb.GroupsTest do
   end
 
   describe "index (default action)" do
-    test "loads the table only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the table only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       group_fixture(account: account)
 
       conn = authorize_conn(conn, actor)
 
-      static = conn |> get(~p"/#{account}/groups") |> html_response(200) |> Floki.parse_document!()
+      static =
+        conn |> get(~p"/#{account}/groups") |> html_response(200) |> Floki.parse_document!()
+
       assert [_] = Floki.find(static, "#groups-skeleton")
       assert Floki.find(static, "#groups-rows tr") == []
 
@@ -841,13 +847,17 @@ defmodule PortalWeb.GroupsTest do
 
       render_async(lv)
 
-      send(lv.pid, %Change{op: :insert, struct: %Group{type: :managed, idp_id: nil, name: "Everyone"}})
+      send(lv.pid, %Change{
+        op: :insert,
+        struct: %Group{type: :managed, idp_id: nil, name: "Everyone"}
+      })
 
       html = render(lv)
       assert html =~ "0"
       assert html =~ "Total"
     end
   end
+
   describe "live table filters across panel operations" do
     setup %{account: account} do
       matching = group_fixture(account: account, name: "Engineering Team")
@@ -978,7 +988,8 @@ defmodule PortalWeb.GroupsTest do
         policy_fixture(account: account, group: group, resource: resource)
         ids = %{actor_id: actor.id, group_id: group.id, resource_id: resource.id}
 
-        {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/groups/#{group}/edit")
+        {:ok, lv, _html} =
+          conn |> authorize_conn(actor) |> live(~p"/#{account}/groups/#{group}/edit")
 
         render_click(lv, "close_panel")
         assert_patch(lv, ~p"/#{account}/groups")

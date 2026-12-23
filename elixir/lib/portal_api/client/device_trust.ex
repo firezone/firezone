@@ -756,8 +756,7 @@ defmodule PortalAPI.Client.DeviceTrust do
         limit: 1,
         select: %{
           revoked?: not is_nil(r.serial),
-          crl_published?:
-            RevocationEndpoint.crl_covers_points?(a.id, ^issuer, ^crl_points, ^now),
+          crl_published?: RevocationEndpoint.crl_covers_points?(a.id, ^issuer, ^crl_points, ^now),
           known_points:
             fragment(
               """
@@ -847,7 +846,9 @@ defmodule PortalAPI.Client.DeviceTrust do
         {:ok, entries} ->
           entries
           |> Enum.filter(&X509.certificate_entry?/1)
-          |> Enum.map(fn {_type, der, _info} -> %{id: id, trust_anchor_id: trust_anchor_id, der: der} end)
+          |> Enum.map(fn {_type, der, _info} ->
+            %{id: id, trust_anchor_id: trust_anchor_id, der: der}
+          end)
 
         {:error, _reason} ->
           []

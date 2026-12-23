@@ -224,14 +224,20 @@ defmodule Portal.Account do
         add_error(changeset, :slug, "has already been taken")
 
       {:error, :unavailable} ->
-        add_error(changeset, :slug, "cannot be reserved right now, please try again in a few minutes")
+        add_error(
+          changeset,
+          :slug,
+          "cannot be reserved right now, please try again in a few minutes"
+        )
     end
   end
 
   # The registry needs the account ID before the row exists, so an insert
   # picks its ID here instead of at write time.
   defp ensure_id(%Ecto.Changeset{action: :insert} = changeset) do
-    if get_field(changeset, :id), do: changeset, else: put_change(changeset, :id, Ecto.UUID.generate())
+    if get_field(changeset, :id),
+      do: changeset,
+      else: put_change(changeset, :id, Ecto.UUID.generate())
   end
 
   defp ensure_id(changeset), do: changeset

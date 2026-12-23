@@ -112,6 +112,7 @@ defmodule PortalWeb.Settings.ProfileTest do
       end
     end
   end
+
   describe "connected apps" do
     test "says so when there are none", %{conn: conn, account: account, actor: actor} do
       {:ok, _lv, html} =
@@ -243,7 +244,8 @@ defmodule PortalWeb.Settings.ProfileTest do
       assert html =~ "Product Announcements"
       assert html =~ "Product Feedback Requests"
 
-      for notification <- ~w[outdated_gateways seat_limit_warnings product_announcements product_feedback_requests] do
+      for notification <-
+            ~w[outdated_gateways seat_limit_warnings product_announcements product_feedback_requests] do
         assert has_element?(lv, "#notifications_#{notification}_email[checked]")
       end
     end
@@ -268,7 +270,11 @@ defmodule PortalWeb.Settings.ProfileTest do
       assert preferences(actor).notifications.outdated_gateways == [:email]
     end
 
-    test "saves product feedback request preferences", %{conn: conn, account: account, actor: actor} do
+    test "saves product feedback request preferences", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/profile")
 
       toggle(lv, :product_feedback_requests, false)
@@ -429,7 +435,13 @@ defmodule PortalWeb.Settings.ProfileTest do
         conn |> authorize_conn(actor) |> live(~p"/#{account}/settings/profile")
 
       assert has_element?(lv, "a[href='#{~p"/#{account}/settings/profile"}']", "Your settings")
-      assert has_element?(lv, "[data-sidebar-nav-item][href='#{~p"/#{account}/settings/account"}']", "Settings")
+
+      assert has_element?(
+               lv,
+               "[data-sidebar-nav-item][href='#{~p"/#{account}/settings/account"}']",
+               "Settings"
+             )
+
       refute has_element?(lv, "[data-sidebar-nav-item].bg-brand-wash", "Settings")
       refute html =~ "settings/notifications"
       assert has_element?(lv, "#user-menu-button .ri-arrow-up-s-line")

@@ -2,6 +2,7 @@ defmodule PortalWeb.Settings.DirectorySync do
   use PortalWeb, :live_view
 
   alias Portal.{
+    Azure.KeyVault,
     Crypto.JWK,
     Entra,
     Google,
@@ -37,12 +38,12 @@ defmodule PortalWeb.Settings.DirectorySync do
     Google.Directory =>
       @common_fields ++
         ~w[domain impersonation_email group_sync_mode orgunit_sync_enabled sync_all_domains]a,
-    Okta.Directory => @common_fields ++ ~w[okta_domain client_id private_key_jwk kid]a
+    Okta.Directory => @common_fields ++ ~w[okta_domain client_id private_key_jwk key_id kid]a
   }
 
   # Fields set programmatically (not via HTML form inputs) that must be
   # preserved across validate events so they aren't lost on each keystroke.
-  @programmatic_fields ~w[is_verified private_key_jwk kid tenant_id domain]a
+  @programmatic_fields ~w[is_verified private_key_jwk key_id kid tenant_id domain]a
 
   def mount(_params, _session, socket) do
     socket =
@@ -129,6 +130,7 @@ defmodule PortalWeb.Settings.DirectorySync do
        verification_error: nil,
        verifying: false,
        form: to_form(changeset),
+       directory_id: Ecto.UUID.generate(),
        public_jwk: nil,
        open_directory_actions_id: nil,
        pending_confirm: nil
@@ -147,12 +149,7 @@ defmodule PortalWeb.Settings.DirectorySync do
     changeset = changeset(directory, %{})
 
     # Extract public key if this is an Okta directory with a keypair
-    public_jwk =
-      if type == "okta" && directory.private_key_jwk do
-        JWK.extract_public_key_components(directory.private_key_jwk)
-      else
-        nil
-      end
+    public_jwk = if type == "okta", do: okta_public_jwk(directory)
 
     # Check if this is a legacy Google directory (has legacy_service_account_key)
     is_legacy =
@@ -175,7 +172,11 @@ defmodule PortalWeb.Settings.DirectorySync do
      )}
   end
 
-  def handle_params(%{"type" => "okta", "id" => id}, _url, %{assigns: %{live_action: :hook}} = socket) do
+  def handle_params(
+        %{"type" => "okta", "id" => id},
+        _url,
+        %{assigns: %{live_action: :hook}} = socket
+      ) do
     directory = Database.get_directory!(Okta.Directory, id, socket.assigns.subject)
 
     {:noreply,
@@ -239,28 +240,24 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   def handle_event("generate_keypair", _params, socket) do
-    # Generate the keypair
-    keypair = JWK.generate_jwk_and_jwks()
+    case new_okta_keypair(socket) do
+      {:ok, attrs, public_jwk} ->
+        changeset =
+          socket.assigns.form.source
+          |> apply_changes()
+          |> changeset(attrs)
+          |> put_change(:is_verified, false)
 
-    # Update the changeset with the private key JWK and kid
-    changeset =
-      socket.assigns.form.source
-      |> apply_changes()
-      |> changeset(%{
-        "private_key_jwk" => keypair.jwk,
-        "kid" => keypair.kid
-      })
-      |> put_change(:is_verified, false)
+        {:noreply,
+         assign(socket,
+           form: to_form(changeset),
+           public_jwk: public_jwk,
+           verification_error: nil
+         )}
 
-    # Extract the public key for display
-    public_jwk = JWK.extract_public_key_components(keypair.jwk)
-
-    {:noreply,
-     assign(socket,
-       form: to_form(changeset),
-       public_jwk: public_jwk,
-       verification_error: nil
-     )}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Failed to generate a keypair. Please try again.")}
+    end
   end
 
   def handle_event("start_verification", _params, %{assigns: %{type: "entra"}} = socket) do
@@ -376,7 +373,9 @@ defmodule PortalWeb.Settings.DirectorySync do
       |> Database.update_directory(socket.assigns.subject)
 
     {:noreply,
-     push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/directory_sync/okta/#{id}/hook")}
+     push_patch(socket,
+       to: ~p"/#{socket.assigns.account}/settings/directory_sync/okta/#{id}/hook"
+     )}
   end
 
   def handle_event("toggle_directory_actions", %{"id" => id}, socket) do
@@ -741,7 +740,7 @@ defmodule PortalWeb.Settings.DirectorySync do
           </div>
         </div>
 
-    <!-- Add Directory Panel -->
+        <!-- Add Directory Panel -->
         <div
           id="add-directory-panel"
           class={[
@@ -811,7 +810,7 @@ defmodule PortalWeb.Settings.DirectorySync do
             </div>
           </div>
 
-    <!-- New Directory Form -->
+          <!-- New Directory Form -->
           <div
             :if={@live_action == :new and assigns[:form] != nil}
             class="flex flex-col h-full overflow-hidden"
@@ -861,7 +860,7 @@ defmodule PortalWeb.Settings.DirectorySync do
           </div>
         </div>
 
-    <!-- Edit Directory Panel -->
+        <!-- Edit Directory Panel -->
         <div
           id="edit-directory-panel"
           class={[
@@ -887,8 +886,7 @@ defmodule PortalWeb.Settings.DirectorySync do
                 This directory uses legacy credentials and needs to be updated to use Firezone's shared service account.
                 <Navigation.website_link path="/kb/">Read the docs</Navigation.website_link>
                 to setup domain-wide delegation, then click <strong>Verify Now</strong>
-                and <strong>Save</strong>
-                below.
+                and <strong>Save</strong> below.
               </Core.flash>
               <.directory_form
                 verification_error={@verification_error}
@@ -1148,8 +1146,8 @@ defmodule PortalWeb.Settings.DirectorySync do
   defp okta_event_hook_status(assigns) do
     ~H"""
     <span class="flex items-center gap-1 text-xs text-success">
-      <Core.icon name="ri-check-line" class="w-3.5 h-3.5" />
-      Verified <Core.relative_datetime datetime={@directory.webhook_verified_at} />
+      <Core.icon name="ri-check-line" class="w-3.5 h-3.5" /> Verified
+      <Core.relative_datetime datetime={@directory.webhook_verified_at} />
     </span>
     """
   end
@@ -1164,7 +1162,13 @@ defmodule PortalWeb.Settings.DirectorySync do
     </p>
     <div class="flex border-b border-border mb-3" role="tablist">
       <button
-        :for={{tab, label, icon} <- [{"ui", "Okta Admin Console", "ri-window-line"}, {"curl", "cURL", "ri-terminal-line"}, {"terraform", "Terraform", "icon-terraform"}]}
+        :for={
+          {tab, label, icon} <- [
+            {"ui", "Okta Admin Console", "ri-window-line"},
+            {"curl", "cURL", "ri-terminal-line"},
+            {"terraform", "Terraform", "icon-terraform"}
+          ]
+        }
         type="button"
         role="tab"
         aria-selected={to_string(@setup_tab == tab)}
@@ -1190,24 +1194,28 @@ defmodule PortalWeb.Settings.DirectorySync do
         <strong>Name:</strong> enter any name, for example <code>Firezone</code>.
       </li>
       <li>
-        <strong>URL:</strong> paste this endpoint.
+        <strong>URL:</strong>
+        paste this endpoint.
         <div class="mt-1 ml-5">
           <.copy_value id="okta-hook-url" value={Okta.Webhooks.endpoint_url(@directory.id)} />
         </div>
       </li>
       <li>
-        <strong>Authentication field:</strong> enter this header name.
+        <strong>Authentication field:</strong>
+        enter this header name.
         <div class="mt-1 ml-5"><.copy_value id="okta-hook-header" value="Authorization" /></div>
       </li>
       <li>
-        <strong>Authentication secret:</strong> paste this value.
+        <strong>Authentication secret:</strong>
+        paste this value.
         <div class="mt-1 ml-5">
           <.copy_value id="okta-hook-secret" value={@directory.webhook_secret} />
         </div>
       </li>
       <li><strong>Custom header fields:</strong> leave empty.</li>
       <li>
-        <strong>Subscribe to events:</strong> paste each of these names into the picker and
+        <strong>Subscribe to events:</strong>
+        paste each of these names into the picker and
         select the match. There are {length(Okta.Webhooks.events())} of them.
         <div class="mt-1 ml-5 space-y-1">
           <.copy_value
@@ -1222,18 +1230,22 @@ defmodule PortalWeb.Settings.DirectorySync do
     </ol>
     <div :if={@setup_tab == "curl"}>
       <p class="text-xs text-body">
-        Replace <code>OKTA_API_TOKEN</code> with an API token from
-        <strong>Security → API → Tokens</strong> in Okta. Then click
-        <strong>Verify</strong> next to the new hook in Okta.
+        Replace <code>OKTA_API_TOKEN</code>
+        with an API token from <strong>Security → API → Tokens</strong>
+        in Okta. Then click <strong>Verify</strong> next to the new hook in Okta.
       </p>
-      <Core.code_block id="okta-hook-curl" class="mt-2 rounded text-xs">{okta_hook_curl(@directory)}</Core.code_block>
+      <Core.code_block id="okta-hook-curl" class="mt-2 rounded text-xs">
+        {okta_hook_curl(@directory)}
+      </Core.code_block>
     </div>
     <div :if={@setup_tab == "terraform"}>
       <p class="text-xs text-body">
-        Add these resources to a configuration that uses the official
-        <code>okta/okta</code> provider. Applying it creates and verifies the event hook.
+        Add these resources to a configuration that uses the official <code>okta/okta</code>
+        provider. Applying it creates and verifies the event hook.
       </p>
-      <Core.code_block id="okta-hook-terraform" class="mt-2 rounded text-xs">{okta_hook_terraform(@directory)}</Core.code_block>
+      <Core.code_block id="okta-hook-terraform" class="mt-2 rounded text-xs">
+        {okta_hook_terraform(@directory)}
+      </Core.code_block>
     </div>
     """
   end
@@ -1448,131 +1460,133 @@ defmodule PortalWeb.Settings.DirectorySync do
             </div>
           </td>
         <% true -> %>
-      <td class="px-6 py-3 w-28">
-        <.directory_status_badge directory={@directory} />
-      </td>
-      <td class="px-6 py-3 w-48">
-        <span class="text-sm text-body font-mono truncate block">
-          {directory_identifier(@type, @directory) || "—"}
-        </span>
-      </td>
-      <td class="px-6 py-3 w-28 text-sm text-heading tabular-nums">
-        <Navigation.link
-          navigate={~p"/#{@account}/actors?actors_filter[directory_id]=#{@directory.id}"}
-          class="hover:underline"
-        >
-          {@directory.actors_count}
-        </Navigation.link>
-      </td>
-      <td class="px-6 py-3 w-28 text-sm text-heading tabular-nums">
-        <Navigation.link
-          navigate={~p"/#{@account}/groups?groups_filter[directory_id]=#{@directory.id}"}
-          class="hover:underline"
-        >
-          {@directory.groups_count}
-        </Navigation.link>
-      </td>
-      <td class="px-6 py-3 w-40">
-        <%= case @most_recent_job do %>
-          <% %{state: "executing"} = job -> %>
-            <span class="flex items-center gap-1.5 text-xs text-brand">
-              <Core.icon name="ri-loop-left-line" class="w-3.5 h-3.5 animate-spin" />
-              syncing ({format_duration(job.elapsed_seconds)})
+          <td class="px-6 py-3 w-28">
+            <.directory_status_badge directory={@directory} />
+          </td>
+          <td class="px-6 py-3 w-48">
+            <span class="text-sm text-body font-mono truncate block">
+              {directory_identifier(@type, @directory) || "—"}
             </span>
-          <% %{state: state} when state in ["available", "scheduled"] -> %>
-            <span class="flex items-center gap-1.5 text-xs text-subtle">
-              <Core.icon name="ri-time-line" class="w-3.5 h-3.5" /> queued
-            </span>
-          <% %{state: "completed"} = job -> %>
-            <span class="text-xs text-body">
-              <Core.relative_datetime datetime={job.completed_at} />
-            </span>
-          <% _ -> %>
-            <%= if @directory.synced_at do %>
-              <span class="text-xs text-body">
-                <Core.relative_datetime datetime={@directory.synced_at} />
-              </span>
-            <% else %>
-              <span class="text-xs text-subtle">Never</span>
+          </td>
+          <td class="px-6 py-3 w-28 text-sm text-heading tabular-nums">
+            <Navigation.link
+              navigate={~p"/#{@account}/actors?actors_filter[directory_id]=#{@directory.id}"}
+              class="hover:underline"
+            >
+              {@directory.actors_count}
+            </Navigation.link>
+          </td>
+          <td class="px-6 py-3 w-28 text-sm text-heading tabular-nums">
+            <Navigation.link
+              navigate={~p"/#{@account}/groups?groups_filter[directory_id]=#{@directory.id}"}
+              class="hover:underline"
+            >
+              {@directory.groups_count}
+            </Navigation.link>
+          </td>
+          <td class="px-6 py-3 w-40">
+            <%= case @most_recent_job do %>
+              <% %{state: "executing"} = job -> %>
+                <span class="flex items-center gap-1.5 text-xs text-brand">
+                  <Core.icon name="ri-loop-left-line" class="w-3.5 h-3.5 animate-spin" />
+                  syncing ({format_duration(job.elapsed_seconds)})
+                </span>
+              <% %{state: state} when state in ["available", "scheduled"] -> %>
+                <span class="flex items-center gap-1.5 text-xs text-subtle">
+                  <Core.icon name="ri-time-line" class="w-3.5 h-3.5" /> queued
+                </span>
+              <% %{state: "completed"} = job -> %>
+                <span class="text-xs text-body">
+                  <Core.relative_datetime datetime={job.completed_at} />
+                </span>
+              <% _ -> %>
+                <%= if @directory.synced_at do %>
+                  <span class="text-xs text-body">
+                    <Core.relative_datetime datetime={@directory.synced_at} />
+                  </span>
+                <% else %>
+                  <span class="text-xs text-subtle">Never</span>
+                <% end %>
             <% end %>
-        <% end %>
-      </td>
-      <td class="px-6 py-3 w-40">
-        <.webhook_activity type={@type} directory={@directory} />
-      </td>
-      <td class="px-6 py-3 w-14">
-        <div class="flex justify-end">
-          <Core.actions_dropdown
-            open={@open_directory_actions_id == @directory.id}
-            close_event="close_directory_actions"
-            phx-click="toggle_directory_actions"
-            phx-value-id={@directory.id}
-          >
-            <Navigation.link
-              patch={~p"/#{@account}/settings/directory_sync/#{@type}/#{@directory.id}/edit"}
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
-            >
-              <Core.icon name="ri-pencil-line" class="w-3.5 h-3.5 shrink-0" /> Edit
-            </Navigation.link>
-            <button
-              type="button"
-              phx-click="sync_directory"
-              phx-value-id={@directory.id}
-              disabled={@directory.is_disabled or @directory.has_active_job}
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Core.icon name="ri-loop-left-line" class="w-3.5 h-3.5 shrink-0" /> Sync Now
-            </button>
-            <button
-              :if={@type == "okta"}
-              type="button"
-              phx-click="reverify_webhook"
-              phx-value-id={@directory.id}
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
-            >
-              <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" />
-              {if @directory.webhook_verified_at, do: "Re-verify event hook", else: "Set up event hook"}
-            </button>
-            <div class="my-1 border-t border-border"></div>
-            <Navigation.link
-              :if={@directory.is_disabled and @directory.disabled_reason == "Sync error"}
-              patch={~p"/#{@account}/settings/directory_sync/#{@type}/#{@directory.id}/edit"}
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
-            >
-              <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" />
-              Re-verify to enable
-            </Navigation.link>
-            <button
-              :if={not (@directory.is_disabled and @directory.disabled_reason == "Sync error")}
-              type="button"
-              phx-click="request_confirm"
-              phx-value-id={@directory.id}
-              phx-value-action="toggle"
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
-            >
-              <Core.icon
-                name={
-                  if @directory.is_disabled,
-                    do: "ri-play-circle-line",
-                    else: "ri-pause-circle-line"
-                }
-                class="w-3.5 h-3.5 shrink-0"
-              />
-              {if @directory.is_disabled, do: "Enable", else: "Disable"}
-            </button>
-            <div class="my-1 border-t border-border"></div>
-            <button
-              type="button"
-              phx-click="request_confirm"
-              phx-value-id={@directory.id}
-              phx-value-action="delete"
-              class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-error"
-            >
-              <Core.icon name="ri-delete-bin-line" class="w-3.5 h-3.5 shrink-0" /> Delete
-            </button>
-          </Core.actions_dropdown>
-        </div>
-      </td>
+          </td>
+          <td class="px-6 py-3 w-40">
+            <.webhook_activity type={@type} directory={@directory} />
+          </td>
+          <td class="px-6 py-3 w-14">
+            <div class="flex justify-end">
+              <Core.actions_dropdown
+                open={@open_directory_actions_id == @directory.id}
+                close_event="close_directory_actions"
+                phx-click="toggle_directory_actions"
+                phx-value-id={@directory.id}
+              >
+                <Navigation.link
+                  patch={~p"/#{@account}/settings/directory_sync/#{@type}/#{@directory.id}/edit"}
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
+                >
+                  <Core.icon name="ri-pencil-line" class="w-3.5 h-3.5 shrink-0" /> Edit
+                </Navigation.link>
+                <button
+                  type="button"
+                  phx-click="sync_directory"
+                  phx-value-id={@directory.id}
+                  disabled={@directory.is_disabled or @directory.has_active_job}
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Core.icon name="ri-loop-left-line" class="w-3.5 h-3.5 shrink-0" /> Sync Now
+                </button>
+                <button
+                  :if={@type == "okta"}
+                  type="button"
+                  phx-click="reverify_webhook"
+                  phx-value-id={@directory.id}
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
+                >
+                  <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" />
+                  {if @directory.webhook_verified_at,
+                    do: "Re-verify event hook",
+                    else: "Set up event hook"}
+                </button>
+                <div class="my-1 border-t border-border"></div>
+                <Navigation.link
+                  :if={@directory.is_disabled and @directory.disabled_reason == "Sync error"}
+                  patch={~p"/#{@account}/settings/directory_sync/#{@type}/#{@directory.id}/edit"}
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
+                >
+                  <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" />
+                  Re-verify to enable
+                </Navigation.link>
+                <button
+                  :if={not (@directory.is_disabled and @directory.disabled_reason == "Sync error")}
+                  type="button"
+                  phx-click="request_confirm"
+                  phx-value-id={@directory.id}
+                  phx-value-action="toggle"
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
+                >
+                  <Core.icon
+                    name={
+                      if @directory.is_disabled,
+                        do: "ri-play-circle-line",
+                        else: "ri-pause-circle-line"
+                    }
+                    class="w-3.5 h-3.5 shrink-0"
+                  />
+                  {if @directory.is_disabled, do: "Enable", else: "Disable"}
+                </button>
+                <div class="my-1 border-t border-border"></div>
+                <button
+                  type="button"
+                  phx-click="request_confirm"
+                  phx-value-id={@directory.id}
+                  phx-value-action="delete"
+                  class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-error"
+                >
+                  <Core.icon name="ri-delete-bin-line" class="w-3.5 h-3.5 shrink-0" /> Delete
+                </button>
+              </Core.actions_dropdown>
+            </div>
+          </td>
       <% end %>
     </tr>
     """
@@ -2180,7 +2194,7 @@ defmodule PortalWeb.Settings.DirectorySync do
         Okta.Directory -> :okta
       end
 
-    directory_id = Ecto.UUID.generate()
+    directory_id = socket.assigns[:directory_id] || Ecto.UUID.generate()
 
     directory_changeset =
       %Portal.Directory{}
@@ -2298,7 +2312,8 @@ defmodule PortalWeb.Settings.DirectorySync do
   defp update_webhooks(directory, false), do: subscribe_webhooks(directory)
 
   defp unsubscribe_webhooks(%Entra.Directory{} = directory) do
-    ids = Enum.reject([directory.users_subscription_id, directory.groups_subscription_id], &is_nil/1)
+    ids =
+      Enum.reject([directory.users_subscription_id, directory.groups_subscription_id], &is_nil/1)
 
     if ids != [] do
       args = %{
@@ -2395,11 +2410,17 @@ defmodule PortalWeb.Settings.DirectorySync do
 
   defp subscribe_webhooks(_directory), do: :ok
 
-  defp handle_submit({:ok, %Okta.Directory{} = directory}, %{assigns: %{live_action: :new}} = socket) do
+  defp handle_submit(
+         {:ok, %Okta.Directory{} = directory},
+         %{assigns: %{live_action: :new}} = socket
+       ) do
     {:noreply,
      socket
      |> init()
-     |> put_flash(:success, "Directory saved. Create the event hook in Okta to get changes as they happen.")
+     |> put_flash(
+       :success,
+       "Directory saved. Create the event hook in Okta to get changes as they happen."
+     )
      |> push_patch(
        to: ~p"/#{socket.assigns.account}/settings/directory_sync/okta/#{directory.id}/hook"
      )}
@@ -2538,10 +2559,15 @@ defmodule PortalWeb.Settings.DirectorySync do
     changeset = socket.assigns.form.source
     okta_domain = get_field(changeset, :okta_domain)
     client_id = get_field(changeset, :client_id)
-    private_key_jwk = get_field(changeset, :private_key_jwk)
-    kid = get_field(changeset, :kid)
 
-    client = Okta.APIClient.new(okta_domain, client_id, private_key_jwk, kid)
+    client =
+      Okta.APIClient.new(
+        okta_domain,
+        client_id,
+        get_field(changeset, :private_key_jwk),
+        get_field(changeset, :kid),
+        get_field(changeset, :key_id)
+      )
 
     result =
       with {:ok, access_token} <- Okta.APIClient.fetch_access_token(client),
@@ -2585,6 +2611,48 @@ defmodule PortalWeb.Settings.DirectorySync do
     cast(struct, attrs, Map.get(@fields, schema))
     |> schema.changeset()
   end
+
+  # In the vault the key is made there and only its public half comes back. Otherwise the keypair
+  # is made here and kept in the database.
+  defp new_okta_keypair(socket) do
+    if Portal.Config.fetch_env!(:portal, :okta_key_storage) == :azure do
+      directory_id = socket.assigns[:directory_id] || socket.assigns.directory.id
+
+      spec = %{
+        kty: "RSA",
+        key_size: 2048,
+        key_ops: ["sign"],
+        tags: %{directory_id: directory_id}
+      }
+
+      with {:ok, %{"kid" => key_id, "n" => n, "e" => e}} <-
+             KeyVault.create_key(customer_key_vault_url(), "okta-#{directory_id}", spec) do
+        public_jwk = JWK.public_jwk(n, e)
+
+        {:ok, %{"private_key_jwk" => nil, "key_id" => key_id, "kid" => public_jwk["kid"]},
+         public_jwk}
+      end
+    else
+      keypair = JWK.generate_jwk_and_jwks()
+
+      {:ok, %{"private_key_jwk" => keypair.jwk, "key_id" => nil, "kid" => keypair.kid},
+       JWK.extract_public_key_components(keypair.jwk)}
+    end
+  end
+
+  defp okta_public_jwk(%Okta.Directory{private_key_jwk: %{} = jwk}),
+    do: JWK.extract_public_key_components(jwk)
+
+  defp okta_public_jwk(%Okta.Directory{key_id: key_id}) when is_binary(key_id) do
+    case KeyVault.get_key(customer_key_vault_url(), key_id) do
+      {:ok, %{"n" => n, "e" => e}} -> JWK.public_jwk(n, e)
+      _unavailable -> nil
+    end
+  end
+
+  defp okta_public_jwk(_directory), do: nil
+
+  defp customer_key_vault_url, do: Portal.Config.fetch_env!(:portal, :customer_key_vault_url)
 
   defp preserve_programmatic_fields(changeset, attrs) do
     attrs = Map.drop(attrs, Enum.map(@programmatic_fields, &to_string/1))
@@ -2656,9 +2724,7 @@ defmodule PortalWeb.Settings.DirectorySync do
     parse_google_verification_error({:ok, response})
   end
 
-  defp parse_google_verification_error(
-         {:error, :incomplete_workload_identity_configuration}
-       ) do
+  defp parse_google_verification_error({:error, :incomplete_workload_identity_configuration}) do
     "Google Workspace workload identity configuration is incomplete. GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_WORKLOAD_IDENTITY_PROVIDER, and GOOGLE_WORKLOAD_IDENTITY_AUDIENCE must be configured together. Please contact your administrator."
   end
 
@@ -2823,7 +2889,9 @@ defmodule PortalWeb.Settings.DirectorySync do
     end
   end
 
-  defp stale_event?("submit_directory", %{live_action: action}) when action not in [:new, :edit], do: true
+  defp stale_event?("submit_directory", %{live_action: action}) when action not in [:new, :edit],
+    do: true
+
   defp stale_event?(_event, _assigns), do: false
 
   defmodule Database do

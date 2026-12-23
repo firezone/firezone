@@ -177,7 +177,11 @@ defmodule Portal.ChangeLogs.ConsumerTest do
     end
 
     test "logs a registered account slug", %{account: account, initial_state: initial_state} do
-      data = %{"slug" => "new-slug", "account_id" => account.id, "inserted_at" => "2026-10-27T00:00:00Z"}
+      data = %{
+        "slug" => "new-slug",
+        "account_id" => account.id,
+        "inserted_at" => "2026-10-27T00:00:00Z"
+      }
 
       result_state = Consumer.on_write(initial_state, 12346, :insert, "account_slugs", nil, data)
 

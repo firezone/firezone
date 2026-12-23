@@ -290,9 +290,11 @@ async fn connect_one(
         let mut builder =
             hyper::client::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
         builder.timer(hyper_util::rt::TokioTimer::default());
-        builder.keep_alive_timeout(Duration::from_secs(1));
-        builder.keep_alive_while_idle(true);
-        builder.keep_alive_interval(Some(Duration::from_secs(5)));
+        builder.keep_alive_timeout(Duration::from_secs(2));
+        // Wakes up the device (and its radio) for nothing otherwise.
+        // The first request after an idle period sends a PING right away, so a dead connection is still detected.
+        builder.keep_alive_while_idle(false);
+        builder.keep_alive_interval(Some(Duration::from_secs(2)));
 
         let (sender, conn) = builder
             .handshake::<_, Full<Bytes>>(io)

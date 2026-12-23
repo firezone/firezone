@@ -29,7 +29,9 @@ defmodule PortalAPI.PostureFieldControllerTest do
       assert %{"data" => data} = json_response(conn, 200)
 
       expected_count =
-        Fields.registry() |> Enum.map(fn {_provider, fields} -> map_size(Map.new(fields)) end) |> Enum.sum()
+        Fields.registry()
+        |> Enum.map(fn {_provider, fields} -> map_size(Map.new(fields)) end)
+        |> Enum.sum()
 
       assert length(data) == expected_count
 

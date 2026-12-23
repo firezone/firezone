@@ -15,6 +15,7 @@ defmodule PortalAPI.EmailOTPAuthProviderControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/email_otp_auth_providers")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -143,6 +144,7 @@ defmodule PortalAPI.EmailOTPAuthProviderControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       provider = email_otp_provider_fixture(account: account)
       conn = get(conn, "/email_otp_auth_providers/#{provider.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

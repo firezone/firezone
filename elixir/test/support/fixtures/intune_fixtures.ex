@@ -68,8 +68,7 @@ defmodule Portal.IntuneFixtures do
       last_sync_at: Map.get(attrs, :last_sync_at),
       compliance_grace_period_expiration_at:
         Map.get(attrs, :compliance_grace_period_expiration_at),
-      synced_at:
-        Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
+      synced_at: Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
     }
 
     %Portal.Intune.Device{}

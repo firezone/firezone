@@ -5,7 +5,7 @@ defmodule Portal.Mailer.NotificationsTest do
   import Portal.ActorFixtures
   import Portal.DeviceFixtures
   alias Portal.Authentication.Context
-  alias Portal.ComponentVersions
+  alias Portal.ComponentReleases
 
   setup do
     account = account_fixture()
@@ -213,7 +213,7 @@ defmodule Portal.Mailer.NotificationsTest do
   end
 
   defp set_current_version(version) do
-    config = Portal.Config.get_env(:portal, ComponentVersions)
+    config = Portal.Config.get_env(:portal, ComponentReleases)
 
     new_versions =
       config
@@ -221,6 +221,6 @@ defmodule Portal.Mailer.NotificationsTest do
       |> Keyword.merge(gateway: version)
 
     new_config = Keyword.merge(config, versions: new_versions)
-    Portal.Config.put_env_override(:portal, ComponentVersions, new_config)
+    Portal.Config.put_env_override(:portal, ComponentReleases, new_config)
   end
 end

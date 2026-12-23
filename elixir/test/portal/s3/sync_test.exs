@@ -142,7 +142,10 @@ defmodule Portal.S3.SyncTest do
 
             conn
             |> Plug.Conn.put_resp_content_type("application/xml")
-            |> Plug.Conn.resp(503, "<Error><Code>SlowDown</Code><Message>Slow down</Message></Error>")
+            |> Plug.Conn.resp(
+              503,
+              "<Error><Code>SlowDown</Code><Message>Slow down</Message></Error>"
+            )
         end
       end)
 

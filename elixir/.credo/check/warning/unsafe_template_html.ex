@@ -226,15 +226,24 @@ defmodule Credo.Check.Warning.UnsafeTemplateHTML do
     Enum.any?(comments, &comment_disables_line?(&1, line_no))
   end
 
-  defp comment_disables_line?(%{instruction: "disable-for-next-line", line_no: comment_line}, line_no) do
+  defp comment_disables_line?(
+         %{instruction: "disable-for-next-line", line_no: comment_line},
+         line_no
+       ) do
     line_no == comment_line + 1
   end
 
-  defp comment_disables_line?(%{instruction: "disable-for-previous-line", line_no: comment_line}, line_no) do
+  defp comment_disables_line?(
+         %{instruction: "disable-for-previous-line", line_no: comment_line},
+         line_no
+       ) do
     line_no == comment_line - 1
   end
 
-  defp comment_disables_line?(%{instruction: "disable-for-lines:" <> count, line_no: comment_line}, line_no) do
+  defp comment_disables_line?(
+         %{instruction: "disable-for-lines:" <> count, line_no: comment_line},
+         line_no
+       ) do
     with {count, ""} <- Integer.parse(count) do
       first_line = min(comment_line, comment_line + count)
       last_line = max(comment_line, comment_line + count)

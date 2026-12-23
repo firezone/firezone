@@ -155,7 +155,9 @@ defmodule Portal.IdentityFixtures do
       |> identity_fixture()
 
     if Map.get(attrs, :member, false) do
-      actor = Portal.Repo.get_by!(Portal.Actor, id: identity.actor_id) |> Portal.Repo.preload(:account)
+      actor =
+        Portal.Repo.get_by!(Portal.Actor, id: identity.actor_id) |> Portal.Repo.preload(:account)
+
       group = Portal.GroupFixtures.group_fixture(account: account, directory: base_directory)
       Portal.MembershipFixtures.membership_fixture(actor: actor, group: group)
     end

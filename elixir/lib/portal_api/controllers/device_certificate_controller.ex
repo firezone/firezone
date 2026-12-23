@@ -24,7 +24,13 @@ defmodule PortalAPI.DeviceCertificateController do
          :ok <- rate_limit(conn, token_key(token), :token_refill_rate, :token_capacity),
          {:ok, owner, subject} <- authenticate(conn, token),
          account_id = subject.account.id,
-         :ok <- rate_limit(conn, "device_certificate:account:" <> account_id, :account_refill_rate, :account_capacity),
+         :ok <-
+           rate_limit(
+             conn,
+             "device_certificate:account:" <> account_id,
+             :account_refill_rate,
+             :account_capacity
+           ),
          {:ok, csr} <- decode_csr(params),
          {:ok, point} <- DeviceCA.verify_csr(csr),
          {:ok, attestation} <- attest(owner, conn, subject),
@@ -50,7 +56,8 @@ defmodule PortalAPI.DeviceCertificateController do
   # Gateway and Client tokens share a format, so the token itself says which one it is.
   defp authenticate(conn, token) do
     if Authentication.gateway_token?(token) do
-      context = Authentication.Context.build(conn.remote_ip, user_agent(conn), conn.req_headers, :gateway)
+      context =
+        Authentication.Context.build(conn.remote_ip, user_agent(conn), conn.req_headers, :gateway)
 
       with {:ok, gateway_token} <- Authentication.verify_gateway_token(token),
            {:ok, subject} <- Authentication.build_subject(gateway_token, context) do
@@ -59,11 +66,15 @@ defmodule PortalAPI.DeviceCertificateController do
         {:error, _reason} -> {:error, :invalid_token}
       end
     else
-      context = Authentication.Context.build(conn.remote_ip, user_agent(conn), conn.req_headers, :client)
+      context =
+        Authentication.Context.build(conn.remote_ip, user_agent(conn), conn.req_headers, :client)
 
       case Authentication.authenticate(token, context) do
-        {:ok, %{credential: %Authentication.Credential.ClientToken{}} = subject} -> {:ok, :client, subject}
-        _other -> {:error, :invalid_token}
+        {:ok, %{credential: %Authentication.Credential.ClientToken{}} = subject} ->
+          {:ok, :client, subject}
+
+        _other ->
+          {:error, :invalid_token}
       end
     end
   end
@@ -102,12 +113,23 @@ defmodule PortalAPI.DeviceCertificateController do
   # takes the key, and the key's device takes the MDM's identifiers.
   defp enroll(:client, key_hash, attestation, params, subject) do
     case {Database.find_by_key_hash(key_hash, subject), attestation.device} do
-      {%Device{type: :client, id: id} = client, %Device{id: id}} -> {:ok, client}
-      {%Device{type: :client} = client, nil} -> Database.update(client, DeviceTrust.attested_fields(attestation))
-      {nil, %Device{} = client} -> Database.update(client, %{key_hash: key_hash})
-      {nil, nil} -> insert_client(key_hash, attestation, params, subject)
-      {%Device{type: :client}, %Device{}} -> {:error, :device_identity_conflict}
-      {%Device{}, _client} -> {:error, :device_key_conflict}
+      {%Device{type: :client, id: id} = client, %Device{id: id}} ->
+        {:ok, client}
+
+      {%Device{type: :client} = client, nil} ->
+        Database.update(client, DeviceTrust.attested_fields(attestation))
+
+      {nil, %Device{} = client} ->
+        Database.update(client, %{key_hash: key_hash})
+
+      {nil, nil} ->
+        insert_client(key_hash, attestation, params, subject)
+
+      {%Device{type: :client}, %Device{}} ->
+        {:error, :device_identity_conflict}
+
+      {%Device{}, _client} ->
+        {:error, :device_key_conflict}
     end
   end
 
@@ -161,7 +183,9 @@ defmodule PortalAPI.DeviceCertificateController do
   end
 
   defp put_attested_fields(changeset, nil), do: changeset
-  defp put_attested_fields(changeset, attestation), do: change(changeset, DeviceTrust.attested_fields(attestation))
+
+  defp put_attested_fields(changeset, attestation),
+    do: change(changeset, DeviceTrust.attested_fields(attestation))
 
   defp put_default_name(changeset, generate) do
     if get_field(changeset, :name), do: changeset, else: put_change(changeset, :name, generate.())
@@ -180,7 +204,8 @@ defmodule PortalAPI.DeviceCertificateController do
 
   # The token is a secret, so only a prefix of its hash names the bucket.
   defp token_key(token) do
-    "device_certificate:token:" <> (:crypto.hash(:sha256, token) |> Base.encode16(case: :lower) |> binary_part(0, 32))
+    "device_certificate:token:" <>
+      (:crypto.hash(:sha256, token) |> Base.encode16(case: :lower) |> binary_part(0, 32))
   end
 
   defp decode_csr(%{"csr" => csr}) when is_binary(csr) do
@@ -199,22 +224,45 @@ defmodule PortalAPI.DeviceCertificateController do
     end
   end
 
-  defp error(conn, :missing_token), do: ProblemDetails.send_with_code(conn, 401, :missing_token, "Missing token")
-  defp error(conn, :invalid_token), do: ProblemDetails.send_with_code(conn, 401, :invalid_token, "Invalid token")
+  defp error(conn, :missing_token),
+    do: ProblemDetails.send_with_code(conn, 401, :missing_token, "Missing token")
+
+  defp error(conn, :invalid_token),
+    do: ProblemDetails.send_with_code(conn, 401, :invalid_token, "Invalid token")
 
   # The token's Site or Gateway was deleted.
-  defp error(conn, :not_found), do: ProblemDetails.send_with_code(conn, 401, :invalid_token, "Invalid token")
+  defp error(conn, :not_found),
+    do: ProblemDetails.send_with_code(conn, 401, :invalid_token, "Invalid token")
 
   defp error(conn, :invalid_csr),
-    do: ProblemDetails.send_with_code(conn, 400, :invalid_csr, "The CSR is not a valid, signed request")
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        400,
+        :invalid_csr,
+        "The CSR is not a valid, signed request"
+      )
 
   defp error(conn, :unsupported_key),
-    do: ProblemDetails.send_with_code(conn, 400, :unsupported_key, "The CSR must be for a P-256 key signed with SHA-256")
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        400,
+        :unsupported_key,
+        "The CSR must be for a P-256 key signed with SHA-256"
+      )
 
-  defp error(conn, %Ecto.Changeset{} = changeset), do: PortalAPI.Error.handle(conn, {:error, changeset})
+  defp error(conn, %Ecto.Changeset{} = changeset),
+    do: PortalAPI.Error.handle(conn, {:error, changeset})
 
   defp error(conn, :device_key_conflict),
-    do: ProblemDetails.send_with_code(conn, 409, :device_key_conflict, "This key belongs to another device")
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_key_conflict,
+        "This key belongs to another device"
+      )
 
   defp error(conn, :device_identity_conflict),
     do:
@@ -226,20 +274,47 @@ defmodule PortalAPI.DeviceCertificateController do
       )
 
   defp error(conn, :device_untrusted),
-    do: ProblemDetails.send_with_code(conn, 403, :device_untrusted, "The device certificate is not trusted")
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        403,
+        :device_untrusted,
+        "The device certificate is not trusted"
+      )
 
   defp error(conn, :certificate_revoked),
-    do: ProblemDetails.send_with_code(conn, 403, :certificate_revoked, "The device certificate was revoked")
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        403,
+        :certificate_revoked,
+        "The device certificate was revoked"
+      )
 
   defp error(conn, :device_in_use),
-    do: ProblemDetails.send_with_code(conn, 409, :device_in_use, "The device is connected without a key")
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_in_use,
+        "The device is connected without a key"
+      )
 
   defp error(conn, :enrollment_limit_reached),
     do:
-      ProblemDetails.send_with_code(conn, 409, :enrollment_limit_reached, "The token has enrolled all the devices it can")
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :enrollment_limit_reached,
+        "The token has enrolled all the devices it can"
+      )
 
-  defp error(conn, {:rate_limit, retry_after_ms}), do: ProblemDetails.rate_limited(conn, retry_after_ms)
-  defp error(conn, :throttled), do: ProblemDetails.rate_limited(conn, @vault_retry_after_seconds * 1000)
+  defp error(conn, {:rate_limit, retry_after_ms}),
+    do: ProblemDetails.rate_limited(conn, retry_after_ms)
+
+  defp error(conn, :throttled),
+    do: ProblemDetails.rate_limited(conn, @vault_retry_after_seconds * 1000)
+
   defp error(conn, :no_key_storage), do: unavailable(conn, @no_ca_retry_after_seconds)
   defp error(conn, _reason), do: unavailable(conn, @vault_retry_after_seconds)
 
@@ -286,7 +361,8 @@ defmodule PortalAPI.DeviceCertificateController do
     def bind_key(gateway, key_hash, subject) do
       if Portal.PG.members(gateway.id) == [] do
         from(d in Device,
-          where: d.account_id == ^gateway.account_id and d.id == ^gateway.id and is_nil(d.key_hash),
+          where:
+            d.account_id == ^gateway.account_id and d.id == ^gateway.id and is_nil(d.key_hash),
           select: d,
           update: [set: [key_hash: ^key_hash]]
         )
@@ -301,7 +377,9 @@ defmodule PortalAPI.DeviceCertificateController do
       end
     rescue
       error in Postgrex.Error ->
-        if Device.key_hash_taken?(error), do: {:error, :device_key_conflict}, else: reraise(error, __STACKTRACE__)
+        if Device.key_hash_taken?(error),
+          do: {:error, :device_key_conflict},
+          else: reraise(error, __STACKTRACE__)
     end
 
     # A request with the same key that ran at the same time won.
@@ -321,8 +399,11 @@ defmodule PortalAPI.DeviceCertificateController do
       |> Safe.unscoped()
       |> Safe.update()
       |> case do
-        {:ok, device} -> {:ok, device}
-        {:error, %Ecto.Changeset{errors: errors} = changeset} -> {:error, conflict(errors) || changeset}
+        {:ok, device} ->
+          {:ok, device}
+
+        {:error, %Ecto.Changeset{errors: errors} = changeset} ->
+          {:error, conflict(errors) || changeset}
       end
     end
 
@@ -335,7 +416,9 @@ defmodule PortalAPI.DeviceCertificateController do
     end
 
     defp attested_taken?(errors),
-      do: Keyword.has_key?(errors, :last_attested_mdm_device_id) or Keyword.has_key?(errors, :last_attested_cert_serial)
+      do:
+        Keyword.has_key?(errors, :last_attested_mdm_device_id) or
+          Keyword.has_key?(errors, :last_attested_cert_serial)
 
     # A request with the same key that ran at the same time may insert first, and two devices
     # with the same name may race for a slug.
@@ -353,12 +436,26 @@ defmodule PortalAPI.DeviceCertificateController do
       {:ok, device}
     end
 
-    defp inserted({:error, %Ecto.Changeset{errors: errors}} = error, changeset, owner_name, key_hash, subject, attempt) do
+    defp inserted(
+           {:error, %Ecto.Changeset{errors: errors}} = error,
+           changeset,
+           owner_name,
+           key_hash,
+           subject,
+           attempt
+         ) do
       cond do
-        Keyword.has_key?(errors, :key_hash) -> {:ok, find_by_key_hash(key_hash, subject)} |> same_type(changeset)
-        Keyword.has_key?(errors, :slug) and attempt < 3 -> insert(changeset, owner_name, key_hash, subject, attempt + 1)
-        attested_taken?(errors) -> {:error, :device_identity_conflict}
-        true -> error
+        Keyword.has_key?(errors, :key_hash) ->
+          {:ok, find_by_key_hash(key_hash, subject)} |> same_type(changeset)
+
+        Keyword.has_key?(errors, :slug) and attempt < 3 ->
+          insert(changeset, owner_name, key_hash, subject, attempt + 1)
+
+        attested_taken?(errors) ->
+          {:error, :device_identity_conflict}
+
+        true ->
+          error
       end
     end
 
@@ -381,7 +478,15 @@ defmodule PortalAPI.DeviceCertificateController do
       Safe.unscoped()
       |> Safe.insert_all(
         Portal.DeviceActor,
-        [%{account_id: device.account_id, device_id: device.id, actor_id: actor.id, first_seen_at: now, last_seen_at: now}],
+        [
+          %{
+            account_id: device.account_id,
+            device_id: device.id,
+            actor_id: actor.id,
+            first_seen_at: now,
+            last_seen_at: now
+          }
+        ],
         on_conflict: :nothing
       )
 

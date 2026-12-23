@@ -116,7 +116,8 @@ defmodule Portal.Billing do
   def plan_type(nil), do: :unknown
 
   @spec paid_plan?(Portal.Account.t()) :: boolean()
-  def paid_plan?(%Portal.Account{} = account), do: plan_type(account) in [:team, :business, :enterprise]
+  def paid_plan?(%Portal.Account{} = account),
+    do: plan_type(account) in [:team, :business, :enterprise]
 
   def users_limit_exceeded?(%Portal.Account{} = account, users_count) do
     not is_nil(account.limits.users_count) and
@@ -439,8 +440,7 @@ defmodule Portal.Billing do
       limit_flags = %{
         users_limit_exceeded:
           users_limit_exceeded?(account, Database.count_users_for_account(account)),
-        seats_limit_exceeded:
-          seats_limit_exceeded?(account, count_monthly_active_users(account)),
+        seats_limit_exceeded: seats_limit_exceeded?(account, count_monthly_active_users(account)),
         service_accounts_limit_exceeded:
           service_accounts_limit_exceeded?(
             account,
@@ -594,7 +594,10 @@ defmodule Portal.Billing do
   end
 
   # Canceling turns off collection of open invoices; keep collecting what is already owed.
-  defp keep_collecting_debt(secret_key, customer_id, %{"id" => subscription_id, "status" => status})
+  defp keep_collecting_debt(secret_key, customer_id, %{
+         "id" => subscription_id,
+         "status" => status
+       })
        when status in ["past_due", "unpaid"] do
     with {:ok, %{"data" => invoices}} <-
            APIClient.fetch_open_subscription_invoices(secret_key, subscription_id),
@@ -780,12 +783,18 @@ defmodule Portal.Billing do
   created in the database. Called during sign-up so that Stripe failures are
   detected upfront rather than inside a database transaction.
 
-  Returns `{:ok, stripe_info}` on success (map with customer_id, billing_email,
-  and subscription_id), `{:ok, nil}` when billing is disabled, or
-  `{:error, :retry_later}` on Stripe failure.
+  Returns `{:ok, attrs}` with the billing attributes to insert the account with:
+  its Stripe metadata and, from the new subscription, its plan's limits and
+  features. The account then never exists without a plan, whenever the
+  subscription's webhook arrives. If the plan cannot be built, `attrs` holds only
+  the Stripe customer and subscription, and the webhook applies the plan once the
+  account commits. When billing is disabled, `attrs` holds only the billing email.
+
+  Returns `{:error, :retry_later}` when the customer or subscription cannot be
+  created.
   """
   @spec provision_stripe_for_signup(String.t(), String.t(), String.t()) ::
-          {:ok, map() | nil} | {:error, :retry_later}
+          {:ok, map()} | {:error, :retry_later}
   def provision_stripe_for_signup(account_id, legal_name, email) do
     if enabled?() do
       secret_key = fetch_config!(:secret_key)
@@ -796,14 +805,15 @@ defmodule Portal.Billing do
                account_id: account_id,
                account_name: legal_name
              }),
-           {:ok, %{"id" => subscription_id}} <-
+           {:ok, %{"id" => subscription_id} = subscription} <-
              APIClient.create_subscription(secret_key, customer_id, default_price_id) do
-        {:ok,
-         %{
-           customer_id: customer_id,
-           billing_email: billing_email,
-           subscription_id: subscription_id
-         }}
+        stripe = %{
+          "customer_id" => customer_id,
+          "billing_email" => billing_email,
+          "subscription_id" => subscription_id
+        }
+
+        {:ok, signup_account_attrs(account_id, stripe, subscription)}
       else
         {:error, reason} ->
           :ok =
@@ -814,7 +824,23 @@ defmodule Portal.Billing do
           {:error, :retry_later}
       end
     else
-      {:ok, nil}
+      {:ok, %{metadata: %{stripe: %{"billing_email" => email}}}}
+    end
+  end
+
+  defp signup_account_attrs(account_id, stripe, subscription) do
+    case EventHandler.subscription_attrs(subscription) do
+      {:ok, %{metadata: %{stripe: plan_stripe}} = attrs} ->
+        %{attrs | metadata: %{stripe: Map.merge(plan_stripe, stripe)}}
+
+      {:error, reason} ->
+        :ok =
+          Logger.warning("Cannot apply Stripe subscription at sign-up; waiting for webhook",
+            account_id: account_id,
+            reason: inspect(reason)
+          )
+
+        %{metadata: %{stripe: stripe}}
     end
   end
 

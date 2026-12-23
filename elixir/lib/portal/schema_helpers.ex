@@ -61,7 +61,8 @@ defmodule Portal.SchemaHelpers do
   end
 
   defp invalid_fields(changeset, params, fields) do
-    unchanged_toast = Enum.filter(fields, &(Map.get(params, Atom.to_string(&1)) == :unchanged_toast))
+    unchanged_toast =
+      Enum.filter(fields, &(Map.get(params, Atom.to_string(&1)) == :unchanged_toast))
 
     changeset
     |> Ecto.Changeset.traverse_errors(& &1)

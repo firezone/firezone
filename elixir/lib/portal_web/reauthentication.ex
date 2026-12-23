@@ -113,7 +113,13 @@ defmodule PortalWeb.Reauthentication do
   Finishes signing in again: the new session replaces the old one, and the
   admin goes back to where they were.
   """
-  @spec signed_in(Plug.Conn.t(), Portal.Account.t(), Portal.Actor.t(), Portal.PortalSession.t(), map()) ::
+  @spec signed_in(
+          Plug.Conn.t(),
+          Portal.Account.t(),
+          Portal.Actor.t(),
+          Portal.PortalSession.t(),
+          map()
+        ) ::
           Plug.Conn.t()
   def signed_in(%Plug.Conn{} = conn, %Portal.Account{} = account, actor, session, params) do
     :ok = delete_previous_session(conn, account, session)

@@ -7,6 +7,9 @@ defmodule Portal.Req.SSRFProtection do
   the checked addresses. The original hostname is retained for TLS certificate
   verification, SNI, and the HTTP `Host` header.
 
+  A response from a pinned request carries the checked address in its
+  `:ssrf_protection_address` private field.
+
   Keeping this at the adapter boundary means retries and redirects are checked
   independently instead of relying on validation performed when a database
   record was created.
@@ -145,7 +148,7 @@ defmodule Portal.Req.SSRFProtection do
       {:ok, address} ->
         request
         |> pin_request(address)
-        |> run_original_adapter(request)
+        |> run_original_adapter(request, address)
 
       {:error, reason} ->
         {request, %UnsafeURLError{host: host, reason: reason}}
@@ -159,7 +162,10 @@ defmodule Portal.Req.SSRFProtection do
   defp pin_request(%Req.Request{} = request, address) do
     original_host = request.url.host
     address_string = address |> :inet.ntoa() |> to_string()
-    connect_options = Keyword.put(request.options[:connect_options] || [], :hostname, original_host)
+
+    connect_options =
+      Keyword.put(request.options[:connect_options] || [], :hostname, original_host)
+
     inet6? = tuple_size(address) == 8
 
     request
@@ -174,7 +180,11 @@ defmodule Portal.Req.SSRFProtection do
     call_adapter(original_adapter, request)
   end
 
-  defp run_original_adapter(%Req.Request{} = pinned_request, %Req.Request{} = original_request) do
+  defp run_original_adapter(
+         %Req.Request{} = pinned_request,
+         %Req.Request{} = original_request,
+         address
+       ) do
     original_adapter = Req.Request.get_private(original_request, @original_adapter_key)
 
     pinned_request =
@@ -185,7 +195,11 @@ defmodule Portal.Req.SSRFProtection do
       end
 
     case call_adapter(original_adapter, pinned_request) do
-      {%Req.Request{}, response_or_error} -> {original_request, response_or_error}
+      {%Req.Request{}, %Req.Response{} = response} ->
+        {original_request, Req.Response.put_private(response, :ssrf_protection_address, address)}
+
+      {%Req.Request{}, error} ->
+        {original_request, error}
     end
   end
 

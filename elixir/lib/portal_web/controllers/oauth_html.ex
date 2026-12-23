@@ -9,8 +9,7 @@ defmodule PortalWeb.OAuthHTML do
 
     <p :if={@accounts != []} class="text-sm text-body mb-6">
       Pick which Firezone account to connect
-      <span class="font-semibold text-heading">{@client.client_name}</span>
-      to:
+      <span class="font-semibold text-heading">{@client.client_name}</span> to:
     </p>
 
     <div :if={@accounts != []}>

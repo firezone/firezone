@@ -55,7 +55,10 @@ defmodule Portal.Accounts.DeletionTest do
 
   describe "send_deletion_feedback/3" do
     setup do
-      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail, recipient: "feedback@example.com")
+      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail,
+        recipient: "feedback@example.com"
+      )
+
       :ok
     end
 

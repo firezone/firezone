@@ -58,7 +58,11 @@ defmodule PortalAPI.SentinelOneDeviceControllerTest do
     refute Map.has_key?(data, "license_key")
   end
 
-  test "is forbidden when the account feature is off", %{conn: conn, actor: actor, account: account} do
+  test "is forbidden when the account feature is off", %{
+    conn: conn,
+    actor: actor,
+    account: account
+  } do
     disable_device_posture(account)
 
     response = conn |> authorize_conn(actor) |> get("/sentinelone_devices") |> json_response(403)

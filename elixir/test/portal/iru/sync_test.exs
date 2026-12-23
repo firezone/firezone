@@ -230,13 +230,17 @@ defmodule Portal.Iru.SyncTest do
     provider = iru_posture_provider_fixture()
 
     stub_api([iru_api_device_fixture(%{"device_id" => "device-1"})],
-      prism: %{"filevault" => [prism_row("device-1", %{"status" => true, "key_escrowed" => true})]}
+      prism: %{
+        "filevault" => [prism_row("device-1", %{"status" => true, "key_escrowed" => true})]
+      }
     )
 
     assert :ok = perform_job(Sync, sync_args(provider))
     assert Repo.get_by!(Device, iru_id: "device-1").filevault_enabled
 
-    stub_api([iru_api_device_fixture(%{"device_id" => "device-1"})], errors: %{"filevault" => 403})
+    stub_api([iru_api_device_fixture(%{"device_id" => "device-1"})],
+      errors: %{"filevault" => 403}
+    )
 
     assert :ok = perform_job(Sync, sync_args(provider))
 
@@ -311,7 +315,9 @@ defmodule Portal.Iru.SyncTest do
 
   test "deletes devices no run has seen for a day" do
     provider = iru_posture_provider_fixture(synced_at: ago(2, :hour))
-    stale = iru_device_fixture(provider: provider, iru_id: "stale-device", synced_at: ago(2, :day))
+
+    stale =
+      iru_device_fixture(provider: provider, iru_id: "stale-device", synced_at: ago(2, :day))
 
     stub_api([iru_api_device_fixture(%{"device_id" => "device-1"})])
 
@@ -353,7 +359,9 @@ defmodule Portal.Iru.SyncTest do
 
   test "deletes nothing on the first run of a provider" do
     provider = iru_posture_provider_fixture(synced_at: nil)
-    ancient = iru_device_fixture(provider: provider, iru_id: "old-device", synced_at: ago(30, :day))
+
+    ancient =
+      iru_device_fixture(provider: provider, iru_id: "old-device", synced_at: ago(30, :day))
 
     stub_api([iru_api_device_fixture(%{"device_id" => "device-1"})])
 

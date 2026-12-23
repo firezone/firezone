@@ -5,14 +5,15 @@ use std::net::IpAddr;
 
 use anyhow::{Context, ErrorExt, Result, bail};
 
-use crate::DropReason;
 use connlib_model::{ClientId, ResourceId};
 use dns_types::{DomainName, Query, RecordType};
 use fast_random_state::FastRandomState;
 use ip_network::IpNetwork;
 use ip_packet::{IpPacket, Protocol, UnsupportedProtocol};
 
+use crate::DropReason;
 use crate::client::{IPV4_RESOURCES, IPV6_RESOURCES};
+use crate::dropped_packet::dropped_ip_packet;
 use crate::expiring_map;
 use crate::expiring_map::{ExpiringMap, NEVER_EXPIRES_TTL};
 use crate::filter_engine::FilterEngine;
@@ -21,7 +22,6 @@ use crate::messages::gateway::ResourceDescription;
 use crate::messages::{Filter, IngestToken, Key};
 use crate::p2p_control::dns_resource_nat::ProxyIps;
 use crate::routing_table::{self, RoutingTable};
-use crate::unroutable_packet::UnroutablePacket;
 use crate::{IpConfig, NotAllowedResource, NotClientIp, p2p_control};
 
 /// How many domains of DNS resources we translate at most for one client, unless configured otherwise.
@@ -476,7 +476,7 @@ impl ClientOnGateway {
         now: Timestamp,
     ) -> Result<TranslateOutboundResult> {
         if packet.icmp_error().is_ok_and(|e| e.is_some()) {
-            bail!(UnroutablePacket::outbound_icmp_error(&packet))
+            bail!(dropped_ip_packet(&packet, DropReason::OutboundIcmpError))
         }
 
         if let Err(error) = self.ensure_allowed_outbound(&packet) {
@@ -524,9 +524,9 @@ impl ClientOnGateway {
         let rewrite = self.transform_tun_to_network(packet, now)?;
 
         self.ensure_client_ip(packet.destination())
-            .context(DropReason::NotClientIp)?;
+            .with_context(|| dropped_ip_packet(packet, DropReason::NotClientIp))?;
         ensure_not_peer_ip(packet.source())
-            .with_context(|| UnroutablePacket::not_allowed(packet))?;
+            .with_context(|| dropped_ip_packet(packet, DropReason::NotAllowed))?;
 
         // Always allow ICMP errors to pass through, even in the presence of filters that don't allow ICMP.
         if packet.icmp_error().is_ok_and(|e| e.is_some()) {
@@ -535,7 +535,7 @@ impl ClientOnGateway {
 
         let rid = self
             .classify_resource(packet.source(), packet.source_protocol())
-            .with_context(|| UnroutablePacket::not_allowed(packet))?;
+            .with_context(|| dropped_ip_packet(packet, DropReason::NotAllowed))?;
 
         flow_tracker::record_resource(rid);
 
@@ -630,7 +630,7 @@ impl ClientOnGateway {
                 return Ok(InboundRewrite::IcmpError);
             }
             TranslateIncomingResult::ExpiredNatSession => {
-                bail!(UnroutablePacket::expired_nat_session(packet))
+                bail!(dropped_ip_packet(packet, DropReason::ExpiredNatSession))
             }
             TranslateIncomingResult::NoNatSession => {
                 // No NAT session means packet is likely for Internet Resource or a CIDR resource.
@@ -924,7 +924,7 @@ mod tests {
     use ip_packet::make::TcpFlags;
 
     use crate::{
-        DropReason,
+        DropReason, DroppedPacket,
         gateway::nat_table,
         messages::{
             Filter, PortRange,
@@ -1346,7 +1346,7 @@ mod tests {
         let error = peer
             .translate_inbound(&mut hairpinned, T0)
             .unwrap_err()
-            .downcast::<UnroutablePacket>()
+            .downcast::<DroppedPacket>()
             .unwrap();
 
         assert_eq!(error.reason(), DropReason::NotAllowed);
@@ -1419,7 +1419,7 @@ mod tests {
         let err = peer
             .translate_inbound(&mut response, now)
             .unwrap_err()
-            .downcast::<UnroutablePacket>()
+            .downcast::<DroppedPacket>()
             .unwrap();
 
         assert_eq!(err.reason(), DropReason::ExpiredNatSession);
@@ -1911,12 +1911,12 @@ mod tests {
         .unwrap();
 
         let error = peer.translate_outbound(icmp_unreachable, T0).unwrap_err();
-        let error = error.any_downcast_ref::<UnroutablePacket>().unwrap();
+        let error = error.any_downcast_ref::<DroppedPacket>().unwrap();
 
         assert_eq!(error.reason(), DropReason::OutboundIcmpError);
         assert_eq!(error.source().to_string(), "100.64.0.1");
         assert_eq!(error.destination().to_string(), "100.96.0.1");
-        assert_eq!(error.proto().to_string(), "ICMP");
+        assert_eq!(error.proto(), "icmp");
     }
 
     fn wildcard_foo_peer() -> ClientOnGateway {

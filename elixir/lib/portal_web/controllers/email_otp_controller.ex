@@ -95,6 +95,7 @@ defmodule PortalWeb.EmailOTPController do
 
   defp handle_verify_result(conn, {:ok, result}, params) do
     context_type = context_type(params)
+
     conn =
       conn
       |> PortalWeb.Cookie.EmailOTP.delete()
@@ -260,9 +261,9 @@ defmodule PortalWeb.EmailOTPController do
 
     case type do
       t when t in [:portal, :oauth] ->
-      # Approving an app connection. A short lived session of its own, held in
-      # its own cookie, so it neither grants portal access nor is satisfied by
-      # portal access.
+        # Approving an app connection. A short lived session of its own, held in
+        # its own cookie, so it neither grants portal access nor is satisfied by
+        # portal access.
         Authentication.create_portal_session(
           actor,
           provider.id,
@@ -439,7 +440,9 @@ defmodule PortalWeb.EmailOTPController do
   defp context_type(_), do: :portal
 
   defp validate_initiated_context(context_type, context_type), do: :ok
-  defp validate_initiated_context(_initiated_context_type, _context_type), do: {:error, :invalid_context}
+
+  defp validate_initiated_context(_initiated_context_type, _context_type),
+    do: {:error, :invalid_context}
 
   defmodule Database do
     import Ecto.Query

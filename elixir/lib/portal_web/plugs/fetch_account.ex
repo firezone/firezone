@@ -39,7 +39,12 @@ defmodule PortalWeb.Plugs.FetchAccount do
 
   # An old slug still resolves, but GET requests move to the current slug so
   # bookmarks and links heal themselves. Other methods keep going as they are.
-  defp maybe_redirect_old_slug(%Plug.Conn{method: method} = conn, account_id_or_slug, rest, account)
+  defp maybe_redirect_old_slug(
+         %Plug.Conn{method: method} = conn,
+         account_id_or_slug,
+         rest,
+         account
+       )
        when method in ["GET", "HEAD"] do
     if PortalWeb.Accounts.old_slug?(account_id_or_slug, account) do
       conn
@@ -77,5 +82,4 @@ defmodule PortalWeb.Plugs.FetchAccount do
   end
 
   defp missing_client_sign_in_redirect(_conn), do: :noop
-
 end

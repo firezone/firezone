@@ -9,29 +9,37 @@ defmodule PortalWeb.SupportFormTest do
     Portal.Config.put_env_override(Portal.Mailer.InternalEmail,
       recipient: Map.get(context, :recipient, "support@firezone.dev")
     )
+
     account = account_fixture()
     actor = admin_actor_fixture(account: account)
     {:ok, view, _} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors")
     url = "https://app.firezone.dev/#{account.slug}/actors?search=test&sort=name#details"
+
     if Portal.Mailer.InternalEmail.enabled?() do
       view |> element("#support-link") |> render_hook("open", %{url: url})
     end
+
     %{view: view, account: account, actor: actor, url: url}
   end
 
   for recipient <- [nil, "", "   "] do
     @tag recipient: recipient
-    test "hides feedback when recipient is #{inspect(recipient)}", %{view: view, account: account, url: url} do
+    test "hides feedback when recipient is #{inspect(recipient)}", %{
+      view: view,
+      account: account,
+      url: url
+    } do
       refute has_element?(view, "#support-link")
       view |> with_target("#support") |> render_hook("open", %{url: url})
       view |> with_target("#support") |> render_hook("submit", %{support: %{message: "Feedback"}})
       refute has_element?(view, "#support-modal")
       refute_email_sent()
 
-      assert %{rows: [[0]]} = Portal.Repo.query!(
-        "SELECT count(*) FROM feedback_submissions WHERE account_id = $1",
-        [Ecto.UUID.dump!(account.id)]
-      )
+      assert %{rows: [[0]]} =
+               Portal.Repo.query!(
+                 "SELECT count(*) FROM feedback_submissions WHERE account_id = $1",
+                 [Ecto.UUID.dump!(account.id)]
+               )
     end
   end
 

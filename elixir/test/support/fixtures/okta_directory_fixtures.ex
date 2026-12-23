@@ -78,6 +78,7 @@ defmodule Portal.OktaDirectoryFixtures do
         :client_id,
         :kid,
         :private_key_jwk,
+        :key_id,
         :is_verified,
         :synced_at,
         :errored_at,

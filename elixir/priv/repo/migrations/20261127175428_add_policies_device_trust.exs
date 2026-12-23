@@ -10,7 +10,12 @@ defmodule Portal.Repo.Migrations.AddPoliciesDeviceTrust do
     end
 
     execute("ALTER TABLE policies DROP CONSTRAINT IF EXISTS policies_device_trust_check")
-    create(constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('none', 'organization')"))
+
+    create(
+      constraint(:policies, :policies_device_trust_check,
+        check: "device_trust IN ('none', 'organization')"
+      )
+    )
 
     execute("UPDATE policies SET device_trust = 'organization' WHERE require_attestation")
   end

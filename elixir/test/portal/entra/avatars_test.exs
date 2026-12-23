@@ -27,8 +27,18 @@ defmodule Portal.Entra.AvatarsTest do
     assert blobs(store) == %{blob_name(identity, "etag-1") => {jpeg(), "image/jpeg"}}
   end
 
-  test "does not download a photo whose version did not change", %{directory: directory, store: store} do
-    identity = directory_identity_fixture(directory: directory, idp_id: "user-1", avatar_source: :directory, avatar_etag: "etag-1")
+  test "does not download a photo whose version did not change", %{
+    directory: directory,
+    store: store
+  } do
+    identity =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-1",
+        avatar_source: :directory,
+        avatar_etag: "etag-1"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
     stub_graph(%{"user-1" => {"etag-1", png()}})
 
@@ -40,7 +50,14 @@ defmodule Portal.Entra.AvatarsTest do
   end
 
   test "replaces a photo whose version changed", %{directory: directory, store: store} do
-    identity = directory_identity_fixture(directory: directory, idp_id: "user-1", avatar_source: :directory, avatar_etag: "etag-1")
+    identity =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-1",
+        avatar_source: :directory,
+        avatar_etag: "etag-1"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
     stub_graph(%{"user-1" => {"etag-2", png()}})
 
@@ -55,8 +72,22 @@ defmodule Portal.Entra.AvatarsTest do
   end
 
   test "deletes the photo of a user who removed it", %{directory: directory, store: store} do
-    with_404 = directory_identity_fixture(directory: directory, idp_id: "user-1", avatar_source: :directory, avatar_etag: "etag-1")
-    placeholder = directory_identity_fixture(directory: directory, idp_id: "user-2", avatar_source: :directory, avatar_etag: "etag-2")
+    with_404 =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-1",
+        avatar_source: :directory,
+        avatar_etag: "etag-1"
+      )
+
+    placeholder =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-2",
+        avatar_source: :directory,
+        avatar_etag: "etag-2"
+      )
+
     put_blob(store, blob_name(with_404), jpeg())
     put_blob(store, blob_name(placeholder), jpeg())
     stub_graph(%{"user-1" => :none, "user-2" => {"", nil}})
@@ -89,7 +120,14 @@ defmodule Portal.Entra.AvatarsTest do
   end
 
   test "leaves a user alone when Graph fails for it", %{directory: directory, store: store} do
-    identity = directory_identity_fixture(directory: directory, idp_id: "user-1", avatar_source: :directory, avatar_etag: "etag-1")
+    identity =
+      directory_identity_fixture(
+        directory: directory,
+        idp_id: "user-1",
+        avatar_source: :directory,
+        avatar_etag: "etag-1"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
     stub_graph(%{"user-1" => :throttled})
 
@@ -135,7 +173,10 @@ defmodule Portal.Entra.AvatarsTest do
     assert blobs(store) == %{blob_name(identity) => {png(), "image/jpeg"}}
   end
 
-  test "fetches the sign-in photo again when the directory photo goes away", %{directory: directory, store: store} do
+  test "fetches the sign-in photo again when the directory photo goes away", %{
+    directory: directory,
+    store: store
+  } do
     identity =
       directory_identity_fixture(
         directory: directory,
@@ -167,7 +208,8 @@ defmodule Portal.Entra.AvatarsTest do
 
   defp args(directory), do: %{account_id: directory.account_id, directory_id: directory.id}
 
-  defp reload(identity), do: Repo.get_by!(ExternalIdentity, account_id: identity.account_id, id: identity.id)
+  defp reload(identity),
+    do: Repo.get_by!(ExternalIdentity, account_id: identity.account_id, id: identity.id)
 
   # `photos` maps a user id to `{etag, bytes}`, `{etag, {:largest_only, bytes}}`,
   # `:none` (404), or `:throttled` (429).
@@ -183,7 +225,9 @@ defmodule Portal.Entra.AvatarsTest do
         requests = JSON.decode!(body)["requests"]
         send(test_pid, {:graph_batch, Enum.map(requests, & &1["url"])})
 
-        responses = Enum.map(requests, &Map.put(graph_response(photos, &1["url"]), "id", &1["id"]))
+        responses =
+          Enum.map(requests, &Map.put(graph_response(photos, &1["url"]), "id", &1["id"]))
+
         Req.Test.json(conn, %{"responses" => responses})
       end
     end)
@@ -202,7 +246,9 @@ defmodule Portal.Entra.AvatarsTest do
   defp metadata({etag, _bytes}, "photo"),
     do: %{"status" => 200, "body" => %{"@odata.mediaEtag" => etag, "id" => "96X96"}}
 
-  defp bytes({_etag, {:largest_only, _bytes}}, "photos/96x96"), do: %{"status" => 404, "body" => %{}}
+  defp bytes({_etag, {:largest_only, _bytes}}, "photos/96x96"),
+    do: %{"status" => 404, "body" => %{}}
+
   defp bytes({_etag, {:largest_only, bytes}}, "photo"), do: encoded(bytes)
   defp bytes({_etag, bytes}, _kind), do: encoded(bytes)
 

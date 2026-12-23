@@ -77,15 +77,20 @@ defmodule Portal.AccountTest do
 
       account = account_fixture(slug: "claimed_first")
 
-      assert_received {:claimed, %{"RowKey" => "claimed_first", "AccountId" => account_id, "Region" => "us"}}
+      assert_received {:claimed,
+                       %{"RowKey" => "claimed_first", "AccountId" => account_id, "Region" => "us"}}
+
       assert account_id == account.id
       assert [%Portal.AccountSlug{slug: "claimed_first"}] = slug_rows(account)
     end
 
     test "refuses a slug another region holds" do
       stub_registry(fn
-        %{method: "POST"} = conn -> send_resp(conn, 409, "")
-        %{method: "GET"} = conn -> Req.Test.json(conn, entity("eu_owned", Ecto.UUID.generate(), "eu"))
+        %{method: "POST"} = conn ->
+          send_resp(conn, 409, "")
+
+        %{method: "GET"} = conn ->
+          Req.Test.json(conn, entity("eu_owned", Ecto.UUID.generate(), "eu"))
       end)
 
       assert_raise Ecto.InvalidChangesetError, ~r/has already been taken/, fn ->
@@ -216,7 +221,9 @@ defmodule Portal.AccountTest do
     test "rejects a slug that does not match the format" do
       for slug <- ["acme-corp", "Acme", "acme__corp", "_acme", "acme corp"] do
         changeset = build_changeset(%{slug: slug})
-        assert %{slug: ["may only contain lowercase letters, numbers, and underscores"]} = errors_on(changeset)
+
+        assert %{slug: ["may only contain lowercase letters, numbers, and underscores"]} =
+                 errors_on(changeset)
       end
     end
 
@@ -243,8 +250,14 @@ defmodule Portal.AccountTest do
 
   describe "unified_devices?/1" do
     test "is on only when metadata says true" do
-      assert Account.unified_devices?(%Account{metadata: %Account.Metadata{unified_devices: true}})
-      refute Account.unified_devices?(%Account{metadata: %Account.Metadata{unified_devices: false}})
+      assert Account.unified_devices?(%Account{
+               metadata: %Account.Metadata{unified_devices: true}
+             })
+
+      refute Account.unified_devices?(%Account{
+               metadata: %Account.Metadata{unified_devices: false}
+             })
+
       refute Account.unified_devices?(%Account{metadata: %Account.Metadata{}})
       refute Account.unified_devices?(%Account{metadata: nil})
     end
@@ -255,7 +268,11 @@ defmodule Portal.AccountTest do
     end
 
     test "is not in the REST API account" do
-      account = %Account{id: Ecto.UUID.generate(), metadata: %Account.Metadata{unified_devices: true}}
+      account = %Account{
+        id: Ecto.UUID.generate(),
+        metadata: %Account.Metadata{unified_devices: true}
+      }
+
       encoded = PortalAPI.JSON.Encoder.encode(%PortalAPI.Schemas.Account.Schema{}, account)
 
       refute Map.has_key?(encoded, :metadata)

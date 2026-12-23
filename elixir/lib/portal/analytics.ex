@@ -16,7 +16,11 @@ defmodule Portal.Analytics do
   end
 
   def subscription_created(account, subscription_id, timestamp) do
-    enqueue(account, account.metadata.stripe.billing_email, "subscription_created", "plan_enrollment",
+    enqueue(
+      account,
+      account.metadata.stripe.billing_email,
+      "subscription_created",
+      "plan_enrollment",
       id: "team_#{subscription_id}",
       timestamp_ms: timestamp * 1000,
       path: "/#{account.slug}/settings/account"
@@ -53,8 +57,11 @@ defmodule Portal.Analytics do
           else: event
 
       case OpenAI.new(%{"account_id" => account.id, "event" => event}) |> Oban.insert() do
-        {:ok, _job} -> :ok
-        {:error, _reason} -> Logger.warning("Could not enqueue OpenAI conversion", event: event_type)
+        {:ok, _job} ->
+          :ok
+
+        {:error, _reason} ->
+          Logger.warning("Could not enqueue OpenAI conversion", event: event_type)
       end
     end
 

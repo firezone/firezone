@@ -136,7 +136,10 @@ defmodule Portal.Workers.CheckAccountLimits do
 
       admins ->
         sent_count =
-          Enum.count(admins, &(enqueue_seats_warning_email(account, level, active_users, &1) == :ok))
+          Enum.count(
+            admins,
+            &(enqueue_seats_warning_email(account, level, active_users, &1) == :ok)
+          )
 
         if sent_count > 0 do
           Logger.info("Seats warning email enqueued",
@@ -208,7 +211,9 @@ defmodule Portal.Workers.CheckAccountLimits do
     {:ok, updated_account} = update_account_limits(account, flags)
 
     if send_email? do
-      warning = Billing.build_limits_exceeded_message(struct(updated_account, emailed_flags), counts)
+      warning =
+        Billing.build_limits_exceeded_message(struct(updated_account, emailed_flags), counts)
+
       send_limit_exceeded_emails(updated_account, warning)
     end
   end

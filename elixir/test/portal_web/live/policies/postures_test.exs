@@ -33,7 +33,10 @@ defmodule PortalWeb.Policies.PosturesTest do
     assert Postures.checks(state) == {:ok, [:compliant, :disk_encryption]}
 
     state = event(state, "postures_toggle_check", %{"name" => "firewall"})
-    assert state.wire == %{"and" => [expansion(:compliant), expansion(:disk_encryption), expansion(:firewall)]}
+
+    assert state.wire == %{
+             "and" => [expansion(:compliant), expansion(:disk_encryption), expansion(:firewall)]
+           }
   end
 
   test "toggling checks writes their expansions and reads them back" do
@@ -61,7 +64,9 @@ defmodule PortalWeb.Policies.PosturesTest do
     saved = cast(%{"and" => [expansion(:compliant), expansion(:firewall)]})
     state = Postures.new(:enabled, saved)
     assert Postures.checks(state) == {:ok, [:compliant, :firewall]}
-    assert Postures.new(:enabled, cast(expansion(:managed))) |> Postures.checks() == {:ok, [:managed]}
+
+    assert Postures.new(:enabled, cast(expansion(:managed))) |> Postures.checks() ==
+             {:ok, [:managed]}
   end
 
   test "a tree the checks cannot express is custom and left alone" do
@@ -71,7 +76,14 @@ defmodule PortalWeb.Policies.PosturesTest do
     assert event(state, "postures_toggle_check", %{"name" => "compliant"}) == state
     assert JSON.decode!(Postures.hidden_value(state)) == %{"not" => expansion(:compliant)}
 
-    mixed = cast(%{"and" => [expansion(:compliant), %{"field" => "intune.os_version", "op" => "gte", "value" => "14"}]})
+    mixed =
+      cast(%{
+        "and" => [
+          expansion(:compliant),
+          %{"field" => "intune.os_version", "op" => "gte", "value" => "14"}
+        ]
+      })
+
     assert Postures.new(:enabled, mixed) |> Postures.checks() == :custom
   end
 
@@ -99,9 +111,16 @@ defmodule PortalWeb.Policies.PosturesTest do
         ]
       })
 
-    assert Postures.new(:enabled, custom, connected: []) |> Postures.unconnected_providers() == [:intune, :sophos]
-    assert Postures.new(:enabled, custom, connected: [:sophos]) |> Postures.unconnected_providers() == [:intune]
-    assert Postures.new(:enabled, custom, connected: [:intune, :sophos]) |> Postures.unconnected_providers() == []
+    assert Postures.new(:enabled, custom, connected: []) |> Postures.unconnected_providers() == [
+             :intune,
+             :sophos
+           ]
+
+    assert Postures.new(:enabled, custom, connected: [:sophos])
+           |> Postures.unconnected_providers() == [:intune]
+
+    assert Postures.new(:enabled, custom, connected: [:intune, :sophos])
+           |> Postures.unconnected_providers() == []
 
     # Checks are judged one at a time, so they never appear here
     checks = cast(expansion(:compliant))
@@ -111,7 +130,10 @@ defmodule PortalWeb.Policies.PosturesTest do
   test "maybe_drop_unsupported/2 keeps postures only when enabled" do
     attrs = %{"postures" => "{}", "description" => "x"}
     assert Postures.maybe_drop_unsupported(attrs, %{availability: :enabled}) == attrs
-    assert Postures.maybe_drop_unsupported(attrs, %{availability: :locked}) == %{"description" => "x"}
+
+    assert Postures.maybe_drop_unsupported(attrs, %{availability: :locked}) == %{
+             "description" => "x"
+           }
   end
 
   describe "JSON tab" do
@@ -123,7 +145,9 @@ defmodule PortalWeb.Policies.PosturesTest do
       Postures.new(:enabled, postures)
     end
 
-    defp json(state, text), do: Postures.handle_event("postures_json_change", %{"_postures_json" => text}, state)
+    defp json(state, text),
+      do: Postures.handle_event("postures_json_change", %{"_postures_json" => text}, state)
+
     defp tab(state, name), do: Postures.handle_event("postures_tab", %{"tab" => name}, state)
 
     test "custom rules open on the JSON tab, checks on the Simplified tab" do
@@ -134,7 +158,10 @@ defmodule PortalWeb.Policies.PosturesTest do
 
     test "switching to JSON renders the rules with leaf keys in reading order" do
       state = saved(%{"and" => [Map.put(@compliant, "rows", "all")]}) |> tab("json")
-      assert state.json_text =~ ~r/"field": "intune.compliance_state",\n\s+"op": "is",\n\s+"value": "compliant",\n\s+"rows": "all"/
+
+      assert state.json_text =~
+               ~r/"field": "intune.compliance_state",\n\s+"op": "is",\n\s+"value": "compliant",\n\s+"rows": "all"/
+
       assert Postures.hidden_value(state) == String.trim(state.json_text)
       refute Postures.dirty?(state)
     end
@@ -195,12 +222,24 @@ defmodule PortalWeb.Policies.PosturesTest do
     end
 
     test "toggling a check rewrites the JSON text" do
-      state = Postures.handle_event("postures_toggle_check", %{"name" => "compliant"}, Postures.new(:enabled))
+      state =
+        Postures.handle_event(
+          "postures_toggle_check",
+          %{"name" => "compliant"},
+          Postures.new(:enabled)
+        )
+
       assert JSON.decode!(state.json_text) == @compliant
     end
 
     test "reset returns to the saved rules and the tab they can be shown on" do
-      state = Postures.handle_event("postures_reset", %{}, saved(@compliant) |> tab("json") |> json(~s({"and": [)))
+      state =
+        Postures.handle_event(
+          "postures_reset",
+          %{},
+          saved(@compliant) |> tab("json") |> json(~s({"and": [))
+        )
+
       assert state.wire == @compliant
       assert state.json_error == nil
       assert JSON.decode!(state.json_text) == @compliant
@@ -217,12 +256,22 @@ defmodule PortalWeb.Policies.PosturesTest do
       anchor = %{id: Ecto.UUID.generate(), name: "Intune"}
       state = Postures.new(:enabled, nil, trust_anchors: [anchor])
 
-      state = Postures.handle_event("postures_device_trust", %{"policy" => %{"device_trust" => "selected"}}, state)
+      state =
+        Postures.handle_event(
+          "postures_device_trust",
+          %{"policy" => %{"device_trust" => "selected"}},
+          state
+        )
+
       assert state.device_trust == :selected
 
       state = Postures.handle_event("postures_toggle_trust_anchor", %{"id" => anchor.id}, state)
       assert state.trust_anchor_ids == [anchor.id]
-      assert Postures.put_device_trust(%{}, state) == %{"device_trust" => "selected", "trust_anchor_ids" => [anchor.id]}
+
+      assert Postures.put_device_trust(%{}, state) == %{
+               "device_trust" => "selected",
+               "trust_anchor_ids" => [anchor.id]
+             }
 
       state = Postures.handle_event("postures_toggle_trust_anchor", %{"id" => anchor.id}, state)
       assert state.trust_anchor_ids == []
@@ -230,8 +279,18 @@ defmodule PortalWeb.Policies.PosturesTest do
 
     test "ignores unknown modes and anchors" do
       state = Postures.new(:enabled)
-      assert Postures.handle_event("postures_device_trust", %{"policy" => %{"device_trust" => "organization"}}, state) == state
-      assert Postures.handle_event("postures_toggle_trust_anchor", %{"id" => Ecto.UUID.generate()}, state) == state
+
+      assert Postures.handle_event(
+               "postures_device_trust",
+               %{"policy" => %{"device_trust" => "organization"}},
+               state
+             ) == state
+
+      assert Postures.handle_event(
+               "postures_toggle_trust_anchor",
+               %{"id" => Ecto.UUID.generate()},
+               state
+             ) == state
     end
   end
 end

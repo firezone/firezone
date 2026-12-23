@@ -25,7 +25,12 @@ defmodule Portal.Crl.SchedulerTest do
 
     test "skips an issuer whose cached list is not due yet", %{account: account, pki: pki} do
       not_due = DateTime.utc_now() |> DateTime.add(7, :day) |> DateTime.truncate(:second)
-      revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der, crl_next_update: not_due)
+
+      revocation_endpoint_fixture(
+        account: account,
+        issuer_der: pki.ca_der,
+        crl_next_update: not_due
+      )
 
       assert Scheduler.perform(%Oban.Job{}) == {:ok, :scheduled}
       assert all_sync_jobs() == []

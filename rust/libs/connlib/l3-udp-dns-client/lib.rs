@@ -524,7 +524,8 @@ mod tests {
         local: SocketAddr,
         query: &dns_types::Query,
     ) -> IpPacket {
-        let response = dns_types::Response::no_error(query).into_bytes(512);
+        let response =
+            dns_types::Response::no_error(query).into_udp_bytes(query.max_udp_response_len());
 
         ip_packet::make::udp_packet(
             server.ip(),

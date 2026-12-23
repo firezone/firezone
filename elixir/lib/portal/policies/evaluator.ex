@@ -34,7 +34,8 @@ defmodule Portal.Policies.Evaluator do
 
   defp ensure_certificate(result, _policy, %Device{}), do: result
 
-  defp certificate_until(%{device_trust: :any}, %Device{} = client), do: unexpired(client.certificate_until)
+  defp certificate_until(%{device_trust: :any}, %Device{} = client),
+    do: unexpired(client.certificate_until)
 
   defp certificate_until(%{device_trust: :selected, trust_anchor_ids: ids}, %Device{} = client) do
     if Enum.any?(client.trust_anchor_ids, &(&1 in ids)) do

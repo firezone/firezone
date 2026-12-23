@@ -106,11 +106,15 @@ defmodule PortalWeb.WebsiteAttribution do
         {country, _city, _coordinates} = Portal.Geo.locate(conn.remote_ip, conn.req_headers)
         allowed = country in Portal.Geo.all_country_codes!() and country not in @opt_in_countries
 
-        put_session(conn, @session_key, Map.put(attribution, "marketing", %{
-          "marketing_allowed" => allowed,
-          "captured_at" => System.os_time(:second),
-          "source" => "region"
-        }))
+        put_session(
+          conn,
+          @session_key,
+          Map.put(attribution, "marketing", %{
+            "marketing_allowed" => allowed,
+            "captured_at" => System.os_time(:second),
+            "source" => "region"
+          })
+        )
     end
   end
 
@@ -123,6 +127,7 @@ defmodule PortalWeb.WebsiteAttribution do
 
   defp maybe_store_attribution(conn, params) do
     conn = store_marketing_attribution(conn, params)
+
     with {:ok, distinct_id} <- valid_distinct_id(params[@distinct_id_param]),
          {:ok, website_path} <- valid_website_path(params[@pathname_param]) do
       attribution = %{
@@ -189,7 +194,9 @@ defmodule PortalWeb.WebsiteAttribution do
     query_string =
       conn.query_string
       |> URI.query_decoder()
-      |> Enum.reject(fn {key, _value} -> key in [@distinct_id_param, @pathname_param] ++ @marketing_params end)
+      |> Enum.reject(fn {key, _value} ->
+        key in ([@distinct_id_param, @pathname_param] ++ @marketing_params)
+      end)
       |> URI.encode_query()
 
     # request_path keeps a leading "//", which Phoenix refuses to redirect to.

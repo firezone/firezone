@@ -96,7 +96,8 @@ defmodule Portal.Santa.SyncTest do
         "uuid" => "quiet-mac",
         "hostname" => "quiet-mac",
         "osType" => "OS_TYPE_MACOS",
-        "lastPreflightIp" => Base.encode64(<<0x2001::16, 0xDB8::16, 0::16, 0::16, 0::16, 0::16, 0::16, 1::16>>)
+        "lastPreflightIp" =>
+          Base.encode64(<<0x2001::16, 0xDB8::16, 0::16, 0::16, 0::16, 0::16, 0::16, 1::16>>)
       }
     ])
 
@@ -122,8 +123,17 @@ defmodule Portal.Santa.SyncTest do
       assert Plug.Conn.get_req_header(conn, "authorization") == ["npsws_sk_secret"]
 
       case request["page"] do
-        1 -> Req.Test.json(conn, %{"hosts" => [santa_api_host_fixture(%{"uuid" => "first"})], "more" => true})
-        2 -> Req.Test.json(conn, %{"hosts" => [santa_api_host_fixture(%{"uuid" => "second"})], "more" => false})
+        1 ->
+          Req.Test.json(conn, %{
+            "hosts" => [santa_api_host_fixture(%{"uuid" => "first"})],
+            "more" => true
+          })
+
+        2 ->
+          Req.Test.json(conn, %{
+            "hosts" => [santa_api_host_fixture(%{"uuid" => "second"})],
+            "more" => false
+          })
       end
     end)
 
@@ -142,10 +152,16 @@ defmodule Portal.Santa.SyncTest do
     first_provider = santa_posture_provider_fixture(account: account)
     second_provider = santa_posture_provider_fixture(account: account)
 
-    stub_api([santa_api_host_fixture(%{"uuid" => "shared-machine-id", "hostname" => "first-tenant-host"})])
+    stub_api([
+      santa_api_host_fixture(%{"uuid" => "shared-machine-id", "hostname" => "first-tenant-host"})
+    ])
+
     assert :ok = perform_job(Sync, sync_args(first_provider))
 
-    stub_api([santa_api_host_fixture(%{"uuid" => "shared-machine-id", "hostname" => "second-tenant-host"})])
+    stub_api([
+      santa_api_host_fixture(%{"uuid" => "shared-machine-id", "hostname" => "second-tenant-host"})
+    ])
+
     assert :ok = perform_job(Sync, sync_args(second_provider))
 
     devices =
@@ -263,8 +279,14 @@ defmodule Portal.Santa.SyncTest do
       request = Jason.decode!(conn.query_params["message"])
 
       case request["page"] do
-        1 -> Req.Test.json(conn, %{"hosts" => [santa_api_host_fixture(%{"uuid" => "first"})], "more" => true})
-        2 -> conn |> Plug.Conn.put_status(503) |> Req.Test.json(%{"message" => "unavailable"})
+        1 ->
+          Req.Test.json(conn, %{
+            "hosts" => [santa_api_host_fixture(%{"uuid" => "first"})],
+            "more" => true
+          })
+
+        2 ->
+          conn |> Plug.Conn.put_status(503) |> Req.Test.json(%{"message" => "unavailable"})
       end
     end)
 
@@ -313,6 +335,8 @@ defmodule Portal.Santa.SyncTest do
   end
 
   defp stub_api(hosts) do
-    Req.Test.stub(APIClient, fn conn -> Req.Test.json(conn, %{"hosts" => hosts, "more" => false}) end)
+    Req.Test.stub(APIClient, fn conn ->
+      Req.Test.json(conn, %{"hosts" => hosts, "more" => false})
+    end)
   end
 end

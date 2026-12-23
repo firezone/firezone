@@ -231,7 +231,10 @@ defmodule Portal.Mailer.AuthEmailTest do
     end
 
     test "links each account's sign-in page by default", %{account: account} do
-      email = existing_accounts_email("a@example.com", [{account, "https://app.firezone.dev/acme/sign_in"}])
+      email =
+        existing_accounts_email("a@example.com", [
+          {account, "https://app.firezone.dev/acme/sign_in"}
+        ])
 
       assert email.text_body =~ "Sign in: https://app.firezone.dev/acme/sign_in"
       assert email.html_body =~ ~s(href="https://app.firezone.dev/acme/sign_in")
@@ -240,7 +243,10 @@ defmodule Portal.Mailer.AuthEmailTest do
     end
 
     test "lists the sign-in URLs as text for clients", %{account: account} do
-      email = existing_accounts_email("a@example.com", [{account, "https://app.firezone.dev/acme"}], client: true)
+      email =
+        existing_accounts_email("a@example.com", [{account, "https://app.firezone.dev/acme"}],
+          client: true
+        )
 
       assert email.subject == "Your Firezone sign-in URL"
       assert email.text_body =~ "Your Firezone sign-in URL\n"
@@ -251,7 +257,10 @@ defmodule Portal.Mailer.AuthEmailTest do
       assert email.html_body =~ "Enter this URL on the sign-in page the Firezone app opened."
 
       html = Floki.parse_document!(email.html_body)
-      assert html |> Floki.find("h1") |> Floki.text() |> String.trim() == "Your Firezone sign-in URL"
+
+      assert html |> Floki.find("h1") |> Floki.text() |> String.trim() ==
+               "Your Firezone sign-in URL"
+
       assert html |> Floki.find("code .url-host") |> Floki.text() == "https://app.firezone.dev/"
       assert html |> Floki.find("code strong") |> Floki.text() == "acme"
     end
@@ -262,18 +271,28 @@ defmodule Portal.Mailer.AuthEmailTest do
       email =
         existing_accounts_email(
           "a@example.com",
-          [{account, "https://app.firezone.dev/acme"}, {other, "https://app.firezone.dev/globex"}],
+          [
+            {account, "https://app.firezone.dev/acme"},
+            {other, "https://app.firezone.dev/globex"}
+          ],
           client: true
         )
 
       assert email.subject == "Your Firezone sign-in URLs"
       assert email.text_body =~ "Enter one of these on the sign-in page the Firezone app opened."
-      assert email.html_body |> Floki.parse_document!() |> Floki.find("code strong") |> Enum.map(&Floki.text/1) ==
+
+      assert email.html_body
+             |> Floki.parse_document!()
+             |> Floki.find("code strong")
+             |> Enum.map(&Floki.text/1) ==
                ["acme", "globex"]
     end
 
     test "shows the whole URL when it doesn't end in the slug", %{account: account} do
-      email = existing_accounts_email("a@example.com", [{account, "https://app.firezone.dev/other"}], client: true)
+      email =
+        existing_accounts_email("a@example.com", [{account, "https://app.firezone.dev/other"}],
+          client: true
+        )
 
       html = Floki.parse_document!(email.html_body)
       assert html |> Floki.find("code") |> Floki.text() == "https://app.firezone.dev/other"

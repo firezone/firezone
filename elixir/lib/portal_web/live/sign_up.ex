@@ -389,7 +389,10 @@ defmodule PortalWeb.SignUp do
 
   defp details_form(assigns) do
     ~H"""
-    <.step_header title="Almost there" subtitle="Tell us about your organization to finish signing up." />
+    <.step_header
+      title="Almost there"
+      subtitle="Tell us about your organization to finish signing up."
+    />
 
     <.selected_region />
 
@@ -647,10 +650,15 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <.step_header
       title="You already have an account"
-      subtitle={"#{owner_prefix(@provider)} is the owner of the organizations below. Sign in to continue."} />
+      subtitle={"#{owner_prefix(@provider)} is the owner of the organizations below. Sign in to continue."}
+    />
 
     <div class="flex flex-col gap-2">
-      <Navigation.link :for={account <- @accounts} href={~p"/#{account}/sign_in"} class={method_button_style()}>
+      <Navigation.link
+        :for={account <- @accounts}
+        href={~p"/#{account}/sign_in"}
+        class={method_button_style()}
+      >
         <span class="flex-1 text-left truncate">{account.name}</span>
         <Core.icon name="ri-arrow-right-s-line" class={method_button_arrow_style()} />
       </Navigation.link>
@@ -779,6 +787,7 @@ defmodule PortalWeb.SignUp do
 
   attr :title, :string, required: true
   attr :subtitle, :string, required: true
+
   defp step_header(assigns) do
     ~H"""
     <div class="text-center mb-6">
@@ -792,9 +801,7 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <div class="mt-2 pt-2 text-center">
       <p id="terms-notice" class="text-sm text-subtle mt-1.5">
-        By signing up you agree to our <Navigation.link
-          href="https://www.firezone.dev/terms"
-        >Terms of Use</Navigation.link>.
+        By signing up you agree to our <Navigation.link href="https://www.firezone.dev/terms">Terms of Use</Navigation.link>.
       </p>
     </div>
     """
@@ -903,7 +910,8 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <.step_header
       title="Thanks for signing up"
-      subtitle="Your account is being created. We are checking a few things first." />
+      subtitle="Your account is being created. We are checking a few things first."
+    />
 
     <div class="rounded border border-border bg-raised p-4 mb-6">
       <p class="text-sm text-body leading-relaxed">
@@ -918,7 +926,8 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <.step_header
       title="Open this link in the same browser"
-      subtitle="For your security, sign-up links only work in the browser that requested them." />
+      subtitle="For your security, sign-up links only work in the browser that requested them."
+    />
 
     <div class="rounded border border-border bg-raised p-4 mb-6">
       <p class="text-xs font-semibold text-body uppercase tracking-widest mb-3">
@@ -1137,11 +1146,17 @@ defmodule PortalWeb.SignUp do
   defp submit_email(socket, changeset, token) do
     case Portal.Turnstile.verify(token, socket.assigns.real_ip) do
       :ok ->
-        socket |> assign(turnstile_error: nil) |> send_sign_up_email(changeset) |> reset_turnstile()
+        socket
+        |> assign(turnstile_error: nil)
+        |> send_sign_up_email(changeset)
+        |> reset_turnstile()
 
       {:error, reason} ->
         socket
-        |> assign(form: to_form(changeset, as: :email_form), turnstile_error: Turnstile.error_message(reason))
+        |> assign(
+          form: to_form(changeset, as: :email_form),
+          turnstile_error: Turnstile.error_message(reason)
+        )
         |> reset_turnstile()
     end
   end
@@ -1175,7 +1190,13 @@ defmodule PortalWeb.SignUp do
         assign(socket, form: to_form(changeset, as: :email_form))
 
       {:error, _reason} ->
-        changeset = add_error(changeset, :email, "We were unable to send you an email. Please try again later.")
+        changeset =
+          add_error(
+            changeset,
+            :email,
+            "We were unable to send you an email. Please try again later."
+          )
+
         assign(socket, form: to_form(changeset, as: :email_form))
     end
   end
@@ -1259,6 +1280,8 @@ defmodule PortalWeb.SignUp do
     |> put_change(:key, Portal.Account.new_key())
     |> put_default_config()
     |> cast_embed(:metadata)
+    |> cast_embed(:limits)
+    |> cast_embed(:features)
     |> validate_required([:name, :legal_name, :slug, :key])
     |> Portal.Account.changeset()
   end
@@ -1325,7 +1348,7 @@ defmodule PortalWeb.SignUp do
            registration.account.name,
            registration.email
          ) do
-      {:ok, stripe_info} ->
+      {:ok, billing_attrs} ->
         changeset_fns = %{
           account: &create_account_changeset/1,
           everyone_group: &create_everyone_group_changeset/1,
@@ -1341,7 +1364,7 @@ defmodule PortalWeb.SignUp do
         Database.register_account(
           registration,
           account_id,
-          stripe_info,
+          billing_attrs,
           changeset_fns,
           user_agent,
           real_ip
@@ -1585,6 +1608,7 @@ defmodule PortalWeb.SignUp do
     |> validate_required([:group_id, :resource_id])
     |> Portal.Policy.changeset()
   end
+
   @doc """
   Creates the account for an email verified by a sign-up link, once the email's mail
   servers pass `PortalWeb.SignUpReview`. Returns `:pending_review` when the sign-up is held
@@ -1601,7 +1625,8 @@ defmodule PortalWeb.SignUp do
   def complete_verified_email_sign_up(%{provider: "email"} = identity, attrs, user_agent, real_ip) do
     case identity_registration_changeset(identity, attrs) do
       %{valid?: true} = changeset ->
-        registration_claims = review_registration(identity, Ecto.Changeset.apply_changes(changeset))
+        registration_claims =
+          review_registration(identity, Ecto.Changeset.apply_changes(changeset))
 
         with :ok <- PortalWeb.SignUpReview.check(registration_claims, user_agent, real_ip) do
           complete_email_sign_up(registration_claims, user_agent, real_ip)
@@ -1622,7 +1647,10 @@ defmodule PortalWeb.SignUp do
   the ops dashboard.
   """
   @spec review_registration(map(), Registration.t()) :: map()
-  def review_registration(%{provider: "email", email: email} = identity, %Registration{} = registration) do
+  def review_registration(
+        %{provider: "email", email: email} = identity,
+        %Registration{} = registration
+      ) do
     %{
       email: email,
       company_name: registration.account.name,
@@ -1705,28 +1733,27 @@ defmodule PortalWeb.SignUp do
 
     # OTP 28 dialyzer is stricter about opaque types (MapSet) inside Ecto.Multi
     @dialyzer {:no_opaque, [register_account: 6, create_provider: 4]}
-    @spec register_account(any(), String.t(), any(), map(), any(), any()) ::
+    @spec register_account(any(), String.t(), map(), map(), any(), any()) ::
             {:ok, map()} | {:error, atom(), any(), map()}
     def register_account(
           registration,
           account_id,
-          stripe_info,
+          billing_attrs,
           changeset_fns,
           user_agent,
           real_ip
         ) do
-      stripe_metadata = stripe_info || %{billing_email: registration.email}
+      {metadata, billing_attrs} = Map.pop(billing_attrs, :metadata, %{})
 
       Ecto.Multi.new()
       |> Ecto.Multi.run(:account, fn _repo, _changes ->
-        attrs = %{
-          id: account_id,
-          name: registration.account.name,
-          metadata: %{
-            stripe: stripe_metadata,
-            marketing_attribution: registration[:marketing_attribution]
-          }
-        }
+        attrs =
+          Map.merge(billing_attrs, %{
+            id: account_id,
+            name: registration.account.name,
+            metadata:
+              Map.put(metadata, :marketing_attribution, registration[:marketing_attribution])
+          })
 
         insert_account_with_key_retry(attrs, changeset_fns.account)
       end)

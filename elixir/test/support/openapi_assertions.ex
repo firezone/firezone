@@ -25,7 +25,12 @@ defmodule PortalAPI.OpenAPIAssertions do
       schema = response_schema(operation, conn, controller, action)
 
       spec = strict_spec()
-      OpenApiSpex.TestAssertions.assert_raw_schema(body, close(schema, spec.components.schemas), spec)
+
+      OpenApiSpex.TestAssertions.assert_raw_schema(
+        body,
+        close(schema, spec.components.schemas),
+        spec
+      )
     end
 
     body
@@ -47,7 +52,9 @@ defmodule PortalAPI.OpenAPIAssertions do
 
   defp response_schema(operation, conn, controller, action) do
     status = conn.status
-    content_type = conn |> Plug.Conn.get_resp_header("content-type") |> List.first("") |> media_type()
+
+    content_type =
+      conn |> Plug.Conn.get_resp_header("content-type") |> List.first("") |> media_type()
 
     schema =
       case operation.responses do
@@ -106,7 +113,9 @@ defmodule PortalAPI.OpenAPIAssertions do
   defp resolve(%Reference{} = ref, schemas), do: OpenApiSpex.resolve_schema(ref, schemas)
   defp resolve(%Schema{} = schema, _schemas), do: schema
 
-  defp close_object(%Schema{type: :object, properties: %{} = props, additionalProperties: nil} = schema)
+  defp close_object(
+         %Schema{type: :object, properties: %{} = props, additionalProperties: nil} = schema
+       )
        when map_size(props) > 0 do
     %{schema | additionalProperties: false}
   end

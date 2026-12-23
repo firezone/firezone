@@ -15,6 +15,9 @@ defmodule Portal.Telemetry do
     terraform-instructions tokens ui windows
   ]
 
+  @socket_counts :portal_socket_counts
+  @socket_key :portal_socket_key
+
   @metric_groups %{
     http: %{
       handler_id: "portal-http-metrics",
@@ -44,6 +47,13 @@ defmodule Portal.Telemetry do
       events: [
         [:phoenix, :live_view, :handle_event, :stop],
         [:phoenix, :live_component, :handle_event, :stop]
+      ]
+    },
+    sockets: %{
+      handler_id: "portal-socket-metrics",
+      events: [
+        [:bandit, :request, :stop],
+        [:bandit, :websocket, :stop]
       ]
     },
     channels: %{
@@ -88,6 +98,8 @@ defmodule Portal.Telemetry do
   @impl true
   def init(_arg) do
     config = Portal.Config.fetch_env!(:portal, __MODULE__)
+
+    :ets.new(@socket_counts, [:named_table, :public, :set, write_concurrency: true])
 
     Enum.each(@metric_groups, fn {_group, %{handler_id: id}} -> :telemetry.detach(id) end)
 
@@ -225,12 +237,33 @@ defmodule Portal.Telemetry do
 
   defp periodic_measurements do
     [
-      {Portal.Presence.Relays, :send_metrics, []},
+      {__MODULE__, :emit_relay_metrics, [&Portal.Presence.Relays.list/0]},
+      {__MODULE__, :emit_cluster_metrics, [fn -> Node.list(:connected) end]},
       # Enhanced BEAM measurements
       {__MODULE__, :emit_beam_health_metrics, []},
       {__MODULE__, :emit_gc_metrics, []},
       {__MODULE__, :emit_scheduler_metrics, []}
     ]
+  end
+
+  @doc """
+  Emits the number of relays online, as listed by `list_relays`.
+  """
+  @spec emit_relay_metrics((-> map())) :: :ok
+  def emit_relay_metrics(list_relays) do
+    :telemetry.execute([:portal, :relays], %{online_relays_count: map_size(list_relays.())})
+  catch
+    :exit, reason ->
+      Logger.error("Error in emit_relay_metrics", reason: inspect(reason))
+      :ok
+  end
+
+  @doc """
+  Emits the number of nodes connected to this one, as listed by `list_nodes`.
+  """
+  @spec emit_cluster_metrics((-> [node()])) :: :ok
+  def emit_cluster_metrics(list_nodes) do
+    :telemetry.execute([:portal, :cluster], %{discovered_nodes_count: length(list_nodes.())})
   end
 
   @doc """
@@ -419,10 +452,22 @@ defmodule Portal.Telemetry do
   token was rejected.
   """
   @spec flow_log_upload_unauthorized(
-          :missing | :malformed | :unknown_account | :invalid | :expired | :uploads_disabled
+          :missing
+          | :malformed
+          | :unknown_account
+          | :invalid
+          | :expired
+          | :uploads_disabled
         ) :: :ok
   def flow_log_upload_unauthorized(reason)
-      when reason in [:missing, :malformed, :unknown_account, :invalid, :expired, :uploads_disabled] do
+      when reason in [
+             :missing,
+             :malformed,
+             :unknown_account,
+             :invalid,
+             :expired,
+             :uploads_disabled
+           ] do
     :telemetry.execute([:portal, :flow_logs, :upload_unauthorized], %{count: 1}, %{reason: reason})
   end
 
@@ -446,7 +491,107 @@ defmodule Portal.Telemetry do
     meter = :opentelemetry_experimental.get_meter()
     node_attrs = %{"node_name" => to_string(node())}
     register_vm_instruments(meter, node_attrs)
+    register_socket_instruments(meter, node_attrs)
     register_application_instruments(meter)
+  end
+
+  defp register_socket_instruments(meter, node_attrs) do
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.sockets.connected",
+      fn _args ->
+        for {attrs, count} <- connected_socket_counts() do
+          {count, Map.merge(node_attrs, attrs)}
+        end
+      end,
+      [],
+      %{description: "Connected portal sockets by type, protocol version and mTLS"}
+    )
+  end
+
+  # Plain WebSockets are counted by `handle_socket_metric/4`, Phoenix sockets by their pool.
+  defp connected_socket_counts do
+    plain =
+      for {{type, version, mtls?}, count} <- :ets.tab2list(@socket_counts) do
+        {%{"socket.type" => type, "socket.version" => version, "socket.mtls" => mtls?}, count}
+      end
+
+    phoenix =
+      for {path, handler, _opts} <- PortalAPI.Endpoint.__sockets__(),
+          not plain_socket?(handler) do
+        {type, version} = socket_labels(path, handler)
+
+        {%{"socket.type" => type, "socket.version" => version}, phoenix_socket_count(handler)}
+      end
+
+    plain ++ phoenix
+  end
+
+  # Endpoint and socket modules, not user input.
+  # sobelow_skip ["DOS.ModuleConcat"]
+  defp phoenix_socket_count(handler) do
+    pool = Module.concat(PortalAPI.Endpoint, handler)
+
+    for {_id, partition, _type, _modules} <- Supervisor.which_children(pool),
+        is_pid(partition),
+        reduce: 0 do
+      total -> total + DynamicSupervisor.count_children(partition).active
+    end
+  catch
+    :exit, _reason -> 0
+  end
+
+  defp plain_socket?(handler) do
+    Code.ensure_loaded?(handler) and function_exported?(handler, :connections, 0)
+  end
+
+  defp socket_labels("/" <> path, handler) do
+    [type | _version] = String.split(path, "/")
+    {type, handler |> PortalAPI.Sockets.protocol_version() |> to_string()}
+  end
+
+  @doc false
+  @spec handle_socket_metric(list(), map(), map(), map()) :: :ok
+  def handle_socket_metric(
+        [:bandit, :request, :stop],
+        _measurements,
+        %{conn: %Plug.Conn{status: 101} = conn},
+        _config
+      ) do
+    path = String.replace_suffix(conn.request_path, "/websocket", "")
+
+    with {_path, handler, _opts} <-
+           List.keyfind(PortalAPI.Endpoint.__sockets__(), path, 0),
+         true <- plain_socket?(handler) do
+      {type, version} = socket_labels(path, handler)
+      key = {type, version, presented_certificate?(conn)}
+
+      Process.put(@socket_key, key)
+      :ets.update_counter(@socket_counts, key, 1, {key, 0})
+    end
+
+    :ok
+  end
+
+  def handle_socket_metric([:bandit, :request, :stop], _measurements, _metadata, _config),
+    do: :ok
+
+  def handle_socket_metric([:bandit, :websocket, :stop], _measurements, _metadata, _config) do
+    case Process.delete(@socket_key) do
+      nil -> :ok
+      key -> :ets.update_counter(@socket_counts, key, -1)
+    end
+
+    :ok
+  end
+
+  defp presented_certificate?(conn) do
+    connect_info = %{
+      uri: %URI{host: conn.host, port: conn.port},
+      peer_data: Plug.Conn.get_peer_data(conn)
+    }
+
+    match?({:ok, _der}, PortalAPI.Sockets.DeviceIdentity.presented_certificate(connect_info))
   end
 
   defp register_vm_instruments(meter, node_attrs) do
@@ -704,14 +849,18 @@ defmodule Portal.Telemetry do
     :otel_meter.create_counter(
       meter,
       :"portal.ice_candidates.dropped",
-      %{description: "ICE candidates the portal did not forward, by sender and reason", unit: :"1"}
+      %{
+        description: "ICE candidates the portal did not forward, by sender and reason",
+        unit: :"1"
+      }
     )
 
     :otel_meter.create_counter(
       meter,
       :"portal.flow_logs.uploads_denied",
       %{
-        description: "Flow-log uploads refused by a rate limit, by bucket (ip, device, account) and reporter role",
+        description:
+          "Flow-log uploads refused by a rate limit, by bucket (ip, device, account) and reporter role",
         unit: :"1"
       }
     )
@@ -767,7 +916,15 @@ defmodule Portal.Telemetry do
     }
 
     meter = :opentelemetry_experimental.get_meter()
-    :otel_updown_counter.add(:otel_ctx.get_current(), meter, :"http.server.active_requests", 1, attrs)
+
+    :otel_updown_counter.add(
+      :otel_ctx.get_current(),
+      meter,
+      :"http.server.active_requests",
+      1,
+      attrs
+    )
+
     :ok
   end
 
@@ -781,7 +938,15 @@ defmodule Portal.Telemetry do
     }
 
     meter = :opentelemetry_experimental.get_meter()
-    :otel_updown_counter.add(:otel_ctx.get_current(), meter, :"http.server.active_requests", -1, attrs)
+
+    :otel_updown_counter.add(
+      :otel_ctx.get_current(),
+      meter,
+      :"http.server.active_requests",
+      -1,
+      attrs
+    )
+
     :ok
   end
 
@@ -798,7 +963,15 @@ defmodule Portal.Telemetry do
         }
 
         meter = :opentelemetry_experimental.get_meter()
-        :otel_histogram.record(:otel_ctx.get_current(), meter, :"db.query.duration", duration_ms, attrs)
+
+        :otel_histogram.record(
+          :otel_ctx.get_current(),
+          meter,
+          :"db.query.duration",
+          duration_ms,
+          attrs
+        )
+
         :ok
 
       _ ->
@@ -808,7 +981,12 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_liveview_lifecycle_metric(list(), map(), map(), map()) :: :ok
-  def handle_liveview_lifecycle_metric([:phoenix, :live_view, :mount, :stop] = event, measurements, metadata, config) do
+  def handle_liveview_lifecycle_metric(
+        [:phoenix, :live_view, :mount, :stop] = event,
+        measurements,
+        metadata,
+        config
+      ) do
     record_liveview_metric(
       event,
       measurements,
@@ -837,7 +1015,12 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_liveview_event_metric(list(), map(), map(), map()) :: :ok
-  def handle_liveview_event_metric([:phoenix, :live_view, :handle_event, :stop] = event, measurements, metadata, config) do
+  def handle_liveview_event_metric(
+        [:phoenix, :live_view, :handle_event, :stop] = event,
+        measurements,
+        metadata,
+        config
+      ) do
     record_liveview_metric(
       event,
       measurements,
@@ -865,7 +1048,9 @@ defmodule Portal.Telemetry do
   end
 
   defp record_liveview_metric(event, measurements, metadata, config, counter, histogram) do
-    %{counter: counter_attrs, histogram: histogram_attrs} = liveview_metric_attributes(event, metadata, config)
+    %{counter: counter_attrs, histogram: histogram_attrs} =
+      liveview_metric_attributes(event, metadata, config)
+
     duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
     meter = :opentelemetry_experimental.get_meter()
     ctx = :otel_ctx.get_current()
@@ -909,17 +1094,29 @@ defmodule Portal.Telemetry do
   def liveview_metric_attributes([:phoenix, :live_view, :handle_event, :stop], metadata, config) do
     attrs =
       Map.merge(
-        %{"live_view" => inspect(metadata.socket.view), "event" => metadata.event, "node_name" => config.node_name},
+        %{
+          "live_view" => inspect(metadata.socket.view),
+          "event" => metadata.event,
+          "node_name" => config.node_name
+        },
         event_tab_attributes(metadata[:params])
       )
 
     %{counter: attrs, histogram: attrs}
   end
 
-  def liveview_metric_attributes([:phoenix, :live_component, :handle_event, :stop], metadata, config) do
+  def liveview_metric_attributes(
+        [:phoenix, :live_component, :handle_event, :stop],
+        metadata,
+        config
+      ) do
     attrs =
       Map.merge(
-        %{"component" => inspect(metadata.component), "event" => metadata.event, "node_name" => config.node_name},
+        %{
+          "component" => inspect(metadata.component),
+          "event" => metadata.event,
+          "node_name" => config.node_name
+        },
         event_tab_attributes(metadata[:params])
       )
 
@@ -928,8 +1125,10 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec account_attributes(map()) :: %{optional(String.t()) => String.t()}
-  def account_attributes(%{assigns: %{subject: %Portal.Authentication.Subject{account: %{id: id}}}}),
-    do: %{"account_id" => id}
+  def account_attributes(%{
+        assigns: %{subject: %Portal.Authentication.Subject{account: %{id: id}}}
+      }),
+      do: %{"account_id" => id}
 
   def account_attributes(_socket), do: %{}
 
@@ -1099,7 +1298,12 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_getting_started_metric(list(), map(), map(), map()) :: :ok
-  def handle_getting_started_metric([:portal, :getting_started, :auto_opened], %{count: count}, _metadata, config) do
+  def handle_getting_started_metric(
+        [:portal, :getting_started, :auto_opened],
+        %{count: count},
+        _metadata,
+        config
+      ) do
     :otel_counter.add(
       :otel_ctx.get_current(),
       :opentelemetry_experimental.get_meter(),
@@ -1117,7 +1321,9 @@ defmodule Portal.Telemetry do
       {:ok, %{handler_id: id, events: events}} ->
         node_name = System.get_env("NODE_NAME", to_string(node()))
 
-        case :telemetry.attach_many(id, events, metric_group_handler(group), %{node_name: node_name}) do
+        case :telemetry.attach_many(id, events, metric_group_handler(group), %{
+               node_name: node_name
+             }) do
           :ok -> :ok
           {:error, :already_exists} -> {:error, :already_enabled}
         end
@@ -1156,9 +1362,13 @@ defmodule Portal.Telemetry do
     Enum.filter(Map.keys(@metric_groups), &metrics_enabled?/1)
   end
 
+  defp metric_group_handler(:sockets), do: &__MODULE__.handle_socket_metric/4
   defp metric_group_handler(:http), do: &__MODULE__.handle_http_metric/4
   defp metric_group_handler(:db), do: &__MODULE__.handle_db_metric/4
-  defp metric_group_handler(:liveview_lifecycle), do: &__MODULE__.handle_liveview_lifecycle_metric/4
+
+  defp metric_group_handler(:liveview_lifecycle),
+    do: &__MODULE__.handle_liveview_lifecycle_metric/4
+
   defp metric_group_handler(:liveview_events), do: &__MODULE__.handle_liveview_event_metric/4
   defp metric_group_handler(:channels), do: &__MODULE__.handle_channel_metric/4
   defp metric_group_handler(:authorizations), do: &__MODULE__.handle_authorization_metric/4

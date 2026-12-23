@@ -50,8 +50,7 @@ defmodule PortalWeb.Unsubscribe do
     <Core.result_page success title="Notifications turned off">
       <p class="mt-2 text-base text-subtle">
         You will no longer get <span class="font-semibold text-heading">{@label}</span>
-        emails for the <span class="font-semibold text-heading">{@account.name}</span>
-        account.
+        emails for the <span class="font-semibold text-heading">{@account.name}</span> account.
       </p>
       <.notification_settings_link account={@account} />
     </Core.result_page>

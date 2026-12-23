@@ -37,7 +37,9 @@ defmodule Portal.Changes.Hooks.AuthProviders do
       google_narrowed?(google_scope(old_data), google_scope(data))
   end
 
-  defp google_scope(%{"workspace_domains" => domains}) when is_list(domains), do: {:domains, domains}
+  defp google_scope(%{"workspace_domains" => domains}) when is_list(domains),
+    do: {:domains, domains}
+
   defp google_scope(%{"is_legacy_unrestricted" => true}), do: :unrestricted
   defp google_scope(%{"workspace_domains" => nil}), do: :personal
   defp google_scope(_data), do: nil

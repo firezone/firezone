@@ -1,6 +1,6 @@
 defmodule Portal.Version do
   alias Portal.{
-    ComponentVersions,
+    ComponentReleases,
     Device
   }
 
@@ -38,7 +38,7 @@ defmodule Portal.Version do
         last_seen_user_agent: user_agent
       })
       when is_binary(version) and is_binary(user_agent) do
-    component = ComponentVersions.get_component_type_from_user_agent(user_agent)
+    component = ComponentReleases.get_component_type_from_user_agent(user_agent)
     min_version = Map.fetch!(@site_payload_min_versions, component)
 
     case Version.parse(version) do
@@ -58,7 +58,7 @@ defmodule Portal.Version do
       do: false
 
   def resource_cannot_change_sites_on_client?(%Device{type: :client} = client) do
-    case ComponentVersions.get_component_type_from_user_agent(client.last_seen_user_agent) do
+    case ComponentReleases.get_component_type_from_user_agent(client.last_seen_user_agent) do
       :apple -> Version.compare(client.last_seen_version, "1.5.9") == :lt
       :android -> Version.compare(client.last_seen_version, "1.5.5") == :lt
       :gui -> Version.compare(client.last_seen_version, "1.5.9") == :lt
@@ -88,7 +88,7 @@ defmodule Portal.Version do
     if String.contains?(client.last_seen_user_agent, "headless-client/") do
       Version.compare(client.last_seen_version, "1.5.9") != :lt
     else
-      case ComponentVersions.get_component_type_from_user_agent(client.last_seen_user_agent) do
+      case ComponentReleases.get_component_type_from_user_agent(client.last_seen_user_agent) do
         :apple -> Version.compare(client.last_seen_version, "1.5.16") != :lt
         :gui -> Version.compare(client.last_seen_version, "1.5.13") != :lt
         :android -> Version.compare(client.last_seen_version, "1.5.11") != :lt
@@ -110,7 +110,7 @@ defmodule Portal.Version do
 
   def supports_device_access?(user_agent, version)
       when is_binary(user_agent) and is_binary(version) do
-    case ComponentVersions.get_component_type_from_user_agent(user_agent) do
+    case ComponentReleases.get_component_type_from_user_agent(user_agent) do
       :apple -> Version.compare(version, "1.5.14") != :lt
       :gui -> Version.compare(version, "1.5.11") != :lt
       :headless -> Version.compare(version, "1.5.7") != :lt
@@ -132,7 +132,7 @@ defmodule Portal.Version do
   def supports_public_key_changed?(%Device{type: :client, last_seen_user_agent: nil}), do: false
 
   def supports_public_key_changed?(%Device{type: :client} = client) do
-    case ComponentVersions.get_component_type_from_user_agent(client.last_seen_user_agent) do
+    case ComponentReleases.get_component_type_from_user_agent(client.last_seen_user_agent) do
       :apple -> Version.compare(client.last_seen_version, "1.5.25") != :lt
       :gui -> Version.compare(client.last_seen_version, "1.5.21") != :lt
       :headless -> Version.compare(client.last_seen_version, "1.5.16") != :lt

@@ -22,7 +22,14 @@ defmodule PortalWeb.Plugs.PutSecurityHeadersTest do
   end
 
   describe "Turnstile on the public form pages" do
-    for path <- ["/sign_up", "/sign_up/email", "/sign_up/google", "/sign_up/github", "/try", "/sign_in"] do
+    for path <- [
+          "/sign_up",
+          "/sign_up/email",
+          "/sign_up/google",
+          "/sign_up/github",
+          "/try",
+          "/sign_in"
+        ] do
       @path path
 
       test "#{path} may load, connect to and frame Cloudflare" do
@@ -51,7 +58,15 @@ defmodule PortalWeb.Plugs.PutSecurityHeadersTest do
   end
 
   describe "every other page" do
-    for path <- ["/", "/find_account", "/verify_sign_up", "/sign_upfoo", "/sign_ins", "/acme/sites", "/acme/settings/account"] do
+    for path <- [
+          "/",
+          "/find_account",
+          "/verify_sign_up",
+          "/sign_upfoo",
+          "/sign_ins",
+          "/acme/sites",
+          "/acme/settings/account"
+        ] do
       @path path
 
       test "#{path} does not allow Cloudflare" do

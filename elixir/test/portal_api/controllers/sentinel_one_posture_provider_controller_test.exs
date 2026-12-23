@@ -173,7 +173,9 @@ defmodule PortalAPI.SentinelOnePostureProviderControllerTest do
       assert data["disabled_reason"] == nil
       assert data["error_message"] == nil
       assert data["errored_at"] == nil
-      assert Repo.get_by!(Portal.SentinelOne.PostureProvider, id: provider.id).error_email_count == 0
+
+      assert Repo.get_by!(Portal.SentinelOne.PostureProvider, id: provider.id).error_email_count ==
+               0
 
       assert_enqueued(
         worker: Portal.SentinelOne.Sync,

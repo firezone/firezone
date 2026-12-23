@@ -22,7 +22,9 @@ defmodule PortalAPI.SiteControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/sites")
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "returns error for invalid page cursor", %{conn: conn, actor: actor} do
@@ -32,7 +34,8 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> get("/sites", page_cursor: "not-a-valid-cursor")
 
-      assert %{"type" => "about:blank", "status" => 400, "detail" => "Invalid page cursor"} = json_response(conn, 400)
+      assert %{"type" => "about:blank", "status" => 400, "detail" => "Invalid page cursor"} =
+               json_response(conn, 400)
     end
 
     test "lists all sites", %{conn: conn, account: account, actor: actor} do
@@ -163,7 +166,9 @@ defmodule PortalAPI.SiteControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       site = site_fixture(account: account)
       conn = get(conn, "/sites/#{site.id}")
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "returns 400 for invalid UUID id", %{conn: conn, actor: actor} do
@@ -173,7 +178,8 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> get("/sites/null")
 
-      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} = json_response(conn, 400)
+      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} =
+               json_response(conn, 400)
     end
 
     test "returns a single site", %{conn: conn, account: account, actor: actor} do
@@ -200,14 +206,17 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> get("/sites/#{Ecto.UUID.generate()}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
     end
   end
 
   describe "create/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = post(conn, "/sites", %{})
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "returns bad request for a body that is not JSON", %{conn: conn, actor: actor} do
@@ -228,7 +237,8 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/sites")
 
-      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} = json_response(conn, 400)
+      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} =
+               json_response(conn, 400)
     end
 
     test "returns error on invalid attrs", %{conn: conn, actor: actor} do
@@ -262,7 +272,11 @@ defmodule PortalAPI.SiteControllerTest do
       assert resp["data"]["name"] == attrs["name"]
     end
 
-    test "returns error when sites limit is reached", %{conn: conn, account: account, actor: actor} do
+    test "returns error when sites limit is reached", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       Ecto.Changeset.change(account, limits: %Portal.Accounts.Limits{sites_count: 0})
       |> Repo.update!()
 
@@ -274,7 +288,8 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/sites", site: attrs)
 
-      assert %{"type" => "about:blank", "status" => 403, "detail" => "Sites limit reached"} = json_response(conn, 403)
+      assert %{"type" => "about:blank", "status" => 403, "detail" => "Sites limit reached"} =
+               json_response(conn, 403)
     end
   end
 
@@ -282,7 +297,9 @@ defmodule PortalAPI.SiteControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       site = site_fixture(%{account: account})
       conn = put(conn, "/sites/#{site.id}")
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "returns error on empty params/body", %{conn: conn, account: account, actor: actor} do
@@ -294,7 +311,8 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> put("/sites/#{site.id}")
 
-      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} = json_response(conn, 400)
+      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} =
+               json_response(conn, 400)
     end
 
     test "returns not found when site does not exist", %{conn: conn, actor: actor} do
@@ -306,7 +324,8 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> put("/sites/#{Ecto.UUID.generate()}", site: attrs)
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
     end
 
     test "updates a site", %{conn: conn, account: account, actor: actor} do
@@ -351,7 +370,11 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> put("/sites/#{site.id}", site: %{"name" => "New Name"})
 
-      assert %{"type" => "about:blank", "status" => 403, "detail" => "System managed Site cannot be modified"} =
+      assert %{
+               "type" => "about:blank",
+               "status" => 403,
+               "detail" => "System managed Site cannot be modified"
+             } =
                json_response(conn, 403)
     end
   end
@@ -360,7 +383,9 @@ defmodule PortalAPI.SiteControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       site = site_fixture(%{account: account})
       conn = delete(conn, "/sites/#{site.id}", %{})
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "returns not found when site does not exist", %{conn: conn, actor: actor} do
@@ -370,7 +395,8 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> delete("/sites/#{Ecto.UUID.generate()}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
     end
 
     test "deletes a site", %{conn: conn, account: account, actor: actor} do
@@ -429,7 +455,12 @@ defmodule PortalAPI.SiteControllerTest do
     test "keeps the client devices in the site", %{conn: conn, account: account, actor: actor} do
       site = site_fixture(%{account: account})
       client = client_fixture(account: account)
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: client.id})
+
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: client.id
+      })
 
       conn =
         conn
@@ -460,7 +491,11 @@ defmodule PortalAPI.SiteControllerTest do
 
       assert json_response(conn, 200)
       assert Repo.get_by(Portal.Device, id: other_gateway.id, account_id: account.id)
-      assert Repo.get_by(Portal.Device, id: foreign_gateway.id, account_id: foreign_gateway.account_id)
+
+      assert Repo.get_by(Portal.Device,
+               id: foreign_gateway.id,
+               account_id: foreign_gateway.account_id
+             )
     end
 
     test "returns error when deleting system managed site", %{
@@ -476,7 +511,11 @@ defmodule PortalAPI.SiteControllerTest do
         |> put_req_header("content-type", "application/json")
         |> delete("/sites/#{site.id}")
 
-      assert %{"type" => "about:blank", "status" => 403, "detail" => "System managed Site cannot be modified"} =
+      assert %{
+               "type" => "about:blank",
+               "status" => 403,
+               "detail" => "System managed Site cannot be modified"
+             } =
                json_response(conn, 403)
 
       assert Repo.get_by(Site, id: site.id, account_id: site.account_id)

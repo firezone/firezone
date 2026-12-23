@@ -32,7 +32,9 @@ defmodule PortalWeb.ServiceAccounts do
       socket
       |> assign(page_title: "Service Accounts")
       |> assign(stale: false)
-      |> assign_async(:actors_count, fn -> {:ok, %{actors_count: Database.count_actors(subject)}} end)
+      |> assign_async(:actors_count, fn ->
+        {:ok, %{actors_count: Database.count_actors(subject)}}
+      end)
       |> assign(
         selected_actor: nil,
         portal_sessions_subscribed_actor_id: nil
@@ -145,26 +147,52 @@ defmodule PortalWeb.ServiceAccounts do
   end
 
   def handle_event(event, params, socket)
-      when event in ["paginate", "order_by", "filter", "reload", "table_row_click", "change_limit"],
+      when event in [
+             "paginate",
+             "order_by",
+             "filter",
+             "reload",
+             "table_row_click",
+             "change_limit"
+           ],
       do: LiveTable.handle_live_table_event(event, params, socket)
 
-  def handle_event("close_panel", _params, %{assigns: %{actor_panel: %{creating_actor: true}}} = socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts"))}
+  def handle_event(
+        "close_panel",
+        _params,
+        %{assigns: %{actor_panel: %{creating_actor: true}}} = socket
+      ) do
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts")
+     )}
   end
 
   def handle_event("close_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts")
+     )}
   end
 
   def handle_event("handle_keydown", _params, %{assigns: %{live_action: :edit}} = socket)
       when not is_nil(socket.assigns.selected_actor) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/#{socket.assigns.selected_actor.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/service_accounts/#{socket.assigns.selected_actor.id}"
+         )
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket)
       when not is_nil(socket.assigns.selected_actor) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts")
+     )}
   end
 
   def handle_event(
@@ -172,7 +200,10 @@ defmodule PortalWeb.ServiceAccounts do
         _params,
         %{assigns: %{actor_panel: %{creating_actor: true}}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket) do
@@ -180,17 +211,32 @@ defmodule PortalWeb.ServiceAccounts do
   end
 
   def handle_event("open_new_actor_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/new"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/new")
+     )}
   end
 
   def handle_event("open_actor_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/#{socket.assigns.selected_actor.id}/edit"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/service_accounts/#{socket.assigns.selected_actor.id}/edit"
+         )
+     )}
   end
 
   def handle_event("cancel_actor_edit_form", _params, socket) do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/#{socket.assigns.selected_actor.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/service_accounts/#{socket.assigns.selected_actor.id}"
+         )
+     )}
   end
 
   def handle_event("validate", %{"actor" => attrs} = params, socket) do
@@ -326,7 +372,13 @@ defmodule PortalWeb.ServiceAccounts do
             socket
             |> apply_group_membership_changes(actor, socket.assigns.subject)
             |> LiveTable.reload_live_table!("actors")
-            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/#{actor.id}"))
+            |> push_patch(
+              to:
+                LiveTable.live_table_path(
+                  socket,
+                  ~p"/#{socket.assigns.account}/service_accounts/#{actor.id}"
+                )
+            )
 
           {:noreply, socket}
 
@@ -336,7 +388,13 @@ defmodule PortalWeb.ServiceAccounts do
             |> apply_group_membership_changes(actor, socket.assigns.subject)
             |> LiveTable.reload_live_table!("actors")
             |> merge_state(:actor_related, created_token: encoded_token)
-            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/#{actor.id}"))
+            |> push_patch(
+              to:
+                LiveTable.live_table_path(
+                  socket,
+                  ~p"/#{socket.assigns.account}/service_accounts/#{actor.id}"
+                )
+            )
 
           {:noreply, socket}
 
@@ -358,8 +416,7 @@ defmodule PortalWeb.ServiceAccounts do
            )}
       end
     else
-      {:noreply,
-       put_flash(socket, :error, "Service account limit reached for your account")}
+      {:noreply, put_flash(socket, :error, "Service account limit reached for your account")}
     end
   end
 
@@ -375,7 +432,13 @@ defmodule PortalWeb.ServiceAccounts do
          socket
          |> put_flash(:success, "Service account updated successfully.")
          |> LiveTable.reload_live_table!("actors")
-         |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/#{updated_actor.id}"))}
+         |> push_patch(
+           to:
+             LiveTable.live_table_path(
+               socket,
+               ~p"/#{socket.assigns.account}/service_accounts/#{updated_actor.id}"
+             )
+         )}
 
       {:error, changeset} ->
         {:noreply, assign(socket, actor_form: actor_form_state(to_form(changeset)))}
@@ -405,7 +468,9 @@ defmodule PortalWeb.ServiceAccounts do
        socket
        |> put_flash(:success, "Service account deleted successfully")
        |> LiveTable.reload_live_table!("actors")
-       |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts"))}
+       |> push_patch(
+         to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts")
+       )}
     else
       {:error, :not_found} ->
         {:noreply, put_flash(socket, :error, "Service account not found")}
@@ -482,7 +547,15 @@ defmodule PortalWeb.ServiceAccounts do
         %{"tab" => tab},
         %{assigns: %{selected_actor: %Actor{} = actor}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/service_accounts/#{actor}", tab: tab))}
+    {:noreply,
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/service_accounts/#{actor}",
+           tab: tab
+         )
+     )}
   end
 
   def handle_event("change_tab", _params, %{assigns: %{selected_actor: nil}} = socket) do
@@ -580,7 +653,10 @@ defmodule PortalWeb.ServiceAccounts do
      |> mark_stale_if_unreflected(change)}
   end
 
-  def handle_info(%Change{op: :delete, old_struct: %Actor{type: :service_account}} = change, socket) do
+  def handle_info(
+        %Change{op: :delete, old_struct: %Actor{type: :service_account}} = change,
+        socket
+      ) do
     {:noreply,
      socket
      |> update(:actors_count, fn
@@ -619,7 +695,8 @@ defmodule PortalWeb.ServiceAccounts do
     end
   end
 
-  def handle_info(message, socket), do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
+  def handle_info(message, socket),
+    do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
 
   defp load_actors(subject, list_opts) do
     with {:ok, actors, metadata} <- Database.list_actors(subject, list_opts) do
@@ -648,7 +725,9 @@ defmodule PortalWeb.ServiceAccounts do
         </:action>
         <:stats>
           <.async_result :let={count} assign={@actors_count}>
-            <:loading><Core.badge type="primary">Loading...</Core.badge></:loading>
+            <:loading>
+              <Core.badge type="primary">Loading...</Core.badge>
+            </:loading>
             <Core.dual_badge type="primary">
               <:left>{count}</:left>
               <:right>Total</:right>
@@ -664,9 +743,11 @@ defmodule PortalWeb.ServiceAccounts do
           query_error={@query_error_by_table_id["actors"]}
           rows={@actors}
           row_id={&"actor-#{&1.id}"}
-          row_click={fn actor ->
-            ~p"/#{@account}/service_accounts/#{actor.id}?#{@query_params}"
-          end}
+          row_click={
+            fn actor ->
+              ~p"/#{@account}/service_accounts/#{actor.id}?#{@query_params}"
+            end
+          }
           row_selected={
             fn actor -> not is_nil(@selected_actor) and actor.id == @selected_actor.id end
           }
@@ -937,8 +1018,7 @@ defmodule PortalWeb.ServiceAccounts do
     end
 
     def filter_by_name(queryable, search_term) do
-      {queryable,
-       dynamic([actors: actors], fulltext_search(actors.name, ^search_term))}
+      {queryable, dynamic([actors: actors], fulltext_search(actors.name, ^search_term))}
     end
 
     def filter_by_status(queryable, "active") do

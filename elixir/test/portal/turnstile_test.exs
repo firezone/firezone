@@ -28,7 +28,11 @@ defmodule Portal.TurnstileTest do
     end
 
     test "trims whitespace around both keys" do
-      Portal.Config.merge_env_override(:portal, Turnstile, site_key: " site-key\n", secret_key: "\tsecret-key ")
+      Portal.Config.merge_env_override(:portal, Turnstile,
+        site_key: " site-key\n",
+        secret_key: "\tsecret-key "
+      )
+
       test_pid = self()
 
       Req.Test.expect(__MODULE__, fn conn ->
@@ -66,7 +70,12 @@ defmodule Portal.TurnstileTest do
       assert :ok = Turnstile.verify("token-1", {203, 0, 113, 7})
 
       assert_receive {:form, form}
-      assert form == %{"secret" => "secret-key", "response" => "token-1", "remoteip" => "203.0.113.7"}
+
+      assert form == %{
+               "secret" => "secret-key",
+               "response" => "token-1",
+               "remoteip" => "203.0.113.7"
+             }
     end
 
     test "omits the client IP when it is unknown" do

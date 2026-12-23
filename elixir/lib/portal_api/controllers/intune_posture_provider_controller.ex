@@ -16,7 +16,9 @@ defmodule PortalAPI.IntunePostureProviderController do
       conn
     else
       conn
-      |> Error.handle({:error, :forbidden, reason: "This feature is not enabled for your account."})
+      |> Error.handle(
+        {:error, :forbidden, reason: "This feature is not enabled for your account."}
+      )
       |> Plug.Conn.halt()
     end
   end
@@ -25,7 +27,11 @@ defmodule PortalAPI.IntunePostureProviderController do
   operation :index,
     summary: "List Intune posture providers",
     parameters: [
-      limit: [in: :query, description: "Limit providers returned", schema: PortalAPI.Pagination.limit_schema()],
+      limit: [
+        in: :query,
+        description: "Limit providers returned",
+        schema: PortalAPI.Pagination.limit_schema()
+      ],
       page_cursor: [in: :query, description: "Next/previous page cursor", type: :string]
     ],
     responses:
@@ -135,15 +141,24 @@ defmodule PortalAPI.IntunePostureProviderController do
     subject = conn.assigns.subject
 
     with {:ok, provider} <- Database.fetch_provider(id, subject),
-         {:ok, updated} <- provider |> update_changeset(attrs) |> Database.update_provider(subject) do
+         {:ok, updated} <-
+           provider |> update_changeset(attrs) |> Database.update_provider(subject) do
       if provider.is_disabled and not updated.is_disabled do
-        Oban.insert(Portal.Intune.Sync.new(%{"account_id" => updated.account_id, "posture_provider_id" => updated.id}))
+        Oban.insert(
+          Portal.Intune.Sync.new(%{
+            "account_id" => updated.account_id,
+            "posture_provider_id" => updated.id
+          })
+        )
       end
 
       json(conn, JSON.encode(updated))
     else
-      {:error, %Ecto.Changeset{} = changeset} -> Error.handle(conn, {:error, hoist_name_errors(changeset)})
-      error -> Error.handle(conn, error)
+      {:error, %Ecto.Changeset{} = changeset} ->
+        Error.handle(conn, {:error, hoist_name_errors(changeset)})
+
+      error ->
+        Error.handle(conn, error)
     end
   end
 
@@ -192,9 +207,18 @@ defmodule PortalAPI.IntunePostureProviderController do
 
       {:ok, false} ->
         if changeset.data.is_verified do
-          change(changeset, disabled_reason: nil, error_email_count: 0, error_message: nil, errored_at: nil)
+          change(changeset,
+            disabled_reason: nil,
+            error_email_count: 0,
+            error_message: nil,
+            errored_at: nil
+          )
         else
-          add_error(changeset, :is_disabled, "Provider must be verified before enabling. Re-verify it in the web console.")
+          add_error(
+            changeset,
+            :is_disabled,
+            "Provider must be verified before enabling. Re-verify it in the web console."
+          )
         end
 
       _other ->
@@ -202,10 +226,17 @@ defmodule PortalAPI.IntunePostureProviderController do
     end
   end
 
-  defp hoist_name_errors(%Ecto.Changeset{changes: %{posture_provider: %Ecto.Changeset{errors: errors}}} = changeset) do
-    Enum.reduce(errors, %{changeset | changes: Map.delete(changeset.changes, :posture_provider)}, fn
-      {field, {message, opts}}, acc -> add_error(acc, field, message, opts)
-    end)
+  defp hoist_name_errors(
+         %Ecto.Changeset{changes: %{posture_provider: %Ecto.Changeset{errors: errors}}} =
+           changeset
+       ) do
+    Enum.reduce(
+      errors,
+      %{changeset | changes: Map.delete(changeset.changes, :posture_provider)},
+      fn
+        {field, {message, opts}}, acc -> add_error(acc, field, message, opts)
+      end
+    )
   end
 
   defp hoist_name_errors(changeset), do: changeset

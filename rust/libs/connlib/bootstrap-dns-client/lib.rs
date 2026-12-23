@@ -469,7 +469,7 @@ mod tests {
             loop {
                 let (n, peer) = socket.recv_from(&mut buf).await.unwrap();
                 let query = dns_types::Query::parse(&buf[..n]).unwrap();
-                let bytes = responder(&query).into_bytes(4096);
+                let bytes = responder(&query).into_udp_bytes(query.max_udp_response_len());
                 socket.send_to(&bytes, peer).await.unwrap();
             }
         });
@@ -490,7 +490,7 @@ mod tests {
                 let mut qbuf = vec![0u8; qlen];
                 sock.read_exact(&mut qbuf).await.unwrap();
                 let query = dns_types::Query::parse(&qbuf).unwrap();
-                let bytes = responder(&query).into_bytes(4096);
+                let bytes = responder(&query).into_tcp_bytes();
                 sock.write_all(&(bytes.len() as u16).to_be_bytes())
                     .await
                     .unwrap();

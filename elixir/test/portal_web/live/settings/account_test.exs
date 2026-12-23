@@ -34,7 +34,11 @@ defmodule PortalWeb.Settings.AccountTest do
   end
 
   describe "usage" do
-    test "counts usage only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "counts usage only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       conn = authorize_conn(conn, actor)
 
       static = conn |> get(~p"/#{account}/settings/account") |> html_response(200)
@@ -88,7 +92,11 @@ defmodule PortalWeb.Settings.AccountTest do
       assert has_element?(lv, "#usage-actor-#{user.id}", "Active User")
       assert has_element?(lv, "#usage-actor-#{user.id}", laptop.name)
       refute has_element?(lv, "#usage-actor-#{user.id}", "Tablet")
-      assert has_element?(lv, "#usage-actor-#{user.id} a[href='/#{account.slug}/actors/#{user.id}']")
+
+      assert has_element?(
+               lv,
+               "#usage-actor-#{user.id} a[href='/#{account.slug}/actors/#{user.id}']"
+             )
 
       assert has_element?(lv, "#usage-actor-#{service_account.id}", "Runner Box")
       refute has_element?(lv, "#usage-actor-#{stale.id}")
@@ -118,14 +126,24 @@ defmodule PortalWeb.Settings.AccountTest do
       gateway_fixture(account: account, site: site)
       gateway_fixture(account: account, site: site)
       client = client_fixture(account: account)
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: client.id})
+
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: client.id
+      })
+
       empty_site = site_fixture(account: account, name: "Branch")
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account/usage/sites")
 
       assert has_element?(lv, "#usage-site-#{site.id} td", "2")
       assert has_element?(lv, "#usage-site-#{empty_site.id} td", "0")
-      assert has_element?(lv, "#usage-site-#{site.id} a[href='/#{account.slug}/sites/#{site.id}']")
+
+      assert has_element?(
+               lv,
+               "#usage-site-#{site.id} a[href='/#{account.slug}/sites/#{site.id}']"
+             )
     end
 
     test "pages through long lists", %{conn: conn, account: account} do
@@ -202,7 +220,11 @@ defmodule PortalWeb.Settings.AccountTest do
       "shirt_size" => "Men's L"
     }
 
-    test "sends a swag request to support on paid plans", %{conn: conn, account: account, actor: actor} do
+    test "sends a swag request to support on paid plans", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       account = update_account(account, metadata: %{stripe: %{product_name: "Team"}})
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
 
@@ -230,7 +252,10 @@ defmodule PortalWeb.Settings.AccountTest do
       account = update_account(account, metadata: %{stripe: %{product_name: "Business"}})
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account/swag")
 
-      html = render_submit(lv, "submit_swag", %{"swag" => Map.put(@swag_params, "shirt_size", "Kids XS")})
+      html =
+        render_submit(lv, "submit_swag", %{
+          "swag" => Map.put(@swag_params, "shirt_size", "Kids XS")
+        })
 
       assert html =~ "is invalid"
       assert has_element?(lv, "#swag-form")
@@ -321,11 +346,12 @@ defmodule PortalWeb.Settings.AccountTest do
       refute html =~ "Contact your account manager for plan changes."
     end
 
-    test "shows contact message instead of manage plan button for enterprise provisioned account", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
+    test "shows contact message instead of manage plan button for enterprise provisioned account",
+         %{
+           conn: conn,
+           account: account,
+           actor: actor
+         } do
       account =
         update_account(account, %{
           metadata: %{stripe: %{customer_id: "cus_test", product_name: "Enterprise"}}
@@ -584,7 +610,11 @@ defmodule PortalWeb.Settings.AccountTest do
   end
 
   describe "edit account name" do
-    test "renders account name on the settings page", %{conn: conn, account: account, actor: actor} do
+    test "renders account name on the settings page", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {:ok, _lv, html} =
         conn
         |> authorize_conn(actor)
@@ -876,7 +906,10 @@ defmodule PortalWeb.Settings.AccountTest do
 
   describe "delete account" do
     setup do
-      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail, recipient: "feedback@example.com")
+      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail,
+        recipient: "feedback@example.com"
+      )
+
       :ok
     end
 
@@ -1038,7 +1071,8 @@ defmodule PortalWeb.Settings.AccountTest do
       account: account,
       actor: actor
     } do
-      scheduled_deletion_at = DateTime.utc_now() |> DateTime.add(7, :day) |> DateTime.truncate(:second)
+      scheduled_deletion_at =
+        DateTime.utc_now() |> DateTime.add(7, :day) |> DateTime.truncate(:second)
 
       account =
         update_account(account,
@@ -1048,7 +1082,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       {:ok, lv, _html} =
@@ -1059,6 +1095,7 @@ defmodule PortalWeb.Settings.AccountTest do
       html = render_click(lv, "cancel_account_deletion")
 
       account = fetch_account!(account.id)
+
       [scheduled_job] =
         jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id)
 
@@ -1120,7 +1157,10 @@ defmodule PortalWeb.Settings.AccountTest do
       account = fetch_account!(account.id)
       refute account.is_disabled
       refute account.scheduled_deletion_at
-      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) == []
+
+      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) ==
+               []
+
       assert collect_queued_emails(account.id) == []
     end
 
@@ -1141,7 +1181,10 @@ defmodule PortalWeb.Settings.AccountTest do
       account = fetch_account!(account.id)
       refute account.is_disabled
       refute account.scheduled_deletion_at
-      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) == []
+
+      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) ==
+               []
+
       assert collect_queued_emails(account.id) == []
     end
 
@@ -1157,7 +1200,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       subject = subject_fixture(account: account, actor: actor)
@@ -1170,6 +1215,7 @@ defmodule PortalWeb.Settings.AccountTest do
 
       refute first_account.scheduled_deletion_at
       refute second_account.scheduled_deletion_at
+
       [scheduled_job] =
         jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id)
 
@@ -1190,7 +1236,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       subject = subject_fixture(account: account, actor: actor)
@@ -1224,7 +1272,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       assert {:error, :unauthorized} =
@@ -1245,7 +1295,9 @@ defmodule PortalWeb.Settings.AccountTest do
   defp feedback_emails(account_id) do
     account_id
     |> collect_queued_emails()
-    |> Enum.filter(&({nil, "feedback@example.com"} in &1.to or {"", "feedback@example.com"} in &1.to))
+    |> Enum.filter(
+      &({nil, "feedback@example.com"} in &1.to or {"", "feedback@example.com"} in &1.to)
+    )
   end
 
   defp count_rows(html) do

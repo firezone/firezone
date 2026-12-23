@@ -7,7 +7,10 @@ defmodule PortalAPI.Relay.Channel do
       when is_binary(stamp_secret) and byte_size(stamp_secret) in 1..256 do
     socket =
       socket
-      |> assign(stamp_secret: stamp_secret, turn_account_validation: payload["turn_account_validation"] == true)
+      |> assign(
+        stamp_secret: stamp_secret,
+        turn_account_validation: payload["turn_account_validation"] == true
+      )
       |> Protocol.start()
 
     {:ok, socket}

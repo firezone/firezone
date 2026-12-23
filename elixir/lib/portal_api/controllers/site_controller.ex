@@ -76,7 +76,8 @@ defmodule PortalAPI.SiteController do
     summary: "Create Site",
     parameters: [],
     request_body:
-      {"Site Attributes", "application/json", PortalAPI.Schemas.Site.CreateRequest, required: true},
+      {"Site Attributes", "application/json", PortalAPI.Schemas.Site.CreateRequest,
+       required: true},
     responses:
       [created: {"Site Response", "application/json", PortalAPI.Schemas.Site.Response}] ++
         ProblemDetails.responses([
@@ -129,7 +130,8 @@ defmodule PortalAPI.SiteController do
       ]
     ],
     request_body:
-      {"Site Attributes", "application/json", PortalAPI.Schemas.Site.UpdateRequest, required: true},
+      {"Site Attributes", "application/json", PortalAPI.Schemas.Site.UpdateRequest,
+       required: true},
     responses:
       [ok: {"Site Response", "application/json", PortalAPI.Schemas.Site.Response}] ++
         ProblemDetails.responses([

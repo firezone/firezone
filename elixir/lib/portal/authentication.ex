@@ -500,7 +500,10 @@ defmodule Portal.Authentication do
     do: fetch_fn.(account_id, id)
 
   defp decode_infrastructure_token(signed, salts) do
-    candidates = for {key_base, base_salt} <- verification_keys(), salt <- salts, do: {key_base, base_salt, salt}
+    candidates =
+      for {key_base, base_salt} <- verification_keys(),
+          salt <- salts,
+          do: {key_base, base_salt, salt}
 
     Enum.find_value(candidates, {:error, :invalid}, fn {key_base, base_salt, salt} ->
       case Plug.Crypto.verify(key_base, base_salt <> salt, signed, max_age: :infinity) do
@@ -835,7 +838,7 @@ defmodule Portal.Authentication do
     end
 
     def delete_gateway_tokens(queryable, subject) do
-      queryable = where(queryable, [t], t.actor_id in subquery(legacy_gateway_actor_ids()))
+      queryable = join_token_actor(queryable, :legacy_gateway)
 
       scoped_or_unscoped =
         if subject, do: Safe.scoped(queryable, subject), else: Safe.unscoped(queryable)
@@ -847,7 +850,7 @@ defmodule Portal.Authentication do
     end
 
     def delete_client_tokens(queryable, subject) do
-      queryable = where(queryable, [t], t.actor_id not in subquery(legacy_gateway_actor_ids()))
+      queryable = join_token_actor(queryable, :not_legacy_gateway)
 
       scoped_or_unscoped =
         if subject, do: Safe.scoped(queryable, subject), else: Safe.unscoped(queryable)
@@ -874,7 +877,10 @@ defmodule Portal.Authentication do
         as: :device
       )
       |> where([tokens: tokens], is_nil(tokens.site_id))
-      |> where([tokens: tokens, device: device], is_nil(tokens.device_id) or device.type == :client)
+      |> where(
+        [tokens: tokens, device: device],
+        is_nil(tokens.device_id) or device.type == :client
+      )
       |> where([tokens: tokens], tokens.expires_at > ^now)
       |> where([tokens: tokens], tokens.id == ^token_id)
       |> where([tokens: tokens], tokens.account_id == ^account_id)
@@ -1164,8 +1170,16 @@ defmodule Portal.Authentication do
       |> Safe.one!()
     end
 
-    defp legacy_gateway_actor_ids do
-      from(a in Actor, where: a.type == :legacy_gateway, select: a.id)
+    defp join_token_actor(queryable, :legacy_gateway) do
+      join(queryable, :inner, [t], a in Actor,
+        on: a.account_id == t.account_id and a.id == t.actor_id and a.type == :legacy_gateway
+      )
+    end
+
+    defp join_token_actor(queryable, :not_legacy_gateway) do
+      join(queryable, :inner, [t], a in Actor,
+        on: a.account_id == t.account_id and a.id == t.actor_id and a.type != :legacy_gateway
+      )
     end
   end
 end

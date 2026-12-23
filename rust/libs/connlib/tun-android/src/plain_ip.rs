@@ -46,13 +46,13 @@ where
                     {
                         Ok(_) => transmitted.record_raw(packet.packet(), 1),
                         Err(e) => {
+                            tracing::warn!("Failed to write to TUN FD: {e}");
                             dropped_packets_counter.record_error(
                                 otel_instruments::Interface::Tun,
                                 otel_instruments::Direction::Transmit,
-                                &e,
+                                &anyhow::Error::from(e),
                                 1,
                             );
-                            tracing::warn!("Failed to write to TUN FD: {e}");
                         }
                     }
                 }

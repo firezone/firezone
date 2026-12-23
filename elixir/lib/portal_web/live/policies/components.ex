@@ -546,7 +546,9 @@ defmodule PortalWeb.Policies.Components do
 
     ~H"""
     <div
-      :if={@mode == :new or not is_nil(@panel_selected_resource) or @policy_conditions_enabled? == false}
+      :if={
+        @mode == :new or not is_nil(@panel_selected_resource) or @policy_conditions_enabled? == false
+      }
       class="border-t border-border pt-4"
     >
       <.policy_conditions_header
@@ -597,7 +599,7 @@ defmodule PortalWeb.Policies.Components do
       <.policy_conditions_dropdown
         :if={
           @policy_conditions_enabled? and
-          not is_nil(@panel_selected_resource) and
+            not is_nil(@panel_selected_resource) and
             available_conditions(@panel_selected_resource) -- @panel_active_conditions != []
         }
         panel_selected_resource={@panel_selected_resource}
@@ -869,7 +871,11 @@ defmodule PortalWeb.Policies.Components do
         navigate={~p"/#{@account}/groups/#{@policy.group}"}
         class="flex-1 flex items-center gap-2.5 px-3 py-2.5 rounded border border-border bg-raised hover:border-border-emphasis hover:bg-surface transition-colors text-left group"
       >
-        <Core.provider_icon provider={Core.provider_type_from_group(@policy.group)} size="sm" variant="circle" />
+        <Core.provider_icon
+          provider={Core.provider_type_from_group(@policy.group)}
+          size="sm"
+          variant="circle"
+        />
         <div class="min-w-0">
           <p class="text-[10px] font-semibold tracking-widest uppercase text-subtle mb-0.5">
             Group
@@ -963,7 +969,10 @@ defmodule PortalWeb.Policies.Components do
           />
         </ul>
       <% end %>
-      <PostureComponents.postures_summary postures={@policy.postures} connected={@connected_posture_providers} />
+      <PostureComponents.postures_summary
+        postures={@policy.postures}
+        connected={@connected_posture_providers}
+      />
     </div>
     """
   end
@@ -1240,9 +1249,7 @@ defmodule PortalWeb.Policies.Components do
   def policy_sidebar(assigns) do
     ~H"""
     <div class="w-1/3 shrink-0 overflow-y-auto p-4 space-y-5">
-      <.policy_details_section
-        policy={@policy}
-      />
+      <.policy_details_section policy={@policy} />
       <div class="border-t border-border"></div>
       <.policy_actions_section
         policy={@policy}
@@ -1376,7 +1383,13 @@ defmodule PortalWeb.Policies.Components do
           <Form.button type="button" phx-click="cancel_delete_policy" size="xs">
             Cancel
           </Form.button>
-          <Form.button type="button" phx-click="delete_policy" style="danger" size="xs" class="font-medium">
+          <Form.button
+            type="button"
+            phx-click="delete_policy"
+            style="danger"
+            size="xs"
+            class="font-medium"
+          >
             Delete
           </Form.button>
         </div>
@@ -1976,7 +1989,11 @@ defmodule PortalWeb.Policies.Components do
           phx-change="change_tod_timezone"
           class={@input_class}
         >
-          <option :for={tz <- TzExtra.time_zone_ids(include_aliases: true)} value={tz} selected={tz == @timezone}>
+          <option
+            :for={tz <- TzExtra.time_zone_ids(include_aliases: true)}
+            value={tz}
+            selected={tz == @timezone}
+          >
             {tz}
           </option>
         </select>
@@ -2124,7 +2141,15 @@ defmodule PortalWeb.Policies.Components do
   end
 
   @tod_day_order ["M", "T", "W", "R", "F", "S", "U"]
-  @tod_day_names %{"M" => "Mon", "T" => "Tue", "W" => "Wed", "R" => "Thu", "F" => "Fri", "S" => "Sat", "U" => "Sun"}
+  @tod_day_names %{
+    "M" => "Mon",
+    "T" => "Tue",
+    "W" => "Wed",
+    "R" => "Thu",
+    "F" => "Fri",
+    "S" => "Sat",
+    "U" => "Sun"
+  }
 
   @spec format_tod_days([String.t()]) :: String.t()
   defp format_tod_days(days) do
@@ -2160,7 +2185,13 @@ defmodule PortalWeb.Policies.Components do
           as: :okta_directory
         )
         |> select(
-          [groups: g, directory: d, google_directory: gd, entra_directory: ed, okta_directory: od],
+          [
+            groups: g,
+            directory: d,
+            google_directory: gd,
+            entra_directory: ed,
+            okta_directory: od
+          ],
           %{
             group: g,
             directory_name:
@@ -2199,7 +2230,13 @@ defmodule PortalWeb.Policies.Components do
           as: :okta_directory
         )
         |> select(
-          [groups: g, directory: d, google_directory: gd, entra_directory: ed, okta_directory: od],
+          [
+            groups: g,
+            directory: d,
+            google_directory: gd,
+            entra_directory: ed,
+            okta_directory: od
+          ],
           %{
             group: g,
             directory_name:
@@ -2271,7 +2308,6 @@ defmodule PortalWeb.Policies.Components do
     # Inlined from Portal.Actors helpers
     defp group_synced?(group), do: not is_nil(group.directory_id)
     defp group_managed?(group), do: group.type == :managed
-
   end
 
   attr :is_disabled, :boolean, required: true
@@ -2286,6 +2322,10 @@ defmodule PortalWeb.Policies.Components do
 
   defp device_trust_label(%Portal.Policy{device_trust: :off}), do: "Off"
   defp device_trust_label(%Portal.Policy{device_trust: :any}), do: "Any"
-  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: [_id]}), do: "1 selected anchor"
-  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: ids}), do: "#{length(ids)} selected anchors"
+
+  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: [_id]}),
+    do: "1 selected anchor"
+
+  defp device_trust_label(%Portal.Policy{device_trust: :selected, trust_anchor_ids: ids}),
+    do: "#{length(ids)} selected anchors"
 end

@@ -44,6 +44,7 @@ defmodule PortalWeb.BannerTest do
     assert Floki.attribute(document, "#banner", "data-content-hash") == [expected_hash]
     assert Floki.attribute(document, "#banner", "phx-hook") == ["DismissableBanner"]
     assert Floki.attribute(document, "#banner", "hidden") == [""]
+
     assert [_button] =
              Floki.find(
                document,

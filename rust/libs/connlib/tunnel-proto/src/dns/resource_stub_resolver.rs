@@ -13,7 +13,9 @@ use dns_types::{
 };
 use fast_random_state::FastRandomState;
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use logging::err_with_src;
+use opentelemetry::metrics::Histogram;
 
 use crate::{
     client::IpProvider,
@@ -33,6 +35,31 @@ use crate::{
 pub const DOH_CANARY_DOMAIN: DomainNameRef =
     unsafe { DomainNameRef::from_octets_unchecked(b"\x13use-application-dns\x03net\x00") };
 
+/// The canary domains used by iCloud Private Relay to check whether it may be used on a network.
+///
+/// Responding to queries for these domains with NXDOMAIN disables Private Relay,
+/// which would otherwise resolve names for Safari without going through us.
+/// See <https://developer.apple.com/support/prepare-your-network-for-icloud-private-relay>.
+///
+/// SAFETY: We have a unit-test for it.
+const PRIVATE_RELAY_CANARY_DOMAINS: [DomainNameRef; 2] = unsafe {
+    [
+        DomainNameRef::from_octets_unchecked(b"\x04mask\x06icloud\x03com\x00"),
+        DomainNameRef::from_octets_unchecked(b"\x07mask-h2\x06icloud\x03com\x00"),
+    ]
+};
+
+/// The zone used for Discovery of Designated Resolvers (DDR).
+///
+/// Forwarding `_dns.resolver.arpa` upstream lets the OS discover the upstream's
+/// encrypted resolvers and send queries straight to them, bypassing us.
+/// We have no designated resolvers, which is signalled by answering NODATA.
+/// See <https://www.rfc-editor.org/rfc/rfc9462#section-4>.
+///
+/// SAFETY: We have a unit-test for it.
+const DDR_ZONE: DomainNameRef =
+    unsafe { DomainNameRef::from_octets_unchecked(b"\x08resolver\x04arpa\x00") };
+
 const DNS_TTL: u32 = 1;
 const REVERSE_DNS_ADDRESS_END: &str = "arpa";
 const REVERSE_DNS_ADDRESS_V4: &str = "in-addr";
@@ -41,9 +68,16 @@ const REVERSE_DNS_ADDRESS_V6: &str = "ip6";
 pub struct ResourceStubResolver {
     fqdn_to_ips: HashMap<
         dns_types::DomainName,
-        (DnsResourceDomain, ProxyIps, BTreeSet<(Pattern, ResourceId)>),
+        (
+            DnsResourceDomain,
+            ProxyIps,
+            BTreeSet<(Pattern, ResourceId)>,
+            Timestamp,
+        ),
         FastRandomState,
     >,
+    /// How many domains in `fqdn_to_ips` are assigned to each resource.
+    num_domains: HashMap<ResourceId, u64>,
     /// Only ever advanced so that an id is never reused for a different domain.
     next_domain_id: DnsResourceDomainId,
     ips_to_fqdn: HashMap<IpAddr, dns_types::DomainName>,
@@ -53,6 +87,9 @@ pub struct ResourceStubResolver {
     search_domain: Option<DomainName>,
 
     events: VecDeque<Event>,
+
+    record_age: Histogram<f64>,
+    record_count: Histogram<u64>,
 }
 
 /// A domain that the [`ResourceStubResolver`] has resolved for a DNS resource.
@@ -169,6 +206,7 @@ impl ResourceStubResolver {
     pub(crate) fn new(records: BTreeSet<DnsResourceRecord>) -> Self {
         let mut ips_to_fqdn = HashMap::default();
         let mut fqdn_to_ips = HashMap::default();
+        let mut num_domains = HashMap::<_, u64>::default();
         let mut next_domain_id = DnsResourceDomainId::default();
         let mut ip_provider = IpProvider::for_resources();
 
@@ -192,18 +230,28 @@ impl ResourceStubResolver {
                     name: Arc::new(record.domain.clone()),
                 };
 
-                fqdn_to_ips.insert(record.domain, (domain, ips, record.resources));
+                for (_, rid) in &record.resources {
+                    *num_domains.entry(*rid).or_default() += 1;
+                }
+
+                fqdn_to_ips.insert(
+                    record.domain,
+                    (domain, ips, record.resources, record.created_at),
+                );
             }
         }
 
         ResourceStubResolver {
             fqdn_to_ips,
+            num_domains,
             next_domain_id,
             ips_to_fqdn,
             ip_provider,
             dns_resources: Default::default(),
             search_domain: Default::default(),
             events: Default::default(),
+            record_age: otel_instruments::dns_resource_record_age(),
+            record_count: otel_instruments::dns_resource_record_count(),
         }
     }
 
@@ -212,7 +260,7 @@ impl ResourceStubResolver {
     ) -> impl Iterator<Item = (&DnsResourceDomain, &ResourceId, ProxyIps)> + '_ {
         self.fqdn_to_ips
             .values()
-            .flat_map(move |(domain, ips, resources)| {
+            .flat_map(move |(domain, ips, resources, _)| {
                 resources.iter().filter_map(move |(pattern, rid)| {
                     let ips = self.ips_for_resource(ips, pattern, rid)?;
 
@@ -222,7 +270,7 @@ impl ResourceStubResolver {
     }
 
     pub(crate) fn resolved_domain(&self, name: &DomainName) -> Option<DnsResourceDomain> {
-        let (domain, _, _) = self.fqdn_to_ips.get(name)?;
+        let (domain, _, _, _) = self.fqdn_to_ips.get(name)?;
 
         Some(domain.clone())
     }
@@ -266,10 +314,18 @@ impl ResourceStubResolver {
         self.dns_resources.insert(resource.clone());
 
         let mut records_changed = false;
-        for (_, _, resources) in self.fqdn_to_ips.values_mut() {
-            for _ in resources.extract_if(.., |(pattern, rid)| {
+        for (_, _, resources, _) in self.fqdn_to_ips.values_mut() {
+            for (_, rid) in resources.extract_if(.., |(pattern, rid)| {
                 *rid == id && pattern != &resource.pattern
             }) {
+                if let Entry::Occupied(mut count) = self.num_domains.entry(rid) {
+                    *count.get_mut() -= 1;
+
+                    if *count.get() == 0 {
+                        count.remove();
+                    }
+                }
+
                 records_changed = true;
             }
         }
@@ -278,8 +334,8 @@ impl ResourceStubResolver {
         let routes = if is_new {
             self.fqdn_to_ips
                 .values()
-                .filter(|(_, _, resources)| resources.contains(&assignment))
-                .map(|(domain, ips, _)| DnsResourceRoute {
+                .filter(|(_, _, resources, _)| resources.contains(&assignment))
+                .map(|(domain, ips, _, _)| DnsResourceRoute {
                     domain: domain.clone(),
                     pattern: resource.pattern.clone(),
                     resource_id: resource.id,
@@ -307,12 +363,13 @@ impl ResourceStubResolver {
         &mut self,
         fqdn: dns_types::DomainName,
         resources: Vec<Resource>,
+        now: Timestamp,
     ) -> (Vec<OwnedRecordData>, Vec<DnsResourceRoute>) {
         let has_ipv4_resource = resources
             .iter()
             .any(|resource| resource.ip_stack.supports_ipv4());
 
-        let (ips, routes) = self.get_or_assign_ips(fqdn, resources);
+        let (ips, routes) = self.get_or_assign_ips(fqdn, resources, now);
         let records = ips
             .into_iter()
             .filter_map(get_v4)
@@ -327,12 +384,13 @@ impl ResourceStubResolver {
         &mut self,
         fqdn: dns_types::DomainName,
         resources: Vec<Resource>,
+        now: Timestamp,
     ) -> (Vec<OwnedRecordData>, Vec<DnsResourceRoute>) {
         let has_ipv6_resource = resources
             .iter()
             .any(|resource| resource.ip_stack.supports_ipv6());
 
-        let (ips, routes) = self.get_or_assign_ips(fqdn, resources);
+        let (ips, routes) = self.get_or_assign_ips(fqdn, resources, now);
         let records = ips
             .into_iter()
             .filter_map(get_v6)
@@ -347,10 +405,11 @@ impl ResourceStubResolver {
         &mut self,
         fqdn: dns_types::DomainName,
         resources: Vec<Resource>,
+        now: Timestamp,
     ) -> (Vec<IpAddr>, Vec<DnsResourceRoute>) {
         let mut records_changed = false;
 
-        let (domain, ips, assigned_resources) = match self.fqdn_to_ips.entry(fqdn.clone()) {
+        let (domain, ips, assigned_resources, _) = match self.fqdn_to_ips.entry(fqdn.clone()) {
             Entry::Occupied(o) => o.into_mut(),
             Entry::Vacant(v) => {
                 let Some(ips) = self.ip_provider.get_proxy_ips() else {
@@ -366,7 +425,7 @@ impl ResourceStubResolver {
 
                 records_changed = true;
 
-                v.insert((domain, ips, BTreeSet::default()))
+                v.insert((domain, ips, BTreeSet::default(), now))
             }
         };
         for ip in ips.iter() {
@@ -377,6 +436,10 @@ impl ResourceStubResolver {
             .filter_map(|resource| {
                 let is_new = assigned_resources.insert((resource.pattern.clone(), resource.id));
                 records_changed |= is_new;
+
+                if is_new {
+                    *self.num_domains.entry(resource.id).or_default() += 1;
+                }
 
                 is_new.then(|| DnsResourceRoute {
                     domain: domain.clone(),
@@ -433,15 +496,23 @@ impl ResourceStubResolver {
     }
 
     /// Processes the incoming DNS query.
-    pub(crate) fn handle_query(&mut self, query: &Query) -> ResolveStrategy {
+    pub(crate) fn handle_query(&mut self, query: &Query, now: Timestamp) -> ResolveStrategy {
         let domain = query.domain();
         let qtype = query.qtype();
 
         tracing::trace!("Parsed packet as DNS query: '{qtype} {domain}'");
 
-        if domain == DOH_CANARY_DOMAIN {
+        if domain == DOH_CANARY_DOMAIN || PRIVATE_RELAY_CANARY_DOMAINS.iter().any(|c| domain == *c)
+        {
             return ResolveStrategy::LocalResponse {
                 response: Response::nxdomain(query),
+                routes: Vec::new(),
+            };
+        }
+
+        if domain.ends_with(&DDR_ZONE) {
+            return ResolveStrategy::LocalResponse {
+                response: Response::no_error(query),
                 routes: Vec::new(),
             };
         }
@@ -451,10 +522,10 @@ impl ResourceStubResolver {
 
         let (records, routes) = match (qtype, maybe_resource) {
             (RecordType::A, resources) if !resources.is_empty() => {
-                self.get_or_assign_a_records(domain.clone(), resources)
+                self.get_or_assign_a_records(domain.clone(), resources, now)
             }
             (RecordType::AAAA, resources) if !resources.is_empty() => {
-                self.get_or_assign_aaaa_records(domain.clone(), resources)
+                self.get_or_assign_aaaa_records(domain.clone(), resources, now)
             }
             (RecordType::SRV | RecordType::TXT, resources) => {
                 let resource_ids = resources
@@ -481,6 +552,8 @@ impl ResourceStubResolver {
                 // We must intercept queries for the HTTPS record type to force the client to issue an A / AAAA query instead.
                 // Otherwise, the client won't use the IPs we issue for a particular domain and the traffic cannot be tunneled.
 
+                self.record_metrics(&domain, now);
+
                 return ResolveStrategy::LocalResponse {
                     response: Response::no_error(query),
                     routes: Vec::new(),
@@ -495,7 +568,23 @@ impl ResourceStubResolver {
             .with_records(records.into_iter().map(|r| (domain.clone(), DNS_TTL, r)))
             .build();
 
+        self.record_metrics(&domain, now);
+
         ResolveStrategy::LocalResponse { response, routes }
+    }
+
+    fn record_metrics(&self, domain: &DomainName, now: Timestamp) {
+        let Some((_, _, resources, created_at)) = self.fqdn_to_ips.get(domain) else {
+            return;
+        };
+        let Some((_, rid)) = resources.first() else {
+            return;
+        };
+
+        self.record_age
+            .record(now.duration_since(*created_at).as_secs_f64(), &[]);
+        self.record_count
+            .record(self.num_domains.get(rid).copied().unwrap_or(0), &[]);
     }
 
     pub(crate) fn set_search_domain(&mut self, new_search_domain: Option<DomainName>) {
@@ -515,11 +604,14 @@ impl ResourceStubResolver {
     fn records(&self) -> BTreeSet<DnsResourceRecord> {
         self.fqdn_to_ips
             .iter()
-            .map(|(name, (_, ips, resources))| DnsResourceRecord {
-                domain: name.clone(),
-                resources: resources.clone(),
-                ips: *ips,
-            })
+            .map(
+                |(name, (_, ips, resources, created_at))| DnsResourceRecord {
+                    domain: name.clone(),
+                    resources: resources.clone(),
+                    ips: *ips,
+                    created_at: *created_at,
+                },
+            )
             .collect()
     }
 }
@@ -534,6 +626,7 @@ pub struct DnsResourceRecord {
     pub domain: DomainName,
     pub resources: BTreeSet<(Pattern, ResourceId)>,
     pub ips: ProxyIps,
+    pub created_at: Timestamp,
 }
 
 pub(crate) fn reverse_dns_addr(name: &str) -> Option<IpAddr> {
@@ -718,11 +811,66 @@ mod tests {
             RecordType::A,
         );
 
-        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+        let ResolveStrategy::LocalResponse { response, .. } =
+            resolver.handle_query(&query, Timestamp::UNIX_EPOCH)
+        else {
             panic!("Unexpected result")
         };
 
         assert_eq!(response.response_code(), ResponseCode::NXDOMAIN);
+        assert_eq!(response.records().count(), 0);
+    }
+
+    #[test]
+    fn private_relay_canary_domains_parse_correctly() {
+        assert_eq!(
+            PRIVATE_RELAY_CANARY_DOMAINS.map(|d| d.to_string()),
+            ["mask.icloud.com", "mask-h2.icloud.com"]
+        )
+    }
+
+    #[test]
+    fn query_for_private_relay_canary_domain_records_nx_domain() {
+        let mut resolver = ResourceStubResolver::default();
+
+        let query = Query::new(
+            "mask.icloud.com".parse::<dns_types::DomainName>().unwrap(),
+            RecordType::A,
+        );
+
+        let ResolveStrategy::LocalResponse { response, .. } =
+            resolver.handle_query(&query, Timestamp::UNIX_EPOCH)
+        else {
+            panic!("Unexpected result")
+        };
+
+        assert_eq!(response.response_code(), ResponseCode::NXDOMAIN);
+        assert_eq!(response.records().count(), 0);
+    }
+
+    #[test]
+    fn ddr_zone_parses_correctly() {
+        assert_eq!(DDR_ZONE.to_string(), "resolver.arpa")
+    }
+
+    #[test]
+    fn query_for_ddr_zone_yields_empty_set() {
+        let mut resolver = ResourceStubResolver::default();
+
+        let query = Query::new(
+            "_dns.resolver.arpa"
+                .parse::<dns_types::DomainName>()
+                .unwrap(),
+            RecordType::SVCB,
+        );
+
+        let ResolveStrategy::LocalResponse { response, .. } =
+            resolver.handle_query(&query, Timestamp::UNIX_EPOCH)
+        else {
+            panic!("Unexpected result")
+        };
+
+        assert_eq!(response.response_code(), ResponseCode::NOERROR);
         assert_eq!(response.records().count(), 0);
     }
 
@@ -741,7 +889,9 @@ mod tests {
             RecordType::A,
         );
 
-        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+        let ResolveStrategy::LocalResponse { response, .. } =
+            resolver.handle_query(&query, Timestamp::UNIX_EPOCH)
+        else {
             panic!("Unexpected result")
         };
 
@@ -764,7 +914,9 @@ mod tests {
             RecordType::AAAA,
         );
 
-        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+        let ResolveStrategy::LocalResponse { response, .. } =
+            resolver.handle_query(&query, Timestamp::UNIX_EPOCH)
+        else {
             panic!("Unexpected result")
         };
 
@@ -787,7 +939,7 @@ mod tests {
             RecordType::AAAA,
         );
 
-        resolver.handle_query(&query);
+        resolver.handle_query(&query, Timestamp::UNIX_EPOCH);
 
         resolver.add_resource(
             ResourceId::from_u128(1),
@@ -795,7 +947,9 @@ mod tests {
             IpStack::Ipv4Only,
         );
 
-        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+        let ResolveStrategy::LocalResponse { response, .. } =
+            resolver.handle_query(&query, Timestamp::UNIX_EPOCH)
+        else {
             panic!("Unexpected result")
         };
 
@@ -812,6 +966,7 @@ mod tests {
                 ResourceId::from_u128(1),
             )]),
             ips: ProxyIps::for_test(),
+            created_at: Timestamp::UNIX_EPOCH,
         }]));
 
         resolver.add_resource(
@@ -825,7 +980,9 @@ mod tests {
             RecordType::AAAA,
         );
 
-        let ResolveStrategy::LocalResponse { response, .. } = resolver.handle_query(&query) else {
+        let ResolveStrategy::LocalResponse { response, .. } =
+            resolver.handle_query(&query, Timestamp::UNIX_EPOCH)
+        else {
             panic!("Unexpected result")
         };
 
@@ -841,6 +998,7 @@ mod tests {
             domain: domain.clone(),
             resources: BTreeSet::from([(Pattern::new("db.example.com").unwrap(), resource_id)]),
             ips: ProxyIps::for_test(),
+            created_at: Timestamp::UNIX_EPOCH,
         }]));
 
         resolver.add_resource(resource_id, "other.example.com".to_owned(), IpStack::Dual);
@@ -852,6 +1010,7 @@ mod tests {
                 domain,
                 resources: BTreeSet::new(),
                 ips: ProxyIps::for_test(),
+                created_at: Timestamp::UNIX_EPOCH,
             }])
         );
     }
@@ -866,10 +1025,13 @@ mod tests {
             IpStack::Dual,
         );
 
-        let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(&Query::new(
-            "example.com".parse::<dns_types::DomainName>().unwrap(),
-            RecordType::A,
-        )) else {
+        let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(
+            &Query::new(
+                "example.com".parse::<dns_types::DomainName>().unwrap(),
+                RecordType::A,
+            ),
+            Timestamp::UNIX_EPOCH,
+        ) else {
             panic!("Unexpected result")
         };
 
@@ -883,7 +1045,8 @@ mod tests {
                     Pattern::new("example.com").unwrap(),
                     ResourceId::from_u128(1),
                 )]),
-                ips: ProxyIps::for_test()
+                ips: ProxyIps::for_test(),
+                created_at: Timestamp::UNIX_EPOCH,
             }])
         )
     }
@@ -898,19 +1061,25 @@ mod tests {
             IpStack::Dual,
         );
 
-        let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(&Query::new(
-            "example.com".parse::<dns_types::DomainName>().unwrap(),
-            RecordType::A,
-        )) else {
+        let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(
+            &Query::new(
+                "example.com".parse::<dns_types::DomainName>().unwrap(),
+                RecordType::A,
+            ),
+            Timestamp::UNIX_EPOCH,
+        ) else {
             panic!("Unexpected result")
         };
 
         assert!(resolver.poll_event().is_some());
 
-        let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(&Query::new(
-            "example.com".parse::<dns_types::DomainName>().unwrap(),
-            RecordType::A,
-        )) else {
+        let ResolveStrategy::LocalResponse { .. } = resolver.handle_query(
+            &Query::new(
+                "example.com".parse::<dns_types::DomainName>().unwrap(),
+                RecordType::A,
+            ),
+            Timestamp::UNIX_EPOCH,
+        ) else {
             panic!("Unexpected result")
         };
 

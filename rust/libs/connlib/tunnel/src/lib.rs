@@ -11,7 +11,7 @@
 #![cfg_attr(test, allow(clippy::print_stdout))]
 #![cfg_attr(test, allow(clippy::print_stderr))]
 
-use anyhow::{Context as _, ErrorExt as _, Result};
+use anyhow::{Context as _, Result};
 use connlib_model::PublicKey;
 use eventloop_budget::Budget;
 use futures::{FutureExt, future::BoxFuture};
@@ -534,8 +534,6 @@ impl ClientTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .map_err(with_decapsulation_drop_reason)
-                            .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
                             Ok(None) => {
@@ -730,6 +728,7 @@ impl GatewayTunnel {
                             if let Err(e) = self.io.send_udp_dns_response(
                                 response.remote,
                                 response.local,
+                                response.query.max_udp_response_len(),
                                 message,
                             ) {
                                 error.push(e);
@@ -811,8 +810,6 @@ impl GatewayTunnel {
                         let mut batch = match self
                             .role_state
                             .handle_network_input(local, from, &segment, now)
-                            .map_err(with_decapsulation_drop_reason)
-                            .with_context(|| FailedToHandleNetworkPacket { local, from })
                         {
                             Ok(Some(batch)) => batch,
                             Ok(None) => {
@@ -902,6 +899,8 @@ impl GatewayTunnel {
                     transport,
                 } in dns_queries
                 {
+                    let max_len = message.max_udp_response_len();
+
                     match self
                         .role_state
                         .handle_site_dns_query(local, remote, message, transport)
@@ -911,8 +910,9 @@ impl GatewayTunnel {
                             .send_dns_query(ResolverQuery::new_gateway(query, now)),
                         Err(response) => match transport {
                             dns::Transport::Udp => {
-                                if let Err(e) =
-                                    self.io.send_udp_dns_response(remote, local, response)
+                                if let Err(e) = self
+                                    .io
+                                    .send_udp_dns_response(remote, local, max_len, response)
                                 {
                                     error.push(e);
                                 }
@@ -953,7 +953,7 @@ pub struct FakeTunnelEnds {
 
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to handle packet from network (src {from} dst {local})")]
-pub struct FailedToHandleNetworkPacket {
+struct FailedToHandleNetworkPacket {
     local: SocketAddr,
     from: SocketAddr,
 }
@@ -962,12 +962,4 @@ fn listen_sockets(ips: Vec<IpAddr>, port: u16) -> Vec<SocketAddr> {
     ips.into_iter()
         .map(|ip| SocketAddr::new(ip, port))
         .collect()
-}
-
-fn with_decapsulation_drop_reason(e: anyhow::Error) -> anyhow::Error {
-    if e.any_is::<UnknownConnection>() {
-        e.context(DropReason::UnknownConnection)
-    } else {
-        e.context(DropReason::DecapsulationFailed)
-    }
 }

@@ -149,7 +149,10 @@ defmodule Portal.Repo.Migrations.AddSlugToDevices do
 
     # Dropped first so a run that stopped after adding it can be repeated.
     execute("ALTER TABLE devices DROP CONSTRAINT IF EXISTS devices_slug_not_null")
-    execute("ALTER TABLE devices ADD CONSTRAINT devices_slug_not_null CHECK (slug IS NOT NULL) NOT VALID")
+
+    execute(
+      "ALTER TABLE devices ADD CONSTRAINT devices_slug_not_null CHECK (slug IS NOT NULL) NOT VALID"
+    )
 
     # Sweeps the rows that landed between the last batch and the constraint.
     execute("CALL backfill_device_slugs()")

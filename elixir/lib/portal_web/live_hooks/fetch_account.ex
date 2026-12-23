@@ -43,8 +43,10 @@ defmodule PortalWeb.LiveHooks.FetchAccount do
 
   defp split_uri(uri) do
     %URI{path: path, query: query} = URI.parse(uri)
-    [_first | rest] = path |> String.trim_leading("/") |> String.split("/") |> Enum.map(&URI.decode/1)
+
+    [_first | rest] =
+      path |> String.trim_leading("/") |> String.split("/") |> Enum.map(&URI.decode/1)
+
     {rest, query || ""}
   end
-
 end

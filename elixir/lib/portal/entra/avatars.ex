@@ -82,7 +82,9 @@ defmodule Portal.Entra.Avatars do
     responses = batch_get!(access_token, Enum.map(identities, &path.(&1.idp_id)))
 
     for identity <- identities,
-        %{"status" => 200, "body" => body} when is_binary(body) <- [responses[path.(identity.idp_id)]],
+        %{"status" => 200, "body" => body} when is_binary(body) <- [
+          responses[path.(identity.idp_id)]
+        ],
         {:ok, bytes} <- [Base.decode64(body)],
         into: %{},
         do: {identity.idp_id, bytes}

@@ -15,7 +15,10 @@ defmodule PortalWeb.Logs.APIRequestLogs do
       socket
       |> assign(page_title: "API Request Logs")
       |> assign(selected_log: nil, browser_tz: browser_tz)
-      |> assign(api_request_logs: [], api_request_logs_metadata: %Portal.Repo.OffsetPaginator.Metadata{})
+      |> assign(
+        api_request_logs: [],
+        api_request_logs_metadata: %Portal.Repo.OffsetPaginator.Metadata{}
+      )
       |> assign(tz_mode: "utc", display_tz: "Etc/UTC")
       |> LiveTable.assign_live_table(@table_id,
         query_module: Database,
@@ -240,14 +243,10 @@ defmodule PortalWeb.Logs.APIRequestLogs do
                     </span>
                   </div>
                   <span
-                    :if={
-                      is_number(@selected_log.log.ip_lat) and is_number(@selected_log.log.ip_lon)
-                    }
+                    :if={is_number(@selected_log.log.ip_lat) and is_number(@selected_log.log.ip_lon)}
                     class="font-mono text-[10px] text-subtle tabular-nums shrink-0"
                   >
-                    {format_coord(@selected_log.log.ip_lat)}, {format_coord(
-                      @selected_log.log.ip_lon
-                    )}
+                    {format_coord(@selected_log.log.ip_lat)}, {format_coord(@selected_log.log.ip_lon)}
                   </span>
                 </div>
               </:caption>
@@ -463,7 +462,10 @@ defmodule PortalWeb.Logs.APIRequestLogs do
       result =
         from(arl in APIRequestLog, as: :api_request_logs)
         |> Safe.scoped(subject)
-        |> Safe.list_offset(__MODULE__, Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts()))
+        |> Safe.list_offset(
+          __MODULE__,
+          Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts())
+        )
 
       case result do
         {:ok, logs, metadata} -> {:ok, enrich(logs, subject), metadata}

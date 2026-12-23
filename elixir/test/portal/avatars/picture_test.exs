@@ -30,7 +30,12 @@ defmodule Portal.Avatars.PictureTest do
 
   test "does not store the same photo again", %{account: account, store: store} do
     identity =
-      identity_fixture(account: account, picture: @url, avatar_source: :picture, avatar_etag: sha256(jpeg()))
+      identity_fixture(
+        account: account,
+        picture: @url,
+        avatar_source: :picture,
+        avatar_etag: sha256(jpeg())
+      )
 
     put_blob(store, blob_name(identity), jpeg(), modified_at: ~U[2020-01-01 00:00:00Z])
     stub_picture(200, jpeg())
@@ -41,7 +46,14 @@ defmodule Portal.Avatars.PictureTest do
   end
 
   test "leaves an identity with a directory photo alone", %{account: account, store: store} do
-    identity = identity_fixture(account: account, picture: @url, avatar_source: :directory, avatar_etag: "graph")
+    identity =
+      identity_fixture(
+        account: account,
+        picture: @url,
+        avatar_source: :directory,
+        avatar_etag: "graph"
+      )
+
     put_blob(store, blob_name(identity), png())
     stub_picture(200, jpeg())
 
@@ -53,7 +65,14 @@ defmodule Portal.Avatars.PictureTest do
   end
 
   test "deletes the photo when the claim is gone", %{account: account, store: store} do
-    identity = identity_fixture(account: account, picture: nil, avatar_source: :picture, avatar_etag: "sha")
+    identity =
+      identity_fixture(
+        account: account,
+        picture: nil,
+        avatar_source: :picture,
+        avatar_etag: "sha"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
 
     assert :ok = perform_job(Picture, args(identity))
@@ -63,7 +82,14 @@ defmodule Portal.Avatars.PictureTest do
   end
 
   test "deletes the photo when the URL is gone", %{account: account, store: store} do
-    identity = identity_fixture(account: account, picture: @url, avatar_source: :picture, avatar_etag: "sha")
+    identity =
+      identity_fixture(
+        account: account,
+        picture: @url,
+        avatar_source: :picture,
+        avatar_etag: "sha"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
     stub_picture(404, "")
 
@@ -74,7 +100,12 @@ defmodule Portal.Avatars.PictureTest do
   end
 
   test "ignores a Microsoft Graph URL, which needs a token", %{account: account, store: store} do
-    identity = identity_fixture(account: account, picture: "https://graph.microsoft.com/v1.0/me/photo/$value")
+    identity =
+      identity_fixture(
+        account: account,
+        picture: "https://graph.microsoft.com/v1.0/me/photo/$value"
+      )
+
     stub_picture(200, jpeg())
 
     assert :ok = Picture.enqueue(identity)
@@ -87,7 +118,14 @@ defmodule Portal.Avatars.PictureTest do
   end
 
   test "deletes the photo when the URL needs a sign-in", %{account: account, store: store} do
-    identity = identity_fixture(account: account, picture: @url, avatar_source: :picture, avatar_etag: "sha")
+    identity =
+      identity_fixture(
+        account: account,
+        picture: @url,
+        avatar_source: :picture,
+        avatar_etag: "sha"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
     stub_picture(401, "")
 
@@ -98,9 +136,18 @@ defmodule Portal.Avatars.PictureTest do
   end
 
   test "keeps the photo and retries when DNS fails", %{account: account, store: store} do
-    Portal.Config.put_env_override(Picture, ssrf_protection_opts: [resolver: fn _host, _family -> {:error, :timeout} end])
+    Portal.Config.put_env_override(Picture,
+      ssrf_protection_opts: [resolver: fn _host, _family -> {:error, :timeout} end]
+    )
 
-    identity = identity_fixture(account: account, picture: @url, avatar_source: :picture, avatar_etag: "sha")
+    identity =
+      identity_fixture(
+        account: account,
+        picture: @url,
+        avatar_source: :picture,
+        avatar_etag: "sha"
+      )
+
     put_blob(store, blob_name(identity), jpeg())
 
     assert {:error, :nxdomain} = perform_job(Picture, args(identity))
@@ -109,7 +156,10 @@ defmodule Portal.Avatars.PictureTest do
     assert Map.has_key?(blobs(store), blob_name(identity))
   end
 
-  test "does not save over a directory photo stored during the download", %{account: account, store: store} do
+  test "does not save over a directory photo stored during the download", %{
+    account: account,
+    store: store
+  } do
     identity = identity_fixture(account: account, picture: @url)
     test_pid = self()
 
@@ -185,7 +235,13 @@ defmodule Portal.Avatars.PictureTest do
     end
 
     test "queues nothing for an identity with a directory photo", %{account: account} do
-      identity = identity_fixture(account: account, picture: @url, avatar_source: :directory, avatar_etag: "graph")
+      identity =
+        identity_fixture(
+          account: account,
+          picture: @url,
+          avatar_source: :directory,
+          avatar_etag: "graph"
+        )
 
       assert :ok = Picture.enqueue(identity)
 
@@ -193,7 +249,13 @@ defmodule Portal.Avatars.PictureTest do
     end
 
     test "queues a job to delete a sign-in photo whose claim is gone", %{account: account} do
-      identity = identity_fixture(account: account, picture: nil, avatar_source: :picture, avatar_etag: "sha")
+      identity =
+        identity_fixture(
+          account: account,
+          picture: nil,
+          avatar_source: :picture,
+          avatar_etag: "sha"
+        )
 
       assert :ok = Picture.enqueue(identity)
 
@@ -219,9 +281,11 @@ defmodule Portal.Avatars.PictureTest do
     end
   end
 
-  defp args(identity), do: %{account_id: identity.account_id, identity_id: identity.id, picture: identity.picture}
+  defp args(identity),
+    do: %{account_id: identity.account_id, identity_id: identity.id, picture: identity.picture}
 
-  defp reload(identity), do: Repo.get_by!(ExternalIdentity, account_id: identity.account_id, id: identity.id)
+  defp reload(identity),
+    do: Repo.get_by!(ExternalIdentity, account_id: identity.account_id, id: identity.id)
 
   defp sha256(body), do: :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
 

@@ -5,7 +5,10 @@ defmodule PortalAPI.MCP.JSONSchemaTest do
   alias PortalAPI.MCP.JSONSchema
 
   test "subject contracts expose optional attestation fields" do
-    for schema <- [PortalAPI.Schemas.Subject.schema(), PortalAPI.Schemas.SessionSubject.Client.schema()] do
+    for schema <- [
+          PortalAPI.Schemas.Subject.schema(),
+          PortalAPI.Schemas.SessionSubject.Client.schema()
+        ] do
       converted = JSONSchema.convert(schema, %{})
       assert converted["properties"]["attested_at"]["format"] == "date-time"
       assert converted["properties"]["attested_cert_issuer"]["type"] == "string"
@@ -46,6 +49,8 @@ defmodule PortalAPI.MCP.JSONSchemaTest do
 
     converted = JSONSchema.convert(a, schemas)
     assert get_in(converted, ["properties", "b", "properties", "a", "$ref"]) == "#/$defs/A"
-    assert get_in(converted, ["$defs", "A", "properties", "b", "properties", "a", "$ref"]) == "#/$defs/A"
+
+    assert get_in(converted, ["$defs", "A", "properties", "b", "properties", "a", "$ref"]) ==
+             "#/$defs/A"
   end
 end

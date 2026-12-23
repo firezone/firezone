@@ -24,7 +24,10 @@ defmodule Portal.Cache.Gateway do
         gateway_id: gateway.id,
         account_id: gateway.account_id
       } do
-      Database.all_gateway_policy_authorizations_for_cache!(gateway, Keyword.get(opts, :device_pools, true))
+      Database.all_gateway_policy_authorizations_for_cache!(
+        gateway,
+        Keyword.get(opts, :device_pools, true)
+      )
       |> Enum.reduce(%{}, fn {id, client_id, resource_id, expires_at}, cache ->
         Cache.Authorizations.put_longest(cache, id, client_id, resource_id, expires_at)
       end)
@@ -35,7 +38,10 @@ defmodule Portal.Cache.Gateway do
     alias Portal.Safe
     import Ecto.Query
 
-    def all_gateway_policy_authorizations_for_cache!(%{account_id: _, id: _} = gateway, device_pools?) do
+    def all_gateway_policy_authorizations_for_cache!(
+          %{account_id: _, id: _} = gateway,
+          device_pools?
+        ) do
       now = DateTime.utc_now()
 
       from(f in Portal.PolicyAuthorization, as: :policy_authorizations)

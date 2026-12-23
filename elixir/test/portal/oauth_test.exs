@@ -516,15 +516,30 @@ defmodule Portal.OAuthTest do
   describe "signed client token exchanges" do
     test "requires signed authentication for token revocation", context do
       keys = Portal.Crypto.JWK.generate_jwk_and_jwks()
-      client = oauth_client_fixture(token_endpoint_auth_method: "private_key_jwt",
-        jwks_uri: "https://localhost/jwks.json")
+
+      client =
+        oauth_client_fixture(
+          token_endpoint_auth_method: "private_key_jwt",
+          jwks_uri: "https://localhost/jwks.json"
+        )
+
       context = %{context | client: client}
       Req.Test.stub(ClientMetadata, &Req.Test.json(&1, keys.jwks))
-      {token, access, _} = oauth_token_fixture(account: context.account, actor: context.actor,
-        client: client, resource: @resource)
+
+      {token, access, _} =
+        oauth_token_fixture(
+          account: context.account,
+          actor: context.actor,
+          client: client,
+          resource: @resource
+        )
+
       assert :ok = OAuth.revoke(access)
       assert Repo.get_by(Portal.OAuthToken, id: token.id, account_id: context.account.id)
-      wrong_client = Map.put(signed_assertion(client, keys, "revoke"), "client_id", "another-client")
+
+      wrong_client =
+        Map.put(signed_assertion(client, keys, "revoke"), "client_id", "another-client")
+
       assert :ok = OAuth.revoke(access, wrong_client)
       assert Repo.get_by(Portal.OAuthToken, id: token.id, account_id: context.account.id)
       assert :ok = OAuth.revoke(access, signed_assertion(client, keys, "revoke"))
@@ -532,13 +547,26 @@ defmodule Portal.OAuthTest do
     end
 
     test "rejects forged codes before fetching remote keys", context do
-      client = oauth_client_fixture(token_endpoint_auth_method: "private_key_jwt",
-        jwks_uri: "https://localhost/jwks.json")
+      client =
+        oauth_client_fixture(
+          token_endpoint_auth_method: "private_key_jwt",
+          jwks_uri: "https://localhost/jwks.json"
+        )
+
       context = %{context | client: client}
       pid = self()
-      Req.Test.stub(ClientMetadata, fn conn -> send(pid, :keys_fetched); Req.Test.json(conn, %{}) end)
-      assert {:error, "invalid_grant", _} = OAuth.exchange(exchange_params(context, "forged"), @resource)
-      assert {:error, "invalid_grant", _} = OAuth.refresh(refresh_params(context, "forged"), @resource)
+
+      Req.Test.stub(ClientMetadata, fn conn ->
+        send(pid, :keys_fetched)
+        Req.Test.json(conn, %{})
+      end)
+
+      assert {:error, "invalid_grant", _} =
+               OAuth.exchange(exchange_params(context, "forged"), @resource)
+
+      assert {:error, "invalid_grant", _} =
+               OAuth.refresh(refresh_params(context, "forged"), @resource)
+
       refute_receive :keys_fetched
     end
 
@@ -817,11 +845,12 @@ defmodule Portal.OAuthTest do
                OAuth.refresh(params, other_resource)
     end
 
-    test "refuses an access token presented as a refresh token", %{
-      account: account,
-      actor: actor,
-      client: client
-    } = context do
+    test "refuses an access token presented as a refresh token",
+         %{
+           account: account,
+           actor: actor,
+           client: client
+         } = context do
       {_token, access, _refresh} =
         oauth_token_fixture(account: account, actor: actor, client: client, resource: @resource)
 
@@ -857,11 +886,12 @@ defmodule Portal.OAuthTest do
       assert {:error, "invalid_target", _description} = OAuth.refresh(params, @resource)
     end
 
-    test "narrows the token to what the grant now allows", %{
-      account: account,
-      actor: actor,
-      client: client
-    } = context do
+    test "narrows the token to what the grant now allows",
+         %{
+           account: account,
+           actor: actor,
+           client: client
+         } = context do
       scopes = ["policies:read", "policies:write"]
 
       grant =

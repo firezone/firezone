@@ -288,7 +288,11 @@ defmodule Portal.Policies.EvaluatorTest do
     test "evaluates a gateway's conditions like a client's" do
       conditions = [%{property: :client_verified, operator: :is, values: ["true"]}]
 
-      assert ensure_conforms(conditions, %Portal.Device{type: :gateway, verified_at: DateTime.utc_now()}, nil) ==
+      assert ensure_conforms(
+               conditions,
+               %Portal.Device{type: :gateway, verified_at: DateTime.utc_now()},
+               nil
+             ) ==
                {:ok, nil}
 
       assert ensure_conforms(conditions, %Portal.Device{type: :gateway, verified_at: nil}, nil) ==
@@ -1012,14 +1016,25 @@ defmodule Portal.Policies.EvaluatorTest do
                parse_time_range("17:00:00-08:00:00")
     end
   end
+
   describe "ensure_policy_conforms/3" do
     setup do
       {:ok, postures} =
-        Portal.Policies.Postures.cast(%{"field" => "intune.last_sync_at", "op" => "within_last", "value" => "PT1H"})
+        Portal.Policies.Postures.cast(%{
+          "field" => "intune.last_sync_at",
+          "op" => "within_last",
+          "value" => "PT1H"
+        })
 
       fresh = %Portal.Intune.Device{last_sync_at: DateTime.add(DateTime.utc_now(), -600)}
       stale = %Portal.Intune.Device{last_sync_at: DateTime.add(DateTime.utc_now(), -7200)}
-      verified = %Portal.Device{type: :client, verified_at: DateTime.utc_now(), posture: %{intune: [fresh]}}
+
+      verified = %Portal.Device{
+        type: :client,
+        verified_at: DateTime.utc_now(),
+        posture: %{intune: [fresh]}
+      }
+
       condition = %{property: :client_verified, operator: :is, values: ["true"]}
       %{postures: postures, fresh: fresh, stale: stale, verified: verified, condition: condition}
     end
@@ -1029,20 +1044,49 @@ defmodule Portal.Policies.EvaluatorTest do
       assert {:ok, %DateTime{} = expires_at} = ensure_policy_conforms(policy, ctx.verified, nil)
       assert DateTime.compare(expires_at, DateTime.utc_now()) == :gt
 
-      assert {:ok, nil} = ensure_policy_conforms(%{device_trust: :off, conditions: [ctx.condition], postures: nil}, ctx.verified, nil)
+      assert {:ok, nil} =
+               ensure_policy_conforms(
+                 %{device_trust: :off, conditions: [ctx.condition], postures: nil},
+                 ctx.verified,
+                 nil
+               )
     end
 
     test "combines expiries from conditions and postures", ctx do
       always = Enum.map(~w[M T W R F S U], &"#{&1}/00:00-23:59/UTC")
-      timed = %{property: :current_utc_datetime, operator: :is_in_day_of_week_time_ranges, values: always}
+
+      timed = %{
+        property: :current_utc_datetime,
+        operator: :is_in_day_of_week_time_ranges,
+        values: always
+      }
+
       now = ~U[2026-06-03 12:00:00Z]
       Portal.Config.put_env_override(:portal, :current_time_fn, fn -> now end)
       fresh = %Portal.Intune.Device{last_sync_at: DateTime.add(now, -600)}
       client = %{ctx.verified | posture: %{intune: [fresh]}}
 
-      assert {:ok, %DateTime{} = from_conditions} = ensure_policy_conforms(%{device_trust: :off, conditions: [timed], postures: nil}, client, nil)
-      assert {:ok, %DateTime{} = from_postures} = ensure_policy_conforms(%{device_trust: :off, conditions: [], postures: ctx.postures}, client, nil)
-      assert {:ok, combined} = ensure_policy_conforms(%{device_trust: :off, conditions: [timed], postures: ctx.postures}, client, nil)
+      assert {:ok, %DateTime{} = from_conditions} =
+               ensure_policy_conforms(
+                 %{device_trust: :off, conditions: [timed], postures: nil},
+                 client,
+                 nil
+               )
+
+      assert {:ok, %DateTime{} = from_postures} =
+               ensure_policy_conforms(
+                 %{device_trust: :off, conditions: [], postures: ctx.postures},
+                 client,
+                 nil
+               )
+
+      assert {:ok, combined} =
+               ensure_policy_conforms(
+                 %{device_trust: :off, conditions: [timed], postures: ctx.postures},
+                 client,
+                 nil
+               )
+
       assert combined == Enum.min([from_conditions, from_postures], DateTime)
     end
 
@@ -1061,7 +1105,9 @@ defmodule Portal.Policies.EvaluatorTest do
     test "reports both when both fail", ctx do
       policy = %{device_trust: :off, conditions: [ctx.condition], postures: ctx.postures}
       client = %{ctx.verified | verified_at: nil, posture: %{}}
-      assert ensure_policy_conforms(policy, client, nil) == {:error, [:client_verified, :postures]}
+
+      assert ensure_policy_conforms(policy, client, nil) ==
+               {:error, [:client_verified, :postures]}
     end
 
     test "any certificate accepts one from Firezone or a trust anchor", ctx do
@@ -1069,9 +1115,14 @@ defmodule Portal.Policies.EvaluatorTest do
       until = DateTime.add(DateTime.utc_now(), 1, :hour)
       anchor_id = Ecto.UUID.generate()
 
-      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: until}, nil) == {:ok, until}
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: until}, nil) ==
+               {:ok, until}
 
-      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: until, trust_anchor_ids: [anchor_id]}, nil) ==
+      assert ensure_policy_conforms(
+               policy,
+               %{ctx.verified | certificate_until: until, trust_anchor_ids: [anchor_id]},
+               nil
+             ) ==
                {:ok, until}
 
       assert ensure_policy_conforms(policy, ctx.verified, nil) == {:error, [:device_attested]}
@@ -1079,10 +1130,21 @@ defmodule Portal.Policies.EvaluatorTest do
 
     test "selected anchors accept only a certificate from one of them", ctx do
       selected = Ecto.UUID.generate()
-      policy = %{device_trust: :selected, trust_anchor_ids: [selected], conditions: [], postures: nil}
+
+      policy = %{
+        device_trust: :selected,
+        trust_anchor_ids: [selected],
+        conditions: [],
+        postures: nil
+      }
+
       until = DateTime.add(DateTime.utc_now(), 1, :hour)
 
-      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: until, trust_anchor_ids: [selected]}, nil) ==
+      assert ensure_policy_conforms(
+               policy,
+               %{ctx.verified | certificate_until: until, trust_anchor_ids: [selected]},
+               nil
+             ) ==
                {:ok, until}
 
       other = %{ctx.verified | certificate_until: until, trust_anchor_ids: [Ecto.UUID.generate()]}
@@ -1099,7 +1161,12 @@ defmodule Portal.Policies.EvaluatorTest do
 
       for policy <- [
             %{device_trust: :any, trust_anchor_ids: [], conditions: [], postures: nil},
-            %{device_trust: :selected, trust_anchor_ids: [anchor_id], conditions: [], postures: nil}
+            %{
+              device_trust: :selected,
+              trust_anchor_ids: [anchor_id],
+              conditions: [],
+              postures: nil
+            }
           ] do
         assert ensure_policy_conforms(policy, client, nil) == {:error, [:device_attested]}
       end
@@ -1107,18 +1174,29 @@ defmodule Portal.Policies.EvaluatorTest do
 
     test "expires with the certificate when it ends first", ctx do
       always = Enum.map(~w[M T W R F S U], &"#{&1}/00:00-23:59/UTC")
-      timed = %{property: :current_utc_datetime, operator: :is_in_day_of_week_time_ranges, values: always}
+
+      timed = %{
+        property: :current_utc_datetime,
+        operator: :is_in_day_of_week_time_ranges,
+        values: always
+      }
+
       policy = %{device_trust: :any, trust_anchor_ids: [], conditions: [timed], postures: nil}
       now = ~U[2026-06-03 12:00:00Z]
       Portal.Config.put_env_override(:portal, :current_time_fn, fn -> now end)
 
-      assert {:ok, %DateTime{} = window_end} = ensure_policy_conforms(%{policy | device_trust: :off}, ctx.verified, nil)
+      assert {:ok, %DateTime{} = window_end} =
+               ensure_policy_conforms(%{policy | device_trust: :off}, ctx.verified, nil)
 
       sooner = DateTime.add(now, 1, :second)
-      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: sooner}, nil) == {:ok, sooner}
+
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: sooner}, nil) ==
+               {:ok, sooner}
 
       later = DateTime.add(now, 2, :day)
-      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: later}, nil) == {:ok, window_end}
+
+      assert ensure_policy_conforms(policy, %{ctx.verified | certificate_until: later}, nil) ==
+               {:ok, window_end}
     end
 
     test "ignores past attestation of the device row", ctx do
@@ -1129,10 +1207,17 @@ defmodule Portal.Policies.EvaluatorTest do
     end
 
     test "reports the certificate with the other failures", ctx do
-      policy = %{device_trust: :any, trust_anchor_ids: [], conditions: [ctx.condition], postures: ctx.postures}
+      policy = %{
+        device_trust: :any,
+        trust_anchor_ids: [],
+        conditions: [ctx.condition],
+        postures: ctx.postures
+      }
+
       client = %{ctx.verified | verified_at: nil, posture: %{}}
 
-      assert ensure_policy_conforms(policy, client, nil) == {:error, [:device_attested, :client_verified, :postures]}
+      assert ensure_policy_conforms(policy, client, nil) ==
+               {:error, [:device_attested, :client_verified, :postures]}
     end
 
     test "gives a gateway device the same result as a client device with the same state", ctx do
@@ -1149,8 +1234,15 @@ defmodule Portal.Policies.EvaluatorTest do
       ]
 
       for device_trust <- [:off, :any, :selected], client <- clients do
-        policy = %{device_trust: device_trust, trust_anchor_ids: [anchor_id], conditions: [ctx.condition], postures: ctx.postures}
-        assert ensure_policy_conforms(policy, %{client | type: :gateway}, nil) == ensure_policy_conforms(policy, client, nil)
+        policy = %{
+          device_trust: device_trust,
+          trust_anchor_ids: [anchor_id],
+          conditions: [ctx.condition],
+          postures: ctx.postures
+        }
+
+        assert ensure_policy_conforms(policy, %{client | type: :gateway}, nil) ==
+                 ensure_policy_conforms(policy, client, nil)
       end
     end
   end

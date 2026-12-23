@@ -52,7 +52,7 @@
       self.userDefaults = userDefaults
       self.sessionNotification = sessionNotification
 
-      guard let versionCheckUrl = URL(string: "https://www.firezone.dev/api/releases"),
+      guard let versionCheckUrl = URL(string: "https://rest-api.firezone.dev/releases"),
         let versionString = UpdateNotification.isDebugUpdateCheck
           ? "1.0.0" : Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
         let marketingVersion = try? SemanticVersion(versionString)

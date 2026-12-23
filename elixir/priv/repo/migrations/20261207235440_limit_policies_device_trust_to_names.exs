@@ -7,7 +7,12 @@ defmodule Portal.Repo.Migrations.LimitPoliciesDeviceTrustToNames do
     execute("UPDATE policies SET device_trust = 'off' WHERE device_trust = 'none'")
     execute("UPDATE policies SET device_trust = 'selected' WHERE device_trust = 'organization'")
     execute("ALTER TABLE policies DROP CONSTRAINT IF EXISTS policies_device_trust_check")
-    create(constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('off', 'any', 'selected')"))
+
+    create(
+      constraint(:policies, :policies_device_trust_check,
+        check: "device_trust IN ('off', 'any', 'selected')"
+      )
+    )
   end
 
   def down do
@@ -15,7 +20,9 @@ defmodule Portal.Repo.Migrations.LimitPoliciesDeviceTrustToNames do
     execute("ALTER TABLE policies DROP CONSTRAINT IF EXISTS policies_device_trust_check")
 
     create(
-      constraint(:policies, :policies_device_trust_check, check: "device_trust IN ('none', 'off', 'any', 'organization', 'selected')")
+      constraint(:policies, :policies_device_trust_check,
+        check: "device_trust IN ('none', 'off', 'any', 'organization', 'selected')"
+      )
     )
   end
 end

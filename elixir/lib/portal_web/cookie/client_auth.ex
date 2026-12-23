@@ -34,7 +34,8 @@ defmodule PortalWeb.Cookie.ClientAuth do
   end
 
   defp to_binary(%__MODULE__{} = cookie) do
-    {cookie.actor_name, cookie.fragment, cookie.identity_provider_identifier, cookie.state, cookie.callback}
+    {cookie.actor_name, cookie.fragment, cookie.identity_provider_identifier, cookie.state,
+     cookie.callback}
     |> :erlang.term_to_binary()
   end
 

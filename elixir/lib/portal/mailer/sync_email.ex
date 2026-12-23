@@ -20,7 +20,8 @@ defmodule Portal.Mailer.SyncEmail do
       details_heading: "Directory Details",
       settings_link_text: "directory sync settings",
       settings_action: "to re-verify the directory and enable sync.",
-      remediation: "Please verify that all directory information entered into Firezone is correct."
+      remediation:
+        "Please verify that all directory information entered into Firezone is correct."
     )
   end
 

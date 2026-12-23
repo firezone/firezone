@@ -416,11 +416,12 @@ defmodule PortalAPI.MCPController do
         userinfo: nil
       }
       when is_binary(scheme) and is_binary(host) and path in [nil, ""] ->
-        String.downcase(scheme) == (conn.scheme |> Atom.to_string() |> String.downcase()) and
+        String.downcase(scheme) == conn.scheme |> Atom.to_string() |> String.downcase() and
           String.downcase(host) == String.downcase(conn.host) and
           effective_port(scheme, port) == conn.port
 
-      _other -> false
+      _other ->
+        false
     end
   end
 

@@ -37,11 +37,17 @@ defmodule Portal.Analytics.OpenAI do
       ]
 
       case Req.post(Keyword.fetch!(config, :endpoint), opts ++ config[:req_opts]) do
-        {:ok, %Req.Response{status: status}} when status in 200..299 -> :ok
+        {:ok, %Req.Response{status: status}} when status in 200..299 ->
+          :ok
+
         {:ok, %Req.Response{status: status}} when status in [408, 429] or status >= 500 ->
           {:error, {:http_status, status}}
-        {:ok, %Req.Response{status: status}} -> {:cancel, {:http_status, status}}
-        {:error, _reason} -> {:error, :request_failed}
+
+        {:ok, %Req.Response{status: status}} ->
+          {:cancel, {:http_status, status}}
+
+        {:error, _reason} ->
+          {:error, :request_failed}
       end
     else
       :ok

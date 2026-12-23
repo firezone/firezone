@@ -21,10 +21,14 @@ defmodule Portal.Workers.SyncStripeCustomerTest do
 
   test "fails so Oban retries when Stripe fails" do
     account = account_fixture(metadata: %{stripe: %{customer_id: "cus_sync_test"}})
-    Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn -> Plug.Conn.send_resp(conn, 503, "{}") end)
+
+    Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
+      Plug.Conn.send_resp(conn, 503, "{}")
+    end)
 
     capture_log(fn ->
-      assert {:error, :retry_later} = perform_job(SyncStripeCustomer, %{"account_id" => account.id})
+      assert {:error, :retry_later} =
+               perform_job(SyncStripeCustomer, %{"account_id" => account.id})
     end)
   end
 

@@ -70,7 +70,10 @@ defmodule PortalAPI.Schemas.ContractTest do
     %{schema: PortalAPI.Schemas.GitHubAuthProvider.Schema, struct: Portal.GitHub.AuthProvider},
     %{schema: PortalAPI.Schemas.OktaAuthProvider.Schema, struct: Portal.Okta.AuthProvider},
     %{schema: PortalAPI.Schemas.OIDCAuthProvider.Schema, struct: Portal.OIDC.AuthProvider},
-    %{schema: PortalAPI.Schemas.EmailOTPAuthProvider.Schema, struct: Portal.EmailOTP.AuthProvider},
+    %{
+      schema: PortalAPI.Schemas.EmailOTPAuthProvider.Schema,
+      struct: Portal.EmailOTP.AuthProvider
+    },
     %{schema: PortalAPI.Schemas.EntraDirectory.Schema, struct: Portal.Entra.Directory},
     %{schema: PortalAPI.Schemas.GoogleDirectory.Schema, struct: Portal.Google.Directory},
     %{schema: PortalAPI.Schemas.OktaDirectory.Schema, struct: Portal.Okta.Directory},
@@ -171,7 +174,6 @@ defmodule PortalAPI.Schemas.ContractTest do
   end
 
   defp source(property, contract), do: Keyword.get(contract.aliases, property, property)
-
 
   defp fields(struct), do: struct.__schema__(:fields) ++ struct.__schema__(:virtual_fields)
 

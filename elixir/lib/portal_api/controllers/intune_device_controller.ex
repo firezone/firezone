@@ -15,7 +15,9 @@ defmodule PortalAPI.IntuneDeviceController do
       conn
     else
       conn
-      |> Error.handle({:error, :forbidden, reason: "This feature is not enabled for your account."})
+      |> Error.handle(
+        {:error, :forbidden, reason: "This feature is not enabled for your account."}
+      )
       |> Plug.Conn.halt()
     end
   end
@@ -24,11 +26,19 @@ defmodule PortalAPI.IntuneDeviceController do
   operation :index,
     summary: "List synced Intune devices",
     parameters: [
-      limit: [in: :query, description: "Limit devices returned", schema: PortalAPI.Pagination.limit_schema()],
+      limit: [
+        in: :query,
+        description: "Limit devices returned",
+        schema: PortalAPI.Pagination.limit_schema()
+      ],
       page_cursor: [in: :query, description: "Next/previous page cursor", type: :string]
     ],
     responses:
-      [ok: {"Intune device response", "application/json", PortalAPI.Schemas.IntuneDevice.ListResponse}] ++
+      [
+        ok:
+          {"Intune device response", "application/json",
+           PortalAPI.Schemas.IntuneDevice.ListResponse}
+      ] ++
         ProblemDetails.responses([:bad_request, :unauthorized, :forbidden, :too_many_requests])
 
   operation :show,
@@ -37,8 +47,17 @@ defmodule PortalAPI.IntuneDeviceController do
       id: [in: :path, description: "Synced Intune device ID", type: :string]
     ],
     responses:
-      [ok: {"Intune device response", "application/json", PortalAPI.Schemas.IntuneDevice.Response}] ++
-        ProblemDetails.responses([:bad_request, :unauthorized, :forbidden, :not_found, :too_many_requests])
+      [
+        ok:
+          {"Intune device response", "application/json", PortalAPI.Schemas.IntuneDevice.Response}
+      ] ++
+        ProblemDetails.responses([
+          :bad_request,
+          :unauthorized,
+          :forbidden,
+          :not_found,
+          :too_many_requests
+        ])
 
   # coveralls-ignore-stop
 

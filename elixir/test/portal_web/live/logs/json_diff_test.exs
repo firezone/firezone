@@ -55,7 +55,8 @@ defmodule PortalWeb.Logs.JSONDiffTest do
     end
 
     test "object diff carries added / deleted / changed children" do
-      delta = JSONDiff.compute_diff(%{"a" => 1, "b" => 2, "c" => 3}, %{"a" => 1, "b" => 9, "d" => 4})
+      delta =
+        JSONDiff.compute_diff(%{"a" => 1, "b" => 2, "c" => 3}, %{"a" => 1, "b" => 9, "d" => 4})
 
       {:node, %{kind: :object, children: children}} = delta
       by_key = Map.new(children, &{&1.key, &1})
@@ -576,8 +577,11 @@ defmodule PortalWeb.Logs.JSONDiffTest do
     end
 
     test "render is deterministic regardless of input key order" do
-      html_a = render_component(&JSONDiff.diff/1, old: %{"a" => 1, "z" => 2}, new: %{"a" => 9, "z" => 2})
-      html_b = render_component(&JSONDiff.diff/1, old: %{"z" => 2, "a" => 1}, new: %{"z" => 2, "a" => 9})
+      html_a =
+        render_component(&JSONDiff.diff/1, old: %{"a" => 1, "z" => 2}, new: %{"a" => 9, "z" => 2})
+
+      html_b =
+        render_component(&JSONDiff.diff/1, old: %{"z" => 2, "a" => 1}, new: %{"z" => 2, "a" => 9})
 
       assert html_a == html_b
     end

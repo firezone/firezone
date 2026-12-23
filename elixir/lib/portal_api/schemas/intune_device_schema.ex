@@ -108,14 +108,29 @@ defmodule PortalAPI.Schemas.IntuneDevice do
 
                   schema =
                     case Portal.Intune.Device.__schema__(:type, field) do
-                      :binary_id -> %Schema{type: :string, format: :uuid, nullable: nullable}
-                      :string -> %Schema{type: :string, nullable: nullable}
-                      :boolean -> %Schema{type: :boolean, nullable: nullable}
-                      :integer -> %Schema{type: :integer, nullable: nullable}
-                      :date -> %Schema{type: :string, format: :date, nullable: nullable}
-                      :utc_datetime_usec -> %Schema{type: :string, format: :"date-time", nullable: nullable}
-                      :map -> %Schema{type: :object, additionalProperties: true, nullable: nullable}
-                      {:array, :map} -> %Schema{type: :array, items: %Schema{type: :object}, nullable: nullable}
+                      :binary_id ->
+                        %Schema{type: :string, format: :uuid, nullable: nullable}
+
+                      :string ->
+                        %Schema{type: :string, nullable: nullable}
+
+                      :boolean ->
+                        %Schema{type: :boolean, nullable: nullable}
+
+                      :integer ->
+                        %Schema{type: :integer, nullable: nullable}
+
+                      :date ->
+                        %Schema{type: :string, format: :date, nullable: nullable}
+
+                      :utc_datetime_usec ->
+                        %Schema{type: :string, format: :"date-time", nullable: nullable}
+
+                      :map ->
+                        %Schema{type: :object, additionalProperties: true, nullable: nullable}
+
+                      {:array, :map} ->
+                        %Schema{type: :array, items: %Schema{type: :object}, nullable: nullable}
                     end
 
                   {field, schema}
@@ -128,7 +143,8 @@ defmodule PortalAPI.Schemas.IntuneDevice do
     #   attestation_issued_at is the parsed evaluation time freshness checks use
     @derive {PortalAPI.JSON.Encoder,
              for: Portal.Intune.Device,
-             internal: ~w[device_action_results attestation_content_namespace_url attestation_last_update_date_time]a}
+             internal:
+               ~w[device_action_results attestation_content_namespace_url attestation_last_update_date_time]a}
     OpenApiSpex.schema(%{
       title: "IntuneDevice",
       description: "Device synced from Microsoft Intune",

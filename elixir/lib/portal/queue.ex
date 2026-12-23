@@ -262,9 +262,7 @@ defmodule Portal.Queue do
   defp normalize_flush_result(:ok, entries, _config), do: length(entries)
 
   defp normalize_flush_result(other, _entries, config) do
-    Logger.warning(
-      "Queue #{config.label} on_flush returned unexpected result: #{inspect(other)}"
-    )
+    Logger.warning("Queue #{config.label} on_flush returned unexpected result: #{inspect(other)}")
 
     0
   end

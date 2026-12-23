@@ -115,7 +115,7 @@ defmodule Portal.MixProject do
       # Auth
       {:plug_crypto, "~> 2.0"},
       {:jose, "~> 1.11"},
-      {:argon2_elixir, "~> 4.0"},
+      {:argon2_elixir, "~> 5.0"},
 
       # Background jobs
       {:oban, "~> 2.22"},
@@ -128,7 +128,7 @@ defmodule Portal.MixProject do
 
       # Email
       {:gen_smtp, "~> 1.0"},
-      {:swoosh, "~> 1.30.0"},
+      {:swoosh, "~> 1.31.0"},
       {:phoenix_swoosh, "~> 1.0"},
 
       # IP Geolocation

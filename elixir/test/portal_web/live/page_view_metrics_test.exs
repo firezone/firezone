@@ -19,7 +19,9 @@ defmodule PortalWeb.PageViewMetricsTest do
       [[:phoenix, :live_view, :mount, :stop], [:phoenix, :live_view, :handle_params, :stop]],
       fn [_, _, kind, _] = event, _measurements, metadata, _config ->
         if self() == test_pid or test_pid in Process.get(:"$callers", []) do
-          %{counter: attrs} = Portal.Telemetry.liveview_metric_attributes(event, metadata, @config)
+          %{counter: attrs} =
+            Portal.Telemetry.liveview_metric_attributes(event, metadata, @config)
+
           send(test_pid, {kind, attrs})
         end
       end,
@@ -64,7 +66,10 @@ defmodule PortalWeb.PageViewMetricsTest do
       {:ok, _view, _html} = live_redirect(view, to: ~p"/#{account}/resources")
 
       assert_received {:mount, %{"live_view" => "PortalWeb.Resources", "connected" => true}}
-      assert_received {:handle_params, %{"live_view" => "PortalWeb.Resources", "connected" => true}}
+
+      assert_received {:handle_params,
+                       %{"live_view" => "PortalWeb.Resources", "connected" => true}}
+
       refute_more_page_views()
     end
   end

@@ -94,7 +94,11 @@ defmodule PortalWeb.Settings.ApiClients.IndexTest do
       assert account_id == account.id
     end
 
-    test "loads the tokens only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the tokens only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       conn = authorize_conn(conn, actor)
 
       static = conn |> get(~p"/#{account}/settings/api_clients") |> html_response(200)
@@ -362,13 +366,14 @@ defmodule PortalWeb.Settings.ApiClients.IndexTest do
           actor: %{name: ""},
           api_token: %{scopes: ["sites:write"]}
         )
-      |> render_submit()
+        |> render_submit()
 
       assert html =~ "can&#39;t be blank"
 
-      assert Portal.Repo.get_by!(Portal.APIToken, account_id: account.id, id: token.id).scopes == [
-               "policies:read"
-             ]
+      assert Portal.Repo.get_by!(Portal.APIToken, account_id: account.id, id: token.id).scopes ==
+               [
+                 "policies:read"
+               ]
 
       assert Portal.Repo.get_by!(Portal.Actor, account_id: account.id, id: api_client.id).name ==
                "Original"
@@ -529,7 +534,8 @@ defmodule PortalWeb.Settings.ApiClients.IndexTest do
   describe "events queued after the panel closes" do
     for {event, params} <- [
           {"validate_edit", %{"actor" => %{"name" => "Late"}}},
-          {"update_actor", %{"actor" => %{"name" => "Late"}, "api_token" => %{"scopes" => ["sites:write"]}}}
+          {"update_actor",
+           %{"actor" => %{"name" => "Late"}, "api_token" => %{"scopes" => ["sites:write"]}}}
         ] do
       test "ignores #{event}", %{conn: conn, account: account, actor: actor} do
         api_client = actor_fixture(type: :api_client, account: account)
@@ -545,12 +551,17 @@ defmodule PortalWeb.Settings.ApiClients.IndexTest do
 
         render_click(lv, unquote(event), unquote(Macro.escape(params)))
 
-        assert Repo.get_by!(Actor, account_id: account.id, id: api_client.id).name == api_client.name
+        assert Repo.get_by!(Actor, account_id: account.id, id: api_client.id).name ==
+                 api_client.name
       end
     end
 
     for event <- ["delete", "disable", "enable"] do
-      test "ignores #{event} for a deleted API client", %{conn: conn, account: account, actor: actor} do
+      test "ignores #{event} for a deleted API client", %{
+        conn: conn,
+        account: account,
+        actor: actor
+      } do
         api_client = actor_fixture(type: :api_client, account: account)
         api_token_fixture(actor: api_client, account: account)
 

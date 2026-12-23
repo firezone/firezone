@@ -69,6 +69,7 @@ pub struct Eventloop {
 
     metrics_exporter: otel_metrics_export::ExporterHandle,
     uptime: otel_instruments::Uptime,
+    memory_sampler: otel_instruments::MemorySampler,
 
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     resource_list_sender: watch::Sender<Vec<ResourceView>>,
@@ -189,6 +190,7 @@ impl Eventloop {
         let (portal_cmd_tx, portal_cmd_rx) = mpsc::channel(128);
         let clock = Clock::new();
         let uptime = otel_instruments::Uptime::new(clock.now());
+        let memory_sampler = otel_instruments::MemorySampler::new(clock.now());
 
         let mut tunnel = ClientTunnel::new(
             tcp_socket_factory.clone(),
@@ -222,6 +224,7 @@ impl Eventloop {
             flow_logs_dir,
             local_flow_logs,
             uptime,
+            memory_sampler,
             metrics_exporter,
             cmd_rx,
             logged_permission_denied: false,
@@ -587,14 +590,14 @@ impl Eventloop {
                 return Err(e);
             }
 
-            if e.any_downcast_ref::<tunnel::UnroutablePacket>()
+            if e.any_downcast_ref::<tunnel::DroppedPacket>()
                 .is_some_and(|e| e.reason() == DropReason::RoutingLoop)
                 && telemetry::feature_flags::fail_on_routing_loop()
             {
                 return Err(e);
             }
 
-            if let Some(u) = e.any_downcast_ref::<tunnel::UnroutablePacket>() {
+            if let Some(u) = e.any_downcast_ref::<tunnel::DroppedPacket>() {
                 tracing::debug!(src = %u.source(), dst = %u.destination(), proto = %u.proto(), "{e:#}");
                 continue;
             }
@@ -992,6 +995,8 @@ impl Eventloop {
         }
 
         let now = self.clock.now();
+        self.memory_sampler.handle_wakeup(now);
+
         if let Some(tunnel) = self.tunnel.as_mut() {
             if let Poll::Ready(event) = tunnel.poll_next_event(cx, now) {
                 return Poll::Ready(CombinedEvent::Tunnel(event));

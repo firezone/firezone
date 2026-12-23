@@ -36,7 +36,9 @@ defmodule Portal.Ops.RegionTransfer.Billing do
 
   # A rerun of initiate/2 sees the cancel that the first run scheduled.
   defp without_scheduled_cancel(snapshot, %{"cancel_scheduled" => ids}) do
-    Map.update!(snapshot, "subscriptions", fn subscriptions -> Enum.map(subscriptions, &unschedule(&1, ids)) end)
+    Map.update!(snapshot, "subscriptions", fn subscriptions ->
+      Enum.map(subscriptions, &unschedule(&1, ids))
+    end)
   end
 
   defp without_scheduled_cancel(snapshot, _state), do: snapshot
@@ -51,7 +53,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   def nothing_owed(nil), do: :ok
 
   def nothing_owed(snapshot) do
-    case snapshot["unsettled_invoice_ids"] ++ snapshot["open_invoice_ids"] ++ snapshot["pending_invoice_item_ids"] do
+    case snapshot["unsettled_invoice_ids"] ++
+           snapshot["open_invoice_ids"] ++ snapshot["pending_invoice_item_ids"] do
       [] -> :ok
       ids -> {:error, {:billing_outstanding, ids}}
     end
@@ -83,7 +86,11 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   end
 
   defp set_cancel_at_period_end(subscription_id, cancel?) do
-    request(:post, "subscriptions/#{subscription_id}", URI.encode_query(%{"cancel_at_period_end" => cancel?}))
+    request(
+      :post,
+      "subscriptions/#{subscription_id}",
+      URI.encode_query(%{"cancel_at_period_end" => cancel?})
+    )
   end
 
   @doc "Whether `complete/2` still has to create the subscription."
@@ -123,11 +130,20 @@ defmodule Portal.Ops.RegionTransfer.Billing do
     state = account.metadata.region_transfer
 
     cond do
-      Keyword.get(opts, :billing) == :skip -> :ok
-      not Portal.Billing.enabled?() -> :ok
-      is_nil(state) and match?({:ok, _}, customer_id(account)) -> {:error, :billing_snapshot_missing}
-      is_nil(state) -> :ok
-      true -> state_ready(account, state)
+      Keyword.get(opts, :billing) == :skip ->
+        :ok
+
+      not Portal.Billing.enabled?() ->
+        :ok
+
+      is_nil(state) and match?({:ok, _}, customer_id(account)) ->
+        {:error, :billing_snapshot_missing}
+
+      is_nil(state) ->
+        :ok
+
+      true ->
+        state_ready(account, state)
     end
   end
 
@@ -149,7 +165,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
     with {:ok, stripe_account} <- get("account"),
          {:ok, customer} <- get("customers/#{customer_id}"),
          {:ok, subscriptions} <- list("subscriptions", customer: customer_id, status: "all"),
-         {:ok, subscriptions} <- subscriptions |> Enum.reject(&(&1["status"] in @closed_statuses)) |> expand_products(),
+         {:ok, subscriptions} <-
+           subscriptions |> Enum.reject(&(&1["status"] in @closed_statuses)) |> expand_products(),
          {:ok, invoices} <- list("invoices", customer: customer_id),
          {:ok, invoice_items} <- list("invoiceitems", customer: customer_id, pending: true) do
       {:ok,
@@ -159,7 +176,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
          "customer" => customer,
          "subscriptions" => subscriptions,
          "unsettled_invoice_ids" => for(i <- invoices, unsettled?(i), do: i["id"]),
-         "open_invoice_ids" => for(i <- invoices, i["status"] == "open" and not unsettled?(i), do: i["id"]),
+         "open_invoice_ids" =>
+           for(i <- invoices, i["status"] == "open" and not unsettled?(i), do: i["id"]),
          "pending_invoice_item_ids" => Enum.map(invoice_items, & &1["id"])
        }}
     end
@@ -175,14 +193,17 @@ defmodule Portal.Ops.RegionTransfer.Billing do
     with :ok <- in_transfer(account),
          {:ok, snapshot} <- destination_snapshot(account),
          {:ok, destination} <- get("account"),
-         true <- destination["id"] != snapshot["source_stripe_account_id"] || {:error, :same_stripe_account},
+         true <-
+           destination["id"] != snapshot["source_stripe_account_id"] ||
+             {:error, :same_stripe_account},
          {:ok, customer} <- destination_customer(account, snapshot, opts),
          :ok <- supported_customer(snapshot["customer"]),
          :ok <- supported_customer(customer),
          {:ok, subscription} <- source_subscription(snapshot),
          {:ok, items} <- map_items(subscription, opts),
          {:ok, coupon} <- map_coupon(subscription["discount"], opts) do
-      {payment, warnings} = payment_params(snapshot["customer"], customer, subscription, coupon, opts)
+      {payment, warnings} =
+        payment_params(snapshot["customer"], customer, subscription, coupon, opts)
 
       params =
         account
@@ -195,7 +216,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
          "source_stripe_account_id" => snapshot["source_stripe_account_id"],
          "source_subscription_id" => subscription["id"],
          "customer_id" => customer["id"],
-         "new_customer" => if(customer["id"], do: nil, else: new_customer_params(snapshot["customer"])),
+         "new_customer" =>
+           if(customer["id"], do: nil, else: new_customer_params(snapshot["customer"])),
          "warnings" => warnings,
          "renews_at" => subscription["current_period_end"],
          "items" => items,
@@ -231,12 +253,17 @@ defmodule Portal.Ops.RegionTransfer.Billing do
         "charge_automatically" -> Map.put(base, "payment_behavior", "error_if_incomplete")
       end
 
-    base = if subscription["description"], do: Map.put(base, "description", subscription["description"]), else: base
+    base =
+      if subscription["description"],
+        do: Map.put(base, "description", subscription["description"]),
+        else: base
 
     base =
       (get_in(subscription, ["payment_settings", "payment_method_types"]) || [])
       |> Enum.with_index()
-      |> Enum.reduce(base, fn {type, i}, acc -> Map.put(acc, "payment_settings[payment_method_types][#{i}]", type) end)
+      |> Enum.reduce(base, fn {type, i}, acc ->
+        Map.put(acc, "payment_settings[payment_method_types][#{i}]", type)
+      end)
 
     params =
       items
@@ -274,23 +301,35 @@ defmodule Portal.Ops.RegionTransfer.Billing do
 
     with {:ok, coupons} <- list("coupons", []) do
       case Enum.filter(coupons, &coupon_match?(&1, source, override)) do
-        [coupon] -> {:ok, coupon}
-        candidates -> {:error, {:coupon_mapping_required, source["id"], Enum.map(candidates, & &1["id"])}}
+        [coupon] ->
+          {:ok, coupon}
+
+        candidates ->
+          {:error, {:coupon_mapping_required, source["id"], Enum.map(candidates, & &1["id"])}}
       end
     end
   end
 
-  defp coupon_match?(%{"valid" => true, "id" => id}, _source, override) when is_binary(override), do: id == override
+  defp coupon_match?(%{"valid" => true, "id" => id}, _source, override) when is_binary(override),
+    do: id == override
+
   defp coupon_match?(%{"valid" => true} = coupon, source, nil), do: same_coupon?(source, coupon)
   defp coupon_match?(_coupon, _source, _override), do: false
 
   defp same_coupon?(source, coupon) do
-    Enum.all?(~w(name percent_off amount_off duration duration_in_months), &(source[&1] == coupon[&1])) and
+    Enum.all?(
+      ~w(name percent_off amount_off duration duration_in_months),
+      &(source[&1] == coupon[&1])
+    ) and
       (is_nil(coupon["amount_off"]) or coupon["currency"] == currency())
   end
 
   defp fingerprint(params) do
-    params |> Enum.sort() |> :erlang.term_to_binary() |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
+    params
+    |> Enum.sort()
+    |> :erlang.term_to_binary()
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16(case: :lower)
   end
 
   # The copied customer, under its original ID or found by the account ID in
@@ -298,7 +337,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   defp destination_customer(account, snapshot, opts) do
     source = snapshot["customer"]
 
-    with {:ok, candidates} <- customer_candidates(account, source["id"], Keyword.get(opts, :customer)) do
+    with {:ok, candidates} <-
+           customer_candidates(account, source["id"], Keyword.get(opts, :customer)) do
       case Enum.reject(candidates, &(&1["deleted"] == true)) do
         [] -> {:ok, %{"id" => nil}}
         [customer] -> verify_customer(account, source, customer)
@@ -321,21 +361,29 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   end
 
   defp search_customers(account) do
-    query = URI.encode_query(%{"query" => "metadata['account_id']:'#{account.id}'", "limit" => 100})
+    query =
+      URI.encode_query(%{"query" => "metadata['account_id']:'#{account.id}'", "limit" => 100})
 
     with {:ok, %{"data" => customers}} <- get("customers/search?" <> query), do: {:ok, customers}
   end
 
   defp verify_customer(account, source, customer) do
     cond do
-      customer["livemode"] != source["livemode"] -> {:error, :stripe_mode_mismatch}
-      get_in(customer, ["metadata", "account_id"]) != account.id -> {:error, {:customer_account_mismatch, customer["id"]}}
-      true -> {:ok, customer}
+      customer["livemode"] != source["livemode"] ->
+        {:error, :stripe_mode_mismatch}
+
+      get_in(customer, ["metadata", "account_id"]) != account.id ->
+        {:error, {:customer_account_mismatch, customer["id"]}}
+
+      true ->
+        {:ok, customer}
     end
   end
 
   defp new_customer_params(source) do
-    address = for {k, v} <- source["address"] || %{}, v != nil, into: %{}, do: {"address[#{k}]", v}
+    address =
+      for {k, v} <- source["address"] || %{}, v != nil, into: %{}, do: {"address[#{k}]", v}
+
     metadata = for {k, v} <- source["metadata"] || %{}, into: %{}, do: {"metadata[#{k}]", v}
 
     %{"name" => source["name"], "email" => source["email"], "phone" => source["phone"]}
@@ -345,17 +393,25 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   end
 
   defp supported_customer(customer) do
-    if (customer["balance"] || 0) != 0 or customer["discount"] != nil or customer["tax_exempt"] not in [nil, "none"],
-      do: {:error, {:customer_requires_review, customer["id"]}},
-      else: :ok
+    if (customer["balance"] || 0) != 0 or customer["discount"] != nil or
+         customer["tax_exempt"] not in [nil, "none"],
+       do: {:error, {:customer_requires_review, customer["id"]}},
+       else: :ok
   end
 
   defp source_subscription(snapshot) do
     cond do
-      snapshot["pending_invoice_item_ids"] != [] -> {:error, {:pending_invoice_items, snapshot["pending_invoice_item_ids"]}}
-      snapshot["unsettled_invoice_ids"] != [] -> {:error, {:unsettled_invoices, snapshot["unsettled_invoice_ids"]}}
-      length(snapshot["subscriptions"]) != 1 -> {:error, {:expected_one_subscription, length(snapshot["subscriptions"])}}
-      true -> snapshot["subscriptions"] |> hd() |> supported_subscription()
+      snapshot["pending_invoice_item_ids"] != [] ->
+        {:error, {:pending_invoice_items, snapshot["pending_invoice_item_ids"]}}
+
+      snapshot["unsettled_invoice_ids"] != [] ->
+        {:error, {:unsettled_invoices, snapshot["unsettled_invoice_ids"]}}
+
+      length(snapshot["subscriptions"]) != 1 ->
+        {:error, {:expected_one_subscription, length(snapshot["subscriptions"])}}
+
+      true ->
+        snapshot["subscriptions"] |> hd() |> supported_subscription()
     end
   end
 
@@ -364,12 +420,14 @@ defmodule Portal.Ops.RegionTransfer.Billing do
       subscription["status"] not in ["active", "trialing"] ->
         {:error, {:subscription_status, subscription["status"]}}
 
-      Enum.any?(@unsupported_terms, &(subscription[&1] != nil)) or subscription["cancel_at_period_end"] == true or
+      Enum.any?(@unsupported_terms, &(subscription[&1] != nil)) or
+        subscription["cancel_at_period_end"] == true or
         (subscription["default_tax_rates"] || []) != [] or
-        length(subscription["discounts"] || []) != if(subscription["discount"], do: 1, else: 0) ->
+          length(subscription["discounts"] || []) != if(subscription["discount"], do: 1, else: 0) ->
         {:error, {:subscription_requires_review, subscription["id"]}}
 
-      get_in(subscription, ["items", "has_more"]) == true or not default_invoice_settings?(subscription) ->
+      get_in(subscription, ["items", "has_more"]) == true or
+          not default_invoice_settings?(subscription) ->
         {:error, {:subscription_requires_review, subscription["id"]}}
 
       true ->
@@ -393,8 +451,12 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   defp map_items(subscription, opts) do
     price_map = Keyword.get(opts, :price_map, %{})
 
-    with {:ok, prices} <- list("prices", active: true, currency: currency(), "expand[]": "data.product") do
-      map_while(subscription["items"]["data"], &map_item(&1, prices, price_map[&1["price"]["id"]]))
+    with {:ok, prices} <-
+           list("prices", active: true, currency: currency(), "expand[]": "data.product") do
+      map_while(
+        subscription["items"]["data"],
+        &map_item(&1, prices, price_map[&1["price"]["id"]])
+      )
     end
   end
 
@@ -417,7 +479,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
 
     case candidates do
       [price] ->
-        if compatible_price?(source, price) and (item["tax_rates"] || []) == [] and is_integer(item["quantity"]) do
+        if compatible_price?(source, price) and (item["tax_rates"] || []) == [] and
+             is_integer(item["quantity"]) do
           {:ok,
            %{
              "price" => price["id"],
@@ -465,7 +528,11 @@ defmodule Portal.Ops.RegionTransfer.Billing do
         (customer["id"] == nil or default_payment(customer) == nil or
            (override != nil and override != default_payment(source_customer)))
 
-    {payment, if(no_payment?, do: ["no payment method: the customer adds one with Manage plan before the renewal date"], else: [])}
+    {payment,
+     if(no_payment?,
+       do: ["no payment method: the customer adds one with Manage plan before the renewal date"],
+       else: []
+     )}
   end
 
   defp mapped_payment(nil), do: %{}
@@ -489,10 +556,17 @@ defmodule Portal.Ops.RegionTransfer.Billing do
          true <- current == plan || {:error, :billing_plan_changed},
          {:ok, plan} <- ensure_customer(plan),
          {:ok, subscription} <- find_or_create(plan),
-         true <- subscription["status"] in ["active", "trialing"] || {:error, {:subscription_status, subscription["status"]}},
+         true <-
+           subscription["status"] in ["active", "trialing"] ||
+             {:error, {:subscription_status, subscription["status"]}},
          {:ok, _account} <- Database.put_customer_id(account, plan["customer_id"]),
-         {:ok, account} <- EventHandler.sync_region_transfer_subscription(account_id, subscription),
-         state = Map.merge(account.metadata.region_transfer, %{"status" => "ready", "destination_subscription_id" => subscription["id"]}),
+         {:ok, account} <-
+           EventHandler.sync_region_transfer_subscription(account_id, subscription),
+         state =
+           Map.merge(account.metadata.region_transfer, %{
+             "status" => "ready",
+             "destination_subscription_id" => subscription["id"]
+           }),
          {:ok, _account} <- Database.put_state(account, state) do
       IO.puts("Created #{subscription["id"]}. It renews on #{format_time(plan["renews_at"])}.")
       {:ok, subscription["id"]}
@@ -504,26 +578,40 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   defp ensure_customer(%{"new_customer" => params} = plan) do
     key = "region-transfer-customer-#{plan["source_subscription_id"]}"
 
-    with {:ok, customer} <- request(:post, "customers", URI.encode_query(params), idempotency_key: key) do
-      {:ok, %{plan | "customer_id" => customer["id"], "params" => Map.put(plan["params"], "customer", customer["id"])}}
+    with {:ok, customer} <-
+           request(:post, "customers", URI.encode_query(params), idempotency_key: key) do
+      {:ok,
+       %{
+         plan
+         | "customer_id" => customer["id"],
+           "params" => Map.put(plan["params"], "customer", customer["id"])
+       }}
     end
   end
 
   # Stripe forgets idempotency keys after 24 hours, so a rerun looks for the
   # subscription of an earlier run before it creates one.
   defp find_or_create(plan) do
-    with {:ok, subscriptions} <- list("subscriptions", customer: plan["customer_id"], status: "all") do
+    with {:ok, subscriptions} <-
+           list("subscriptions", customer: plan["customer_id"], status: "all") do
       case subscriptions do
-        [] -> create(plan)
-        [subscription] -> reuse(subscription, plan)
-        subscriptions -> {:error, {:destination_subscription_conflict, Enum.map(subscriptions, & &1["id"])}}
+        [] ->
+          create(plan)
+
+        [subscription] ->
+          reuse(subscription, plan)
+
+        subscriptions ->
+          {:error, {:destination_subscription_conflict, Enum.map(subscriptions, & &1["id"])}}
       end
     end
   end
 
   defp create(plan) do
     if plan["renews_at"] > System.os_time(:second) + 60 do
-      key = "region-transfer-#{plan["source_subscription_id"]}-#{plan["params"]["metadata[region_transfer_plan]"]}"
+      key =
+        "region-transfer-#{plan["source_subscription_id"]}-#{plan["params"]["metadata[region_transfer_plan]"]}"
+
       request(:post, "subscriptions", URI.encode_query(plan["params"]), idempotency_key: key)
     else
       {:error, :renewal_date_passed}
@@ -534,8 +622,10 @@ defmodule Portal.Ops.RegionTransfer.Billing do
     actual = Enum.map(subscription["items"]["data"], &{&1["price"]["id"], &1["quantity"]})
     expected = Enum.map(plan["items"], &{&1["price"], &1["quantity"]})
 
-    if subscription["metadata"]["region_transfer_plan"] == plan["params"]["metadata[region_transfer_plan]"] and
-         subscription["current_period_end"] == plan["renews_at"] and Enum.sort(actual) == Enum.sort(expected),
+    if subscription["metadata"]["region_transfer_plan"] ==
+         plan["params"]["metadata[region_transfer_plan]"] and
+         subscription["current_period_end"] == plan["renews_at"] and
+         Enum.sort(actual) == Enum.sort(expected),
        do: {:ok, subscription},
        else: {:error, {:destination_subscription_conflict, subscription["id"]}}
   end
@@ -543,7 +633,9 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   defp destination_snapshot(account) do
     case account.metadata.region_transfer do
       %{"status" => status, "snapshot" => snapshot} when status in ["pending", "ready"] ->
-        if snapshot["source_region"] != region(), do: {:ok, snapshot}, else: {:error, :run_in_destination}
+        if snapshot["source_region"] != region(),
+          do: {:ok, snapshot},
+          else: {:error, :run_in_destination}
 
       _state ->
         {:error, :billing_snapshot_missing}
@@ -565,7 +657,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   end
 
   defp list(path, params, acc \\ []) do
-    with {:ok, %{"data" => data, "has_more" => more?}} <- get(path <> "?" <> URI.encode_query([{:limit, 100} | params])) do
+    with {:ok, %{"data" => data, "has_more" => more?}} <-
+           get(path <> "?" <> URI.encode_query([{:limit, 100} | params])) do
       if more?,
         do: list(path, Keyword.put(params, :starting_after, List.last(data)["id"]), acc ++ data),
         else: {:ok, acc ++ data}
@@ -587,7 +680,9 @@ defmodule Portal.Ops.RegionTransfer.Billing do
     """)
 
     for item <- plan["items"] do
-      IO.puts("  #{item["quantity"]} x #{item["product"]} (#{item["price"]}, #{item["unit_amount"]} #{currency()})")
+      IO.puts(
+        "  #{item["quantity"]} x #{item["product"]} (#{item["price"]}, #{item["unit_amount"]} #{currency()})"
+      )
     end
 
     if plan["coupon"] do
@@ -650,7 +745,9 @@ defmodule Portal.Ops.RegionTransfer.Billing do
         fn ->
           {:ok, _result} =
             Safe.unscoped()
-            |> Safe.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["region-transfer-billing:" <> account_id])
+            |> Safe.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+              "region-transfer-billing:" <> account_id
+            ])
 
           fun.()
         end,
@@ -666,7 +763,8 @@ defmodule Portal.Ops.RegionTransfer.Billing do
       |> Safe.update()
     end
 
-    def put_customer_id(%{metadata: %{stripe: %{customer_id: id}}} = account, id), do: {:ok, account}
+    def put_customer_id(%{metadata: %{stripe: %{customer_id: id}}} = account, id),
+      do: {:ok, account}
 
     def put_customer_id(account, customer_id) do
       account

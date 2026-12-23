@@ -5,7 +5,10 @@ defmodule Portal.Repo.Migrations.ValidateClientTokenFkeys do
 
   # Validation scans each table without blocking its writes.
   def up do
-    execute("ALTER TABLE policy_authorizations VALIDATE CONSTRAINT policy_authorizations_token_id_fkey")
+    execute(
+      "ALTER TABLE policy_authorizations VALIDATE CONSTRAINT policy_authorizations_token_id_fkey"
+    )
+
     execute("ALTER TABLE devices VALIDATE CONSTRAINT devices_client_token_id_fkey")
   end
 

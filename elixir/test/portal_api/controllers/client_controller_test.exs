@@ -24,6 +24,7 @@ defmodule PortalAPI.ClientControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn, client: client} do
       conn = get(conn, ~p"/clients/#{client}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -192,7 +193,11 @@ defmodule PortalAPI.ClientControllerTest do
       assert data["actor_id"] == owner.id
     end
 
-    test "filters by any actor who connected from the client", %{conn: conn, actor: actor, account: account} do
+    test "filters by any actor who connected from the client", %{
+      conn: conn,
+      actor: actor,
+      account: account
+    } do
       later = actor_fixture(account: account)
       shared = client_fixture(account: account)
 
@@ -259,7 +264,9 @@ defmodule PortalAPI.ClientControllerTest do
       assert data["id"] == online.id
       assert data["online"] == true
 
-      assert %{"data" => [data]} = conn |> get(~p"/clients", online: "false") |> json_response(200)
+      assert %{"data" => [data]} =
+               conn |> get(~p"/clients", online: "false") |> json_response(200)
+
       assert data["id"] == offline.id
       assert data["online"] == false
     end
@@ -282,8 +289,13 @@ defmodule PortalAPI.ClientControllerTest do
       client: never_recorded
     } do
       now = DateTime.utc_now()
-      stale = [account: account] |> client_fixture() |> record_last_seen(DateTime.add(now, -100, :day))
-      recent = [account: account] |> client_fixture() |> record_last_seen(DateTime.add(now, -1, :day))
+
+      stale =
+        [account: account] |> client_fixture() |> record_last_seen(DateTime.add(now, -100, :day))
+
+      recent =
+        [account: account] |> client_fixture() |> record_last_seen(DateTime.add(now, -1, :day))
+
       cutoff = now |> DateTime.add(-90, :day) |> DateTime.to_iso8601()
 
       conn =
@@ -339,7 +351,9 @@ defmodule PortalAPI.ClientControllerTest do
     end
 
     test "filters by client_type", %{conn: conn, actor: actor, account: account} do
-      headless = client_with_user_agent(account, "Ubuntu/22.4.0 headless-client/1.5.6 connlib/1.5.6")
+      headless =
+        client_with_user_agent(account, "Ubuntu/22.4.0 headless-client/1.5.6 connlib/1.5.6")
+
       gui = client_with_user_agent(account, "Windows/10.0.22631 gui-client/1.5.10 connlib/1.5.10")
       mac = client_with_user_agent(account, "macOS/14.0 apple-client/1.5.11 connlib/1.5.11")
       ios = client_with_user_agent(account, "iOS/17.0 connlib/1.3.0")
@@ -437,6 +451,7 @@ defmodule PortalAPI.ClientControllerTest do
       client: client
     } do
       conn = get(conn, ~p"/clients/#{client.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -481,6 +496,7 @@ defmodule PortalAPI.ClientControllerTest do
 
       assert %{"data" => %{"id" => id, "actor_id" => "00000000-0000-0000-0000-000000000000"}} =
                json_response(conn, 200)
+
       assert id == client.id
     end
 
@@ -520,7 +536,8 @@ defmodule PortalAPI.ClientControllerTest do
           last_attested_device_uuid: "7A461FF9-0BE2-64A9-A418-539D9A21827B",
           last_attested_mdm_device_id: "5f2e7b7a-9d54-4bd2-9d4f-8f6c2a01f9d3",
           last_attested_cert_serial: "4A:2F:00:8C",
-          last_attested_cert_fingerprint: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          last_attested_cert_fingerprint:
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
           last_attested_at: attested_at
         )
 
@@ -535,6 +552,7 @@ defmodule PortalAPI.ClientControllerTest do
       assert data["last_attested_device_uuid"] == "7A461FF9-0BE2-64A9-A418-539D9A21827B"
       assert data["last_attested_mdm_device_id"] == "5f2e7b7a-9d54-4bd2-9d4f-8f6c2a01f9d3"
       assert data["last_attested_cert_serial"] == "4A:2F:00:8C"
+
       assert data["last_attested_cert_fingerprint"] ==
                "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 
@@ -569,6 +587,7 @@ defmodule PortalAPI.ClientControllerTest do
   describe "update/2" do
     test "returns error when not authorized", %{conn: conn, client: client} do
       conn = put(conn, ~p"/clients/#{client}", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -604,7 +623,9 @@ defmodule PortalAPI.ClientControllerTest do
         conn
         |> authorize_conn(actor)
         |> put_req_header("content-type", "application/json")
-        |> put(~p"/clients/#{client}", client: %{"name" => client.name, "slug" => "renamed-laptop"})
+        |> put(~p"/clients/#{client}",
+          client: %{"name" => client.name, "slug" => "renamed-laptop"}
+        )
 
       assert resp = json_response(conn, 200)
       assert resp["data"]["slug"] == "renamed-laptop"
@@ -717,6 +738,7 @@ defmodule PortalAPI.ClientControllerTest do
   describe "verify/2" do
     test "returns error when not authorized", %{conn: conn, client: client} do
       conn = put(conn, ~p"/clients/#{client}/verify", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -749,6 +771,7 @@ defmodule PortalAPI.ClientControllerTest do
   describe "unverify/2" do
     test "returns error when not authorized", %{conn: conn, client: client} do
       conn = put(conn, ~p"/clients/#{client}/verify", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -784,6 +807,7 @@ defmodule PortalAPI.ClientControllerTest do
       client: client
     } do
       conn = delete(conn, ~p"/clients/#{client.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

@@ -21,7 +21,7 @@ defmodule Portal.Workers.OutdatedGateways do
   end
 
   defp run_check do
-    latest_version = Portal.ComponentVersions.gateway_version()
+    latest_version = Portal.ComponentReleases.gateway_version()
 
     Database.all_accounts_pending_notification!()
     |> Enum.reject(&dormant?/1)
@@ -62,7 +62,12 @@ defmodule Portal.Workers.OutdatedGateways do
   end
 
   defp send_email(account, gateways, incompatible_client_count, admin) do
-    Mailer.Notifications.outdated_gateway_email(account, gateways, incompatible_client_count, admin)
+    Mailer.Notifications.outdated_gateway_email(
+      account,
+      gateways,
+      incompatible_client_count,
+      admin
+    )
     |> Mailer.enqueue()
     |> case do
       {:ok, _result} ->

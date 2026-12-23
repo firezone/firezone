@@ -55,3 +55,30 @@ pub(crate) fn notification_app_id() -> String {
         crate::BUNDLE_ID.to_owned()
     }
 }
+
+/// Whether Windows Installer is installing something, during which it holds the `_MSIExecute` mutex.
+pub(crate) fn is_installer_running() -> bool {
+    use windows::{
+        Win32::{
+            Foundation::ERROR_FILE_NOT_FOUND,
+            System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
+        },
+        core::{Owned, w},
+    };
+
+    // SAFETY: The name is a static, null-terminated string.
+    match unsafe {
+        OpenMutexW(
+            SYNCHRONIZATION_SYNCHRONIZE,
+            false,
+            w!("Global\\_MSIExecute"),
+        )
+    } {
+        // SAFETY: We own the handle `OpenMutexW` returned.
+        Ok(handle) => {
+            drop(unsafe { Owned::new(handle) });
+            true
+        }
+        Err(e) => e.code() != ERROR_FILE_NOT_FOUND.to_hresult(),
+    }
+}

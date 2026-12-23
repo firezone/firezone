@@ -31,7 +31,9 @@ defmodule Portal.Endpoint.Admission do
   def close(endpoint) do
     if Process.whereis(endpoint) do
       for scheme <- [:http, :https],
-          {:ok, server} when is_pid(server) <- [Bandit.PhoenixAdapter.bandit_pid(endpoint, scheme)] do
+          {:ok, server} when is_pid(server) <- [
+            Bandit.PhoenixAdapter.bandit_pid(endpoint, scheme)
+          ] do
         ThousandIsland.suspend(server)
       end
     end

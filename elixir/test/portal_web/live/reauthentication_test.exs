@@ -116,7 +116,9 @@ defmodule PortalWeb.ReauthenticationTest do
       anchor = Portal.TrustAnchorFixtures.trust_anchor_fixture(account: account)
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/trust_anchors")
 
-      assert {:error, {:redirect, _}} = render_hook(lv, "delete_trust_anchor", %{"id" => anchor.id})
+      assert {:error, {:redirect, _}} =
+               render_hook(lv, "delete_trust_anchor", %{"id" => anchor.id})
+
       assert Portal.Repo.get_by(Portal.TrustAnchor, account_id: account.id, id: anchor.id)
     end
 
@@ -134,7 +136,10 @@ defmodule PortalWeb.ReauthenticationTest do
     test "other account changes go through", %{conn: conn, account: account} do
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
 
-      assert is_binary(render_hook(lv, "submit_account", %{"account" => %{"name" => "Renamed Inc"}}))
+      assert is_binary(
+               render_hook(lv, "submit_account", %{"account" => %{"name" => "Renamed Inc"}})
+             )
+
       assert Portal.Repo.get_by!(Portal.Account, id: account.id).name == "Renamed Inc"
     end
   end

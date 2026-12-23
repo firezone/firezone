@@ -6,8 +6,7 @@ defmodule PortalAPI.Schemas.Site do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Site,
-             internal: [:account_id, :inserted_at, :managed_by, :updated_at]}
+             for: Portal.Site, internal: [:account_id, :inserted_at, :managed_by, :updated_at]}
     OpenApiSpex.schema(%{
       title: "Site",
       description: "Site",

@@ -78,12 +78,14 @@ defmodule Portal.TLSTest do
       )
 
     server =
-      start_supervised!({Bandit,
-       plug: PeerCertificatePlug,
-       scheme: :https,
-       port: 0,
-       startup_log: false,
-       thousand_island_options: [transport_options: [sni_fun: sni_fun]]})
+      start_supervised!(
+        {Bandit,
+         plug: PeerCertificatePlug,
+         scheme: :https,
+         port: 0,
+         startup_log: false,
+         thousand_island_options: [transport_options: [sni_fun: sni_fun]]}
+      )
 
     {:ok, {_address, port}} = ThousandIsland.listener_info(server)
 

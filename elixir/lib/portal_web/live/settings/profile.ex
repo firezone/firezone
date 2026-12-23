@@ -31,8 +31,16 @@ defmodule PortalWeb.Settings.Profile do
       label: "Directories",
       description: "An admin adds, changes, or removes a directory"
     },
-    %{notification: :account_slug, label: "Account Slug", description: "An admin changes the account slug"},
-    %{notification: :dns_settings, label: "DNS Settings", description: "An admin changes the DNS settings"},
+    %{
+      notification: :account_slug,
+      label: "Account Slug",
+      description: "An admin changes the account slug"
+    },
+    %{
+      notification: :dns_settings,
+      label: "DNS Settings",
+      description: "An admin changes the DNS settings"
+    },
     %{
       notification: :api_tokens,
       label: "API Tokens",
@@ -43,9 +51,21 @@ defmodule PortalWeb.Settings.Profile do
       label: "Service Account Tokens",
       description: "An admin creates a service account token"
     },
-    %{notification: :gateway_tokens, label: "Gateway Tokens", description: "An admin creates a Gateway token"},
-    %{notification: :policies, label: "Policies", description: "An admin creates or changes a policy"},
-    %{notification: :admins, label: "Admins", description: "An admin adds an admin or makes a user an admin"}
+    %{
+      notification: :gateway_tokens,
+      label: "Gateway Tokens",
+      description: "An admin creates a Gateway token"
+    },
+    %{
+      notification: :policies,
+      label: "Policies",
+      description: "An admin creates or changes a policy"
+    },
+    %{
+      notification: :admins,
+      label: "Admins",
+      description: "An admin adds an admin or makes a user an admin"
+    }
   ]
 
   def mount(_params, _session, socket) do
@@ -257,7 +277,6 @@ defmodule PortalWeb.Settings.Profile do
                   level={level}
                 />
               </ul>
-
             </div>
           </div>
         </div>

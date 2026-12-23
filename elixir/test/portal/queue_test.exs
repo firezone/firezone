@@ -77,7 +77,6 @@ defmodule Portal.QueueTest do
     end
   end
 
-
   defp client_session_opts(extra) do
     {cb_opts, queue_opts} = Keyword.split(extra, [:on_failed, :on_confirmed])
 
@@ -121,8 +120,7 @@ defmodule Portal.QueueTest do
             "policy_authorizations_policy_id_fkey" => {:composite, :policy_id, Portal.Policy},
             "policy_authorizations_resource_id_fkey" =>
               {:composite, :resource_id, Portal.Resource},
-            "policy_authorizations_token_id_fkey" =>
-              {:composite, :token_id, Portal.DeviceToken},
+            "policy_authorizations_token_id_fkey" => {:composite, :token_id, Portal.DeviceToken},
             "policy_authorizations_membership_id_fkey" =>
               {:composite_optional, :membership_id, Portal.Membership},
             "policy_authorizations_initiating_device_id_fkey" =>
@@ -205,9 +203,7 @@ defmodule Portal.QueueTest do
       token = client_token_fixture(account: account, actor: actor)
 
       queue =
-        start_supervised!(
-          {Queue, client_session_opts(name: unique_name(:cs), callers: [self()])}
-        )
+        start_supervised!({Queue, client_session_opts(name: unique_name(:cs), callers: [self()])})
 
       %{queue: queue, account: account, client: client, token: token}
     end
@@ -603,9 +599,7 @@ defmodule Portal.QueueTest do
       token = client_token_fixture(account: account, actor: actor)
 
       queue =
-        start_supervised!(
-          {Queue, client_session_opts(name: unique_name(:cs), callers: [self()])}
-        )
+        start_supervised!({Queue, client_session_opts(name: unique_name(:cs), callers: [self()])})
 
       %{queue: queue, account: account, client: client, token: token}
     end
@@ -1112,9 +1106,7 @@ defmodule Portal.QueueTest do
       raising_attrs = resilience_session_attrs(ctx)
 
       result =
-        Queue.enqueue(queue, raising_attrs,
-          dispatch: fn -> raise "boom" end
-        )
+        Queue.enqueue(queue, raising_attrs, dispatch: fn -> raise "boom" end)
 
       assert {:error, :dispatch_crashed} = result
       assert Process.alive?(queue)
@@ -1183,8 +1175,18 @@ defmodule Portal.QueueTest do
       # entries flow through on_failed.
       actor = actor_fixture(account: ctx.account)
       other_client = client_fixture(account: ctx.account, actor: actor)
-      attrs1 = resilience_session_attrs(ctx, %{session_ref: bad_session_ref_1, device_id: other_client.id})
-      attrs2 = resilience_session_attrs(ctx, %{session_ref: bad_session_ref_2, device_id: other_client.id})
+
+      attrs1 =
+        resilience_session_attrs(ctx, %{
+          session_ref: bad_session_ref_1,
+          device_id: other_client.id
+        })
+
+      attrs2 =
+        resilience_session_attrs(ctx, %{
+          session_ref: bad_session_ref_2,
+          device_id: other_client.id
+        })
 
       other_device =
         Repo.get_by!(Portal.Device, account_id: other_client.account_id, id: other_client.id)

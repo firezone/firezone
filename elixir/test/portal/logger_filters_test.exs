@@ -82,7 +82,10 @@ defmodule Portal.LoggerFiltersTest do
 
     test "relevels a closed socket lookup reported by Bandit to info" do
       event =
-        bandit_event(%Bandit.TransportError{message: "Unable to obtain conn_data", error: :einval})
+        bandit_event(%Bandit.TransportError{
+          message: "Unable to obtain conn_data",
+          error: :einval
+        })
 
       assert %{level: :info} = LoggerFilters.relevel_expected_client_errors(event, nil)
     end
@@ -97,7 +100,8 @@ defmodule Portal.LoggerFiltersTest do
 
     test "relevels client TLS alerts on WebSocket sockets and channels to info" do
       for process_label <- [
-            {Phoenix.Socket, PortalAPI.Client.Socket, "socket:16365c49-6446-4de9-be3b-1840db805315"},
+            {Phoenix.Socket, PortalAPI.Client.Socket,
+             "socket:16365c49-6446-4de9-be3b-1840db805315"},
             {Phoenix.Channel, PortalAPI.Client.Channel, "client"}
           ] do
         event =
@@ -111,7 +115,8 @@ defmodule Portal.LoggerFiltersTest do
     end
 
     test "relevels TLS received on the clear HTTP port to info" do
-      event = clear_channel_tls_event("Connection that looks like TLS received on a clear channel")
+      event =
+        clear_channel_tls_event("Connection that looks like TLS received on a clear channel")
 
       assert %{level: :info} = LoggerFilters.relevel_expected_client_errors(event, nil)
     end

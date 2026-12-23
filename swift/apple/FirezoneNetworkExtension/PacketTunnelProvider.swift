@@ -149,7 +149,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       in: providerConfiguration, profileIsManaged: profileIsManaged)
     {
       Log.info("Sign-in settings differ from the managed settings, signing out")
-      do { try Token.delete() } catch { Log.error(error) }
+      do { try Token.delete(from: .appGroup) } catch { Log.error(error) }
       completionHandler(PacketTunnelProviderError.credentialNotConfigured)
       return
     }
@@ -185,7 +185,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       providerCommandSender: commandSender
     )
 
-    // Store adapter reference so it's accessible to wake() and stopTunnel()
+    // Store adapter reference so it's accessible to stopTunnel()
     self.adapter = adapter
 
     // Start command consumer loop
@@ -217,7 +217,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private func loadToken(passedToken: String?) -> Token? {
     if let token = Token(passedToken) { return token }
 
-    do { return try Token.load() } catch { Log.error(error) }
+    do { return try Token.load(from: .appGroup) } catch { Log.error(error) }
     return nil
   }
 
@@ -241,15 +241,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
   override func wake() {
     Log.log("wake")
-
-    guard let adapter else {
-      Log.warning("Adapter is nil")
-      return
-    }
-
-    Task { @Sendable in
-      await adapter.reset(reason: .resumedFromSleep)
-    }
   }
 
   // This can be called by the system, or initiated by connlib.
@@ -370,7 +361,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler?(nil)
 
       case .signOut:
-        do { try Token.delete() } catch { Log.error(error) }
+        do { try Token.delete(from: .appGroup) } catch { Log.error(error) }
         completionHandler?(nil)
       case .pollUpdates(let request):
         guard let adapter else {
@@ -567,7 +558,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   #if os(macOS)
     private static func handleTokenSave(_ token: Token) {
       do {
-        try token.save()
+        try token.save(to: .appGroup)
       } catch let error as KeychainError {
         // macOS 13 and below have a bug that raises an error when a root proc (such as our system extension) tries
         // to add an item to the system keychain. We can safely ignore this.
@@ -584,7 +575,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
   #if os(iOS)
     private static func handleTokenSave(_ token: Token) {
-      do { try token.save() } catch { Log.error(error) }
+      do { try token.save(to: .appGroup) } catch { Log.error(error) }
     }
   #endif
 

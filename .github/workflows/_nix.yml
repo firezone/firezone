@@ -61,12 +61,12 @@ jobs:
           - firezone-gui-client
     runs-on: ${{ matrix.system == 'aarch64-linux' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.sha }}
-      - uses: ./.github/actions/free-disk-space
+      - uses: $/.github/actions/free-disk-space
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        uses: DeterminateSystems/nix-installer-action@v23
         with:
           determinate: false
           diagnostic-endpoint: ""
@@ -88,7 +88,7 @@ jobs:
           nix build .#${{ matrix.package }} --print-build-logs
       - name: Azure login (OIDC)
         if: ${{ inputs.push_to_cache }}
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@v3.1.0
         with:
           client-id: ${{ secrets.AZURE_ARTIFACTS_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_ARTIFACTS_TENANT_ID }}

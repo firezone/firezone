@@ -18,17 +18,21 @@ defmodule PortalAPI.MCPControllerTest do
   end
 
   test "log tools preserve attestation in subjects", %{conn: conn, actor: actor, account: account} do
-    log = Portal.SessionLogFixtures.session_log_fixture(
-      account: account,
-      subject: %{"attested_device_serial" => "SERIAL", "attested_at" => "2026-09-01T00:00:00Z"}
-    )
+    log =
+      Portal.SessionLogFixtures.session_log_fixture(
+        account: account,
+        subject: %{"attested_device_serial" => "SERIAL", "attested_at" => "2026-09-01T00:00:00Z"}
+      )
 
-    response = conn
+    response =
+      conn
       |> authorize_mcp_conn(actor, ["logs:read"])
       |> legacy_rpc("tools/call", %{"name" => "list_logs", "arguments" => %{"type" => "session"}})
       |> json_response(200)
 
-    assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => [data]}}} = response
+    assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => [data]}}} =
+             response
+
     assert data["subject"] == log.subject
   end
 
@@ -327,7 +331,10 @@ defmodule PortalAPI.MCPControllerTest do
         conn
         |> authorize_mcp_conn(actor)
         |> put_req_header("content-type", "application/json")
-        |> post("/mcp", Jason.encode!(%{"jsonrpc" => "2.0", "method" => "notifications/anything"}))
+        |> post(
+          "/mcp",
+          Jason.encode!(%{"jsonrpc" => "2.0", "method" => "notifications/anything"})
+        )
 
       assert response(conn, 202) == ""
     end
@@ -482,7 +489,9 @@ defmodule PortalAPI.MCPControllerTest do
     end
 
     test "rejects an unsupported protocol version", %{conn: conn, actor: actor} do
-      body = request("server/discover") |> put_in(["params", "_meta", MCP.protocol_version_key()], "2024-11-05")
+      body =
+        request("server/discover")
+        |> put_in(["params", "_meta", MCP.protocol_version_key()], "2024-11-05")
 
       conn =
         conn
@@ -497,7 +506,10 @@ defmodule PortalAPI.MCPControllerTest do
     end
 
     test "rejects a request missing clientCapabilities", %{conn: conn, actor: actor} do
-      body = request("server/discover") |> pop_in(["params", "_meta", MCP.client_capabilities_key()]) |> elem(1)
+      body =
+        request("server/discover")
+        |> pop_in(["params", "_meta", MCP.client_capabilities_key()])
+        |> elem(1)
 
       conn =
         conn
@@ -767,7 +779,9 @@ defmodule PortalAPI.MCPControllerTest do
         |> call_tool("create_site_gateway", %{"site_id" => site.id, "issue_token" => false})
         |> json_response(200)
 
-      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => data}}} = response
+      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => data}}} =
+               response
+
       refute Map.has_key?(data, "token")
     end
 
@@ -800,7 +814,10 @@ defmodule PortalAPI.MCPControllerTest do
 
       conn =
         conn
-        |> authorize_mcp_conn(actor, ~w[policies:read policies:write resources:read resources:write])
+        |> authorize_mcp_conn(
+          actor,
+          ~w[policies:read policies:write resources:read resources:write]
+        )
         |> call_tool("create_resource", %{
           "resource" => %{
             "name" => "From MCP",
@@ -864,11 +881,17 @@ defmodule PortalAPI.MCPControllerTest do
       [first, second] = for _ <- 1..2, do: resource_fixture(account: account)
       scopes = ~w[resources:read resources:write]
 
-      deleted = conn |> authorize_mcp_conn(actor, scopes) |> call_tool("delete_resource", %{"id" => first.id})
+      deleted =
+        conn
+        |> authorize_mcp_conn(actor, scopes)
+        |> call_tool("delete_resource", %{"id" => first.id})
+
       assert %{"result" => %{"isError" => false}} = json_response(deleted, 200)
 
       limited =
-        conn |> authorize_mcp_conn(actor, scopes) |> call_tool("delete_resource", %{"id" => second.id})
+        conn
+        |> authorize_mcp_conn(actor, scopes)
+        |> call_tool("delete_resource", %{"id" => second.id})
 
       assert [retry_after] = get_resp_header(limited, "retry-after")
       assert {seconds, ""} = Integer.parse(retry_after)
@@ -979,6 +1002,7 @@ defmodule PortalAPI.MCPControllerTest do
       assert [log] = Enum.filter(logs, &(&1.account_id == account.id))
       assert log.method == "POST"
       assert log.path == "/mcp"
+
       assert log.mcp == %{
                "tool_name" => "list_resources",
                "method" => "GET",
@@ -1001,7 +1025,11 @@ defmodule PortalAPI.MCPControllerTest do
       %{account: account, actor: actor}
     end
 
-    test "lists the providers of the requested type", %{conn: conn, account: account, actor: actor} do
+    test "lists the providers of the requested type", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       provider = iru_posture_provider_fixture(account: account)
       _other_type = sentinelone_posture_provider_fixture(account: account)
 
@@ -1076,7 +1104,8 @@ defmodule PortalAPI.MCPControllerTest do
     test "returns a tool error for a missing or unknown type", %{conn: conn, actor: actor} do
       for {arguments, expected} <- [
             {%{}, "missing required argument(s): type"},
-            {%{"type" => "kolide"}, "`type` must be one of: defender, intune, iru, santa, sentinelone, sophos"}
+            {%{"type" => "kolide"},
+             "`type` must be one of: defender, intune, iru, santa, sentinelone, sophos"}
           ] do
         response =
           conn
@@ -1115,10 +1144,23 @@ defmodule PortalAPI.MCPControllerTest do
     @postures %{
       "and" => [
         %{"field" => "intune.enrolled", "op" => "is", "value" => true},
-        %{"or" => [
-          %{"field" => "intune.compliance_state", "op" => "is", "value" => "compliant", "rows" => "all"},
-          %{"not" => %{"field" => "firezone.hostname", "op" => "starts_with", "value" => "test-"}}
-        ]}
+        %{
+          "or" => [
+            %{
+              "field" => "intune.compliance_state",
+              "op" => "is",
+              "value" => "compliant",
+              "rows" => "all"
+            },
+            %{
+              "not" => %{
+                "field" => "firezone.hostname",
+                "op" => "starts_with",
+                "value" => "test-"
+              }
+            }
+          ]
+        }
       ]
     }
 
@@ -1129,14 +1171,22 @@ defmodule PortalAPI.MCPControllerTest do
       %{conn: conn, account: account, actor: actor}
     end
 
-    test "creates, reads, replaces, preserves, and clears recursive postures", %{conn: conn, account: account} do
+    test "creates, reads, replaces, preserves, and clears recursive postures", %{
+      conn: conn,
+      account: account
+    } do
       attrs = %{
         "group_id" => group_fixture(account: account).id,
         "resource_id" => resource_fixture(account: account).id,
         "postures" => @postures
       }
 
-      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => %{"id" => id, "postures" => @postures}}}} =
+      assert %{
+               "result" => %{
+                 "isError" => false,
+                 "structuredContent" => %{"data" => %{"id" => id, "postures" => @postures}}
+               }
+             } =
                conn |> call_tool("create_policy", %{"policy" => attrs}) |> json_response(200)
 
       for name <- ~w[get_policy list_policies] do
@@ -1149,21 +1199,45 @@ defmodule PortalAPI.MCPControllerTest do
       end
 
       # Full supported nesting must survive MCP dispatch, not just shallow leaves.
-      replacement = Enum.reduce(1..10, %{"field" => "firezone.hostname", "op" => "exists"}, fn _, node -> %{"not" => node} end)
+      replacement =
+        Enum.reduce(1..10, %{"field" => "firezone.hostname", "op" => "exists"}, fn _, node ->
+          %{"not" => node}
+        end)
+
       for attrs <- [%{"postures" => replacement}, %{"description" => "Keep postures"}] do
-        assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => %{"postures" => ^replacement}}}} =
-                 conn |> call_tool("update_policy", %{"id" => id, "policy" => attrs}) |> json_response(200)
+        assert %{
+                 "result" => %{
+                   "isError" => false,
+                   "structuredContent" => %{"data" => %{"postures" => ^replacement}}
+                 }
+               } =
+                 conn
+                 |> call_tool("update_policy", %{"id" => id, "policy" => attrs})
+                 |> json_response(200)
       end
 
-      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => %{"postures" => nil}}}} =
-               conn |> call_tool("update_policy", %{"id" => id, "policy" => %{"postures" => nil}}) |> json_response(200)
+      assert %{
+               "result" => %{
+                 "isError" => false,
+                 "structuredContent" => %{"data" => %{"postures" => nil}}
+               }
+             } =
+               conn
+               |> call_tool("update_policy", %{"id" => id, "policy" => %{"postures" => nil}})
+               |> json_response(200)
+
       assert Portal.Repo.get_by!(Portal.Policy, id: id, account_id: account.id).postures == nil
     end
 
     test "rejects invalid postures without updating the policy", %{conn: conn, account: account} do
       policy = policy_fixture(account: account, postures: @postures)
       invalid = %{"field" => "intune.enrolled", "op" => "is", "value" => "not a boolean"}
-      result = conn |> call_tool("update_policy", %{"id" => policy.id, "policy" => %{"postures" => invalid}}) |> json_response(200)
+
+      result =
+        conn
+        |> call_tool("update_policy", %{"id" => policy.id, "policy" => %{"postures" => invalid}})
+        |> json_response(200)
+
       assert result["result"]["isError"] == true
       assert [%{"text" => message}] = result["result"]["content"]
       assert message =~ "postures"
@@ -1171,9 +1245,13 @@ defmodule PortalAPI.MCPControllerTest do
       assert Portal.Policies.Postures.to_map(saved.postures) == @postures
     end
 
-    test "rechecks entitlement after downgrade and permits preserving or clearing postures", %{conn: conn, account: account} do
+    test "rechecks entitlement after downgrade and permits preserving or clearing postures", %{
+      conn: conn,
+      account: account
+    } do
       policy = policy_fixture(account: account, postures: @postures)
       disable_device_posture(account)
+
       attrs = %{
         "group_id" => group_fixture(account: account).id,
         "resource_id" => resource_fixture(account: account).id,
@@ -1191,13 +1269,18 @@ defmodule PortalAPI.MCPControllerTest do
       end
 
       for attrs <- [%{"description" => "Keep postures"}, %{"postures" => nil}] do
-        result = conn |> call_tool("update_policy", %{"id" => policy.id, "policy" => attrs}) |> json_response(200)
+        result =
+          conn
+          |> call_tool("update_policy", %{"id" => policy.id, "policy" => attrs})
+          |> json_response(200)
+
         assert result["result"]["isError"] == false
       end
     end
 
     test "requires policies write scope", %{conn: conn, account: account, actor: actor} do
       policy = policy_fixture(account: account)
+
       result =
         conn
         |> authorize_mcp_conn(actor, ["policies:read"])
@@ -1205,7 +1288,9 @@ defmodule PortalAPI.MCPControllerTest do
         |> json_response(403)
 
       assert result["error"]["message"] =~ "policies:write"
-      assert Portal.Repo.get_by!(Portal.Policy, id: policy.id, account_id: account.id).postures == nil
+
+      assert Portal.Repo.get_by!(Portal.Policy, id: policy.id, account_id: account.id).postures ==
+               nil
     end
   end
 
@@ -1222,18 +1307,38 @@ defmodule PortalAPI.MCPControllerTest do
     }
   end
 
-  test "auth provider tools return verified tenant and domain arrays", %{conn: conn, account: account, actor: actor} do
+  test "auth provider tools return verified tenant and domain arrays", %{
+    conn: conn,
+    account: account,
+    actor: actor
+  } do
     tenant_ids = ["12345678-1234-1234-1234-123456789012", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]
     domains = ["primary.example", "secondary.example"]
-    entra = entra_provider_fixture(account: account, tenant_ids: tenant_ids, sign_in_tenant_id: hd(tenant_ids))
+
+    entra =
+      entra_provider_fixture(
+        account: account,
+        tenant_ids: tenant_ids,
+        sign_in_tenant_id: hd(tenant_ids)
+      )
+
     google = google_provider_fixture(account: account, workspace_domains: domains)
+
     for {tool, provider, field, expected} <- [
-      {"get_entra_auth_provider", entra, "tenant_ids", tenant_ids},
-      {"get_google_auth_provider", google, "workspace_domains", domains}
-    ] do
-      result = conn |> authorize_mcp_conn(actor) |> call_tool(tool, %{"id" => provider.id}) |> json_response(200)
-      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => data}}} = result
+          {"get_entra_auth_provider", entra, "tenant_ids", tenant_ids},
+          {"get_google_auth_provider", google, "workspace_domains", domains}
+        ] do
+      result =
+        conn
+        |> authorize_mcp_conn(actor)
+        |> call_tool(tool, %{"id" => provider.id})
+        |> json_response(200)
+
+      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => data}}} =
+               result
+
       assert data[field] == expected
+
       if field == "tenant_ids" do
         refute Map.has_key?(data, "issuer")
         assert data["sign_in_tenant_id"] == hd(tenant_ids)
@@ -1241,13 +1346,29 @@ defmodule PortalAPI.MCPControllerTest do
     end
   end
 
-  test "Google MCP tools distinguish multiple providers in one account", %{conn: conn, account: account, actor: actor} do
+  test "Google MCP tools distinguish multiple providers in one account", %{
+    conn: conn,
+    account: account,
+    actor: actor
+  } do
     personal = google_provider_fixture(account: account, is_legacy_unrestricted: true)
     first = google_provider_fixture(account: account, workspace_domains: ["first.example"])
     second = google_provider_fixture(account: account, workspace_domains: ["second.example"])
-    for {provider, domains} <- [{personal, []}, {first, ["first.example"]}, {second, ["second.example"]}] do
-      result = conn |> authorize_mcp_conn(actor) |> call_tool("get_google_auth_provider", %{"id" => provider.id}) |> json_response(200)
-      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => data}}} = result
+
+    for {provider, domains} <- [
+          {personal, []},
+          {first, ["first.example"]},
+          {second, ["second.example"]}
+        ] do
+      result =
+        conn
+        |> authorize_mcp_conn(actor)
+        |> call_tool("get_google_auth_provider", %{"id" => provider.id})
+        |> json_response(200)
+
+      assert %{"result" => %{"isError" => false, "structuredContent" => %{"data" => data}}} =
+               result
+
       assert data["id"] == provider.id
       assert data["workspace_domains"] == domains
       refute Map.has_key?(data, "is_legacy_unrestricted")
@@ -1271,7 +1392,10 @@ defmodule PortalAPI.MCPControllerTest do
     conn
     |> headers("tools/call")
     |> put_req_header("mcp-name", name)
-    |> post("/mcp", Jason.encode!(request("tools/call", %{"name" => name, "arguments" => arguments})))
+    |> post(
+      "/mcp",
+      Jason.encode!(request("tools/call", %{"name" => name, "arguments" => arguments}))
+    )
   end
 
   defp prepend_req_header(conn, name, value) do

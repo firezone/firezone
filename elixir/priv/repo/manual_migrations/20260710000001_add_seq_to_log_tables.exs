@@ -35,9 +35,7 @@ defmodule Portal.Repo.Migrations.AddSeqToLogTables do
       execute("ALTER TABLE #{table} ADD COLUMN IF NOT EXISTS seq bigint")
       execute("ALTER SEQUENCE #{table}_seq_seq OWNED BY #{table}.seq")
 
-      execute(
-        "ALTER TABLE #{table} ALTER COLUMN seq SET DEFAULT nextval('#{table}_seq_seq')"
-      )
+      execute("ALTER TABLE #{table} ALTER COLUMN seq SET DEFAULT nextval('#{table}_seq_seq')")
 
       # Partial index so each backfill batch is a cheap ordered index scan
       # that shrinks as rows are filled in. CONCURRENTLY is not supported on
@@ -96,7 +94,9 @@ defmodule Portal.Repo.Migrations.AddSeqToLogTables do
     """)
 
     for {table, key_cols, ord_col} <- @tables do
-      execute("CALL backfill_log_seq('#{table}', '#{key_cols}', '#{escape(ord_col)}', '#{table}_seq_seq')")
+      execute(
+        "CALL backfill_log_seq('#{table}', '#{key_cols}', '#{escape(ord_col)}', '#{table}_seq_seq')"
+      )
     end
 
     execute("DROP PROCEDURE backfill_log_seq(regclass, text, text, text)")

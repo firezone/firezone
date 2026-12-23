@@ -46,7 +46,10 @@ defmodule Portal.Changes.Hooks.Memberships do
         on: d.account_id == f.account_id and d.id == f.receiving_device_id,
         as: :devices
       )
-      |> where([resource: r], r.type == :device_pool and r.device_membership_criteria == ^criteria)
+      |> where(
+        [resource: r],
+        r.type == :device_pool and r.device_membership_criteria == ^criteria
+      )
       |> where(^dynamic(not (^DeviceMembershipCriteria.members(criteria, :all))))
       |> Safe.unscoped()
       |> Safe.delete_all()

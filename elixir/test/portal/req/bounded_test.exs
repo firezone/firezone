@@ -11,7 +11,9 @@ defmodule Portal.Req.BoundedTest do
       test_pid = self()
       url = StreamingServer.start(&StreamingServer.send_chunks(&1, test_pid, 10, 4))
 
-      assert {:ok, %Req.Response{status: 200, body: body}} = request(url: url, max_body_bytes: 100)
+      assert {:ok, %Req.Response{status: 200, body: body}} =
+               request(url: url, max_body_bytes: 100)
+
       assert body == String.duplicate("0", 40)
     end
 

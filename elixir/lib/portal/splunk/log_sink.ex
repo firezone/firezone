@@ -93,5 +93,4 @@ defmodule Portal.Splunk.LogSink do
     |> String.replace_suffix("/services/collector", "")
     |> String.trim_trailing("/")
   end
-
 end

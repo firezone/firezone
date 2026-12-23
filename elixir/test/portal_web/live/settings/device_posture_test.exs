@@ -81,6 +81,7 @@ defmodule PortalWeb.Settings.DevicePostureTest do
 
       assert html =~ "Upgrade to Unlock"
       assert html =~ "Device Posture"
+
       assert html =~
                "Restrict access to resources based on device telemetry provided by MDM and EDR solutions"
 
@@ -114,7 +115,11 @@ defmodule PortalWeb.Settings.DevicePostureTest do
     end
   end
 
-  test "loads the providers only after the socket connects", %{conn: conn, account: account, actor: actor} do
+  test "loads the providers only after the socket connects", %{
+    conn: conn,
+    account: account,
+    actor: actor
+  } do
     conn = authorize_conn(conn, actor)
 
     static = conn |> get(~p"/#{account}/settings/device_posture") |> html_response(200)
@@ -306,6 +311,7 @@ defmodule PortalWeb.Settings.DevicePostureTest do
              lv,
              "#provider-verification.p-4.border.border-border.bg-raised.rounded"
            )
+
     assert has_element?(lv, "#provider-verification-open-url[phx-hook=OpenURL]")
 
     assert has_element?(
@@ -510,7 +516,9 @@ defmodule PortalWeb.Settings.DevicePostureTest do
       lv |> element("#provider-verification-button") |> render_click()
       assert_push_event(lv, "open_url", %{url: url})
 
-      state = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query() |> Map.fetch!("state")
+      state =
+        url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query() |> Map.fetch!("state")
+
       {:ok, %{verification_ref: ref}} = PortalWeb.OIDC.verify_verification_state(state)
 
       render_patch(lv, ~p"/#{account}/settings/device_posture")
@@ -634,7 +642,9 @@ defmodule PortalWeb.Settings.DevicePostureTest do
       lv |> element("#provider-verification-button") |> render_click()
       assert_push_event(lv, "open_url", %{url: url})
 
-      state = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query() |> Map.fetch!("state")
+      state =
+        url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query() |> Map.fetch!("state")
+
       {:ok, %{verification_ref: ref}} = PortalWeb.OIDC.verify_verification_state(state)
 
       send(lv.pid, {:get_pending_verification, self()})
@@ -1049,7 +1059,12 @@ defmodule PortalWeb.Settings.DevicePostureTest do
         ]
       })
 
-      policy_with_postures(account, %{"field" => "iru.agent_installed", "op" => "is", "value" => true})
+      policy_with_postures(account, %{
+        "field" => "iru.agent_installed",
+        "op" => "is",
+        "value" => true
+      })
+
       Portal.PolicyFixtures.policy_fixture(account: account)
 
       lv = request_delete(conn, actor, account, provider)
@@ -1087,7 +1102,12 @@ defmodule PortalWeb.Settings.DevicePostureTest do
       actor: actor
     } do
       provider = intune_posture_provider_fixture(account: account)
-      policy_with_postures(account, %{"field" => "iru.agent_installed", "op" => "is", "value" => true})
+
+      policy_with_postures(account, %{
+        "field" => "iru.agent_installed",
+        "op" => "is",
+        "value" => true
+      })
 
       lv = request_delete(conn, actor, account, provider)
 
@@ -1188,6 +1208,7 @@ defmodule PortalWeb.Settings.DevicePostureTest do
                lv,
                ~s|a[href="/#{account.slug}/settings/device_posture/defender/new"]|
              )
+
       assert has_element?(lv, ~s|a[href="/#{account.slug}/settings/device_posture/santa/new"]|)
 
       assert has_element?(
@@ -1398,7 +1419,12 @@ defmodule PortalWeb.Settings.DevicePostureTest do
 
       Req.Test.stub(Portal.Santa.APIClient, fn conn ->
         conn = Plug.Conn.fetch_query_params(conn)
-        send(parent, {:santa_request, conn.request_path, Plug.Conn.get_req_header(conn, "authorization")})
+
+        send(
+          parent,
+          {:santa_request, conn.request_path, Plug.Conn.get_req_header(conn, "authorization")}
+        )
+
         Req.Test.json(conn, %{"hosts" => [], "more" => false})
       end)
 
@@ -1414,7 +1440,9 @@ defmodule PortalWeb.Settings.DevicePostureTest do
       lv |> element("#provider-verification-button") |> render_click()
 
       assert has_element?(lv, "#provider-verification-status", "Verified")
-      assert_received {:santa_request, "/workshop.v1.WorkshopService/ListHosts", ["npsws_sk_secret"]}
+
+      assert_received {:santa_request, "/workshop.v1.WorkshopService/ListHosts",
+                       ["npsws_sk_secret"]}
 
       lv |> form("#device-posture-form", provider: attrs) |> render_submit()
       assert_patch(lv, ~p"/#{account}/settings/device_posture")

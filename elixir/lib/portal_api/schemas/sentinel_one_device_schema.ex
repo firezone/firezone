@@ -161,9 +161,7 @@ defmodule PortalAPI.Schemas.SentinelOneDevice do
     #   last changed, which says nothing about the device
     # - source_created_at, source_updated_at: SentinelOne record stamps;
     #   last_active_at is the device freshness signal
-    @derive {PortalAPI.JSON.Encoder,
-             for: Portal.SentinelOne.Device,
-             internal: ~w[
+    @derive {PortalAPI.JSON.Encoder, for: Portal.SentinelOne.Device, internal: ~w[
                show_alert_icon proxy_console_address proxy_deep_visibility_address
                group_updated_at policy_updated_at source_created_at source_updated_at
              ]a}

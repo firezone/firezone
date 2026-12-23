@@ -18,10 +18,18 @@ defmodule Portal.Changes.Hooks.AuthProvidersTest do
       google_provider_fixture(account: account, workspace_domains: ["a.example", "b.example"])
 
     token =
-      client_token_fixture(%{account: account, actor: actor, auth_provider: provider.auth_provider})
+      client_token_fixture(%{
+        account: account,
+        actor: actor,
+        auth_provider: provider.auth_provider
+      })
 
     session =
-      portal_session_fixture(%{account: account, actor: actor, auth_provider: provider.auth_provider})
+      portal_session_fixture(%{
+        account: account,
+        actor: actor,
+        auth_provider: provider.auth_provider
+      })
 
     {oauth_token, _access, _refresh} =
       oauth_token_fixture(account: account, actor: admin, auth_provider: provider.auth_provider)
@@ -62,18 +70,24 @@ defmodule Portal.Changes.Hooks.AuthProvidersTest do
     assert Portal.Repo.get_by(Portal.OAuthToken, id: ctx.other_oauth_token.id)
   end
 
-  test "restricting personal accounts to domains signs out the provider's sessions", %{data: data} = ctx do
+  test "restricting personal accounts to domains signs out the provider's sessions",
+       %{data: data} = ctx do
     old = %{data | "workspace_domains" => nil} |> Map.put("is_legacy_unrestricted", false)
     assert :ok = on_update(1, old, %{old | "workspace_domains" => ["a.example"]})
 
     assert_signed_out(ctx)
   end
 
-  test "restricting unrestricted accounts signs out the provider's sessions", %{data: data} = ctx do
+  test "restricting unrestricted accounts signs out the provider's sessions",
+       %{data: data} = ctx do
     old = %{data | "workspace_domains" => nil} |> Map.put("is_legacy_unrestricted", true)
 
     assert :ok =
-             on_update(1, old, %{old | "workspace_domains" => ["a.example"], "is_legacy_unrestricted" => false})
+             on_update(1, old, %{
+               old
+               | "workspace_domains" => ["a.example"],
+                 "is_legacy_unrestricted" => false
+             })
 
     assert_signed_out(ctx)
   end
@@ -127,7 +141,10 @@ defmodule Portal.Changes.Hooks.AuthProvidersTest do
 
   test "enabling a domain keeps the provider's sessions", %{data: data} = ctx do
     assert :ok =
-             on_update(1, data, %{data | "workspace_domains" => ["a.example", "b.example", "c.example"]})
+             on_update(1, data, %{
+               data
+               | "workspace_domains" => ["a.example", "b.example", "c.example"]
+             })
 
     assert Portal.Repo.get_by(Portal.DeviceToken, id: ctx.token.id)
     assert Portal.Repo.get_by(Portal.PortalSession, id: ctx.session.id)
@@ -136,7 +153,14 @@ defmodule Portal.Changes.Hooks.AuthProvidersTest do
 
   test "other updates keep the provider's sessions", %{data: data} = ctx do
     assert :ok = on_update(1, data, Map.put(data, "name", "Renamed"))
-    email = %{"id" => data["id"], "account_id" => data["account_id"], "is_disabled" => false, "name" => "Email"}
+
+    email = %{
+      "id" => data["id"],
+      "account_id" => data["account_id"],
+      "is_disabled" => false,
+      "name" => "Email"
+    }
+
     assert :ok = on_update(1, email, %{email | "name" => "Renamed"})
 
     assert Portal.Repo.get_by(Portal.DeviceToken, id: ctx.token.id)

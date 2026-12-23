@@ -34,3 +34,7 @@ pub async fn set_autostart(enabled: bool) -> Result<()> {
 pub(crate) fn notification_app_id() -> String {
     "Firezone".to_owned()
 }
+
+pub(crate) fn is_installer_running() -> bool {
+    false
+}

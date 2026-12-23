@@ -172,7 +172,10 @@ defmodule PortalWeb.SignIn do
             type="oidc"
           >
             <:icon>
-              <Core.provider_icon provider={Core.provider_type_from_issuer(provider.issuer)} size="md" />
+              <Core.provider_icon
+                provider={Core.provider_type_from_issuer(provider.issuer)}
+                size="md"
+              />
             </:icon>
           </.auth_button>
         </div>
@@ -368,7 +371,8 @@ defmodule PortalWeb.SignIn do
       %{logo_data: data, logo_content_type: type} ->
         %{client | logo_data: data, logo_content_type: type}
 
-      nil -> client
+      nil ->
+        client
     end
   end
 

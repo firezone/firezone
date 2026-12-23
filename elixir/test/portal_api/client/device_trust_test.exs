@@ -73,7 +73,11 @@ defmodule PortalAPI.Client.DeviceTrustTest do
       assert is_binary(verified.last_attested_cert_serial)
     end
 
-    test "finds the device row another actor's connect wrote", %{account: account, pki: pki, subject: subject} do
+    test "finds the device row another actor's connect wrote", %{
+      account: account,
+      pki: pki,
+      subject: subject
+    } do
       {:ok, attested} = DeviceTrust.attest(connect_info(leaf(pki, :rsa)), subject)
 
       existing =
@@ -366,7 +370,10 @@ defmodule PortalAPI.Client.DeviceTrustTest do
       Portal.Queue.flush(:revocation_endpoint_queue)
 
       points =
-        Portal.RevocationEndpoint |> Repo.all() |> Enum.map(& &1.distribution_point) |> Enum.sort()
+        Portal.RevocationEndpoint
+        |> Repo.all()
+        |> Enum.map(& &1.distribution_point)
+        |> Enum.sort()
 
       assert "http://crl.example.test/a.crl" in points
       assert "http://crl.example.test/b.crl" in points
@@ -684,7 +691,10 @@ defmodule PortalAPI.Client.DeviceTrustTest do
     end
 
     test "rejects an oversized peer certificate", %{subject: subject} do
-      assert DeviceTrust.attest(connect_info_with_cert(:crypto.strong_rand_bytes(64_000)), subject) ==
+      assert DeviceTrust.attest(
+               connect_info_with_cert(:crypto.strong_rand_bytes(64_000)),
+               subject
+             ) ==
                {:error, :invalid_certificate}
     end
   end
@@ -694,11 +704,10 @@ defmodule PortalAPI.Client.DeviceTrustTest do
       for idtype <- ["iru-id", "kandji-id"] do
         uri = ~c"firezone://#{idtype}/5F2E7B7A-9D54-4BD2-9D4F-8F6C2A01F9D3"
 
-        assert DeviceTrust.extract_identifiers(
-                 otp(sans: [{:uniformResourceIdentifier, uri}])
-               ) == %{
-                 last_attested_mdm_device_id: "5f2e7b7a-9d54-4bd2-9d4f-8f6c2a01f9d3"
-               }
+        assert DeviceTrust.extract_identifiers(otp(sans: [{:uniformResourceIdentifier, uri}])) ==
+                 %{
+                   last_attested_mdm_device_id: "5f2e7b7a-9d54-4bd2-9d4f-8f6c2a01f9d3"
+                 }
       end
     end
 
@@ -760,7 +769,9 @@ defmodule PortalAPI.Client.DeviceTrustTest do
     test "splits comma-joined DNS SANs" do
       identifiers =
         DeviceTrust.extract_identifiers(
-          otp(sans: [{:dNSName, ~c"UDID=7a461ff9-0be2-64a9-a418-539d9a21827b,SERIAL=C02TEST12345"}])
+          otp(
+            sans: [{:dNSName, ~c"UDID=7a461ff9-0be2-64a9-a418-539d9a21827b,SERIAL=C02TEST12345"}]
+          )
         )
 
       assert identifiers == %{
@@ -795,10 +806,16 @@ defmodule PortalAPI.Client.DeviceTrustTest do
       assert DeviceTrust.normalize_identifier(:last_attested_device_serial, "c02xk1zgjgh5") ==
                "C02XK1ZGJGH5"
 
-      assert DeviceTrust.normalize_identifier(:last_attested_device_serial, "To be filled by O.E.M.") ==
+      assert DeviceTrust.normalize_identifier(
+               :last_attested_device_serial,
+               "To be filled by O.E.M."
+             ) ==
                nil
 
-      assert DeviceTrust.normalize_identifier(:last_attested_device_serial, "System Serial Number") ==
+      assert DeviceTrust.normalize_identifier(
+               :last_attested_device_serial,
+               "System Serial Number"
+             ) ==
                nil
 
       assert DeviceTrust.normalize_identifier(:last_attested_device_serial, "0000000000") == nil
@@ -878,6 +895,7 @@ defmodule PortalAPI.Client.DeviceTrustTest do
     {:ok, leaf} = Portal.Crypto.X509.decode_der_certificate(der, :otp)
     leaf |> Portal.Crypto.X509.serial_number() |> Integer.to_string(16)
   end
+
   defp start_revocation_endpoint_queue do
     start_supervised!(
       {Portal.Queue,

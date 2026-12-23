@@ -17,7 +17,11 @@ defmodule Portal.Repo.Migrations.NormalizeExternalIdentitiesTimestamps do
     execute("SET LOCAL lock_timeout TO '5s'")
 
     execute(~s|ALTER TABLE "external_identities" ALTER COLUMN "inserted_at" DROP DEFAULT|)
-    execute(~s|ALTER TABLE "external_identities" ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}|)
+
+    execute(
+      ~s|ALTER TABLE "external_identities" ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}|
+    )
+
     # Re-created so the catalog holds a native default for the new type
     # instead of one rewritten through a cast.
     execute(~s|ALTER TABLE "external_identities" ALTER COLUMN "inserted_at" SET DEFAULT now()|)

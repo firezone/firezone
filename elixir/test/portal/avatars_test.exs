@@ -50,7 +50,10 @@ defmodule Portal.AvatarsTest do
   describe "delete_account/1" do
     test "deletes every photo of the account and no other", %{account: account, store: store} do
       identity = identity_fixture(account: account, avatar_source: :picture, avatar_etag: "v1")
-      other = identity_fixture(account: account_fixture(), avatar_source: :picture, avatar_etag: "v1")
+
+      other =
+        identity_fixture(account: account_fixture(), avatar_source: :picture, avatar_etag: "v1")
+
       put_blob(store, blob_name(identity), jpeg(), modified_at: DateTime.utc_now())
       put_blob(store, blob_name(other), jpeg())
 
@@ -93,12 +96,21 @@ defmodule Portal.AvatarsTest do
       assert :ok = Avatars.Picture.enqueue(identity)
 
       assert_enqueued(worker: Avatars.Picture, args: %{identity_id: identity.id})
-      assert :ok = perform_job(Avatars.Picture, %{account_id: account.id, identity_id: identity.id})
+
+      assert :ok =
+               perform_job(Avatars.Picture, %{account_id: account.id, identity_id: identity.id})
     end
 
     test "actors and photos read as having none", %{account: account} do
       actor = actor_fixture(account: account)
-      identity = identity_fixture(account: account, actor: actor, avatar_source: :picture, avatar_etag: "sha")
+
+      identity =
+        identity_fixture(
+          account: account,
+          actor: actor,
+          avatar_source: :picture,
+          avatar_etag: "sha"
+        )
 
       assert %{avatar_identity_id: nil} = Avatars.put_actor_avatar(actor)
       assert {:error, :not_found} = Avatars.fetch(identity)
@@ -108,8 +120,21 @@ defmodule Portal.AvatarsTest do
   describe "put_actor_avatar/1" do
     test "prefers a directory photo over a newer sign-in photo", %{account: account} do
       actor = actor_fixture(account: account)
-      directory = identity_fixture(account: account, actor: actor, avatar_source: :directory, avatar_etag: "graph")
-      identity_fixture(account: account, actor: actor, avatar_source: :picture, avatar_etag: "sha")
+
+      directory =
+        identity_fixture(
+          account: account,
+          actor: actor,
+          avatar_source: :directory,
+          avatar_etag: "graph"
+        )
+
+      identity_fixture(
+        account: account,
+        actor: actor,
+        avatar_source: :picture,
+        avatar_etag: "sha"
+      )
 
       assert %{avatar_identity_id: id, avatar_etag: "graph"} = Avatars.put_actor_avatar(actor)
       assert id == directory.id

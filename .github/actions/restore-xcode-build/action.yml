@@ -47,7 +47,7 @@ runs:
     # afresh otherwise, and sources dated afresh rebuild every package target.
     - name: Restore the build products
       id: restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@v6.1.0
       with:
         path: |
           ${{ inputs.path }}/Build

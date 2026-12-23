@@ -39,7 +39,11 @@ defmodule PortalWeb.SignInChooserTest do
       assert has_element?(lv, "#{row}.group\\/row")
 
       [class] =
-        lv |> element("#{row} form") |> render() |> Floki.parse_fragment!() |> Floki.attribute("class")
+        lv
+        |> element("#{row} form")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.attribute("class")
 
       assert class =~ "absolute"
       assert class =~ "opacity-0"
@@ -54,7 +58,9 @@ defmodule PortalWeb.SignInChooserTest do
 
       {:ok, lv, _html} = live(conn, ~p"/sign_in?#{%{"as" => "client"}}")
 
-      button = "#recent-account-#{removed.id} form button[aria-label='Remove #{removed.name} from recent accounts']"
+      button =
+        "#recent-account-#{removed.id} form button[aria-label='Remove #{removed.name} from recent accounts']"
+
       assert has_element?(lv, button)
 
       # Send what the browser sends for that form: its method and action, unchanged.
@@ -84,7 +90,10 @@ defmodule PortalWeb.SignInChooserTest do
         |> put_recent_accounts([account.id])
         |> live(~p"/sign_in?#{%{"as" => "client", "state" => "abc"}}")
 
-      assert has_element?(lv, "#recent-accounts a[href='/#{account.slug}/sign_in?as=client&state=abc']")
+      assert has_element?(
+               lv,
+               "#recent-accounts a[href='/#{account.slug}/sign_in?as=client&state=abc']"
+             )
     end
 
     test "drops accounts that no longer exist from the cookie", %{conn: conn} do
@@ -129,9 +138,21 @@ defmodule PortalWeb.SignInChooserTest do
       assert has_element?(lv, "#find-account-form")
       refute html =~ "Find your organizations"
       refute has_element?(lv, "#account-slug-section.border-t")
-      assert has_element?(lv, "#account-slug-section #account-slug-prompt", "Know your sign-in URL?")
+
+      assert has_element?(
+               lv,
+               "#account-slug-section #account-slug-prompt",
+               "Know your sign-in URL?"
+             )
+
       assert has_element?(lv, "#account-slug-toggle", "Enter it instead")
-      assert has_element?(lv, "#account-slug-section #sign-up-link.mt-1 a[href='/sign_up']", "Sign up")
+
+      assert has_element?(
+               lv,
+               "#account-slug-section #sign-up-link.mt-1 a[href='/sign_up']",
+               "Sign up"
+             )
+
       assert has_element?(lv, "#account-slug-prompt + #account-slug.mb-3 + #sign-up-link")
 
       [toggle_js] =
@@ -178,7 +199,13 @@ defmodule PortalWeb.SignInChooserTest do
 
       assert has_element?(lv, "#account-slug + #client-email-section")
       assert has_element?(lv, "#client-email-prompt:not(.hidden)", "Forgot your sign-in URL?")
-      assert has_element?(lv, "#client-email-toggle[aria-controls='client-email']", "Email it to me")
+
+      assert has_element?(
+               lv,
+               "#client-email-toggle[aria-controls='client-email']",
+               "Email it to me"
+             )
+
       refute has_element?(lv, "#client-email-toggle", "Forgot your sign-in URL?")
       assert has_element?(lv, "#client-email.hidden #find-account-form")
 
@@ -199,7 +226,9 @@ defmodule PortalWeb.SignInChooserTest do
       assert has_element?(lv, "#client-email-prompt.hidden")
     end
 
-    test "emails the sign-in URLs to enter, not links, and shows the form to enter one", %{conn: conn} do
+    test "emails the sign-in URLs to enter, not links, and shows the form to enter one", %{
+      conn: conn
+    } do
       email = "client-user@example.com"
       account = account_fixture()
       actor_fixture(account: account, email: email)
@@ -209,12 +238,24 @@ defmodule PortalWeb.SignInChooserTest do
       html = lv |> form("#find-account-form", email_form: %{email: email}) |> render_submit()
 
       # The confirmation takes the email form's place; the page and its sign-in URL form stay.
-      assert has_element?(lv, "#client-email-section #client-email-sent[role='status']", "Check your inbox")
-      assert html =~ "is registered, we&#39;ve sent you your sign-in URL. Enter it above when it arrives."
+      assert has_element?(
+               lv,
+               "#client-email-section #client-email-sent[role='status']",
+               "Check your inbox"
+             )
+
+      assert html =~
+               "is registered, we&#39;ve sent you your sign-in URL. Enter it above when it arrives."
+
       assert has_element?(lv, "#client-email-sent", email)
       refute has_element?(lv, "#find-account-form")
       refute has_element?(lv, "#client-email-prompt")
-      assert has_element?(lv, "#account-slug form[action='/sign_in?as=gui-client&nonce=n&state=s']")
+
+      assert has_element?(
+               lv,
+               "#account-slug form[action='/sign_in?as=gui-client&nonce=n&state=s']"
+             )
+
       assert has_element?(lv, "h1", "Sign in")
       refute html =~ "Sign up"
 
@@ -231,7 +272,10 @@ defmodule PortalWeb.SignInChooserTest do
     test "try again brings back the email form, open", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/sign_in?as=gui-client")
 
-      lv |> form("#find-account-form", email_form: %{email: "retry-client@example.com"}) |> render_submit()
+      lv
+      |> form("#find-account-form", email_form: %{email: "retry-client@example.com"})
+      |> render_submit()
+
       assert has_element?(lv, "#client-email-sent")
 
       lv |> element("#client-email-retry") |> render_click()
@@ -245,7 +289,9 @@ defmodule PortalWeb.SignInChooserTest do
     test "leaves sign-up out of the no-accounts email", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/sign_in?as=gui-client")
 
-      lv |> form("#find-account-form", email_form: %{email: "nobody-client@example.com"}) |> render_submit()
+      lv
+      |> form("#find-account-form", email_form: %{email: "nobody-client@example.com"})
+      |> render_submit()
 
       assert_email_sent(fn sent ->
         assert sent.text_body =~ "We couldn't find any Firezone organization accounts"
@@ -304,7 +350,10 @@ defmodule PortalWeb.SignInChooserTest do
 
     test "try again goes back to the form", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/sign_in")
-      lv |> form("#find-account-form", email_form: %{email: "user@example.com"}) |> render_submit()
+
+      lv
+      |> form("#find-account-form", email_form: %{email: "user@example.com"})
+      |> render_submit()
 
       lv |> element("a", "Try again") |> render_click()
 
@@ -337,7 +386,9 @@ defmodule PortalWeb.SignInChooserTest do
     test "offers sign-up in the no-accounts email for browsers", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/sign_in")
 
-      lv |> form("#find-account-form", email_form: %{email: "nobody-browser@example.com"}) |> render_submit()
+      lv
+      |> form("#find-account-form", email_form: %{email: "nobody-browser@example.com"})
+      |> render_submit()
 
       assert_email_sent(fn sent ->
         assert sent.text_body =~ "Create an account: http://localhost:13100/sign_up"
@@ -350,7 +401,11 @@ defmodule PortalWeb.SignInChooserTest do
       conn = Plug.Test.put_peer_data(conn, %{address: unique_ip(), port: 443, ssl_cert: nil})
 
       {:ok, lv, _html} = live(conn, ~p"/sign_in")
-      lv |> form("#find-account-form", email_form: %{email: "first@example.com"}) |> render_submit()
+
+      lv
+      |> form("#find-account-form", email_form: %{email: "first@example.com"})
+      |> render_submit()
+
       assert_email_sent(to: "first@example.com")
 
       {:ok, lv, _html} = live(conn, ~p"/sign_in")
@@ -397,9 +452,14 @@ defmodule PortalWeb.SignInChooserTest do
         send(test_pid, {:cloudflare_request, URI.decode_query(body)})
 
         case result do
-          :approve -> Req.Test.json(conn, %{"success" => true})
-          :refuse -> Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
-          :down -> Plug.Conn.send_resp(conn, 503, "unavailable")
+          :approve ->
+            Req.Test.json(conn, %{"success" => true})
+
+          :refuse ->
+            Req.Test.json(conn, %{"success" => false, "error-codes" => ["invalid-input-response"]})
+
+          :down ->
+            Plug.Conn.send_resp(conn, 503, "unavailable")
         end
       end)
     end
@@ -413,7 +473,11 @@ defmodule PortalWeb.SignInChooserTest do
 
       assert html =~ ~s(id="find-account-turnstile-widget")
       assert html =~ ~s(data-sitekey="test-site-key")
-      assert has_element?(lv, "#find-account-form input[name=cf-turnstile-response][data-turnstile-token]")
+
+      assert has_element?(
+               lv,
+               "#find-account-form input[name=cf-turnstile-response][data-turnstile-token]"
+             )
     end
 
     test "renders no widget when no keys are configured", %{conn: conn} do
@@ -424,7 +488,10 @@ defmodule PortalWeb.SignInChooserTest do
       refute html =~ "turnstile"
     end
 
-    test "sends the email and gives Cloudflare the token and client IP", %{conn: conn, email: email} do
+    test "sends the email and gives Cloudflare the token and client IP", %{
+      conn: conn,
+      email: email
+    } do
       stub_turnstile(:approve)
       {:ok, lv, _html} = live(conn, ~p"/sign_in")
 
@@ -438,19 +505,30 @@ defmodule PortalWeb.SignInChooserTest do
       assert form["remoteip"] =~ ~r/^10\./
     end
 
-    test "rejects a submission without a token and never calls Cloudflare", %{conn: conn, email: email} do
+    test "rejects a submission without a token and never calls Cloudflare", %{
+      conn: conn,
+      email: email
+    } do
       stub_turnstile(:approve)
       {:ok, lv, _html} = live(conn, ~p"/sign_in")
 
       html = submit(lv, email)
 
-      assert has_element?(lv, "#turnstile-form-error", "Please complete the verification and try again.")
+      assert has_element?(
+               lv,
+               "#turnstile-form-error",
+               "Please complete the verification and try again."
+             )
+
       refute html =~ "Check your inbox"
       refute_receive {:cloudflare_request, _}
       refute_email_sent()
     end
 
-    test "rejects a token Cloudflare refuses and asks the widget for a new one", %{conn: conn, email: email} do
+    test "rejects a token Cloudflare refuses and asks the widget for a new one", %{
+      conn: conn,
+      email: email
+    } do
       stub_turnstile(:refuse)
       {:ok, lv, _html} = live(conn, ~p"/sign_in")
 
@@ -467,7 +545,12 @@ defmodule PortalWeb.SignInChooserTest do
 
       submit(lv, email, %{"cf-turnstile-response" => "good-token"})
 
-      assert has_element?(lv, "#turnstile-form-error", "We couldn't verify your request right now.")
+      assert has_element?(
+               lv,
+               "#turnstile-form-error",
+               "We couldn't verify your request right now."
+             )
+
       assert_push_event(lv, "turnstile:reset", %{})
       refute_email_sent()
     end
@@ -510,7 +593,9 @@ defmodule PortalWeb.SignInChooserTest do
 
   defp put_recent_accounts(conn, account_ids) do
     cookie_conn =
-      PortalWeb.Cookie.RecentAccounts.put(conn, %PortalWeb.Cookie.RecentAccounts{account_ids: account_ids})
+      PortalWeb.Cookie.RecentAccounts.put(conn, %PortalWeb.Cookie.RecentAccounts{
+        account_ids: account_ids
+      })
 
     %{value: signed_value} = cookie_conn.resp_cookies["recent_accounts"]
     put_req_cookie(conn, "recent_accounts", signed_value)

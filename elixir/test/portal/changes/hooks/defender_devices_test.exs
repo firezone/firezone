@@ -26,7 +26,11 @@ defmodule Portal.Changes.Hooks.DefenderDevicesTest do
 
     assert :ok == on_insert(7, wal(row))
 
-    assert_receive %Change{op: :insert, lsn: 7, struct: %Defender.Device{entra_device_id: "entra-1"}}
+    assert_receive %Change{
+      op: :insert,
+      lsn: 7,
+      struct: %Defender.Device{entra_device_id: "entra-1"}
+    }
   end
 
   test "an update is broadcast with the old and the new row", %{provider: provider} do
@@ -42,7 +46,9 @@ defmodule Portal.Changes.Hooks.DefenderDevicesTest do
     }
   end
 
-  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{provider: provider} do
+  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{
+    provider: provider
+  } do
     row = defender_device_fixture(provider: provider, health_status: "Active")
     later = DateTime.add(DateTime.utc_now(), 3600)
 
@@ -55,6 +61,11 @@ defmodule Portal.Changes.Hooks.DefenderDevicesTest do
 
     assert :ok == on_delete(11, wal(row))
 
-    assert_receive %Change{op: :delete, lsn: 11, old_struct: %Defender.Device{entra_device_id: "entra-1"}, struct: nil}
+    assert_receive %Change{
+      op: :delete,
+      lsn: 11,
+      old_struct: %Defender.Device{entra_device_id: "entra-1"},
+      struct: nil
+    }
   end
 end

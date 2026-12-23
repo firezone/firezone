@@ -47,7 +47,8 @@ defmodule Portal.Workers.SignUpReviewRequest do
   def perform(%Oban.Job{args: %{"review" => encrypted_review, "approver" => approver}}) do
     with true <- approver in approvers(),
          {:ok, review} <- SignUpReview.decrypt_review(encrypted_review) do
-      url = ops_url("/sign_up_review", token: SignUpReview.approval_token(encrypted_review, approver))
+      url =
+        ops_url("/sign_up_review", token: SignUpReview.approval_token(encrypted_review, approver))
 
       review
       |> Mailer.InternalEmail.sign_up_approval_request_email(approver, url)

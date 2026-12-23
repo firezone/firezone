@@ -14,7 +14,12 @@ defmodule PortalAPI.PolicyController do
   operation :index,
     summary: "List Policies",
     parameters: [
-      limit: [in: :query, description: "Limit Policies returned", schema: PortalAPI.Pagination.limit_schema(), example: 10],
+      limit: [
+        in: :query,
+        description: "Limit Policies returned",
+        schema: PortalAPI.Pagination.limit_schema(),
+        example: 10
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string],
       group_id: [in: :query, description: "Filter to Policies granting this Group", type: :string],
       resource_id: [
@@ -239,7 +244,8 @@ defmodule PortalAPI.PolicyController do
     end
   end
 
-  defp validate_conditions(%{"conditions" => conditions}, subject) when conditions not in [nil, []] do
+  defp validate_conditions(%{"conditions" => conditions}, subject)
+       when conditions not in [nil, []] do
     if Portal.Account.policy_conditions_enabled?(subject.account) do
       :ok
     else
@@ -385,7 +391,10 @@ defmodule PortalAPI.PolicyController do
     # so we only do the request-specific casting here.
     defp create_changeset(attrs, %Authentication.Subject{} = subject) do
       %Policy{}
-      |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids is_disabled postures]a)
+      |> cast(
+        attrs,
+        ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids is_disabled postures]a
+      )
       |> put_change(:account_id, subject.account.id)
       |> Policy.put_device_trust_from_alias(attrs)
       |> validate_required(~w[group_id resource_id]a)
@@ -394,7 +403,10 @@ defmodule PortalAPI.PolicyController do
 
     defp changeset(%Policy{} = policy, attrs) do
       policy
-      |> cast(attrs, ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids is_disabled postures]a)
+      |> cast(
+        attrs,
+        ~w[description group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids is_disabled postures]a
+      )
       |> Policy.put_device_trust_from_alias(attrs)
       |> validate_required(~w[group_id resource_id]a)
       |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)

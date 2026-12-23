@@ -50,14 +50,14 @@ jobs:
           - direct
           - relayed
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-docker
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: $/.github/actions/setup-docker
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: images-perf
       - name: Load pre-pulled images
         run: zstd -dc --long=30 images.tar.zst | docker load
-      - uses: ./.github/actions/setup-scripts
+      - uses: $/.github/actions/setup-scripts
       - name: Seed database
         run: docker compose run --pull never elixir /bin/sh -c 'mix ecto.migrate && mix ecto.seed'
       - name: Tune Linux kernel
@@ -89,12 +89,12 @@ jobs:
           TEST_NAME: ${{ matrix.flavour }}-${{ matrix.test }}
         run: ./scripts/tests/perf/${{ matrix.test }}.sh
       - name: "Save performance test results: ${{ matrix.flavour }}-${{ matrix.test }}"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           overwrite: true
           name: ${{ matrix.flavour }}-${{ matrix.test }}-${{ github.sha }}-perf-results
           path: ./${{ matrix.flavour }}-${{ matrix.test }}.bmf.json
-      - uses: ./.github/actions/show-compose-logs
+      - uses: $/.github/actions/show-compose-logs
         if: "!cancelled()"
         with:
           services: primary-client relay-1 relay-2 gateway portal iperf3 secnetperf portal-router primary-client-router gateway-router relay-1-router relay-2-router
@@ -134,10 +134,10 @@ jobs:
       id-token: write # OIDC auth
       checks: write # Bencher check annotations
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: bencherdev/bencher@ee597380226aee1d6a6e09646842ccbe3921878a # v0.6.18
+      - uses: actions/checkout@v7.0.1
+      - uses: bencherdev/bencher@v0.6.18
       - name: Download performance test results
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: "*-${{ github.sha }}-perf-results"
           merge-multiple: true

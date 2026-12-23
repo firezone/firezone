@@ -321,6 +321,14 @@ pluginkit -a <path>
 pluginkit -r <path>
 ```
 
+### iCloud Private Relay is unavailable while connected
+
+connlib answers Apple's Private Relay canary domains (`mask.icloud.com` and
+`mask-h2.icloud.com`) with NXDOMAIN, which turns Private Relay off for as long
+as the tunnel is up. Otherwise, Safari would resolve names through Apple's
+relays, and DNS resources would not be routed through Firezone. See
+[Prepare your network for iCloud Private Relay](https://developer.apple.com/support/prepare-your-network-for-icloud-private-relay).
+
 ## Cleaning up
 
 Occasionally you might encounter strange issues where it seems like the

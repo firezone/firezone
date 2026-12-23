@@ -389,7 +389,13 @@ defmodule Portal.VersionTest do
 
     test "falls back to the legacy range when the meta has none" do
       assert proto_range_from_meta(%{type: :gateway, version: "1.5.0"}) == %{min: 4, max: 6}
-      assert proto_range_from_meta(%{type: :client, version: "1.5.0", proto_min: nil, proto_max: nil}) ==
+
+      assert proto_range_from_meta(%{
+               type: :client,
+               version: "1.5.0",
+               proto_min: nil,
+               proto_max: nil
+             }) ==
                %{min: 5, max: 5}
     end
   end
@@ -410,7 +416,8 @@ defmodule Portal.VersionTest do
           Version.match?(gateway, ">= 1.#{client_minor - 1}.0") and
             Version.match?(gateway, "< 1.#{client_minor + 2}.0")
 
-        new = compatible?(legacy_proto_range(:client, client), legacy_proto_range(:gateway, gateway))
+        new =
+          compatible?(legacy_proto_range(:client, client), legacy_proto_range(:gateway, gateway))
 
         assert old == new, "client #{client} and gateway #{gateway}"
       end
@@ -418,7 +425,12 @@ defmodule Portal.VersionTest do
 
     test "agrees with the old rule for every legacy client pair" do
       for a <- 0..12, b <- 0..12 do
-        new = compatible?(legacy_proto_range(:client, "1.#{a}.0"), legacy_proto_range(:client, "1.#{b}.4"))
+        new =
+          compatible?(
+            legacy_proto_range(:client, "1.#{a}.0"),
+            legacy_proto_range(:client, "1.#{b}.4")
+          )
+
         assert new == (a == b), "clients 1.#{a} and 1.#{b}"
       end
     end

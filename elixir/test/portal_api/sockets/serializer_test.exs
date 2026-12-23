@@ -23,7 +23,13 @@ defmodule PortalAPI.Sockets.SerializerTest do
 
   test "encodes other messages like the V1 serializer" do
     message = %Message{topic: "gateway", event: "init", payload: %{"a" => 1}}
-    reply = %Reply{topic: "gateway", ref: "2", status: :error, payload: %{reason: "unmatched topic"}}
+
+    reply = %Reply{
+      topic: "gateway",
+      ref: "2",
+      status: :error,
+      payload: %{reason: "unmatched topic"}
+    }
 
     assert Serializer.encode!(message) == Phoenix.Socket.V1.JSONSerializer.encode!(message)
     assert Serializer.encode!(reply) == Phoenix.Socket.V1.JSONSerializer.encode!(reply)

@@ -12,6 +12,7 @@ members = [
     "libs/anyhow-ext",
     "libs/async-runtime",
     "libs/atomicfs",
+    "libs/auto-upgrade",
     "libs/backoff",
     "libs/bin-shared",
     "libs/client-shared",
@@ -103,6 +104,7 @@ arboard = { version = "3.6.1", default-features = false }
 async-runtime = { path = "libs/async-runtime" }
 async-trait = "0.1.89"
 atomicfs = { path = "libs/atomicfs" }
+auto-upgrade = { path = "libs/auto-upgrade" }
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8.8", default-features = false }
 aya = "0.16.0"
@@ -177,7 +179,7 @@ ip_network_table = { version = "0.2.0", default-features = false }
 is = "0.12.0"
 itertools = "0.15.0"
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }
-jsonschema = { version = "0.63.2", default-features = false }
+jsonschema = { version = "0.64.1", default-features = false }
 keyring-core = "1.0.0"
 known-dirs = { path = "libs/known-dirs" }
 known-folders = "1.4.2"
@@ -193,7 +195,7 @@ mach2 = "0.8.0"
 managed-certificate-claims = { path = "libs/managed-certificate-claims" }
 managed-certificate-claims-ffi = { path = "libs/managed-certificate-claims-ffi" }
 memchr = "2.7.4"
-mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.1" }
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2" }
 mio = "1.2.1"
 moka = "0.12.15"
 native-dialog = "0.9.0"
@@ -271,12 +273,12 @@ subprocess = "1.1.0"
 subtle = "2.5.0"
 supports-color = "3.0.2"
 syn = "3.0.0"
-tauri = "2.12.0"
-tauri-build = { version = "2.7.0", default-features = false }
-tauri-plugin-opener = "2.7.0"
-tauri-runtime = "2.12.0"
+tauri = "2.13.0"
+tauri-build = { version = "2.8.0", default-features = false }
+tauri-plugin-opener = "2.7.3"
+tauri-runtime = "2.13.0"
 tauri-specta = "=2.0.0-rc.21"
-tauri-utils = { version = "2.10.0", default-features = false }
+tauri-utils = { version = "2.11.0", default-features = false }
 telemetry = { path = "libs/telemetry" }
 tempfile = "3.26.0"
 test-case = "3.3.1"

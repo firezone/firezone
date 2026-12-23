@@ -13,7 +13,9 @@ defmodule Portal.Repo.Migrations.DeleteP256DeviceCertificateAuthorities do
       AND position(#{@p256_curve_oid} IN ca.certificate) > 0
     """)
 
-    execute("DELETE FROM device_certificate_authorities WHERE position(#{@p256_curve_oid} IN certificate) > 0")
+    execute(
+      "DELETE FROM device_certificate_authorities WHERE position(#{@p256_curve_oid} IN certificate) > 0"
+    )
   end
 
   def down, do: :ok

@@ -12,7 +12,7 @@ defmodule Portal.Policies.Postures.Evaluator do
   holding, which the caller folds into the authorization's expiry.
   """
 
-  alias Portal.{ComponentVersions, Device}
+  alias Portal.{ComponentReleases, Device}
   alias Portal.Policies.Postures
   alias Portal.Policies.Postures.{And, Fields, Leaf, Not, Or}
 
@@ -53,7 +53,9 @@ defmodule Portal.Policies.Postures.Evaluator do
 
   defp prune(%Leaf{provider: provider, field: field} = leaf, platform, posture) do
     field_platforms = Fields.platforms(provider, field)
-    matched? = Map.get(posture, provider, []) != [] and field_platforms == Fields.platforms(provider)
+
+    matched? =
+      Map.get(posture, provider, []) != [] and field_platforms == Fields.platforms(provider)
 
     if platform in field_platforms or matched? do
       leaf
@@ -62,8 +64,11 @@ defmodule Portal.Policies.Postures.Evaluator do
     end
   end
 
-  defp prune(%And{nodes: nodes}, platform, posture), do: prune_nodes(nodes, platform, posture, &%And{nodes: &1})
-  defp prune(%Or{nodes: nodes}, platform, posture), do: prune_nodes(nodes, platform, posture, &%Or{nodes: &1})
+  defp prune(%And{nodes: nodes}, platform, posture),
+    do: prune_nodes(nodes, platform, posture, &%And{nodes: &1})
+
+  defp prune(%Or{nodes: nodes}, platform, posture),
+    do: prune_nodes(nodes, platform, posture, &%Or{nodes: &1})
 
   defp prune(%Not{node: node}, platform, posture) do
     case prune(node, platform, posture) do
@@ -119,7 +124,7 @@ defmodule Portal.Policies.Postures.Evaluator do
 
   defp evaluate_node(%Leaf{provider: :firezone} = leaf, device, now) do
     leaf
-    |> resolve_macro(device)
+    |> resolve_macro(device, now)
     |> evaluate_leaf(field_value(leaf.field, device, device), now)
   end
 
@@ -173,15 +178,18 @@ defmodule Portal.Policies.Postures.Evaluator do
   defp earliest(other, nil), do: other
   defp earliest(left, right), do: Enum.min([left, right], DateTime)
 
-  defp resolve_macro(%Leaf{parsed: :latest} = leaf, %Device{type: :gateway}) do
-    %{leaf | parsed: Postures.parse_version(ComponentVersions.gateway_version())}
+  defp resolve_macro(%Leaf{parsed: {:latest, days}} = leaf, device, now) do
+    released_before = DateTime.add(now, -days, :day)
+    %{leaf | parsed: Postures.parse_version(latest_version(device, released_before))}
   end
 
-  defp resolve_macro(%Leaf{parsed: :latest} = leaf, device) do
-    %{leaf | parsed: Postures.parse_version(ComponentVersions.client_version(device))}
-  end
+  defp resolve_macro(leaf, _device, _now), do: leaf
 
-  defp resolve_macro(leaf, _device), do: leaf
+  defp latest_version(%Device{type: :gateway}, released_before),
+    do: ComponentReleases.component_version(:gateway, released_before)
+
+  defp latest_version(device, released_before),
+    do: ComponentReleases.client_version(device, released_before)
 
   defp field_value(:enrolled, row, _device), do: not is_nil(row)
   defp field_value(:os_up_to_date, nil, _device), do: nil
@@ -255,14 +263,16 @@ defmodule Portal.Policies.Postures.Evaluator do
     end
   end
 
-  defp compare(:datetime, op, %DateTime{} = value, parsed, now), do: compare_moment(op, value, parsed, now)
+  defp compare(:datetime, op, %DateTime{} = value, parsed, now),
+    do: compare_moment(op, value, parsed, now)
 
   # A date column is the start of that day.
   defp compare(:datetime, op, %Date{} = value, parsed, now) do
     compare_moment(op, DateTime.new!(value, ~T[00:00:00]), parsed, now)
   end
 
-  defp compare(type, op, %Postgrex.INET{} = value, cidrs, _now) when type in [:ip, :ipv4, :ipv6] do
+  defp compare(type, op, %Postgrex.INET{} = value, cidrs, _now)
+       when type in [:ip, :ipv4, :ipv6] do
     address = %Postgrex.INET{address: value.address, netmask: nil}
     inside? = Enum.any?(cidrs, &Portal.Types.CIDR.contains?(&1, address))
 

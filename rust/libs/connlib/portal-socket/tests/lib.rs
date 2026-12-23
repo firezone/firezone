@@ -45,10 +45,6 @@ async fn sends_messages_without_joining() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::result_large_err,
-    reason = "The header callback of `accept_hdr_async` returns tungstenite's response type"
-)]
 async fn sends_secret_headers_with_the_upgrade_request() {
     let _guard = logging::test("debug,wire::api=trace");
 

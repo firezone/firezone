@@ -247,8 +247,12 @@ defmodule PortalWeb.Resources.Components do
         label="Group"
         placeholder="Select Group"
         field={@form[:group_id]}
-        fetch_option_callback={&PortalWeb.Policies.Components.Database.fetch_group_option(&1, @subject)}
-        list_options_callback={&PortalWeb.Policies.Components.Database.list_group_options(&1, @subject)}
+        fetch_option_callback={
+          &PortalWeb.Policies.Components.Database.fetch_group_option(&1, @subject)
+        }
+        list_options_callback={
+          &PortalWeb.Policies.Components.Database.list_group_options(&1, @subject)
+        }
         value={@group_id}
         required
       >
@@ -296,7 +300,10 @@ defmodule PortalWeb.Resources.Components do
   slot :inner_block, required: true
 
   defp pool_members_choice(assigns) do
-    assigns = assign(assigns, id: "resource-form-members--#{String.replace(to_string(assigns.value), "_", "-")}")
+    assigns =
+      assign(assigns,
+        id: "resource-form-members--#{String.replace(to_string(assigns.value), "_", "-")}"
+      )
 
     ~H"""
     <li>
@@ -397,8 +404,11 @@ defmodule PortalWeb.Resources.Components do
   def lists_devices?(%{type: :device_pool} = resource), do: pool_kind(resource) == :listed
   def lists_devices?(_resource), do: false
 
-  defp pool_kind(%{type: :device_pool, device_membership_criteria: %Portal.Resource.DeviceMembershipCriteria{} = criteria}),
-    do: Portal.Resource.DeviceMembershipCriteria.kind(criteria)
+  defp pool_kind(%{
+         type: :device_pool,
+         device_membership_criteria: %Portal.Resource.DeviceMembershipCriteria{} = criteria
+       }),
+       do: Portal.Resource.DeviceMembershipCriteria.kind(criteria)
 
   defp pool_kind(_resource), do: :listed
 
@@ -540,8 +550,7 @@ defmodule PortalWeb.Resources.Components do
             if(
               "#{@form[:ip_stack].value}" == "" or "#{@form[:ip_stack].value}" == "dual",
               do: "bg-brand text-white",
-              else:
-                "bg-surface text-body hover:text-heading"
+              else: "bg-surface text-body hover:text-heading"
             )
           ]}
         >
@@ -554,8 +563,7 @@ defmodule PortalWeb.Resources.Components do
             if(
               "#{@form[:ip_stack].value}" == "ipv4_only",
               do: "bg-brand text-white",
-              else:
-                "bg-surface text-body hover:text-heading"
+              else: "bg-surface text-body hover:text-heading"
             )
           ]}
         >
@@ -568,8 +576,7 @@ defmodule PortalWeb.Resources.Components do
             if(
               "#{@form[:ip_stack].value}" == "ipv6_only",
               do: "bg-brand text-white",
-              else:
-                "bg-surface text-body hover:text-heading"
+              else: "bg-surface text-body hover:text-heading"
             )
           ]}
         >
@@ -613,8 +620,7 @@ defmodule PortalWeb.Resources.Components do
             size="xs"
             icon="ri-add-line"
           >
-             Add protocol
-            <Core.icon name="ri-arrow-down-s-line" class="w-3 h-3" />
+            Add protocol <Core.icon name="ri-arrow-down-s-line" class="w-3 h-3" />
           </Form.button>
           <div
             :if={@filters_dropdown_open}
@@ -753,7 +759,10 @@ defmodule PortalWeb.Resources.Components do
   attr :device_search_recently_seen, :boolean, default: false
   attr :device_search_loading, :boolean, default: false
   attr :unavailable, :map, default: %{}, doc: "Why a listed device cannot be picked, by device id"
-  attr :notes, :map, default: %{}, doc: "A warning shown on a listed device that can still be picked, by device id"
+
+  attr :notes, :map,
+    default: %{},
+    doc: "A warning shown on a listed device that can still be picked, by device id"
 
   def device_picker(assigns) do
     ~H"""
@@ -821,7 +830,10 @@ defmodule PortalWeb.Resources.Components do
             <p class="font-medium">Search results</p>
             <p
               :if={@device_search_loading && @device_search_results}
-              id="device-search-loading" role="status" class="flex items-center gap-1">
+              id="device-search-loading"
+              role="status"
+              class="flex items-center gap-1"
+            >
               <Core.icon name="ri-loader-4-line" class="w-3 h-3 animate-spin" /> Searching…
             </p>
           </div>
@@ -863,7 +875,10 @@ defmodule PortalWeb.Resources.Components do
             <% end %>
           </div>
           <.device_search_pager
-            :if={@device_search_results && @device_search_results.total > @device_search_results.page_size}
+            :if={
+              @device_search_results &&
+                @device_search_results.total > @device_search_results.page_size
+            }
             results={@device_search_results}
           />
         </div>
@@ -888,11 +903,15 @@ defmodule PortalWeb.Resources.Components do
         "inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded-full border transition-colors",
         if(@active,
           do: "border-brand bg-brand-muted text-brand",
-          else: "border-dashed border-border-strong bg-transparent text-subtle hover:text-heading hover:border-border-emphasis"
+          else:
+            "border-dashed border-border-strong bg-transparent text-subtle hover:text-heading hover:border-border-emphasis"
         )
       ]}
     >
-      <Core.icon name={if @active, do: "ri-checkbox-fill", else: "ri-checkbox-blank-line"} class="w-3 h-3" />
+      <Core.icon
+        name={if @active, do: "ri-checkbox-fill", else: "ri-checkbox-blank-line"}
+        class="w-3 h-3"
+      />
       {@label}
     </button>
     """
@@ -970,7 +989,10 @@ defmodule PortalWeb.Resources.Components do
         if(@device.online?, do: "bg-success", else: "bg-neutral-status")
       ]} />
       <div class="flex-1 min-w-0">
-        <p class={["text-xs font-medium truncate", if(@selected, do: "text-brand", else: "text-heading")]}>
+        <p class={[
+          "text-xs font-medium truncate",
+          if(@selected, do: "text-brand", else: "text-heading")
+        ]}>
           {@device.name}
         </p>
         <p :if={device_owner(@device)} class="text-[10px] text-subtle truncate">
@@ -1012,8 +1034,12 @@ defmodule PortalWeb.Resources.Components do
   end
 
   defp device_chip_class(true, _unavailable), do: "border-brand bg-brand-muted"
-  defp device_chip_class(false, nil), do: "border-border bg-raised hover:border-border-emphasis hover:bg-surface"
-  defp device_chip_class(false, _unavailable), do: "border-border bg-raised opacity-60 cursor-not-allowed"
+
+  defp device_chip_class(false, nil),
+    do: "border-border bg-raised hover:border-border-emphasis hover:bg-surface"
+
+  defp device_chip_class(false, _unavailable),
+    do: "border-border bg-raised opacity-60 cursor-not-allowed"
 
   defp device_owner(%{actor: %Portal.Actor{} = actor}), do: actor.email || actor.name
   defp device_owner(_device), do: nil
@@ -1539,7 +1565,11 @@ defmodule PortalWeb.Resources.Components do
                 row.policy_is_disabled && "opacity-50 hover:opacity-75"
               ]}
             >
-              <Core.provider_icon provider={Core.provider_type_from_group(row)} size="sm" variant="circle" />
+              <Core.provider_icon
+                provider={Core.provider_type_from_group(row)}
+                size="sm"
+                variant="circle"
+              />
               <div class="flex-1 min-w-0 flex items-center gap-2">
                 <p class="text-sm font-medium text-heading group-hover/item:text-brand transition-colors truncate">
                   {row.group.name}
@@ -1580,7 +1610,8 @@ defmodule PortalWeb.Resources.Components do
                   phx-value-group_id={row.group.id}
                   class="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-body hover:text-heading hover:bg-raised transition-colors"
                 >
-                  <Core.icon name="ri-pause-circle-line" class="w-3.5 h-3.5 shrink-0" /> Disable Access
+                  <Core.icon name="ri-pause-circle-line" class="w-3.5 h-3.5 shrink-0" />
+                  Disable Access
                 </button>
                 <button
                   :if={row.policy_is_disabled}
@@ -1723,7 +1754,11 @@ defmodule PortalWeb.Resources.Components do
                       phx-value-group_id={row.group.id}
                       class="flex items-center gap-2 px-2 py-1.5 w-full rounded text-left transition-colors hover:bg-surface cursor-pointer"
                     >
-                      <Core.provider_icon provider={Core.provider_type_from_group(row)} size="xs" variant="circle" />
+                      <Core.provider_icon
+                        provider={Core.provider_type_from_group(row)}
+                        size="xs"
+                        variant="circle"
+                      />
                       <span class="text-xs text-heading truncate">
                         {row.group.name}
                       </span>
@@ -1760,7 +1795,11 @@ defmodule PortalWeb.Resources.Components do
                       phx-value-group_id={row.group.id}
                       class="flex items-center gap-2 px-2 py-1.5 w-full rounded text-left hover:bg-surface transition-colors cursor-pointer group"
                     >
-                      <Core.provider_icon provider={Core.provider_type_from_group(row)} size="xs" variant="circle" />
+                      <Core.provider_icon
+                        provider={Core.provider_type_from_group(row)}
+                        size="xs"
+                        variant="circle"
+                      />
                       <span class="flex-1 text-xs text-heading truncate">
                         {row.group.name}
                       </span>
@@ -1786,7 +1825,11 @@ defmodule PortalWeb.Resources.Components do
               internet_resource?={@resource.type == :internet}
             />
           </div>
-          <PostureComponents.policy_restrictions id="resource-grant-postures" account={@account} state={@postures}>
+          <PostureComponents.policy_restrictions
+            id="resource-grant-postures"
+            account={@account}
+            state={@postures}
+          >
             <div class="border-t border-border pt-4">
               <div class="flex items-center justify-between mb-3">
                 <h4 class="text-[10px] font-semibold tracking-widest uppercase text-subtle">
@@ -1813,7 +1856,10 @@ defmodule PortalWeb.Resources.Components do
                     <div class="fixed inset-0 z-10" phx-click="toggle_conditions_dropdown"></div>
                     <div class="absolute right-0 top-full mt-1 z-20 min-w-44 rounded-lg border border-border-strong bg-elevated shadow-lg py-1 overflow-hidden">
                       <button
-                        :for={type <- PolicyComponents.available_conditions(@resource) -- @active_conditions}
+                        :for={
+                          type <-
+                            PolicyComponents.available_conditions(@resource) -- @active_conditions
+                        }
                         type="button"
                         phx-click="add_condition"
                         phx-value-type={type}
@@ -1867,7 +1913,9 @@ defmodule PortalWeb.Resources.Components do
         <Form.panel_footer_button
           type="submit"
           style="primary"
-          disabled={PortalWeb.Policies.Postures.blocked?(@postures) or @grant_selected_group_ids == []}
+          disabled={
+            PortalWeb.Policies.Postures.blocked?(@postures) or @grant_selected_group_ids == []
+          }
         >
           Grant access
         </Form.panel_footer_button>
@@ -2129,10 +2177,8 @@ defmodule PortalWeb.Resources.Components do
                   :if={resource_online?(@resource, @online_site_ids)}
                   class="relative flex items-center justify-center w-1.5 h-1.5"
                 >
-                  <span class="absolute inline-flex rounded-full opacity-60 animate-ping w-1.5 h-1.5 bg-success">
-                  </span>
-                  <span class="relative inline-flex rounded-full w-1.5 h-1.5 bg-success">
-                  </span>
+                  <span class="absolute inline-flex rounded-full opacity-60 animate-ping w-1.5 h-1.5 bg-success"></span>
+                  <span class="relative inline-flex rounded-full w-1.5 h-1.5 bg-success"></span>
                 </span>
               </dd>
             <% else %>
@@ -2246,7 +2292,8 @@ defmodule PortalWeb.Resources.Components do
   end
 
   def resource_status_badge(assigns) do
-    assigns = assign(assigns, :online?, resource_online?(assigns.resource, assigns.online_site_ids))
+    assigns =
+      assign(assigns, :online?, resource_online?(assigns.resource, assigns.online_site_ids))
 
     ~H"""
     <Core.status_badge style={if @online?, do: :success, else: :neutral}>
@@ -2326,7 +2373,8 @@ defmodule PortalWeb.Resources.Components do
           |> Portal.Presence.Devices.preload_presence()
           |> hd()
 
-        other -> other
+        other ->
+          other
       end
     end
 
@@ -2346,7 +2394,12 @@ defmodule PortalWeb.Resources.Components do
             total: non_neg_integer()
           }
 
-    @spec search_devices(String.t() | nil, Portal.Authentication.Subject.t(), [Device.t()], device_search_opts()) ::
+    @spec search_devices(
+            String.t() | nil,
+            Portal.Authentication.Subject.t(),
+            [Device.t()],
+            device_search_opts()
+          ) ::
             device_search_page() | nil
     def search_devices(search_term, subject, selected_devices, opts \\ []) do
       online_only? = Keyword.get(opts, :online_only, false)
@@ -2365,10 +2418,18 @@ defmodule PortalWeb.Resources.Components do
           |> filter_online_only(online_only?, online_ids)
           |> filter_recently_seen(recently_seen?, online_ids)
 
-        {devices, page, total} = fetch_device_search_page(query, subject, Keyword.get(opts, :page, 1), online_ids)
+        {devices, page, total} =
+          fetch_device_search_page(query, subject, Keyword.get(opts, :page, 1), online_ids)
+
         {devices, reserve} = Enum.split(devices, @device_search_page_size)
 
-        %{devices: devices, reserve: reserve, page: page, page_size: @device_search_page_size, total: total}
+        %{
+          devices: devices,
+          reserve: reserve,
+          page: page,
+          page_size: @device_search_page_size,
+          total: total
+        }
       end
     end
 

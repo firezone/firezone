@@ -124,7 +124,6 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
       |> Safe.all()
       |> Map.new()
     end
-
   end
 
   def mount(_params, _session, socket) do
@@ -169,7 +168,8 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
   def handle_params(%{"id" => id}, _uri, %{assigns: %{live_action: :edit}} = socket) do
     case Database.get_trust_anchor!(id, socket.assigns.subject) do
       %TrustAnchor{system: true} ->
-        {:noreply, push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/trust_anchors/#{id}")}
+        {:noreply,
+         push_patch(socket, to: ~p"/#{socket.assigns.account}/settings/trust_anchors/#{id}")}
 
       trust_anchor ->
         edit_trust_anchor(socket, trust_anchor)
@@ -285,7 +285,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
         </div>
       </div>
 
-    <!-- Show Panel (:show) -->
+      <!-- Show Panel (:show) -->
       <div
         id="trust-anchor-show-panel"
         class={[
@@ -307,7 +307,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
         />
       </div>
 
-    <!-- Creation Panel (:new) -->
+      <!-- Creation Panel (:new) -->
       <div
         id="trust-anchor-new-panel"
         class={[
@@ -352,7 +352,7 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
         </div>
       </div>
 
-    <!-- Edit Panel (:edit) -->
+      <!-- Edit Panel (:edit) -->
       <div
         id="trust-anchor-edit-panel"
         class={[
@@ -464,7 +464,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
       <td class="px-6 py-3">
         <div class="flex items-center gap-1.5 min-w-0">
           <div class="text-sm font-medium text-heading truncate">{@trust_anchor.name}</div>
-          <Core.badge :if={@trust_anchor.system} type="neutral" size="xs" class="shrink-0">System</Core.badge>
+          <Core.badge :if={@trust_anchor.system} type="neutral" size="xs" class="shrink-0">
+            System
+          </Core.badge>
           <.revocation_warning_icon :if={not @trust_anchor.system} health={@health} />
         </div>
         <div :if={@trust_anchor.system} class="text-xs text-subtle truncate">
@@ -677,7 +679,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
             </div>
             <div>
               <dt class="text-[10px] text-subtle mb-0.5">Certificates</dt>
-              <dd class="text-xs text-body font-medium">{cert_count_label(@trust_anchor.certificates)}</dd>
+              <dd class="text-xs text-body font-medium">
+                {cert_count_label(@trust_anchor.certificates)}
+              </dd>
             </div>
           </dl>
         </section>
@@ -1063,8 +1067,13 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     {:noreply, assign(socket, confirm_delete?: false)}
   end
 
-  def handle_event("delete_trust_anchor", _params, %{assigns: %{selected_trust_anchor: %TrustAnchor{system: true}}} = socket) do
-    {:noreply, put_flash(socket, :error, "Firezone manages this trust anchor, so it can't be deleted.")}
+  def handle_event(
+        "delete_trust_anchor",
+        _params,
+        %{assigns: %{selected_trust_anchor: %TrustAnchor{system: true}}} = socket
+      ) do
+    {:noreply,
+     put_flash(socket, :error, "Firezone manages this trust anchor, so it can't be deleted.")}
   end
 
   def handle_event("delete_trust_anchor", _params, socket) do
@@ -1268,9 +1277,14 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
     entries = Enum.reject(entries, &is_nil/1)
 
     cond do
-      Enum.any?(entries, & &1.disabled) -> Enum.find(entries, & &1.disabled) |> Map.put(:state, :disabled)
-      Enum.any?(entries, & &1.errored) -> Enum.find(entries, & &1.errored) |> Map.put(:state, :errored)
-      true -> nil
+      Enum.any?(entries, & &1.disabled) ->
+        Enum.find(entries, & &1.disabled) |> Map.put(:state, :disabled)
+
+      Enum.any?(entries, & &1.errored) ->
+        Enum.find(entries, & &1.errored) |> Map.put(:state, :errored)
+
+      true ->
+        nil
     end
   end
 
@@ -1466,7 +1480,10 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
       {"Valid From", Map.get(detail, :not_before)},
       {"Expires", Map.get(detail, :not_after)},
       {"Public Key",
-       format_public_key(Map.get(detail, :public_key_algorithm), Map.get(detail, :public_key_size))},
+       format_public_key(
+         Map.get(detail, :public_key_algorithm),
+         Map.get(detail, :public_key_size)
+       )},
       {"Signature Algorithm", Map.get(detail, :signature_algorithm)},
       {"Basic Constraints", detail |> Map.get(:basic_constraints) |> format_basic_constraints()},
       {"Key Usage", detail |> Map.get(:key_usages, []) |> format_list()},
@@ -1546,8 +1563,9 @@ defmodule PortalWeb.Settings.TrustAnchors.Index do
 
   defp upload_error_to_string(_reason), do: "Could not upload file."
 
-  defp stale_event?(event, %{selected_trust_anchor: nil}) when event in @selected_trust_anchor_events,
-    do: true
+  defp stale_event?(event, %{selected_trust_anchor: nil})
+       when event in @selected_trust_anchor_events,
+       do: true
 
   defp stale_event?(_event, _assigns), do: false
 

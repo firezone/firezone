@@ -25,7 +25,13 @@ defmodule Portal.Workers.DeleteExpiredPolicyAuthorizationsTest do
 
   test "deletes expired policy authorizations" do
     account = account_fixture()
-    expired = policy_authorization_fixture(account: account, expires_at: DateTime.add(DateTime.utc_now(), -1))
+
+    expired =
+      policy_authorization_fixture(
+        account: account,
+        expires_at: DateTime.add(DateTime.utc_now(), -1)
+      )
+
     active = policy_authorization_fixture(account: account)
 
     perform()

@@ -46,7 +46,8 @@ defmodule Portal.GatewayTest do
         )
         |> Device.changeset()
 
-      assert %{identifier_for_vendor: ["should be at most 255 character(s)"]} = errors_on(changeset)
+      assert %{identifier_for_vendor: ["should be at most 255 character(s)"]} =
+               errors_on(changeset)
     end
 
     test "cannot be verified" do
@@ -117,7 +118,10 @@ defmodule Portal.GatewayTest do
       assert %{key_hash: ["has already been taken"]} = errors_on(changeset)
 
       assert {:ok, _gateway} =
-               gateway_fixture() |> change(key_hash: key_hash) |> Device.changeset() |> Repo.update()
+               gateway_fixture()
+               |> change(key_hash: key_hash)
+               |> Device.changeset()
+               |> Repo.update()
     end
   end
 

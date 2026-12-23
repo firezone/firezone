@@ -68,12 +68,18 @@ defmodule PortalWeb.PoliciesTest do
       end
     end
 
-    test "loads the table only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the table only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       policy_fixture(account: account)
 
       conn = authorize_conn(conn, actor)
 
-      static = conn |> get(~p"/#{account}/policies") |> html_response(200) |> Floki.parse_document!()
+      static =
+        conn |> get(~p"/#{account}/policies") |> html_response(200) |> Floki.parse_document!()
+
       assert [_] = Floki.find(static, "#policies-skeleton")
       assert Floki.find(static, "#policies-rows tr") == []
 
@@ -184,7 +190,10 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "Upgrade your plan to unlock policy conditions and device posture checks."
       assert length(Floki.find(Floki.parse_fragment!(html), "[data-locked-section]")) == 1
       assert [_, _] = String.split(html, "Upgrade to Unlock")
-      assert :binary.match(html, "Flow log reporting") < :binary.match(html, "data-locked-section")
+
+      assert :binary.match(html, "Flow log reporting") <
+               :binary.match(html, "data-locked-section")
+
       assert html =~ "Upgrade to Unlock"
       assert html =~ ~s(href="/#{account.slug}/settings/account")
       assert html =~ ~s(data-locked-section="policy-restrictions")
@@ -640,6 +649,7 @@ defmodule PortalWeb.PoliciesTest do
 
       assert html =~ "Flow log reporting"
       assert html =~ "policy[flow_log_uploads_enabled]"
+
       assert html =~
                "Enabling flow log collection for the internet resource can result in substantial log volume."
     end
@@ -687,7 +697,9 @@ defmodule PortalWeb.PoliciesTest do
 
       html = render_click(lv, "save_policy_breaking_change")
       assert html =~ "updated successfully"
-      assert Repo.get_by!(Policy, id: policy.id, account_id: account.id).flow_log_uploads_enabled == false
+
+      assert Repo.get_by!(Policy, id: policy.id, account_id: account.id).flow_log_uploads_enabled ==
+               false
     end
 
     test "moving a policy onto the Internet Resource disables flow log reporting", %{
@@ -1310,7 +1322,10 @@ defmodule PortalWeb.PoliciesTest do
       assert has_element?(lv, "#{value_input}[value='#{deleted_id}']")
 
       # Disabled providers stay out of the selection list
-      refute has_element?(lv, "label[phx-click='toggle_auth_provider_value'][phx-value-id='#{disabled.id}']")
+      refute has_element?(
+               lv,
+               "label[phx-click='toggle_auth_provider_value'][phx-value-id='#{disabled.id}']"
+             )
 
       lv
       |> element("button[phx-click='toggle_auth_provider_value'][phx-value-id='#{deleted_id}']")
@@ -1449,7 +1464,11 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "Require Verified Device"
     end
 
-    test "selected anchors asks for a trust anchor when there is none", %{conn: conn, account: account, actor: actor} do
+    test "selected anchors asks for a trust anchor when there is none", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       policy = policy_fixture(account: account)
 
       {:ok, lv, _html} =
@@ -1474,7 +1493,9 @@ defmodule PortalWeb.PoliciesTest do
       choose_device_trust(lv, "any")
 
       lv
-      |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
+      |> form("[phx-submit='submit_policy_form']",
+        policy: %{group_id: group.id, resource_id: resource.id}
+      )
       |> render_submit()
 
       html = render_click(lv, "save_policy_breaking_change")
@@ -1485,7 +1506,12 @@ defmodule PortalWeb.PoliciesTest do
 
     test "saves selected anchors", %{conn: conn, account: account, actor: actor} do
       anchor = trust_anchor_fixture(account: account)
-      trust_anchor_fixture(account: account, certs: [Portal.TrustAnchorFixtures.sample_additional_ca_pem()])
+
+      trust_anchor_fixture(
+        account: account,
+        certs: [Portal.TrustAnchorFixtures.sample_additional_ca_pem()]
+      )
+
       group = group_fixture(account: account)
       resource = resource_fixture(account: account)
       policy = policy_fixture(group: group, resource: resource)
@@ -1500,7 +1526,9 @@ defmodule PortalWeb.PoliciesTest do
 
       html =
         lv
-        |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
+        |> form("[phx-submit='submit_policy_form']",
+          policy: %{group_id: group.id, resource_id: resource.id}
+        )
         |> render_submit()
 
       assert html =~ "Save these changes?"
@@ -1512,7 +1540,11 @@ defmodule PortalWeb.PoliciesTest do
       assert policy.trust_anchor_ids == [anchor.id]
     end
 
-    test "refuses selected anchors with none selected", %{conn: conn, account: account, actor: actor} do
+    test "refuses selected anchors with none selected", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       trust_anchor_fixture(account: account)
       group = group_fixture(account: account)
       resource = resource_fixture(account: account)
@@ -1526,7 +1558,9 @@ defmodule PortalWeb.PoliciesTest do
       choose_device_trust(lv, "selected")
 
       lv
-      |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
+      |> form("[phx-submit='submit_policy_form']",
+        policy: %{group_id: group.id, resource_id: resource.id}
+      )
       |> render_submit()
 
       render_click(lv, "save_policy_breaking_change")
@@ -1541,7 +1575,15 @@ defmodule PortalWeb.PoliciesTest do
       group = group_fixture(account: account)
       resource = resource_fixture(account: account)
       anchor = trust_anchor_fixture(account: account)
-      policy = policy_fixture(group: group, resource: resource, device_trust: :selected, trust_anchor_ids: [anchor.id])
+
+      policy =
+        policy_fixture(
+          group: group,
+          resource: resource,
+          device_trust: :selected,
+          trust_anchor_ids: [anchor.id]
+        )
+
       Repo.delete!(anchor)
 
       {:ok, lv, _html} =
@@ -1554,7 +1596,9 @@ defmodule PortalWeb.PoliciesTest do
       choose_device_trust(lv, "off")
 
       lv
-      |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
+      |> form("[phx-submit='submit_policy_form']",
+        policy: %{group_id: group.id, resource_id: resource.id}
+      )
       |> render_submit()
 
       html = render_click(lv, "save_policy_breaking_change")
@@ -1646,7 +1690,9 @@ defmodule PortalWeb.PoliciesTest do
 
       html =
         lv
-        |> form("[phx-submit='submit_policy_form']", policy: %{group_id: group.id, resource_id: resource.id})
+        |> form("[phx-submit='submit_policy_form']",
+          policy: %{group_id: group.id, resource_id: resource.id}
+        )
         |> render_submit()
 
       assert html =~ "created successfully"
@@ -1663,7 +1709,11 @@ defmodule PortalWeb.PoliciesTest do
       Portal.IntuneFixtures.intune_posture_provider_fixture(account: account)
       Portal.IruFixtures.iru_posture_provider_fixture(account: account)
       Portal.SentinelOneFixtures.sentinelone_posture_provider_fixture(account: account)
-      Portal.DefenderFixtures.defender_posture_provider_fixture(account: account, is_disabled: true)
+
+      Portal.DefenderFixtures.defender_posture_provider_fixture(
+        account: account,
+        is_disabled: true
+      )
 
       {:ok, lv, _html} =
         conn
@@ -1715,7 +1765,11 @@ defmodule PortalWeb.PoliciesTest do
       resource: resource
     } do
       Portal.IntuneFixtures.intune_posture_provider_fixture(account: account)
-      {:ok, postures} = Portal.Policies.Postures.cast(%{"and" => [expansion(:compliant), expansion(:client_up_to_date)]})
+
+      {:ok, postures} =
+        Portal.Policies.Postures.cast(%{
+          "and" => [expansion(:compliant), expansion(:client_up_to_date)]
+        })
 
       policy =
         policy_fixture(account: account, group: group, resource: resource)
@@ -1787,6 +1841,7 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "updated successfully"
       assert saved_postures(group, resource) == custom
     end
+
     test "a check whose provider was removed can still be turned off", %{
       conn: conn,
       account: account,
@@ -1823,6 +1878,7 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "updated successfully"
       assert Repo.get_by!(Policy, group_id: group.id, resource_id: resource.id).postures == nil
     end
+
     test "flags checks no connected provider can answer", %{
       conn: conn,
       account: account,
@@ -1830,7 +1886,10 @@ defmodule PortalWeb.PoliciesTest do
       group: group,
       resource: resource
     } do
-      {:ok, postures} = Portal.Policies.Postures.cast(%{"and" => [expansion(:compliant), expansion(:client_up_to_date)]})
+      {:ok, postures} =
+        Portal.Policies.Postures.cast(%{
+          "and" => [expansion(:compliant), expansion(:client_up_to_date)]
+        })
 
       policy =
         policy_fixture(account: account, group: group, resource: resource)
@@ -1841,11 +1900,24 @@ defmodule PortalWeb.PoliciesTest do
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/policies/#{policy.id}")
       assert has_element?(lv, "li:has([data-posture-check-unavailable])", "Compliant")
-      refute has_element?(lv, "li:has([data-posture-check-unavailable])", "Firezone Client up to date")
+
+      refute has_element?(
+               lv,
+               "li:has([data-posture-check-unavailable])",
+               "Firezone Client up to date"
+             )
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/policies/#{policy.id}/edit")
-      assert has_element?(lv, "tr:has(#policy-postures-checks-compliant) [data-posture-check-unavailable]")
-      refute has_element?(lv, "tr:has(#policy-postures-checks-client_up_to_date) [data-posture-check-unavailable]")
+
+      assert has_element?(
+               lv,
+               "tr:has(#policy-postures-checks-compliant) [data-posture-check-unavailable]"
+             )
+
+      refute has_element?(
+               lv,
+               "tr:has(#policy-postures-checks-client_up_to_date) [data-posture-check-unavailable]"
+             )
 
       Portal.IntuneFixtures.intune_posture_provider_fixture(account: account)
 
@@ -1887,13 +1959,14 @@ defmodule PortalWeb.PoliciesTest do
       refute has_element?(lv, "[data-postures-unconnected]")
     end
 
-    test "the JSON tab edits the rules, the Simplified tab follows, and a broken document blocks saving", %{
-      conn: conn,
-      account: account,
-      actor: actor,
-      group: group,
-      resource: resource
-    } do
+    test "the JSON tab edits the rules, the Simplified tab follows, and a broken document blocks saving",
+         %{
+           conn: conn,
+           account: account,
+           actor: actor,
+           group: group,
+           resource: resource
+         } do
       Portal.IntuneFixtures.intune_posture_provider_fixture(account: account)
       {:ok, postures} = Portal.Policies.Postures.cast(expansion(:compliant))
 
@@ -1912,7 +1985,12 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "intune.compliance_state"
 
       broken = ~s({"and": [)
-      html = lv |> element("#policy-postures-json-input") |> render_change(%{"_postures_json" => broken})
+
+      html =
+        lv
+        |> element("#policy-postures-json-input")
+        |> render_change(%{"_postures_json" => broken})
+
       assert has_element?(lv, "[data-postures-json-error]", "Unexpected end of input")
       assert html =~ ~s(data-error-start="8")
       assert has_element?(lv, "#policy-form button[type='submit'][disabled]")
@@ -1929,7 +2007,10 @@ defmodule PortalWeb.PoliciesTest do
 
       lv
       |> element("#policy-postures-json-input")
-      |> render_change(%{"_postures_json" => JSON.encode!(%{"and" => [expansion(:compliant), expansion(:client_up_to_date)]})})
+      |> render_change(%{
+        "_postures_json" =>
+          JSON.encode!(%{"and" => [expansion(:compliant), expansion(:client_up_to_date)]})
+      })
 
       refute has_element?(lv, "#policy-form button[type='submit'][disabled]")
       render_click(lv, "postures_tab", %{"tab" => "simple"})
@@ -1941,7 +2022,10 @@ defmodule PortalWeb.PoliciesTest do
 
       html = render_click(lv, "save_policy_breaking_change")
       assert html =~ "updated successfully"
-      assert saved_postures(group, resource) == %{"and" => [expansion(:compliant), expansion(:client_up_to_date)]}
+
+      assert saved_postures(group, resource) == %{
+               "and" => [expansion(:compliant), expansion(:client_up_to_date)]
+             }
     end
   end
 
@@ -2091,7 +2175,11 @@ defmodule PortalWeb.PoliciesTest do
   end
 
   describe "count badge" do
-    test "shows total policy count after async load", %{conn: conn, account: account, actor: actor} do
+    test "shows total policy count after async load", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       group = group_fixture(account: account)
       resource = resource_fixture(account: account)
       _policy = policy_fixture(account: account, group: group, resource: resource)
@@ -2152,6 +2240,7 @@ defmodule PortalWeb.PoliciesTest do
       assert html =~ "Total"
     end
   end
+
   describe "live table filters across panel operations" do
     setup %{account: account} do
       group = group_fixture(account: account, name: "Engineering Team")
@@ -2271,7 +2360,8 @@ defmodule PortalWeb.PoliciesTest do
         resource = resource_fixture(account: account)
         policy = policy_fixture(account: account, group: group, resource: resource)
 
-        {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/policies/#{policy.id}/edit")
+        {:ok, lv, _html} =
+          conn |> authorize_conn(actor) |> live(~p"/#{account}/policies/#{policy.id}/edit")
 
         render_click(lv, "close_panel")
         assert_patch(lv, ~p"/#{account}/policies")
@@ -2291,7 +2381,8 @@ defmodule PortalWeb.PoliciesTest do
       policy = policy_fixture(account: account, group: group, resource: resource)
       internet_resource = internet_resource_fixture(account: account)
 
-      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/policies/#{policy.id}/edit")
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/policies/#{policy.id}/edit")
 
       render_click(lv, "close_panel")
       assert_patch(lv, ~p"/#{account}/policies")
@@ -2301,20 +2392,28 @@ defmodule PortalWeb.PoliciesTest do
       assert render(lv) =~ group.name
     end
 
-    test "ignores a form submit after the form closed", %{conn: conn, account: account, actor: actor} do
+    test "ignores a form submit after the form closed", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       group = group_fixture(account: account)
       resource = resource_fixture(account: account)
       policy = policy_fixture(account: account, group: group, resource: resource)
 
-      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/policies/#{policy.id}")
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/policies/#{policy.id}")
 
       render_click(lv, "submit_policy_form", %{"policy" => %{"description" => "Late"}})
 
-      assert Repo.get_by(Policy, account_id: account.id, id: policy.id).description == policy.description
+      assert Repo.get_by(Policy, account_id: account.id, id: policy.id).description ==
+               policy.description
     end
   end
 
   defp choose_device_trust(lv, value) do
-    lv |> element("#policy-postures-device-trust--#{value}") |> render_change(%{"policy" => %{"device_trust" => value}})
+    lv
+    |> element("#policy-postures-device-trust--#{value}")
+    |> render_change(%{"policy" => %{"device_trust" => value}})
   end
 end

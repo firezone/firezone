@@ -9,7 +9,9 @@ defmodule Portal.DeviceCAFixtures do
 
   @doc "A new P-256 device key, and the hash that identifies it."
   def device_key do
-    {:ECPrivateKey, _, _, _, point, _} = private_key = :public_key.generate_key({:namedCurve, :secp256r1})
+    {:ECPrivateKey, _, _, _, point, _} =
+      private_key = :public_key.generate_key({:namedCurve, :secp256r1})
+
     %{point: point, private_key: private_key, key_hash: Portal.DeviceCA.key_hash(point)}
   end
 
@@ -25,14 +27,20 @@ defmodule Portal.DeviceCAFixtures do
       {:CertificationRequestInfo, :v1, {:rdnSequence, []},
        {:CertificationRequestInfo_subjectPKInfo,
         {:CertificationRequestInfo_subjectPKInfo_algorithm, @ec_public_key,
-         {:asn1_OPENTYPE, :public_key.der_encode(:EcpkParameters, {:namedCurve, @p256})}}, point}, []}
+         {:asn1_OPENTYPE, :public_key.der_encode(:EcpkParameters, {:namedCurve, @p256})}}, point},
+       []}
 
-    signature = :public_key.sign(:public_key.der_encode(:CertificationRequestInfo, info), :sha256, private_key)
+    signature =
+      :public_key.sign(
+        :public_key.der_encode(:CertificationRequestInfo, info),
+        :sha256,
+        private_key
+      )
 
     :public_key.der_encode(
       :CertificationRequest,
-      {:CertificationRequest, info, {:CertificationRequest_signatureAlgorithm, @ecdsa_with_sha256, :asn1_NOVALUE},
-       signature}
+      {:CertificationRequest, info,
+       {:CertificationRequest_signatureAlgorithm, @ecdsa_with_sha256, :asn1_NOVALUE}, signature}
     )
   end
 end

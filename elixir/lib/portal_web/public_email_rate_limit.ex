@@ -11,7 +11,11 @@ defmodule PortalWeb.PublicEmailRateLimit do
   def check(scope, ip) when is_atom(scope) do
     config = Portal.Config.get_env(:portal, __MODULE__, [])
 
-    with :ok <- hit("public_email:#{scope}:ip:#{Portal.Types.IP.rate_limit_key(ip)}", Keyword.fetch!(config, :per_ip_per_hour)) do
+    with :ok <-
+           hit(
+             "public_email:#{scope}:ip:#{Portal.Types.IP.rate_limit_key(ip)}",
+             Keyword.fetch!(config, :per_ip_per_hour)
+           ) do
       hit("public_email:#{scope}:global", Keyword.fetch!(config, :global_per_hour))
     end
   end

@@ -6,6 +6,8 @@ defmodule Portal.Repo.Migrations.RemoveDevicePostureGlobalFeature do
   end
 
   def down do
-    execute("INSERT INTO features (feature, enabled) VALUES ('device_posture', true) ON CONFLICT (feature) DO NOTHING")
+    execute(
+      "INSERT INTO features (feature, enabled) VALUES ('device_posture', true) ON CONFLICT (feature) DO NOTHING"
+    )
   end
 end

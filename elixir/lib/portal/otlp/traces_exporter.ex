@@ -53,7 +53,8 @@ defmodule Portal.OTLP.TracesExporter do
     do: Bitwise.band(trace_id, @trace_id_mask) < id_upper_bound
 
   defp post(endpoint, proto, auth, config) do
-    body = :opentelemetry_exporter_trace_service_pb.encode_msg(proto, :export_trace_service_request)
+    body =
+      :opentelemetry_exporter_trace_service_pb.encode_msg(proto, :export_trace_service_request)
 
     Portal.OTLP.post(endpoint, body, auth, config[:req_opts])
   end

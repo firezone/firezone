@@ -96,8 +96,7 @@ defmodule Portal.Mailer.RateLimiter do
   # the atomic counter update below and receive a distinct counter value.
   defp replace_expired_counter(ets_table_name, key, now, expires_at) do
     match_spec = [
-      {{:"$1", :_, :"$2"},
-       [{:==, :"$1", {:const, key}}, {:"=<", :"$2", now}],
+      {{:"$1", :_, :"$2"}, [{:==, :"$1", {:const, key}}, {:"=<", :"$2", now}],
        [{{:"$1", 1, expires_at}}]}
     ]
 

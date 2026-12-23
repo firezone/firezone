@@ -25,14 +25,15 @@ defmodule Portal.Repo.Migrations.PreventOverlappingEntraTenants do
     END
     """)
 
-    create constraint(:entra_auth_providers, :entra_auth_providers_tenant_ids_excl,
-      exclude:
-        "gist (account_id WITH =, (entra_tenant_ids_as_multirange(tenant_ids)) WITH &&)"
+    create(
+      constraint(:entra_auth_providers, :entra_auth_providers_tenant_ids_excl,
+        exclude: "gist (account_id WITH =, (entra_tenant_ids_as_multirange(tenant_ids)) WITH &&)"
+      )
     )
   end
 
   def down do
-    drop constraint(:entra_auth_providers, :entra_auth_providers_tenant_ids_excl)
+    drop(constraint(:entra_auth_providers, :entra_auth_providers_tenant_ids_excl))
     execute("DROP FUNCTION entra_tenant_ids_as_multirange(uuid[])")
     execute("DROP TYPE entra_tenant_range")
   end

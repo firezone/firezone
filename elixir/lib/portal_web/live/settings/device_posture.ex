@@ -3,7 +3,18 @@ defmodule PortalWeb.Settings.DevicePosture do
 
   import Ecto.Changeset
 
-  alias Portal.{Changes.Change, Defender, PostureProvider, Intune, Iru, Santa, SentinelOne, Sophos, PubSub}
+  alias Portal.{
+    Changes.Change,
+    Defender,
+    PostureProvider,
+    Intune,
+    Iru,
+    Santa,
+    SentinelOne,
+    Sophos,
+    PubSub
+  }
+
   alias Portal.Mailer.PostureProviderInterestEmail
   alias PortalWeb.Settings.Components, as: SettingsComponents
   alias __MODULE__.Database
@@ -220,8 +231,7 @@ defmodule PortalWeb.Settings.DevicePosture do
   def handle_event("register_interest", _params, socket), do: {:noreply, socket}
 
   def handle_event("clear_interest", _params, socket) do
-    {:noreply,
-     assign(socket, interest_provider: nil, feedback_sent?: false, feedback_error: nil)}
+    {:noreply, assign(socket, interest_provider: nil, feedback_sent?: false, feedback_error: nil)}
   end
 
   def handle_event(
@@ -240,8 +250,7 @@ defmodule PortalWeb.Settings.DevicePosture do
         {:noreply, assign(socket, feedback_error: "Please enter your feedback.")}
 
       String.length(feedback) > @feedback_max_length ->
-        {:noreply,
-         assign(socket, feedback_error: "Feedback must be 5,000 characters or fewer.")}
+        {:noreply, assign(socket, feedback_error: "Feedback must be 5,000 characters or fewer.")}
 
       true ->
         email =
@@ -974,7 +983,10 @@ defmodule PortalWeb.Settings.DevicePosture do
           </div>
         </div>
 
-        <div :if={@live_action in [:new, :edit] and @form} class="flex flex-col h-full overflow-hidden">
+        <div
+          :if={@live_action in [:new, :edit] and @form}
+          class="flex flex-col h-full overflow-hidden"
+        >
           <div class="shrink-0 flex items-center justify-between px-5 py-4 border-b border-border">
             <div class="flex items-center gap-2">
               <Navigation.link
@@ -1175,7 +1187,11 @@ defmodule PortalWeb.Settings.DevicePosture do
           <div class="text-xs text-danger space-y-1">
             <p>Delete this provider and all devices synced from it? This cannot be undone.</p>
             <p :if={@referencing_policy_count > 0} id={"provider-#{@provider.id}-policy-warning"}>
-              {@referencing_policy_count} {ngettext("policy uses", "policies use", @referencing_policy_count)}
+              {@referencing_policy_count} {ngettext(
+                "policy uses",
+                "policies use",
+                @referencing_policy_count
+              )}
               {provider_title(@provider.type)} posture rules and will need to be updated.
             </p>
           </div>
@@ -1215,9 +1231,7 @@ defmodule PortalWeb.Settings.DevicePosture do
             phx-value-id={@provider.id}
           >
             <Navigation.link
-              patch={
-                ~p"/#{@account}/settings/device_posture/#{@provider.type}/#{@provider.id}/edit"
-              }
+              patch={~p"/#{@account}/settings/device_posture/#{@provider.type}/#{@provider.id}/edit"}
               class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
             >
               <Core.icon name="ri-pencil-line" class="w-3.5 h-3.5 shrink-0" /> Edit
@@ -1237,8 +1251,7 @@ defmodule PortalWeb.Settings.DevicePosture do
               patch={~p"/#{@account}/settings/device_posture/#{@provider.type}/#{@provider.id}/edit"}
               class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
             >
-              <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" />
-              Re-verify to enable
+              <Core.icon name="ri-flashlight-line" class="w-3.5 h-3.5 shrink-0" /> Re-verify to enable
             </Navigation.link>
             <button
               :if={not (@provider.is_disabled and @provider.disabled_reason == "Sync error")}
@@ -1248,7 +1261,9 @@ defmodule PortalWeb.Settings.DevicePosture do
               class="flex items-center gap-2.5 w-full px-3 py-2 text-xs text-left hover:bg-raised transition-colors text-body"
             >
               <Core.icon
-                name={if @provider.is_disabled, do: "ri-play-circle-line", else: "ri-pause-circle-line"}
+                name={
+                  if @provider.is_disabled, do: "ri-play-circle-line", else: "ri-pause-circle-line"
+                }
                 class="w-3.5 h-3.5 shrink-0"
               />
               {if @provider.is_disabled, do: "Enable", else: "Disable"}
@@ -1355,8 +1370,7 @@ defmodule PortalWeb.Settings.DevicePosture do
           required
         />
         <p class="mt-1 text-xs text-subtle">
-          Create a read-only key in Workshop under API Keys. It must be able to call
-          <code class="text-xs">{Santa.APIClient.list_hosts_path()}</code>.
+          Create a read-only key in Workshop under API Keys. It must be able to call <code class="text-xs">{Santa.APIClient.list_hosts_path()}</code>.
         </p>
       </div>
 
@@ -1556,9 +1570,7 @@ defmodule PortalWeb.Settings.DevicePosture do
         id="provider-verification-button"
         type="button"
         style="primary"
-        icon={
-          if @type in ~w[intune defender], do: "ri-external-link-line", else: "ri-plug-line"
-        }
+        icon={if @type in ~w[intune defender], do: "ri-external-link-line", else: "ri-plug-line"}
         phx-click="start_verification"
       >
         Verify Now
@@ -1674,7 +1686,10 @@ defmodule PortalWeb.Settings.DevicePosture do
   # out of the base changeset.
   defp provider_changeset(provider, type, attrs) do
     provider
-    |> cast(attrs, @form_fields[type] ++ @programmatic_fields[type] ++ ~w[is_disabled disabled_reason]a)
+    |> cast(
+      attrs,
+      @form_fields[type] ++ @programmatic_fields[type] ++ ~w[is_disabled disabled_reason]a
+    )
     |> Form.keep_when_blank(@secret_fields)
     |> base_changeset(type)
     |> validate_required([:name])
@@ -1707,6 +1722,7 @@ defmodule PortalWeb.Settings.DevicePosture do
   defp base_changeset(changeset, "iru"), do: Iru.PostureProvider.changeset(changeset)
   defp base_changeset(changeset, "defender"), do: Defender.PostureProvider.changeset(changeset)
   defp base_changeset(changeset, "santa"), do: Santa.PostureProvider.changeset(changeset)
+
   defp base_changeset(changeset, "sentinelone"),
     do: SentinelOne.PostureProvider.changeset(changeset)
 
@@ -2139,7 +2155,8 @@ defmodule PortalWeb.Settings.DevicePosture do
     do: "Sophos rejected the client ID or secret. Check that they are correct and not expired."
 
   defp sophos_verification_error(%Req.Response{status: 403}),
-    do: "The API credentials cannot read endpoints. Give them the Service Principal Read-Only role."
+    do:
+      "The API credentials cannot read endpoints. Give them the Service Principal Read-Only role."
 
   defp sophos_verification_error(%Req.Response{status: status}),
     do: "Sophos returned HTTP #{status}. Please try again."
@@ -2221,10 +2238,13 @@ defmodule PortalWeb.Settings.DevicePosture do
           row(provider, "sophos", name, provider.tenant_id, device_counts)
         end)
 
-      Enum.sort_by(intune ++ iru ++ defender ++ santa ++ sentinelone ++ sophos, &{
-        String.downcase(&1.name),
-        &1.type
-      })
+      Enum.sort_by(
+        intune ++ iru ++ defender ++ santa ++ sentinelone ++ sophos,
+        &{
+          String.downcase(&1.name),
+          &1.type
+        }
+      )
     end
 
     defp with_name(schema) do

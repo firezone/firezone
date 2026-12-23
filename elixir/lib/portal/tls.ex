@@ -43,5 +43,6 @@ defmodule Portal.TLS do
       nil -> nil
     end
   end
+
   defp external_host(_url), do: nil
 end

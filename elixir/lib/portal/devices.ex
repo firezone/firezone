@@ -120,17 +120,21 @@ defmodule Portal.Devices do
   defdelegate list_gateway_tokens_for_devices_in_site(site_id, subject), to: Database
 
   @doc "The legacy tokens of the site `site_id`, newest first."
-  @spec list_gateway_tokens_for_site(Ecto.UUID.t(), Authentication.Subject.t()) :: [DeviceToken.t()]
+  @spec list_gateway_tokens_for_site(Ecto.UUID.t(), Authentication.Subject.t()) :: [
+          DeviceToken.t()
+        ]
   defdelegate list_gateway_tokens_for_site(site_id, subject), to: Database
 
   @doc """
   Takes `device` out of the site it serves, with the authorizations toward it for
   that site's resources.
   """
-  @spec remove_from_site(Device.t(), Authentication.Subject.t()) :: {:ok, Device.t()} | {:error, term()}
+  @spec remove_from_site(Device.t(), Authentication.Subject.t()) ::
+          {:ok, Device.t()} | {:error, term()}
   def remove_from_site(%Device{} = device, %Authentication.Subject{} = subject) do
     Database.transact(fn ->
-      with {deleted, _} when is_integer(deleted) <- Database.delete_site_authorizations(device, subject),
+      with {deleted, _} when is_integer(deleted) <-
+             Database.delete_site_authorizations(device, subject),
            {count, _} when is_integer(count) <- Database.delete_site_device(device, subject) do
         {:ok, device}
       end
@@ -362,8 +366,15 @@ defmodule Portal.Devices do
 
     def put_free_slug(changeset, account_id, owner_name) do
       case Ecto.Changeset.get_field(changeset, :name) do
-        nil -> changeset
-        name -> Ecto.Changeset.put_change(changeset, :slug, next_free_slug(account_id, name, owner_name))
+        nil ->
+          changeset
+
+        name ->
+          Ecto.Changeset.put_change(
+            changeset,
+            :slug,
+            next_free_slug(account_id, name, owner_name)
+          )
       end
     end
 

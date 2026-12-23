@@ -35,6 +35,8 @@ const defaultSettings: GeneralSettingsViewModel = {
   auth_url_is_managed: false,
   api_url: "",
   api_url_is_managed: false,
+  install_updates: null,
+  install_updates_is_managed: false,
   custom_auth_url: "",
   custom_api_url: "",
   signed_in_with: null,
@@ -101,6 +103,7 @@ export default function GeneralSettingsPage({
   const startMinimizedInputId = useId();
   const startOnLoginInputId = useId();
   const connectOnStartInputId = useId();
+  const installUpdatesInputId = useId();
 
   return (
     <div className="page">
@@ -234,6 +237,29 @@ export default function GeneralSettingsPage({
             saved.start_on_login_is_managed ||
             saved.connect_on_start_is_managed) && <ManagedSettingsNotice />}
         </section>
+
+        {saved.install_updates !== null && (
+          <section>
+            <h2 className="form-label">Updates</h2>
+            <div className="panel divide-y divide-border">
+              <SettingRow
+                field
+                inputId={installUpdatesInputId}
+                label="Install updates automatically"
+                managed={saved.install_updates_is_managed}
+              >
+                <ManagedToggleSwitch
+                  checked={saved.install_updates}
+                  id={installUpdatesInputId}
+                  managed={saved.install_updates_is_managed}
+                  name="install_updates"
+                  onChange={(install_updates) => save({ install_updates })}
+                />
+              </SettingRow>
+            </div>
+            {saved.install_updates_is_managed && <ManagedSettingsNotice />}
+          </section>
+        )}
 
         <div className="flex justify-end border-t border-border pt-3">
           <Button onClick={() => setConfirmReset(true)} type="button">

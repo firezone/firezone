@@ -14,7 +14,10 @@ defmodule Portal.RevocationFixtures do
     attrs =
       attrs
       |> Map.put_new_lazy(:issuer, fn -> X509.subject(Map.fetch!(attrs, :issuer_der)) end)
-      |> Map.put_new(:distribution_point, List.first(crl_urls) || "http://crl.example.test/ca.crl")
+      |> Map.put_new(
+        :distribution_point,
+        List.first(crl_urls) || "http://crl.example.test/ca.crl"
+      )
       |> Map.put(:crl_urls, crl_urls)
       |> Map.put(:account_id, account.id)
       |> Map.drop([:account, :issuer_der])

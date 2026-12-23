@@ -3,7 +3,7 @@ defmodule Portal.Repo.Migrations.AddRequireAttestationToPolicies do
 
   def up do
     alter table(:policies) do
-      add :require_attestation, :boolean, null: false, default: false
+      add(:require_attestation, :boolean, null: false, default: false)
     end
 
     execute("""
@@ -38,7 +38,7 @@ defmodule Portal.Repo.Migrations.AddRequireAttestationToPolicies do
     """)
 
     alter table(:policies) do
-      remove :require_attestation
+      remove(:require_attestation)
     end
   end
 end

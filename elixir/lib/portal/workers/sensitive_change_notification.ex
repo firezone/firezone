@@ -107,8 +107,11 @@ defmodule Portal.Workers.SensitiveChangeNotification do
   # Keeps up to three characters of the part before the @, but never all of it.
   defp mask_email(email) when is_binary(email) do
     case String.split(email, "@", parts: 2) do
-      [local, domain] -> "#{String.slice(local, 0, min(3, String.length(local) - 1))}***@#{domain}"
-      _other -> "***"
+      [local, domain] ->
+        "#{String.slice(local, 0, min(3, String.length(local) - 1))}***@#{domain}"
+
+      _other ->
+        "***"
     end
   end
 

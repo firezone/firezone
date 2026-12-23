@@ -22,10 +22,16 @@ defmodule PortalAPI.ClientTokenControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       service_account = service_account_fixture(account: account)
       conn = get(conn, "/actors/#{service_account.id}/client_tokens")
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
-    test "lists client token metadata for a service account", %{conn: conn, account: account, actor: actor} do
+    test "lists client token metadata for a service account", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       service_account = service_account_fixture(account: account)
       tokens = for _ <- 1..3, do: client_token_fixture(account: account, actor: service_account)
 
@@ -53,9 +59,15 @@ defmodule PortalAPI.ClientTokenControllerTest do
       end)
     end
 
-    test "lists client token metadata for an account_user", %{conn: conn, account: account, actor: actor} do
+    test "lists client token metadata for an account_user", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       user_actor = actor_fixture(account: account, type: :account_user)
-      created_tokens = for _ <- 1..3, do: client_token_fixture(account: account, actor: user_actor)
+
+      created_tokens =
+        for _ <- 1..3, do: client_token_fixture(account: account, actor: user_actor)
 
       conn =
         conn
@@ -86,7 +98,9 @@ defmodule PortalAPI.ClientTokenControllerTest do
       actor: actor
     } do
       admin_user_actor = actor_fixture(account: account, type: :account_admin_user)
-      created_tokens = for _ <- 1..3, do: client_token_fixture(account: account, actor: admin_user_actor)
+
+      created_tokens =
+        for _ <- 1..3, do: client_token_fixture(account: account, actor: admin_user_actor)
 
       conn =
         conn
@@ -111,7 +125,11 @@ defmodule PortalAPI.ClientTokenControllerTest do
       end)
     end
 
-    test "returns empty list for non-revocable actor type", %{conn: conn, account: account, actor: actor} do
+    test "returns empty list for non-revocable actor type", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       api_client_actor = actor_fixture(account: account, type: :api_client)
       ignored_token = client_token_fixture(account: account, actor: api_client_actor)
       assert ignored_token.actor_id == api_client_actor.id
@@ -121,7 +139,8 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> get("/actors/#{api_client_actor.id}/client_tokens")
 
-      assert %{"data" => [], "metadata" => %{"count" => 0, "limit" => 50}} = json_response(conn, 200)
+      assert %{"data" => [], "metadata" => %{"count" => 0, "limit" => 50}} =
+               json_response(conn, 200)
     end
 
     test "does not list tokens from another account", %{conn: conn, actor: actor} do
@@ -134,10 +153,14 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> get("/actors/#{other_service_account.id}/client_tokens")
 
-      assert %{"data" => [], "metadata" => %{"count" => 0, "limit" => 50}} = json_response(conn, 200)
+      assert %{"data" => [], "metadata" => %{"count" => 0, "limit" => 50}} =
+               json_response(conn, 200)
     end
 
-    test "returns unauthorized when subject cannot read client tokens", %{conn: conn, account: account} do
+    test "returns unauthorized when subject cannot read client tokens", %{
+      conn: conn,
+      account: account
+    } do
       unprivileged_actor = actor_fixture(account: account, type: :account_user)
       service_account = service_account_fixture(account: account)
 
@@ -146,7 +169,8 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(unprivileged_actor)
         |> get("/actors/#{service_account.id}/client_tokens")
 
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
   end
 
@@ -155,7 +179,9 @@ defmodule PortalAPI.ClientTokenControllerTest do
       service_account = service_account_fixture(account: account)
       token = client_token_fixture(account: account, actor: service_account)
       conn = get(conn, "/actors/#{service_account.id}/client_tokens/#{token.id}")
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "returns client token metadata", %{conn: conn, account: account, actor: actor} do
@@ -187,7 +213,11 @@ defmodule PortalAPI.ClientTokenControllerTest do
       refute Map.has_key?(response["data"], "token")
     end
 
-    test "does not return token for non-revocable actor type", %{conn: conn, account: account, actor: actor} do
+    test "does not return token for non-revocable actor type", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       api_client_actor = actor_fixture(account: account, type: :api_client)
       token = client_token_fixture(account: account, actor: api_client_actor)
 
@@ -196,7 +226,8 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> get("/actors/#{api_client_actor.id}/client_tokens/#{token.id}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
     end
 
     test "does not return token from another account", %{conn: conn, actor: actor} do
@@ -209,7 +240,8 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> get("/actors/#{other_service_account.id}/client_tokens/#{other_token.id}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
     end
 
     test "returns not found for non-existent token", %{conn: conn, account: account, actor: actor} do
@@ -220,10 +252,14 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> get("/actors/#{service_account.id}/client_tokens/#{Ecto.UUID.generate()}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
     end
 
-    test "returns unauthorized when subject cannot read client tokens", %{conn: conn, account: account} do
+    test "returns unauthorized when subject cannot read client tokens", %{
+      conn: conn,
+      account: account
+    } do
       unprivileged_actor = actor_fixture(account: account, type: :account_user)
       service_account = service_account_fixture(account: account)
       token = client_token_fixture(account: account, actor: service_account)
@@ -233,7 +269,8 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(unprivileged_actor)
         |> get("/actors/#{service_account.id}/client_tokens/#{token.id}")
 
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
   end
 
@@ -242,9 +279,13 @@ defmodule PortalAPI.ClientTokenControllerTest do
       service_account = service_account_fixture(account: account)
       expires_at = DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
 
-      conn = post(conn, "/actors/#{service_account.id}/client_tokens", client_token: %{expires_at: expires_at})
+      conn =
+        post(conn, "/actors/#{service_account.id}/client_tokens",
+          client_token: %{expires_at: expires_at}
+        )
 
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "creates client token for service account and returns secret once", %{
@@ -259,9 +300,13 @@ defmodule PortalAPI.ClientTokenControllerTest do
         conn
         |> authorize_conn(actor)
         |> put_req_header("content-type", "application/json")
-        |> post("/actors/#{service_account.id}/client_tokens", client_token: %{expires_at: expires_at})
+        |> post("/actors/#{service_account.id}/client_tokens",
+          client_token: %{expires_at: expires_at}
+        )
 
-      assert %{"data" => %{"id" => id, "token" => encoded_token} = data} = json_response(conn, 201)
+      assert %{"data" => %{"id" => id, "token" => encoded_token} = data} =
+               json_response(conn, 201)
+
       assert is_binary(encoded_token)
       assert data["actor_id"] == service_account.id
 
@@ -281,7 +326,11 @@ defmodule PortalAPI.ClientTokenControllerTest do
       refute Map.has_key?(listed_token, "token")
     end
 
-    test "returns validation error when expires_at is missing", %{conn: conn, account: account, actor: actor} do
+    test "returns validation error when expires_at is missing", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       service_account = service_account_fixture(account: account)
 
       conn =
@@ -310,7 +359,8 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/actors/#{service_account.id}/client_tokens", %{expires_at: expires_at})
 
-      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} = json_response(conn, 400)
+      assert %{"type" => "about:blank", "status" => 400, "title" => "Bad Request"} =
+               json_response(conn, 400)
     end
 
     test "returns validation error when expires_at is in the past", %{
@@ -325,7 +375,9 @@ defmodule PortalAPI.ClientTokenControllerTest do
         conn
         |> authorize_conn(actor)
         |> put_req_header("content-type", "application/json")
-        |> post("/actors/#{service_account.id}/client_tokens", client_token: %{expires_at: expires_at})
+        |> post("/actors/#{service_account.id}/client_tokens",
+          client_token: %{expires_at: expires_at}
+        )
 
       assert %{
                "status" => 422,
@@ -333,7 +385,11 @@ defmodule PortalAPI.ClientTokenControllerTest do
              } = json_response(conn, 422)
     end
 
-    test "returns bad request for non-service-account actor", %{conn: conn, account: account, actor: actor} do
+    test "returns bad request for non-service-account actor", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       user_actor = actor_fixture(account: account, type: :account_user)
       expires_at = DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
 
@@ -343,7 +399,11 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post("/actors/#{user_actor.id}/client_tokens", client_token: %{expires_at: expires_at})
 
-      assert %{"type" => "about:blank", "status" => 400, "detail" => "Actor must be a service account"} =
+      assert %{
+               "type" => "about:blank",
+               "status" => 400,
+               "detail" => "Actor must be a service account"
+             } =
                json_response(conn, 400)
     end
 
@@ -356,13 +416,23 @@ defmodule PortalAPI.ClientTokenControllerTest do
         conn
         |> authorize_conn(actor)
         |> put_req_header("content-type", "application/json")
-        |> post("/actors/#{other_service_account.id}/client_tokens", client_token: %{expires_at: expires_at})
+        |> post("/actors/#{other_service_account.id}/client_tokens",
+          client_token: %{expires_at: expires_at}
+        )
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
-      assert Repo.aggregate(from(t in DeviceToken, where: t.actor_id == ^other_service_account.id), :count) == 0
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
+
+      assert Repo.aggregate(
+               from(t in DeviceToken, where: t.actor_id == ^other_service_account.id),
+               :count
+             ) == 0
     end
 
-    test "returns unauthorized when subject cannot read the actor", %{conn: conn, account: account} do
+    test "returns unauthorized when subject cannot read the actor", %{
+      conn: conn,
+      account: account
+    } do
       unprivileged_actor = actor_fixture(account: account, type: :account_user)
       service_account = service_account_fixture(account: account)
       expires_at = DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
@@ -371,9 +441,12 @@ defmodule PortalAPI.ClientTokenControllerTest do
         conn
         |> authorize_conn(unprivileged_actor)
         |> put_req_header("content-type", "application/json")
-        |> post("/actors/#{service_account.id}/client_tokens", client_token: %{expires_at: expires_at})
+        |> post("/actors/#{service_account.id}/client_tokens",
+          client_token: %{expires_at: expires_at}
+        )
 
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
   end
 
@@ -383,7 +456,9 @@ defmodule PortalAPI.ClientTokenControllerTest do
       token = client_token_fixture(account: account, actor: service_account)
 
       conn = delete(conn, "/actors/#{service_account.id}/client_tokens/#{token.id}")
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "deletes client token", %{conn: conn, account: account, actor: actor} do
@@ -400,7 +475,11 @@ defmodule PortalAPI.ClientTokenControllerTest do
       refute Repo.get_by(DeviceToken, id: token.id)
     end
 
-    test "deletes client token for account_user actor", %{conn: conn, account: account, actor: actor} do
+    test "deletes client token for account_user actor", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       user_actor = actor_fixture(account: account, type: :account_user)
       token = client_token_fixture(account: account, actor: user_actor)
 
@@ -428,7 +507,9 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> delete("/actors/#{another_user_actor.id}/client_tokens/#{token.id}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
+
       assert Repo.get_by(DeviceToken, id: token.id)
     end
 
@@ -445,7 +526,8 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> delete("/actors/#{api_client_actor.id}/client_tokens/#{token.id}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
 
       assert Repo.get_by(DeviceToken, id: token.id)
     end
@@ -460,11 +542,16 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(actor)
         |> delete("/actors/#{other_service_account.id}/client_tokens/#{other_token.id}")
 
-      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} = json_response(conn, 404)
+      assert %{"type" => "about:blank", "status" => 404, "title" => "Not Found"} =
+               json_response(conn, 404)
+
       assert Repo.get_by(DeviceToken, id: other_token.id)
     end
 
-    test "returns unauthorized when subject cannot delete client tokens", %{conn: conn, account: account} do
+    test "returns unauthorized when subject cannot delete client tokens", %{
+      conn: conn,
+      account: account
+    } do
       unprivileged_actor = actor_fixture(account: account, type: :account_user)
       service_account = service_account_fixture(account: account)
       token = client_token_fixture(account: account, actor: service_account)
@@ -474,7 +561,9 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(unprivileged_actor)
         |> delete("/actors/#{service_account.id}/client_tokens/#{token.id}")
 
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
+
       assert Repo.get_by(DeviceToken, id: token.id)
     end
   end
@@ -484,7 +573,9 @@ defmodule PortalAPI.ClientTokenControllerTest do
       service_account = service_account_fixture(account: account)
 
       conn = delete(conn, "/actors/#{service_account.id}/client_tokens")
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
     test "returns unauthorized when subject cannot delete client tokens", %{
@@ -499,10 +590,15 @@ defmodule PortalAPI.ClientTokenControllerTest do
         |> authorize_conn(unprivileged_actor)
         |> delete("/actors/#{service_account.id}/client_tokens")
 
-      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} = json_response(conn, 401)
+      assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
+               json_response(conn, 401)
     end
 
-    test "deletes all client tokens for service account", %{conn: conn, account: account, actor: actor} do
+    test "deletes all client tokens for service account", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       service_account = service_account_fixture(account: account)
       tokens = for _ <- 1..3, do: client_token_fixture(account: account, actor: service_account)
 
@@ -559,7 +655,10 @@ defmodule PortalAPI.ClientTokenControllerTest do
     test "does not delete client tokens from another account", %{conn: conn, actor: actor} do
       other_account = account_fixture()
       other_service_account = service_account_fixture(account: other_account)
-      other_tokens = for _ <- 1..3, do: client_token_fixture(account: other_account, actor: other_service_account)
+
+      other_tokens =
+        for _ <- 1..3,
+            do: client_token_fixture(account: other_account, actor: other_service_account)
 
       conn =
         conn

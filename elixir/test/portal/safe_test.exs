@@ -194,7 +194,10 @@ defmodule Portal.SafeTest do
   describe "permit/3 denials" do
     test "lower-privilege types are denied admin-only schemas" do
       assert Safe.permit(:read, Portal.Actor, :account_user) == {:error, :unauthorized}
-      assert Safe.permit(:read, Portal.ExternalIdentity, :service_account) == {:error, :unauthorized}
+
+      assert Safe.permit(:read, Portal.ExternalIdentity, :service_account) ==
+               {:error, :unauthorized}
+
       assert Safe.permit(:read, Portal.APIToken, :api_client) == {:error, :unauthorized}
       assert Safe.permit(:read, Portal.DeviceToken, :account_user) == {:error, :unauthorized}
     end
@@ -202,9 +205,14 @@ defmodule Portal.SafeTest do
     test "non-read actions are denied where only read is granted" do
       assert Safe.permit(:delete, Portal.Directory, :api_client) == {:error, :unauthorized}
       assert Safe.permit(:update, Portal.AuthProvider, :api_client) == {:error, :unauthorized}
-      assert Safe.permit(:delete, Portal.ChangeLog, :account_admin_user) == {:error, :unauthorized}
+
+      assert Safe.permit(:delete, Portal.ChangeLog, :account_admin_user) ==
+               {:error, :unauthorized}
+
       assert Safe.permit(:delete, Portal.Site, :account_user) == {:error, :unauthorized}
-      assert Safe.permit(:delete, Portal.PolicyAuthorization, :account_user) == {:error, :unauthorized}
+
+      assert Safe.permit(:delete, Portal.PolicyAuthorization, :account_user) ==
+               {:error, :unauthorized}
     end
 
     test "service_account may not read Group" do
@@ -305,13 +313,23 @@ defmodule Portal.SafeTest do
     end
 
     test "is hidden from scoped reads", %{actor: actor, subject: subject} do
-      assert from(a in Portal.Actor, where: a.id == ^actor.id) |> Safe.scoped(subject) |> Safe.one() == nil
-      refute actor.id in (from(a in Portal.Actor) |> Safe.scoped(subject) |> Safe.all() |> Enum.map(& &1.id))
-      assert from(a in Portal.Actor, where: a.id == ^actor.id) |> Safe.scoped(subject) |> Safe.aggregate(:count) == 0
+      assert from(a in Portal.Actor, where: a.id == ^actor.id)
+             |> Safe.scoped(subject)
+             |> Safe.one() == nil
+
+      refute actor.id in (from(a in Portal.Actor)
+                          |> Safe.scoped(subject)
+                          |> Safe.all()
+                          |> Enum.map(& &1.id))
+
+      assert from(a in Portal.Actor, where: a.id == ^actor.id)
+             |> Safe.scoped(subject)
+             |> Safe.aggregate(:count) == 0
     end
 
     test "stays visible to unscoped reads", %{actor: actor} do
-      assert %Portal.Actor{} = from(a in Portal.Actor, where: a.id == ^actor.id) |> Safe.unscoped() |> Safe.one()
+      assert %Portal.Actor{} =
+               from(a in Portal.Actor, where: a.id == ^actor.id) |> Safe.unscoped() |> Safe.one()
     end
 
     test "cannot be deleted or bulk-changed by an admin", %{actor: actor, subject: subject} do
@@ -320,7 +338,10 @@ defmodule Portal.SafeTest do
       assert {:error, :unauthorized} =
                actor |> Ecto.Changeset.change() |> Safe.scoped(subject) |> Safe.delete()
 
-      assert {0, _} = from(a in Portal.Actor, where: a.id == ^actor.id) |> Safe.scoped(subject) |> Safe.delete_all()
+      assert {0, _} =
+               from(a in Portal.Actor, where: a.id == ^actor.id)
+               |> Safe.scoped(subject)
+               |> Safe.delete_all()
 
       assert {0, _} =
                from(a in Portal.Actor, where: a.id == ^actor.id)
@@ -383,7 +404,11 @@ defmodule Portal.SafeTest do
       }
     end
 
-    test "trust anchor creates, updates and deletes", %{account: account, fresh: fresh, stale: stale} do
+    test "trust anchor creates, updates and deletes", %{
+      account: account,
+      fresh: fresh,
+      stale: stale
+    } do
       anchor = Portal.TrustAnchorFixtures.trust_anchor_fixture(account: account)
       changeset = Ecto.Changeset.change(anchor, name: "Renamed")
 
@@ -520,7 +545,10 @@ defmodule Portal.SafeTest do
 
       assert {:error, :reauthentication_required} =
                %Portal.Policy{account_id: account.id}
-               |> Ecto.Changeset.change(group_id: policy.group_id, resource_id: policy.resource_id)
+               |> Ecto.Changeset.change(
+                 group_id: policy.group_id,
+                 resource_id: policy.resource_id
+               )
                |> Safe.scoped(stale)
                |> Safe.insert()
 
@@ -674,7 +702,10 @@ defmodule Portal.SafeTest do
       site = Portal.SiteFixtures.site_fixture(account: account)
 
       assert {:ok, %{name: "Renamed"}} =
-               site |> Ecto.Changeset.change(name: "Renamed") |> Safe.scoped(stale) |> Safe.update()
+               site
+               |> Ecto.Changeset.change(name: "Renamed")
+               |> Safe.scoped(stale)
+               |> Safe.update()
     end
 
     test "credentials other than portal sessions are not checked", %{account: account} do
@@ -836,7 +867,10 @@ defmodule Portal.SafeTest do
                |> Safe.update()
 
       assert {:ok, _site} =
-               site |> Ecto.Changeset.change(name: "Renamed") |> Safe.scoped(subject) |> Safe.update()
+               site
+               |> Ecto.Changeset.change(name: "Renamed")
+               |> Safe.scoped(subject)
+               |> Safe.update()
 
       assert notifications(account) == []
     end

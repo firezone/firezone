@@ -153,19 +153,19 @@ where
                                 .iter()
                                 .map(CoalescedPacket::num_segments)
                                 .sum::<usize>();
-                            dropped_packets.record_error(
-                                otel_instruments::Interface::Tun,
-                                otel_instruments::Direction::Transmit,
-                                &e,
-                                dropped,
-                            );
-
                             if e.raw_os_error() == Some(libc::ENOSPC) {
                                 // The TUN queue is full; like any congested device, dropping is by design.
                                 tracing::debug!(dropped, "TUN queue full while writing: {e}");
                             } else {
                                 tracing::warn!(dropped, "Failed to write to TUN FD: {e}");
                             }
+
+                            dropped_packets.record_error(
+                                otel_instruments::Interface::Tun,
+                                otel_instruments::Direction::Transmit,
+                                &anyhow::Error::from(e),
+                                dropped,
+                            );
 
                             break;
                         }

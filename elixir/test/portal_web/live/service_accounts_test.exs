@@ -40,16 +40,24 @@ defmodule PortalWeb.ServiceAccountsTest do
                    flash: %{"error" => "You must sign in to access that page."}
                  }}}
     end
-
   end
 
   describe "index (default action)" do
-    test "loads the table only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "loads the table only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       service_account_fixture(account: account)
 
       conn = authorize_conn(conn, actor)
 
-      static = conn |> get(~p"/#{account}/service_accounts") |> html_response(200) |> Floki.parse_document!()
+      static =
+        conn
+        |> get(~p"/#{account}/service_accounts")
+        |> html_response(200)
+        |> Floki.parse_document!()
+
       assert [_] = Floki.find(static, "#actors-skeleton")
       assert Floki.find(static, "#actors-rows tr") == []
 
@@ -183,6 +191,7 @@ defmodule PortalWeb.ServiceAccountsTest do
       |> render_submit()
 
       html = render(lv)
+
       service_account =
         Portal.Repo.get_by!(Portal.Actor,
           account_id: account.id,
@@ -213,6 +222,7 @@ defmodule PortalWeb.ServiceAccountsTest do
       |> render_submit()
 
       html = render(lv)
+
       service_account =
         Portal.Repo.get_by!(Portal.Actor,
           account_id: account.id,
@@ -331,7 +341,10 @@ defmodule PortalWeb.ServiceAccountsTest do
           name: "Grouped SA"
         )
 
-      assert Portal.Repo.get_by(Portal.Membership, actor_id: service_account.id, group_id: group.id)
+      assert Portal.Repo.get_by(Portal.Membership,
+               actor_id: service_account.id,
+               group_id: group.id
+             )
     end
   end
 
@@ -566,7 +579,11 @@ defmodule PortalWeb.ServiceAccountsTest do
         "token_expiration" => expiration
       })
 
-      assert has_element?(lv, "#tab-token-api-url", "FIREZONE_API_URL=https://eu.api.firezone.dev/")
+      assert has_element?(
+               lv,
+               "#tab-token-api-url",
+               "FIREZONE_API_URL=https://eu.api.firezone.dev/"
+             )
     end
 
     test "dismiss_created_token hides token value", %{
@@ -669,6 +686,7 @@ defmodule PortalWeb.ServiceAccountsTest do
 
       html = render_click(lv, "cancel_disable_actor")
       refute html =~ "Service account disabled successfully"
+
       refute Portal.Repo.get_by!(Portal.Actor, id: service_account.id, account_id: account.id).is_disabled
     end
 
@@ -914,6 +932,7 @@ defmodule PortalWeb.ServiceAccountsTest do
         |> live(~p"/#{account}/service_accounts/#{service_account}/edit")
 
       assert has_element?(lv, "div", "No pending removals.")
+
       refute has_element?(
                lv,
                "button[phx-click='undo_pending_group_removal'][phx-value-group_id='#{group.id}']"
@@ -922,6 +941,7 @@ defmodule PortalWeb.ServiceAccountsTest do
       render_click(lv, "add_pending_group_removal", %{"group_id" => group.id})
 
       refute has_element?(lv, "div", "No pending removals.")
+
       assert has_element?(
                lv,
                "button[phx-click='undo_pending_group_removal'][phx-value-group_id='#{group.id}']"
@@ -930,11 +950,16 @@ defmodule PortalWeb.ServiceAccountsTest do
       render_click(lv, "undo_pending_group_removal", %{"group_id" => group.id})
 
       assert has_element?(lv, "div", "No pending removals.")
+
       refute has_element?(
                lv,
                "button[phx-click='undo_pending_group_removal'][phx-value-group_id='#{group.id}']"
              )
-      assert Portal.Repo.get_by(Portal.Membership, actor_id: service_account.id, group_id: group.id)
+
+      assert Portal.Repo.get_by(Portal.Membership,
+               actor_id: service_account.id,
+               group_id: group.id
+             )
     end
 
     test "saving with pending group additions creates memberships in DB", %{
@@ -960,7 +985,10 @@ defmodule PortalWeb.ServiceAccountsTest do
       |> form("form[phx-submit='save']", actor: %{name: service_account.name})
       |> render_submit()
 
-      assert Portal.Repo.get_by(Portal.Membership, actor_id: service_account.id, group_id: group.id)
+      assert Portal.Repo.get_by(Portal.Membership,
+               actor_id: service_account.id,
+               group_id: group.id
+             )
     end
 
     test "saving with pending group removals deletes memberships from DB", %{
@@ -983,7 +1011,10 @@ defmodule PortalWeb.ServiceAccountsTest do
       |> form("form[phx-submit='save']", actor: %{name: service_account.name})
       |> render_submit()
 
-      refute Portal.Repo.get_by(Portal.Membership, actor_id: service_account.id, group_id: group.id)
+      refute Portal.Repo.get_by(Portal.Membership,
+               actor_id: service_account.id,
+               group_id: group.id
+             )
     end
 
     test "shows current groups for a service account in the current column", %{
@@ -1208,6 +1239,7 @@ defmodule PortalWeb.ServiceAccountsTest do
       assert render_async(lv) =~ "Renamed Service Account"
     end
   end
+
   describe "live table filters across panel operations" do
     setup %{account: account} do
       matching = service_account_fixture(account: account, name: "ci-runner")
@@ -1305,7 +1337,9 @@ defmodule PortalWeb.ServiceAccountsTest do
         ids = %{token_id: token.id, expiration: expiration}
 
         {:ok, lv, _html} =
-          conn |> authorize_conn(actor) |> live(~p"/#{account}/service_accounts/#{service_account}")
+          conn
+          |> authorize_conn(actor)
+          |> live(~p"/#{account}/service_accounts/#{service_account}")
 
         render_click(lv, "close_panel")
         assert_patch(lv, ~p"/#{account}/service_accounts")
@@ -1314,7 +1348,10 @@ defmodule PortalWeb.ServiceAccountsTest do
         render_click(lv, unquote(event), params)
 
         assert render(lv) =~ service_account.name
-        assert Repo.get_by(Actor, account_id: account.id, id: service_account.id).name == service_account.name
+
+        assert Repo.get_by(Actor, account_id: account.id, id: service_account.id).name ==
+                 service_account.name
+
         refute Repo.get_by(Actor, account_id: account.id, name: "Late")
         assert Repo.get_by(Portal.DeviceToken, account_id: account.id, id: token.id)
       end

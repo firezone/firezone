@@ -372,7 +372,9 @@ defmodule PortalAPI.PoolMemberControllerTest do
                "status" => 422,
                "title" => "Unprocessable Content",
                "detail" => "The request body failed validation.",
-               "validation_errors" => %{"pool_members" => ["#{gateway.id} is not a Client in this account"]}
+               "validation_errors" => %{
+                 "pool_members" => ["#{gateway.id} is not a Client in this account"]
+               }
              }
 
       assert member_ids(pool) == []

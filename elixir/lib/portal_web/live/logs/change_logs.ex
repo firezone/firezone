@@ -269,7 +269,10 @@ defmodule PortalWeb.Logs.ChangeLogs do
           <section>
             <LogComponents.section_heading label="Identifiers" />
             <dl class="space-y-2.5">
-              <LogComponents.detail_row :if={subject_field(@selected_change_log, "actor_id")} label="Actor ID">
+              <LogComponents.detail_row
+                :if={subject_field(@selected_change_log, "actor_id")}
+                label="Actor ID"
+              >
                 <span class="font-mono text-[11px] text-body break-all">
                   {subject_field(@selected_change_log, "actor_id")}
                 </span>
@@ -290,7 +293,10 @@ defmodule PortalWeb.Logs.ChangeLogs do
           <section>
             <LogComponents.section_heading label="Source" />
             <dl class="space-y-2.5">
-              <LogComponents.detail_row :if={subject_field(@selected_change_log, "ip")} label="IP address">
+              <LogComponents.detail_row
+                :if={subject_field(@selected_change_log, "ip")}
+                label="IP address"
+              >
                 <span class="font-mono text-xs text-heading">
                   {subject_field(@selected_change_log, "ip")}
                 </span>
@@ -384,7 +390,10 @@ defmodule PortalWeb.Logs.ChangeLogs do
     def list_change_logs(subject, opts \\ []) do
       from(cl in ChangeLog, as: :change_logs)
       |> Safe.scoped(subject)
-      |> Safe.list_offset(__MODULE__, Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts()))
+      |> Safe.list_offset(
+        __MODULE__,
+        Keyword.merge(opts, [order_by_nulls: :natural] ++ LogComponents.list_opts())
+      )
     end
 
     def fetch_change_log(log_id, subject) do

@@ -44,7 +44,10 @@ defmodule Portal.LogSinks.Adapter do
   """
   @callback max_batch_events(sink :: struct()) :: pos_integer() | nil
 
-  @optional_callbacks prepare: 1, recover_undeliverable: 2, rejection_origin: 2, max_batch_events: 1
+  @optional_callbacks prepare: 1,
+                      recover_undeliverable: 2,
+                      rejection_origin: 2,
+                      max_batch_events: 1
 
   @typedoc """
   Metadata for one delivered batch: the stream it came from, the seq range it
