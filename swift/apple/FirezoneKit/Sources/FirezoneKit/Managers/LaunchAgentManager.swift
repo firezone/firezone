@@ -24,7 +24,7 @@ public enum LaunchAgentManager {
     /// After the app was deleted and installed again, launchd fails to start the agents of the
     /// deleted copy although macOS still reports them as enabled.
     @MainActor
-    public static func repairKeychainAgent() async throws {
+    public static func maybeRepairKeychainAgent() async throws {
       // The agents only run in a login session on the desktop, which an SSH session isn't.
       guard !isRepairing, CGSessionCopyCurrentDictionary() != nil else { return }
       isRepairing = true

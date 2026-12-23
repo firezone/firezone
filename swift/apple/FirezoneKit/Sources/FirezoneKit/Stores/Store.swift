@@ -239,7 +239,7 @@ public final class Store: ObservableObject {
         Log.error(error)
       }
       #if os(macOS)
-        repairKeychainAgent()
+        maybeRepairKeychainAgent()
       #endif
     }
 
@@ -249,9 +249,9 @@ public final class Store: ObservableObject {
 
   #if os(macOS)
     /// Without the keychain agent, the tunnel can't get the user's token and keeps connecting.
-    private func repairKeychainAgent() {
+    private func maybeRepairKeychainAgent() {
       Task {
-        do { try await LaunchAgentManager.repairKeychainAgent() } catch { Log.error(error) }
+        do { try await LaunchAgentManager.maybeRepairKeychainAgent() } catch { Log.error(error) }
       }
     }
 
@@ -359,7 +359,7 @@ public final class Store: ObservableObject {
     #if os(macOS)
       // On macOS we must show notifications from the UI process. On iOS, we've already initiated the notification
       // from the tunnel process, because the UI process is not guaranteed to be alive.
-      if vpnStatus == .connecting, !MockRun.isActive { repairKeychainAgent() }
+      if vpnStatus == .connecting, !MockRun.isActive { maybeRepairKeychainAgent() }
       if vpnStatus == .disconnected {
         do {
           try manager().session()?.fetchLastDisconnectError { error in
