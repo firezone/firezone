@@ -381,6 +381,182 @@ defmodule PortalWeb.Settings.AccountTest do
     end
   end
 
+  describe "billing address" do
+    setup %{conn: conn, account: account, actor: actor} do
+      account =
+        update_account(account, %{
+          metadata: %{
+            stripe: %{
+              customer_id: "cus_#{account.id}",
+              subscription_id: "sub_test",
+              product_name: "Starter"
+            }
+          }
+        })
+
+      %{conn: authorize_conn(conn, actor), account: account}
+    end
+
+    @billing_address %{
+      "line1" => "1 Main St",
+      "city" => "Oakland",
+      "state" => "CA",
+      "postal_code" => "94607",
+      "country" => "US"
+    }
+
+    defp stub_stripe(lv, account, address) do
+      customer = %{"id" => account.metadata.stripe.customer_id, "address" => address}
+      path = "/v1/customers/#{customer["id"]}"
+
+      Portal.Mocks.Stripe.stub(
+        [
+          {"GET", path, 200, customer},
+          {"POST", path, 200, customer},
+          {"POST", "/v1/subscriptions/sub_test", 200, %{}}
+        ] ++ Portal.Mocks.Stripe.mock_create_billing_session_endpoint(account)
+      )
+
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+    end
+
+    test "collects a missing address before opening the portal", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, %{"country" => "US"})
+
+      lv |> element("button", "Manage plan") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
+      assert_push_event(lv, "close_open_url", %{})
+      assert has_element?(lv, "#billing-address-form[data-open-url-reserve]")
+      assert has_element?(lv, "#billing-address-form option[value='US'][selected]")
+
+      incomplete = Map.put(@billing_address, "postal_code", "")
+      html = lv |> form("#billing-address-form", billing_address: incomplete) |> render_submit()
+      assert html =~ "can&#39;t be blank"
+      assert_push_event(lv, "close_open_url", %{})
+
+      stub_stripe(lv, account, @billing_address)
+      lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
+      assert_push_event(lv, "open_url", %{url: url})
+      assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account")
+
+      account = Portal.Repo.get!(Portal.Account, account.id)
+      assert account.metadata.stripe.billing_address.postal_code == "94607"
+    end
+
+    test "opens the portal directly when the address is complete", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
+
+      lv |> element("button", "Manage plan") |> render_click()
+      assert_push_event(lv, "open_url", %{url: url})
+      assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account")
+    end
+
+    test "edits the address from the plan card", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
+
+      lv |> element("button[title='Edit billing address']") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
+
+      lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
+      assert_patch(lv, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "Oakland, CA 94607")
+      assert has_element?(lv, "dd", "United States of America")
+    end
+
+    test "edits the billing email from the plan card", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Portal.Mocks.Stripe.stub([{"POST", path, 200, %{"email" => "new@example.com"}}])
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+
+      lv |> element("button[title='Edit billing email']") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_email")
+
+      form = form(lv, "#billing-email-form", billing_email: %{billing_email: "nope"})
+      assert render_change(form) =~ "is an invalid email address"
+
+      lv
+      |> form("#billing-email-form", billing_email: %{billing_email: "new@example.com"})
+      |> render_submit()
+
+      assert_patch(lv, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "new@example.com")
+    end
+
+    test "shows Stripe errors in the form", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account/billing_email")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+      form = form(lv, "#billing-email-form", billing_email: %{billing_email: "new@example.com"})
+
+      Portal.Mocks.Stripe.stub([{"POST", path, 400, %{"error" => %{"param" => "email"}}}])
+      assert render_submit(form) =~ "is not a valid email address"
+
+      Portal.Mocks.Stripe.stub([{"POST", path, 400, %{"error" => %{}}}])
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert render_submit(form) =~ "Your changes could not be saved."
+      end)
+
+      assert has_element?(lv, "#billing-email-form input[value='new@example.com']")
+    end
+
+    test "explains the address only on the way to the portal", %{conn: conn, account: account} do
+      path = ~p"/#{account}/settings/account/billing_address"
+      message = "Your billing address is required to manage your Firezone plan."
+
+      {:ok, _lv, html} = live(conn, path)
+      refute html =~ message
+
+      {:ok, _lv, html} = live(conn, path <> "?continue=portal")
+      assert html =~ message
+    end
+
+    test "is read-only on the Enterprise plan", %{conn: conn, account: account} do
+      account =
+        update_account(account,
+          metadata: %{stripe: %{product_name: "Enterprise", billing_address: @billing_address}}
+        )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "Oakland, CA 94607")
+      refute has_element?(lv, "button[title^='Edit billing']")
+
+      for path <- ["billing_address", "billing_email"] do
+        assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
+          live(conn, "/#{account.slug}/settings/account/#{path}")
+        end
+      end
+    end
+
+    test "shows an error when Stripe is unavailable", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Portal.Mocks.Stripe.stub([{"GET", path, 400, %{"error" => %{}}}])
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        lv |> element("button", "Manage plan") |> render_click()
+      end)
+
+      assert render(lv) =~ "Billing is temporarily unavailable"
+      assert_push_event(lv, "close_open_url", %{})
+    end
+
+    test "is not available without billing", %{conn: conn, account: account} do
+      account = update_account(account, metadata: %{stripe: %{customer_id: nil}})
+
+      assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
+        live(conn, ~p"/#{account}/settings/account/billing_address")
+      end
+    end
+  end
+
   describe "index (default action)" do
     test "renders account settings page with account slug", %{
       conn: conn,
@@ -629,8 +805,9 @@ defmodule PortalWeb.Settings.AccountTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/settings/account")
 
-      html = render_click(lv, "open_edit_account")
-      assert html =~ "Edit Account"
+      refute has_element?(lv, "#account-form")
+      render_click(lv, "open_edit_account")
+      assert has_element?(lv, "#account-form")
     end
 
     test "validates name length", %{conn: conn, account: account, actor: actor} do
@@ -665,8 +842,7 @@ defmodule PortalWeb.Settings.AccountTest do
 
       html = render(lv)
       assert html =~ new_name
-      # Panel slides back off-screen after save (translate-x-full = hidden)
-      assert html =~ "translate-x-full"
+      refute has_element?(lv, "#account-form")
     end
   end
 

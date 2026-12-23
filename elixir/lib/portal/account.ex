@@ -326,6 +326,9 @@ defmodule Portal.Account.Metadata.Stripe do
     field :trial_ends_at, :utc_datetime_usec
     field :support_type, :string
     embeds_many :add_ons, Portal.Account.Metadata.Stripe.AddOn, on_replace: :delete
+
+    embeds_one :billing_address, Portal.Account.Metadata.Stripe.BillingAddress,
+      on_replace: :delete
   end
 
   def changeset(stripe \\ %__MODULE__{}, attrs) do
@@ -340,6 +343,30 @@ defmodule Portal.Account.Metadata.Stripe do
       :support_type
     ])
     |> cast_embed(:add_ons, with: &Portal.Account.Metadata.Stripe.AddOn.changeset/2)
+    |> cast_embed(:billing_address)
+  end
+end
+
+defmodule Portal.Account.Metadata.Stripe.BillingAddress do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @type t :: %__MODULE__{}
+
+  @fields [:line1, :line2, :city, :state, :postal_code, :country]
+
+  @primary_key false
+  embedded_schema do
+    field :line1, :string
+    field :line2, :string
+    field :city, :string
+    field :state, :string
+    field :postal_code, :string
+    field :country, :string
+  end
+
+  def changeset(address \\ %__MODULE__{}, attrs) do
+    cast(address, attrs, @fields)
   end
 end
 

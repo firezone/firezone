@@ -995,6 +995,75 @@ defmodule PortalWeb.Components.Form do
     """
   end
 
+  @doc """
+  Renders a form in a slide-over panel, with a header and a Cancel/submit footer.
+
+  The panel gets the DOM id `<id>-panel` and the form `<id>-form`.
+
+  ## Examples
+
+      <Form.form_panel
+        id="swag"
+        form={@form}
+        title="Get Firezone swag"
+        submit_label="Send request"
+        close_event="close_swag"
+        phx-change="change_swag"
+        phx-submit="submit_swag"
+      >
+        <Form.input field={@form[:name]} label="Full name" />
+      </Form.form_panel>
+  """
+  attr :id, :string, required: true
+  attr :form, :any, required: true, doc: "The panel is closed while this is nil"
+  attr :title, :string, required: true
+  attr :submit_label, :string, required: true
+  attr :submit_disabled, :boolean, default: false
+  attr :close_event, :string, required: true
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def form_panel(assigns) do
+    ~H"""
+    <div
+      id={"#{@id}-panel"}
+      class={[
+        "absolute inset-y-0 right-0 z-20",
+        "w-full lg:w-3/4 xl:w-96",
+        "flex flex-col bg-surface border-l border-border",
+        "transition-transform duration-200",
+        @form && "translate-x-0 shadow-xl",
+        is_nil(@form) && "translate-x-full"
+      ]}
+    >
+      <.form
+        :if={@form}
+        id={"#{@id}-form"}
+        for={@form}
+        class="flex flex-col h-full overflow-hidden"
+        {@rest}
+      >
+        <.panel_header title={@title} close_event={@close_event} />
+        <div class="flex-1 overflow-y-auto p-5 space-y-5">
+          <Core.flash :if={@form.errors[:base]} kind={:error_inline}>
+            {Core.translate_error(@form.errors[:base])}
+          </Core.flash>
+          {render_slot(@inner_block)}
+        </div>
+
+        <.panel_footer>
+          <.panel_footer_button type="button" phx-click={@close_event}>
+            Cancel
+          </.panel_footer_button>
+          <.panel_footer_button type="submit" style="primary" disabled={@submit_disabled}>
+            {@submit_label}
+          </.panel_footer_button>
+        </.panel_footer>
+      </.form>
+    </div>
+    """
+  end
+
   defp icon_button_style(nil) do
     ["text-subtle hover:text-heading hover:bg-raised"]
   end

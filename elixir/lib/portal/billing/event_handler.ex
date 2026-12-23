@@ -267,7 +267,13 @@ defmodule Portal.Billing.EventHandler do
       "metadata" => customer_metadata
     } = customer_data
 
-    attrs = build_customer_update_attrs(customer_metadata, customer_name, customer_email)
+    attrs =
+      build_customer_update_attrs(
+        customer_metadata,
+        customer_name,
+        customer_email,
+        customer_data["address"]
+      )
 
     case update_account_by_stripe_customer_id(customer_id, attrs) do
       {:ok, account} ->
@@ -383,11 +389,11 @@ defmodule Portal.Billing.EventHandler do
   # We don't care about any other type of stripe events at this point
   defp handle_unknown_event(_event_type, _event_data), do: :ok
 
-  defp build_customer_update_attrs(customer_metadata, customer_name, customer_email) do
+  defp build_customer_update_attrs(customer_metadata, customer_name, customer_email, address) do
     %{
       name: customer_metadata["account_name"] || customer_name,
       legal_name: customer_name,
-      metadata: %{stripe: %{billing_email: customer_email}}
+      metadata: %{stripe: %{billing_email: customer_email, billing_address: address}}
     }
   end
 
