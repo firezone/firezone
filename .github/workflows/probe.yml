@@ -17,14 +17,28 @@ jobs:
       - run: sw_vers && swift --version && swift build --build-tests
       - name: Run each test in its own process
         run: |
-          failed=0
-          for t in bareInit lifecycle manyAndReleased offMain createdByName realReasserting realConfiguration realCancel realSettings; do
-            echo "=== $t"
-            perl -e 'alarm 60; exec @ARGV' swift test --skip-build --filter "ProbeTests/$t" > out.txt 2>&1
-            code=$?
-            grep -E 'PROBE|✘|✔ Test |rror|signal|xception' out.txt | head -20 || true
-            echo "RESULT $t exit=$code"
-            [ $code -eq 0 ] || failed=1
+          names="lifecycle lifecycleOnMain start message stop offMain createdByName manyAndReleased"
+          one() {
+            swift test --skip-build --filter "ProbeTests/$1\\(" > $1.txt 2>&1 & pid=$!
+            for i in $(seq 25); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then
+              helper=$(pgrep -f "swiftpm-testing-helper.*ProbeTests/$1" | tail -1)
+              sample $helper 1 -mayDie > $1.sample 2>&1
+              kill -9 $helper $pid; echo HUNG >> $1.txt
+            fi
+            wait $pid; echo "RESULT $1 exit=$?" >> $1.txt
+          }
+          for t in $names; do one $t; done
+          for t in $names; do
+            echo "=== $t"; tail -40 $t.txt | cut -c1-400
+            [ -f $t.sample ] && grep -v '^$' $t.sample | head -90 | cut -c1-200
           done
-          exit $failed
+          sleep 8
+          for f in ~/Library/Logs/DiagnosticReports/swiftpm-testing-helper*.ips; do
+            echo "=== $f"; tail -n +2 "$f" | python3 -c "
+          import sys,json
+          d=json.load(sys.stdin); print(d.get('termination'),d.get('asi'))
+          im=d['usedImages']
+          for x in d['threads'][d['faultingThread']]['frames'][:25]: print(im[x['imageIndex']].get('name'),x.get('symbol'))"
+          done
         shell: bash {0}

@@ -1,4 +1,4 @@
-import NetworkExtension
+@preconcurrency import NetworkExtension
 
 open class TunnelProvider: NEPacketTunnelProvider {
   public let dependency: String
@@ -8,6 +8,9 @@ open class TunnelProvider: NEPacketTunnelProvider {
     self.dependency = dependency
     super.init()
   }
+
+  /// Only declared so that a subclass can override what macOS calls.
+  override public init() { fatalError("subclasses pass their dependencies") }
 
   override open func startTunnel(
     options: [String: NSObject]?, completionHandler: @escaping @Sendable ((any Error)?) -> Void

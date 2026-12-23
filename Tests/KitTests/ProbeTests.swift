@@ -1,4 +1,4 @@
-import NetworkExtension
+@preconcurrency import NetworkExtension
 import Testing
 
 @testable import Kit
@@ -31,10 +31,10 @@ final class Fake: TunnelProvider {
 
 /// What the extension's own class would look like, created without arguments.
 @objc(Principal) final class Principal: TunnelProvider {
-  init() { super.init(dependency: "from the extension") }
+  override init() { super.init(dependency: "from the extension") }
 }
 
-func say(_ text: String) { print("PROBE \(text)") }
+func say(_ text: String) { FileHandle.standardError.write(Data("PROBE \(text)\n".utf8)) }
 
 @Suite(.serialized) struct ProbeTests {
   @Test func bareInit() { say("bareInit: \(NEPacketTunnelProvider())") }
@@ -78,6 +78,28 @@ func say(_ text: String) { print("PROBE \(text)") }
     say("createdByName: dependency '\(provider.dependency)'")
     #expect(provider.dependency == "from the extension")
   }
+
+  @Test func start() async {
+    say("start: creating")
+    let provider = Fake(dependency: "fake")
+    say("start: created")
+    let system: NEPacketTunnelProvider = provider
+    let error = await withCheckedContinuation { done in
+      system.startTunnel(options: nil) { say("start: completed"); done.resume(returning: $0 == nil) }
+    }
+    say("start: returned \(error)")
+  }
+  @Test func message() async {
+    let system: NEPacketTunnelProvider = Fake(dependency: "fake")
+    system.handleAppMessage(Data("hi".utf8)) { say("message: \(String(decoding: $0 ?? Data(), as: UTF8.self))") }
+    say("message: returned")
+  }
+  @Test func stop() async {
+    let system: NEPacketTunnelProvider = Fake(dependency: "fake")
+    system.stopTunnel(with: .userInitiated) { say("stop: completed") }
+    say("stop: returned")
+  }
+  @MainActor @Test func lifecycleOnMain() async throws { try await lifecycle() }
 
   // Apple's own members, not overridden.
   @Test func realReasserting() {
