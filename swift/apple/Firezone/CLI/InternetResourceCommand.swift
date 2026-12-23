@@ -51,11 +51,12 @@ extension FirezoneCLI {
     fileprivate static func apply(enabled: Bool, debug: Bool) async throws {
       Log.useCLIOutput(debug: debug)
 
-      let tunnel = try await Tunnel.load()
-      try await tunnel.save(overrides: ProviderOverrides(internetResourceEnabled: enabled))
+      let tunnelController = try await TunnelController.load()
+      try await tunnelController.save(
+        overrides: ProviderOverrides(internetResourceEnabled: enabled))
 
-      if tunnel.isRunning {
-        try await tunnel.setInternetResourceEnabled(enabled)
+      if tunnelController.isRunning {
+        try await tunnelController.setInternetResourceEnabled(enabled)
       }
     }
   }

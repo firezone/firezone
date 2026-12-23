@@ -89,7 +89,7 @@ public final class Store: ObservableObject {
   // running pass loops until the latest target is durable.
   private var syncInFlight = false
   private var syncPending = false
-  @Published private(set) var tunnel: Tunnel?
+  @Published private(set) var tunnelController: TunnelController?
   private var cancellables: Set<AnyCancellable> = []
   private let tunnelManagerFactory: TunnelProviderManagerFactory
 
@@ -191,7 +191,7 @@ public final class Store: ObservableObject {
       .sink(receiveValue: { [weak self] _ in
         guard let self = self else { return }
         self.objectWillChange.send()
-        guard self.tunnel != nil else { return }
+        guard self.tunnelController != nil else { return }
         Task { @MainActor in await self.syncConfiguration() }
       })
       .store(in: &cancellables)
@@ -306,8 +306,8 @@ public final class Store: ObservableObject {
       return
     }
 
-    let tunnel = try requireTunnel()
-    let statusStream = try tunnel.statusUpdates()
+    let tunnelController = try requireTunnelController()
+    let statusStream = try tunnelController.statusUpdates()
 
     vpnStatusTask = CancellableTask { [weak self] in
       for await status in statusStream {
@@ -323,7 +323,7 @@ public final class Store: ObservableObject {
     #endif
 
     // Handle initial status to ensure resources start loading if already connected
-    try await handleVPNStatusChange(newVPNStatus: tunnel.vpnStatus)
+    try await handleVPNStatusChange(newVPNStatus: tunnelController.vpnStatus)
   }
 
   private func handleVPNStatusChange(newVPNStatus: NEVPNStatus) async throws {
@@ -348,7 +348,7 @@ public final class Store: ObservableObject {
       // from the tunnel process, because the UI process is not guaranteed to be alive.
       if vpnStatus == .disconnected {
         do {
-          try requireTunnel().fetchLastDisconnectError { error in
+          try requireTunnelController().fetchLastDisconnectError { error in
             guard let error else { return }
 
             switch DisconnectError(error) {
@@ -411,10 +411,10 @@ public final class Store: ObservableObject {
 
     // A configuration that was only just installed is invalid for a moment too.
     if vpnStatus == .invalid,
-      try await Tunnel.load(using: tunnelManagerFactory) == nil
+      try await TunnelController.load(using: tunnelManagerFactory) == nil
     {
       Log.info("The VPN configuration was removed")
-      tunnel = nil
+      tunnelController = nil
       // Lets the observers be set up for the next configuration.
       vpnStatusTask = nil
     }
@@ -435,7 +435,7 @@ public final class Store: ObservableObject {
         Log.debug("Startup: initVPNConfiguration")
         try await initVPNConfiguration()
         Telemetry.setEnvironmentOrClose(configuration.apiURL)
-        guard tunnel != nil else {
+        guard tunnelController != nil else {
           Log.debug("Startup: no VPN configuration, skipping the remaining startup")
           return
         }
@@ -485,7 +485,7 @@ public final class Store: ObservableObject {
     #if os(macOS)
       // The setup screen asks for permission, but it is optional there, and a Mac set up
       // through MDM never shows that screen.
-      guard decision == .notDetermined, tunnel != nil,
+      guard decision == .notDetermined, tunnelController != nil,
         systemExtensionStatus != .needsInstall
       else { return }
 
@@ -518,14 +518,14 @@ public final class Store: ObservableObject {
     /// whether the install worked or not. Only a version mismatch gets this far, so an
     /// up-to-date extension never costs the user a disconnect.
     private func replaceSystemExtension() async throws {
-      let tunnel = try await Tunnel.load(using: tunnelManagerFactory)
+      let tunnelController = try await TunnelController.load(using: tunnelManagerFactory)
       // No session is no tunnel to stop, and the install does not need one.
-      let stoppedTunnel = (try? await tunnel?.stopIfRunning()) ?? false
+      let stoppedTunnel = (try? await tunnelController?.stopIfRunning()) ?? false
 
       defer {
-        if stoppedTunnel, let tunnel {
+        if stoppedTunnel, let tunnelController {
           do {
-            try tunnel.start(identityReference: identityReference())
+            try tunnelController.start(identityReference: identityReference())
           } catch { Log.error(error) }
         }
       }
@@ -536,10 +536,10 @@ public final class Store: ObservableObject {
 
   private func initVPNConfiguration() async throws {
     // Try to load existing configuration
-    if let tunnel = try await Tunnel.load(using: tunnelManagerFactory) {
-      try await tunnel.loadConfiguration(into: configuration, userDefaults: userDefaults)
+    if let tunnelController = try await TunnelController.load(using: tunnelManagerFactory) {
+      try await tunnelController.loadConfiguration(into: configuration, userDefaults: userDefaults)
       await seedInitialSyncedSnapshot()
-      self.tunnel = tunnel
+      self.tunnelController = tunnelController
       SharedAccess.markAppRunning()
     } else {
       self.vpnStatus = .invalid
@@ -547,7 +547,9 @@ public final class Store: ObservableObject {
   }
 
   private func loadDeviceTrustCertificateSummary() async {
-    let keychain = X509CertificateSource.keychain { try self.requireTunnel().identityReference() }
+    let keychain = X509CertificateSource.keychain {
+      try self.requireTunnelController().identityReference()
+    }
     let source = x509CertificateSource ?? keychain
 
     do {
@@ -574,34 +576,35 @@ public final class Store: ObservableObject {
 
   private func maybeAutoConnect() async throws {
     if configuration.connectOnStart {
-      try await requireTunnel().save(configuration: configuration)
-      try await requireTunnel().enable()
+      try await requireTunnelController().save(configuration: configuration)
+      try await requireTunnelController().enable()
 
-      let tunnel = try requireTunnel()
+      let tunnelController = try requireTunnelController()
 
       // Replacing the system extension puts a running tunnel back up itself.
-      guard !tunnel.isRunning else { return }
+      guard !tunnelController.isRunning else { return }
 
-      try tunnel.start(identityReference: identityReference())
+      try tunnelController.start(identityReference: identityReference())
     }
   }
   func installVPNConfiguration() async throws {
     // Create a new VPN configuration in system settings.
-    self.tunnel = try await Tunnel.create(using: tunnelManagerFactory)
+    self.tunnelController = try await TunnelController.create(using: tunnelManagerFactory)
 
-    try await requireTunnel().loadConfiguration(into: configuration, userDefaults: userDefaults)
+    try await requireTunnelController().loadConfiguration(
+      into: configuration, userDefaults: userDefaults)
     await seedInitialSyncedSnapshot()
 
     try await setupTunnelObservers()
     SharedAccess.markAppRunning()
   }
 
-  func requireTunnel() throws -> Tunnel {
-    guard let tunnel else {
-      throw Tunnel.Error.managerNotInitialized
+  func requireTunnelController() throws -> TunnelController {
+    guard let tunnelController else {
+      throw TunnelController.Error.managerNotInitialized
     }
 
-    return tunnel
+    return tunnelController
   }
 
   /// Picks up a VPN configuration that the system replaced underneath us.
@@ -612,9 +615,11 @@ public final class Store: ObservableObject {
   /// the session it hands out is no longer the one status notifications arrive for, so
   /// the observers have to be pointed at the new one as well.
   private func reloadVPNConfiguration() async throws {
-    guard let tunnel = try await Tunnel.load(using: tunnelManagerFactory) else { return }
+    guard let tunnelController = try await TunnelController.load(using: tunnelManagerFactory) else {
+      return
+    }
 
-    self.tunnel = tunnel
+    self.tunnelController = tunnelController
 
     // Releasing it cancels it, and clearing it lets the observers be set up again.
     vpnStatusTask = nil
@@ -677,24 +682,25 @@ public final class Store: ObservableObject {
         synced.startOnLogin = target.startOnLogin
       }
       if synced.providerConfiguration != target.providerConfiguration {
-        try await requireTunnel().save(providerConfiguration: target.providerConfiguration)
+        try await requireTunnelController().save(
+          providerConfiguration: target.providerConfiguration)
         synced.providerConfiguration = target.providerConfiguration
       }
       if synced.internetResourceEnabled != target.internetResourceEnabled {
         // The new value is already persisted via providerConfiguration above;
         // push it live to a running tunnel as well. If IPC throws we exit before
         // advancing synced so the next configuration change retries.
-        let tunnel = try requireTunnel()
-        if tunnel.isRunning {
-          try await tunnel.setInternetResourceEnabled(target.internetResourceEnabled)
+        let tunnelController = try requireTunnelController()
+        if tunnelController.isRunning {
+          try await tunnelController.setInternetResourceEnabled(target.internetResourceEnabled)
         }
         synced.internetResourceEnabled = target.internetResourceEnabled
       }
       if synced.logFilter != target.logFilter {
         // A tunnel that is not running reads the saved filter when it starts.
-        let tunnel = try requireTunnel()
-        if tunnel.isRunning {
-          try await tunnel.setLogFilter(target.logFilter)
+        let tunnelController = try requireTunnelController()
+        if tunnelController.isRunning {
+          try await tunnelController.setLogFilter(target.logFilter)
         }
         synced.logFilter = target.logFilter
       }
@@ -720,12 +726,12 @@ public final class Store: ObservableObject {
 
   public func requestStop() {
     // No tunnel is where stopping was headed anyway.
-    tunnel?.stop()
+    tunnelController?.stop()
   }
 
   func signIn(token: String, signInSettings: SignInSettings) async throws {
-    try await requireTunnel().save(configuration: configuration)
-    try await requireTunnel().enable()
+    try await requireTunnelController().save(configuration: configuration)
+    try await requireTunnelController().enable()
 
     // Clear shown alerts when starting a new session so user can see new errors
     shownAlertIds.removeAll()
@@ -735,21 +741,21 @@ public final class Store: ObservableObject {
       token.signInSettings = signInSettings
       try token.save(to: tokenLocation)
     }
-    try requireTunnel().start(identityReference: identityReference())
+    try requireTunnelController().start(identityReference: identityReference())
 
     configuration.signedInWith = signInSettings
   }
 
   /// The keychain reference of the certificate the app displayed, [`nil`] when none is loadable.
   private func identityReference() -> Data? {
-    try? requireTunnel().identityReference()
+    try? requireTunnelController().identityReference()
   }
 
   func resetConnlib() async throws {
-    let tunnel = try requireTunnel()
-    guard tunnel.vpnStatus == .connected else { return }
+    let tunnelController = try requireTunnelController()
+    guard tunnelController.vpnStatus == .connected else { return }
 
-    try await tunnel.manualReset()
+    try await tunnelController.manualReset()
   }
 
   func setForceRelayedConnections(_ enabled: Bool) async throws {
@@ -759,16 +765,16 @@ public final class Store: ObservableObject {
   }
 
   private func sendForceRelayedConnections() async throws {
-    let tunnel = try requireTunnel()
-    guard tunnel.vpnStatus == .connected else { return }
+    let tunnelController = try requireTunnelController()
+    guard tunnelController.vpnStatus == .connected else { return }
 
-    try await tunnel.setForceRelayedConnections(forceRelayedConnections)
+    try await tunnelController.setForceRelayedConnections(forceRelayedConnections)
   }
 
   func signOut() async throws {
-    let tunnel = try requireTunnel()
+    let tunnelController = try requireTunnelController()
     try Token.delete(from: tokenLocation)
-    try await tunnel.signOut()
+    try await tunnelController.signOut()
 
     configuration.signedInWith = nil
   }
@@ -791,12 +797,12 @@ public final class Store: ObservableObject {
 
     #if os(macOS)
       do {
-        let providerLogSize = try await requireTunnel().getLogFolderSize()
+        let providerLogSize = try await requireTunnelController().getLogFolderSize()
 
         return UInt64(clamping: appLogSize + providerLogSize)
       } catch {
-        if let error = error as? Tunnel.Error,
-          case Tunnel.Error.noIPCData = error
+        if let error = error as? TunnelController.Error,
+          case TunnelController.Error.noIPCData = error
         {
           // Will happen if the extension is not enabled
           Log.warning("\(#function): Unable to count logs: \(error). Is the XPC service running?")
@@ -823,7 +829,7 @@ public final class Store: ObservableObject {
     }.value
 
     #if os(macOS)
-      try await requireTunnel().clearLogs()
+      try await requireTunnelController().clearLogs()
     #endif
   }
 
@@ -833,7 +839,8 @@ public final class Store: ObservableObject {
         throw LogExporter.ExportError.invalidSourceDirectory
       }
 
-      try await LogExporter.export(to: destination, from: logDirectory, tunnel: requireTunnel())
+      try await LogExporter.export(
+        to: destination, from: logDirectory, tunnelController: requireTunnelController())
     }
   #endif
 
@@ -861,7 +868,9 @@ public final class Store: ObservableObject {
 
     Task {
       do {
-        guard let firezoneId = try await requireTunnel().fetchEncodedFirezoneId() else { return }
+        guard let firezoneId = try await requireTunnelController().fetchEncodedFirezoneId() else {
+          return
+        }
 
         userDefaults.set(firezoneId, forKey: "encodedFirezoneId")
         Telemetry.setUser(firezoneId: firezoneId, accountSlug: configuration.accountSlug)
@@ -898,7 +907,7 @@ public final class Store: ObservableObject {
           didReload = false
         } catch is CancellationError {
           break
-        } catch Tunnel.Error.noIPCData {
+        } catch TunnelController.Error.noIPCData {
           // The extension can go away underneath a connected session, and it answers
           // nothing while it does. The status change that follows stops the poller, so
           // there is nothing to act on here.
@@ -954,9 +963,9 @@ public final class Store: ObservableObject {
 
   /// Nudges the provider to run a best-effort flow-log upload pass.
   private func drainFlowLogs() async {
-    guard let tunnel else { return }
+    guard let tunnelController else { return }
     do {
-      try await tunnel.drainFlowLogs()
+      try await tunnelController.drainFlowLogs()
     } catch {
       Log.debug("Failed to nudge flow-log uploader: \(error)")
     }
@@ -965,14 +974,14 @@ public final class Store: ObservableObject {
   #if os(macOS)
     // `vpnStatus == nil` means no Sign In button yet, so the cycle start can't race one.
     private func drainFlowLogsOnLaunch() async {
-      guard vpnStatus == nil, tunnel?.vpnStatus == .disconnected else { return }
+      guard vpnStatus == nil, tunnelController?.vpnStatus == .disconnected else { return }
 
       await drainFlowLogs()
     }
   #endif
 
   private func pollUpdatesOnce() async throws {
-    let response = try await requireTunnel().pollUpdates(currentHash: tunnelStateHash)
+    let response = try await requireTunnelController().pollUpdates(currentHash: tunnelStateHash)
 
     try Task.checkCancellation()
 
@@ -980,7 +989,7 @@ public final class Store: ObservableObject {
 
     if let state = response.state {
       guard let stateHash = response.stateHash else {
-        throw Tunnel.Error.decodeIPCDataFailed
+        throw TunnelController.Error.decodeIPCDataFailed
       }
 
       tunnelStateHash = stateHash

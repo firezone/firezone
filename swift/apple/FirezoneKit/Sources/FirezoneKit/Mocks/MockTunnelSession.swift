@@ -194,7 +194,7 @@
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {
     var isEnabled = true
-    var localizedDescription: String? = Tunnel.bundleDescription
+    var localizedDescription: String? = TunnelController.bundleDescription
     var protocolConfiguration: NEVPNProtocol?
     var tunnelSession: (any TunnelProviderSession)? { session }
     // Only the system would read this, to launch the extension; the mock never talks to

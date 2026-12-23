@@ -22,10 +22,10 @@ extension FirezoneCLI {
     func run() async throws {
       Log.useCLIOutput(debug: global.debug)
 
-      let tunnel = try await Tunnel.load()
+      let tunnelController = try await TunnelController.load()
 
       try Token.delete(from: .user)
-      try await tunnel.signOut()
+      try await tunnelController.signOut()
     }
   }
 }

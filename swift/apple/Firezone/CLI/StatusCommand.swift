@@ -26,7 +26,7 @@ extension FirezoneCLI {
 
     @MainActor
     static func report() async throws {
-      switch try await Tunnel.load().status() {
+      switch try await TunnelController.load().status() {
       case .disconnected:
         print("Not connected.")
       case .connecting:

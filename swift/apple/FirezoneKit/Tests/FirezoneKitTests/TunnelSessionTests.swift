@@ -18,7 +18,7 @@ struct TunnelSessionTests {
     let session = RecordingTunnelSession(status: .disconnected)
     let reference = Data([0xAA, 0xBB])
 
-    try makeTunnel(session).start(identityReference: reference)
+    try makeController(session).start(identityReference: reference)
 
     #expect(session.startTunnelOptions?["authentication"] as? String == "tokenAndCertificate")
     #expect(session.startTunnelOptions?["identityReference"] as? Data == reference)
@@ -44,7 +44,7 @@ struct TunnelSessionTests {
       responseData: try PropertyListEncoder().encode(response)
     )
 
-    let decoded = try await makeTunnel(session).pollUpdates(currentHash: previousHash)
+    let decoded = try await makeController(session).pollUpdates(currentHash: previousHash)
 
     #expect(decoded.stateHash == stateChange.hash)
     #expect(decoded.notifications == response.notifications)
@@ -64,7 +64,7 @@ struct TunnelSessionTests {
       responseData: try PropertyListEncoder().encode(answer)
     )
 
-    let status = try await makeTunnel(session).status()
+    let status = try await makeController(session).status()
 
     #expect(status == answer)
     #expect(session.sentMessages.count == 1)
@@ -82,7 +82,7 @@ struct TunnelSessionTests {
       responseData: try PropertyListEncoder().encode(TunnelStatus.disconnected)
     )
 
-    let status = try await makeTunnel(session).status()
+    let status = try await makeController(session).status()
 
     #expect(status == .disconnected)
     #expect(session.startTunnelCallCount == 1)
@@ -94,7 +94,7 @@ struct TunnelSessionTests {
   func waitsForTheStopOfAWokenTunnel() async throws {
     let session = RecordingTunnelSession(status: .disconnected, stopTakes: .milliseconds(50))
 
-    try await makeTunnel(session).drainFlowLogs()
+    try await makeController(session).drainFlowLogs()
 
     #expect(session.stopTunnelCallCount == 1)
     #expect(session.status == .disconnected)
@@ -105,7 +105,7 @@ struct TunnelSessionTests {
     for status in [NEVPNStatus.connected, .connecting, .reasserting] {
       let session = RecordingTunnelSession(status: status)
 
-      let stopped = try await makeTunnel(session).stopIfRunning()
+      let stopped = try await makeController(session).stopIfRunning()
 
       #expect(stopped)
       #expect(session.stopTunnelCallCount == 1)
@@ -117,7 +117,7 @@ struct TunnelSessionTests {
     for status in [NEVPNStatus.disconnected, .invalid] {
       let session = RecordingTunnelSession(status: status)
 
-      let stopped = try await makeTunnel(session).stopIfRunning()
+      let stopped = try await makeController(session).stopIfRunning()
 
       #expect(!stopped)
       #expect(session.stopTunnelCallCount == 0)
@@ -129,7 +129,7 @@ struct TunnelSessionTests {
     for status in [NEVPNStatus.disconnected, .disconnecting, .invalid] {
       let session = RecordingTunnelSession(status: status)
 
-      _ = try? await makeTunnel(session).pollUpdates(currentHash: Data())
+      _ = try? await makeController(session).pollUpdates(currentHash: Data())
 
       #expect(session.startTunnelCallCount == 0)
       #expect(session.stopTunnelCallCount == 0)
@@ -141,7 +141,7 @@ struct TunnelSessionTests {
     for status in [NEVPNStatus.connected, .connecting, .reasserting] {
       let session = RecordingTunnelSession(status: status)
 
-      try await makeTunnel(session).drainFlowLogs()
+      try await makeController(session).drainFlowLogs()
 
       #expect(session.sentMessages.count == 1)
       #expect(session.startTunnelCallCount == 0)
@@ -153,8 +153,8 @@ struct TunnelSessionTests {
   func drainRefusesInvalidSession() async {
     let session = RecordingTunnelSession(status: .invalid)
 
-    await #expect(throws: Tunnel.Error.self) {
-      try await makeTunnel(session).drainFlowLogs()
+    await #expect(throws: TunnelController.Error.self) {
+      try await makeController(session).drainFlowLogs()
     }
 
     #expect(session.startTunnelCallCount == 0)
@@ -162,12 +162,14 @@ struct TunnelSessionTests {
 
   @Test("A tunnel without a session is not running and cannot be used")
   func missingSession() async {
-    let tunnel = makeTunnel(nil)
+    let tunnelController = makeController(nil)
 
-    #expect(tunnel.vpnStatus == .invalid)
-    #expect(!tunnel.isRunning)
-    #expect(throws: Tunnel.Error.self) { try tunnel.start() }
-    await #expect(throws: Tunnel.Error.self) { try await tunnel.drainFlowLogs() }
+    #expect(tunnelController.vpnStatus == .invalid)
+    #expect(!tunnelController.isRunning)
+    #expect(throws: TunnelController.Error.self) { try tunnelController.start() }
+    await #expect(throws: TunnelController.Error.self) {
+      try await tunnelController.drainFlowLogs()
+    }
   }
 
   #if os(macOS)
@@ -175,7 +177,7 @@ struct TunnelSessionTests {
     func drainCycleStartsStoppedTunnel() async throws {
       let session = RecordingTunnelSession(status: .disconnected)
 
-      try await makeTunnel(session).drainFlowLogs()
+      try await makeController(session).drainFlowLogs()
 
       #expect(session.sentMessages.count == 1)
       #expect(session.startTunnelCallCount == 1)
@@ -185,8 +187,8 @@ struct TunnelSessionTests {
 }
 
 @MainActor
-private func makeTunnel(_ session: (any TunnelProviderSession)?) -> Tunnel {
-  Tunnel(from: SessionOnlyManager(tunnelSession: session))
+private func makeController(_ session: (any TunnelProviderSession)?) -> TunnelController {
+  TunnelController(from: SessionOnlyManager(tunnelSession: session))
 }
 
 /// A VPN configuration of which only the session matters.
@@ -206,7 +208,7 @@ private final class SessionOnlyManager: TunnelProviderManager {
   func loadFromPreferences() async throws {}
 }
 
-// `@unchecked Sendable`: Tunnel and these tests are `@MainActor`, so all access is too.
+// `@unchecked Sendable`: `TunnelController` and these tests are `@MainActor`, so all access is too.
 private final class RecordingTunnelSession: TunnelProviderSession, @unchecked Sendable {
   private(set) var status: NEVPNStatus
 

@@ -25,7 +25,7 @@ struct TunnelWatcher {
   private static let portalTimeout: Duration = .seconds(30)
   private static let portalPollInterval: Duration = .milliseconds(250)
 
-  let tunnel: Tunnel
+  let tunnelController: TunnelController
   let signInInstructions: String
 
   /// Returns once the tunnel is connected, throws with the reason it never got there.
@@ -44,12 +44,12 @@ struct TunnelWatcher {
     let statusTask = Task {
       // The stream only carries what happens from here on, and the tunnel was started
       // before we got to look at it.
-      guard tunnel.vpnStatus != .connected else {
+      guard tunnelController.vpnStatus != .connected else {
         emit.yield(nil)
         return
       }
 
-      guard let updates = try? tunnel.statusUpdates() else {
+      guard let updates = try? tunnelController.statusUpdates() else {
         emit.yield(.invalidConfiguration)
         return
       }
@@ -68,7 +68,7 @@ struct TunnelWatcher {
     let timeoutTask = Task {
       try? await Task.sleep(for: Self.connectTimeout)
       guard !Task.isCancelled else { return }
-      guard tunnel.vpnStatus != .connected else {
+      guard tunnelController.vpnStatus != .connected else {
         emit.yield(nil)
         return
       }
@@ -110,9 +110,9 @@ struct TunnelWatcher {
     while ContinuousClock.now < deadline {
       // A tunnel that went down meanwhile is the watcher's to report, not something
       // to wake up for the sake of asking.
-      guard tunnel.isRunning else { return false }
+      guard tunnelController.isRunning else { return false }
 
-      if case .connected? = try? await tunnel.status(wakeIfStopped: false) {
+      if case .connected? = try? await tunnelController.status(wakeIfStopped: false) {
         return true
       }
 
@@ -124,11 +124,11 @@ struct TunnelWatcher {
 
   /// Returns when a connected tunnel is down again, with how it went down.
   func waitUntilDown() async -> Stop {
-    if let stop = Self.stop(for: tunnel.vpnStatus) {
+    if let stop = Self.stop(for: tunnelController.vpnStatus) {
       return stop
     }
 
-    guard let updates = try? tunnel.statusUpdates() else { return .invalidConfiguration }
+    guard let updates = try? tunnelController.statusUpdates() else { return .invalidConfiguration }
 
     for await status in updates {
       announce(status: status)
@@ -210,7 +210,7 @@ struct TunnelWatcher {
 
   private func lastDisconnectError() async -> (any Error)? {
     await withCheckedContinuation { continuation in
-      tunnel.fetchLastDisconnectError { continuation.resume(returning: $0) }
+      tunnelController.fetchLastDisconnectError { continuation.resume(returning: $0) }
     }
   }
 }
@@ -230,7 +230,7 @@ final class TunnelSupervisor {
   }
 
   private let watcher: TunnelWatcher
-  private var tunnel: Tunnel { watcher.tunnel }
+  private var tunnelController: TunnelController { watcher.tunnelController }
 
   private var isRestarting = false
   private var failure: (any Error)?
@@ -254,7 +254,7 @@ final class TunnelSupervisor {
       switch action {
       case .shutdown:
         Log.info("Shutting down")
-        tunnel.stop()
+        tunnelController.stop()
         if let failure {
           throw failure
         }
@@ -265,7 +265,7 @@ final class TunnelSupervisor {
         isRestarting = true
         // Starting again has to wait for the tunnel to actually be down, or the start
         // races the stop and is dropped. `follow` picks it up from there.
-        tunnel.stop()
+        tunnelController.stop()
       }
     }
   }
@@ -285,7 +285,7 @@ final class TunnelSupervisor {
       Log.info("Tunnel disconnected, starting it again")
 
       do {
-        try tunnel.start()
+        try tunnelController.start()
       } catch {
         fail(with: error, emit: emit)
         return

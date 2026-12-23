@@ -67,15 +67,15 @@ struct CLIError: Error, LocalizedError {
   }
 }
 
-extension Tunnel {
+extension TunnelController {
   /// Loads the tunnel from the VPN configuration that the app or `connect` created.
-  static func load() async throws -> Tunnel {
+  static func load() async throws -> TunnelController {
     let factory = NETunnelProviderManagerFactory()
-    guard let tunnel = try await Tunnel.load(using: factory) else {
+    guard let tunnelController = try await TunnelController.load(using: factory) else {
       throw CLIError("No VPN configuration found")
     }
 
-    return tunnel
+    return tunnelController
   }
 
   /// What the tunnel knows about the session, or `nil` when it isn't up to answer.

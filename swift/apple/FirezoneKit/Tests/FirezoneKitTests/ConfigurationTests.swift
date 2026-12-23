@@ -793,11 +793,11 @@ struct ConfigurationTests {
     protocolConfiguration.providerConfiguration = [:]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let tunnel = Tunnel(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: defaults,
-      tunnel: tunnel,
+      tunnelController: tunnelController,
       userDefaultsDomain: defaults.domainName
     )
 
@@ -863,11 +863,11 @@ struct ConfigurationTests {
     protocolConfiguration.providerConfiguration = [:]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let tunnel = Tunnel(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: defaults,
-      tunnel: tunnel,
+      tunnelController: tunnelController,
       userDefaultsDomain: defaults.domainName
     )
 
@@ -920,11 +920,11 @@ struct ConfigurationTests {
     ]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let tunnel = Tunnel(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: defaults,
-      tunnel: tunnel
+      tunnelController: tunnelController
     )
 
     let providerConfiguration = try #require(
@@ -935,7 +935,7 @@ struct ConfigurationTests {
     #expect(tunnelProviderManager.saveCount == 0)
   }
 
-  @Test("Tunnel caches forced configuration on load")
+  @Test("TunnelController caches forced configuration on load")
   @MainActor
   func tunnelCachesForcedConfigurationOnLoad() async throws {
     let defaults = try #require(
@@ -966,9 +966,9 @@ struct ConfigurationTests {
     ]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let tunnel = Tunnel(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
-    try await tunnel.loadConfiguration(
+    try await tunnelController.loadConfiguration(
       into: configuration,
       userDefaults: defaults
     )
@@ -988,7 +988,7 @@ struct ConfigurationTests {
     #expect(tunnelProviderManager.saveCount == 1)
   }
 
-  @Test("Tunnel rejects wrong providerConfiguration value types")
+  @Test("TunnelController rejects wrong providerConfiguration value types")
   @MainActor
   func providerConfigurationRejectsWrongValueTypes() async throws {
     let protocolConfiguration = NETunnelProviderProtocol()
@@ -997,12 +997,12 @@ struct ConfigurationTests {
     ]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let tunnel = Tunnel(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     do {
-      _ = try tunnel.providerConfiguration()
+      _ = try tunnelController.providerConfiguration()
       Issue.record("Expected savedProtocolConfigurationIsInvalid")
-    } catch Tunnel.Error.savedProtocolConfigurationIsInvalid {
+    } catch TunnelController.Error.savedProtocolConfigurationIsInvalid {
       // Expected
     } catch {
       Issue.record("Unexpected error: \(error)")

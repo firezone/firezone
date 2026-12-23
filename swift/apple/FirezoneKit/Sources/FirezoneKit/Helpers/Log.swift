@@ -210,8 +210,8 @@ public final class Log {
   // because these happen often due to code signing requirements.
   private static func shouldCaptureError(_ err: Error) -> Bool {
     #if DEBUG
-      if let err = err as? Tunnel.Error,
-        case Tunnel.Error.noIPCData = err
+      if let err = err as? TunnelController.Error,
+        case TunnelController.Error.noIPCData = err
       {
         return false
       }

@@ -1,5 +1,5 @@
 //
-//  Tunnel.swift
+//  TunnelController.swift
 //
 //
 //  Created by Jamil Bou Kheir on 4/2/24.
@@ -65,12 +65,12 @@ public final class NETunnelProviderManagerFactory: TunnelProviderManagerFactory 
   }
 }
 
-// MARK: - Tunnel
+// MARK: - TunnelController
 
 // NEVPNManager callbacks are documented to arrive on main thread;
 // we isolate to @MainActor to align with this design.
 @MainActor
-public final class Tunnel {
+public final class TunnelController {
   enum Error: LocalizedError {
     case managerNotInitialized
     case savedProtocolConfigurationIsInvalid
@@ -111,7 +111,9 @@ public final class Tunnel {
   }
 
   // Create and save a new VPN configuration in system Preferences
-  public static func create(using factory: TunnelProviderManagerFactory) async throws -> Tunnel {
+  public static func create(using factory: TunnelProviderManagerFactory) async throws
+    -> TunnelController
+  {
     let manager = factory.createManager()
     let protocolConfiguration = NETunnelProviderProtocol()
 
@@ -121,13 +123,13 @@ public final class Tunnel {
       Configuration().toProviderConfiguration(markUserDefaultsMigrated: false)
     protocolConfiguration.providerBundleIdentifier = manager.extensionBundleIdentifier
     protocolConfiguration.serverAddress = "Firezone"  // can be any non-empty string
-    manager.localizedDescription = Tunnel.bundleDescription
+    manager.localizedDescription = TunnelController.bundleDescription
     manager.protocolConfiguration = protocolConfiguration
 
     try await manager.saveToPreferences()
     try await manager.loadFromPreferences()
 
-    return Tunnel(from: manager)
+    return TunnelController(from: manager)
   }
 
   /// A candidate configuration and what we could learn about where it came from.
@@ -138,7 +140,9 @@ public final class Tunnel {
     var hasIdentityReference: Bool { configuration.identityReference != nil }
   }
 
-  public static func load(using factory: TunnelProviderManagerFactory) async throws -> Tunnel? {
+  public static func load(using factory: TunnelProviderManagerFactory) async throws
+    -> TunnelController?
+  {
     // MDM chooses the user-visible description, so it cannot identify our configuration.
     // The provider bundle identifier is the stable link between both app-created and
     // MDM-installed configurations and our extension.
@@ -198,7 +202,7 @@ public final class Tunnel {
       try await selected.manager.loadFromPreferences()
     }
 
-    return Tunnel(from: selected.manager, isManaged: isManaged)
+    return TunnelController(from: selected.manager, isManaged: isManaged)
   }
 
   // If another VPN is activated on the system, ours becomes disabled. This is provided so that we may call it before
@@ -242,7 +246,7 @@ public final class Tunnel {
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: userDefaults,
-      tunnel: self
+      tunnelController: self
     )
 
     // Pick up stored config and refresh cached forced overrides if MDM changed

@@ -24,7 +24,7 @@ struct TelemetryTests {
 
   @Test("An error with a description keeps it")
   func keepsExistingDescriptions() {
-    let localized = Tunnel.Error.managerNotInitialized
+    let localized = TunnelController.Error.managerNotInitialized
     let cocoa = NSError(domain: NSCocoaErrorDomain, code: NSCoderReadCorruptError)
 
     #expect(Telemetry.fallbackDescription(of: localized) == nil)

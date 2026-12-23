@@ -1,5 +1,5 @@
 //
-//  Tunnel+Session.swift
+//  TunnelController+Session.swift
 //  (c) 2024 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
@@ -10,7 +10,7 @@ import SystemPackage
 
 // TODO: Use a more abstract IPC protocol to make this less terse
 
-extension Tunnel {
+extension TunnelController {
   // Encoder used to send messages to the tunnel
   nonisolated private static let encoder = PropertyListEncoder()
   nonisolated private static let decoder = PropertyListDecoder()

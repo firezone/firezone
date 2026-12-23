@@ -29,9 +29,9 @@ extension FirezoneCLI {
       func run() async throws {
         Log.useCLIOutput(debug: global.debug)
 
-        let tunnel = try await Tunnel.load()
+        let tunnelController = try await TunnelController.load()
 
-        guard let state = await tunnel.state() else {
+        guard let state = await tunnelController.state() else {
           throw CLIError("Not connected.")
         }
 

@@ -50,14 +50,14 @@ extension FirezoneCLI {
 
       try await SystemExtension.requireInstalled()
 
-      let (tunnel, signIn) = try await startTunnel(
+      let (tunnelController, signIn) = try await startTunnel(
         overrides: ProviderOverrides(logFilter: logFilter)
       )
 
       // Fall back to what the app is configured with, so a self-hosted deployment
       // doesn't point someone at the public portal to fetch a token.
       let watcher = TunnelWatcher(
-        tunnel: tunnel,
+        tunnelController: tunnelController,
         signInInstructions: SignIn.instructions(
           authBaseURL: authBaseURLOverride ?? signIn.authURL,
           accountSlug: signIn.accountSlug
@@ -80,7 +80,7 @@ extension FirezoneCLI {
     @MainActor
     private func startTunnel(
       overrides: ProviderOverrides
-    ) async throws -> (tunnel: Tunnel, signIn: SignInSettings) {
+    ) async throws -> (tunnelController: TunnelController, signIn: SignInSettings) {
       // The app registers this agent too, but the CLI can be used without ever opening the app.
       do {
         try await LaunchAgentManager.syncKeychainAgent()
@@ -89,19 +89,19 @@ extension FirezoneCLI {
       }
 
       let factory = NETunnelProviderManagerFactory()
-      let tunnel: Tunnel
-      if let existing = try await Tunnel.load(using: factory) {
-        tunnel = existing
+      let tunnelController: TunnelController
+      if let existing = try await TunnelController.load(using: factory) {
+        tunnelController = existing
       } else {
         Log.info("Creating VPN configuration")
-        tunnel = try await Tunnel.create(using: factory)
+        tunnelController = try await TunnelController.create(using: factory)
       }
 
       // The extension reads providerConfiguration at start, so save before starting.
-      try await tunnel.save(overrides: overrides)
-      try await tunnel.enable()
+      try await tunnelController.save(overrides: overrides)
+      try await tunnelController.enable()
 
-      let signIn = try tunnel.signInSettings()
+      let signIn = try tunnelController.signInSettings()
 
       // Piped in beats the environment, and either beats whatever the Keychain has,
       // which is what the extension falls back to when handed nothing.
@@ -112,12 +112,12 @@ extension FirezoneCLI {
       if var supplied {
         supplied.signInSettings = signIn
         try supplied.save(to: .user)
-        try tunnel.start(identityReference: nil)
+        try tunnelController.start(identityReference: nil)
       } else {
-        try tunnel.start()
+        try tunnelController.start()
       }
 
-      return (tunnel, signIn)
+      return (tunnelController, signIn)
     }
   }
 }
