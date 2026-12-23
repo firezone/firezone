@@ -179,8 +179,8 @@ struct TunnelWatcher {
       }
 
       let nsError = error as NSError
-      if nsError.domain == ConnlibError.errorDomain,
-        nsError.code == ConnlibError.Code.sessionExpired.rawValue
+      if nsError.domain == Connlib.Error.errorDomain,
+        nsError.code == Connlib.Error.Code.sessionExpired.rawValue
       {
         return CLIError("\(error.localizedDescription)\n\n\(signInInstructions)")
       }

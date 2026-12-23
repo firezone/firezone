@@ -82,7 +82,7 @@ extension Tunnel {
   ///
   /// An empty hash never matches the snapshot's, so the provider always sends the whole
   /// thing rather than reporting it unchanged.
-  func state() async -> ConnlibState? {
+  func state() async -> Connlib.State? {
     do {
       return try await pollUpdates(currentHash: Data()).state
     } catch {

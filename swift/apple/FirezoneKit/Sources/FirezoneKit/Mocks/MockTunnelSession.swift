@@ -120,7 +120,7 @@
       switch message {
       case .pollUpdates(let request):
         do {
-          let stateChange = try ConnlibState.makeIfChanged(
+          let stateChange = try Connlib.State.makeIfChanged(
             resources: resources,
             isLogStreamingActive: false,
             accountSlug: accountSlug,

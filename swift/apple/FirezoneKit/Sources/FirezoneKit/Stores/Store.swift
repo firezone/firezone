@@ -353,7 +353,7 @@ public final class Store: ObservableObject {
 
             switch DisconnectError(error) {
             case .connlib(let code, let reason, let id):
-              // Every `ConnlibError` is worded for the user, so it is product copy rather than
+              // Every `Connlib.Error` is worded for the user, so it is product copy rather than
               // a diagnostic and must not be reported as telemetry.
               Log.info(reason)
 

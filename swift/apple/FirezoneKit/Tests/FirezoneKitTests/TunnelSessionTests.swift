@@ -29,7 +29,7 @@ struct TunnelSessionTests {
   func pollUpdates() async throws {
     let previousHash = Data([0x01, 0x02])
     let stateChange = try #require(
-      try ConnlibState.makeIfChanged(
+      try Connlib.State.makeIfChanged(
         resources: nil,
         isLogStreamingActive: false,
         comparedTo: previousHash
