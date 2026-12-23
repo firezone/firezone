@@ -454,7 +454,7 @@ defmodule PortalWeb.Settings.AccountTest do
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
       stub_stripe(lv, account, @billing_address)
 
-      lv |> element("a[title='Edit billing address']") |> render_click()
+      lv |> element("button[title='Edit billing address']") |> render_click()
       assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
 
       lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
@@ -469,7 +469,7 @@ defmodule PortalWeb.Settings.AccountTest do
       Portal.Mocks.Stripe.stub([{"POST", path, 200, %{"email" => "new@example.com"}}])
       Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
 
-      lv |> element("a[title='Edit billing email']") |> render_click()
+      lv |> element("button[title='Edit billing email']") |> render_click()
       assert_patch(lv, ~p"/#{account}/settings/account/billing_email")
 
       form = form(lv, "#billing-email-form", billing_email: %{billing_email: "nope"})
@@ -520,7 +520,7 @@ defmodule PortalWeb.Settings.AccountTest do
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
       assert has_element?(lv, "dd", "Oakland, CA 94607")
-      refute has_element?(lv, "a[title^='Edit billing']")
+      refute has_element?(lv, "button[title^='Edit billing']")
 
       for path <- ["billing_address", "billing_email"] do
         assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->

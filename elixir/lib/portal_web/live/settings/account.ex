@@ -628,19 +628,16 @@ defmodule PortalWeb.Settings.Account do
   defp billing_detail(assigns) do
     ~H"""
     <dt class="text-[10px] text-subtle not-first:mt-4">{@label}</dt>
-    <dd class="flex items-center justify-between gap-2 text-xs text-body font-medium">
-      <div class="min-w-0 break-words">{render_slot(@inner_block)}</div>
-      <Form.button
+    <dd class="text-xs text-body font-medium break-words">
+      {render_slot(@inner_block)}
+      <Form.icon_button
         :if={@edit_path}
-        patch={@edit_path}
-        size="xs"
         icon="ri-pencil-line"
-        class="shrink-0"
         title={"Edit #{String.downcase(@label)}"}
-        aria-label={"Edit #{String.downcase(@label)}"}
-      >
-        Edit
-      </Form.button>
+        size="xs"
+        class="inline-flex! align-middle relative -top-px"
+        phx-click={JS.patch(@edit_path)}
+      />
     </dd>
     """
   end
@@ -664,10 +661,10 @@ defmodule PortalWeb.Settings.Account do
       country && Portal.Geo.country_common_name!(country)
     ]
 
-    assigns = assign(assigns, lines: Enum.filter(lines, &present?/1))
+    assigns = assign(assigns, text: join_present(lines, "\n"))
 
     ~H"""
-    <span :for={line <- @lines} class="block">{line}</span>
+    <span class="whitespace-pre-line">{@text}</span>
     """
   end
 
