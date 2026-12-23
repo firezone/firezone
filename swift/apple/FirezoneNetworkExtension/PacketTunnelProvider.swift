@@ -56,12 +56,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     super.init()
 
     // Log version information immediately on startup
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
     let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
     Log.info(
-      "NetworkExtension starting - Version: \(version), Build: \(build), Bundle ID: \(bundleId)")
+      "NetworkExtension starting - Version: \(BundleHelper.version), Build: \(BundleHelper.buildNumber), Bundle ID: \(bundleId)"
+    )
 
     migrateFirezoneId()
   }
@@ -83,10 +81,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     // Log version on actual tunnel start
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-    Log.info("Starting tunnel - Version: \(version), Build: \(build)")
+    Log.info(
+      "Starting tunnel - Version: \(BundleHelper.version), Build: \(BundleHelper.buildNumber)")
 
     // The profile's own identity reference, the fallback when the app pinned none.
     let profileIdentityReference =

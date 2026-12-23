@@ -39,11 +39,7 @@ struct FirezoneCLI: AsyncParsableCommand {
   }
 
   static var versionString: String {
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-      ?? "unknown"
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-    return "\(version) (\(build))"
+    "\(BundleHelper.version) (\(BundleHelper.buildNumber))"
   }
 }
 
