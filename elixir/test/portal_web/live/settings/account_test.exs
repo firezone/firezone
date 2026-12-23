@@ -424,9 +424,10 @@ defmodule PortalWeb.Settings.AccountTest do
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
       stub_stripe(lv, account, %{"country" => "US"})
 
+      refute has_element?(lv, "button[data-open-url-reserve]", "Manage plan")
       lv |> element("button", "Manage plan") |> render_click()
       assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
-      assert_push_event(lv, "close_open_url", %{})
+      assert has_element?(lv, "#billing-address-form", "Your billing address is required")
       assert has_element?(lv, "#billing-address-form[data-open-url-reserve]")
       assert has_element?(lv, "#billing-address-form option[value='US'][selected]")
 
@@ -446,13 +447,42 @@ defmodule PortalWeb.Settings.AccountTest do
     end
 
     test "opens the portal directly when the address is complete", %{conn: conn, account: account} do
+      account =
+        update_account(account, metadata: %{stripe: %{billing_address: @billing_address}})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
+
+      lv |> element("button[data-open-url-reserve]", "Manage plan") |> render_click()
+      assert_push_event(lv, "open_url", %{url: url})
+      assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account")
+    end
+
+    test "confirms an address that only Stripe has", %{conn: conn, account: account} do
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
       stub_stripe(lv, account, @billing_address)
 
       lv |> element("button", "Manage plan") |> render_click()
-      assert_push_event(lv, "open_url", %{url: url})
-      assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
+      assert has_element?(lv, "#billing-address-form input[value='1 Main St']")
+      refute has_element?(lv, "#billing-address-form", "Your billing address is required")
+
+      lv |> form("#billing-address-form") |> render_submit()
+      assert_push_event(lv, "open_url", %{url: _url})
       assert_patch(lv, ~p"/#{account}/settings/account")
+    end
+
+    test "asks again when Stripe no longer has the address", %{conn: conn, account: account} do
+      account =
+        update_account(account, metadata: %{stripe: %{billing_address: @billing_address}})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, nil)
+
+      lv |> element("button", "Manage plan") |> render_click()
+      assert_push_event(lv, "close_open_url", %{})
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
     end
 
     test "edits the address from the plan card", %{conn: conn, account: account} do
@@ -563,6 +593,23 @@ defmodule PortalWeb.Settings.AccountTest do
       account: account,
       actor: actor
     } do
+      {:ok, _lv, html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/account")
+
+      assert html =~ account.slug
+    end
+
+    test "renders for an account without billing data", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Repo.query!("UPDATE accounts SET metadata = '{}' WHERE id = $1", [
+        Ecto.UUID.dump!(account.id)
+      ])
+
       {:ok, _lv, html} =
         conn
         |> authorize_conn(actor)

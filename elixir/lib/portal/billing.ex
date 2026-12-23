@@ -939,7 +939,7 @@ defmodule Portal.Billing do
          {:ok, customer} <-
            APIClient.fetch_customer(secret_key, account.metadata.stripe.customer_id),
          {:ok, account} <- store_billing_details(account, %{billing_address: customer["address"]}) do
-      if billing_address_changeset(customer["address"] || %{}).valid? do
+      if billing_address_complete?(account) do
         enable_automatic_tax(account)
       else
         {:error, :billing_address_required, account}
@@ -968,6 +968,14 @@ defmodule Portal.Billing do
       |> save_billing_details(account, changeset)
     end
   end
+
+  def billing_address_complete?(%Portal.Account{
+        metadata: %{stripe: %{billing_address: %BillingAddress{} = address}}
+      }) do
+    billing_address_changeset(Map.from_struct(address)).valid?
+  end
+
+  def billing_address_complete?(%Portal.Account{}), do: false
 
   def billing_address_changeset(attrs) do
     import Ecto.Changeset
