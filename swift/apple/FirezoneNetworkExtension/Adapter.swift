@@ -157,9 +157,9 @@ actor Adapter {
       // connlib reconnects to the portal on reset and needs the current DNS servers to resolve its host.
       await setSystemDefaultResolvers(path)
 
-      if path.connectivityDifferentFrom(path: lastPath) {
+      if isReasserting || path.connectivityDifferentFrom(path: lastPath) {
         // Tell connlib to reset network state and DNS resolvers, but only do so if our connectivity has
-        // meaningfully changed. On darwin, this is needed to send packets
+        // meaningfully changed or is back after an outage. On darwin, this is needed to send packets
         // out of a different interface even when 0.0.0.0 is used as the source.
         // If our primary interface changes, we can be certain the old socket shouldn't be
         // used anymore.
