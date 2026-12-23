@@ -126,6 +126,12 @@
       #expect(session.hasEnded)
       #expect(try Token.load(from: mac.userToken) == nil)
       #expect(app.configuration.signedInWith == nil)
+      // On iOS, the tunnel then deletes the token that older versions kept.
+      let toldTheTunnel = mac.tunnel.messages.contains {
+        if case .signOut = $0 { return true }
+        return false
+      }
+      #expect(toldTheTunnel)
 
       try mac.turnOnVPN()
 

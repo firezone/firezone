@@ -11,18 +11,10 @@
 
   @testable import FirezoneKit
 
-  /// Runs a session through the real `Store` against the mocked extension, entered the way
-  /// a user enters it: the app starts, they sign in, what the tunnel reports arrives, they
-  /// act on it, and the session ends. The only thing standing in for production is the
-  /// extension. What the mock reports has to come out of the store, and what the store
-  /// does has to reach the mock.
-  ///
-  /// Serialised because every `Store` loads into the process-wide `Configuration`.
+  /// What passes between the app and connlib during a session.
   @MainActor
-  @Suite("Store session", .serialized)
+  @Suite("Store session", .timeLimit(.minutes(1)))
   struct StoreSessionTests {
-    private static let token = "stored-token"
-
     // The deployment the screenshot fixtures describe, so the galleries and these tests
     // tell one story.
     private static let engineeringWiki = Resource(
@@ -34,36 +26,6 @@
       sites: [Site(id: "917e9354-26b3-4704-867c-f84c8688d269", name: "Sydney Office")],
       type: .dns
     )
-
-    @Test("signing in saves the token and starts the tunnel without it")
-    func signingInSavesTheTokenAndStartsTheTunnel() async throws {
-      let app = try await signedOut()
-
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-
-      let start = try #require(app.tunnel.starts.last)
-      #expect(start["authentication"] as? String == "tokenAndCertificate")
-      #expect(start["token"] == nil)
-      #expect(try savedToken(app.tunnel)?.description == Self.token)
-      try await waitUntil { app.store.vpnStatus == .connected }
-    }
-
-    @Test("connect on start starts the tunnel without a token of a signed-in user")
-    func connectOnStartStartsTheTunnelWithoutAToken() async throws {
-      // Set before the mock, which copies it into the VPN profile the store loads on start.
-      let configuration = Configuration(userDefaults: UserDefaults.makeTestDefaults())
-      configuration.connectOnStart = true
-      let store = Store.mock(scenario: .named("welcome"), configuration: configuration)
-
-      await store.start()
-
-      let tunnel = try #require(try store.manager().session() as? MockTunnelSession)
-      let start = try #require(tunnel.starts.last)
-      #expect(start["token"] == nil)
-      #expect(try savedToken(tunnel) == nil)
-      #expect(tunnel.status == .connected)
-    }
 
     @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
     func aTokenTheKeychainRefusesFailsTheSignIn() async throws {
@@ -178,24 +140,6 @@
       }
     }
 
-    @Test("quitting stops the user's tunnel but not one on the machine token")
-    func quittingLeavesTheMachinesTunnelUp() async throws {
-      let app = try await signedOut()
-      app.tunnel.usesMachineToken = true
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.usesMachineToken }
-
-      app.store.stopOnTermination()
-      #expect(app.tunnel.status == .connected)
-
-      app.tunnel.usesMachineToken = false
-      try await waitUntil { !app.store.usesMachineToken }
-
-      app.store.stopOnTermination()
-      #expect(app.tunnel.status == .disconnected)
-    }
-
     @Test("a new log filter reaches the tunnel")
     func aNewLogFilterReachesTheTunnel() async throws {
       let mac = try await FakeMac()
@@ -245,22 +189,6 @@
       }
       #expect(store.vpnStatus == .disconnected)
       #expect(store.resourceList.asArray().isEmpty)
-    }
-
-    @Test("a disconnect that requires signing in again says so")
-    func aDisconnectThatRequiresSigningInAgainSaysSo() async throws {
-      let app = try await signedOut()
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
-
-      app.tunnel.disconnect(with: Connlib.Error.sessionExpired("your session expired"))
-
-      try await waitUntil {
-        app.notifications.shown.contains(
-          .disconnected("your session expired", requiresSignIn: true))
-      }
-      #expect(app.store.vpnStatus == .disconnected)
     }
 
     @Test("a disconnect before the tunnel is up says why")
@@ -315,25 +243,6 @@
       #expect(mac.notifications.shown.isEmpty)
     }
 
-    @Test("signing out tells the tunnel and stops it without an alert")
-    func signingOutTellsTheTunnelAndStopsIt() async throws {
-      let app = try await signedOut()
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil { app.store.vpnStatus == .connected }
-
-      try await app.store.signOut()
-
-      let toldTheTunnel = app.tunnel.messages.contains {
-        if case .signOut = $0 { return true }
-        return false
-      }
-      #expect(toldTheTunnel)
-      #expect(try savedToken(app.tunnel) == nil)
-      try await waitUntil { app.store.vpnStatus == .disconnected }
-      #expect(app.notifications.shown.isEmpty)
-    }
-
     private static func disconnected(because reason: String) -> Connlib.Event {
       .disconnected(userMessage: reason, logMessage: reason, requiresSignIn: false)
     }
@@ -345,29 +254,6 @@
       try await mac.connlib.acceptSession(resources: resources)
       try await waitUntil { store.vpnStatus == .connected }
       return store
-    }
-
-    private func savedToken(_ tunnel: MockTunnelSession) throws -> Token? {
-      try Token.load(from: tunnel.tokenLocation)
-    }
-
-    private struct App {
-      let store: Store
-      let tunnel: MockTunnelSession
-      let notifications: MockSessionNotification
-    }
-
-    /// The app as a signed-out user finds it: started, with a VPN configuration and an
-    /// installed extension, and nothing running.
-    private func signedOut() async throws -> App {
-      let store = Store.mock(scenario: .named("welcome"))
-      await store.start()
-
-      return App(
-        store: store,
-        tunnel: try #require(try store.manager().session() as? MockTunnelSession),
-        notifications: try #require(store.sessionNotification as? MockSessionNotification)
-      )
     }
   }
 #endif

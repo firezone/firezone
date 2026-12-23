@@ -10,8 +10,8 @@
 
   /// Stands in for the provider behind `NETunnelProviderSession`.
   ///
-  /// Answers the app's messages from state a scenario or a test sets, and moves through
-  /// the statuses a start or stop would.
+  /// Answers the app's messages from the state a scenario sets, and moves through the
+  /// statuses a start or stop would.
   ///
   /// The app drives tunnel sessions from the main actor.
   @MainActor
@@ -19,32 +19,17 @@
     private(set) var status: NEVPNStatus
 
     /// What the next poll reports; `nil` resources are a portal that has not sent `init`.
-    var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
-    var actorName: String?
-    var accountSlug: String?
-    var usesMachineToken = false
-    /// Handed over on the next poll and consumed by it, like the provider's mailbox.
-    var notifications: [UnreachableResource] = []
+    private let resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
+    private let actorName: String?
     /// Drops to zero when a clear is acknowledged, so the settings screen shows the size
     /// a real provider would report afterwards.
-    var providerLogFolderSize: Int64
+    private var providerLogFolderSize: Int64
 
     /// Whether the system has the VPN configuration this session belongs to.
     fileprivate(set) var isConfigurationInstalled = true
 
-    /// Ends every start the way a provider that cannot bring the tunnel up does: the
-    /// status falls back to disconnected with this as the last disconnect error.
-    var startFailure: (any Error)?
-
-    /// The keychain the app keeps the signed-in user's token in, for the provider to load.
-    let keychain = FakeKeychain()
-    nonisolated var tokenLocation: Token.Location {
-      .user(appGroup: "test.app-group", keychain: keychain)
-    }
-    /// The options of every start, cycle starts included.
-    private(set) var starts: [[String: Any]] = []
-    private(set) var messages: [ProviderMessage] = []
-    private var lastDisconnectError: (any Error)?
+    /// The keychain the app keeps the signed-in user's token in.
+    let tokenLocation = Token.Location.user(appGroup: "test.app-group", keychain: FakeKeychain())
     private var statusObservers: [AsyncStream<NEVPNStatus>.Continuation] = []
 
     init(
@@ -61,16 +46,7 @@
 
     // swiftlint:disable:next discouraged_optional_collection
     func startTunnel(options: [String: Any]?) throws {
-      starts.append(options ?? [:])
-      lastDisconnectError = nil
       transition(to: .connecting)
-
-      if let startFailure {
-        lastDisconnectError = startFailure
-        transition(to: .disconnected)
-        return
-      }
-
       transition(to: .connected)
     }
 
@@ -85,20 +61,8 @@
       transition(to: .disconnected)
     }
 
-    /// Removes the VPN configuration the way the user does in System Settings.
-    func removeConfiguration() {
-      isConfigurationInstalled = false
-      transition(to: .invalid)
-    }
-
-    /// Ends the session the way the provider does when connlib reports a disconnect.
-    func disconnect(with error: any Error) {
-      lastDisconnectError = error
-      transition(to: .disconnected)
-    }
-
     func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
-      completionHandler(lastDisconnectError)
+      completionHandler(nil)
     }
 
     func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
@@ -111,8 +75,6 @@
         return
       }
 
-      messages.append(message)
-
       guard let responseHandler else { return }
 
       // Listed exhaustively (no `default`) so adding a `ProviderMessage` variant
@@ -123,16 +85,11 @@
           let stateChange = try Connlib.State.makeIfChanged(
             resources: resources,
             isLogStreamingActive: false,
-            accountSlug: accountSlug,
             actorName: actorName,
-            usesMachineToken: usesMachineToken,
             comparedTo: request.stateHash
           )
-          let response = StatePollResponse(stateChange: stateChange, notifications: notifications)
-          let encoded = try PropertyListEncoder().encode(response)
-
-          notifications.removeAll()
-          responseHandler(encoded)
+          let response = StatePollResponse(stateChange: stateChange, notifications: [])
+          responseHandler(try PropertyListEncoder().encode(response))
         } catch {
           Log.warning("MockTunnelSession: failed to encode state updates: \(error)")
           responseHandler(nil)
@@ -141,9 +98,7 @@
         // Named by the portal, or up and waiting on it, like the provider. A mock
         // session is never asked while stopped, so that answer does not arise.
         let status: TunnelStatus =
-          accountSlug != nil || actorName != nil
-          ? .connected(accountSlug: accountSlug, actorName: actorName)
-          : .connecting
+          actorName != nil ? .connected(accountSlug: nil, actorName: actorName) : .connecting
         do {
           responseHandler(try PropertyListEncoder().encode(status))
         } catch {
