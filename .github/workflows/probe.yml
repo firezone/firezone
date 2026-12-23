@@ -1,0 +1,32 @@
+name: Probe
+on:
+  push:
+    branches: [probe-packet-tunnel-provider]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: sw_vers && swift --version && swift build --build-tests
+      - name: Run each test in its own process
+        run: |
+          failed=0
+          for t in bareInit lifecycle manyAndReleased offMain createdByName realReasserting realConfiguration realCancel realSettings; do
+            echo "=== $t"
+            perl -e 'alarm 60; exec @ARGV' swift test --skip-build --filter "ProbeTests/$t" > out.txt 2>&1
+            code=$?
+            grep -E 'PROBE|✘|✔ Test |rror|signal|xception' out.txt | head -20 || true
+            echo "RESULT $t exit=$code"
+            [ $code -eq 0 ] || failed=1
+          done
+          exit $failed
+        shell: bash {0}
