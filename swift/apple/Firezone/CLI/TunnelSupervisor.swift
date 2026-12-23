@@ -32,7 +32,7 @@ struct TunnelWatcher {
   func waitUntilConnected() async throws {
     guard let stop = await waitForConnect() else { return }
 
-    let error = await report(stop)
+    let error = await report(stop, leavesTunnelRunning: true)
 
     throw error
   }
@@ -137,7 +137,7 @@ struct TunnelWatcher {
   }
 
   /// Says what happened, and hands back the error to fail with.
-  func report(_ stop: Stop) async -> any Error {
+  func report(_ stop: Stop, leavesTunnelRunning: Bool = false) async -> any Error {
     switch stop {
     case .timedOut:
       // The tunnel is started before this is watching it, so a provider that gave up
@@ -151,7 +151,10 @@ struct TunnelWatcher {
           Timed out waiting for the tunnel to connect. If you just logged in, Firezone's \
           background item may still be starting. Otherwise, check that it is turned on in \
           System Settings under Login Items & Extensions.
-          """)
+          """
+            + (leavesTunnelRunning
+              ? "\n\nFirezone keeps trying in the background. To stop it, run `firezone disconnect`."
+              : ""))
       }
 
       return CLIError("No token found. \(signInInstructions)")

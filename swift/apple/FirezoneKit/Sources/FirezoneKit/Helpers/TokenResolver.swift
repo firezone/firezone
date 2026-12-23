@@ -45,6 +45,7 @@
       do {
         try await keychainAgents.waitForActiveAgent(timeout: machine == nil ? nil : agentTimeout)
         if let active = try keychainAgents.activeToken() {
+          Log.info("Using the token of uid \(active.userID)")
           return (active.token, .user(active.userID))
         }
       } catch is CancellationError {
@@ -54,7 +55,9 @@
       } catch {
         Log.error(error)
       }
-      return machine.map { ($0, .machine) }
+      guard let machine else { return nil }
+      Log.info("Using the machine token")
+      return (machine, .machine)
     }
 
     private func loadMachineToken() -> Token? {
