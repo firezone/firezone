@@ -219,6 +219,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     #if os(macOS)
+      logoutObserver = nil
       if case .user(let userID) = source { stopOnLogout(of: userID) }
     #endif
 
@@ -251,10 +252,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Ends the user's access to Resources with their login session.
     private func stopOnLogout(of userID: uid_t) {
+      let provider = PacketTunnelProviderActorBridge(self)
       logoutObserver = LogoutObserver(userID: userID) { [weak self] in
         Log.info("uid \(userID) logged out, stopping their tunnel")
-        self?.logoutObserver = nil
-        self?.cancelTunnelWithError(nil)
+        // Cancelling the tunnel ourselves doesn't make the system call `stopTunnel`.
+        self?.stopTunnel(with: .userLogout) { provider.cancelTunnel() }
       }
       if logoutObserver == nil {
         Log.warning("Can't tell when uid \(userID) logs out, their tunnel will stay up")
@@ -711,6 +713,10 @@ private final class PacketTunnelProviderActorBridge: @unchecked Sendable {
       }
       provider.startTunnel(
         with: resolved, identityReference: identityReference, completionHandler: completionHandler)
+    }
+
+    func cancelTunnel() {
+      DispatchQueue.main.async { self.provider?.cancelTunnelWithError(nil) }
     }
   #endif
 
