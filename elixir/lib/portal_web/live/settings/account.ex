@@ -238,7 +238,7 @@ defmodule PortalWeb.Settings.Account do
             <Form.button
               :if={@billing_provisioned and @billing_plan_type != :enterprise}
               phx-click="open_billing_portal"
-              data-open-url-reserve
+              data-open-url-reserve={Billing.billing_address_complete?(@account)}
               size="xs"
               class="w-full mt-1"
             >
@@ -611,6 +611,7 @@ defmodule PortalWeb.Settings.Account do
       <.billing_address_panel
         form={@billing_address_form}
         continue_to_portal={@continue_to_portal}
+        address_complete?={Billing.billing_address_complete?(@account)}
       />
 
       <.edit_account_panel
@@ -1083,6 +1084,7 @@ defmodule PortalWeb.Settings.Account do
 
   attr :form, :any, default: nil
   attr :continue_to_portal, :boolean, required: true
+  attr :address_complete?, :boolean, required: true
 
   defp billing_address_panel(assigns) do
     ~H"""
@@ -1096,7 +1098,7 @@ defmodule PortalWeb.Settings.Account do
       phx-submit="submit_billing_address"
       data-open-url-reserve={@continue_to_portal}
     >
-      <Core.flash :if={@continue_to_portal} kind={:info_inline}>
+      <Core.flash :if={@continue_to_portal and not @address_complete?} kind={:info_inline}>
         Your billing address is required to manage your Firezone plan.
       </Core.flash>
       <Form.input
@@ -1383,7 +1385,11 @@ defmodule PortalWeb.Settings.Account do
       socket.assigns.marketing_attribution
     )
 
-    open_billing_portal(socket)
+    if Billing.billing_address_complete?(socket.assigns.account) do
+      open_billing_portal(socket)
+    else
+      collect_billing_address(socket)
+    end
   end
 
   def handle_event("close_billing_panel", _params, socket) do
@@ -1682,6 +1688,23 @@ defmodule PortalWeb.Settings.Account do
     assign(socket, billing_address_form: to_form(changeset, as: :billing_address))
   end
 
+  # The browser has no tab reserved for the portal here, so an address that only
+  # Stripe has is shown in the form too, and saving it opens the portal.
+  defp collect_billing_address(socket) do
+    case Billing.prepare_billing(socket.assigns.account, socket.assigns.subject) do
+      {:ok, account} -> show_billing_address_form(socket, account)
+      {:error, :billing_address_required, account} -> show_billing_address_form(socket, account)
+      {:error, reason} -> billing_unavailable(socket, reason)
+    end
+  end
+
+  defp show_billing_address_form(socket, account) do
+    {:noreply,
+     socket
+     |> assign(account: account)
+     |> push_patch(to: ~p"/#{account}/settings/account/billing_address?continue=portal")}
+  end
+
   defp open_billing_portal(socket) do
     %{account: account, subject: subject} = socket.assigns
     return_url = url(~p"/#{account}/settings/account")
@@ -1695,11 +1718,9 @@ defmodule PortalWeb.Settings.Account do
        |> push_patch(to: ~p"/#{account}/settings/account")}
     else
       {:error, :billing_address_required, account} ->
-        {:noreply,
-         socket
-         |> assign(account: account)
-         |> push_event("close_open_url", %{})
-         |> push_patch(to: ~p"/#{account}/settings/account/billing_address?continue=portal")}
+        socket
+        |> push_event("close_open_url", %{})
+        |> show_billing_address_form(account)
 
       {:error, reason} ->
         billing_unavailable(socket, reason)
