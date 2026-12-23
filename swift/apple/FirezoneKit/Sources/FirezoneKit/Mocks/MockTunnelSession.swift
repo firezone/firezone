@@ -185,11 +185,8 @@
 
   /// One VPN configuration, as `NETunnelProviderManager` represents it.
   ///
-  /// macOS behaviour that no test checks against the real thing:
-  /// - Changes take effect as soon as they are made. The real manager needs a save for
-  ///   that, and a load replaces unsaved changes with what the system has.
-  /// - Saving and loading always succeed. The real calls fail when the user declines to add
-  ///   the configuration, or when another process changed it since the last load.
+  /// On macOS, a load discards unsaved changes (`firezone probe profile`, macOS 27.0). Here,
+  /// they stay.
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {
     var isEnabled = true
@@ -231,12 +228,6 @@
   ///
   /// Both factory methods hand back the same manager, so session identity survives a
   /// reload and `Store` can subscribe to one mock session for the life of the app.
-  ///
-  /// macOS behaviour that no test checks against the real thing:
-  /// - A created configuration is installed at once. The real one is only installed by its
-  ///   first save, after the user allowed it.
-  /// - Loading returns every configuration a test sets up, also one for another extension.
-  ///   The real call decides itself which configurations belong to the app.
   @MainActor
   final class MockTunnelProviderManagerFactory: TunnelProviderManagerFactory {
     private let manager: MockTunnelProviderManager
