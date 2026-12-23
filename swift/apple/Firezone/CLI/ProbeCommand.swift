@@ -24,7 +24,7 @@
           """
       )
 
-      @Argument(help: "The scenarios to run, all but slow-start if omitted.")
+      @Argument(help: "The scenarios to run, all but slow-start and remove-profile if omitted.")
       var names: [String] = []
 
       @MainActor
@@ -50,7 +50,10 @@
         let recorder = Recorder(manager: manager, session: session)
         recorder.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         for scenario in Self.scenarios
-        where names.isEmpty ? scenario.name != "slow-start" : names.contains(scenario.name) {
+        where names.isEmpty
+          ? !["slow-start", "remove-profile"].contains(scenario.name)
+          : names.contains(scenario.name)
+        {
           recorder.log("=== \(scenario.name): \(scenario.question)")
           do {
             try await scenario.run(recorder)
@@ -181,6 +184,73 @@
         probe.start(["reassertAfter": 2, "reassertOnMain": false])
         await probe.wait(5)
       },
+      Scenario(
+        name: "reasserting-while-connecting", question: "Does reasserting count before connected?"
+      ) { probe in
+        probe.start(["reassertAfter": 1, "completeAfter": 4])
+        await probe.wait(6)
+      },
+      Scenario(
+        name: "reasserting-while-stopping", question: "Does reasserting count during a stop?"
+      ) { probe in
+        probe.start(["stopTakes": 5])
+        await probe.wait(2)
+        probe.stop()
+        await probe.wait(1)
+        await probe.send("reassert on")
+        await probe.wait(1)
+        await probe.send("reassert off")
+        await probe.wait(5)
+      },
+      Scenario(
+        name: "reasserting-while-stopped", question: "Does reasserting count without a tunnel?"
+      ) { probe in
+        await probe.send("reassert on")
+        await probe.wait(2)
+        await probe.send("reassert off")
+        await probe.wait(1)
+        probe.stop()
+      },
+      Scenario(
+        name: "message-without-profile", question: "Does a message need a saved profile?"
+      ) { probe in
+        let new = NETunnelProviderManager()
+        await probe.send("without a configuration", on: new.connection as? NETunnelProviderSession)
+        new.protocolConfiguration = probe.copyOfConfiguration()
+        await probe.send("unsaved", on: new.connection as? NETunnelProviderSession)
+      },
+      // Saves the profile again at the end, which macOS asks the user to allow.
+      Scenario(
+        name: "remove-profile", question: "What do a removal and the first save of a profile do?"
+      ) { probe in
+        let configuration = probe.copyOfConfiguration()
+        let name = probe.manager.localizedDescription
+        probe.start(["stopTakes": 1])
+        await probe.wait(2)
+        probe.log("removeFromPreferences")
+        try await probe.manager.removeFromPreferences()
+        probe.log("removeFromPreferences returned")
+        await probe.wait(3)
+        await probe.send("after the removal")
+        probe.start()
+
+        let new = NETunnelProviderManager()
+        new.protocolConfiguration = configuration
+        new.localizedDescription = name
+        probe.log("before the first save, enabled: \(new.isEnabled), \(new.connection.status.name)")
+        try await new.saveToPreferences()
+        probe.log("after the first save, enabled: \(new.isEnabled), \(new.connection.status.name)")
+        try await new.loadFromPreferences()
+        probe.log("after a load, enabled: \(new.isEnabled), \(new.connection.status.name)")
+        for manager in try await NETunnelProviderManager.loadAllFromPreferences() {
+          probe.log(
+            "a fresh load, enabled: \(manager.isEnabled), \(manager.connection.status.name)")
+        }
+
+        new.isEnabled = true
+        try await new.saveToPreferences()
+        probe.log("the profile is back")
+      },
     ]
   }
 
@@ -227,8 +297,18 @@
       log("stopTunnel returned, status is \(session.status.name)")
     }
 
-    /// Sends a message and waits up to 10 seconds for the answer.
+    func copyOfConfiguration() -> NEVPNProtocol? {
+      manager.protocolConfiguration?.copy() as? NEVPNProtocol
+    }
+
     func send(_ message: String) async {
+      await send(message, on: session)
+    }
+
+    /// Sends a message and waits up to 10 seconds for the answer.
+    func send(_ message: String, on session: NETunnelProviderSession?) async {
+      guard let session else { return log("no session to send \"\(message)\" on") }
+
       log("send \"\(message)\", status is \(session.status.name), \(utunCount()) utun devices")
       let (answers, continuation) = AsyncStream.makeStream(of: String.self)
       do {

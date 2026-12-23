@@ -120,6 +120,12 @@
     ) {
       let message = String(bytes: messageData, encoding: .utf8) ?? "?"
       log("handleAppMessage \"\(message)\", wants an answer: \(completionHandler != nil)")
+      if message.hasPrefix("reassert ") {
+        after(0, onMain: true) { provider in
+          provider.reasserting = message == "reassert on"
+          provider.log("set reasserting by message, reads \(provider.reasserting)")
+        }
+      }
       completionHandler?(Data("probe \(instance) in process \(getpid())".utf8))
     }
 
