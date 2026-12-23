@@ -16,6 +16,7 @@ defmodule PortalAPI.Gateway.Connection do
   @reported_metadata_fields ~w[
     device_serial
     device_uuid
+    auto_upgrade_enabled
   ]a
 
   @doc """

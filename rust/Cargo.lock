@@ -1506,7 +1506,6 @@ dependencies = [
  "dns-types",
  "etc-hosts-dns-client",
  "flow-log-upload",
- "flow-log-writer",
  "futures",
  "jiff 1.1.1",
  "logging",
@@ -3003,6 +3002,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "flow-log-spool",
+ "flow-log-writer",
  "http",
  "http-client",
  "jiff 1.1.1",
@@ -5989,9 +5989,11 @@ dependencies = [
  "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",
+ "process-memory",
  "smallvec",
  "strum",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -6015,7 +6017,6 @@ dependencies = [
  "opentelemetry_sdk",
  "otel-attributes",
  "otel-instruments",
- "process-memory",
  "prost",
  "secrecy",
  "serde",

@@ -6,12 +6,16 @@
 )]
 
 use anyhow::{Context, Result};
+use portal_socket::AutoUpgrades;
 use secrecy::{ExposeSecret as _, SecretString};
 
 mod auto_upgrade;
 
 const ETC_FIREZONE_GATEWAY_TOKEN: &str = "/etc/firezone/gateway-token";
 const UPGRADE_TIMER: &str = "firezone-gateway-upgrade.timer";
+/// The symlink that `systemctl enable` creates for [`UPGRADE_TIMER`].
+const ENABLED_UPGRADE_TIMER: &str =
+    "/etc/systemd/system/timers.target.wants/firezone-gateway-upgrade.timer";
 const UPGRADE_SCHEDULE_DROP_IN: &str =
     "/etc/systemd/system/firezone-gateway-upgrade.timer.d/schedule.conf";
 
@@ -98,6 +102,17 @@ pub fn run(command: Command) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Returns whether the upgrade timer is enabled.
+///
+/// Looks for the symlink because `firezone-gateway.service` forbids Unix sockets, which `systemctl` needs to talk to systemd.
+pub fn auto_upgrades() -> AutoUpgrades {
+    if std::path::Path::new(ENABLED_UPGRADE_TIMER).is_symlink() {
+        AutoUpgrades::Enabled
+    } else {
+        AutoUpgrades::Disabled
+    }
 }
 
 fn authenticate(replace: bool) -> Result<()> {
