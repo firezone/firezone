@@ -82,7 +82,7 @@ enum VPNProfile {
   @MainActor
   static func session(
     for vpnManager: VPNConfigurationManager
-  ) throws -> any TunnelSessionProtocol {
+  ) throws -> any TunnelProviderSession {
     guard let session = vpnManager.session() else {
       throw CLIError("Failed to get VPN session")
     }
@@ -95,7 +95,7 @@ enum VPNProfile {
   /// An empty hash never matches the snapshot's, so the provider always sends the whole
   /// thing rather than reporting it unchanged.
   @MainActor
-  static func state(from session: any TunnelSessionProtocol) async -> ConnlibState? {
+  static func state(from session: any TunnelProviderSession) async -> ConnlibState? {
     do {
       return try await IPCClient.pollUpdates(session: session, currentHash: Data()).state
     } catch {
