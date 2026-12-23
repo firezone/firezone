@@ -18,10 +18,12 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
   private(set) var stopTunnelCallCount = 0
   private(set) var sentMessages: [ProviderMessage] = []
   private let responseData: Data?
+  private let stopTakes: Duration?
 
-  init(status: NEVPNStatus, responseData: Data? = nil) {
+  init(status: NEVPNStatus, responseData: Data? = nil, stopTakes: Duration? = nil) {
     self.status = status
     self.responseData = responseData
+    self.stopTakes = stopTakes
   }
 
   // swiftlint:disable:next discouraged_optional_collection
@@ -40,7 +42,15 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
 
   func stopTunnel() {
     stopTunnelCallCount += 1
-    status = .disconnected
+    guard let stopTakes else {
+      status = .disconnected
+      return
+    }
+
+    Task { @MainActor in
+      try? await Task.sleep(for: stopTakes)
+      status = .disconnected
+    }
   }
 
   func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
@@ -56,26 +66,16 @@ private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Se
 @Suite("IPCClient")
 @MainActor
 struct IPCClientTests {
-  @Test("A token start carries the token and optional certificate")
-  func tokenStartPayload() throws {
+  @Test("A start carries the optional certificate and no token")
+  func startPayload() throws {
     let session = RecordingTunnelSession(status: .disconnected)
     let reference = Data([0xAA, 0xBB])
-    let signInSettings = SignInSettings(
-      accountSlug: "acme", authURL: "https://auth.example.com", apiURL: "wss://api.example.com")
 
-    try IPCClient.start(
-      session: session,
-      token: "the-token",
-      signInSettings: signInSettings,
-      identityReference: reference
-    )
+    try IPCClient.start(session: session, identityReference: reference)
 
     #expect(session.startTunnelOptions?["authentication"] as? String == "tokenAndCertificate")
-    #expect(session.startTunnelOptions?["token"] as? String == "the-token")
     #expect(session.startTunnelOptions?["identityReference"] as? Data == reference)
-    let settingsData = try #require(session.startTunnelOptions?["signInSettings"] as? Data)
-    #expect(
-      try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == signInSettings)
+    #expect(session.startTunnelOptions?["token"] == nil)
   }
 
   @Test("Polling decodes state and notifications from one response")
@@ -144,6 +144,16 @@ struct IPCClientTests {
     #expect(session.startTunnelCallCount == 1)
     #expect(session.startTunnelOptions?["cycleStart"] as? Bool == true)
     #expect(session.stopTunnelCallCount == 1)
+  }
+
+  @Test("A tunnel woken for a message is down again once the answer is returned")
+  func waitsForTheStopOfAWokenTunnel() async throws {
+    let session = RecordingTunnelSession(status: .disconnected, stopTakes: .milliseconds(50))
+
+    try await IPCClient.drainFlowLogs(session: session)
+
+    #expect(session.stopTunnelCallCount == 1)
+    #expect(session.status == .disconnected)
   }
 
   @Test("A running tunnel is stopped and reported")

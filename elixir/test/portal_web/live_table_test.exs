@@ -141,7 +141,7 @@ defmodule PortalWeb.LiveTableTest do
       assigns: assigns
     } do
       assigns =
-        time_range_assigns(assigns, filter_to_form(%{}, %{}, "table-id", timestamp: "24h"))
+        time_range_assigns(assigns, filter_to_form(%{}, "table-id", timestamp: %{preset: "24h"}))
 
       document = render_table(assigns)
       range = Floki.find(document, "#table-id-filters-menu #table-id-timestamp-range")
@@ -175,7 +175,7 @@ defmodule PortalWeb.LiveTableTest do
         to: ~U[2026-07-30 10:00:00Z]
       }
 
-      form = filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "custom")
+      form = filter_to_form(%{timestamp: range}, "table-id", timestamp: %{preset: "custom"})
 
       document = assigns |> time_range_assigns(form) |> render_table()
 
@@ -196,7 +196,7 @@ defmodule PortalWeb.LiveTableTest do
       default =
         assigns
         |> time_range_assigns(
-          filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "24h")
+          filter_to_form(%{timestamp: range}, "table-id", timestamp: %{preset: "24h"})
         )
         |> render_table()
 
@@ -205,7 +205,7 @@ defmodule PortalWeb.LiveTableTest do
       other =
         assigns
         |> time_range_assigns(
-          filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "7d")
+          filter_to_form(%{timestamp: range}, "table-id", timestamp: %{preset: "7d"})
         )
         |> render_table()
 
@@ -326,8 +326,8 @@ defmodule PortalWeb.LiveTableTest do
       filters = menu_test_filters() ++ [timestamp_filter()]
 
       form =
-        filter_to_form(%{object: [], system: false, status: ""}, %{}, "table-id",
-          timestamp: "24h"
+        filter_to_form(%{object: [], system: false, status: ""}, "table-id",
+          timestamp: %{preset: "24h"}
         )
 
       document =
@@ -348,9 +348,8 @@ defmodule PortalWeb.LiveTableTest do
         |> time_range_assigns(
           filter_to_form(
             %{timestamp: %Portal.Repo.Filter.Range{from: ~U[2026-07-29 10:00:00Z]}},
-            %{},
             "table-id",
-            timestamp: "7d"
+            timestamp: %{preset: "7d"}
           )
         )
         |> render_table()
@@ -365,7 +364,7 @@ defmodule PortalWeb.LiveTableTest do
       custom =
         assigns
         |> time_range_assigns(
-          filter_to_form(%{timestamp: range}, %{}, "table-id", timestamp: "custom")
+          filter_to_form(%{timestamp: range}, "table-id", timestamp: %{preset: "custom"})
         )
         |> render_table()
 
@@ -454,7 +453,7 @@ defmodule PortalWeb.LiveTableTest do
         assigns
         |> Map.merge(%{
           filters: menu_test_filters() ++ [timestamp_filter()],
-          filter: filter_to_form(%{}, %{}, "table-id", timestamp: "24h")
+          filter: filter_to_form(%{}, "table-id", timestamp: %{preset: "24h"})
         })
         |> render_table()
 
@@ -499,7 +498,7 @@ defmodule PortalWeb.LiveTableTest do
         assigns
         |> Map.merge(%{
           filters: filters,
-          filter: filter_to_form(%{}, %{}, "table-id", timestamp: "24h")
+          filter: filter_to_form(%{}, "table-id", timestamp: %{preset: "24h"})
         })
         |> render_table()
         |> Floki.find("#table-id-filters-menu")
@@ -1081,7 +1080,10 @@ defmodule PortalWeb.LiveTableTest do
 
   defmodule NameFilterQuery do
     def filters do
-      [%Portal.Repo.Filter{name: :name, title: "Name", type: {:string, :websearch}}]
+      [
+        %Portal.Repo.Filter{name: :name, title: "Name", type: {:string, :websearch}},
+        %Portal.Repo.Filter{name: :hidden, title: nil, type: :boolean}
+      ]
     end
   end
 
@@ -1173,6 +1175,31 @@ defmodule PortalWeb.LiveTableTest do
              }
 
       refute_received {:callback, _socket, _list_opts}
+    end
+
+    test "resets the page when a filter value has the wrong shape", %{socket: socket} do
+      socket = %{socket | assigns: Map.put(socket.assigns, :flash, %{})}
+
+      for filter <- ["foo", %{"name" => %{"foo" => "bar"}}, %{"hidden" => "maybe"}] do
+        socket = handle_live_tables_params(socket, %{"table-id_filter" => filter}, "/actors")
+
+        assert socket.assigns.flash == %{
+                 "error" => "The page was reset due to invalid pagination filter."
+               }
+      end
+
+      refute_received {:callback, _socket, _list_opts}
+    end
+
+    test "casts filters the UI hides by their type", %{socket: socket} do
+      handle_live_tables_params(
+        socket,
+        %{"table-id_filter" => %{"hidden" => "true"}},
+        "/actors"
+      )
+
+      assert_received {:callback, _socket, list_opts}
+      assert list_opts[:filter] == [hidden: true]
     end
 
     test "raises if the table params are invalid" do

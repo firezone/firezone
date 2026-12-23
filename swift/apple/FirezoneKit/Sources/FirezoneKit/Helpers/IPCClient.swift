@@ -41,24 +41,15 @@ public enum IPCClient {
 
   // The GUI must save providerConfiguration before calling this so any MDM forced
   // overrides are available to the provider.
-  // A `nil` token asks the provider to load the saved token. The identity reference
-  // pins the optional device certificate the app displayed. New tokens carry their
-  // sign-in settings; saved tokens retain the settings stored with them in Keychain.
+  // The provider loads the token itself. The identity reference pins the optional
+  // device certificate the app displayed.
   @MainActor
   public static func start(
     session: any TunnelSessionProtocol,
-    token: String?,
-    signInSettings: SignInSettings?,
     identityReference: Data?
   ) throws {
     var options: [String: NSObject] = ["authentication": "tokenAndCertificate" as NSObject]
 
-    if let token {
-      options["token"] = token as NSObject
-      if let signInSettings {
-        options["signInSettings"] = try encoder.encode(signInSettings) as NSObject
-      }
-    }
     if let identityReference {
       options["identityReference"] = identityReference as NSObject
     }
@@ -135,18 +126,16 @@ public enum IPCClient {
   public static func status(
     session: any TunnelSessionProtocol, wakeIfStopped: Bool = true
   ) async throws -> TunnelStatus {
-    let isCycleStart = wakeIfStopped ? try await maybeCycleStart(session) : false
+    let answer = try await withProvider(of: session, wakeIfStopped: wakeIfStopped) {
+      var answer = try await send(.getStatus, to: session)
 
-    defer {
-      if isCycleStart { session.stopTunnel() }
-    }
+      // The extension answers empty for a moment after it has started or been replaced.
+      for _ in 1..<statusAttempts where answer == nil {
+        try await Task.sleep(for: statusRetryInterval)
+        answer = try await send(.getStatus, to: session)
+      }
 
-    var answer = try await send(.getStatus, to: session)
-
-    // The extension answers empty for a moment after it has started or been replaced.
-    for _ in 1..<statusAttempts where answer == nil {
-      try await Task.sleep(for: statusRetryInterval)
-      answer = try await send(.getStatus, to: session)
+      return answer
     }
 
     guard let data = answer else {
@@ -234,11 +223,6 @@ public enum IPCClient {
 
   @MainActor
   static func exportLogs(session: any TunnelSessionProtocol, fd: FileDescriptor) async throws {
-    let isCycleStart = try await maybeCycleStart(session)
-    defer {
-      if isCycleStart { session.stopTunnel() }
-    }
-
     let message = ProviderMessage.exportLogs
     let encodedMessage = try encoder.encode(message)
 
@@ -260,12 +244,14 @@ public enum IPCClient {
       }
     }
 
-    while true {
-      let chunk = try await nextChunk()
+    try await withProvider(of: session) {
+      while true {
+        let chunk = try await nextChunk()
 
-      try fd.writeAll(chunk.data)
+        try fd.writeAll(chunk.data)
 
-      if chunk.done { break }
+        if chunk.done { break }
+      }
     }
   }
 
@@ -280,13 +266,30 @@ public enum IPCClient {
     message: ProviderMessage,
     cycleStartIfStopped: Bool = true
   ) async throws -> Data? {
-    let isCycleStart = cycleStartIfStopped ? try await maybeCycleStart(session) : false
-
-    defer {
-      if isCycleStart { session.stopTunnel() }
+    try await withProvider(of: session, wakeIfStopped: cycleStartIfStopped) {
+      try await send(message, to: session)
     }
+  }
 
-    return try await send(message, to: session)
+  /// Wakes a stopped tunnel, runs `body`, and stops the tunnel again if it was woken.
+  ///
+  /// Returns once that stop is complete: macOS silently drops a start that arrives before.
+  @MainActor
+  private static func withProvider<Answer: Sendable>(
+    of session: any TunnelSessionProtocol,
+    wakeIfStopped: Bool = true,
+    _ body: @MainActor () async throws -> Answer
+  ) async throws -> Answer {
+    let wasWoken = wakeIfStopped ? try await maybeCycleStart(session) : false
+
+    do {
+      let answer = try await body()
+      if wasWoken { _ = await stopIfRunning(session: session) }
+      return answer
+    } catch {
+      if wasWoken { _ = await stopIfRunning(session: session) }
+      throw error
+    }
   }
 
   @MainActor

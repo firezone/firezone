@@ -23,7 +23,8 @@ function loadScript() {
 
 // Renders one Turnstile widget and copies its token into every
 // `input[data-turnstile-token]` on the page. Tokens are single use, so the
-// server asks for a reset after it consumes one. When the script cannot load,
+// server asks for a reset after it consumes one. The server keeps the submit
+// buttons disabled until the hook reports a token. When the script cannot load,
 // or the widget cannot run, the hook shows the `[data-turnstile-error]` element.
 export const Turnstile = {
   mounted() {
@@ -31,6 +32,8 @@ export const Turnstile = {
     this.removed = false;
     this.target = this.el.querySelector("[data-turnstile-widget]");
     this.errorEl = this.el.querySelector("[data-turnstile-error]");
+    this.pendingEl = this.el.querySelector("[data-turnstile-pending]");
+    this.fill("");
 
     this.handleEvent("turnstile:reset", () => {
       this.fill("");
@@ -57,6 +60,11 @@ export const Turnstile = {
       .catch(() => this.fail());
   },
 
+  // The server forgets the state when the LiveView process restarts.
+  reconnected() {
+    this.pushReady();
+  },
+
   destroyed() {
     this.removed = true;
     if (this.widgetId !== null && window.turnstile) {
@@ -65,19 +73,25 @@ export const Turnstile = {
   },
 
   fill(token) {
-    if (token !== "") this.showError(false);
+    this.ready = token !== "";
+    this.pendingEl.hidden = this.ready;
+    if (this.ready) this.errorEl.hidden = true;
 
     document
       .querySelectorAll("input[data-turnstile-token]")
       .forEach((input) => (input.value = token));
+
+    this.pushReady();
   },
 
   fail() {
     this.fill("");
-    this.showError(true);
+    this.pendingEl.hidden = true;
+    this.errorEl.hidden = false;
   },
 
-  showError(visible) {
-    if (this.errorEl) this.errorEl.hidden = !visible;
+  pushReady() {
+    // With a callback, LiveView ignores a push that fails while disconnected.
+    this.pushEvent("turnstile_ready", { ready: this.ready }, () => {});
   },
 };
