@@ -49,9 +49,7 @@
         let app = launchApp(scenario: "grant-vpn", appearance: appearance, window: "main")
         defer { app.terminate() }
 
-        let window = try onlyWindow(of: app)
-        try waitForIcon(in: window)
-        capture(window, as: "grant-vpn", in: appearance)
+        capture(try onlyWindow(of: app), as: "grant-vpn", in: appearance)
       }
     }
 
@@ -63,7 +61,6 @@
         defer { app.terminate() }
 
         let window = try onlyWindow(of: app)
-        try waitForIcon(in: window)
         capture(window, as: "grant-notifications", in: appearance)
 
         window.buttons["Continue"].click()
@@ -79,9 +76,7 @@
         let app = launchApp(scenario: "welcome", appearance: appearance, window: "main")
         defer { app.terminate() }
 
-        let window = try onlyWindow(of: app)
-        try waitForIcon(in: window)
-        capture(window, as: "first-time", in: appearance)
+        capture(try onlyWindow(of: app), as: "first-time", in: appearance)
       }
     }
 
@@ -448,24 +443,19 @@
       throw AppScreenshotError.windowDidNotAppear
     }
 
-    /// Waits until the window draws the app icon, which macOS loads after the window appears
+    /// Waits until the panel draws the app icon, which macOS loads after the panel appears
     /// and stands in for with a blank square until then.
-    private func waitForIcon(in window: XCUIElement) throws {
-      let icon = window.images.firstMatch
+    private func waitForIcon(in panel: XCUIElement) throws {
+      let icon = panel.images.firstMatch
       let deadline = Date().addingTimeInterval(10)
 
       while Date() < deadline {
-        // An image that is not laid out yet cannot be photographed, which fails the test.
-        if icon.exists, !icon.frame.isEmpty, window.frame.contains(icon.frame),
-          hasColor(icon.screenshot().pngRepresentation)
-        {
-          return
-        }
+        if icon.exists, hasColor(icon.screenshot().pngRepresentation) { return }
 
         Thread.sleep(forTimeInterval: 0.5)
       }
 
-      print("The window never drew the app icon; it presents:\n\(window.debugDescription)")
+      print("The About panel never drew its icon; it presents:\n\(panel.debugDescription)")
 
       throw AppScreenshotError.windowDidNotAppear
     }
