@@ -40,21 +40,7 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc private func handleTimer() {
-    exitIfReplaced()
     launchMainAppIfNeeded(trigger: "timer")
-  }
-
-  /// Exits once an update replaced this helper on disk, so that launchd starts the new one.
-  private func exitIfReplaced() {
-    let infoPlist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
-    guard let data = try? Data(contentsOf: infoPlist),
-      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
-      let installed = (plist as? [String: Any])?["CFBundleVersion"] as? String,
-      installed != Bundle.main.infoDictionary?["CFBundleVersion"] as? String
-    else { return }
-
-    NSLog("[KeepFirezoneRunning] Firezone was updated, exiting")
-    exit(0)
   }
 
   private func launchMainAppIfNeeded(trigger: String) {
