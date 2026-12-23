@@ -182,33 +182,6 @@ public class SessionNotification: NSObject, SessionNotificationProtocol {
   }
 
   #if os(macOS)
-    private static let connectionFailedTitle = "Firezone couldn't connect"
-
-    public func showConnectionFailedNotification(_ message: String) {
-      let content = UNMutableNotificationContent()
-      content.title = Self.connectionFailedTitle
-      content.body = message
-      content.sound = .default
-
-      let request = UNNotificationRequest(
-        identifier: "FirezoneConnectionFailed", content: content, trigger: nil)
-
-      notificationCenter.add(request) { error in
-        if let error {
-          Log.error(error)
-        }
-      }
-    }
-
-    public func showConnectionFailedAlert(_ message: String) {
-      let alert = NSAlert()
-      alert.messageText = Self.connectionFailedTitle
-      alert.informativeText = message
-      alert.addButton(withTitle: "OK")
-
-      MacOSAlert.show(alert)
-    }
-
     @MainActor
     public func showRestartRequiredAlertMacOS() {
       MacOSAlert.showRestartRequiredAlert()

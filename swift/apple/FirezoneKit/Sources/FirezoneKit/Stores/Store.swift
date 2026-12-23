@@ -111,12 +111,6 @@ public final class Store: ObservableObject {
 
   // Task consuming VPN status updates; its presence means observers are active.
   private var vpnStatusTask: CancellableTask?
-  #if os(macOS)
-    /// Whether the tunnel is being started and hasn't connected yet.
-    private var isConnecting = false
-    /// Whether the user asked for that start.
-    private var isUserConnecting = false
-  #endif
 
   #if os(macOS)
     public init(
@@ -325,6 +319,7 @@ public final class Store: ObservableObject {
   }
 
   private func handleVPNStatusChange(newVPNStatus: NEVPNStatus) async throws {
+    let isInitialStatus = self.vpnStatus == nil
     self.vpnStatus = newVPNStatus
 
     if newVPNStatus == .connected {
@@ -343,17 +338,7 @@ public final class Store: ObservableObject {
     #if os(macOS)
       // On macOS we must show notifications from the UI process. On iOS, we've already initiated the notification
       // from the tunnel process, because the UI process is not guaranteed to be alive.
-      if vpnStatus == .connecting { isConnecting = true }
-      if vpnStatus == .connected {
-        isConnecting = false
-        isUserConnecting = false
-      }
       if vpnStatus == .disconnected {
-        let failedToConnect = isConnecting || isUserConnecting
-        let askedByUser = isUserConnecting
-        isConnecting = false
-        isUserConnecting = false
-
         do {
           try manager().session()?.fetchLastDisconnectError { error in
             guard let error else { return }
@@ -388,14 +373,17 @@ public final class Store: ObservableObject {
               let nsError = error as NSError
               Log.info("Tunnel stopped with \(nsError.domain) code \(nsError.code)")
               Log.error(error)
-              guard failedToConnect else { return }
+
+              // When the app launches, macOS still returns the error of the last attempt.
+              guard !isInitialStatus else { return }
 
               let message =
                 DisconnectError(error) == .vpnAppNotInstalled
-                ? "Remove the Firezone VPN configuration in System Settings, then add it again from the Firezone menu."
-                : "Try again. If it keeps failing, restart your Mac or contact your administrator."
+                ? "Firezone couldn't connect. Remove the Firezone VPN configuration in System Settings, then add it again from the Firezone menu."
+                : "The connection failed. Try again. If it keeps failing, restart your Mac or contact your administrator."
               Task { @MainActor in
-                await self.showConnectionFailure(message, askedByUser: askedByUser)
+                self.sessionNotification.showDisconnectedNotification(
+                  message, requiresSignIn: false)
               }
             }
           }
@@ -421,18 +409,6 @@ public final class Store: ObservableObject {
       vpnStatusTask = nil
     }
   }
-
-  #if os(macOS)
-    /// Says why connecting failed. Without permission for notifications, only a user who
-    /// asked to connect is interrupted.
-    private func showConnectionFailure(_ message: String, askedByUser: Bool) async {
-      if await sessionNotification.loadAuthorizationStatus() == .authorized {
-        sessionNotification.showConnectionFailedNotification(message)
-      } else if askedByUser {
-        sessionNotification.showConnectionFailedAlert(message)
-      }
-    }
-  #endif
 
   /// Runs the throwing startup steps with exponential backoff on CancellationError.
   ///
@@ -747,10 +723,6 @@ public final class Store: ObservableObject {
   func signIn(token: String, signInSettings: SignInSettings) async throws {
     try await manager().save(configuration: configuration)
     try await manager().enable()
-
-    #if os(macOS)
-      isUserConnecting = true
-    #endif
 
     // Clear shown alerts when starting a new session so user can see new errors
     shownAlertIds.removeAll()

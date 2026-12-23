@@ -432,8 +432,6 @@
       case resource(title: String, body: String)
       case disconnected(String, requiresSignIn: Bool)
       #if os(macOS)
-        case connectionFailed(String)
-        case connectionFailedAlert(String)
         case restartRequired
         case update(downloadURL: URL)
       #endif
@@ -442,7 +440,7 @@
     var signInHandler: () async -> Void = {}
     private(set) var shown: [Shown] = []
 
-    var decision: UNAuthorizationStatus
+    private let decision: UNAuthorizationStatus
 
     init(decision: UNAuthorizationStatus) {
       self.decision = decision
@@ -460,14 +458,6 @@
     }
 
     #if os(macOS)
-      func showConnectionFailedNotification(_ message: String) {
-        shown.append(.connectionFailed(message))
-      }
-
-      func showConnectionFailedAlert(_ message: String) {
-        shown.append(.connectionFailedAlert(message))
-      }
-
       func showRestartRequiredAlertMacOS() {
         shown.append(.restartRequired)
       }

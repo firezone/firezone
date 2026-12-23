@@ -240,27 +240,20 @@
       #expect(app.store.vpnStatus == .disconnected)
     }
 
-    @Test("a sign-in that macOS fails to start says so, even without notifications")
+    @Test("a sign-in that macOS fails to start says so")
     func aSignInMacOSFailsToStartSaysSo() async throws {
       let app = try await signedOut()
       app.tunnel.startFailure = NSError(domain: NEVPNConnectionErrorDomain, code: 12)
 
       try await app.store.signIn(
         token: Self.token, signInSettings: app.store.configuration.signInSettings)
+
       try await waitUntil {
-        if case .connectionFailed = app.notifications.shown.last { return true }
+        if case .disconnected(_, requiresSignIn: false) = app.notifications.shown.last {
+          return true
+        }
         return false
       }
-
-      app.notifications.decision = .denied
-      try await app.store.signIn(
-        token: Self.token, signInSettings: app.store.configuration.signInSettings)
-      try await waitUntil {
-        if case .connectionFailedAlert = app.notifications.shown.last { return true }
-        return false
-      }
-
-      #expect(app.notifications.shown.count == 2)
     }
 
     @Test("a disconnect connlib did not word shows nothing")
