@@ -30,9 +30,8 @@ public struct AppView: View {
       store.$vpnStatus
         .combineLatest(store.$systemExtensionStatus)
         .receive(on: DispatchQueue.main)
-        // Prevents flurry of windows from opening, and lets the setup screen show its last
-        // step as done before the window closes
-        .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
+        // Prevents flurry of windows from opening
+        .debounce(for: .seconds(0.3), scheduler: DispatchQueue.main)
         .sink(receiveValue: { vpnStatus, systemExtensionStatus in
           // Open window in case permissions are revoked
           if vpnStatus == .invalid || systemExtensionStatus?.isUsable != true {
@@ -43,7 +42,11 @@ public struct AppView: View {
           if vpnStatus != .invalid && systemExtensionStatus?.isUsable == true
             && launchedBefore(userDefaults: store.userDefaults)
           {
-            WindowDefinition.main.window()?.close()
+            Task {
+              // Lets the setup screen show its last step as done.
+              if isShowingSetup { try? await Task.sleep(for: .seconds(0.7)) }
+              WindowDefinition.main.window()?.close()
+            }
           }
         })
         .store(in: &cancellables)
@@ -87,6 +90,9 @@ public struct AppView: View {
 
       return bool
     }
+
+    // Whether the window shows the setup screen, for the subscription above.
+    private static var isShowingSetup = false
 
     // Outlasts `needsSetup` for a moment, so that the last step is seen to be done.
     @State private var showsSetup = false
@@ -148,10 +154,12 @@ public struct AppView: View {
       .task(id: needsSetup) {
         if needsSetup {
           showsSetup = true
+          Self.isShowingSetup = true
         } else {
           // Longer than it takes the window to close, where it does.
           try? await Task.sleep(for: .seconds(1.5))
           withAnimation { showsSetup = needsSetup }
+          Self.isShowingSetup = needsSetup
         }
       }
     #endif
