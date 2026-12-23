@@ -10,66 +10,6 @@ import Testing
 
 @testable import FirezoneKit
 
-// `@unchecked Sendable`: Tunnel and these tests are `@MainActor`, so all access is too.
-private final class RecordingTunnelSession: TunnelProviderSession, @unchecked Sendable {
-  private(set) var status: NEVPNStatus
-
-  private(set) var startTunnelCallCount = 0
-  private(set) var stopTunnelCallCount = 0
-  private(set) var sentMessages: [ProviderMessage] = []
-  private let responseData: Data?
-  private let stopTakes: Duration?
-
-  init(status: NEVPNStatus, responseData: Data? = nil, stopTakes: Duration? = nil) {
-    self.status = status
-    self.responseData = responseData
-    self.stopTakes = stopTakes
-  }
-
-  // swiftlint:disable:next discouraged_optional_collection
-  private(set) var startTunnelOptions: [String: Any]?
-
-  // swiftlint:disable:next discouraged_optional_collection
-  func startTunnel(options: [String: Any]?) throws {
-    startTunnelCallCount += 1
-    startTunnelOptions = options
-    status = .connected
-  }
-
-  func statusUpdates() -> AsyncStream<NEVPNStatus> {
-    AsyncStream { $0.finish() }
-  }
-
-  func stopTunnel() {
-    stopTunnelCallCount += 1
-    guard let stopTakes else {
-      status = .disconnected
-      return
-    }
-
-    Task { @MainActor in
-      try? await Task.sleep(for: stopTakes)
-      status = .disconnected
-    }
-  }
-
-  func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
-    sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: messageData))
-    responseHandler?(responseData)
-  }
-
-  func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
-    completionHandler(nil)
-  }
-}
-
-@MainActor
-private func makeTunnel(_ session: (any TunnelProviderSession)?) -> Tunnel {
-  let manager = MockTunnelProviderManager(protocolConfiguration: NETunnelProviderProtocol())
-  manager.tunnelSession = session
-  return Tunnel(from: manager)
-}
-
 @Suite("Tunnel session")
 @MainActor
 struct TunnelSessionTests {
@@ -242,4 +182,79 @@ struct TunnelSessionTests {
       #expect(session.stopTunnelCallCount == 1)
     }
   #endif
+}
+
+@MainActor
+private func makeTunnel(_ session: (any TunnelProviderSession)?) -> Tunnel {
+  Tunnel(from: SessionOnlyManager(tunnelSession: session))
+}
+
+/// A VPN configuration of which only the session matters.
+@MainActor
+private final class SessionOnlyManager: TunnelProviderManager {
+  let tunnelSession: (any TunnelProviderSession)?
+  var isEnabled = true
+  var localizedDescription: String?
+  var protocolConfiguration: NEVPNProtocol?
+  let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"
+
+  init(tunnelSession: (any TunnelProviderSession)?) {
+    self.tunnelSession = tunnelSession
+  }
+
+  func saveToPreferences() async throws {}
+  func loadFromPreferences() async throws {}
+}
+
+// `@unchecked Sendable`: Tunnel and these tests are `@MainActor`, so all access is too.
+private final class RecordingTunnelSession: TunnelProviderSession, @unchecked Sendable {
+  private(set) var status: NEVPNStatus
+
+  private(set) var startTunnelCallCount = 0
+  private(set) var stopTunnelCallCount = 0
+  private(set) var sentMessages: [ProviderMessage] = []
+  private let responseData: Data?
+  private let stopTakes: Duration?
+
+  init(status: NEVPNStatus, responseData: Data? = nil, stopTakes: Duration? = nil) {
+    self.status = status
+    self.responseData = responseData
+    self.stopTakes = stopTakes
+  }
+
+  // swiftlint:disable:next discouraged_optional_collection
+  private(set) var startTunnelOptions: [String: Any]?
+
+  // swiftlint:disable:next discouraged_optional_collection
+  func startTunnel(options: [String: Any]?) throws {
+    startTunnelCallCount += 1
+    startTunnelOptions = options
+    status = .connected
+  }
+
+  func statusUpdates() -> AsyncStream<NEVPNStatus> {
+    AsyncStream { $0.finish() }
+  }
+
+  func stopTunnel() {
+    stopTunnelCallCount += 1
+    guard let stopTakes else {
+      status = .disconnected
+      return
+    }
+
+    Task { @MainActor in
+      try? await Task.sleep(for: stopTakes)
+      status = .disconnected
+    }
+  }
+
+  func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
+    sentMessages.append(try PropertyListDecoder().decode(ProviderMessage.self, from: messageData))
+    responseHandler?(responseData)
+  }
+
+  func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void) {
+    completionHandler(nil)
+  }
 }

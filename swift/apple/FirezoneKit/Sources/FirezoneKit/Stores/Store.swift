@@ -306,7 +306,7 @@ public final class Store: ObservableObject {
       return
     }
 
-    let tunnel = try loadedTunnel()
+    let tunnel = try requireTunnel()
     let statusStream = try tunnel.statusUpdates()
 
     vpnStatusTask = CancellableTask { [weak self] in
@@ -348,7 +348,7 @@ public final class Store: ObservableObject {
       // from the tunnel process, because the UI process is not guaranteed to be alive.
       if vpnStatus == .disconnected {
         do {
-          try loadedTunnel().fetchLastDisconnectError { error in
+          try requireTunnel().fetchLastDisconnectError { error in
             guard let error else { return }
 
             switch DisconnectError(error) {
@@ -547,7 +547,7 @@ public final class Store: ObservableObject {
   }
 
   private func loadDeviceTrustCertificateSummary() async {
-    let keychain = X509CertificateSource.keychain { try self.loadedTunnel().identityReference() }
+    let keychain = X509CertificateSource.keychain { try self.requireTunnel().identityReference() }
     let source = x509CertificateSource ?? keychain
 
     do {
@@ -574,10 +574,10 @@ public final class Store: ObservableObject {
 
   private func maybeAutoConnect() async throws {
     if configuration.connectOnStart {
-      try await loadedTunnel().save(configuration: configuration)
-      try await loadedTunnel().enable()
+      try await requireTunnel().save(configuration: configuration)
+      try await requireTunnel().enable()
 
-      let tunnel = try loadedTunnel()
+      let tunnel = try requireTunnel()
 
       // Replacing the system extension puts a running tunnel back up itself.
       guard !tunnel.isRunning else { return }
@@ -589,14 +589,14 @@ public final class Store: ObservableObject {
     // Create a new VPN configuration in system settings.
     self.tunnel = try await Tunnel.create(using: tunnelManagerFactory)
 
-    try await loadedTunnel().loadConfiguration(into: configuration, userDefaults: userDefaults)
+    try await requireTunnel().loadConfiguration(into: configuration, userDefaults: userDefaults)
     await seedInitialSyncedSnapshot()
 
     try await setupTunnelObservers()
     SharedAccess.markAppRunning()
   }
 
-  func loadedTunnel() throws -> Tunnel {
+  func requireTunnel() throws -> Tunnel {
     guard let tunnel else {
       throw Tunnel.Error.managerNotInitialized
     }
@@ -677,14 +677,14 @@ public final class Store: ObservableObject {
         synced.startOnLogin = target.startOnLogin
       }
       if synced.providerConfiguration != target.providerConfiguration {
-        try await loadedTunnel().save(providerConfiguration: target.providerConfiguration)
+        try await requireTunnel().save(providerConfiguration: target.providerConfiguration)
         synced.providerConfiguration = target.providerConfiguration
       }
       if synced.internetResourceEnabled != target.internetResourceEnabled {
         // The new value is already persisted via providerConfiguration above;
         // push it live to a running tunnel as well. If IPC throws we exit before
         // advancing synced so the next configuration change retries.
-        let tunnel = try loadedTunnel()
+        let tunnel = try requireTunnel()
         if tunnel.isRunning {
           try await tunnel.setInternetResourceEnabled(target.internetResourceEnabled)
         }
@@ -692,7 +692,7 @@ public final class Store: ObservableObject {
       }
       if synced.logFilter != target.logFilter {
         // A tunnel that is not running reads the saved filter when it starts.
-        let tunnel = try loadedTunnel()
+        let tunnel = try requireTunnel()
         if tunnel.isRunning {
           try await tunnel.setLogFilter(target.logFilter)
         }
@@ -724,8 +724,8 @@ public final class Store: ObservableObject {
   }
 
   func signIn(token: String, signInSettings: SignInSettings) async throws {
-    try await loadedTunnel().save(configuration: configuration)
-    try await loadedTunnel().enable()
+    try await requireTunnel().save(configuration: configuration)
+    try await requireTunnel().enable()
 
     // Clear shown alerts when starting a new session so user can see new errors
     shownAlertIds.removeAll()
@@ -735,18 +735,18 @@ public final class Store: ObservableObject {
       token.signInSettings = signInSettings
       try token.save(to: tokenLocation)
     }
-    try loadedTunnel().start(identityReference: identityReference())
+    try requireTunnel().start(identityReference: identityReference())
 
     configuration.signedInWith = signInSettings
   }
 
   /// The keychain reference of the certificate the app displayed, [`nil`] when none is loadable.
   private func identityReference() -> Data? {
-    try? loadedTunnel().identityReference()
+    try? requireTunnel().identityReference()
   }
 
   func resetConnlib() async throws {
-    let tunnel = try loadedTunnel()
+    let tunnel = try requireTunnel()
     guard tunnel.vpnStatus == .connected else { return }
 
     try await tunnel.manualReset()
@@ -759,14 +759,14 @@ public final class Store: ObservableObject {
   }
 
   private func sendForceRelayedConnections() async throws {
-    let tunnel = try loadedTunnel()
+    let tunnel = try requireTunnel()
     guard tunnel.vpnStatus == .connected else { return }
 
     try await tunnel.setForceRelayedConnections(forceRelayedConnections)
   }
 
   func signOut() async throws {
-    let tunnel = try loadedTunnel()
+    let tunnel = try requireTunnel()
     try Token.delete(from: tokenLocation)
     try await tunnel.signOut()
 
@@ -791,7 +791,7 @@ public final class Store: ObservableObject {
 
     #if os(macOS)
       do {
-        let providerLogSize = try await loadedTunnel().getLogFolderSize()
+        let providerLogSize = try await requireTunnel().getLogFolderSize()
 
         return UInt64(clamping: appLogSize + providerLogSize)
       } catch {
@@ -823,7 +823,7 @@ public final class Store: ObservableObject {
     }.value
 
     #if os(macOS)
-      try await loadedTunnel().clearLogs()
+      try await requireTunnel().clearLogs()
     #endif
   }
 
@@ -833,7 +833,7 @@ public final class Store: ObservableObject {
         throw LogExporter.ExportError.invalidSourceDirectory
       }
 
-      try await LogExporter.export(to: destination, from: logDirectory, tunnel: loadedTunnel())
+      try await LogExporter.export(to: destination, from: logDirectory, tunnel: requireTunnel())
     }
   #endif
 
@@ -861,7 +861,7 @@ public final class Store: ObservableObject {
 
     Task {
       do {
-        guard let firezoneId = try await loadedTunnel().fetchEncodedFirezoneId() else { return }
+        guard let firezoneId = try await requireTunnel().fetchEncodedFirezoneId() else { return }
 
         userDefaults.set(firezoneId, forKey: "encodedFirezoneId")
         Telemetry.setUser(firezoneId: firezoneId, accountSlug: configuration.accountSlug)
@@ -972,7 +972,7 @@ public final class Store: ObservableObject {
   #endif
 
   private func pollUpdatesOnce() async throws {
-    let response = try await loadedTunnel().pollUpdates(currentHash: tunnelStateHash)
+    let response = try await requireTunnel().pollUpdates(currentHash: tunnelStateHash)
 
     try Task.checkCancellation()
 

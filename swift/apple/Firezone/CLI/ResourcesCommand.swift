@@ -29,9 +29,9 @@ extension FirezoneCLI {
       func run() async throws {
         Log.useCLIOutput(debug: global.debug)
 
-        let tunnel = try await VPNProfile.load()
+        let tunnel = try await Tunnel.load()
 
-        guard let state = await VPNProfile.state(of: tunnel) else {
+        guard let state = await tunnel.state() else {
           throw CLIError("Not connected.")
         }
 

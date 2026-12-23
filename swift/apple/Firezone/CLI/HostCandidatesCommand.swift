@@ -75,7 +75,7 @@ extension FirezoneCLI {
       func run() async throws {
         Log.useCLIOutput(debug: global.debug)
 
-        for ip in try await VPNProfile.load().additionalHostCandidates() {
+        for ip in try await Tunnel.load().additionalHostCandidates() {
           print(ip)
         }
       }
@@ -111,7 +111,7 @@ extension FirezoneCLI {
     ) async throws {
       Log.useCLIOutput(debug: debug)
 
-      let tunnel = try await VPNProfile.load()
+      let tunnel = try await Tunnel.load()
       var ips = try tunnel.additionalHostCandidates()
       change(&ips)
       try await tunnel.save(overrides: ProviderOverrides(additionalHostCandidates: ips))

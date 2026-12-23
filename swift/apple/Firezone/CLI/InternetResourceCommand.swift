@@ -51,7 +51,7 @@ extension FirezoneCLI {
     fileprivate static func apply(enabled: Bool, debug: Bool) async throws {
       Log.useCLIOutput(debug: debug)
 
-      let tunnel = try await VPNProfile.load()
+      let tunnel = try await Tunnel.load()
       try await tunnel.save(overrides: ProviderOverrides(internetResourceEnabled: enabled))
 
       if tunnel.isRunning {

@@ -196,7 +196,7 @@
     var isEnabled = true
     var localizedDescription: String? = Tunnel.bundleDescription
     var protocolConfiguration: NEVPNProtocol?
-    var tunnelSession: (any TunnelProviderSession)?
+    var tunnelSession: (any TunnelProviderSession)? { session }
     // Only the system would read this, to launch the extension; the mock never talks to
     // the system, so the shipped identifier serves as well as a derived one.
     static let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"
@@ -212,7 +212,6 @@
       protocolConfiguration: NETunnelProviderProtocol
     ) {
       self.session = session
-      tunnelSession = session
       self.protocolConfiguration = protocolConfiguration
       saved = protocolConfiguration.copy() as? NETunnelProviderProtocol
     }

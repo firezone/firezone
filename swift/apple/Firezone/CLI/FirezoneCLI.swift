@@ -67,9 +67,8 @@ struct CLIError: Error, LocalizedError {
   }
 }
 
-/// Shared plumbing for the commands that talk to the VPN profile.
-enum VPNProfile {
-  @MainActor
+extension Tunnel {
+  /// Loads the tunnel from the VPN configuration that the app or `connect` created.
   static func load() async throws -> Tunnel {
     let factory = NETunnelProviderManagerFactory()
     guard let tunnel = try await Tunnel.load(using: factory) else {
@@ -83,10 +82,9 @@ enum VPNProfile {
   ///
   /// An empty hash never matches the snapshot's, so the provider always sends the whole
   /// thing rather than reporting it unchanged.
-  @MainActor
-  static func state(of tunnel: Tunnel) async -> ConnlibState? {
+  func state() async -> ConnlibState? {
     do {
-      return try await tunnel.pollUpdates(currentHash: Data()).state
+      return try await pollUpdates(currentHash: Data()).state
     } catch {
       Log.debug("Tunnel did not answer the state poll: \(error)")
 

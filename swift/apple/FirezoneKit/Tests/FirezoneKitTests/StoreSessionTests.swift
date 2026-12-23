@@ -58,7 +58,7 @@
 
       await store.start()
 
-      let tunnel = try #require(try store.loadedTunnel().session() as? MockTunnelSession)
+      let tunnel = try #require(try store.requireTunnel().session() as? MockTunnelSession)
       let start = try #require(tunnel.starts.last)
       #expect(start["token"] == nil)
       #expect(try savedToken(tunnel) == nil)
@@ -384,7 +384,7 @@
 
       return App(
         store: store,
-        tunnel: try #require(try store.loadedTunnel().session() as? MockTunnelSession),
+        tunnel: try #require(try store.requireTunnel().session() as? MockTunnelSession),
         notifications: try #require(store.sessionNotification as? MockSessionNotification)
       )
     }
