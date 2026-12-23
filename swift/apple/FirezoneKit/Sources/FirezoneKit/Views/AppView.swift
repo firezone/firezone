@@ -133,7 +133,7 @@ public struct AppView: View {
           let isSettingUp = needsSetup || showsSetup
 
           HStack(spacing: 0) {
-            SidePanel(message: isSettingUp ? "Let's get your Mac ready." : "All set.")
+            SidePanel(message: isSettingUp ? "Let's get your Mac ready." : "You're all set.")
             // Overlaps the two screens while one fades into the other.
             ZStack {
               if isSettingUp {
