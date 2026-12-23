@@ -100,6 +100,8 @@ final class KeepFirezoneRunningAppDelegate: NSObject, NSApplicationDelegate {
   private func launch(_ mainApp: MainApp, trigger: String) {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = false
+    // While an update replaces the app, opening it fails until the timer tries again.
+    configuration.promptsUserIfNeeded = false
 
     NSWorkspace.shared.openApplication(at: mainApp.url, configuration: configuration) {
       runningApplication,
