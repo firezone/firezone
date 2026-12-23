@@ -379,13 +379,14 @@ actor Adapter {
   }
 
   /// Returns state changes and consumes fresh notifications in one UI polling operation.
-  func pollUpdates(_ request: StatePollRequest) -> Data? {
+  func pollUpdates(_ request: StatePollRequest, usesMachineToken: Bool) -> Data? {
     do {
       let stateChange = try ConnlibState.makeIfChanged(
         resources: self.resources?.map { self.convertResource($0) },
         isLogStreamingActive: Log.isStreamingActive,
         accountSlug: self.accountSlug,
         actorName: self.actorName,
+        usesMachineToken: usesMachineToken,
         comparedTo: request.stateHash
       )
 

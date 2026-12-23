@@ -14,24 +14,29 @@ public struct ConnlibState: Encodable, Decodable {
   /// The account and actor the portal named in `init`, `nil` until it arrives.
   public let accountSlug: String?
   public let actorName: String?
+  /// Whether the tunnel runs on the token provisioned for the whole machine.
+  public let usesMachineToken: Bool
 
   private enum CodingKeys: String, CodingKey {
     case resources
     case isLogStreamingActive
     case accountSlug
     case actorName
+    case usesMachineToken
   }
 
   private init(
     resources: [FirezoneKit.Resource]?,  // swiftlint:disable:this discouraged_optional_collection
     isLogStreamingActive: Bool,
     accountSlug: String?,
-    actorName: String?
+    actorName: String?,
+    usesMachineToken: Bool
   ) {
     self.resources = resources
     self.isLogStreamingActive = isLogStreamingActive
     self.accountSlug = accountSlug
     self.actorName = actorName
+    self.usesMachineToken = usesMachineToken
   }
 
   public init(from decoder: Decoder) throws {
@@ -41,6 +46,8 @@ public struct ConnlibState: Encodable, Decodable {
       try container.decodeIfPresent(Bool.self, forKey: .isLogStreamingActive) ?? false
     accountSlug = try container.decodeIfPresent(String.self, forKey: .accountSlug)
     actorName = try container.decodeIfPresent(String.self, forKey: .actorName)
+    usesMachineToken =
+      try container.decodeIfPresent(Bool.self, forKey: .usesMachineToken) ?? false
   }
 
   /// A state snapshot that is known to differ from the hash it was compared against.
@@ -60,13 +67,15 @@ public struct ConnlibState: Encodable, Decodable {
     isLogStreamingActive: Bool,
     accountSlug: String? = nil,
     actorName: String? = nil,
+    usesMachineToken: Bool = false,
     comparedTo currentHash: Data
   ) throws -> Change? {
     let state = ConnlibState(
       resources: resources,
       isLogStreamingActive: isLogStreamingActive,
       accountSlug: accountSlug,
-      actorName: actorName
+      actorName: actorName,
+      usesMachineToken: usesMachineToken
     )
     let encodedData = try PropertyListEncoder().encode(state)
     let hash = Data(SHA256.hash(data: encodedData))
