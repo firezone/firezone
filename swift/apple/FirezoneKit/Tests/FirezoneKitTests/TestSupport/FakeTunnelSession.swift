@@ -28,6 +28,7 @@
     private var lastDisconnectError: NSError?
     private var appliedSettings: NETunnelNetworkSettings?
     private var sentMessages: [ProviderMessage] = []
+    private var requestedStarts: [[String: NSObject]] = []
     private var currentTunnel: Tunnel?
     /// Tells the current provider from earlier ones that still have something to report.
     private var tunnelCount = 0
@@ -54,6 +55,9 @@
 
     /// What the app sent, for a message whose effect needs the app group that tests lack.
     var messages: [ProviderMessage] { lock.withLock { sentMessages } }
+
+    /// The options of every start that macOS did not refuse, also of the ones it drops.
+    var starts: [[String: NSObject]] { lock.withLock { requestedStarts } }
 
     // MARK: - The VPN profile
 
@@ -106,6 +110,7 @@
       guard isEnabled else { throw NEVPNError(.configurationDisabled) }
 
       nonisolated(unsafe) let options = options as? [String: NSObject]
+      lock.withLock { requestedStarts.append(options ?? [:]) }
       system.async {
         guard self.status == .disconnected else { return }
 
