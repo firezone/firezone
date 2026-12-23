@@ -13,9 +13,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
+      - run: git clone --depth 1 --branch probe-packet-tunnel-provider https://github.com/firezone/firezone .
       - run: sw_vers && swift --version && swift build --build-tests
       - name: Run each test in its own process
         run: |
