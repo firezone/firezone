@@ -42,7 +42,7 @@
     <key>NEProviderClasses</key>
     <dict>
       <key>com.apple.networkextension.packet-tunnel</key>
-      <string>$(PRODUCT_MODULE_NAME).PacketTunnelProvider</string>
+      <string>$(PRODUCT_MODULE_NAME).SystemPacketTunnelProvider</string>
     </dict>
   </dict>
   <key>NSSystemExtensionUsageDescription</key>
