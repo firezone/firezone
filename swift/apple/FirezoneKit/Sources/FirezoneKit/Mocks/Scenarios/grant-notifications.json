@@ -1,0 +1,10 @@
+{
+  "hasVPNConfiguration": false,
+  "vpnStatus": "invalid",
+  "systemExtension": "installed",
+  "notifications": "notDetermined",
+  "clientCertificate": "absent",
+  "resources": [],
+  "favorites": [],
+  "providerLogFolderSize": 30000000
+}

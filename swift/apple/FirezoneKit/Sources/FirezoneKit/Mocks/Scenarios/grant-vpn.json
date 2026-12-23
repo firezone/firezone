@@ -2,7 +2,7 @@
   "hasVPNConfiguration": false,
   "vpnStatus": "invalid",
   "systemExtension": "needsInstall",
-  "notifications": "authorized",
+  "notifications": "notDetermined",
   "clientCertificate": "absent",
   "resources": [],
   "favorites": [],
