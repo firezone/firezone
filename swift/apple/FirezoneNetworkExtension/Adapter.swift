@@ -102,12 +102,7 @@ actor Adapter {
   private var eventLoopTask: CancellableTask?
   private var eventConsumerTask: CancellableTask?
   private var pathMonitorTask: CancellableTask?
-  private var featureFlagPollTask: CancellableTask?
 
-  /// How often the NE polls Rust for the log-streaming feature flag.
-  /// Shorter than `RE_EVAL_DURATION` (5 min) on the Rust side so the NE
-  /// picks up a flag change soon after PostHog re-evaluation.
-  private static let featureFlagPollInterval: Duration = .seconds(5)
   private static let resourceNotificationTTL: Duration = .seconds(15)
 
   /// Current network settings for tunnel configuration.
@@ -159,6 +154,9 @@ actor Adapter {
         providerCommandSender.send(.setReasserting(false))
       }
 
+      // connlib reconnects to the portal on reset and needs the current DNS servers to resolve its host.
+      await setSystemDefaultResolvers(path)
+
       if path.connectivityDifferentFrom(path: lastPath) {
         // Tell connlib to reset network state and DNS resolvers, but only do so if our connectivity has
         // meaningfully changed. On darwin, this is needed to send packets
@@ -167,8 +165,6 @@ actor Adapter {
         // used anymore.
         sendCommand(.reset(.networkChanged))
       }
-
-      await setSystemDefaultResolvers(path)
 
       lastPath = path
     }
@@ -326,14 +322,7 @@ actor Adapter {
       }
     }
 
-    // Poll Rust feature flag to enable/disable native Swift log streaming to Sentry
-    featureFlagPollTask = CancellableTask { @Sendable in
-      while !Task.isCancelled {
-        let active = isLogStreamingActive()
-        Log.setStreamingActive(active)
-        try? await Task.sleep(for: Adapter.featureFlagPollInterval)
-      }
-    }
+    Log.setStreamingCheck { isLogStreamingActive() }
 
     // Wait for tunnel to be ready (first tunInterfaceUpdated event)
     try await withTaskCancellationHandler {
@@ -368,9 +357,7 @@ actor Adapter {
     // -> onTermination -> monitor.cancel()
     pathMonitorTask = nil
 
-    // Stop feature flag polling and disable log streaming
-    featureFlagPollTask = nil
-    Log.setStreamingActive(false)
+    Log.setStreamingCheck { false }
 
     // Wait for the event loop to drop the session: connlib finalizes open flows
     // into the spool and blocks briefly to upload them, which must finish before
@@ -426,11 +413,11 @@ actor Adapter {
   }
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
-    sendCommand(.reset(reason))
-
     if let path = (path ?? lastPath) {
       await setSystemDefaultResolvers(path)
     }
+
+    sendCommand(.reset(reason))
   }
 
   func setInternetResourceEnabled(_ enabled: Bool) async {

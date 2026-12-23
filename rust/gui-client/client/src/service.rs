@@ -197,9 +197,8 @@ async fn ipc_listen(
     }
 
     // The uploader runs for the lifetime of the process, signed in or not.
-    if let Some(dir) = known_dirs::flow_logs() {
-        flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));
-    }
+    let flow_log_uploader = known_dirs::flow_logs()
+        .map(|dir| flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory)));
 
     let metrics_exporter = otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
 
@@ -227,6 +226,7 @@ async fn ipc_listen(
             &mut dns_controller,
             log_filter_reloader,
             &metrics_exporter,
+            flow_log_uploader.clone(),
             update_rx.clone(),
         ));
         let Some(handler) = poll_fn(|cx| {
@@ -293,6 +293,7 @@ struct Handler<'a> {
     ipc_tx: ipc::ServerWrite<ServerMsg>,
     log_filter_reloader: &'a FilterReloadHandle,
     metrics_exporter: &'a otel_metrics_export::Exporter,
+    flow_log_uploader: Option<flow_log_upload::Uploader>,
     advanced_settings: AdvancedSettings,
     mdm_settings: MdmSettings,
     session: Session,
@@ -489,6 +490,7 @@ impl<'a> Handler<'a> {
         dns_controller: &'a mut DnsController,
         log_filter_reloader: &'a FilterReloadHandle,
         metrics_exporter: &'a otel_metrics_export::Exporter,
+        flow_log_uploader: Option<flow_log_upload::Uploader>,
         update_downloaded: tokio::sync::watch::Receiver<Option<semver::Version>>,
     ) -> Result<Self> {
         dns_controller.deactivate();
@@ -568,6 +570,7 @@ impl<'a> Handler<'a> {
             ipc_tx,
             log_filter_reloader,
             metrics_exporter,
+            flow_log_uploader,
             advanced_settings,
             mdm_settings,
             session: Session::None,
@@ -1028,7 +1031,7 @@ impl<'a> Handler<'a> {
             .with_additional_host_candidates(
                 self.advanced_settings.additional_host_candidates.clone(),
             )
-            .with_flow_logs_dir(known_dirs::flow_logs());
+            .with_flow_log_uploader(self.flow_log_uploader.clone());
         let (connlib, event_stream) = client_shared::Session::connect(
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
@@ -1176,6 +1179,7 @@ pub fn run_smoke_test() -> Result<()> {
             &mut dns_controller,
             &log_filter_reloader,
             &metrics_exporter,
+            None,
             tokio::sync::watch::channel(None).1,
         )
         .await?

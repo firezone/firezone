@@ -953,7 +953,7 @@ public final class Store: ObservableObject {
     tunnelStateHash = Data()
     actorName = nil
     usesMachineToken = false
-    Log.setStreamingActive(false)
+    Log.setStreamingCheck { false }
   }
 
   #if os(iOS)
@@ -1005,7 +1005,7 @@ public final class Store: ObservableObject {
       }
 
       tunnelStateHash = stateHash
-      Log.setStreamingActive(state.isLogStreamingActive)
+      Log.setStreamingCheck { [isActive = state.isLogStreamingActive] in isActive }
       usesMachineToken = state.usesMachineToken
 
       if let resources = state.resources {

@@ -11,6 +11,7 @@ defmodule PortalAPI.Schemas.Client do
                :account_id,
                :key_hash,
                :enrolled_token_id,
+               :auto_upgrade_enabled,
                :actor,
                :attested?,
                :attested_until,

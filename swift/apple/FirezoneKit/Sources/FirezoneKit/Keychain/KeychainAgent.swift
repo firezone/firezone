@@ -221,6 +221,8 @@
     private var isActive: Bool
     /// Why the last report failed, so that retries only log a new reason.
     private var lastError: NSError?
+    /// Called each time the connection closes or can't be made.
+    public var onDisconnect: () -> Void = {}
 
     public convenience init(isActive: Bool) {
       self.init(tokens: UserKeychainService(), isActive: isActive) {
@@ -279,6 +281,7 @@
       guard let connection, ObjectIdentifier(connection) == id else { return }
       self.connection = nil
       connection.invalidate()
+      onDisconnect()
       if lastError == nil { Log.debug("Connection to the tunnel closed, reconnecting") }
       let delay = retryDelay
       retryDelay = min(retryDelay * 2, .seconds(1))
