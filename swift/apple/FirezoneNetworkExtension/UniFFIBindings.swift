@@ -35,6 +35,26 @@ struct UniFFIBindings: Connlib.Bindings {
     return (session: connection.session, events: connection.events)
   }
 
+  func configureLogging(logDir: String, logFilter: String, flowLogsDir: String?) throws {
+    try configureLogger(logDir: logDir, logFilter: logFilter, flowLogsDir: flowLogsDir)
+  }
+
+  var isStreamingLogs: Bool { isLogStreamingActive() }
+
+  var logCleanupInterval: Duration { .seconds(logCleanupDefaultIntervalSecs()) }
+
+  func enforceLogSizeLimit(in logDirs: [String]) -> UInt64 {
+    enforceLogSizeCap(logDirs: logDirs, maxSizeMb: logCleanupDefaultMaxSizeMb())
+  }
+
+  func uploadFlowLogs(in spoolDir: String) {
+    drainFlowLogs(spoolDir: spoolDir)
+  }
+
+  func hash(deviceId: String) -> String {
+    hashDeviceId(id: deviceId)
+  }
+
   private func logClientCertificate(_ identity: X509ClientIdentity) {
     guard
       let parsed = identity.certificateChain.first.flatMap({ parseClientCertificate(der: $0) })
