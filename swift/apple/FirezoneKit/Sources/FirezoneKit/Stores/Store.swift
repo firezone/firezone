@@ -470,8 +470,7 @@ public final class Store: ObservableObject {
       "Startup sequence gave up after \(maxAttempts) attempts due to repeated cancellation")
 
     // Transition to a recoverable UI state instead of leaving the user on a spinner.
-    // GrantVPNView is shown when systemExtensionStatus == .needsInstall or vpnStatus == .invalid,
-    // and it has buttons to manually retry installation.
+    // SetupView (macOS) and GrantVPNView (iOS) have buttons to manually retry installation.
     #if os(macOS)
       if self.systemExtensionStatus == nil {
         self.systemExtensionStatus = .needsInstall

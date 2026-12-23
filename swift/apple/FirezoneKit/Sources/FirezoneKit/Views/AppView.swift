@@ -121,9 +121,9 @@ public struct AppView: View {
           Text("Getting things ready... this should only take a few seconds.")
         }
       case (.needsInstall, _):
-        GrantVPNView()
+        SetupView()
       case (_, .invalid) where store.vpnConfigurationManager == nil:
-        GrantVPNView()
+        SetupView()
       default:
         FirstTimeView()
       }

@@ -53,13 +53,19 @@
       }
     }
 
-    /// The setup screen once the system extension is enabled.
+    /// The setup screen once the system extension is enabled, before and after skipping
+    /// notifications.
     func testGrantNotifications() throws {
       for appearance in Appearance.allCases {
         let app = launchApp(scenario: "grant-notifications", appearance: appearance, window: "main")
         defer { app.terminate() }
 
-        capture(try onlyWindow(of: app), as: "grant-notifications", in: appearance)
+        let window = try onlyWindow(of: app)
+        capture(window, as: "grant-notifications", in: appearance)
+
+        window.buttons["Skip"].click()
+        XCTAssertTrue(window.buttons["Grant VPN Permission"].waitForExistence(timeout: 10))
+        capture(window, as: "grant-notifications-skipped", in: appearance)
       }
     }
 
