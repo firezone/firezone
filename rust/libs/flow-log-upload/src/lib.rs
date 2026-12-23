@@ -49,8 +49,8 @@ const DEFAULT_BATCH_SIZE: usize = 1_000;
 const MAX_BATCH_SIZE: usize = 10_000;
 /// Poll used instead of the configured interval while a backlog remains.
 const CATCHUP_POLL: Duration = Duration::from_secs(1);
-/// How often to re-check config while uploads are unconfigured or disabled.
-const DISABLED_POLL: Duration = Duration::from_secs(30);
+/// How long to wait before loading the config again after that failed.
+const CONFIG_RETRY: Duration = Duration::from_secs(30);
 /// Total time spent retrying one batch on transient failures before deferring it
 /// to the next pass.
 const MAX_UPLOAD_RETRY: Duration = Duration::from_secs(5 * 60);
@@ -61,7 +61,7 @@ const END_SUFFIX: &str = ".end.json";
 /// The portal's upload config, persisted into the spool root so an uploader that
 /// runs independently of the session can read it.
 ///
-/// Only present while uploads are enabled (see [`configure_uploads`]).
+/// Only present while uploads are enabled (see [`Uploader::configure`]).
 #[serde_as]
 #[derive(Serialize, Deserialize)]
 struct UploadConfig {
@@ -79,11 +79,8 @@ fn default_batch_size() -> usize {
     DEFAULT_BATCH_SIZE
 }
 
-/// Persists the portal's upload config into the spool root.
-///
-/// An `interval_secs` of `0` means uploads are disabled: any persisted config is
-/// removed so a running uploader stops.
-pub fn configure_uploads(
+/// See [`Uploader::configure`].
+fn configure_uploads(
     spool_root: &Path,
     api_url: &str,
     interval_secs: u64,
@@ -117,6 +114,7 @@ pub fn configure_uploads(
 /// Dropping it detaches the thread; it keeps running until the process exits.
 #[derive(Clone)]
 pub struct Uploader {
+    spool_root: PathBuf,
     commands: mpsc::Sender<Command>,
 }
 
@@ -128,6 +126,31 @@ enum Command {
 }
 
 impl Uploader {
+    pub fn spool_root(&self) -> &Path {
+        &self.spool_root
+    }
+
+    /// Persists the portal's upload config into the spool root and wakes the uploader to apply it.
+    ///
+    /// An `interval_secs` of `0` means uploads are disabled: any persisted config is
+    /// removed and the uploader sleeps until it is configured or nudged again.
+    pub fn configure(
+        &self,
+        api_url: &str,
+        interval_secs: u64,
+        batch_size: u64,
+    ) -> std::io::Result<()> {
+        configure_uploads(&self.spool_root, api_url, interval_secs, batch_size)?;
+        self.nudge();
+
+        Ok(())
+    }
+
+    /// Persists an authorization's ingest token, which authenticates the upload of its reports.
+    pub fn add_token(&self, token: &str) -> Result<()> {
+        flow_log_writer::write_token(&self.spool_root, token)
+    }
+
     /// Wakes the uploader to run a pass now; returns whether the thread was
     /// alive to see it.
     pub fn nudge(&self) -> bool {
@@ -156,14 +179,17 @@ impl Uploader {
 pub fn spawn(spool_root: PathBuf, socket_factory: Arc<dyn SocketFactory<TcpSocket>>) -> Uploader {
     let (commands, inbox) = mpsc::channel();
 
-    let uploader = Uploader { commands };
+    let uploader = Uploader {
+        spool_root: spool_root.clone(),
+        commands,
+    };
     uploader.nudge();
 
     std::thread::Builder::new()
         .name("fz-flowlog-up".to_owned())
         .spawn({
             // The thread holds a sender too, so dropping the handle detaches
-            // rather than stops it (gateway and desktop drop it right away).
+            // rather than stops it.
             let keep_alive = uploader.clone();
 
             move || {
@@ -198,10 +224,16 @@ fn run(
 
     tracing::info!("Flow-log uploader started");
 
-    let mut delay = DISABLED_POLL;
+    // The first pass is queued already.
+    let mut delay = None;
 
     loop {
-        match commands.recv_timeout(delay) {
+        let command = match delay {
+            Some(delay) => commands.recv_timeout(delay),
+            None => commands.recv().map_err(mpsc::RecvTimeoutError::from),
+        };
+
+        match command {
             Ok(Command::Upload) | Err(mpsc::RecvTimeoutError::Timeout) => {
                 delay = runtime.block_on(upload_pass(spool_root, socket_factory.clone()));
             }
@@ -216,24 +248,24 @@ fn run(
     }
 }
 
-/// Runs one upload pass; returns how long to wait before the next.
+/// Runs one upload pass; returns how long to wait before the next, `None` while uploads are disabled.
 async fn upload_pass(
     spool_root: &Path,
     socket_factory: Arc<dyn SocketFactory<TcpSocket>>,
-) -> Duration {
+) -> Option<Duration> {
     match load_upload_config(spool_root).await {
         Ok(Some(config)) => match upload_pending(spool_root, &config, socket_factory).await {
-            Ok(true) => CATCHUP_POLL,
-            Ok(false) => config.interval,
+            Ok(true) => Some(CATCHUP_POLL),
+            Ok(false) => Some(config.interval),
             Err(e) => {
                 tracing::error!("Flow-log upload pass failed: {e:#}");
-                config.interval
+                Some(config.interval)
             }
         },
-        Ok(None) => DISABLED_POLL,
+        Ok(None) => None,
         Err(e) => {
             tracing::error!("Failed to load flow-log upload config: {e:#}");
-            DISABLED_POLL
+            Some(CONFIG_RETRY)
         }
     }
 }
@@ -1225,6 +1257,33 @@ mod tests {
         let uploader = spawn(root.path().to_owned(), Arc::new(socket_factory::tcp));
 
         assert!(!uploader.stop(None));
+    }
+
+    #[tokio::test]
+    async fn disabled_uploads_schedule_no_next_pass() {
+        let root = tempfile::tempdir().unwrap();
+
+        assert_eq!(
+            upload_pass(root.path(), Arc::new(socket_factory::tcp)).await,
+            None
+        );
+    }
+
+    #[test]
+    fn configuring_wakes_the_uploader() {
+        let root = tempfile::tempdir().unwrap();
+        let (commands, inbox) = mpsc::channel();
+        let uploader = Uploader {
+            spool_root: root.path().to_owned(),
+            commands,
+        };
+
+        uploader
+            .configure("https://flow-api.firezone.dev/", 60, 500)
+            .unwrap();
+
+        assert!(read_upload_config(root.path()).unwrap().is_some());
+        assert!(matches!(inbox.try_recv(), Ok(Command::Upload)));
     }
 
     #[test]

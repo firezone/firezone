@@ -45,8 +45,7 @@ pub struct Eventloop {
     tun_device_manager: TunDeviceManager,
     resolver: TokioResolver,
 
-    /// Flow-log spool root.
-    flow_logs_dir: std::path::PathBuf,
+    flow_log_uploader: flow_log_upload::Uploader,
 
     /// The `--flow-logs` flag.
     local_flow_logs: bool,
@@ -93,7 +92,7 @@ impl Eventloop {
         tunnel: GatewayTunnel,
         portal: PortalSocket<EgressMessages, IngressMessages, PublicKeyParam>,
         tun_device_manager: TunDeviceManager,
-        flow_logs_dir: std::path::PathBuf,
+        flow_log_uploader: flow_log_upload::Uploader,
         local_flow_logs: bool,
         account_slug: account_slug::Cache,
         metrics_exporter: otel_metrics_export::Exporter,
@@ -120,7 +119,7 @@ impl Eventloop {
             tunnel: Some(tunnel),
             tun_device_manager,
             resolver: dns_resolver()?,
-            flow_logs_dir,
+            flow_log_uploader,
             local_flow_logs,
             account_slug,
             uptime,
@@ -438,7 +437,9 @@ impl Eventloop {
                 let token = &msg.flow_logs_ingest_token;
 
                 if token.claims().uploads_enabled {
-                    match flow_log_writer::write_token(&self.flow_logs_dir, token.as_str())
+                    match self
+                        .flow_log_uploader
+                        .add_token(token.as_str())
                         .context("Failed to persist flow-log ingest token")
                     {
                         Ok(()) => {}
@@ -534,13 +535,14 @@ impl Eventloop {
                     .state_mut()
                     .set_flow_logs_enabled(flow_logs.upload_enabled() || self.local_flow_logs);
 
-                match flow_log_upload::configure_uploads(
-                    &self.flow_logs_dir,
-                    &flow_logs.api_url,
-                    flow_logs.upload_interval_secs,
-                    flow_logs.upload_batch_size,
-                )
-                .context("Failed to persist flow-log upload config")
+                match self
+                    .flow_log_uploader
+                    .configure(
+                        &flow_logs.api_url,
+                        flow_logs.upload_interval_secs,
+                        flow_logs.upload_batch_size,
+                    )
+                    .context("Failed to persist flow-log upload config")
                 {
                     Ok(()) => {}
                     Err(e)

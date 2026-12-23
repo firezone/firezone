@@ -59,9 +59,8 @@ pub struct Eventloop {
 
     resolver_bypass: tunnel_bypass_resolver::Bypass,
 
-    /// Flow-log spool root; the reports themselves are spooled by the
-    /// entrypoint's `flow_log_writer` layer.
-    flow_logs_dir: Option<std::path::PathBuf>,
+    /// Uploads the reports that the entrypoint's `flow_log_writer` layer spools.
+    flow_log_uploader: Option<flow_log_upload::Uploader>,
 
     /// The `--flow-logs` flag: keeps flow tracking on even when the portal has
     /// uploads disabled.
@@ -183,7 +182,7 @@ impl Eventloop {
             is_internet_resource_active,
             dns_servers,
             additional_host_candidates,
-            flow_logs_dir,
+            flow_log_uploader,
             local_flow_logs,
         } = config;
         let (portal_event_tx, portal_event_rx) = mpsc::channel(128);
@@ -221,7 +220,7 @@ impl Eventloop {
             clock,
             tunnel: Some(tunnel),
             resolver_bypass,
-            flow_logs_dir,
+            flow_log_uploader,
             local_flow_logs,
             uptime,
             memory_sampler,
@@ -662,24 +661,24 @@ impl Eventloop {
 
                 tracing::info!(
                     upload_enabled = flow_logs.upload_enabled(),
-                    spool_dir = ?self.flow_logs_dir,
+                    spool_dir = ?self.flow_log_uploader.as_ref().map(|u| u.spool_root()),
                     config = ?flow_logs,
                     "Flow-log config received from portal init"
                 );
 
                 tunnel.state_mut().set_flow_logs_enabled(
-                    (flow_logs.upload_enabled() && self.flow_logs_dir.is_some())
+                    (flow_logs.upload_enabled() && self.flow_log_uploader.is_some())
                         || self.local_flow_logs,
                 );
 
-                if let Some(spool_root) = &self.flow_logs_dir {
-                    match flow_log_upload::configure_uploads(
-                        spool_root,
-                        &flow_logs.api_url,
-                        flow_logs.upload_interval_secs,
-                        flow_logs.upload_batch_size,
-                    )
-                    .context("Failed to persist flow-log upload config")
+                if let Some(uploader) = &self.flow_log_uploader {
+                    match uploader
+                        .configure(
+                            &flow_logs.api_url,
+                            flow_logs.upload_interval_secs,
+                            flow_logs.upload_batch_size,
+                        )
+                        .context("Failed to persist flow-log upload config")
                     {
                         Ok(()) => {}
                         Err(e)
@@ -764,7 +763,7 @@ impl Eventloop {
                 use_frostlink,
                 flow_logs_ingest_token,
             }) => {
-                persist_ingest_token(self.flow_logs_dir.as_deref(), &flow_logs_ingest_token);
+                persist_ingest_token(self.flow_log_uploader.as_ref(), &flow_logs_ingest_token);
 
                 match tunnel.state_mut().handle_resource_access_authorized(
                     resource_id,
@@ -837,7 +836,7 @@ impl Eventloop {
                 expires_at,
                 flow_logs_ingest_token,
             }) => {
-                persist_ingest_token(self.flow_logs_dir.as_deref(), &flow_logs_ingest_token);
+                persist_ingest_token(self.flow_log_uploader.as_ref(), &flow_logs_ingest_token);
 
                 // The portal only sends a resource to the target device; the
                 // initiating side receives `None` and relies on conntrack to
@@ -1029,8 +1028,8 @@ impl Eventloop {
 
 /// Tokens deliberately travel here rather than through the flow-log tracing
 /// events, so they can never leak into log output.
-fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToken) {
-    let Some(spool_root) = spool_root else {
+fn persist_ingest_token(uploader: Option<&flow_log_upload::Uploader>, token: &IngestToken) {
+    let Some(uploader) = uploader else {
         return;
     };
 
@@ -1038,7 +1037,8 @@ fn persist_ingest_token(spool_root: Option<&std::path::Path>, token: &IngestToke
         return;
     }
 
-    match flow_log_writer::write_token(spool_root, token.as_str())
+    match uploader
+        .add_token(token.as_str())
         .context("Failed to persist flow-log ingest token")
     {
         Ok(()) => {}
