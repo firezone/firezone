@@ -30,7 +30,7 @@ import SystemPackage
     static func export(
       to archiveURL: URL,
       from logFolderURL: URL,
-      session: any TunnelProviderSession
+      tunnel: Tunnel
     ) async throws {
       // 1. Create a temporary working directory to stage app and tunnel archives
       let sharedLogFolderURL = fileManager
@@ -55,7 +55,7 @@ import SystemPackage
       defer { try? fd.close() }
 
       // 3. Await tunnel log export from tunnel process
-      try await IPCClient.exportLogs(session: session, fd: fd)
+      try await tunnel.exportLogs(fd: fd)
 
       // 4. Archive the app logs and join both into the final archive
       try await archive(

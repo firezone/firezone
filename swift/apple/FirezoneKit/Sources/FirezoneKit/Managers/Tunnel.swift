@@ -1,5 +1,5 @@
 //
-//  VPNConfigurationManager.swift
+//  Tunnel.swift
 //
 //
 //  Created by Jamil Bou Kheir on 4/2/24.
@@ -65,26 +65,35 @@ public final class NETunnelProviderManagerFactory: TunnelProviderManagerFactory 
   }
 }
 
-// MARK: - VPNConfigurationManager
-
-enum VPNConfigurationManagerError: LocalizedError {
-  case managerNotInitialized
-  case savedProtocolConfigurationIsInvalid
-
-  var errorDescription: String? {
-    switch self {
-    case .managerNotInitialized:
-      return "NETunnelProviderManager is not yet initialized. Race condition?"
-    case .savedProtocolConfigurationIsInvalid:
-      return "Saved protocol configuration is invalid. Check types?"
-    }
-  }
-}
+// MARK: - Tunnel
 
 // NEVPNManager callbacks are documented to arrive on main thread;
 // we isolate to @MainActor to align with this design.
 @MainActor
-public final class VPNConfigurationManager {
+public final class Tunnel {
+  enum Error: LocalizedError {
+    case managerNotInitialized
+    case savedProtocolConfigurationIsInvalid
+    case decodeIPCDataFailed
+    case noIPCData
+    case invalidStatus(NEVPNStatus)
+
+    var errorDescription: String? {
+      switch self {
+      case .managerNotInitialized:
+        return "NETunnelProviderManager is not yet initialized. Race condition?"
+      case .savedProtocolConfigurationIsInvalid:
+        return "Saved protocol configuration is invalid. Check types?"
+      case .decodeIPCDataFailed:
+        return "The tunnel's answer could not be read."
+      case .noIPCData:
+        return "The tunnel did not answer."
+      case .invalidStatus(let status):
+        return "The IPC operation couldn't complete because the VPN status is \(status)."
+      }
+    }
+  }
+
   let manager: any TunnelProviderManager
 
   /// Whether NetworkExtension handed us a configuration installed by a profile.
@@ -102,9 +111,7 @@ public final class VPNConfigurationManager {
   }
 
   // Create and save a new VPN configuration in system Preferences
-  public static func create(using factory: TunnelProviderManagerFactory) async throws
-    -> VPNConfigurationManager
-  {
+  public static func create(using factory: TunnelProviderManagerFactory) async throws -> Tunnel {
     let manager = factory.createManager()
     let protocolConfiguration = NETunnelProviderProtocol()
 
@@ -114,13 +121,13 @@ public final class VPNConfigurationManager {
       Configuration().toProviderConfiguration(markUserDefaultsMigrated: false)
     protocolConfiguration.providerBundleIdentifier = manager.extensionBundleIdentifier
     protocolConfiguration.serverAddress = "Firezone"  // can be any non-empty string
-    manager.localizedDescription = VPNConfigurationManager.bundleDescription
+    manager.localizedDescription = Tunnel.bundleDescription
     manager.protocolConfiguration = protocolConfiguration
 
     try await manager.saveToPreferences()
     try await manager.loadFromPreferences()
 
-    return VPNConfigurationManager(from: manager)
+    return Tunnel(from: manager)
   }
 
   /// A candidate configuration and what we could learn about where it came from.
@@ -131,9 +138,7 @@ public final class VPNConfigurationManager {
     var hasIdentityReference: Bool { configuration.identityReference != nil }
   }
 
-  public static func load(using factory: TunnelProviderManagerFactory) async throws
-    -> VPNConfigurationManager?
-  {
+  public static func load(using factory: TunnelProviderManagerFactory) async throws -> Tunnel? {
     // MDM chooses the user-visible description, so it cannot identify our configuration.
     // The provider bundle identifier is the stable link between both app-created and
     // MDM-installed configurations and our extension.
@@ -193,7 +198,7 @@ public final class VPNConfigurationManager {
       try await selected.manager.loadFromPreferences()
     }
 
-    return VPNConfigurationManager(from: selected.manager, isManaged: isManaged)
+    return Tunnel(from: selected.manager, isManaged: isManaged)
   }
 
   // If another VPN is activated on the system, ours becomes disabled. This is provided so that we may call it before
@@ -211,8 +216,14 @@ public final class VPNConfigurationManager {
     try await manager.loadFromPreferences()
   }
 
-  public func session() -> (any TunnelProviderSession)? {
-    return manager.tunnelSession
+  /// The session to act on, read from the manager every time because nothing guarantees that
+  /// it stays the same object across a reload of the preferences.
+  func session() throws -> any TunnelProviderSession {
+    guard let session = manager.tunnelSession else {
+      throw Error.managerNotInitialized
+    }
+
+    return session
   }
 
   func loadConfiguration(into configuration: Configuration, userDefaults: UserDefaults) async throws
@@ -231,7 +242,7 @@ public final class VPNConfigurationManager {
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: userDefaults,
-      vpnConfigurationManager: self
+      tunnel: self
     )
 
     // Pick up stored config and refresh cached forced overrides if MDM changed
@@ -303,7 +314,7 @@ public final class VPNConfigurationManager {
   func providerConfiguration() throws -> [String: String] {
     guard let protocolConfiguration = manager.protocolConfiguration as? NETunnelProviderProtocol
     else {
-      throw VPNConfigurationManagerError.savedProtocolConfigurationIsInvalid
+      throw Error.savedProtocolConfigurationIsInvalid
     }
 
     guard let rawProviderConfiguration = protocolConfiguration.providerConfiguration else {
@@ -311,7 +322,7 @@ public final class VPNConfigurationManager {
     }
 
     guard let providerConfiguration = rawProviderConfiguration as? [String: String] else {
-      throw VPNConfigurationManagerError.savedProtocolConfigurationIsInvalid
+      throw Error.savedProtocolConfigurationIsInvalid
     }
 
     return providerConfiguration
@@ -321,7 +332,7 @@ public final class VPNConfigurationManager {
   public func identityReference() throws -> Data? {
     guard let protocolConfiguration = manager.protocolConfiguration as? NETunnelProviderProtocol
     else {
-      throw VPNConfigurationManagerError.savedProtocolConfigurationIsInvalid
+      throw Error.savedProtocolConfigurationIsInvalid
     }
 
     return protocolConfiguration.identityReference
@@ -336,13 +347,13 @@ public final class VPNConfigurationManager {
 
     guard let protocolConfiguration = manager.protocolConfiguration as? NETunnelProviderProtocol
     else {
-      throw VPNConfigurationManagerError.savedProtocolConfigurationIsInvalid
+      throw Error.savedProtocolConfigurationIsInvalid
     }
 
     let providerConfiguration: [String: String]
     if let rawProviderConfiguration = protocolConfiguration.providerConfiguration {
       guard let typedProviderConfiguration = rawProviderConfiguration as? [String: String] else {
-        throw VPNConfigurationManagerError.savedProtocolConfigurationIsInvalid
+        throw Error.savedProtocolConfigurationIsInvalid
       }
       providerConfiguration = typedProviderConfiguration
     } else {

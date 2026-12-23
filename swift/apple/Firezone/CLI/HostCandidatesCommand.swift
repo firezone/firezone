@@ -8,7 +8,6 @@ import ArgumentParser
 import FirezoneKit
 import Foundation
 import Network
-import NetworkExtension
 
 extension FirezoneCLI {
   /// Private API for benchmarking direct links, without any stability guarantees.
@@ -112,15 +111,13 @@ extension FirezoneCLI {
     ) async throws {
       Log.useCLIOutput(debug: debug)
 
-      let vpnManager = try await VPNProfile.load()
-      var ips = try vpnManager.additionalHostCandidates()
+      let tunnel = try await VPNProfile.load()
+      var ips = try tunnel.additionalHostCandidates()
       change(&ips)
-      try await vpnManager.save(overrides: ProviderOverrides(additionalHostCandidates: ips))
+      try await tunnel.save(overrides: ProviderOverrides(additionalHostCandidates: ips))
 
-      if let session = vpnManager.session(),
-        [.connected, .connecting, .reasserting].contains(session.status)
-      {
-        try await IPCClient.setAdditionalHostCandidates(session: session, ips)
+      if tunnel.isRunning {
+        try await tunnel.setAdditionalHostCandidates(ips)
       }
     }
   }

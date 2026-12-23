@@ -54,7 +54,7 @@
         Text("Loading VPN configurations from system settings…")
           .foregroundStyle(.secondary)
 
-      case .invalid where store.vpnConfigurationManager == nil:
+      case .invalid where store.tunnel == nil:
         Button("Allow the VPN permission to sign in…") {
           grantPermission()
         }

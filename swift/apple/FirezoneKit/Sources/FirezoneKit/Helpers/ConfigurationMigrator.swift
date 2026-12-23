@@ -10,10 +10,10 @@ import Foundation
 enum ConfigurationMigrator {
   static func migrateUserDefaultsIfNeeded(
     userDefaults: UserDefaults,
-    vpnConfigurationManager: VPNConfigurationManager,
+    tunnel: Tunnel,
     userDefaultsDomain: String? = Bundle.main.bundleIdentifier
   ) async throws {
-    let providerConfiguration = try vpnConfigurationManager.providerConfiguration()
+    let providerConfiguration = try tunnel.providerConfiguration()
 
     guard providerConfiguration[Configuration.Keys.userDefaultsMigrated] != "true" else {
       return
@@ -38,7 +38,7 @@ enum ConfigurationMigrator {
       }
     }
 
-    try await vpnConfigurationManager.save(configuration: configuration)
+    try await tunnel.save(configuration: configuration)
     removeLegacyUserDefaults(userDefaults, userDefaultsDomain: userDefaultsDomain)
   }
 

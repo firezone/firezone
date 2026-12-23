@@ -832,8 +832,8 @@ public struct SettingsView: View {
 
             window.contentViewController?.presentingViewController?.dismiss(self)
           } catch {
-            if let error = error as? IPCClient.Error,
-              case IPCClient.Error.noIPCData = error
+            if let error = error as? Tunnel.Error,
+              case Tunnel.Error.noIPCData = error
             {
               Log.warning(
                 "\(#function): Error exporting logs: \(error). Is the XPC service running?")

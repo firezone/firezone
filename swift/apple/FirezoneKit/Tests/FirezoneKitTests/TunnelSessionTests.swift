@@ -1,5 +1,5 @@
 //
-//  IPCClientTests.swift
+//  TunnelSessionTests.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
@@ -10,7 +10,7 @@ import Testing
 
 @testable import FirezoneKit
 
-// `@unchecked Sendable`: IPCClient and these tests are `@MainActor`, so all access is too.
+// `@unchecked Sendable`: Tunnel and these tests are `@MainActor`, so all access is too.
 private final class RecordingTunnelSession: TunnelProviderSession, @unchecked Sendable {
   private(set) var status: NEVPNStatus
 
@@ -63,15 +63,22 @@ private final class RecordingTunnelSession: TunnelProviderSession, @unchecked Se
   }
 }
 
-@Suite("IPCClient")
 @MainActor
-struct IPCClientTests {
+private func makeTunnel(_ session: (any TunnelProviderSession)?) -> Tunnel {
+  let manager = MockTunnelProviderManager(protocolConfiguration: NETunnelProviderProtocol())
+  manager.tunnelSession = session
+  return Tunnel(from: manager)
+}
+
+@Suite("Tunnel session")
+@MainActor
+struct TunnelSessionTests {
   @Test("A start carries the optional certificate and no token")
   func startPayload() throws {
     let session = RecordingTunnelSession(status: .disconnected)
     let reference = Data([0xAA, 0xBB])
 
-    try IPCClient.start(session: session, identityReference: reference)
+    try makeTunnel(session).start(identityReference: reference)
 
     #expect(session.startTunnelOptions?["authentication"] as? String == "tokenAndCertificate")
     #expect(session.startTunnelOptions?["identityReference"] as? Data == reference)
@@ -97,10 +104,7 @@ struct IPCClientTests {
       responseData: try PropertyListEncoder().encode(response)
     )
 
-    let decoded = try await IPCClient.pollUpdates(
-      session: session,
-      currentHash: previousHash
-    )
+    let decoded = try await makeTunnel(session).pollUpdates(currentHash: previousHash)
 
     #expect(decoded.stateHash == stateChange.hash)
     #expect(decoded.notifications == response.notifications)
@@ -120,7 +124,7 @@ struct IPCClientTests {
       responseData: try PropertyListEncoder().encode(answer)
     )
 
-    let status = try await IPCClient.status(session: session)
+    let status = try await makeTunnel(session).status()
 
     #expect(status == answer)
     #expect(session.sentMessages.count == 1)
@@ -138,7 +142,7 @@ struct IPCClientTests {
       responseData: try PropertyListEncoder().encode(TunnelStatus.disconnected)
     )
 
-    let status = try await IPCClient.status(session: session)
+    let status = try await makeTunnel(session).status()
 
     #expect(status == .disconnected)
     #expect(session.startTunnelCallCount == 1)
@@ -150,18 +154,18 @@ struct IPCClientTests {
   func waitsForTheStopOfAWokenTunnel() async throws {
     let session = RecordingTunnelSession(status: .disconnected, stopTakes: .milliseconds(50))
 
-    try await IPCClient.drainFlowLogs(session: session)
+    try await makeTunnel(session).drainFlowLogs()
 
     #expect(session.stopTunnelCallCount == 1)
     #expect(session.status == .disconnected)
   }
 
   @Test("A running tunnel is stopped and reported")
-  func stopIfRunningStopsRunningTunnel() async {
+  func stopIfRunningStopsRunningTunnel() async throws {
     for status in [NEVPNStatus.connected, .connecting, .reasserting] {
       let session = RecordingTunnelSession(status: status)
 
-      let stopped = await IPCClient.stopIfRunning(session: session)
+      let stopped = try await makeTunnel(session).stopIfRunning()
 
       #expect(stopped)
       #expect(session.stopTunnelCallCount == 1)
@@ -169,11 +173,11 @@ struct IPCClientTests {
   }
 
   @Test("A tunnel that is already down is left alone")
-  func stopIfRunningLeavesStoppedTunnelAlone() async {
+  func stopIfRunningLeavesStoppedTunnelAlone() async throws {
     for status in [NEVPNStatus.disconnected, .invalid] {
       let session = RecordingTunnelSession(status: status)
 
-      let stopped = await IPCClient.stopIfRunning(session: session)
+      let stopped = try await makeTunnel(session).stopIfRunning()
 
       #expect(!stopped)
       #expect(session.stopTunnelCallCount == 0)
@@ -185,7 +189,7 @@ struct IPCClientTests {
     for status in [NEVPNStatus.disconnected, .disconnecting, .invalid] {
       let session = RecordingTunnelSession(status: status)
 
-      _ = try? await IPCClient.pollUpdates(session: session, currentHash: Data())
+      _ = try? await makeTunnel(session).pollUpdates(currentHash: Data())
 
       #expect(session.startTunnelCallCount == 0)
       #expect(session.stopTunnelCallCount == 0)
@@ -197,7 +201,7 @@ struct IPCClientTests {
     for status in [NEVPNStatus.connected, .connecting, .reasserting] {
       let session = RecordingTunnelSession(status: status)
 
-      try await IPCClient.drainFlowLogs(session: session)
+      try await makeTunnel(session).drainFlowLogs()
 
       #expect(session.sentMessages.count == 1)
       #expect(session.startTunnelCallCount == 0)
@@ -209,11 +213,21 @@ struct IPCClientTests {
   func drainRefusesInvalidSession() async {
     let session = RecordingTunnelSession(status: .invalid)
 
-    await #expect(throws: IPCClient.Error.self) {
-      try await IPCClient.drainFlowLogs(session: session)
+    await #expect(throws: Tunnel.Error.self) {
+      try await makeTunnel(session).drainFlowLogs()
     }
 
     #expect(session.startTunnelCallCount == 0)
+  }
+
+  @Test("A tunnel without a session is not running and cannot be used")
+  func missingSession() async {
+    let tunnel = makeTunnel(nil)
+
+    #expect(tunnel.vpnStatus == .invalid)
+    #expect(!tunnel.isRunning)
+    #expect(throws: Tunnel.Error.self) { try tunnel.start() }
+    await #expect(throws: Tunnel.Error.self) { try await tunnel.drainFlowLogs() }
   }
 
   #if os(macOS)
@@ -221,7 +235,7 @@ struct IPCClientTests {
     func drainCycleStartsStoppedTunnel() async throws {
       let session = RecordingTunnelSession(status: .disconnected)
 
-      try await IPCClient.drainFlowLogs(session: session)
+      try await makeTunnel(session).drainFlowLogs()
 
       #expect(session.sentMessages.count == 1)
       #expect(session.startTunnelCallCount == 1)

@@ -96,7 +96,7 @@ public struct AppView: View {
       switch (store.vpnStatus, store.decision) {
       case (nil, _), (_, nil):
         ProgressView()
-      case (.invalid, _) where store.vpnConfigurationManager == nil:
+      case (.invalid, _) where store.tunnel == nil:
         GrantVPNView()
       case (_, .notDetermined):
         GrantNotificationsView()
@@ -122,7 +122,7 @@ public struct AppView: View {
         }
       case (.needsInstall, _):
         GrantVPNView()
-      case (_, .invalid) where store.vpnConfigurationManager == nil:
+      case (_, .invalid) where store.tunnel == nil:
         GrantVPNView()
       default:
         FirstTimeView()

@@ -70,24 +70,13 @@ struct CLIError: Error, LocalizedError {
 /// Shared plumbing for the commands that talk to the VPN profile.
 enum VPNProfile {
   @MainActor
-  static func load() async throws -> VPNConfigurationManager {
+  static func load() async throws -> Tunnel {
     let factory = NETunnelProviderManagerFactory()
-    guard let vpnManager = try await VPNConfigurationManager.load(using: factory) else {
+    guard let tunnel = try await Tunnel.load(using: factory) else {
       throw CLIError("No VPN configuration found")
     }
 
-    return vpnManager
-  }
-
-  @MainActor
-  static func session(
-    for vpnManager: VPNConfigurationManager
-  ) throws -> any TunnelProviderSession {
-    guard let session = vpnManager.session() else {
-      throw CLIError("Failed to get VPN session")
-    }
-
-    return session
+    return tunnel
   }
 
   /// What the tunnel knows about the session, or `nil` when it isn't up to answer.
@@ -95,9 +84,9 @@ enum VPNProfile {
   /// An empty hash never matches the snapshot's, so the provider always sends the whole
   /// thing rather than reporting it unchanged.
   @MainActor
-  static func state(from session: any TunnelProviderSession) async -> ConnlibState? {
+  static func state(of tunnel: Tunnel) async -> ConnlibState? {
     do {
-      return try await IPCClient.pollUpdates(session: session, currentHash: Data()).state
+      return try await tunnel.pollUpdates(currentHash: Data()).state
     } catch {
       Log.debug("Tunnel did not answer the state poll: \(error)")
 
