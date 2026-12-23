@@ -185,8 +185,8 @@
 
   /// One VPN configuration, as `NETunnelProviderManager` represents it.
   ///
-  /// On macOS 27.0, a load discards unsaved changes, as the `profile` scenario in
-  /// `Firezone/CLI/ProbeCommand.swift` shows. Here, they stay.
+  /// On macOS, a load discards unsaved changes (measured on macOS 27.0, see `profile` in
+  /// https://github.com/firezone/firezone/pull/17427). Here, they stay.
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {
     var isEnabled = true
