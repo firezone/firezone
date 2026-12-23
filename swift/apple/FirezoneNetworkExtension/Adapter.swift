@@ -159,6 +159,9 @@ actor Adapter {
         providerCommandSender.send(.setReasserting(false))
       }
 
+      // connlib reconnects to the portal on reset and needs the current DNS servers to resolve its host.
+      await setSystemDefaultResolvers(path)
+
       if path.connectivityDifferentFrom(path: lastPath) {
         // Tell connlib to reset network state and DNS resolvers, but only do so if our connectivity has
         // meaningfully changed. On darwin, this is needed to send packets
@@ -167,8 +170,6 @@ actor Adapter {
         // used anymore.
         sendCommand(.reset(.networkChanged))
       }
-
-      await setSystemDefaultResolvers(path)
 
       lastPath = path
     }
@@ -425,11 +426,11 @@ actor Adapter {
   }
 
   func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
-    sendCommand(.reset(reason))
-
     if let path = (path ?? lastPath) {
       await setSystemDefaultResolvers(path)
     }
+
+    sendCommand(.reset(reason))
   }
 
   func setInternetResourceEnabled(_ enabled: Bool) async {
