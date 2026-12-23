@@ -119,7 +119,7 @@
 
     @Test("the view model reports an unknown size without a store")
     func viewModelWithoutStoreReportsUnknown() async throws {
-      let model = SettingsViewModel(store: nil)
+      let model = SettingsViewModel(configuration: Configuration(userDefaults: .makeTestDefaults()))
 
       model.refreshLogDirectorySize()
 
