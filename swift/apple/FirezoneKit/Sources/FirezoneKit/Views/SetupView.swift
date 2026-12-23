@@ -205,14 +205,17 @@ import SwiftUI
           .foregroundStyle(.secondary)
       case .current:
         Image(systemName: "\(number).circle.fill")
-          .foregroundStyle(Color.accentColor)
+          .symbolRenderingMode(.palette)
+          .foregroundStyle(.white, Color.accentColor)
       case .done:
         Image(systemName: "checkmark.circle.fill")
-          .foregroundStyle(.green)
+          .symbolRenderingMode(.palette)
+          .foregroundStyle(.white, .green)
           .accessibilityLabel("Done")
       case .skipped:
         Image(systemName: "minus.circle.fill")
-          .foregroundStyle(.secondary)
+          .symbolRenderingMode(.palette)
+          .foregroundStyle(.white, .gray)
           .accessibilityLabel("Skipped")
       }
     }

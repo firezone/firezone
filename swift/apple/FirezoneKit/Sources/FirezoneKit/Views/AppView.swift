@@ -146,11 +146,13 @@ public struct AppView: View {
         }
       }
       .task(id: needsSetup) {
-        if !needsSetup {
+        if needsSetup {
+          showsSetup = true
+        } else {
           // Longer than it takes the window to close, where it does.
           try? await Task.sleep(for: .seconds(1.5))
+          withAnimation { showsSetup = needsSetup }
         }
-        withAnimation { showsSetup = needsSetup }
       }
     #endif
   }
