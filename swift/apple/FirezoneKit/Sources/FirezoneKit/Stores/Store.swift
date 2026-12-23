@@ -385,6 +385,8 @@ public final class Store: ObservableObject {
               // Not worded for the user, so only reported, which is how we learn about new ones.
               Log.error(error)
             case .vpnAppNotInstalled, .unknown:
+              let nsError = error as NSError
+              Log.info("Tunnel stopped with \(nsError.domain) code \(nsError.code)")
               Log.error(error)
               guard failedToConnect else { return }
 
