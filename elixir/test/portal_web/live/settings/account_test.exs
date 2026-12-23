@@ -426,16 +426,20 @@ defmodule PortalWeb.Settings.AccountTest do
 
       lv |> element("button", "Manage plan") |> render_click()
       assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
+      assert_push_event(lv, "close_open_url", %{})
+      assert has_element?(lv, "#billing-address-form[data-open-url-reserve]")
       assert has_element?(lv, "#billing-address-form option[value='US'][selected]")
 
       incomplete = Map.put(@billing_address, "postal_code", "")
       html = lv |> form("#billing-address-form", billing_address: incomplete) |> render_submit()
       assert html =~ "can&#39;t be blank"
+      assert_push_event(lv, "close_open_url", %{})
 
       stub_stripe(lv, account, @billing_address)
       lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
-      {url, _flash} = assert_redirect(lv)
+      assert_push_event(lv, "open_url", %{url: url})
       assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account")
 
       account = Portal.Repo.get!(Portal.Account, account.id)
       assert account.metadata.stripe.billing_address.postal_code == "94607"
@@ -446,8 +450,9 @@ defmodule PortalWeb.Settings.AccountTest do
       stub_stripe(lv, account, @billing_address)
 
       lv |> element("button", "Manage plan") |> render_click()
-      {url, _flash} = assert_redirect(lv)
+      assert_push_event(lv, "open_url", %{url: url})
       assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account")
     end
 
     test "edits the address from the plan card", %{conn: conn, account: account} do
@@ -540,6 +545,7 @@ defmodule PortalWeb.Settings.AccountTest do
       end)
 
       assert render(lv) =~ "Billing is temporarily unavailable"
+      assert_push_event(lv, "close_open_url", %{})
     end
 
     test "is not available without billing", %{conn: conn, account: account} do

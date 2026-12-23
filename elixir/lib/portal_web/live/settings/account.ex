@@ -148,7 +148,7 @@ defmodule PortalWeb.Settings.Account do
 
   def render(assigns) do
     ~H"""
-    <div class="flex flex-col h-full relative">
+    <div id="account-settings" class="flex flex-col h-full relative" phx-hook="OpenURL">
       <Navigation.settings_nav
         account={@account}
         current_path={@current_path}
@@ -237,7 +237,8 @@ defmodule PortalWeb.Settings.Account do
             </div>
             <Form.button
               :if={@billing_provisioned and @billing_plan_type != :enterprise}
-              phx-click="redirect_to_billing_portal"
+              phx-click="open_billing_portal"
+              data-open-url-reserve
               size="xs"
               class="w-full mt-1"
             >
@@ -1093,6 +1094,7 @@ defmodule PortalWeb.Settings.Account do
       close_event="close_billing_panel"
       phx-change="change_billing_address"
       phx-submit="submit_billing_address"
+      data-open-url-reserve={@continue_to_portal}
     >
       <Core.flash :if={@continue_to_portal} kind={:info_inline}>
         Your billing address is required to manage your Firezone plan.
@@ -1375,7 +1377,7 @@ defmodule PortalWeb.Settings.Account do
     {:noreply, socket}
   end
 
-  def handle_event("redirect_to_billing_portal", _params, socket) do
+  def handle_event("open_billing_portal", _params, socket) do
     Portal.Analytics.update_marketing_attribution(
       socket.assigns.account,
       socket.assigns.marketing_attribution
@@ -1412,7 +1414,10 @@ defmodule PortalWeb.Settings.Account do
         billing_saved(socket, account, "Billing address updated.")
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign_billing_address_form(socket, changeset)}
+        {:noreply,
+         socket
+         |> assign_billing_address_form(changeset)
+         |> push_event("close_open_url", %{})}
 
       {:error, reason} ->
         billing_unavailable(socket, reason)
@@ -1683,12 +1688,17 @@ defmodule PortalWeb.Settings.Account do
 
     with {:ok, account} <- Billing.prepare_billing(account, subject),
          {:ok, billing_portal_url} <- Billing.billing_portal_url(account, return_url, subject) do
-      {:noreply, redirect(socket, external: billing_portal_url)}
+      {:noreply,
+       socket
+       |> assign(account: account)
+       |> push_event("open_url", %{url: billing_portal_url})
+       |> push_patch(to: ~p"/#{account}/settings/account")}
     else
       {:error, :billing_address_required, account} ->
         {:noreply,
          socket
          |> assign(account: account)
+         |> push_event("close_open_url", %{})
          |> push_patch(to: ~p"/#{account}/settings/account/billing_address?continue=portal")}
 
       {:error, reason} ->
@@ -1703,7 +1713,9 @@ defmodule PortalWeb.Settings.Account do
     )
 
     {:noreply,
-     put_flash(socket, :error, "Billing is temporarily unavailable. Please try again later.")}
+     socket
+     |> push_event("close_open_url", %{})
+     |> put_flash(:error, "Billing is temporarily unavailable. Please try again later.")}
   end
 
   defp swag_changeset(params) do
