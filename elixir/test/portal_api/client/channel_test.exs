@@ -607,13 +607,47 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "init", _init_payload
 
       log = capture_log(fn -> Portal.Queue.flush(Portal.Queue.name(:client_session_queue)) end)
-      assert log =~ "Failed to upsert latest sessions onto devices"
+      assert log =~ "Queue client session on_flush crashed (1 entries)"
 
       assert {^session_ref, _timer_ref} =
                :sys.get_state(socket.channel_pid).assigns.session_durability
 
       refute_push "disconnect", _payload
       refute Portal.Repo.get_by(Portal.SessionLog, account_id: client.account_id)
+    end
+
+    test "an entry the database rejects does not end the other sessions in the batch", %{
+      client: client,
+      subject: subject
+    } do
+      session_ref = make_ref()
+      socket = join_channel(client, subject, session_ref: session_ref)
+      assert_push "init", _init_payload
+
+      other = client_fixture()
+
+      rejected = %{
+        session_ref: make_ref(),
+        account_id: other.account_id,
+        device_id: other.id,
+        token_id: nil,
+        device_serial: <<0>>
+      }
+
+      queue = Portal.Queue.name(:client_session_queue)
+
+      Portal.Queue.enqueue(queue, rejected,
+        metadata: %{subject: %{}, timestamp: DateTime.utc_now()}
+      )
+
+      log = capture_log(fn -> Portal.Queue.flush(queue) end)
+      assert log =~ "on_flush crashed (1 entries)"
+
+      refute :sys.get_state(socket.channel_pid).assigns.session_durability
+      refute_push "disconnect", _payload
+
+      assert Portal.Repo.get_by!(Portal.SessionLog, account_id: client.account_id)
+      refute Portal.Repo.get_by(Portal.SessionLog, account_id: other.account_id)
     end
 
     test "session_durability timer is cancelled by the queue's confirm message", %{

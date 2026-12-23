@@ -156,11 +156,11 @@ defmodule Portal.QueueTest do
   end
 
   defp flush_upsert(entries, cb_opts) do
-    {persisted, revoked, missing, unconfirmed} = Sockets.LatestSession.upsert_all(entries)
+    {persisted, revoked, missing} = Sockets.LatestSession.upsert_all(entries)
 
     failed = revoked ++ missing
     dispatch_failed(failed, cb_opts)
-    dispatch_confirmed(entries, failed ++ unconfirmed, cb_opts, :session_ref)
+    dispatch_confirmed(entries, failed, cb_opts, :session_ref)
 
     persisted
   end
@@ -372,6 +372,114 @@ defmodule Portal.QueueTest do
       Queue.flush(ctx.queue)
 
       assert reload_device(ctx.client).last_seen_at
+    end
+  end
+
+  describe "client_session flush with entries the database rejects" do
+    setup do
+      account = account_fixture()
+      actor = actor_fixture(account: account)
+      client = client_fixture(account: account, actor: actor)
+      token = client_token_fixture(account: account, actor: actor)
+      test_pid = self()
+
+      queue =
+        start_supervised!(
+          {Queue,
+           client_session_opts(
+             name: unique_name(:cs_rejected),
+             callers: [self()],
+             on_failed: fn attrs, _metadata -> send(test_pid, {:failed, attrs.session_ref}) end,
+             on_confirmed: fn attrs -> send(test_pid, {:confirmed, attrs.session_ref}) end
+           )}
+        )
+
+      %{queue: queue, account: account, client: client, token: token}
+    end
+
+    test "drops only the rejected sessions, neither confirmed nor failed", ctx do
+      written =
+        for _ <- 1..5 do
+          client_session_attrs(ctx, %{device_id: client_fixture(account: ctx.account).id})
+        end
+
+      rejected =
+        for _ <- 1..2 do
+          client_session_attrs(ctx, %{
+            device_id: client_fixture(account: ctx.account).id,
+            device_serial: <<0>>
+          })
+        end
+
+      [first, second | rest] = written
+      [rejected_1, rejected_2] = rejected
+
+      for attrs <- [first, rejected_1, second, rejected_2 | rest] do
+        Queue.enqueue(ctx.queue, attrs)
+      end
+
+      log = capture_log(fn -> Queue.flush(ctx.queue) end)
+      assert length(String.split(log, "on_flush crashed (1 entries)")) == 3
+
+      for %{session_ref: ref} = attrs <- written do
+        assert_received {:confirmed, ^ref}
+        refute_received {:confirmed, ^ref}
+
+        device = Repo.get_by!(Portal.Device, account_id: ctx.account.id, id: attrs.device_id)
+        assert device.public_key == attrs.public_key
+      end
+
+      refute_received {:confirmed, _ref}
+      refute_received {:failed, _ref}
+    end
+
+    test "still fails a session with a deleted token in the same batch", ctx do
+      revoked = client_session_attrs(ctx, %{token_id: Ecto.UUID.generate()})
+
+      rejected =
+        client_session_attrs(ctx, %{
+          device_id: client_fixture(account: ctx.account).id,
+          device_serial: <<0>>
+        })
+
+      Queue.enqueue(ctx.queue, revoked)
+      Queue.enqueue(ctx.queue, rejected)
+      capture_log(fn -> Queue.flush(ctx.queue) end)
+
+      revoked_ref = revoked.session_ref
+      assert_received {:failed, ^revoked_ref}
+      refute_received {:failed, _ref}
+      refute_received {:confirmed, _ref}
+    end
+
+    test "keeps an older attested session's proof when the batch is split", ctx do
+      now = DateTime.utc_now()
+
+      attested =
+        client_session_attrs(ctx, %{
+          last_attested_device_serial: "SERIAL",
+          last_attested_cert_serial: "AABBCC",
+          last_attested_cert_fingerprint: "fingerprint",
+          last_attested_cert_issuer: <<"issuer-der">>,
+          last_attested_at: DateTime.add(now, -60, :second)
+        })
+
+      rejected =
+        client_session_attrs(ctx, %{
+          device_id: client_fixture(account: ctx.account).id,
+          device_serial: <<0>>
+        })
+
+      unattested = client_session_attrs(ctx, %{version: "1.3.1"})
+
+      Queue.enqueue(ctx.queue, attested, metadata: %{timestamp: DateTime.add(now, -60, :second)})
+      Queue.enqueue(ctx.queue, rejected, metadata: %{timestamp: now})
+      Queue.enqueue(ctx.queue, unattested, metadata: %{timestamp: now})
+      capture_log(fn -> Queue.flush(ctx.queue) end)
+
+      device = reload_device(ctx.client)
+      assert device.last_attested_device_serial == "SERIAL"
+      assert device.last_seen_version == "1.3.1"
     end
   end
 
@@ -1141,6 +1249,73 @@ defmodule Portal.QueueTest do
              end) =~ "Queue raising flush on_flush crashed"
 
       assert Process.alive?(queue)
+    end
+
+    test "a data or integrity error splits the batch, older entries first" do
+      for pg_code <- ["22021", "23503"] do
+        {queue, log} = flush_with_error([1, 2, 3, 4, 5], 2, pg_error(pg_code))
+
+        assert flushed_batches() == [[5, 4, 3, 2, 1], [3, 2, 1], [2, 1], [1], [2], [3], [5, 4]]
+        assert log =~ "on_flush crashed (1 entries)"
+        assert log =~ "Flushed 4 "
+        assert Process.alive?(queue)
+      end
+    end
+
+    test "a single rejected entry is not retried" do
+      flush_with_error([1], 1, pg_error("22021"))
+      assert flushed_batches() == [[1]]
+    end
+
+    test "other errors drop the batch without a retry" do
+      errors = [
+        pg_error("40P01"),
+        pg_error("57014"),
+        %DBConnection.ConnectionError{message: "timeout"},
+        %RuntimeError{message: "boom"}
+      ]
+
+      for error <- errors do
+        {_queue, log} = flush_with_error([1, 2, 3], 2, error)
+
+        assert flushed_batches() == [[3, 2, 1]]
+        assert log =~ "on_flush crashed (3 entries)"
+        assert log =~ "Flushed 0 "
+      end
+    end
+
+    defp pg_error(pg_code) do
+      %Postgrex.Error{postgres: %{pg_code: pg_code, code: :rejected, message: "rejected"}}
+    end
+
+    defp flush_with_error(ids, bad_id, error) do
+      test_pid = self()
+      name = unique_name(:rejecting_queue)
+
+      on_flush = fn entries ->
+        batch = Enum.map(entries, fn {attrs, _metadata} -> attrs.id end)
+        send(test_pid, {:batch, batch})
+        if bad_id in batch, do: raise(error), else: length(batch)
+      end
+
+      queue =
+        start_supervised!(
+          {Queue,
+           name: name, flush_interval: :timer.hours(1), flush_threshold: 1_000, on_flush: on_flush}
+        )
+
+      for id <- ids, do: Queue.enqueue(queue, %{id: id})
+      log = capture_log([level: :info], fn -> Queue.flush(queue) end)
+
+      {queue, log}
+    end
+
+    defp flushed_batches do
+      receive do
+        {:batch, batch} -> [batch | flushed_batches()]
+      after
+        0 -> []
+      end
     end
 
     test "on_failed that raises does not crash the queue or skip remaining on_faileds",

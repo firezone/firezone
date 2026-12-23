@@ -1,7 +1,6 @@
 defmodule PortalAPI.Sockets.LatestSessionTest do
   use Portal.DataCase, async: true
 
-  import ExUnit.CaptureLog
   import Portal.AccountFixtures
   import Portal.ActorFixtures
   import Portal.DeviceFixtures
@@ -68,51 +67,19 @@ defmodule PortalAPI.Sockets.LatestSessionTest do
     } do
       entry = client |> attested_entry(token) |> Map.put(:token_id, nil)
 
-      assert {1, [], [], []} = upsert(entry)
+      assert {1, [], []} = upsert(entry)
 
       device = Repo.get_by!(Portal.Device, account_id: client.account_id, id: client.id)
       assert is_nil(device.token_id)
     end
-  end
 
-  describe "upsert_all/1 with entries the database cannot write" do
-    test "leaves only the rejected device unconfirmed", %{
-      account: account,
+    test "raises instead of reporting sessions as revoked when the write is rejected", %{
       client: client,
       token: token
     } do
-      others = for _ <- 1..4, do: client_fixture(account: account)
+      entry = client |> attested_entry(token) |> Map.put(:version, <<0>>)
 
-      rejected = entry(client, token, %{version: <<0xFF>>})
-      written = Enum.map(others, &entry(&1, token))
-      revoked = entry(hd(others), %{id: Ecto.UUID.generate()})
-
-      {result, log} =
-        with_log(fn -> LatestSession.upsert_all([revoked, rejected | written]) end)
-
-      assert {4, [^revoked], [], [^rejected]} = result
-      assert log =~ "Failed to upsert latest sessions onto devices"
-
-      for other <- others do
-        device = Repo.get_by!(Portal.Device, account_id: account.id, id: other.id)
-        assert device.token_id == token.id
-      end
-    end
-
-    test "leaves every entry unconfirmed when the error is not a data error", %{
-      account: account,
-      client: client,
-      token: token
-    } do
-      entries = [
-        entry(client, token, %{version: 123}),
-        entry(client_fixture(account: account), token)
-      ]
-
-      {result, log} = with_log(fn -> LatestSession.upsert_all(entries) end)
-
-      assert {0, [], [], ^entries} = result
-      assert log =~ "Failed to upsert latest sessions onto devices"
+      assert_raise Postgrex.Error, fn -> upsert(entry) end
     end
   end
 
@@ -159,11 +126,6 @@ defmodule PortalAPI.Sockets.LatestSessionTest do
 
       refute Repo.get_by(Portal.DeviceActor, account_id: client.account_id, device_id: client.id)
     end
-  end
-
-  defp entry(client, token, overrides \\ %{}) do
-    attrs = client |> attested_entry(token) |> Map.drop(attested_keys()) |> Map.merge(overrides)
-    {attrs, %{timestamp: DateTime.utc_now()}}
   end
 
   defp upsert(attrs) do

@@ -35,12 +35,10 @@ defmodule PortalAPI.Gateway.Socket do
   def id(socket), do: Portal.Sockets.socket_id(socket.assigns.token_id)
 
   defp flush_gateway_sessions(entries) do
-    {persisted, revoked, missing, unconfirmed} = Sockets.LatestSession.upsert_all(entries)
+    {persisted, revoked, missing} = Sockets.LatestSession.upsert_all(entries)
 
     failed = revoked ++ missing
-
-    unpersisted_session_refs =
-      MapSet.new(failed ++ unconfirmed, fn {attrs, _metadata} -> attrs.session_ref end)
+    failed_session_refs = MapSet.new(failed, fn {attrs, _metadata} -> attrs.session_ref end)
 
     # A deleted token fails only its own session: a successor connection on
     # the same device may hold a valid token, so the disconnect carries the
@@ -59,15 +57,15 @@ defmodule PortalAPI.Gateway.Socket do
     end
 
     # Durability is confirmed only once both the device upsert and the log have
-    # landed: a session whose upsert or log write fails is left unconfirmed so its
+    # landed: a session whose log write fails is left unconfirmed so its
     # durability timer fires and the gateway reconnects to retry both. This
     # keeps the session log fail-closed without a transaction spanning the
     # upsert and the log insert.
-    log_failed_session_refs = insert_session_logs(entries, unpersisted_session_refs)
+    log_failed_session_refs = insert_session_logs(entries, failed_session_refs)
 
     dispatch_gateway_session_confirmed(
       entries,
-      MapSet.union(unpersisted_session_refs, log_failed_session_refs)
+      MapSet.union(failed_session_refs, log_failed_session_refs)
     )
 
     if failed != [] do

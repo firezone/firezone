@@ -9,17 +9,15 @@ defmodule PortalAPI.Sockets.LatestSession do
   returned as failed, separately per cause, so the caller can disconnect a
   deleted token's session without touching the device's other sessions.
 
-  Entries the database could not write are returned as unconfirmed. They say
-  nothing about the token or the device, so the caller must neither confirm nor
-  disconnect them: the session's durability timer makes the device reconnect.
+  Raises when the database rejects the write. That says nothing about the tokens or
+  the devices, so the queue drops what it cannot write and the durability timer of
+  each session makes the device reconnect.
   """
   alias __MODULE__.Database
-  require Logger
 
   @spec upsert_all([{map(), map()}]) ::
-          {persisted :: non_neg_integer(), revoked :: [{map(), map()}],
-           missing :: [{map(), map()}], unconfirmed :: [{map(), map()}]}
-  def upsert_all([]), do: {0, [], [], []}
+          {non_neg_integer(), [{map(), map()}], [{map(), map()}]}
+  def upsert_all([]), do: {0, [], []}
 
   def upsert_all(entries) do
     # A token hard-deleted before its channel joined the token PG group missed
@@ -41,41 +39,8 @@ defmodule PortalAPI.Sockets.LatestSession do
     device_failed =
       Enum.filter(live, fn {attrs, _metadata} -> MapSet.member?(missing, attrs.device_id) end)
 
-    {length(entries) - length(revoked) - length(device_failed), revoked, device_failed, []}
-  rescue
-    error -> split_or_leave_unconfirmed(entries, error)
+    {length(entries) - length(revoked) - length(device_failed), revoked, device_failed}
   end
-
-  # A data or integrity error comes from an entry, so split until the rejected
-  # device is alone. Other errors (timeouts, lock failures) are not retried.
-  # All entries of one device stay together, because `rows/1` folds them.
-  defp split_or_leave_unconfirmed(entries, error) do
-    devices =
-      entries
-      |> Enum.group_by(fn {attrs, _metadata} -> {attrs.account_id, attrs.device_id} end)
-      |> Map.values()
-
-    if entry_error?(error) and length(devices) > 1 do
-      {left, right} = Enum.split(devices, div(length(devices), 2))
-
-      {left_persisted, left_revoked, left_missing, left_unconfirmed} =
-        left |> Enum.concat() |> upsert_all()
-
-      {right_persisted, right_revoked, right_missing, right_unconfirmed} =
-        right |> Enum.concat() |> upsert_all()
-
-      {left_persisted + right_persisted, left_revoked ++ right_revoked,
-       left_missing ++ right_missing, left_unconfirmed ++ right_unconfirmed}
-    else
-      Logger.error("Failed to upsert latest sessions onto devices: " <> Exception.message(error))
-      {0, [], [], entries}
-    end
-  end
-
-  defp entry_error?(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2), _::binary>>}}),
-    do: class in ["22", "23"]
-
-  defp entry_error?(_error), do: false
 
   # Newest entry per device wins within a batch; rows are sorted so
   # concurrent flushes lock device rows in a consistent order.
@@ -264,8 +229,7 @@ defmodule PortalAPI.Sockets.LatestSession do
     # win a proposed firezone_id in between, so the bulk UPDATE can still hit
     # the unique index. Re-probing (which then sees the winner and strips the
     # loser) and retrying once resolves the collision at the entry level
-    # without splitting the batch; anything beyond that is left to the
-    # caller's rescue.
+    # without splitting the batch; anything beyond that is left to the queue.
     defp do_update_devices(rows, retries_left) do
       rows =
         rows
