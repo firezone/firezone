@@ -22,6 +22,7 @@
     var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
     var actorName: String?
     var accountSlug: String?
+    var usesMachineToken = false
     /// Handed over on the next poll and consumed by it, like the provider's mailbox.
     var notifications: [UnreachableResource] = []
     /// Drops to zero when a clear is acknowledged, so the settings screen shows the size
@@ -35,6 +36,11 @@
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
 
+    /// The keychain the app keeps the signed-in user's token in, for the provider to load.
+    let keychain = FakeKeychain()
+    nonisolated var tokenLocation: Token.Location {
+      .user(appGroup: "test.app-group", keychain: keychain)
+    }
     /// The options of every start, cycle starts included.
     private(set) var starts: [[String: Any]] = []
     private(set) var messages: [ProviderMessage] = []
@@ -119,6 +125,7 @@
             isLogStreamingActive: false,
             accountSlug: accountSlug,
             actorName: actorName,
+            usesMachineToken: usesMachineToken,
             comparedTo: request.stateHash
           )
           let response = StatePollResponse(stateChange: stateChange, notifications: notifications)

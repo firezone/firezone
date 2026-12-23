@@ -221,7 +221,8 @@
           updateChecker: MockUpdateChecker(),
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
-          logDirectory: logDirectory
+          logDirectory: logDirectory,
+          tokenLocation: session.tokenLocation
         )
       #else
         return Store(
@@ -229,7 +230,8 @@
           sessionNotification: MockSessionNotification(decision: scenario.notifications.status),
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
-          logDirectory: logDirectory
+          logDirectory: logDirectory,
+          tokenLocation: session.tokenLocation
         )
       #endif
     }

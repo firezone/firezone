@@ -76,7 +76,7 @@
 
     /// The token of the user on the console and who they are, `nil` if they have none.
     public func activeToken() throws -> (token: Token, userID: uid_t)? {
-      let agent = try waitForActiveAgent()
+      guard let agent = activeAgent() else { throw noAgentError() }
       let (encoded, error) = try call(agent.connection) { agent, reply in
         agent.loadToken { reply(($0, $1)) }
       }
@@ -144,24 +144,30 @@
       Log.info(userID.map { "Active login session: uid \($0)" } ?? "No active login session")
     }
 
-    /// The agent on the console. At login, the tunnel can start before the agent has
-    /// connected, so it gets a few seconds to do so, unless nobody is on the console.
-    private func waitForActiveAgent() throws -> Agent {
-      let deadline = ContinuousClock.now + .seconds(5)
-      var agent = activeAgent()
-      if agent == nil, !someoneIsOnConsole() {
-        throw KeychainAgentError.nobodyOnConsole
+    /// Returns once the agent of the user on the console has connected, which can take minutes
+    /// while macOS is busy after a login. Throws if nobody is on the console, or after `timeout`.
+    func waitForActiveAgent(timeout: Duration?) async throws {
+      let start = ContinuousClock.now
+      var nextWarning = Duration.seconds(5)
+      while activeAgent() == nil {
+        guard someoneIsOnConsole() else { throw KeychainAgentError.nobodyOnConsole }
+        let elapsed = ContinuousClock.now - start
+        if let timeout, elapsed >= timeout {
+          let error = noAgentError()
+          Log.error(error)
+          throw error
+        }
+        if elapsed >= nextWarning {
+          Log.warning("Still waiting for the keychain agent after \(elapsed): \(noAgentError())")
+          nextWarning = elapsed + .seconds(60)
+        }
+        try await Task.sleep(for: elapsed < .seconds(5) ? .milliseconds(100) : .seconds(1))
       }
-      while agent == nil, ContinuousClock.now < deadline {
-        Thread.sleep(forTimeInterval: 0.1)
-        agent = activeAgent()
-      }
-      if let agent { return agent }
+    }
+
+    private func noAgentError() -> KeychainAgentError {
       let userIDs = state.withLockUnchecked { $0.agents.values.map(\.userID) }
-      let error: KeychainAgentError =
-        userIDs.isEmpty ? .noAgentConnected : .noAgentActive(connectedUserIDs: userIDs)
-      Log.error(error)
-      throw error
+      return userIDs.isEmpty ? .noAgentConnected : .noAgentActive(connectedUserIDs: userIDs)
     }
 
     /// Whether a user, rather than the login window or nobody, is on the console.

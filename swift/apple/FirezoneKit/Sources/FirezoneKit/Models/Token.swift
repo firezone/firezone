@@ -57,15 +57,19 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
 
   /// Replaces the token in `location` with this one.
   public func save(to location: Location) throws {
-    try Token.delete(from: location)
+    do {
+      try Token.delete(from: location)
 
-    var query = location.query
-    query[kSecValueData] = data
-    query[kSecAttrGeneric] =
-      try signInSettings.map { try PropertyListEncoder().encode($0) } ?? Data()
-    let status = location.keychain.add(query as CFDictionary, nil)
-    guard status == errSecSuccess else {
-      throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
+      var query = location.query
+      query[kSecValueData] = data
+      query[kSecAttrGeneric] =
+        try signInSettings.map { try PropertyListEncoder().encode($0) } ?? Data()
+      let status = location.keychain.add(query as CFDictionary, nil)
+      guard status == errSecSuccess else {
+        throw KeychainError.appleSecError(call: "SecItemAdd", status: status)
+      }
+    } catch {
+      throw SaveError(underlying: error)
     }
   }
 
@@ -76,8 +80,18 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
     }
   }
 
+  struct SaveError: LocalizedError {
+    let underlying: any Error
+
+    var errorDescription: String? {
+      "Could not save the sign-in token to the keychain: \(underlying)"
+    }
+  }
+
   /// Where in the keychain a token is kept.
-  public struct Location: Equatable {
+  ///
+  /// `@unchecked` because the query only holds immutable property-list values.
+  public struct Location: Equatable, @unchecked Sendable {
     fileprivate let query: [CFString: Any]
     fileprivate let keychain: any Keychain
 
@@ -96,11 +110,6 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
       self.keychain = keychain
     }
 
-    /// The item shared through the app group.
-    public static var appGroup: Location {
-      Location(service: BundleHelper.appGroupId, keychain: SecurityKeychain())
-    }
-
     /// The signed-in user's token, in the keychain access group named after the app group.
     public static var user: Location {
       user(appGroup: BundleHelper.appGroupId, keychain: SecurityKeychain())
@@ -115,5 +124,21 @@ public struct Token: Codable, CustomStringConvertible, Sendable {
         ],
         keychain: keychain)
     }
+
+    #if os(macOS)
+      /// The System keychain item, a token provisioned for the whole machine.
+      static func system(service: String, keychain: any Keychain) -> Location {
+        Location(service: service, keychain: keychain)
+      }
+    #endif
+
+    // TODO: Remove this migration code once most users have signed in with a version
+    // that keeps the token in the shared group.
+    #if os(iOS)
+      /// The tunnel's own item of older versions.
+      public static var legacy: Location {
+        Location(service: BundleHelper.appGroupId, keychain: SecurityKeychain())
+      }
+    #endif
   }
 }
