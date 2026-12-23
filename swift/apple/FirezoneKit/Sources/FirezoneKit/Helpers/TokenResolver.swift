@@ -23,9 +23,10 @@
     private let agentTimeout: Duration
 
     public init() {
+      let machineToken = Token.Location.system(
+        service: BundleHelper.appGroupId, keychain: SecurityKeychain())
       self.init(
-        keychainAgents: KeychainAgentServer(),
-        machineToken: .system(service: BundleHelper.appGroupId, keychain: SecurityKeychain()))
+        keychainAgents: KeychainAgentServer(machineToken: machineToken), machineToken: machineToken)
     }
 
     init(

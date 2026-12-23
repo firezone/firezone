@@ -26,11 +26,21 @@ extension FirezoneCLI {
     @Flag(name: .long, help: "Stay in the foreground and stop the tunnel on exit.")
     var foreground = false
 
+    @Flag(
+      name: .long,
+      help: """
+        Save the supplied token for the whole Mac instead of the current user, so that the \
+        tunnel stays up when users log out. Requires root.
+        """)
+    var machine = false
+
     @OptionGroup var global: GlobalOptions
 
     @MainActor
     mutating func run() async throws {
       Log.useCLIOutput(debug: global.debug)
+
+      let machineToken = try machine ? Self.machineToken() : nil
 
       if foreground {
         // Supervising ties the tunnel's lifetime to ours, so the menu bar app should stay
@@ -50,9 +60,12 @@ extension FirezoneCLI {
 
       try await SystemExtension.requireInstalled()
 
-      let tunnel = try await startTunnel(
-        overrides: ProviderOverrides(logFilter: logFilter)
-      )
+      let tunnel =
+        if let machineToken {
+          try await startTunnel(machineToken: machineToken)
+        } else {
+          try await startTunnel(overrides: ProviderOverrides(logFilter: logFilter))
+        }
 
       // Fall back to what the app is configured with, so a self-hosted deployment
       // doesn't point someone at the public portal to fetch a token.
@@ -75,6 +88,54 @@ extension FirezoneCLI {
     /// Command-line flag, then environment variable, then nothing.
     private static func setting(_ flag: String?, _ variable: String) -> String? {
       flag ?? ProcessInfo.processInfo.environment[variable]
+    }
+
+    /// Piped in beats the environment.
+    private static func suppliedToken() -> Token? {
+      SignIn.pipedToken()
+        ?? ProcessInfo.processInfo.environment["FIREZONE_TOKEN"].flatMap(Token.init)
+    }
+
+    /// The signed-in user's own token is never used: everyone on the Mac would connect as them.
+    private static func machineToken() throws -> Token {
+      guard geteuid() == 0 else {
+        throw CLIError("--machine applies to everyone on this Mac. Run it with sudo.")
+      }
+      guard let token = suppliedToken() else {
+        throw CLIError(
+          "--machine needs a token, for example: sudo firezone connect --machine < token")
+      }
+      return token
+    }
+
+    /// Only uses an existing VPN configuration: creating and changing it is left to the app
+    /// and to commands that run as the user.
+    @MainActor
+    private func startTunnel(
+      machineToken: Token
+    ) async throws -> (session: any TunnelSessionProtocol, signIn: SignInSettings) {
+      let factory = NETunnelProviderManagerFactory()
+      guard let vpnManager = try await VPNConfigurationManager.load(using: factory),
+        vpnManager.isEnabled
+      else {
+        throw CLIError("No enabled VPN configuration found. Open Firezone once to set it up.")
+      }
+
+      let signIn = try vpnManager.signInSettings()
+      let session = try VPNProfile.session(for: vpnManager)
+
+      var token = machineToken
+      token.signInSettings = signIn
+      if try await MachineToken.save(token) {
+        Log.warning(
+          """
+          The user logged in to this Mac has a token of their own, which is used first. That \
+          tunnel stops when they log out. Sign them out of Firezone to use the machine's token.
+          """)
+      }
+      try IPCClient.start(session: session)
+
+      return (session, signIn)
     }
 
     @MainActor
@@ -104,13 +165,9 @@ extension FirezoneCLI {
       let signIn = try vpnManager.signInSettings()
       let session = try VPNProfile.session(for: vpnManager)
 
-      // Piped in beats the environment, and either beats whatever the Keychain has,
-      // which is what the extension falls back to when handed nothing.
-      let supplied =
-        SignIn.pipedToken()
-        ?? ProcessInfo.processInfo.environment["FIREZONE_TOKEN"].flatMap(Token.init)
-
-      if var supplied {
+      // A supplied token beats whatever the Keychain has, which is what the extension falls
+      // back to when handed nothing.
+      if var supplied = Self.suppliedToken() {
         supplied.signInSettings = signIn
         try supplied.save(to: .user)
         try IPCClient.start(session: session, identityReference: nil)

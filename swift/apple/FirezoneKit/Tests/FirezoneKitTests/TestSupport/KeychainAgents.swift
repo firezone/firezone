@@ -21,7 +21,11 @@
         KeychainAgentServer.someoneIsOnConsole()
       }
     ) {
-      server = KeychainAgentServer(listener: listener, someoneIsOnConsole: someoneIsOnConsole)
+      server = KeychainAgentServer(
+        listener: listener,
+        machineToken: Token.Location(service: "test", keychain: FakeKeychain()),
+        verifiesPeers: false,
+        someoneIsOnConsole: someoneIsOnConsole)
     }
 
     /// Starts a client serving the token in `location`.

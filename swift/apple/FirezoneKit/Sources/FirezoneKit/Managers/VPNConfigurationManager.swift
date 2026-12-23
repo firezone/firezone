@@ -196,6 +196,8 @@ public final class VPNConfigurationManager {
     return VPNConfigurationManager(from: selected.manager, isManaged: isManaged)
   }
 
+  public var isEnabled: Bool { manager.isEnabled }
+
   // If another VPN is activated on the system, ours becomes disabled. This is provided so that we may call it before
   // each start attempt in order to reactivate our configuration.
   //

@@ -26,7 +26,7 @@
 
   /// The extension's `NEMachServiceName`. The sandbox lets the agent look up only names
   /// that extend its app group, not the app group itself.
-  private var machServiceName: String { "\(BundleHelper.appGroupId).network-extension" }
+  var machServiceName: String { "\(BundleHelper.appGroupId).network-extension" }
 
   public enum KeychainAgentError: Error, Equatable {
     case nobodyOnConsole
@@ -42,22 +42,28 @@
     @unchecked Sendable
   {
     private let listener: NSXPCListener
+    private let machineToken: Token.Location
+    private let verifiesPeers: Bool
     private let someoneIsOnConsole: @Sendable () -> Bool
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
-    override public convenience init() {
-      let listener = NSXPCListener(machServiceName: machServiceName)
-      listener.setConnectionCodeSigningRequirement(Peer.keychainAgent.requirement)
-      self.init(listener: listener)
+    convenience init(machineToken: Token.Location) {
+      self.init(
+        listener: NSXPCListener(machServiceName: machServiceName), machineToken: machineToken,
+        verifiesPeers: true)
     }
 
     init(
       listener: NSXPCListener,
+      machineToken: Token.Location,
+      verifiesPeers: Bool,
       someoneIsOnConsole: @escaping @Sendable () -> Bool = {
         KeychainAgentServer.someoneIsOnConsole()
       }
     ) {
       self.listener = listener
+      self.machineToken = machineToken
+      self.verifiesPeers = verifiesPeers
       self.someoneIsOnConsole = someoneIsOnConsole
       super.init()
       listener.delegate = self
@@ -92,8 +98,22 @@
     public func listener(
       _ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection
     ) -> Bool {
-      let id = ObjectIdentifier(connection)
       let userID = connection.effectiveUserIdentifier
+      let peer = Peer(connectingAs: userID)
+      // Which requirement applies depends on the user, so the connection has it rather than
+      // the listener. It is checked with the first message, not before this returns.
+      if verifiesPeers { connection.setCodeSigningRequirement(peer.requirement) }
+
+      guard peer == .keychainAgent else {
+        connection.exportedInterface = NSXPCInterface(with: MachineTokenXPC.self)
+        connection.exportedObject = MachineTokenService(location: machineToken) { [weak self] in
+          (try? self?.activeToken()) != nil
+        }
+        connection.resume()
+        return true
+      }
+
+      let id = ObjectIdentifier(connection)
       connection.exportedInterface = NSXPCInterface(with: KeychainAgentXPC.self)
       connection.exportedObject = self
       connection.remoteObjectInterface = NSXPCInterface(with: KeychainAgentTokenXPC.self)
@@ -104,7 +124,6 @@
           if state.active == id { state.active = nil }
         }
       }
-      state.withLockUnchecked { $0.agents[id] = Agent(connection: connection, userID: userID) }
       Log.info("Keychain agent of uid \(userID) connected")
       connection.resume()
       return true
@@ -117,7 +136,10 @@
         "Keychain agent of uid \(connection.effectiveUserIdentifier) reports its session "
           + (active ? "active" : "inactive"))
       let id = ObjectIdentifier(connection)
+      let agent = Agent(connection: connection, userID: connection.effectiveUserIdentifier)
       update { state in
+        // Only now is the agent's signature known to be valid.
+        state.agents[id] = agent
         if active {
           state.active = id
         } else if state.active == id {
@@ -361,14 +383,25 @@
 
   // The App Store and TestFlight re-sign builds with certificates of their own, marked by the
   // fields 6.1.9 and 6.1.25.1. Those don't name our team, so the entitlement has to.
-  private enum Peer {
-    case keychainAgent, tunnel
+  enum Peer {
+    case app, keychainAgent, tunnel
+
+    /// Who may connect to the extension as `userID`. Everyone on the Mac shares the machine
+    /// token, so only root gets to save one, and an agent never runs as root.
+    init(connectingAs userID: uid_t) {
+      self = userID == 0 ? .app : .keychainAgent
+    }
 
     var requirement: String {
       let group = BundleHelper.appGroupId
       let team = group.prefix { $0 != "." }
       let app = group.dropFirst(team.count + 1)
-      let identifier = self == .keychainAgent ? "\(app).keychain-agent" : "\(app).network-extension"
+      let identifier =
+        switch self {
+        case .app: "\(app)"
+        case .keychainAgent: "\(app).keychain-agent"
+        case .tunnel: "\(app).network-extension"
+        }
       return """
         anchor apple generic and identifier "\(identifier)" and
         (certificate leaf[subject.OU] = "\(team)" or
