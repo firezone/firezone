@@ -156,6 +156,20 @@ defmodule Portal.Account do
   def pending_deletion?(%__MODULE__{scheduled_deletion_at: nil}), do: false
   def pending_deletion?(%__MODULE__{}), do: true
 
+  @region_transfer_reason "Region transfer in progress"
+
+  @spec region_transfer_reason() :: String.t()
+  def region_transfer_reason, do: @region_transfer_reason
+
+  @spec in_region_transfer?(t()) :: boolean()
+  def in_region_transfer?(%__MODULE__{
+        is_disabled: true,
+        disabled_reason: @region_transfer_reason
+      }),
+      do: true
+
+  def in_region_transfer?(%__MODULE__{}), do: false
+
   @spec locked?(t()) :: boolean()
   def locked?(%__MODULE__{lock_enabled_at: nil}), do: false
   def locked?(%__MODULE__{}), do: true
