@@ -85,8 +85,7 @@ public struct SettingsView: View {
     self.store = store
     self.configuration = store.configuration
     _viewModel = StateObject(
-      wrappedValue: SettingsViewModel(
-        configuration: store.configuration, store: store, selectedTab: selectedTab))
+      wrappedValue: SettingsViewModel(store: store, selectedTab: selectedTab))
   }
 
   public var body: some View {

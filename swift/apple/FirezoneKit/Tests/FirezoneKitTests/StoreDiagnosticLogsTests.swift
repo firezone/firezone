@@ -102,7 +102,7 @@
     func viewModelDrivesTheLogsState() async throws {
       let store = Store.mock()
       try await store.installVPNConfiguration()
-      let model = SettingsViewModel(configuration: store.configuration, store: store)
+      let model = SettingsViewModel(store: store)
 
       model.refreshLogDirectorySize()
       try await waitUntil { model.logDirectorySizeText != nil }

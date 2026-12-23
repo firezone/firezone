@@ -52,6 +52,10 @@ class SettingsViewModel: ObservableObject {
     return formatter
   }()
 
+  convenience init(store: Store, selectedTab: SettingsView.Tab = .settings) {
+    self.init(configuration: store.configuration, store: store, selectedTab: selectedTab)
+  }
+
   /// `store` powers the diagnostic logs actions; without one they report an
   /// unknown size and clear nothing.
   init(

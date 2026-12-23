@@ -22,7 +22,7 @@
     @Test("is hidden while signed out")
     func hiddenWhileSignedOut() async throws {
       let store = try await startedStore()
-      let viewModel = SettingsViewModel(configuration: store.configuration, store: store)
+      let viewModel = SettingsViewModel(store: store)
 
       viewModel.accountSlug = "other-corp"
       try await viewModel.save(.settings)
@@ -33,7 +33,7 @@
     @Test("shows a drafted change before it is saved, and goes once it is reverted")
     func showsADraftedChange() async throws {
       let store = try await signedInStore()
-      let viewModel = SettingsViewModel(configuration: store.configuration, store: store)
+      let viewModel = SettingsViewModel(store: store)
 
       #expect(!viewModel.showsSignInChangeNote)
 
@@ -47,14 +47,13 @@
     @Test("shows a saved change until it is saved back")
     func showsASavedChange() async throws {
       let store = try await signedInStore()
-      let viewModel = SettingsViewModel(configuration: store.configuration, store: store)
+      let viewModel = SettingsViewModel(store: store)
 
       viewModel.accountSlug = "other-corp"
       try await viewModel.save(.settings)
 
       #expect(viewModel.showsSignInChangeNote)
-      #expect(
-        SettingsViewModel(configuration: store.configuration, store: store).showsSignInChangeNote)
+      #expect(SettingsViewModel(store: store).showsSignInChangeNote)
 
       viewModel.accountSlug = Self.accountSlug
       #expect(viewModel.showsSignInChangeNote)
@@ -66,7 +65,7 @@
     @Test("goes once a new sign-in uses the saved change")
     func goesAfterANewSignIn() async throws {
       let store = try await signedInStore()
-      let viewModel = SettingsViewModel(configuration: store.configuration, store: store)
+      let viewModel = SettingsViewModel(store: store)
 
       viewModel.accountSlug = "other-corp"
       try await viewModel.save(.settings)
