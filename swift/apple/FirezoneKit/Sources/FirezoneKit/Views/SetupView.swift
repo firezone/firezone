@@ -59,8 +59,11 @@ import SwiftUI
       .buttonStyle(.borderedProminent)
       .controlSize(.large)
       .animation(.default, value: [systemExtensionStep, notificationsStep, vpnConfigurationStep])
+      // Without it, macOS 15 sizes the window for text wrapped at every word, which is taller
+      // than the screen.
+      .frame(width: 560)
       .padding(32)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     func installSystemExtension() {
