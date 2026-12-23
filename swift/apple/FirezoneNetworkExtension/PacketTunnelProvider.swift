@@ -259,7 +259,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         self?.stopTunnel(with: .userLogout) { provider.cancelTunnel() }
       }
       if logoutObserver == nil {
-        Log.warning("Can't tell when uid \(userID) logs out, their tunnel will stay up")
+        Log.info("Can't tell when uid \(userID) logs out, their tunnel will stay up")
       }
     }
   #endif
