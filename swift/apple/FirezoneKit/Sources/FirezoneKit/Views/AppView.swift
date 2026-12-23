@@ -32,21 +32,27 @@ public struct AppView: View {
         .receive(on: DispatchQueue.main)
         // Prevents flurry of windows from opening
         .debounce(for: .seconds(0.3), scheduler: DispatchQueue.main)
+        // The store also publishes a status that stays the same
+        .removeDuplicates { $0 == $1 }
         .sink(receiveValue: { vpnStatus, systemExtensionStatus in
-          // Open window in case permissions are revoked
-          if vpnStatus == .invalid || systemExtensionStatus?.isUsable != true {
+          // Open window in case permissions are revoked. An extension that is still being
+          // checked or replaced needs nothing from the user.
+          if vpnStatus == .invalid || systemExtensionStatus == .needsInstall {
+            isSetupIncomplete = true
             WindowDefinition.main.openWindow()
+            return
           }
 
-          // Close window for day to day use
-          if vpnStatus != .invalid && systemExtensionStatus?.isUsable == true
-            && launchedBefore(userDefaults: store.userDefaults)
-          {
-            Task {
-              // Lets the setup screen show its last step as done.
-              if isShowingSetup { try? await Task.sleep(for: .seconds(0.7)) }
-              WindowDefinition.main.window()?.close()
-            }
+          guard vpnStatus != nil, systemExtensionStatus?.isUsable == true else { return }
+
+          let isFirstLaunch = !launchedBefore(userDefaults: store.userDefaults)
+          if isSetupIncomplete || isFirstLaunch {
+            // Shows where to sign in. On the first launch, an MDM profile may have done the setup.
+            isSetupIncomplete = false
+            WindowDefinition.main.openWindow()
+          } else {
+            // Close window for day to day use
+            WindowDefinition.main.window()?.close()
           }
         })
         .store(in: &cancellables)
@@ -91,8 +97,8 @@ public struct AppView: View {
       return bool
     }
 
-    // Whether the window shows the setup screen, for the subscription above.
-    private static var isShowingSetup = false
+    // Whether something was missing when the statuses last changed.
+    private static var isSetupIncomplete = false
 
     // Outlasts `needsSetup` for a moment, so that the last step is seen to be done.
     @State private var showsSetup = false
@@ -154,12 +160,9 @@ public struct AppView: View {
       .task(id: needsSetup) {
         if needsSetup {
           showsSetup = true
-          Self.isShowingSetup = true
         } else {
-          // Longer than it takes the window to close, where it does.
           try? await Task.sleep(for: .seconds(1.5))
           withAnimation { showsSetup = needsSetup }
-          Self.isShowingSetup = needsSetup
         }
       }
     #endif
