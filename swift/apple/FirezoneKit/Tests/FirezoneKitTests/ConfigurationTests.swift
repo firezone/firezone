@@ -43,26 +43,6 @@ final class ForcedUserDefaults: UserDefaults {
   }
 }
 
-@MainActor
-private final class MockTunnelProviderManager: TunnelProviderManager {
-  var isEnabled = true
-  var localizedDescription: String?
-  var protocolConfiguration: NEVPNProtocol?
-  let connection: NEVPNConnection = NETunnelProviderManager().connection
-  var tunnelSession: (any TunnelSessionProtocol)? { nil }
-  let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"
-  var saveCount = 0
-  var loadCount = 0
-
-  func saveToPreferences() async throws {
-    saveCount += 1
-  }
-
-  func loadFromPreferences() async throws {
-    loadCount += 1
-  }
-}
-
 @Suite("Configuration Tests")
 struct ConfigurationTests {
 
@@ -811,8 +791,8 @@ struct ConfigurationTests {
 
     let protocolConfiguration = NETunnelProviderProtocol()
     protocolConfiguration.providerConfiguration = [:]
-    let tunnelProviderManager = MockTunnelProviderManager()
-    tunnelProviderManager.protocolConfiguration = protocolConfiguration
+    let tunnelProviderManager = MockTunnelProviderManager(
+      protocolConfiguration: protocolConfiguration)
     let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
@@ -881,8 +861,8 @@ struct ConfigurationTests {
 
     let protocolConfiguration = NETunnelProviderProtocol()
     protocolConfiguration.providerConfiguration = [:]
-    let tunnelProviderManager = MockTunnelProviderManager()
-    tunnelProviderManager.protocolConfiguration = protocolConfiguration
+    let tunnelProviderManager = MockTunnelProviderManager(
+      protocolConfiguration: protocolConfiguration)
     let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
@@ -938,8 +918,8 @@ struct ConfigurationTests {
       Configuration.Keys.logFilter: "info",
       Configuration.Keys.userDefaultsMigrated: "true",
     ]
-    let tunnelProviderManager = MockTunnelProviderManager()
-    tunnelProviderManager.protocolConfiguration = protocolConfiguration
+    let tunnelProviderManager = MockTunnelProviderManager(
+      protocolConfiguration: protocolConfiguration)
     let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
@@ -984,8 +964,8 @@ struct ConfigurationTests {
       Configuration.Keys.internetResourceEnabled: "false",
       Configuration.Keys.userDefaultsMigrated: "true",
     ]
-    let tunnelProviderManager = MockTunnelProviderManager()
-    tunnelProviderManager.protocolConfiguration = protocolConfiguration
+    let tunnelProviderManager = MockTunnelProviderManager(
+      protocolConfiguration: protocolConfiguration)
     let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
 
     try await vpnConfigurationManager.loadConfiguration(
@@ -1015,8 +995,8 @@ struct ConfigurationTests {
     protocolConfiguration.providerConfiguration = [
       Configuration.Keys.apiURL: 42
     ]
-    let tunnelProviderManager = MockTunnelProviderManager()
-    tunnelProviderManager.protocolConfiguration = protocolConfiguration
+    let tunnelProviderManager = MockTunnelProviderManager(
+      protocolConfiguration: protocolConfiguration)
     let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
 
     do {
