@@ -10,73 +10,75 @@ import SwiftUI
   /// Walks the user through what macOS has to allow before Firezone can run, one step at a time.
   struct SetupView: View {
     @EnvironmentObject var store: Store
-    @State private var skippedNotifications = false
+    @State private var askedForNotifications = false
 
     var body: some View {
-      VStack(spacing: 20) {
-        Image("LogoText")
-          .resizable()
-          .scaledToFit()
-          .frame(maxWidth: 260)
-        Text("Complete these steps to start using Firezone.")
-          .font(.title3)
-          .foregroundStyle(.secondary)
-        VStack(spacing: 0) {
-          SetupStepView(
-            number: 1, title: "Enable the system extension", state: systemExtensionStep
-          ) {
-            Text(
-              """
-              1. Click the button below.
-              2. Click "Open System Settings" in the dialog that appears.
-              3. Ensure the FirezoneNetworkExtension is toggled ON.
-              4. Click Done.
-              """
-            )
-            Button("Enable System Extension") {
-              installSystemExtension()
-            }
-            .buttonStyle(.borderedProminent)
-          }
-          Divider()
-          SetupStepView(
-            number: 2, title: "Allow notifications (optional)", state: notificationsStep
-          ) {
-            Text(
-              """
-              Firezone notifies you when something needs your attention.
-              Click the button below, then choose "Allow" in the notification that appears.
-              """
-            )
-            HStack {
-              Button("Allow Notifications") {
-                grantNotifications()
-              }
-              .buttonStyle(.borderedProminent)
-              .disabled(store.decision == nil)
-              Button("Skip") {
-                skippedNotifications = true
-              }
-            }
-          }
-          Divider()
-          SetupStepView(
-            number: 3, title: "Allow the VPN configuration", state: vpnConfigurationStep
-          ) {
-            Text("Click the button below, then click \"Allow\" in the dialog that appears.")
-            Button("Grant VPN Permission") {
-              installVPNConfiguration()
-            }
-            .buttonStyle(.borderedProminent)
+      HStack(spacing: 0) {
+        VStack(spacing: 16) {
+          Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 100)
+          Text("Let's get your Mac ready.")
+            .font(.title3)
+        }
+        .frame(width: 270)
+        .frame(maxHeight: .infinity)
+        .background(Color.primary.opacity(0.04))
+        Divider()
+        steps
+          .padding(32)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+
+    private var steps: some View {
+      VStack(spacing: 4) {
+        SetupStepView(
+          number: 1, title: "Enable the system extension", state: systemExtensionStep
+        ) {
+          Text(
+            """
+            Firezone uses it to connect your Mac to your organization's Resources.
+            In System Settings, turn on FirezoneNetworkExtension, then click Done.
+            """
+          )
+          Button("Continue") {
+            installSystemExtension()
           }
         }
-        .controlSize(.large)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-        .frame(width: 520)
-        .animation(.default, value: [systemExtensionStep, notificationsStep, vpnConfigurationStep])
+        SetupStepView(
+          number: 2, title: "Allow notifications", state: notificationsStep, isOptional: true
+        ) {
+          Text(
+            """
+            Firezone notifies you when something needs your attention.
+            macOS asks for your permission in the top-right corner of the screen.
+            """
+          )
+          Button("Continue") {
+            askedForNotifications = true
+            grantNotifications()
+          }
+          .disabled(store.decision == nil)
+        }
+        SetupStepView(
+          number: 3, title: "Add the VPN configuration", state: vpnConfigurationStep, isLast: true
+        ) {
+          Text(
+            """
+            This lets Firezone start and stop the VPN on your Mac.
+            When macOS asks for your permission, click Allow.
+            """
+          )
+          Button("Continue") {
+            installVPNConfiguration()
+          }
+        }
       }
-      .padding(20)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .buttonStyle(.borderedProminent)
+      .controlSize(.large)
+      .animation(.default, value: [systemExtensionStep, notificationsStep, vpnConfigurationStep])
     }
 
     func installSystemExtension() {
@@ -135,11 +137,11 @@ import SwiftUI
       isInstalled() ? .done : .current
     }
 
-    /// macOS only prompts once, so a refusal ends the step like skipping it does.
+    /// The step is over once macOS has prompted, so that an unanswered prompt doesn't hold up setup.
     private var notificationsStep: SetupStepState {
       switch store.decision {
       case nil, .notDetermined:
-        if skippedNotifications { return .skipped }
+        if askedForNotifications { return .skipped }
         // With a VPN configuration in place, setup is over once the extension is enabled.
         return isInstalled() && store.vpnConfigurationManager == nil ? .current : .upcoming
       case .denied:
@@ -164,30 +166,52 @@ import SwiftUI
     case skipped
   }
 
-  /// A row of the setup checklist, which shows its content only while it is the current step.
+  /// A step of the setup checklist, which shows its content only while it is the current one.
   private struct SetupStepView<Content: View>: View {
     let number: Int
     let title: String
     let state: SetupStepState
+    var isOptional = false
+    var isLast = false
     @ViewBuilder let content: Content
 
     var body: some View {
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
-        icon
-          .font(.title2)
+      HStack(alignment: .top, spacing: 12) {
+        VStack(spacing: 4) {
+          icon
+            .font(.system(size: 26))
+          if !isLast {
+            Rectangle()
+              .fill(Color(nsColor: .separatorColor))
+              .frame(width: 2)
+          }
+        }
         VStack(alignment: .leading, spacing: 10) {
-          Text(title)
-            .font(.title3)
-            .fontWeight(state == .current ? .semibold : .regular)
-            .foregroundStyle(state == .current ? .primary : .secondary)
+          HStack(spacing: 8) {
+            Text(title)
+              .font(.title3)
+              .fontWeight(state == .current ? .semibold : .regular)
+              .foregroundStyle(state == .current ? .primary : .secondary)
+            if isOptional && (state == .upcoming || state == .current) {
+              Text("Optional")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.08), in: Capsule())
+            }
+          }
+          .frame(height: 26)
           if state == .current {
             content
               .fixedSize(horizontal: false, vertical: true)
           }
         }
+        .padding(.bottom, isLast ? 4 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .padding(12)
+      // Limits the line to the height of the text next to it.
+      .fixedSize(horizontal: false, vertical: true)
       // The content unfolds from under the title instead of being drawn over the next step.
       .clipped()
     }

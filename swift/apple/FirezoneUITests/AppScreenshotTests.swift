@@ -49,22 +49,25 @@
         let app = launchApp(scenario: "grant-vpn", appearance: appearance, window: "main")
         defer { app.terminate() }
 
-        capture(try onlyWindow(of: app), as: "grant-vpn", in: appearance)
+        let window = try onlyWindow(of: app)
+        try waitForIcon(in: window)
+        capture(window, as: "grant-vpn", in: appearance)
       }
     }
 
-    /// The setup screen once the system extension is enabled, before and after skipping
-    /// notifications.
+    /// The setup screen once the system extension is enabled, before and after asking for
+    /// notifications. The scenario leaves the prompt unanswered.
     func testGrantNotifications() throws {
       for appearance in Appearance.allCases {
         let app = launchApp(scenario: "grant-notifications", appearance: appearance, window: "main")
         defer { app.terminate() }
 
         let window = try onlyWindow(of: app)
+        try waitForIcon(in: window)
         capture(window, as: "grant-notifications", in: appearance)
 
-        window.buttons["Skip"].click()
-        XCTAssertTrue(window.buttons["Grant VPN Permission"].waitForExistence(timeout: 10))
+        window.buttons["Continue"].click()
+        XCTAssertTrue(window.images["Skipped"].waitForExistence(timeout: 10))
         capture(window, as: "grant-notifications-skipped", in: appearance)
       }
     }
@@ -443,10 +446,10 @@
       throw AppScreenshotError.windowDidNotAppear
     }
 
-    /// Waits until the panel draws the app icon, which macOS loads after the panel appears
+    /// Waits until the window draws the app icon, which macOS loads after the window appears
     /// and stands in for with a blank square until then.
-    private func waitForIcon(in panel: XCUIElement) throws {
-      let icon = panel.images.firstMatch
+    private func waitForIcon(in window: XCUIElement) throws {
+      let icon = window.images.firstMatch
       let deadline = Date().addingTimeInterval(10)
 
       while Date() < deadline {
@@ -455,7 +458,7 @@
         Thread.sleep(forTimeInterval: 0.5)
       }
 
-      print("The About panel never drew its icon; it presents:\n\(panel.debugDescription)")
+      print("The window never drew the app icon; it presents:\n\(window.debugDescription)")
 
       throw AppScreenshotError.windowDidNotAppear
     }
