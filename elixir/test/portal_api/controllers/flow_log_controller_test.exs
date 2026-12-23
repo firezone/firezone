@@ -851,9 +851,7 @@ defmodule PortalAPI.FlowLogControllerTest do
       conn: _conn,
       account: account
     } do
-      initiator_device_id = Ecto.UUID.generate()
-      resource_id = Ecto.UUID.generate()
-      claims = %{"initiator_device_id" => initiator_device_id, "resource_id" => resource_id}
+      claims = flow_log_token_claims()
 
       open = build_record(%{"flow_end" => nil, "outers" => nil, "tx_bytes" => 100})
 
@@ -903,6 +901,37 @@ defmodule PortalAPI.FlowLogControllerTest do
       assert [[false]] = Repo.query!("SELECT outers IS NULL FROM flow_logs").rows
       assert log.seq > open_seq
       assert log.start_seq == open_seq
+    end
+
+    test "a close under another authorization leaves the open row untouched", %{
+      conn: _conn,
+      account: account
+    } do
+      claims = flow_log_token_claims()
+      open = build_record(%{"flow_end" => nil, "outers" => nil, "tx_bytes" => 100})
+
+      assert build_conn()
+             |> authorize(account, claims)
+             |> post_logs([open])
+             |> json_response(200)
+
+      [%{seq: seq, log_id: log_id}] = Repo.all(FlowLog)
+      close = build_record(%{"tx_bytes" => 999})
+
+      for other <- [
+            %{"policy_authorization_id" => Ecto.UUID.generate()},
+            %{"responder_device_id" => Ecto.UUID.generate()}
+          ] do
+        assert build_conn()
+               |> authorize(account, Map.merge(claims, other))
+               |> post_logs([close])
+               |> json_response(200)
+      end
+
+      assert [log] = Repo.all(FlowLog)
+      assert %{seq: ^seq, log_id: ^log_id, flow_end: nil, tx_bytes: 100, outers: []} = log
+      assert log.policy_authorization_id == claims["policy_authorization_id"]
+      assert log.responder_device_id == claims["responder_device_id"]
     end
 
     test "replaying a closed record is idempotent", %{conn: _conn, account: account} do
@@ -1044,6 +1073,22 @@ defmodule PortalAPI.FlowLogControllerTest do
         })
 
       assert_dropped(fn -> conn |> authorize(account) |> post_logs([record]) end, 1)
+    end
+
+    test "drops a record with more than 16 outer paths", %{conn: conn, account: account} do
+      outers = for port <- 1..17, do: %{"dst_ip" => "203.0.113.7", "dst_port" => port}
+      record = build_record(%{"outers" => outers})
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn = conn |> authorize(account) |> post_logs([record])
+
+        assert %{"data" => %{"dropped" => 1, "validation_errors" => errors}} =
+                 json_response(conn, 202)
+
+        assert "should have at most 16 item(s)" in errors["0"]["outers"]
+      end)
+
+      assert Repo.all(FlowLog) == []
     end
 
     test "drops a record with a partially specified outer source endpoint", %{

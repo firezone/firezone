@@ -180,6 +180,7 @@ defmodule Portal.DeviceTrustFixtures do
   or `pki.untrusted_ca`).
 
   Options: `:revoked` (list of certificate DERs whose serials go on the list),
+  `:revoked_serials` (list of bare integer serials put on the list as is),
   `:removed` (list of certificate DERs listed with CRLReason `removeFromCRL`),
   `:number`, `:validity` in days as `{from, to}`, `:delta` (the base CRL number
   the list applies to, stamped as a Delta CRL Indicator), `:freshest` (one URL
@@ -252,10 +253,16 @@ defmodule Portal.DeviceTrustFixtures do
   defp revoked_entries(opts, now) do
     revoked = Enum.map(Keyword.get(opts, :revoked, []), &revoked_entry(&1, now, :asn1_NOVALUE))
 
+    serials =
+      Enum.map(
+        Keyword.get(opts, :revoked_serials, []),
+        &{:TBSCertList_revokedCertificates_SEQOF, &1, utc_time(now), :asn1_NOVALUE}
+      )
+
     removed =
       Enum.map(Keyword.get(opts, :removed, []), &revoked_entry(&1, now, [crl_reason_extension()]))
 
-    revoked ++ removed
+    revoked ++ serials ++ removed
   end
 
   defp crl_reason_extension do

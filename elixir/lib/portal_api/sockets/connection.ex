@@ -37,7 +37,11 @@ defmodule PortalAPI.Sockets.Connection do
   @doc "The processes of the open connections of `handler`."
   @spec connections(module()) :: [pid()]
   def connections(handler) do
-    for {pid, _value} <- Registry.lookup(@registry, handler), do: pid
+    if Process.whereis(@registry) do
+      for {pid, _value} <- Registry.lookup(@registry, handler), do: pid
+    else
+      []
+    end
   end
 
   @doc """

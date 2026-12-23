@@ -2,7 +2,8 @@ defmodule Portal.DeviceCA do
   @moduledoc """
   The CA of each account that issues the certificates its devices connect with.
   """
-  alias __MODULE__.{Database, KeyVault, Local}
+  alias __MODULE__.{Database, Local}
+  alias Portal.Azure.KeyVault
   alias Portal.DeviceCertificateAuthority
 
   @type key :: %{key_id: String.t() | nil, private_key: binary() | nil}
@@ -12,15 +13,6 @@ defmodule Portal.DeviceCA do
           public_key: public_key()
         }
   @type public_key :: {{:ECPoint, binary()}, {:namedCurve, tuple()}}
-
-  @doc "Creates the account's key, or a new version of it, and returns it with its public key."
-  @callback create_key(account_id :: Ecto.UUID.t()) :: {:ok, new_key()} | {:error, term()}
-
-  @doc "Signs a SHA-384 digest with the key and returns the DER ECDSA signature."
-  @callback sign(key :: key(), digest :: binary()) :: {:ok, binary()} | {:error, term()}
-
-  @doc "Deletes the account's key. A key that does not exist is already deleted."
-  @callback delete_key(account_id :: Ecto.UUID.t()) :: :ok | {:error, term()}
 
   @ec_public_key {1, 2, 840, 10_045, 2, 1}
   @p256 {:namedCurve, {1, 2, 840, 10_045, 3, 1, 7}}
@@ -44,10 +36,10 @@ defmodule Portal.DeviceCA do
   @doc "The account's CA, created with its key the first time it is asked for."
   @spec ensure(Ecto.UUID.t()) :: {:ok, DeviceCertificateAuthority.t()} | {:error, term()}
   def ensure(account_id) do
-    case {Database.fetch(account_id), adapter()} do
-      {%DeviceCertificateAuthority{} = ca, _adapter} -> with_trust_anchor(ca)
+    case {Database.fetch(account_id), storage()} do
+      {%DeviceCertificateAuthority{} = ca, _storage} -> with_trust_anchor(ca)
       {nil, nil} -> {:error, :no_key_storage}
-      {nil, adapter} -> with {:ok, ca} <- create(adapter, account_id), do: with_trust_anchor(ca)
+      {nil, storage} -> with {:ok, ca} <- create(storage, account_id), do: with_trust_anchor(ca)
     end
   end
 
@@ -66,9 +58,9 @@ defmodule Portal.DeviceCA do
   @doc "Deletes the key of a deleted account. Its CA row went with the account."
   @spec delete_key(Ecto.UUID.t()) :: :ok | {:error, term()}
   def delete_key(account_id) do
-    case adapter() do
+    case storage() do
       nil -> :ok
-      adapter -> adapter.delete_key(account_id)
+      storage -> delete_key(storage, account_id)
     end
   end
 
@@ -113,9 +105,9 @@ defmodule Portal.DeviceCA do
           {:ok, %{certificate: binary(), ca_certificate: binary()}} | {:error, term()}
   def issue(account_id, device_id, point) do
     with {:ok, ca} <- ensure(account_id),
-         {:ok, adapter} <- fetch_adapter(),
+         {:ok, storage} <- fetch_storage(),
          {:ok, certificate} <-
-           device_certificate(adapter, ca, device_uris(account_id, device_id), point) do
+           device_certificate(storage, ca, device_uris(account_id, device_id), point) do
       {:ok, %{certificate: certificate, ca_certificate: ca.certificate}}
     end
   end
@@ -144,40 +136,84 @@ defmodule Portal.DeviceCA do
 
   @doc "True when DEVICE_CA_KEY_STORAGE is set."
   @spec enabled?() :: boolean()
-  def enabled?, do: adapter() != nil
+  def enabled?, do: storage() != nil
 
-  defp fetch_adapter do
-    case adapter() do
+  defp fetch_storage do
+    case storage() do
       nil -> {:error, :no_key_storage}
-      adapter -> {:ok, adapter}
+      storage -> {:ok, storage}
     end
   end
 
-  defp adapter do
-    case Portal.Config.fetch_env!(:portal, :device_ca_key_storage) do
-      :db -> Local
-      :azure -> KeyVault
-      nil -> nil
+  defp storage, do: Portal.Config.fetch_env!(:portal, :device_ca_key_storage)
+
+  defp vault_url, do: Portal.Config.fetch_env!(:portal, :device_ca_key_vault_url)
+
+  defp vault_key_name(account_id), do: "device-ca-#{account_id}"
+
+  # In the database the key is made and kept here. In the vault it never leaves.
+  defp create_key(:db, account_id), do: Local.create_key(account_id)
+
+  defp create_key(:azure, account_id) do
+    spec = %{
+      kty: "EC",
+      crv: "P-384",
+      key_ops: ["sign", "verify"],
+      tags: %{account_id: account_id}
+    }
+
+    case KeyVault.create_key(vault_url(), vault_key_name(account_id), spec) do
+      {:ok, %{"kid" => key_id, "crv" => "P-384", "x" => x, "y" => y}} ->
+        point =
+          <<4>> <> Base.url_decode64!(x, padding: false) <> Base.url_decode64!(y, padding: false)
+
+        {:ok, %{key_id: key_id, private_key: nil, public_key: {{:ECPoint, point}, @p384}}}
+
+      {:ok, _other_key} ->
+        {:error, :unsupported_key}
+
+      {:error, _reason} = error ->
+        error
     end
   end
+
+  defp sign(:db, key, digest), do: Local.sign(key, digest)
+
+  defp sign(:azure, %{key_id: key_id}, digest) when is_binary(key_id) do
+    with {:ok, raw} <- KeyVault.sign(vault_url(), key_id, "ES384", digest),
+         do: der_signature(raw)
+  end
+
+  defp sign(:azure, _key, _digest), do: {:error, :unknown_key}
+
+  defp delete_key(:db, account_id), do: Local.delete_key(account_id)
+
+  defp delete_key(:azure, account_id),
+    do: KeyVault.delete_key(vault_url(), vault_key_name(account_id))
+
+  # The vault returns r and s side by side. X.509 wants them DER encoded.
+  defp der_signature(<<r::unsigned-size(384), s::unsigned-size(384)>>),
+    do: {:ok, :public_key.der_encode(:"ECDSA-Sig-Value", {:"ECDSA-Sig-Value", r, s})}
+
+  defp der_signature(_value), do: {:error, :bad_signature}
 
   # A racing create loses the insert and returns the CA that won. Its key stays unused.
   # A failed insert means the account is gone, so its new key goes too.
-  defp create(adapter, account_id) do
-    with {:ok, %{public_key: public_key} = key} <- adapter.create_key(account_id),
-         {:ok, certificate} <- self_signed_certificate(adapter, account_id, key, public_key) do
+  defp create(storage, account_id) do
+    with {:ok, %{public_key: public_key} = key} <- create_key(storage, account_id),
+         {:ok, certificate} <- self_signed_certificate(storage, account_id, key, public_key) do
       case Database.insert(account_id, key, certificate) do
         {:ok, ca} ->
           {:ok, ca}
 
         {:error, _reason} = error ->
-          _ = adapter.delete_key(account_id)
+          _ = delete_key(storage, account_id)
           error
       end
     end
   end
 
-  defp self_signed_certificate(adapter, account_id, key, {{:ECPoint, point}, @p384} = public_key) do
+  defp self_signed_certificate(storage, account_id, key, {{:ECPoint, point}, @p384} = public_key) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     name = ca_name(account_id)
 
@@ -194,7 +230,7 @@ defmodule Portal.DeviceCA do
 
     digest = :crypto.hash(:sha384, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
 
-    with {:ok, signature} <- adapter.sign(key, digest),
+    with {:ok, signature} <- sign(storage, key, digest),
          :ok <- verify(digest, signature, public_key) do
       {:ok,
        :public_key.pkix_encode(
@@ -205,10 +241,10 @@ defmodule Portal.DeviceCA do
     end
   end
 
-  defp self_signed_certificate(_adapter, _account_id, _key, _public_key),
+  defp self_signed_certificate(_storage, _account_id, _key, _public_key),
     do: {:error, :unsupported_key}
 
-  defp device_certificate(adapter, ca, device_uris, point) do
+  defp device_certificate(storage, ca, device_uris, point) do
     {:OTPCertificate, {:OTPTBSCertificate, _, _, _, _, _, ca_name, ca_key_info, _, _, _}, _, _} =
       :public_key.pkix_decode_cert(ca.certificate, :otp)
 
@@ -242,7 +278,7 @@ defmodule Portal.DeviceCA do
     digest = :crypto.hash(:sha384, :public_key.pkix_encode(:OTPTBSCertificate, tbs, :otp))
     key = %{key_id: ca.key_id, private_key: ca.private_key}
 
-    with {:ok, signature} <- adapter.sign(key, digest),
+    with {:ok, signature} <- sign(storage, key, digest),
          :ok <- verify(digest, signature, {{:ECPoint, ca_point}, @p384}) do
       {:ok,
        :public_key.pkix_encode(

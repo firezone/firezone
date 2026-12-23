@@ -133,32 +133,32 @@ defmodule PortalAPI.Gateway.Protocol do
     # Track gateway presence and monitor tracker shard processes for crash recovery
     socket = track_presence(socket)
 
-    {:noreply, socket} = register(socket)
+    with {:noreply, socket} <- register(socket) do
+      # Subscribe before selecting relays so no relay presence change is missed.
+      :ok = Presence.Relays.subscribe()
+      relays = Relays.select(relay_owner(socket))
 
-    # Subscribe before selecting relays so no relay presence change is missed.
-    :ok = Presence.Relays.subscribe()
-    relays = Relays.select(relay_owner(socket))
+      account = Database.get_account_by_id!(socket.assigns.gateway.account_id)
 
-    account = Database.get_account_by_id!(socket.assigns.gateway.account_id)
+      # Disabled between connect and the subscription above, so no change will tell us.
+      if account.is_disabled do
+        handle_info(:disconnect, socket)
+      else
+        socket = assign(socket, :account, account)
 
-    # Disabled between connect and the subscription above, so no change will tell us.
-    if account.is_disabled do
-      handle_info(:disconnect, socket)
-    else
-      socket = assign(socket, :account, account)
+        init(socket, account, relays)
 
-      init(socket, account, relays)
+        :ok =
+          PortalAPI.Sockets.notify_public_key_changed(
+            socket.assigns.gateway,
+            socket.assigns[:previous_public_key]
+          )
 
-      :ok =
-        PortalAPI.Sockets.notify_public_key_changed(
-          socket.assigns.gateway,
-          socket.assigns[:previous_public_key]
-        )
+        # Cache relay IDs and stamp secrets for tracking
+        socket = Relays.cache(socket, relays)
 
-      # Cache relay IDs and stamp secrets for tracking
-      socket = Relays.cache(socket, relays)
-
-      start_metrics(socket)
+        start_metrics(socket)
+      end
     end
   end
 
@@ -774,10 +774,16 @@ defmodule PortalAPI.Gateway.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket, socket.assigns.gateway)
         :ok = PG.join(socket.assigns.token_id)
 
-        register_session(socket, previous_pid)
+        # The token group is joined first: a deletion before the join is seen here, a later one
+        # is delivered.
+        if Database.token_exists?(socket.assigns.gateway.account_id, socket.assigns.token_id) do
+          :ok = register_device(socket, socket.assigns.gateway)
+          register_session(socket, previous_pid)
+        else
+          handle_info(:disconnect, socket)
+        end
 
       result ->
         result
@@ -802,14 +808,7 @@ defmodule PortalAPI.Gateway.Protocol do
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deleted while the scope was down missed its PG disconnect.
-  defp register_session(socket, _current_pid) do
-    if Database.token_exists?(socket.assigns.gateway.account_id, socket.assigns.token_id) do
-      {:noreply, socket}
-    else
-      handle_info(:disconnect, socket)
-    end
-  end
+  defp register_session(socket, _current_pid), do: {:noreply, socket}
 
   defp track_presence(socket) do
     range = Portal.Version.legacy_proto_range(:gateway, socket.assigns.gateway.last_seen_version)

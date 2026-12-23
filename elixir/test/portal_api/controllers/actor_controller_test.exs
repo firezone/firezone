@@ -767,7 +767,7 @@ defmodule PortalAPI.ActorControllerTest do
       refute Repo.get_by(ExternalIdentity, id: identity2.id, account_id: account.id)
     end
 
-    test "deletes portal sessions and client tokens when email is changed", %{
+    test "deletes portal sessions, client tokens and passcodes when email is changed", %{
       conn: conn,
       account: account,
       actor: api_actor
@@ -779,12 +779,16 @@ defmodule PortalAPI.ActorControllerTest do
         portal_session_fixture(account: account, actor: target, auth_provider: auth_provider)
 
       client_token = client_token_fixture(account: account, actor: target)
+      {:ok, passcode} = Portal.Authentication.create_one_time_passcode(account, target)
       other_actor = actor_with_email_fixture(account: account)
 
       other_portal_session =
         portal_session_fixture(account: account, actor: other_actor, auth_provider: auth_provider)
 
       other_client_token = client_token_fixture(account: account, actor: other_actor)
+
+      {:ok, other_passcode} =
+        Portal.Authentication.create_one_time_passcode(account, other_actor)
 
       conn =
         conn
@@ -796,6 +800,7 @@ defmodule PortalAPI.ActorControllerTest do
 
       refute Repo.get_by(Portal.PortalSession, id: portal_session.id, account_id: account.id)
       refute Repo.get_by(Portal.DeviceToken, id: client_token.id, account_id: account.id)
+      refute Repo.get_by(Portal.OneTimePasscode, id: passcode.id, account_id: account.id)
 
       assert Repo.get_by(Portal.PortalSession,
                id: other_portal_session.id,
@@ -803,6 +808,7 @@ defmodule PortalAPI.ActorControllerTest do
              )
 
       assert Repo.get_by(Portal.DeviceToken, id: other_client_token.id, account_id: account.id)
+      assert Repo.get_by(Portal.OneTimePasscode, id: other_passcode.id, account_id: account.id)
     end
 
     test "keeps portal sessions and client tokens when email is unchanged", %{

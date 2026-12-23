@@ -240,7 +240,7 @@ public final class Store: ObservableObject {
     // instance a UI test ends, and the revived copy races the next test's launch.
     if !MockRun.isActive {
       do {
-        try await LaunchAgentManager.syncKeepAppRunning()
+        try await LaunchAgentManager.syncLaunchAgents()
       } catch {
         Log.error(error)
       }
@@ -399,6 +399,16 @@ public final class Store: ObservableObject {
         self.systemExtensionStatus = try await systemExtensionManager.check()
       }
     #endif
+
+    // A configuration that was only just installed is invalid for a moment too.
+    if vpnStatus == .invalid,
+      try await VPNConfigurationManager.load(using: tunnelManagerFactory) == nil
+    {
+      Log.info("The VPN configuration was removed")
+      vpnConfigurationManager = nil
+      // Lets the observers be set up for the next configuration.
+      vpnStatusTask = nil
+    }
   }
 
   /// Runs the throwing startup steps with exponential backoff on CancellationError.
@@ -944,7 +954,7 @@ public final class Store: ObservableObject {
     tunnelStateHash = Data()
     actorName = nil
     sessionExpiresAt = nil
-    Log.setStreamingActive(false)
+    Log.setStreamingCheck { false }
   }
 
   #if os(iOS)
@@ -996,7 +1006,7 @@ public final class Store: ObservableObject {
       }
 
       tunnelStateHash = stateHash
-      Log.setStreamingActive(state.isLogStreamingActive)
+      Log.setStreamingCheck { [isActive = state.isLogStreamingActive] in isActive }
 
       if let resources = state.resources {
         resourceList = ResourceList.loaded(resources)

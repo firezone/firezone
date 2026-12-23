@@ -10,7 +10,8 @@ defmodule PortalAPI.ReleaseControllerTest do
              "gui" => "1.0.0",
              "headless" => "1.0.0",
              "gateway" => "1.0.0",
-             "gui_rollout" => "0"
+             "gui_rollout" => "0",
+             "gateway_rollout" => "0"
            }
 
     assert get_resp_header(conn, "cache-control") == ["public, max-age=60"]

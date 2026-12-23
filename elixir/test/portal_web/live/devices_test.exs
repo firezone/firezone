@@ -142,6 +142,30 @@ defmodule PortalWeb.DevicesTest do
       end
     end
 
+    test "does not find devices from another account", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_account = account_fixture()
+
+      other_owner =
+        actor_fixture(account: other_account, name: "Owner Person", email: "owner@example.com")
+
+      other_client = client_fixture(account: other_account, actor: other_owner, name: "Laptop")
+      client = client_fixture(account: account, actor: actor, name: "Desktop")
+
+      conn = authorize_conn(conn, actor)
+
+      for search <- [other_client.name, other_client.slug, other_owner.name, other_owner.email] do
+        {:ok, lv, _html} =
+          live(conn, ~p"/#{account}/devices?#{%{"devices_filter[search]" => search}}")
+
+        refute has_element?(lv, "#device-#{other_client.id}")
+        refute has_element?(lv, "#device-#{client.id}")
+      end
+    end
+
     test "finds a device by any of its users", %{conn: conn, account: account, actor: actor} do
       later = actor_fixture(account: account, name: "Later Person", email: "later@example.com")
       client = client_fixture(account: account, name: "Shared Laptop")

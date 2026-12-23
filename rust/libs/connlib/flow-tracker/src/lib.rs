@@ -55,6 +55,9 @@ const FLOW_TIMEOUT: SignedDuration = SignedDuration::from_mins(2);
 /// switchover; the cap bounds the tracker's memory and the emitted record's
 /// size. A change past the cap splits the flow instead of going unrecorded, so
 /// a peer cannot flap its path to keep later tuples out of the log.
+///
+/// The portal drops a record with more outer paths than this (`@max_outers` in
+/// `elixir/lib/portal/flow_log.ex`), so change both together.
 const MAX_CONTEXTS_PER_FLOW: usize = 16;
 
 thread_local! {

@@ -9,6 +9,7 @@ source "./scripts/build/lib.sh"
 # Define needed variables
 app_profile_id=$(extract_uuid "$STANDALONE_MACOS_APP_PROVISIONING_PROFILE")
 ne_profile_id=$(extract_uuid "$STANDALONE_MACOS_NE_PROVISIONING_PROFILE")
+keychain_agent_profile_id=$(extract_uuid "$STANDALONE_MACOS_KEYCHAIN_AGENT_PROVISIONING_PROFILE")
 notarize=${NOTARIZE:-"false"}
 temp_dir="${TEMP_DIR:-$(mktemp -d)}"
 dmg_dir="$temp_dir/dmg"
@@ -29,7 +30,9 @@ if [ "${CI:-}" = "true" ]; then
         "$STANDALONE_MACOS_APP_PROVISIONING_PROFILE" \
         "$app_profile_id.provisionprofile" \
         "$STANDALONE_MACOS_NE_PROVISIONING_PROFILE" \
-        "$ne_profile_id.provisionprofile"
+        "$ne_profile_id.provisionprofile" \
+        "$STANDALONE_MACOS_KEYCHAIN_AGENT_PROVISIONING_PROFILE" \
+        "$keychain_agent_profile_id.provisionprofile"
 fi
 
 # Build and sign
@@ -46,6 +49,7 @@ xcodebuild build \
     CONFIGURATION_BUILD_DIR="$temp_dir" \
     APP_PROFILE_ID="$app_profile_id" \
     NE_PROFILE_ID="$ne_profile_id" \
+    KEYCHAIN_AGENT_PROFILE_ID="$keychain_agent_profile_id" \
     ONLY_ACTIVE_ARCH=NO \
     CURRENT_PROJECT_VERSION="$build_number" \
     -project "$project_file" \
@@ -81,7 +85,7 @@ hdiutil create \
     "$staging_dmg_path"
 
 # Mount disk image for customization
-mount_dir=$(hdiutil attach "$staging_dmg_path" -readwrite -noverify -noautoopen | grep -o "/Volumes/.*")
+device=$(hdiutil attach "$staging_dmg_path" -readwrite -noverify -noautoopen | grep -o "^/dev/disk[0-9]*" | head -n 1)
 
 # Embed background image to instruct user to drag app to /Applications
 osascript <<EOF
@@ -110,11 +114,13 @@ EOF
 # Finder and Spotlight can keep the volume busy for a few seconds after the window closes.
 sync
 for attempt in 1 2 3 4 5; do
-    if hdiutil detach "$mount_dir"; then
+    # The volume can unmount while ejecting its disk fails, so check the disk instead.
+    diskutil info "$device" >/dev/null 2>&1 || break
+    if hdiutil detach "$device"; then
         break
     fi
     if [ "$attempt" -eq 5 ]; then
-        hdiutil detach "$mount_dir" -force
+        hdiutil detach "$device" -force
         break
     fi
     sleep $((attempt * 2))

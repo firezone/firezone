@@ -332,14 +332,6 @@ defmodule Portal.Presence do
 
     alias Portal.Relay
 
-    def send_metrics do
-      count = list() |> Enum.count()
-
-      :telemetry.execute([:portal, :relays], %{
-        online_relays_count: count
-      })
-    end
-
     def connect(%Relay{} = relay) do
       # Kill any existing connections with the same id to handle
       # reconnection scenarios where the load balancer killed the old connection

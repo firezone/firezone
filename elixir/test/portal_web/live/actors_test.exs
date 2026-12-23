@@ -143,6 +143,41 @@ defmodule PortalWeb.ActorsTest do
       assert has_element?(lv, "#actor-#{disabled.id}", "Dana Disabled")
     end
 
+    test "filters actors by the directory of their identities", %{account: account, actor: actor} do
+      subject = Portal.SubjectFixtures.subject_fixture(account: account, actor: actor)
+
+      directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account)
+      other_directory = Portal.EntraDirectoryFixtures.entra_directory_fixture(account: account)
+
+      synced = actor_fixture(account: account)
+      directory_identity_fixture(directory: directory, actor: synced)
+
+      other_synced = actor_fixture(account: account)
+      directory_identity_fixture(directory: other_directory, actor: other_synced)
+
+      with_identity = actor_fixture(account: account)
+      identity_fixture(account: account, actor: with_identity)
+
+      directory_identity_fixture(
+        directory: Portal.EntraDirectoryFixtures.entra_directory_fixture()
+      )
+
+      list = fn directory_id ->
+        {:ok, actors, _metadata} =
+          PortalWeb.Actors.Database.list_actors(subject, filter: [directory_id: directory_id])
+
+        MapSet.new(actors, & &1.id)
+      end
+
+      assert list.(directory.id) == MapSet.new([synced.id])
+      assert list.(other_directory.id) == MapSet.new([other_synced.id])
+
+      firezone = list.("firezone")
+      assert MapSet.subset?(MapSet.new([actor.id, with_identity.id]), firezone)
+      refute MapSet.member?(firezone, synced.id)
+      refute MapSet.member?(firezone, other_synced.id)
+    end
+
     test "opens and closes new actor side panel", %{conn: conn, account: account, actor: actor} do
       {:ok, lv, _html} =
         conn
@@ -1348,7 +1383,7 @@ defmodule PortalWeb.ActorsTest do
                "changed-#{other_actor.email}"
     end
 
-    test "deletes portal sessions and client tokens when email change is confirmed", %{
+    test "deletes sessions, tokens and passcodes when email change is confirmed", %{
       conn: conn,
       account: account,
       actor: actor
@@ -1360,6 +1395,7 @@ defmodule PortalWeb.ActorsTest do
         portal_session_fixture(account: account, actor: other_actor, auth_provider: auth_provider)
 
       client_token = client_token_fixture(account: account, actor: other_actor)
+      {:ok, passcode} = Portal.Authentication.create_one_time_passcode(account, other_actor)
 
       {:ok, lv, _html} =
         conn
@@ -1385,6 +1421,11 @@ defmodule PortalWeb.ActorsTest do
              )
 
       refute Portal.Repo.get_by(Portal.DeviceToken, id: client_token.id, account_id: account.id)
+
+      refute Portal.Repo.get_by(Portal.OneTimePasscode,
+               id: passcode.id,
+               account_id: account.id
+             )
     end
 
     test "re-runs role validation on confirmation (rejects if state changed mid-flow)", %{
@@ -2246,6 +2287,90 @@ defmodule PortalWeb.ActorsTest do
 
         assert Portal.Repo.get_by(Portal.DeviceToken, account_id: account.id, id: token.id)
       end
+    end
+  end
+
+  describe "subject re-check" do
+    test "refuses enable on the signed-in actor", %{conn: conn, account: account, actor: actor} do
+      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{actor}")
+
+      html = render_click(lv, "enable", %{"id" => actor.id})
+
+      assert html =~ "You cannot enable yourself"
+    end
+
+    test "signs out a disabled admin on the next event", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
+
+      actor |> Ecto.Changeset.change(is_disabled: true) |> Portal.Repo.update!()
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_click(lv, "disable", %{"id" => other_actor.id})
+
+      assert to == ~p"/#{account}/sign_in"
+      refute Portal.Repo.get_by!(Actor, id: other_actor.id).is_disabled
+    end
+
+    test "signs out a demoted admin on the next event", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
+
+      actor |> Ecto.Changeset.change(type: :account_user) |> Portal.Repo.update!()
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_click(lv, "disable", %{"id" => other_actor.id})
+
+      assert to == ~p"/#{account}/sign_in"
+      refute Portal.Repo.get_by!(Actor, id: other_actor.id).is_disabled
+    end
+
+    test "signs out an admin whose session is gone on the next event", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} =
+        conn |> authorize_conn(actor) |> live(~p"/#{account}/actors/#{other_actor}")
+
+      Portal.Repo.delete_all(Portal.PortalSession)
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_click(lv, "disable", %{"id" => other_actor.id})
+
+      assert to == ~p"/#{account}/sign_in"
+      refute Portal.Repo.get_by!(Actor, id: other_actor.id).is_disabled
+    end
+
+    test "signs out a demoted admin on the next patch", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+
+      {:ok, lv, _html} = conn |> authorize_conn(actor) |> live(~p"/#{account}/actors")
+
+      actor |> Ecto.Changeset.change(type: :account_user) |> Portal.Repo.update!()
+
+      assert {:error, {:redirect, %{to: to}}} =
+               render_patch(lv, ~p"/#{account}/actors/#{other_actor}")
+
+      assert to == ~p"/#{account}/sign_in"
     end
   end
 end

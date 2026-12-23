@@ -813,7 +813,7 @@ defmodule PortalAPI.Device.ChannelTest do
     }
 
     {:ok, _reply, socket} =
-      PortalAPI.Device.Socket
+      PortalAPI.Device.V6.Socket
       |> socket("device:#{device.id}", %{
         client: device,
         session_ref: make_ref(),

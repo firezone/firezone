@@ -114,7 +114,6 @@ defmodule Portal.Cluster.PostgresStrategy do
     notify(state, "heartbeat:#{node()}")
 
     nodes = list_nodes(state)
-    :telemetry.execute([:portal, :cluster], %{discovered_nodes_count: length(nodes)})
 
     Process.send_after(self(), :heartbeat, state.heartbeat_interval)
     {:noreply, check_node_count(state, nodes)}

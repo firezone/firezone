@@ -114,7 +114,6 @@ class TunnelService : VpnService() {
     private var networkCallback: NetworkMonitor? = null
 
     private var logCleanupJob: Job? = null
-    private var featureFlagPollJob: Job? = null
 
     var startedByUser: Boolean = false
     private var commandChannel: Channel<TunnelCommand>? = null
@@ -518,7 +517,7 @@ class TunnelService : VpnService() {
                                 }
                                 startNetworkMonitoring()
                                 startLogCleanup()
-                                startFeatureFlagPoll()
+                                Log.setStreamingCheck(::isLogStreamingActive)
 
                                 val stopReason = eventLoop(session, events, commandChannel!!)
 
@@ -555,7 +554,7 @@ class TunnelService : VpnService() {
                         tunnelState = State.DOWN
 
                         stopNetworkMonitoring()
-                        stopFeatureFlagPoll()
+                        Log.setStreamingCheck { false }
 
                         // Stop the foreground notification
                         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -634,23 +633,6 @@ class TunnelService : VpnService() {
     private fun stopLogCleanup() {
         logCleanupJob?.cancel()
         logCleanupJob = null
-    }
-
-    private fun startFeatureFlagPoll() {
-        featureFlagPollJob =
-            serviceScope.launch(Dispatchers.IO) {
-                while (isActive) {
-                    val active = isLogStreamingActive()
-                    Log.setStreamingActive(active)
-                    delay(FEATURE_FLAG_POLL_INTERVAL_MS)
-                }
-            }
-    }
-
-    private fun stopFeatureFlagPoll() {
-        featureFlagPollJob?.cancel()
-        featureFlagPollJob = null
-        Log.setStreamingActive(false)
     }
 
     // `Tasks.await` throws when called on the main thread, which is the thread `onStartCommand`
@@ -945,7 +927,6 @@ class TunnelService : VpnService() {
         // Whatever the event loop threw reads like a stack trace, so the user is told that the
         // session ended rather than what raised it.
         private const val UNRECOVERABLE_ERROR: String = "Firezone ran into an unrecoverable error."
-        private const val FEATURE_FLAG_POLL_INTERVAL_MS: Long = 5_000
 
         fun logDir(context: Context): String {
             val logDir = context.cacheDir.absolutePath + "/logs"

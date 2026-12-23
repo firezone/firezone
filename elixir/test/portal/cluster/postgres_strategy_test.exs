@@ -24,34 +24,18 @@ defmodule Portal.Cluster.PostgresStrategyTest do
   end
 
   describe "handle_info/2" do
-    test ":heartbeat emits the connected node count and schedules the next heartbeat" do
+    test ":heartbeat schedules the next heartbeat" do
       channel_name = "test_#{System.unique_integer([:positive])}"
-      test_pid = self()
 
-      :telemetry.attach(
-        "test-handler-#{channel_name}",
-        [:portal, :cluster],
-        fn _event, measurements, _meta, _config ->
-          send(test_pid, {:telemetry, measurements})
-        end,
-        nil
-      )
+      listener = start_supervised!({Postgrex.Notifications, Portal.Repo.config()})
+      {:ok, _ref} = Postgrex.Notifications.listen(listener, channel_name)
 
       start_supervised!(
-        {PostgresStrategy,
-         [
-           build_state(
-             channel_name: channel_name,
-             heartbeat_interval: 50,
-             list_nodes: [:a@node, :b@node]
-           )
-         ]}
+        {PostgresStrategy, [build_state(channel_name: channel_name, heartbeat_interval: 50)]}
       )
 
-      assert_receive {:telemetry, %{discovered_nodes_count: 2}}, 1000
-      assert_receive {:telemetry, %{discovered_nodes_count: 2}}, 1000
-
-      :telemetry.detach("test-handler-#{channel_name}")
+      assert_receive {:notification, _, _, ^channel_name, "heartbeat:" <> _}, 5000
+      assert_receive {:notification, _, _, ^channel_name, "heartbeat:" <> _}, 5000
     end
 
     test "connects to nodes it hears a heartbeat from" do

@@ -240,7 +240,7 @@ defmodule PortalAPI.DeviceCertificateControllerTest do
         Req.Test.json(conn, %{"access_token" => "vault-token", "expires_on" => "4102444800"})
       end)
 
-      Req.Test.stub(DeviceCA.KeyVault, fn conn ->
+      Req.Test.stub(Portal.Azure.KeyVault, fn conn ->
         conn |> Plug.Conn.put_status(429) |> Req.Test.json(%{"error" => %{"code" => "Throttled"}})
       end)
 

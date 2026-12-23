@@ -2,6 +2,7 @@ defmodule Portal.Repo.BatchTest do
   use Portal.DataCase, async: true
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import Portal.PortalSessionFixtures
 
   alias Portal.PortalSession
@@ -29,6 +30,43 @@ defmodule Portal.Repo.BatchTest do
 
     test "returns zero when nothing matches" do
       assert Batch.delete_all(from(s in PortalSession, where: false), 2) == {0, nil}
+    end
+  end
+
+  describe "insert_all/3" do
+    test "fails only the entries the database rejects" do
+      session = portal_session_fixture()
+
+      entries =
+        for user_agent <- ["one", <<0xFF>>, "three", "four", <<0xFE>>] do
+          attrs = %{
+            id: Ecto.UUID.generate(),
+            account_id: session.account_id,
+            actor_id: session.actor_id,
+            auth_provider_id: session.auth_provider_id,
+            user_agent: user_agent,
+            expires_at: session.expires_at,
+            inserted_at: DateTime.utc_now()
+          }
+
+          {attrs, user_agent}
+        end
+
+      {{inserted, failed}, log} = with_log(fn -> Batch.insert_all(PortalSession, entries) end)
+
+      assert log =~ "Batch insert"
+
+      assert inserted == 3
+      assert Enum.map(failed, &elem(&1, 1)) == [<<0xFF>>, <<0xFE>>]
+
+      inserted_user_agents =
+        from(s in PortalSession,
+          where: s.account_id == ^session.account_id and s.id != ^session.id,
+          select: s.user_agent
+        )
+        |> Repo.all()
+
+      assert Enum.sort(inserted_user_agents) == ["four", "one", "three"]
     end
   end
 end

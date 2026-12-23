@@ -1293,23 +1293,31 @@ defmodule PortalWeb.Devices do
     def filter_by_has_users(queryable, false), do: {queryable, nil}
 
     def filter_by_search_fts(queryable, search_term) do
-      {queryable,
-       dynamic(
-         [devices: devices],
-         fulltext_search(devices.name, ^search_term) or
-           fulltext_search(devices.slug, ^search_term) or
-           exists(
-             from(da in Portal.DeviceActor,
-               join: a in Portal.Actor,
-               on: a.account_id == da.account_id and a.id == da.actor_id,
-               where:
-                 da.account_id == parent_as(:devices).account_id and
-                   da.device_id == parent_as(:devices).id and
-                   (fulltext_search(a.name, ^search_term) or
-                      fulltext_search(a.email, ^search_term))
-             )
-           )
-       )}
+      device_matches =
+        from(d in Device,
+          where: fulltext_search(d.name, ^search_term) or fulltext_search(d.slug, ^search_term),
+          select: %{account_id: d.account_id, id: d.id}
+        )
+
+      owner_matches =
+        from(da in Portal.DeviceActor,
+          join: a in Portal.Actor,
+          on: a.account_id == da.account_id and a.id == da.actor_id,
+          where: fulltext_search(a.name, ^search_term) or fulltext_search(a.email, ^search_term),
+          select: %{account_id: da.account_id, id: da.device_id}
+        )
+
+      queryable =
+        join(
+          queryable,
+          :left,
+          [devices: devices],
+          m in subquery(union(device_matches, ^owner_matches)),
+          on: m.account_id == devices.account_id and m.id == devices.id,
+          as: :search_matches
+        )
+
+      {queryable, dynamic([search_matches: m], not is_nil(m.id))}
     end
 
     # A device that attested is badged "Attested" rather than "Verified" however

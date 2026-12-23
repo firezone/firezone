@@ -152,6 +152,26 @@ defmodule Portal.FlowLogTest do
              ]
     end
 
+    test "accepts up to 16 outer paths" do
+      outers = for port <- 1..16, do: %{dst_ip: "203.0.113.7", dst_port: port}
+
+      cs = changeset(%{outers: outers})
+
+      assert cs.valid?
+      assert length(get_field(cs, :outers)) == 16
+    end
+
+    test "invalid with more than 16 outer paths" do
+      outers = for port <- 1..17, do: %{dst_ip: "203.0.113.7", dst_port: port}
+
+      for flow_end <- [nil, datetime("10:05:00.000000")] do
+        cs = changeset(%{flow_end: flow_end, outers: outers})
+
+        refute cs.valid?
+        assert "should have at most 16 item(s)" in errors_on(cs).outers
+      end
+    end
+
     test "invalid with an empty outer path array" do
       cs = changeset(%{outers: []})
       refute cs.valid?

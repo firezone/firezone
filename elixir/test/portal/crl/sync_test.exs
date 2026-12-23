@@ -41,6 +41,19 @@ defmodule Portal.Crl.SyncTest do
       assert is_nil(Repo.one!(Portal.RevocationEndpoint).crl_error)
     end
 
+    test "caches a list too long for a single insert", %{account: account, pki: pki} do
+      leaf = leaf(pki, :rsa)
+      endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      filler = Enum.to_list(0x1000_0000..0x1000_5000)
+      stub_crl(crl(pki.ca, revoked: [leaf], revoked_serials: filler, number: 2))
+
+      assert perform(endpoint) == {:ok, :refreshed}
+
+      assert Repo.aggregate(Portal.CrlRevocation, :count) == length(filler) + 1
+      assert cert_serial_hex(leaf) in revoked_serials()
+      assert Repo.one!(Portal.RevocationEndpoint).crl_number == 2
+    end
+
     test "replaces the previous set rather than merging into it", %{account: account, pki: pki} do
       first = leaf(pki, :rsa)
       second = leaf(pki, :ec)

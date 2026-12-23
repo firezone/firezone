@@ -77,6 +77,17 @@ public struct SharedAccess {
     return nil
   }
 
+  public static var keychainAgentLogFolderURL: URL? {
+    if let url = logFolderURL?.appendingPathComponent("keychain-agent") {
+      guard ensureDirectoryExists(at: url.path) else {
+        return nil
+      }
+      return url
+    }
+    NSLog("Can't access logFolderURL to create keychainAgentLogFolderURL")
+    return nil
+  }
+
   public static var tunnelLogFolderURL: URL? {
     if let url = logFolderURL?.appendingPathComponent("tunnel") {
       guard ensureDirectoryExists(at: url.path) else {

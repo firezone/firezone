@@ -838,7 +838,7 @@ defmodule Portal.Authentication do
     end
 
     def delete_gateway_tokens(queryable, subject) do
-      queryable = where(queryable, [t], t.actor_id in subquery(legacy_gateway_actor_ids()))
+      queryable = join_token_actor(queryable, :legacy_gateway)
 
       scoped_or_unscoped =
         if subject, do: Safe.scoped(queryable, subject), else: Safe.unscoped(queryable)
@@ -850,7 +850,7 @@ defmodule Portal.Authentication do
     end
 
     def delete_client_tokens(queryable, subject) do
-      queryable = where(queryable, [t], t.actor_id not in subquery(legacy_gateway_actor_ids()))
+      queryable = join_token_actor(queryable, :not_legacy_gateway)
 
       scoped_or_unscoped =
         if subject, do: Safe.scoped(queryable, subject), else: Safe.unscoped(queryable)
@@ -1170,8 +1170,16 @@ defmodule Portal.Authentication do
       |> Safe.one!()
     end
 
-    defp legacy_gateway_actor_ids do
-      from(a in Actor, where: a.type == :legacy_gateway, select: a.id)
+    defp join_token_actor(queryable, :legacy_gateway) do
+      join(queryable, :inner, [t], a in Actor,
+        on: a.account_id == t.account_id and a.id == t.actor_id and a.type == :legacy_gateway
+      )
+    end
+
+    defp join_token_actor(queryable, :not_legacy_gateway) do
+      join(queryable, :inner, [t], a in Actor,
+        on: a.account_id == t.account_id and a.id == t.actor_id and a.type != :legacy_gateway
+      )
     end
   end
 end

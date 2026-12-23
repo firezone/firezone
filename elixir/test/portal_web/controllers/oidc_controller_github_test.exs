@@ -318,6 +318,25 @@ defmodule PortalWeb.OIDCControllerGitHubTest do
                actor.id
     end
 
+    test "matches a verified email to an actor email with different case", ctx do
+      actor = admin_actor_fixture(account: ctx.account, email: "Work@Corp.Example")
+      assert actor.email == "Work@corp.example"
+
+      Mocks.GitHub.stub(
+        emails: [
+          %{"email" => "personal@example.com", "primary" => true, "verified" => true},
+          %{"email" => "work@corp.example", "primary" => false, "verified" => true}
+        ]
+      )
+
+      conn = perform_callback(ctx.conn, ctx.account, ctx.provider)
+
+      assert redirected_to(conn) =~ "/#{ctx.account.slug}/sites"
+
+      assert Repo.get_by!(Portal.ExternalIdentity, account_id: ctx.account.id).actor_id ==
+               actor.id
+    end
+
     test "matches a verified email past the first page", ctx do
       actor = admin_actor_fixture(account: ctx.account, email: "work@corp.example")
 

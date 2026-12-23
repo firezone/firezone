@@ -445,9 +445,11 @@ defmodule PortalAPI.FlowLogController do
 
     # The conflict target is the full flow identity, so a collision is always a
     # re-report of the same flow. The update runs once, on the open->close
-    # transition (a still-open row receiving its close); a replayed open, a
-    # replayed close, or a late open arriving after the close all leave the row
-    # untouched, so an open never churns the row and a closed flow is immutable.
+    # transition (a still-open row receiving its close) reported under the
+    # row's own authorization and responder; a replayed open, a replayed close,
+    # a late open arriving after the close, or a close under another
+    # authorization all leave the row untouched, so an open never churns the
+    # row and a closed flow is immutable.
     # The attribution snapshot, inner tunnel tuple, and domain are stable for the
     # life of a flow and are only ever set on insert. A close replaces `outers`
     # because it may contain paths accumulated after an older open report.
@@ -469,7 +471,10 @@ defmodule PortalAPI.FlowLogController do
             tx_bytes: fragment("EXCLUDED.tx_bytes")
           ]
         ],
-        where: is_nil(f.flow_end) and fragment("EXCLUDED.flow_end IS NOT NULL")
+        where:
+          is_nil(f.flow_end) and fragment("EXCLUDED.flow_end IS NOT NULL") and
+            f.policy_authorization_id == fragment("EXCLUDED.policy_authorization_id") and
+            f.responder_device_id == fragment("EXCLUDED.responder_device_id")
       )
     end
 
