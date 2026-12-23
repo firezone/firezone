@@ -19,11 +19,11 @@ defmodule PortalWeb.Components.Turnstile do
       data-sitekey={Portal.Turnstile.site_key()}
       class="my-1"
     >
-      <div data-turnstile-widget></div>
+      <div data-turnstile-widget class="flex justify-center"></div>
       <p data-turnstile-pending role="status" class="text-sm text-subtle text-center my-2">
         Verifying your browser...
       </p>
-      <p data-turnstile-error role="alert" hidden class="text-sm text-error mt-1">
+      <p data-turnstile-error role="alert" hidden class="text-sm text-error text-center mt-1">
         We couldn't load the verification check. If a blocker is on, allow challenges.cloudflare.com and reload this page.
       </p>
     </div>
