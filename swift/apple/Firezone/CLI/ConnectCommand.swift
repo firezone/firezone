@@ -123,6 +123,9 @@ extension FirezoneCLI {
 
       let signIn = try vpnManager.signInSettings()
       let session = try VPNProfile.session(for: vpnManager)
+      guard session.status == .disconnected else {
+        throw CLIError("Firezone is already connected. Run `firezone disconnect` first.")
+      }
 
       var token = machineToken
       token.signInSettings = signIn
