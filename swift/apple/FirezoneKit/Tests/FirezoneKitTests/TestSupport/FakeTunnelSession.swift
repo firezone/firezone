@@ -27,6 +27,7 @@
     private var observers: [AsyncStream<NEVPNStatus>.Continuation] = []
     private var lastDisconnectError: NSError?
     private var appliedSettings: NETunnelNetworkSettings?
+    private var sentMessages: [ProviderMessage] = []
     private var currentTunnel: Tunnel?
     /// Tells the current provider from earlier ones that still have something to report.
     private var tunnelCount = 0
@@ -50,6 +51,9 @@
     var disconnectError: DisconnectError? {
       lock.withLock { lastDisconnectError }.map { DisconnectError($0) }
     }
+
+    /// What the app sent, for a message whose effect needs the app group that tests lack.
+    var messages: [ProviderMessage] { lock.withLock { sentMessages } }
 
     // MARK: - The VPN profile
 
@@ -137,6 +141,9 @@
     func sendProviderMessage(_ messageData: Data, responseHandler: ((Data?) -> Void)?) throws {
       guard profile != nil else { throw NEVPNError(.configurationInvalid) }
 
+      let message = try PropertyListDecoder().decode(ProviderMessage.self, from: messageData)
+      lock.withLock { sentMessages.append(message) }
+
       nonisolated(unsafe) let respond = responseHandler
       calls.async {
         nonisolated(unsafe) let tunnel = self.tunnelForNextCall()
@@ -210,8 +217,8 @@
 
     /// The session is connected once the provider completes its start, not when `startTunnel`
     /// returns or the settings apply (`connected-when`). macOS waits for that for at least ten
-    /// minutes (`slow-start`). A provider that fails its start is
-    /// released without being stopped (`failed-start`).
+    /// minutes (`slow-start`). A provider that fails its start is released without being stopped
+    /// (`failed-start`).
     private func runTunnel(
       // swiftlint:disable:next discouraged_optional_collection
       options: [String: NSObject]?
