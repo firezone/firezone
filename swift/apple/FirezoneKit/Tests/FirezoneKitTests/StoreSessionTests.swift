@@ -256,6 +256,22 @@
       }
     }
 
+    @Test("losing the network shows nothing")
+    func losingTheNetworkShowsNothing() async throws {
+      let app = try await signedOut()
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await waitUntil { app.store.vpnStatus == .connected }
+
+      app.tunnel.disconnect(
+        with: NSError(
+          domain: NEVPNConnectionErrorDomain,
+          code: NEVPNConnectionError.noNetworkAvailable.rawValue))
+
+      try await waitUntil { app.store.vpnStatus == .disconnected }
+      #expect(app.notifications.shown.isEmpty)
+    }
+
     @Test("a disconnect connlib did not word shows nothing")
     func aDisconnectConnlibDidNotWordShowsNothing() async throws {
       let app = try await signedOut()
