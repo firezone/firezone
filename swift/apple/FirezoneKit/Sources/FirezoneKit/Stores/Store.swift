@@ -376,7 +376,7 @@ public final class Store: ObservableObject {
 
               // When the app launches, macOS still returns the error of the last attempt.
               guard !isInitialStatus else { return }
-              // Being offline is common and nothing that a restart fixes.
+              // Being offline is common and nothing that reinstalling fixes.
               guard
                 nsError.domain != NEVPNConnectionErrorDomain
                   || nsError.code != NEVPNConnectionError.noNetworkAvailable.rawValue
@@ -384,7 +384,7 @@ public final class Store: ObservableObject {
 
               Task { @MainActor in
                 self.sessionNotification.showDisconnectedNotification(
-                  "Firezone couldn't connect. Try again or restart your Mac.",
+                  "Firezone couldn't connect. Try again or reinstall Firezone if the issue persists.",
                   requiresSignIn: false)
               }
             }
