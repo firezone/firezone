@@ -30,7 +30,7 @@ import SystemPackage
     static func export(
       to archiveURL: URL,
       from logFolderURL: URL,
-      session: any TunnelSessionProtocol
+      session: any TunnelProviderSession
     ) async throws {
       // 1. Create a temporary working directory to stage app and tunnel archives
       let sharedLogFolderURL = fileManager

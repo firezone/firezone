@@ -25,7 +25,7 @@ struct TunnelWatcher {
   private static let portalTimeout: Duration = .seconds(30)
   private static let portalPollInterval: Duration = .milliseconds(250)
 
-  let session: any TunnelSessionProtocol
+  let session: any TunnelProviderSession
   let signInInstructions: String
 
   /// Returns once the tunnel is connected, throws with the reason it never got there.
@@ -225,7 +225,7 @@ final class TunnelSupervisor {
   }
 
   private let watcher: TunnelWatcher
-  private var session: any TunnelSessionProtocol { watcher.session }
+  private var session: any TunnelProviderSession { watcher.session }
 
   private var isRestarting = false
   private var failure: (any Error)?

@@ -11,7 +11,7 @@ import Testing
 @testable import FirezoneKit
 
 // `@unchecked Sendable`: IPCClient and these tests are `@MainActor`, so all access is too.
-private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Sendable {
+private final class RecordingTunnelSession: TunnelProviderSession, @unchecked Sendable {
   private(set) var status: NEVPNStatus
 
   private(set) var startTunnelCallCount = 0
