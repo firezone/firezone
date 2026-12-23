@@ -184,9 +184,6 @@
   }
 
   /// One VPN configuration, as `NETunnelProviderManager` represents it.
-  ///
-  /// On macOS, a load discards unsaved changes (measured on macOS 27.0, see `profile` in
-  /// https://github.com/firezone/firezone/pull/17427). Here, they stay.
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {
     var isEnabled = true
@@ -200,6 +197,8 @@
 
     let session: MockTunnelSession
     private(set) var saveCount = 0
+    private var saved: NETunnelProviderProtocol?
+    private var savedIsEnabled = true
 
     init(
       session: MockTunnelSession = MockTunnelSession(status: .disconnected),
@@ -207,6 +206,7 @@
     ) {
       self.session = session
       self.protocolConfiguration = protocolConfiguration
+      saved = protocolConfiguration.copy() as? NETunnelProviderProtocol
     }
 
     convenience init(session: MockTunnelSession, configuration: Configuration) {
@@ -219,9 +219,15 @@
 
     func saveToPreferences() async throws {
       saveCount += 1
+      saved = protocolConfiguration?.copy() as? NETunnelProviderProtocol
+      savedIsEnabled = isEnabled
     }
 
-    func loadFromPreferences() async throws {}
+    /// Discards what was not saved.
+    func loadFromPreferences() async throws {
+      protocolConfiguration = saved?.copy() as? NETunnelProviderProtocol
+      isEnabled = savedIsEnabled
+    }
   }
 
   /// The VPN configurations the system has for the app.
