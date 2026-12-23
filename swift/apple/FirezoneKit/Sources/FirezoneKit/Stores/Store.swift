@@ -131,10 +131,11 @@ public final class Store: ObservableObject {
       userDefaults: UserDefaults = .standard,
       tokenLocation: Token.Location = .user
     ) {
+      let configuration = configuration ?? Configuration()
       let sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
 
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration
       self.updateChecker =
         updateChecker
         ?? UpdateChecker(
@@ -164,7 +165,7 @@ public final class Store: ObservableObject {
       userDefaults: UserDefaults = .standard,
       tokenLocation: Token.Location = .user
     ) {
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration ?? Configuration()
       self.sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
       self.tunnelManagerFactory = tunnelManagerFactory

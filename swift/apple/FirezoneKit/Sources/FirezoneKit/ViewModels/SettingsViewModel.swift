@@ -55,11 +55,11 @@ class SettingsViewModel: ObservableObject {
   /// `store` powers the diagnostic logs actions; without one they report an
   /// unknown size and clear nothing.
   init(
-    configuration: Configuration? = nil,
+    configuration: Configuration,
     store: Store? = nil,
     selectedTab: SettingsView.Tab = .settings
   ) {
-    self.configuration = configuration ?? store?.configuration ?? Configuration.shared
+    self.configuration = configuration
     self.store = store
     self.selectedTab = selectedTab
     savedURLs = (self.configuration.authURL, self.configuration.apiURL)
