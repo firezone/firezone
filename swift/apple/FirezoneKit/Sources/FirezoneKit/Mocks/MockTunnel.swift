@@ -181,7 +181,7 @@
 
     static func mock(
       scenario: MockScenario = .connected,
-      configuration: Configuration = .shared,
+      configuration: Configuration = Configuration(),
       logDirectory: URL? = nil
     ) -> Store {
       // swiftlint:disable:next no_userdefaults_standard - DI entry point
