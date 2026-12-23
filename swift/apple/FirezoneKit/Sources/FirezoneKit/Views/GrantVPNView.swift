@@ -78,47 +78,50 @@ struct GrantVPNView: View {
           Grid(alignment: .top, horizontalSpacing: 30, verticalSpacing: 10) {
             GridRow {
               Text("Step 1: Enable the system extension")
-                .font(.title2)
+                .font(.title3)
                 .strikethrough(isInstalled(), color: .primary)
                 .frame(width: Self.stepWidth)
               Text("Step 2: Allow notifications")
-                .font(.title2)
+                .font(.title3)
                 .strikethrough(hasDecidedOnNotifications, color: .primary)
                 .opacity(laterStepsOpacity)
                 .frame(width: Self.stepWidth)
               Text("Step 3: Allow the VPN configuration")
-                .font(.title2)
+                .font(.title3)
                 .opacity(laterStepsOpacity)
                 .frame(width: Self.stepWidth)
             }
             GridRow {
               Text(
                 """
-                1. Click the "Enable System Extension" button below.
+                1. Click the button below.
                 2. Click "Open System Settings" in the dialog that appears.
                 3. Ensure the FirezoneNetworkExtension is toggled ON.
                 4. Click Done.
                 """
               )
               .font(.body)
+              .fixedSize(horizontal: false, vertical: true)
               .opacity(isInstalled() ? 0.5 : 1.0)
               .frame(width: Self.stepWidth)
               Text(
                 """
-                1. Click the "Allow Notifications" button below.
+                1. Click the button below.
                 2. Choose "Allow" in the notification that appears.
                 """
               )
               .font(.body)
+              .fixedSize(horizontal: false, vertical: true)
               .opacity(canAskForNotifications ? 1.0 : 0.5)
               .frame(width: Self.stepWidth)
               Text(
                 """
-                1. Click the "Grant VPN Permission" button below.
+                1. Click the button below.
                 2. Click "Allow" in the dialog that appears.
                 """
               )
               .font(.body)
+              .fixedSize(horizontal: false, vertical: true)
               .opacity(laterStepsOpacity)
               .frame(width: Self.stepWidth)
             }
