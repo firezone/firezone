@@ -151,14 +151,10 @@ public enum Telemetry {
   }
 
   private static func releaseName() -> String {
-    let version =
-      Bundle.main.infoDictionary?["CFBundleShortVersionString"]
-      as? String ?? "unknown"
-
     #if os(iOS)
-      return "ios-client@\(version)"
+      return "ios-client@\(BundleHelper.version)"
     #else
-      return "macos-client@\(version)"
+      return "macos-client@\(BundleHelper.version)"
     #endif
   }
 }

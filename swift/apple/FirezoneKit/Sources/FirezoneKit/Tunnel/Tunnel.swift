@@ -1,15 +1,33 @@
 //
-//  PacketTunnelProvider.swift
-//  (c) 2024 Firezone, Inc.
+//  Tunnel.swift
+//  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
 
-import FirezoneKit
+import Foundation
 import NetworkExtension
-import System
-import os
 
-class PacketTunnelProvider: NEPacketTunnelProvider {
+/// What `Tunnel` needs from the `NEPacketTunnelProvider` it runs in.
+///
+/// The members mirror Apple's API exactly, which lets the class conform without a wrapper.
+/// Tests need the protocol: outside a network extension, `NEPacketTunnelProvider()` is `nil`
+/// despite its type, so they can't create a subclass either.
+public protocol PacketTunnelProvider: AnyObject {
+  var protocolConfiguration: NEVPNProtocol { get }
+  var reasserting: Bool { get set }
+  func setTunnelNetworkSettings(
+    _ tunnelNetworkSettings: NETunnelNetworkSettings?,
+    completionHandler: (@Sendable ((any Error)?) -> Void)?)
+  func cancelTunnelWithError(_ error: (any Error)?)
+}
+
+extension NEPacketTunnelProvider: PacketTunnelProvider {}
+
+/// Runs the tunnel on behalf of the network extension's `NEPacketTunnelProvider`.
+public final class Tunnel {
+  /// Set when the tunnel starts. Weak because the provider owns this object.
+  private weak var provider: (any PacketTunnelProvider)?
+
   private var adapter: Adapter?
   /// Where the token of the running session came from.
   private var tokenSource: TokenSource?
@@ -30,51 +48,39 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   private var logCleanupTask: CancellableTask?
 
   private var logExportState: LogExportState = .idle
-  // swiftlint:disable:next no_userdefaults_standard - NetworkExtension DI entry point uses shared UserDefaults store
-  private let defaults = UserDefaults.standard
+  private let defaults: UserDefaults
+  private let connlib: any Connlib.Bindings
 
-  override init() {
-    // Initialize Telemetry as early as possible.
-    // Disable app hang tracking because Network Extensions legitimately block
-    // on mach_msg when idle, causing false positive reports.
-    Telemetry.start(enableAppHangTracking: false)
+  #if os(macOS)
+    private let tokenResolver: TokenResolver
 
-    startTelemetry()
-
-    // A cycle start wakes this process only to drain flow logs, so it never
-    // reaches `connect`. Configure the logger here so that work is not silent.
-    do {
-      try configureLogger(
-        logDir: SharedAccess.connlibLogFolderURL?.path ?? "/tmp/firezone",
-        logFilter: ConfigurationDefaults.logFilter,
-        flowLogsDir: SharedAccess.flowLogsFolderURL?.path
-      )
-    } catch {
-      Log.error(error)
+    public init(
+      connlib: any Connlib.Bindings, defaults: UserDefaults,
+      tokenResolver: TokenResolver
+    ) {
+      self.connlib = connlib
+      self.defaults = defaults
+      self.tokenResolver = tokenResolver
+      migrateFirezoneId()
     }
+  #else
+    public init(
+      connlib: any Connlib.Bindings, defaults: UserDefaults
+    ) {
+      self.connlib = connlib
+      self.defaults = defaults
+      migrateFirezoneId()
+    }
+  #endif
 
-    super.init()
-
-    // Log version information immediately on startup
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-    let bundleId = Bundle.main.bundleIdentifier ?? "unknown"
-    Log.info(
-      "NetworkExtension starting - Version: \(version), Build: \(build), Bundle ID: \(bundleId)")
-
-    migrateFirezoneId()
-  }
-
-  deinit {
-    stopTelemetry()
-  }
-
-  override func startTunnel(
+  public func start(
+    on provider: any PacketTunnelProvider,
     // swiftlint:disable:next discouraged_optional_collection - Apple API signature
     options: [String: NSObject]?,
     completionHandler: @escaping @Sendable (Error?) -> Void
   ) {
+    self.provider = provider
+
     // Dummy start to attach a utun for cleanup later
     if options?["cycleStart"] as? Bool == true {
       Log.info("Cycle start requested - extension awakened and temporarily starting tunnel")
@@ -83,34 +89,32 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     // Log version on actual tunnel start
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-    Log.info("Starting tunnel - Version: \(version), Build: \(build)")
+    Log.info(
+      "Starting tunnel - Version: \(BundleHelper.version), Build: \(BundleHelper.buildNumber)")
 
     // The profile's own identity reference, the fallback when the app pinned none.
     let profileIdentityReference =
-      (protocolConfiguration as? NETunnelProviderProtocol)?.identityReference
+      (provider.protocolConfiguration as? NETunnelProviderProtocol)?.identityReference
 
     let identityReference =
       options?["identityReference"] as? Data ?? profileIdentityReference
 
     #if os(macOS)
-      let provider = PacketTunnelProviderActorBridge(self)
-      tokenTask = CancellableTask { @Sendable in
+      let bridge = TunnelBridge(self)
+      tokenTask = CancellableTask { @Sendable [tokenResolver] in
         let resolved = await tokenResolver.resolve()
-        await provider.startTunnel(
+        await bridge.start(
           with: resolved, identityReference: identityReference, completionHandler: completionHandler
         )
       }
     #else
-      startTunnel(
+      start(
         with: loadToken(), identityReference: identityReference,
         completionHandler: completionHandler)
     #endif
   }
 
-  fileprivate func startTunnel(
+  fileprivate func start(
     with resolved: (Token, TokenSource)?,
     identityReference: Data?,
     completionHandler: @escaping @Sendable (Error?) -> Void
@@ -165,7 +169,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
           ?? ConfigurationDefaults.apiURL
       )
     let profileIsManaged =
-      (protocolConfiguration as? NETunnelProviderProtocol)?.isManagedProfile ?? false
+      (provider?.protocolConfiguration as? NETunnelProviderProtocol)?.isManagedProfile ?? false
     if signInSettings.differsFromManaged(
       in: providerConfiguration, profileIsManaged: profileIsManaged)
     {
@@ -203,7 +207,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       internetResourceEnabled: internetResourceEnabled,
       additionalHostCandidates: additionalHostCandidates,
       identityReference: identityReference,
-      connlib: UniFFIBindings(),
+      connlib: connlib,
       providerCommandSender: commandSender
     )
 
@@ -211,7 +215,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     self.adapter = adapter
 
     // Start command consumer loop
-    let handler = PacketTunnelProviderActorBridge(self)
+    let handler = TunnelBridge(self)
     commandConsumerTask = CancellableTask { @Sendable in
       for await command in commandReceiver.stream {
         handler.handle(command)
@@ -232,7 +236,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       do {
         try await adapter.start()
         #if os(iOS)
-          if needsTokenSave { PacketTunnelProvider.handleTokenSave(token) }
+          if needsTokenSave { Tunnel.handleTokenSave(token) }
         #endif
         completionHandler(nil)
       } catch {
@@ -253,11 +257,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Ends the user's access to Resources with their login session.
     private func stopOnLogout(of userID: uid_t) {
-      let provider = PacketTunnelProviderActorBridge(self)
+      let bridge = TunnelBridge(self)
       logoutObserver = LogoutObserver(userID: userID) { [weak self] in
         Log.info("uid \(userID) logged out, stopping their tunnel")
         // Cancelling the tunnel ourselves doesn't make the system call `stopTunnel`.
-        self?.stopTunnel(with: .userLogout) { provider.cancelTunnel() }
+        self?.stop(reason: .userLogout) { bridge.cancelTunnel() }
       }
       if logoutObserver == nil {
         Log.info("Can't tell when uid \(userID) logs out, their tunnel will stay up")
@@ -298,7 +302,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   #endif
 
   private func loadProviderConfiguration() throws -> [String: String] {
-    guard let protocolConfiguration = protocolConfiguration as? NETunnelProviderProtocol
+    guard let protocolConfiguration = provider?.protocolConfiguration as? NETunnelProviderProtocol
     else { throw PacketTunnelProviderError.providerConfigurationIsInvalid }
 
     guard let raw = protocolConfiguration.providerConfiguration else { return [:] }
@@ -308,22 +312,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     return typed
   }
 
-  // Overridden only to log: the system's sleep and wake callbacks are otherwise silent.
-  override func sleep(completionHandler: @escaping @Sendable () -> Void) {
-    Log.log("sleep")
-
-    completionHandler()
-  }
-
-  override func wake() {
-    Log.log("wake")
-  }
-
   // This can be called by the system, or initiated by connlib.
   // When called by the system, we call Adapter.stop() from here.
   // When initiated by connlib, we've already called stop() there.
-  override func stopTunnel(
-    with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void
+  public func stop(
+    reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void
   ) {
     Log.log("stopTunnel: Reason: \(Self.describe(reason))")
 
@@ -378,8 +371,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   // It would be helpful to be able to encapsulate Errors here. To do that
   // we need to update ProviderMessage to encode/decode Result to and from Data.
   // TODO: Move to a more abstract IPC protocol
-  override func handleAppMessage(
-    _ message: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil
+  public func handleMessage(
+    _ message: Data, completionHandler: (@Sendable (Data?) -> Void)?
   ) {
     let providerMessage: ProviderMessage
     do {
@@ -409,7 +402,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
 
         do {
-          try configureLogger(
+          try connlib.configureLogging(
             logDir: logDir,
             logFilter: logFilter,
             flowLogsDir: SharedAccess.flowLogsFolderURL?.path
@@ -489,7 +482,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
           completionHandler?(nil)
           return
         }
-        let encodedId = FirezoneId(uuid: rawId).encoded
+        let encodedId = FirezoneId(uuid: rawId).encoded(by: connlib)
         completionHandler?(encodedId.data(using: .utf8))
       case .clearLogs:
         clearLogs(completionHandler)
@@ -503,9 +496,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         exportLogs(handler)
       case .drainFlowLogs:
         // Ack after the drain: the app stops the tunnel on the response, reaping us.
-        Task.detached(priority: .utility) { @Sendable in
+        Task.detached(priority: .utility) { @Sendable [connlib] in
           if let spoolDir = SharedAccess.flowLogsFolderURL?.path {
-            drainFlowLogs(spoolDir: spoolDir)
+            connlib.uploadFlowLogs(in: spoolDir)
           }
 
           completionHandler?(nil)
@@ -592,22 +585,19 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   }
 
   func startLogCleanupTask() {
-    let maxSizeMb = logCleanupDefaultMaxSizeMb()
-    let intervalNs = UInt64(logCleanupDefaultIntervalSecs()) * 1_000_000_000
-
     // Run cleanup in background task - both immediately and at the default interval
-    logCleanupTask = CancellableTask {
-      Self.performLogCleanup(maxSizeMb: maxSizeMb)
+    logCleanupTask = CancellableTask { [connlib] in
+      Self.performLogCleanup(connlib)
 
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: intervalNs)
+        try? await Task.sleep(for: connlib.logCleanupInterval)
         guard !Task.isCancelled else { break }
-        Self.performLogCleanup(maxSizeMb: maxSizeMb)
+        Self.performLogCleanup(connlib)
       }
     }
   }
 
-  private static func performLogCleanup(maxSizeMb: UInt32) {
+  private static func performLogCleanup(_ connlib: any Connlib.Bindings) {
     guard let connlibDir = SharedAccess.connlibLogFolderURL?.path,
       let tunnelDir = SharedAccess.tunnelLogFolderURL?.path
     else {
@@ -615,7 +605,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
       return
     }
 
-    let deletedBytes = enforceLogSizeCap(logDirs: [connlibDir, tunnelDir], maxSizeMb: maxSizeMb)
+    let deletedBytes = connlib.enforceLogSizeLimit(in: [connlibDir, tunnelDir])
     if deletedBytes > 0 {
       let deletedMb = deletedBytes / 1024 / 1024
       Log.info("Cleaned up \(deletedMb) MB of old logs")
@@ -628,8 +618,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     let key = "firezoneId"
 
     // 1. Try to load from file, deleting it
-    if let containerURL = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: BundleHelper.appGroupId),
+    if let containerURL = SharedAccess.baseFolderURL,
       let idFromFile = try? String(contentsOf: containerURL.appendingPathComponent(filename))
     {
       defaults.set(idFromFile, forKey: key)
@@ -646,6 +635,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     defaults.set(FirezoneId.generate().uuid, forKey: key)
   }
 
+  #if os(macOS)
+    /// **Must be called on the main thread**, see `handleProviderCommand`.
+    fileprivate func cancelTunnel() { provider?.cancelTunnelWithError(nil) }
+  #endif
+
   /// Handle commands from the Adapter via channel.
   ///
   /// **Must be called on the main thread.** NEPacketTunnelProvider's properties and methods
@@ -655,7 +649,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
   /// - `setTunnelNetworkSettings(_:completionHandler:)`: Works from any thread but we keep
   ///   it consistent with other calls
   ///
-  /// The caller (`PacketTunnelProviderActorBridge.handle`) dispatches to main before calling.
+  /// The caller (`TunnelBridge.handle`) dispatches to main before calling.
   fileprivate func handleProviderCommand(_ command: ProviderCommand) {
     switch command {
     case .cancelWithError(let sendableError):
@@ -666,79 +660,80 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         sendableError.requiresSignIn
         ? Connlib.Error.sessionExpired(sendableError.message)
         : Connlib.Error.disconnected(sendableError.message)
-      cancelTunnelWithError(error)
+      provider?.cancelTunnelWithError(error)
 
     case .setReasserting(let value):
-      reasserting = value
+      provider?.reasserting = value
 
     case .getReasserting(let responseSender):
-      responseSender.send(reasserting)
+      responseSender.send(provider?.reasserting ?? false)
 
     case .startLogCleanupTask:
       startLogCleanupTask()
 
     case .applyNetworkSettings(let payload, let responseSender):
+      guard let provider else {
+        responseSender.send("Provider unavailable")
+        return
+      }
       let neSettings = payload.build()
-      setTunnelNetworkSettings(neSettings) { error in
+      provider.setTunnelNetworkSettings(neSettings) { error in
         responseSender.send(error?.localizedDescription)
       }
     }
   }
 }
 
-// MARK: - PacketTunnelProviderActorBridge
-
-/// Sendable wrapper for handling provider commands from a concurrent task.
+/// Sendable wrapper for reaching the `Tunnel` from a concurrent task.
 ///
-/// Marked @unchecked Sendable because PacketTunnelProvider is not Sendable (framework
-/// limitation), but the methods called (cancelTunnelWithError, setTunnelNetworkSettings,
-/// reasserting) are designed for cross-thread access by NEPacketTunnelProvider.
-private final class PacketTunnelProviderActorBridge: @unchecked Sendable {
-  private weak var provider: PacketTunnelProvider?
+/// Marked @unchecked Sendable because Tunnel is not Sendable, but it is only
+/// accessed on the main thread here.
+private final class TunnelBridge: @unchecked Sendable {
+  private weak var tunnel: Tunnel?
 
-  fileprivate init(_ provider: PacketTunnelProvider) {
-    self.provider = provider
+  init(_ tunnel: Tunnel) {
+    self.tunnel = tunnel
   }
 
   #if os(macOS)
     /// Continues a start that waited for its token, unless the tunnel was stopped meanwhile.
     @MainActor
-    func startTunnel(
+    func start(
       with resolved: (Token, TokenResolver.Source)?,
       identityReference: Data?,
       completionHandler: @escaping @Sendable (Error?) -> Void
     ) {
-      guard !Task.isCancelled, let provider else {
+      guard !Task.isCancelled, let tunnel else {
         completionHandler(PacketTunnelProviderError.credentialNotConfigured)
         return
       }
-      provider.startTunnel(
+      tunnel.start(
         with: resolved, identityReference: identityReference, completionHandler: completionHandler)
     }
 
     func cancelTunnel() {
-      DispatchQueue.main.async { self.provider?.cancelTunnelWithError(nil) }
+      DispatchQueue.main.async { self.tunnel?.cancelTunnel() }
     }
   #endif
 
   func handle(_ command: ProviderCommand) {
-    guard let provider else {
-      Log.warning("CommandHandler: provider deallocated, dropping command")
-      // Respond to channels to prevent callers from hanging indefinitely
-      switch command {
-      case .getReasserting(let sender):
-        sender.send(false)
-      case .applyNetworkSettings(_, let sender):
-        sender.send("Provider unavailable")
-      case .cancelWithError, .setReasserting, .startLogCleanupTask:
-        break  // Fire-and-forget commands, no response needed
-      }
-      return
-    }
     // NEPacketTunnelProvider properties like `reasserting` require main-thread access.
     // Without this, property reads silently fail and channel responses never arrive.
     DispatchQueue.main.async {
-      provider.handleProviderCommand(command)
+      guard let tunnel = self.tunnel else {
+        Log.warning("CommandHandler: tunnel deallocated, dropping command")
+        // Respond to channels to prevent callers from hanging indefinitely
+        switch command {
+        case .getReasserting(let sender):
+          sender.send(false)
+        case .applyNetworkSettings(_, let sender):
+          sender.send("Provider unavailable")
+        case .cancelWithError, .setReasserting, .startLogCleanupTask:
+          break  // Fire-and-forget commands, no response needed
+        }
+        return
+      }
+      tunnel.handleProviderCommand(command)
     }
   }
 }

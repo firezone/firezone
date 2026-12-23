@@ -6,7 +6,6 @@
 
 // TODO: Refactor to fix file length
 
-import FirezoneKit
 import Foundation
 import NetworkExtension
 import OSLog
@@ -51,7 +50,7 @@ actor Adapter {
   /// Tracks whether we have applied any network settings
   private var hasAppliedSettings: Bool = false
 
-  /// Command sender for communicating with PacketTunnelProvider.
+  /// Command sender for communicating with Tunnel.
   private let providerCommandSender: Sender<ProviderCommand>
 
   /// Continuation to signal tunnel is ready after receiving first tunInterfaceUpdated event.
@@ -115,7 +114,7 @@ actor Adapter {
 
   // Keep track of resources for UI
   // swiftlint:disable:next discouraged_optional_collection
-  private var resources: [FirezoneKit.Resource]?
+  private var resources: [Resource]?
 
   /// The account and actor the portal named in `init`, reported up to the app process.
   private var accountSlug: String?
@@ -179,7 +178,7 @@ actor Adapter {
 
     // Applies the configured filter to the logger the extension installed at
     // startup; connlib reads the flow-log spool back off it when connecting.
-    try configureLogger(
+    try connlib.configureLogging(
       logDir: SharedAccess.connlibLogFolderURL?.path ?? "/tmp/firezone",
       logFilter: logFilter,
       flowLogsDir: SharedAccess.flowLogsFolderURL?.path
@@ -261,7 +260,7 @@ actor Adapter {
       }
     }
 
-    Log.setStreamingCheck { isLogStreamingActive() }
+    Log.setStreamingCheck { [connlib] in connlib.isStreamingLogs }
 
     // Wait for tunnel to be ready (first tunInterfaceUpdated event)
     try await withTaskCancellationHandler {
@@ -275,7 +274,7 @@ actor Adapter {
     Log.log("Adapter.start: Session started successfully")
   }
 
-  /// Final callback called by packetTunnelProvider when tunnel is to be stopped.
+  /// Final callback called by Tunnel when tunnel is to be stopped.
   /// Can happen due to:
   ///  - User toggles VPN off in Settings.app
   ///  - User signs out
@@ -386,7 +385,7 @@ actor Adapter {
 
   // MARK: - Network settings
 
-  /// Apply network settings via channel to PacketTunnelProvider.
+  /// Apply network settings via channel to Tunnel.
   /// Returns `true` if settings were applied successfully, `false` otherwise.
   private func applyNetworkSettings(_ payload: NetworkSettings.Payload) async -> Bool {
     let (responseSender, responseReceiver): (Sender<String?>, Receiver<String?>) = Channel.create()
@@ -469,7 +468,7 @@ actor Adapter {
       self.actorName = actorName
       self.sessionExpiresAt = sessionExpiresAt
       Telemetry.setUser(
-        firezoneId: FirezoneId(uuid: deviceId).encoded,
+        firezoneId: FirezoneId(uuid: deviceId).encoded(by: connlib),
         accountSlug: accountSlug
       )
 
@@ -604,7 +603,7 @@ actor Adapter {
 
   // MARK: - Provider command helpers
 
-  /// Query reasserting state from PacketTunnelProvider via channel.
+  /// Query reasserting state from Tunnel via channel.
   private func getReasserting() async -> Bool {
     let (responseSender, responseReceiver): (Sender<Bool>, Receiver<Bool>) = Channel.create()
     providerCommandSender.send(.getReasserting(responseSender))

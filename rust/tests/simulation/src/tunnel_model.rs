@@ -1,8 +1,8 @@
 use super::dns_records::DnsRecords;
 use super::probe::{
-    Answer, DNS_NAT_SESSION_TTL, ExpectedOutcome, ExpectedProbe, FlowId, IcmpFlow, KnownLoss,
-    ProbeId, ProbeRequest, RejectionRemote, RejectionResponse, Remote, Route, TcpFlow,
-    TraceRequirement, UdpFlow,
+    Answer, DNS_NAT_SESSION_TTL, ExpectedOutcome, ExpectedProbe, FlowId, IcmpFlow, ProbeId,
+    ProbeRequest, RejectionRemote, RejectionResponse, Remote, Route, TcpFlow, TraceRequirement,
+    UdpFlow,
 };
 use super::{
     fake_portal::FakePortal, model_client::*, model_gateway::*, network::*, tunnel_transition::*,
@@ -11,7 +11,7 @@ use connlib_model::{ClientId, GatewayId, RelayId, ResourceId, StaticSecret};
 use dns_types::{DomainName, RecordType, prelude::*};
 use ip_packet::Protocol;
 use itertools::Itertools;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use std::time::Duration;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,9 +21,6 @@ use std::{
 use tunnel_proto::dns::is_subdomain;
 
 use crate::resource as client;
-
-// TODO: Remove with classic ICE.
-const MIN_IDLE_FOR_REKEY_DROP: SignedDuration = SignedDuration::from_secs(180 - 10);
 
 /// How long after a relay frees up its ports until no node ignores it anymore: how long a node
 /// ignores a relay that failed its allocation, plus a margin.
@@ -752,7 +749,7 @@ impl TunnelModel {
                 continue;
             };
 
-            client.exec_mut(|c| c.close_gateway_connection(closed.gateway, &closed.resources));
+            client.exec_mut(|c| c.close_gateway_connection(&closed.resources));
             for _ in self.tcp_flows.extract_if(.., |_, flow| {
                 flow.client_id == closed.client
                     && flow.route.remote() == Remote::Gateway(closed.gateway)
@@ -867,12 +864,7 @@ impl TunnelModel {
         authorization: Option<Authorization>,
     ) {
         self.record_authorization(origin, authorization);
-        self.clients
-            .get_mut(&origin)
-            .unwrap()
-            .exec_mut(|client| client.note_sent(outcome.remote(), sent_at));
-
-        let trace_requirement = self.trace_requirement(portal, origin, outcome, sent_at);
+        let trace_requirement = self.trace_requirement(portal, outcome, sent_at);
         let previous = self.expected_probes.insert(
             id,
             ExpectedProbe {
@@ -1231,7 +1223,6 @@ impl TunnelModel {
     fn trace_requirement(
         &self,
         portal: &FakePortal,
-        origin: ClientId,
         outcome: ExpectedOutcome,
         sent_at: Timestamp,
     ) -> TraceRequirement {
@@ -1239,44 +1230,15 @@ impl TunnelModel {
             return TraceRequirement::Exact;
         }
 
-        let Some(remote) = outcome.remote() else {
-            return TraceRequirement::Exact;
-        };
-        let known_loss = match remote {
-            Remote::Client(client)
+        match outcome.remote() {
+            Some(Remote::Client(client))
                 if self.clients[&client]
                     .inner()
                     .has_reset_connections_within_ice_timeout(sent_at) =>
             {
-                Some(KnownLoss::ConnectionReset)
+                TraceRequirement::ExactOrLoss
             }
-            Remote::Client(_) => self
-                .can_drop_during_rekey(origin, remote, sent_at)
-                .then_some(KnownLoss::WireGuardRekey),
-            Remote::Gateway(_) => self
-                .can_drop_during_rekey(origin, remote, sent_at)
-                .then_some(KnownLoss::WireGuardRekey),
-        };
-
-        match known_loss {
-            Some(loss) => TraceRequirement::ExactOrLoss(loss),
-            None => TraceRequirement::Exact,
-        }
-    }
-
-    // TODO: Remove with classic ICE.
-    fn can_drop_during_rekey(&self, origin: ClientId, remote: Remote, sent_at: Timestamp) -> bool {
-        let client = self.clients[&origin].inner();
-
-        match remote {
-            Remote::Gateway(gateway) => client
-                .last_packet_sent_to_gateway_before(gateway, sent_at)
-                .is_none_or(|previous| sent_at.duration_since(previous) >= MIN_IDLE_FOR_REKEY_DROP),
-            Remote::Client(remote) => client
-                .last_packet_sent_to_client_before(remote, sent_at)
-                .is_some_and(|previous| {
-                    sent_at.duration_since(previous) >= MIN_IDLE_FOR_REKEY_DROP
-                }),
+            Some(Remote::Client(_) | Remote::Gateway(_)) | None => TraceRequirement::Exact,
         }
     }
 }

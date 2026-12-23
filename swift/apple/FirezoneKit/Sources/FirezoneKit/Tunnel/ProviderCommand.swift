@@ -1,7 +1,6 @@
-import FirezoneKit
 import Foundation
 
-/// Commands sent from Adapter to PacketTunnelProvider.
+/// Commands sent from Adapter to Tunnel.
 ///
 /// All cases and associated values are Sendable, enabling compiler-verified
 /// thread-safe communication without @unchecked Sendable.

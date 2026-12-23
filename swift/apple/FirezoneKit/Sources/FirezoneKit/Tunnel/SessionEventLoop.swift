@@ -1,4 +1,3 @@
-import FirezoneKit
 import Foundation
 
 /// Commands that can be sent to the Session.
