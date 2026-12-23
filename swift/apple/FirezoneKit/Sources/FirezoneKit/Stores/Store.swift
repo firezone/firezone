@@ -238,6 +238,9 @@ public final class Store: ObservableObject {
       } catch {
         Log.error(error)
       }
+      #if os(macOS)
+        repairKeychainAgent()
+      #endif
     }
 
     await startupSequence()
@@ -245,6 +248,13 @@ public final class Store: ObservableObject {
   }
 
   #if os(macOS)
+    /// Without the keychain agent, the tunnel can't get the user's token and keeps connecting.
+    private func repairKeychainAgent() {
+      Task {
+        do { try await LaunchAgentManager.repairKeychainAgent() } catch { Log.error(error) }
+      }
+    }
+
     /// Returns the appropriate menu bar icon name for the current state
     public var menuBarIconName: String {
       Self.menuBarIcon(for: vpnStatus, updateAvailable: updateChecker.downloadURL != nil)
@@ -349,6 +359,7 @@ public final class Store: ObservableObject {
     #if os(macOS)
       // On macOS we must show notifications from the UI process. On iOS, we've already initiated the notification
       // from the tunnel process, because the UI process is not guaranteed to be alive.
+      if vpnStatus == .connecting, !MockRun.isActive { repairKeychainAgent() }
       if vpnStatus == .disconnected {
         do {
           try manager().session()?.fetchLastDisconnectError { error in

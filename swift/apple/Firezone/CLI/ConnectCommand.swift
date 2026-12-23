@@ -84,6 +84,7 @@ extension FirezoneCLI {
       // The app registers this agent too, but the CLI can be used without ever opening the app.
       do {
         try await LaunchAgentManager.syncKeychainAgent()
+        try await LaunchAgentManager.repairKeychainAgent()
       } catch {
         Log.warning("Could not register the keychain agent: \(error)")
       }
