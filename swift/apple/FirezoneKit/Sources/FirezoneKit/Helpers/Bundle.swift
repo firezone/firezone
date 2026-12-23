@@ -54,6 +54,10 @@ public enum BundleHelper {
     return installed != Bundle.main.infoDictionary?["CFBundleVersion"] as? String
   }
 
+  static var buildNumber: String {
+    Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+  }
+
   static var version: String {
     if MockRun.isActive { return "1.0.0" }
 
