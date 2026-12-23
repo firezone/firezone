@@ -20,9 +20,15 @@ defmodule PortalWeb.Components.Turnstile do
       class="my-1"
     >
       <div data-turnstile-widget class="flex justify-center"></div>
-      <p data-turnstile-pending role="status" class="text-sm text-subtle text-center my-2">
+      <div data-turnstile-pending role="status" class="my-3 text-center text-sm text-subtle">
+        <div class="packet-tunnel mb-1.5" aria-hidden="true">
+          <span class="packet-tunnel-packet"></span>
+          <span class="packet-tunnel-packet"></span>
+          <span class="packet-tunnel-packet"></span>
+          <img src="/images/logo.svg" class="packet-tunnel-mark" alt="" />
+        </div>
         Verifying your browser...
-      </p>
+      </div>
       <p data-turnstile-error role="alert" hidden class="text-sm text-error text-center mt-1">
         We couldn't load the verification check. If a blocker is on, allow challenges.cloudflare.com and reload this page.
       </p>

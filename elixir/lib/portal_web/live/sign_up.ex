@@ -289,8 +289,6 @@ defmodule PortalWeb.SignUp do
 
     <.region_picker query_params={@query_params} website_attribution={@website_attribution} />
 
-    <Turnstile.widget id="sign-up-turnstile-widget" />
-
     <div id="sign-up-options" role="group" aria-label="Sign up options" class="flex flex-col gap-2">
       <.form for={%{}} id="google-sign-up" action={~p"/sign_up/google"} method="post">
         <Turnstile.token_input id="google-turnstile-token" />
@@ -376,6 +374,8 @@ defmodule PortalWeb.SignUp do
         {@turnstile_error}
       </p>
     </.form>
+
+    <Turnstile.widget id="sign-up-turnstile-widget" />
 
     <.terms_notice />
 
