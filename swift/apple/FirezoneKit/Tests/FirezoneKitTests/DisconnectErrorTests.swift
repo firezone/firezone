@@ -36,7 +36,7 @@ struct DisconnectErrorTests {
   func vpnAppNotInstalled() {
     let error = NSError(
       domain: NEVPNConnectionErrorDomain,
-      code: NEVPNConnectionError.Code.pluginDisabled.rawValue)
+      code: NEVPNConnectionError.pluginDisabled.rawValue)
 
     #expect(DisconnectError(error) == .vpnAppNotInstalled)
   }

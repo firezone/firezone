@@ -30,7 +30,7 @@ enum DisconnectError: Equatable {
     {
       self = .packetTunnelProvider(error)
     } else if nsError.domain == NEVPNConnectionErrorDomain,
-      nsError.code == NEVPNConnectionError.Code.pluginDisabled.rawValue
+      nsError.code == NEVPNConnectionError.pluginDisabled.rawValue
     {
       self = .vpnAppNotInstalled
     } else {
