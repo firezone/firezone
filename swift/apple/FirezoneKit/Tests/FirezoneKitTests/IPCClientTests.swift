@@ -11,7 +11,7 @@ import Testing
 @testable import FirezoneKit
 
 // `@unchecked Sendable`: IPCClient and these tests are `@MainActor`, so all access is too.
-private final class RecordingTunnelSession: TunnelSessionProtocol, @unchecked Sendable {
+private final class RecordingTunnelSession: TunnelProviderSession, @unchecked Sendable {
   private(set) var status: NEVPNStatus
 
   private(set) var startTunnelCallCount = 0
@@ -82,7 +82,7 @@ struct IPCClientTests {
   func pollUpdates() async throws {
     let previousHash = Data([0x01, 0x02])
     let stateChange = try #require(
-      try ConnlibState.makeIfChanged(
+      try Connlib.State.makeIfChanged(
         resources: nil,
         isLogStreamingActive: false,
         comparedTo: previousHash

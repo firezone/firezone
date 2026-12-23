@@ -78,28 +78,15 @@ public class SessionNotification: NSObject, SessionNotificationProtocol {
     #endif
 
     notificationCenter.setNotificationCategories(categories)
-
-    #if os(macOS)
-      notificationCenter.requestAuthorization(options: [.sound, .badge, .alert]) { _, error in
-        guard let error = error else { return }
-
-        // If the user hasn't enabled notifications for Firezone, we may receive
-        // a notificationsNotAllowed error here. Don't log it.
-        if let unError = error as? UNError,
-          unError.code == .notificationsNotAllowed
-        {
-          return
-        }
-
-        // Log all other errors
-        Log.error(error)
-      }
-    #endif
   }
 
   public func askUserForNotificationPermissions() async throws -> UNAuthorizationStatus {
     // Ask the user for permission.
-    try await notificationCenter.requestAuthorization(options: [.sound, .alert])
+    do {
+      try await notificationCenter.requestAuthorization(options: [.sound, .alert])
+    } catch UNError.notificationsNotAllowed {
+      // macOS may report a refusal as an error; the status below carries it.
+    }
 
     // Retrieve the result
     return await loadAuthorizationStatus()

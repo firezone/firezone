@@ -16,8 +16,8 @@ struct DisconnectErrorTests {
   @Test("A connlib error keeps its code, reason and id")
   func connlibError() {
     let error = NSError(
-      domain: ConnlibError.errorDomain,
-      code: ConnlibError.Code.sessionExpired.rawValue,
+      domain: Connlib.Error.errorDomain,
+      code: Connlib.Error.Code.sessionExpired.rawValue,
       userInfo: ["reason": "expired", "id": "1"]
     )
 

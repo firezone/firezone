@@ -32,7 +32,9 @@ export const Turnstile = {
     this.removed = false;
     this.target = this.el.querySelector("[data-turnstile-widget]");
     this.errorEl = this.el.querySelector("[data-turnstile-error]");
-    this.pendingEl = this.el.querySelector("[data-turnstile-pending]");
+    this.statusEl = this.el.querySelector("[data-turnstile-status]");
+    this.verifyingEl = this.el.querySelector("[data-turnstile-verifying]");
+    this.verifiedEl = this.el.querySelector("[data-turnstile-verified]");
     this.fill("");
 
     this.handleEvent("turnstile:reset", () => {
@@ -52,6 +54,7 @@ export const Turnstile = {
           // The hidden inputs rendered by the server carry the token.
           "response-field": false,
           callback: (token) => this.fill(token),
+          "before-interactive-callback": () => this.showStatus("interactive"),
           "expired-callback": () => this.fill(""),
           "error-callback": () => this.fail(),
           "unsupported-callback": () => this.fail(),
@@ -74,8 +77,11 @@ export const Turnstile = {
 
   fill(token) {
     this.ready = token !== "";
-    this.pendingEl.hidden = this.ready;
-    if (this.ready) this.errorEl.hidden = true;
+
+    // After a click, Cloudflare's widget shows its own success state.
+    if (!this.ready) this.showStatus("verifying");
+    else if (this.statusEl.dataset.turnstileStatus !== "interactive")
+      this.showStatus("verified");
 
     document
       .querySelectorAll("input[data-turnstile-token]")
@@ -86,8 +92,14 @@ export const Turnstile = {
 
   fail() {
     this.fill("");
-    this.pendingEl.hidden = true;
-    this.errorEl.hidden = false;
+    this.showStatus("error");
+  },
+
+  showStatus(status) {
+    this.statusEl.dataset.turnstileStatus = status;
+    this.verifyingEl.hidden = status === "verified";
+    this.verifiedEl.hidden = status !== "verified";
+    this.errorEl.hidden = status !== "error";
   },
 
   pushReady() {

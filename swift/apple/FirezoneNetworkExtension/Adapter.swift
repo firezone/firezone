@@ -15,77 +15,17 @@ import OSLog
 /// what `Log.error(_:)` reads off an `any Error`. `CustomStringConvertible` makes
 /// string interpolation render the same text.
 enum AdapterError: Error, CustomStringConvertible, LocalizedError {
-  /// Failure to perform an operation in such state.
-  case invalidSession(Session?)
-
   /// connlib failed to start
   case connlibConnectError(String)
 
   var description: String {
     switch self {
-    case .invalidSession(let session):
-      let message = session == nil ? "Session is disconnected" : "Session is still connected"
-      return message
     case .connlibConnectError(let error):
       return "connlib failed to start: \(error)"
     }
   }
 
   var errorDescription: String? { description }
-}
-
-/// Presents the keychain-held VPN identity to connlib's TLS stack.
-///
-/// FirezoneKit cannot see the UniFFI types, so the translation between its
-/// `X509SignatureScheme` and connlib's `TlsSignatureScheme` happens here.
-private final class AppleClientTlsIdentity: ClientTlsIdentity, @unchecked Sendable {
-  private let identity: X509ClientIdentity
-
-  init(_ identity: X509ClientIdentity) {
-    self.identity = identity
-  }
-
-  func certificateChain() throws -> [Data] {
-    identity.certificateChain
-  }
-
-  func supportedSignatureSchemes() throws -> [TlsSignatureScheme] {
-    identity.signatureSchemes.map { $0.tlsSignatureScheme }
-  }
-
-  func sign(scheme: TlsSignatureScheme, message: Data) throws -> Data {
-    try identity.sign(scheme: X509SignatureScheme(scheme), message: message)
-  }
-}
-
-extension X509SignatureScheme {
-  fileprivate init(_ scheme: TlsSignatureScheme) {
-    switch scheme {
-    case .rsaPkcs1Sha256: self = .rsaPkcs1Sha256
-    case .rsaPkcs1Sha384: self = .rsaPkcs1Sha384
-    case .rsaPkcs1Sha512: self = .rsaPkcs1Sha512
-    case .rsaPssSha256: self = .rsaPssSha256
-    case .rsaPssSha384: self = .rsaPssSha384
-    case .rsaPssSha512: self = .rsaPssSha512
-    case .ecdsaNistp256Sha256: self = .ecdsaNistp256Sha256
-    case .ecdsaNistp384Sha384: self = .ecdsaNistp384Sha384
-    case .ecdsaNistp521Sha512: self = .ecdsaNistp521Sha512
-    }
-  }
-
-  fileprivate var tlsSignatureScheme: TlsSignatureScheme {
-    switch self {
-    case .rsaPkcs1Sha256: return .rsaPkcs1Sha256
-    case .rsaPkcs1Sha384: return .rsaPkcs1Sha384
-    case .rsaPkcs1Sha512: return .rsaPkcs1Sha512
-    case .rsaPssSha256: return .rsaPssSha256
-    case .rsaPssSha384: return .rsaPssSha384
-    case .rsaPssSha512: return .rsaPssSha512
-    case .ecdsaNistp256Sha256: return .ecdsaNistp256Sha256
-    case .ecdsaNistp384Sha384: return .ecdsaNistp384Sha384
-    case .ecdsaNistp521Sha512: return .ecdsaNistp521Sha512
-    }
-  }
 }
 
 // Loosely inspired from WireGuardAdapter from WireGuardKit
@@ -173,8 +113,9 @@ actor Adapter {
   /// Internet resource enabled state
   private var internetResourceEnabled: Bool
 
-  /// Keep track of resources for UI
-  private var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
+  // Keep track of resources for UI
+  // swiftlint:disable:next discouraged_optional_collection
+  private var resources: [FirezoneKit.Resource]?
 
   /// The account and actor the portal named in `init`, reported up to the app process.
   private var accountSlug: String?
@@ -193,6 +134,7 @@ actor Adapter {
   private var additionalHostCandidates: [String]
   /// Persistent keychain reference to the client identity MDM put on the VPN profile.
   private let identityReference: Data?
+  private let connlib: any Connlib.Bindings
 
   init(
     apiURL: String,
@@ -202,6 +144,7 @@ actor Adapter {
     internetResourceEnabled: Bool,
     additionalHostCandidates: [String],
     identityReference: Data?,
+    connlib: any Connlib.Bindings,
     providerCommandSender: Sender<ProviderCommand>
   ) {
     self.apiURL = apiURL
@@ -211,6 +154,7 @@ actor Adapter {
     self.internetResourceEnabled = internetResourceEnabled
     self.additionalHostCandidates = additionalHostCandidates
     self.identityReference = identityReference
+    self.connlib = connlib
     self.providerCommandSender = providerCommandSender
     self.pendingUnreachableResources = []
     // Start log cleanup immediately - doesn't depend on tunnel being connected
@@ -242,37 +186,30 @@ actor Adapter {
     )
 
     #if os(iOS)
-      let deviceInfo = DeviceInfo(
-        firebaseInstallationId: nil,
-        deviceUuid: nil,
-        deviceSerial: nil,
-        identifierForVendor: identifierForVendor
-      )
+      let (deviceUuid, deviceSerial): (String?, String?) = (nil, nil)
     #else
-      let deviceInfo = DeviceInfo(
-        firebaseInstallationId: nil,
-        deviceUuid: getDeviceUuid(),
-        deviceSerial: getDeviceSerial(),
-        identifierForVendor: nil
-      )
+      let (deviceUuid, deviceSerial) = (getDeviceUuid(), getDeviceSerial())
+      let identifierForVendor: String? = nil
     #endif
 
-    let tlsIdentity = try resolveTlsIdentity()
+    let config = Connlib.Config(
+      apiURL: apiURL,
+      token: token.description,
+      deviceId: deviceId,
+      deviceName: deviceName,
+      deviceUuid: deviceUuid,
+      deviceSerial: deviceSerial,
+      identifierForVendor: identifierForVendor,
+      isInternetResourceActive: internetResourceEnabled,
+      additionalHostCandidates: additionalHostCandidates,
+      clientIdentity: loadClientIdentity()
+    )
 
     // Create the session, held only by the handoff so that the command task can own it.
     let handoff: SessionHandoff
-    let events: EventStream
+    let events: any Connlib.EventStream
     do {
-      let connection = try connectApple(
-        apiUrl: apiURL,
-        token: token.description,
-        deviceId: deviceId,
-        deviceName: deviceName,
-        deviceInfo: deviceInfo,
-        isInternetResourceActive: internetResourceEnabled,
-        additionalHostCandidates: additionalHostCandidates,
-        tlsIdentity: tlsIdentity
-      )
+      let connection = try connlib.openSession(config)
       events = connection.events
       handoff = SessionHandoff(connection.session)
     } catch {
@@ -284,7 +221,8 @@ actor Adapter {
       Channel.create()
     self.commandSender = commandSender
 
-    let (eventSender, eventReceiver): (Sender<Event>, Receiver<Event>) = Channel.create()
+    let (eventSender, eventReceiver): (Sender<Connlib.Event>, Receiver<Connlib.Event>) =
+      Channel.create()
 
     // Start event loop - owns session, receives commands, sends events
     eventLoopTask = CancellableTask { @Sendable in
@@ -382,8 +320,8 @@ actor Adapter {
   /// Returns state changes and consumes fresh notifications in one UI polling operation.
   func pollUpdates(_ request: StatePollRequest, usesMachineToken: Bool) -> Data? {
     do {
-      let stateChange = try ConnlibState.makeIfChanged(
-        resources: self.resources?.map { self.convertResource($0) },
+      let stateChange = try Connlib.State.makeIfChanged(
+        resources: self.resources,
         isLogStreamingActive: Log.isStreamingActive,
         accountSlug: self.accountSlug,
         actorName: self.actorName,
@@ -414,7 +352,7 @@ actor Adapter {
     }
   }
 
-  func reset(reason: ResetReason, path: Network.NWPath? = nil) async {
+  func reset(reason: Connlib.ResetReason, path: Network.NWPath? = nil) async {
     if let path = (path ?? lastPath) {
       await setSystemDefaultResolvers(path)
     }
@@ -427,10 +365,7 @@ actor Adapter {
 
     if !enabled {
       let internetResourceIds = Set(
-        (resources ?? []).compactMap { resource -> String? in
-          guard case .internet(let internetResource) = resource else { return nil }
-          return internetResource.id
-        })
+        (resources ?? []).filter { $0.isInternetResource() }.map(\.id))
       pendingUnreachableResources.removeAll { pending in
         internetResourceIds.contains(pending.resource.resourceId)
       }
@@ -484,21 +419,13 @@ actor Adapter {
     continuation.resume(throwing: CancellationError())
   }
 
-  private func handleEvent(_ event: Event) async {
+  private func handleEvent(_ event: Connlib.Event) async {
     switch event {
     case .tunInterfaceUpdated(
-      let ipv4, let ipv6, let dns, let searchDomain, let ipv4Routes, let ipv6Routes):
+      let ipv4, let ipv6, let dns, let searchDomain, let routes4, let routes6):
       Log.log("Received TunInterfaceUpdated event")
 
       let firstStart = !hasAppliedSettings
-
-      // Convert UniFFI types to Cidr
-      let routes4 = ipv4Routes.map {
-        NetworkSettings.Cidr(address: $0.address, prefix: Int($0.prefix))
-      }
-      let routes6 = ipv6Routes.map {
-        NetworkSettings.Cidr(address: $0.address, prefix: Int($0.prefix))
-      }
 
       Log.log("Setting interface config")
 
@@ -554,12 +481,7 @@ actor Adapter {
 
       // Update DNS resource addresses to trigger network settings apply when they change
       // This flushes the DNS cache so new DNS resources are immediately resolvable
-      let dnsAddresses = resourceList.compactMap { resource in
-        if case .dns(let dnsResource) = resource {
-          return dnsResource.address
-        }
-        return nil
-      }
+      let dnsAddresses = resourceList.filter { $0.type == .dns }.compactMap(\.address)
 
       // Only apply if DNS resources actually changed
       if let payload = networkSettings.updateDnsResources(newDnsResources: dnsAddresses) {
@@ -568,11 +490,8 @@ actor Adapter {
         _ = await applyNetworkSettings(payload)
       }
 
-    case .disconnected(let error):
-      let userMessage = error.userMessage()
-      let requiresSignIn = error.requiresSignIn()
-      Log.info(
-        "Received Disconnected event (requiresSignIn=\(requiresSignIn)): " + error.logMessage())
+    case .disconnected(let userMessage, let logMessage, let requiresSignIn):
+      Log.info("Received Disconnected event (requiresSignIn=\(requiresSignIn)): " + logMessage)
 
       // iOS shows the notification from the tunnel process because the UI
       // process isn't guaranteed to be alive; macOS handles it from the UI.
@@ -606,52 +525,16 @@ actor Adapter {
   ///
   /// A configured identity that cannot be read is ignored because the sign-in token
   /// remains the session credential. The portal decides whether device trust is required.
-  private func resolveTlsIdentity() throws -> ClientTlsIdentity? {
+  private func loadClientIdentity() -> X509ClientIdentity? {
     guard let identityReference else { return nil }
 
-    let identity: X509ClientIdentity?
-
     do {
-      identity = try X509Identity.load(persistentReference: identityReference)
+      return try X509Identity.load(persistentReference: identityReference)
     } catch {
       Log.error("Failed to load the client certificate: \(error.localizedDescription)")
 
       return nil
     }
-
-    guard let identity else { return nil }
-
-    let parsed = identity.certificateChain.first.flatMap { parseClientCertificate(der: $0) }
-
-    logClientCertificate(identity, parsed)
-
-    // The portal accepts every client certificate at the TLS layer and judges it at the
-    // application layer, so whether this one is acceptable is not ours to decide.
-    return AppleClientTlsIdentity(identity)
-  }
-
-  private func logClientCertificate(
-    _ identity: X509ClientIdentity, _ parsed: ParsedCertificate?
-  ) {
-    guard let parsed else {
-      Log.warning("Presenting a client certificate we could not parse")
-      return
-    }
-
-    Log.info(
-      "Client certificate "
-        + "(fingerprint=\(parsed.fingerprint), valid=\(parsed.isCurrentlyValid), "
-        + "notAfter=\(parsed.notAfter), clientAuthEku=\(parsed.hasClientAuthEku), "
-        + "mdmDeviceId=\(Self.describe(parsed.mdmDeviceId)), schemes=\(identity.signatureSchemes))"
-    )
-  }
-
-  private static func describe(_ claim: Claim) -> String {
-    let value = claim.value ?? "none"
-
-    guard let error = claim.error else { return value }
-
-    return "\(value) (unusable: \(error))"
   }
 
   private func setSystemDefaultResolvers(_ path: Network.NWPath) async {
@@ -730,62 +613,6 @@ actor Adapter {
       return value
     }
     return false  // Channel closed without response
-  }
-
-  // MARK: - Resource conversion (uniffi → FirezoneKit)
-
-  private func convertResource(_ uniffiResource: Resource) -> FirezoneKit.Resource {
-    switch uniffiResource {
-    case .dns(let resource):
-      FirezoneKit.Resource(
-        id: resource.id, name: resource.name, address: resource.address,
-        addressDescription: resource.addressDescription,
-        status: .init(resource.status), sites: resource.sites.map { .init($0) }, type: .dns)
-    case .cidr(let resource):
-      FirezoneKit.Resource(
-        id: resource.id, name: resource.name, address: resource.address,
-        addressDescription: resource.addressDescription,
-        status: .init(resource.status), sites: resource.sites.map { .init($0) }, type: .cidr)
-    case .internet(let resource):
-      FirezoneKit.Resource(
-        id: resource.id, name: resource.name, address: nil, addressDescription: nil,
-        status: .init(resource.status), sites: resource.sites.map { .init($0) }, type: .internet)
-    case .devicePool(let resource):
-      FirezoneKit.Resource(
-        id: resource.id, name: resource.name, address: nil, addressDescription: nil,
-        status: .unknown, sites: [], type: .devicePool,
-        devices: resource.devices.map { .init($0) })
-    }
-  }
-}
-
-// MARK: - UniFFI → FirezoneKit type conversions
-
-extension FirezoneKit.Site {
-  init(_ site: Site) {
-    self.init(id: site.id, name: site.name)
-  }
-}
-
-extension FirezoneKit.ConnectedDevice {
-  init(_ device: ConnectedDevice) {
-    self.init(
-      id: device.id,
-      name: device.name,
-      slug: device.slug,
-      tunIPv4: device.tunIpv4,
-      tunIPv6: device.tunIpv6
-    )
-  }
-}
-
-extension FirezoneKit.ResourceStatus {
-  init(_ status: ResourceStatus) {
-    switch status {
-    case .unknown: self = .unknown
-    case .online: self = .online
-    case .offline: self = .offline
-    }
   }
 }
 

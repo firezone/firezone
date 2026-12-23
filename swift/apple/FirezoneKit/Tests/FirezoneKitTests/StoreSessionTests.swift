@@ -161,6 +161,20 @@
       try await waitUntil { app.store.vpnStatus == .connected }
     }
 
+    @Test(
+      "launching only asks for notifications once setup is complete and they are undecided",
+      arguments: [
+        ("grant-vpn", false), ("grant-notifications", false),
+        ("skipped-notifications", true), ("welcome", false),
+      ])
+    func launchAsksForNotifications(scenario: String, asks: Bool) async throws {
+      let store = Store.mock(scenario: .named(scenario))
+      await store.start()
+
+      let notifications = try #require(store.sessionNotification as? MockSessionNotification)
+      #expect(notifications.askedForPermission == asks)
+    }
+
     @Test("enabling the Internet Resource reaches the tunnel")
     func enablingTheInternetResourceReachesTheTunnel() async throws {
       let app = try await signedOut()
@@ -248,7 +262,7 @@
         token: Self.token, signInSettings: app.store.configuration.signInSettings)
       try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
 
-      app.tunnel.disconnect(with: ConnlibError.disconnected("the portal hung up"))
+      app.tunnel.disconnect(with: Connlib.Error.disconnected("the portal hung up"))
 
       try await waitUntil {
         app.notifications.shown.contains(.disconnected("the portal hung up", requiresSignIn: false))
@@ -264,7 +278,7 @@
         token: Self.token, signInSettings: app.store.configuration.signInSettings)
       try await waitUntil { app.store.vpnStatus == .connected }
 
-      app.tunnel.disconnect(with: ConnlibError.sessionExpired("your session expired"))
+      app.tunnel.disconnect(with: Connlib.Error.sessionExpired("your session expired"))
 
       try await waitUntil {
         app.notifications.shown.contains(
@@ -276,7 +290,7 @@
     @Test("a tunnel that fails to come up reports the failure")
     func aTunnelThatFailsToComeUpReportsTheFailure() async throws {
       let app = try await signedOut()
-      app.tunnel.startFailure = ConnlibError.disconnected("connlib failed to start")
+      app.tunnel.startFailure = Connlib.Error.disconnected("connlib failed to start")
 
       try await app.store.signIn(
         token: Self.token, signInSettings: app.store.configuration.signInSettings)

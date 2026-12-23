@@ -42,7 +42,11 @@ public struct AppView: View {
           if vpnStatus != .invalid && systemExtensionStatus?.isUsable == true
             && launchedBefore(userDefaults: store.userDefaults)
           {
-            WindowDefinition.main.window()?.close()
+            Task {
+              // Lets the setup screen show its last step as done.
+              if isShowingSetup { try? await Task.sleep(for: .seconds(0.7)) }
+              WindowDefinition.main.window()?.close()
+            }
           }
         })
         .store(in: &cancellables)
@@ -86,6 +90,17 @@ public struct AppView: View {
 
       return bool
     }
+
+    // Whether the window shows the setup screen, for the subscription above.
+    private static var isShowingSetup = false
+
+    // Outlasts `needsSetup` for a moment, so that the last step is seen to be done.
+    @State private var showsSetup = false
+
+    private var needsSetup: Bool {
+      store.systemExtensionStatus == .needsInstall
+        || (store.vpnStatus == .invalid && store.vpnConfigurationManager == nil)
+    }
   #endif
 
   public init() {}
@@ -114,18 +129,38 @@ public struct AppView: View {
         }
       }
     #elseif os(macOS)
-      switch (store.systemExtensionStatus, store.vpnStatus) {
-      case (nil, nil):
-        VStack {
-          ProgressView()
-          Text("Getting things ready... this should only take a few seconds.")
+      ZStack {
+        if store.systemExtensionStatus == nil && store.vpnStatus == nil {
+          VStack {
+            ProgressView()
+            Text("Getting things ready... this should only take a few seconds.")
+          }
+        } else {
+          let isSettingUp = needsSetup || showsSetup
+
+          HStack(spacing: 0) {
+            SidePanel(message: isSettingUp ? "Let's get your Mac ready." : "You're all set.")
+            // Overlaps the two screens while one fades into the other.
+            ZStack {
+              if isSettingUp {
+                SetupView()
+              } else {
+                FirstTimeView()
+              }
+            }
+          }
         }
-      case (.needsInstall, _):
-        GrantVPNView()
-      case (_, .invalid) where store.vpnConfigurationManager == nil:
-        GrantVPNView()
-      default:
-        FirstTimeView()
+      }
+      .task(id: needsSetup) {
+        if needsSetup {
+          showsSetup = true
+          Self.isShowingSetup = true
+        } else {
+          // Longer than it takes the window to close, where it does.
+          try? await Task.sleep(for: .seconds(1.5))
+          withAnimation { showsSetup = needsSetup }
+          Self.isShowingSetup = needsSetup
+        }
       }
     #endif
   }

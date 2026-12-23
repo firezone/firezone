@@ -147,10 +147,11 @@ public final class Store: ObservableObject {
       userDefaults: UserDefaults = .standard,
       tokenLocation: Token.Location = .user
     ) {
+      let configuration = configuration ?? Configuration()
       let sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
 
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration
       self.updateChecker =
         updateChecker
         ?? UpdateChecker(
@@ -180,7 +181,7 @@ public final class Store: ObservableObject {
       userDefaults: UserDefaults = .standard,
       tokenLocation: Token.Location = .user
     ) {
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration ?? Configuration()
       self.sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
       self.tunnelManagerFactory = tunnelManagerFactory
@@ -371,7 +372,7 @@ public final class Store: ObservableObject {
 
             switch DisconnectError(error) {
             case .connlib(let code, let reason, let id):
-              // Every `ConnlibError` is worded for the user, so it is product copy rather than
+              // Every `Connlib.Error` is worded for the user, so it is product copy rather than
               // a diagnostic and must not be reported as telemetry.
               Log.info(reason)
 
@@ -486,8 +487,7 @@ public final class Store: ObservableObject {
       "Startup sequence gave up after \(maxAttempts) attempts due to repeated cancellation")
 
     // Transition to a recoverable UI state instead of leaving the user on a spinner.
-    // GrantVPNView is shown when systemExtensionStatus == .needsInstall or vpnStatus == .invalid,
-    // and it has buttons to manually retry installation.
+    // SetupView (macOS) and GrantVPNView (iOS) have buttons to manually retry installation.
     #if os(macOS)
       if self.systemExtensionStatus == nil {
         self.systemExtensionStatus = .needsInstall
@@ -500,6 +500,16 @@ public final class Store: ObservableObject {
 
   private func initNotifications() async {
     self.decision = await self.sessionNotification.loadAuthorizationStatus()
+
+    #if os(macOS)
+      // The setup screen asks for permission, but it is optional there, and a Mac set up
+      // through MDM never shows that screen.
+      guard decision == .notDetermined, vpnConfigurationManager != nil,
+        systemExtensionStatus != .needsInstall
+      else { return }
+
+      do { try await grantNotifications() } catch { Log.error(error) }
+    #endif
   }
 
   private func initSystemExtension() async throws {

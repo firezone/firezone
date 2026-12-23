@@ -1207,7 +1207,7 @@ defmodule PortalWeb.SignUpTest do
         "#email-link-form button"
       ]
 
-      assert has_element?(lv, "[data-turnstile-pending]", "Verifying your browser")
+      assert has_element?(lv, "[data-turnstile-status=verifying]", "Verifying your browser")
       for button <- buttons, do: assert(has_element?(lv, "#{button}[disabled]"))
 
       render_hook(lv, "turnstile_ready", %{ready: true})

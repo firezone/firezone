@@ -15,7 +15,7 @@
   ///
   /// The app drives tunnel sessions from the main actor.
   @MainActor
-  final class MockTunnelSession: @preconcurrency TunnelSessionProtocol {
+  final class MockTunnelSession: @preconcurrency TunnelProviderSession {
     private(set) var status: NEVPNStatus
 
     /// What the next poll reports; `nil` resources are a portal that has not sent `init`.
@@ -123,7 +123,7 @@
       switch message {
       case .pollUpdates(let request):
         do {
-          let stateChange = try ConnlibState.makeIfChanged(
+          let stateChange = try Connlib.State.makeIfChanged(
             resources: resources,
             isLogStreamingActive: false,
             accountSlug: accountSlug,
@@ -200,7 +200,7 @@
     var isEnabled = true
     var localizedDescription: String? = VPNConfigurationManager.bundleDescription
     var protocolConfiguration: NEVPNProtocol?
-    var tunnelSession: (any TunnelSessionProtocol)? { session }
+    var tunnelSession: (any TunnelProviderSession)? { session }
     // Only the system would read this, to launch the extension; the mock never talks to
     // the system, so the shipped identifier serves as well as a derived one.
     static let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"

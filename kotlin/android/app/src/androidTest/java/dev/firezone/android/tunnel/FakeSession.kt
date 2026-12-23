@@ -15,7 +15,7 @@ import uniffi.connlib.ResetReason
 class FakeSession(
     val config: AndroidSessionConfig,
     val tlsIdentity: ClientTlsIdentity?,
-) : TunnelSession {
+) : ConnlibSession {
     private val events = Channel<Event>(Channel.UNLIMITED)
 
     // connlib owns the descriptor it is handed. Leaving it open keeps the interface the

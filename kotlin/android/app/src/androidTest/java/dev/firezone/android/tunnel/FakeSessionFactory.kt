@@ -23,7 +23,7 @@ object FakeSessionFactory : SessionFactory {
     override fun open(
         config: AndroidSessionConfig,
         tlsIdentity: ClientTlsIdentity?,
-    ): TunnelConnection {
+    ): ConnlibConnection {
         opened++
         failWith?.let { throw it() }
 
@@ -31,7 +31,7 @@ object FakeSessionFactory : SessionFactory {
         handedOut += session
         sessions.trySend(session).getOrThrow()
 
-        return TunnelConnection(session, session.eventStream)
+        return ConnlibConnection(session, session.eventStream)
     }
 
     suspend fun awaitSession(): FakeSession = sessions.receive()
