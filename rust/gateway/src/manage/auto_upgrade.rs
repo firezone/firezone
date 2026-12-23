@@ -2,7 +2,9 @@ use ::auto_upgrade::{Component, Release};
 use anyhow::{Context, Result};
 use semver::Version;
 use serde::Deserialize;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 const SERVICE: &str = "firezone-gateway-upgrade.service";
 const GATEWAY_ID_PATH: &str = "/var/lib/firezone/gateway_id";
@@ -16,15 +18,108 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
 
-    apt_get(&["update"])?;
-    apt_get(&[
+    if let Err(e) = start_telemetry() {
+        println!("Failed to start telemetry: {e:#}");
+    }
+
+    let result = install(&plan.latest);
+
+    if let Err(e) = &result {
+        tracing::error!(installed = %plan.installed, latest = %plan.latest, "Failed to upgrade: {e:#}");
+    }
+    telemetry::stop();
+
+    result
+}
+
+fn install(version: &Version) -> Result<()> {
+    apt_get("update", &[])?;
+    apt_get(
         "install",
-        "-y",
-        "--only-upgrade",
-        &format!("firezone-gateway={}", plan.latest),
-    ])?;
+        &[
+            "-y",
+            "--only-upgrade",
+            &format!("firezone-gateway={version}"),
+        ],
+    )?;
 
     Ok(())
+}
+
+/// Starts telemetry with the settings of the running Gateway, unless it opted out.
+///
+/// The settings come from the process because they can be set in `/etc/firezone/gateway-env` as well as in a systemd drop-in.
+/// We must not load `/etc/firezone/gateway-env` into our own environment: the unprivileged `firezone` user can write to it and we run as root.
+fn start_telemetry() -> Result<()> {
+    let pid = command_stdout(
+        "systemctl",
+        &[
+            "show",
+            "firezone-gateway.service",
+            "-p",
+            "MainPID",
+            "--value",
+        ],
+    );
+    let pid = pid
+        .trim()
+        .parse::<u32>()
+        .context("Failed to parse PID of `firezone-gateway.service`")?;
+    anyhow::ensure!(pid != 0, "`firezone-gateway.service` is not running");
+
+    let read = |file: &str| {
+        let path = format!("/proc/{pid}/{file}");
+        let content = std::fs::read(&path).with_context(|| format!("Failed to read `{path}`"))?;
+
+        anyhow::Ok(String::from_utf8_lossy(&content).into_owned())
+    };
+    let Some(settings) = TelemetrySettings::parse(&read("cmdline")?, &read("environ")?) else {
+        return Ok(());
+    };
+    let firezone_id = match settings.firezone_id {
+        Some(id) => id,
+        None => gateway_id()?,
+    };
+
+    logging::init(tracing_subscriber::registry().with(logging::sentry_layer()))?;
+    telemetry::configure(Arc::new(bin_shared::platform::tcp_socket_factory));
+    telemetry::start(&settings.api_url, crate::RELEASE, telemetry::GATEWAY_DSN);
+    telemetry::set_firezone_id(firezone_id);
+
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+struct TelemetrySettings {
+    api_url: String,
+    firezone_id: Option<String>,
+}
+
+impl TelemetrySettings {
+    /// Parses the NUL-separated `cmdline` and `environ` of a Gateway process, returning `None` if it opted out of telemetry.
+    fn parse(cmdline: &str, environ: &str) -> Option<Self> {
+        let env = |name: &str| {
+            environ
+                .split('\0')
+                .filter_map(|var| var.split_once('='))
+                .find_map(|(key, value)| (key == name).then_some(value))
+        };
+
+        if cmdline.split('\0').any(|arg| arg == "--no-telemetry")
+            || env("FIREZONE_NO_TELEMETRY").is_some_and(|value| value != "false")
+        {
+            return None;
+        }
+
+        Some(Self {
+            api_url: env("FIREZONE_API_URL")
+                .unwrap_or(crate::DEFAULT_API_URL)
+                .to_owned(),
+            firezone_id: env("FIREZONE_ID")
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+        })
+    }
 }
 
 pub fn status(timer: &str, verbose: bool) {
@@ -304,19 +399,60 @@ fn gateway_id() -> Result<String> {
     Ok(id)
 }
 
-fn apt_get(args: &[&str]) -> Result<()> {
-    let status = Command::new("apt-get")
+fn apt_get(command: &str, args: &[&str]) -> Result<()> {
+    let output = Command::new("apt-get")
+        .args(["-o", "DPkg::Lock::Timeout=600", command])
         .args(args)
         .env("DEBIAN_FRONTEND", "noninteractive")
-        .status()
+        .env("LC_ALL", "C")
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|child| child.wait_with_output())
         .context("Failed to run `apt-get`")?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    #[expect(clippy::print_stderr, reason = "Forwards the output of `apt-get`.")]
+    {
+        eprint!("{stderr}");
+    }
+
     anyhow::ensure!(
-        status.success(),
-        "`apt-get {}` exited with {status}",
-        args.join(" ")
+        output.status.success(),
+        "`apt-get {command}` failed with {}: {}",
+        output.status,
+        redacted_apt_errors(&stderr)
     );
 
     Ok(())
+}
+
+/// Extracts the errors from the output of `apt-get`, without anything that may identify the customer's network.
+///
+/// APT prints the URLs and hosts of mirrors and proxies, which can include credentials.
+fn redacted_apt_errors(stderr: &str) -> String {
+    let redact = |word: &str| {
+        let inner = word.trim_matches(|c: char| c.is_ascii_punctuation());
+        let is_quoted = word.starts_with(['\'', '"']);
+
+        if inner.contains(['.', ':', '@']) || (is_quoted && inner != "firezone-gateway") {
+            return "<redacted>".to_owned();
+        }
+
+        word.to_owned()
+    };
+
+    stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("E: "))
+        .map(|error| {
+            error
+                .split_whitespace()
+                .map(redact)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[cfg(test)]
@@ -333,6 +469,47 @@ mod tests {
         assert_eq!(decide(&installed, &latest, 10, 10), Decision::NotRolledOut);
         assert_eq!(decide(&installed, &latest, 0, 0), Decision::NotRolledOut);
         assert_eq!(decide(&installed, &latest, 10, 9), Decision::Upgrade);
+    }
+
+    #[test]
+    fn reads_telemetry_settings_of_gateway() {
+        assert_eq!(
+            TelemetrySettings::parse(
+                "/usr/bin/firezone-gateway\0",
+                "FIREZONE_API_URL=wss://api.firez.one\0FIREZONE_ID=abc\0"
+            ),
+            Some(TelemetrySettings {
+                api_url: "wss://api.firez.one".to_owned(),
+                firezone_id: Some("abc".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn respects_telemetry_opt_out() {
+        let cmdline = "/usr/bin/firezone-gateway\0";
+
+        assert!(TelemetrySettings::parse(cmdline, "FIREZONE_NO_TELEMETRY=false\0").is_some());
+        assert!(TelemetrySettings::parse(cmdline, "FIREZONE_NO_TELEMETRY=true\0").is_none());
+        assert!(TelemetrySettings::parse(&format!("{cmdline}--no-telemetry\0"), "").is_none());
+    }
+
+    #[test]
+    fn redacts_apt_errors() {
+        let stderr = "W: Some index files failed to download.
+E: Failed to fetch https://user:pw@apt.example.com/dists/stable/InRelease  Could not resolve 'aptproxy'
+E: Could not connect to proxy.example.com:3128 (10.0.0.1).
+E: Version '1.6.9' for 'firezone-gateway' was not found
+E: Sub-process /usr/bin/dpkg returned an error code (1)
+";
+
+        assert_eq!(
+            redacted_apt_errors(stderr),
+            "Failed to fetch <redacted> Could not resolve <redacted>; \
+             Could not connect to <redacted> <redacted>; \
+             Version <redacted> for 'firezone-gateway' was not found; \
+             Sub-process /usr/bin/dpkg returned an error code (1)"
+        );
     }
 
     #[test]
