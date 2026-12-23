@@ -280,7 +280,7 @@ public enum IPCClient {
     }
   }
 
-  /// Runs `body`, for which a stopped tunnel is woken first and stopped again after.
+  /// Wakes a stopped tunnel, runs `body`, and stops the tunnel again if it was woken.
   ///
   /// Returns once that stop is complete: macOS silently drops a start that arrives before.
   @MainActor
@@ -289,12 +289,16 @@ public enum IPCClient {
     wakeIfStopped: Bool = true,
     _ body: @MainActor () async throws -> Answer
   ) async throws -> Answer {
-    guard wakeIfStopped, try await maybeCycleStart(session) else { return try await body() }
+    let wasWoken = wakeIfStopped ? try await maybeCycleStart(session) : false
 
-    let result: Result<Answer, any Swift.Error>
-    do { result = .success(try await body()) } catch { result = .failure(error) }
-    _ = await stopIfRunning(session: session)
-    return try result.get()
+    do {
+      let answer = try await body()
+      if wasWoken { _ = await stopIfRunning(session: session) }
+      return answer
+    } catch {
+      if wasWoken { _ = await stopIfRunning(session: session) }
+      throw error
+    }
   }
 
   @MainActor
