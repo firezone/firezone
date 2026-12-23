@@ -55,6 +55,7 @@ pub struct Eventloop {
 
     metrics_exporter: otel_metrics_export::Exporter,
     uptime: otel_instruments::Uptime,
+    memory_sampler: otel_instruments::MemorySampler,
 
     resolve_tasks: futures_bounded::FuturesTupleSet<
         Result<Vec<IpAddr>, Arc<anyhow::Error>>,
@@ -113,6 +114,7 @@ impl Eventloop {
         });
 
         let uptime = otel_instruments::Uptime::new(clock.now());
+        let memory_sampler = otel_instruments::MemorySampler::new(clock.now());
         Ok(Self {
             clock,
             tunnel: Some(tunnel),
@@ -122,6 +124,7 @@ impl Eventloop {
             local_flow_logs,
             account_slug,
             uptime,
+            memory_sampler,
             metrics_exporter,
             resolve_tasks: futures_bounded::FuturesTupleSet::new(
                 || futures_bounded::Delay::tokio(DNS_RESOLUTION_TIMEOUT),
@@ -287,6 +290,8 @@ impl Eventloop {
         }
 
         let now = self.clock.now();
+        self.memory_sampler.handle_wakeup(now);
+
         if let Some(tunnel) = self.tunnel.as_mut() {
             if let Poll::Ready(event) = tunnel.poll_next_event(cx, now) {
                 return Poll::Ready(CombinedEvent::Tunnel(event));

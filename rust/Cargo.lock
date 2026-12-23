@@ -5989,9 +5989,11 @@ dependencies = [
  "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",
+ "process-memory",
  "smallvec",
  "strum",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -6015,7 +6017,6 @@ dependencies = [
  "opentelemetry_sdk",
  "otel-attributes",
  "otel-instruments",
- "process-memory",
  "prost",
  "secrecy",
  "serde",
