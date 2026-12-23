@@ -44,14 +44,14 @@ public enum BundleHelper {
   /// Whether an update replaced this process's bundle on disk with another build.
   ///
   /// An installer may be writing the file, so one that can't be read is no update.
-  public static func isReplaced(_ bundle: Bundle = .main) -> Bool {
-    let infoPlist = bundle.bundleURL.appendingPathComponent("Contents/Info.plist")
+  public static func isReplaced() -> Bool {
+    let infoPlist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
     guard let data = try? Data(contentsOf: infoPlist),
       let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
       let installed = (plist as? [String: Any])?["CFBundleVersion"] as? String
     else { return false }
 
-    return installed != bundle.infoDictionary?["CFBundleVersion"] as? String
+    return installed != Bundle.main.infoDictionary?["CFBundleVersion"] as? String
   }
 
   static var version: String {
