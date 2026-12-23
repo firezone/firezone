@@ -24,6 +24,9 @@ use macos as platform;
 
 use platform::system_resolvers;
 
+#[cfg(target_os = "windows")]
+pub(crate) use platform::disable_dns_registration;
+
 pub use platform::DnsControlMethod;
 
 /// Controls system-wide DNS.

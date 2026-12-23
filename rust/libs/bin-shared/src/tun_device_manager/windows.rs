@@ -1,4 +1,5 @@
 use crate::TUNNEL_NAME;
+use crate::dns_control::disable_dns_registration;
 use crate::tun_device_manager::TunIpStack;
 use crate::windows::TUNNEL_UUID;
 use crate::windows::error::{NOT_FOUND, NOT_SUPPORTED, OBJECT_EXISTS};
@@ -70,6 +71,10 @@ impl TunDeviceManager {
         let luid = NET_LUID_LH {
             Value: unsafe { luid.Value },
         };
+
+        if let Err(e) = disable_dns_registration() {
+            tracing::warn!("Failed to disable DNS registration on tunnel interface: {e:#}");
+        }
 
         tracing::debug!(%ipv4, %ipv6, "Setting tunnel interface IPs");
 

@@ -22,6 +22,7 @@ use windows::Win32::{
     Foundation::WIN32_ERROR,
     System::GroupPolicy::{GenerateGPNotification, RP_FORCE, RefreshPolicyEx},
 };
+use winreg::types::ToRegValue;
 
 // Unique magic number that we can use to delete our well-known NRPT rule.
 // Copied from the deep link schema
@@ -194,7 +195,11 @@ fn set_nameservers_on_interface(dns_config: &[IpAddr]) -> Result<()> {
     let ipv4_nameservers = itertools::join(dns_config.iter().filter(|addr| addr.is_ipv4()), ";");
     let ipv6_nameservers = itertools::join(dns_config.iter().filter(|addr| addr.is_ipv6()), ";");
 
-    set_on_tunnel_interfaces("NameServer", &ipv4_nameservers, &ipv6_nameservers)?;
+    set_on_tunnel_interfaces(
+        "NameServer",
+        ipv4_nameservers.as_str(),
+        ipv6_nameservers.as_str(),
+    )?;
 
     Ok(())
 }
@@ -205,15 +210,22 @@ fn set_nameservers_on_interface(dns_config: &[IpAddr]) -> Result<()> {
 fn set_search_domain_on_interface(search_domain: Option<DomainName>) -> Result<()> {
     let search_list = search_domain.map(|d| d.to_string()).unwrap_or_default(); // Default to empty string in order to "unset" the search domain.
 
-    set_on_tunnel_interfaces("SearchList", &search_list, &search_list)?;
+    set_on_tunnel_interfaces("SearchList", search_list.as_str(), search_list.as_str())?;
 
     Ok(())
+}
+
+/// Stops Windows from registering the tunnel IPs with the DNS server of the machine's domain.
+///
+/// Must be called before the tunnel interface has IPs, otherwise Windows may already have registered them.
+pub(crate) fn disable_dns_registration() -> Result<()> {
+    set_on_tunnel_interfaces("RegistrationEnabled", 0u32, 0u32)
 }
 
 /// Sets a value on the tunnel interface's registry key of each IP family.
 ///
 /// A missing interface key means the IP family is disabled on this system, so we skip it.
-fn set_on_tunnel_interfaces(name: &str, ipv4: &str, ipv6: &str) -> Result<()> {
+fn set_on_tunnel_interfaces<T: ToRegValue>(name: &str, ipv4: T, ipv6: T) -> Result<()> {
     let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
 
     for (interfaces, value) in [(TCPIP_INTERFACES, ipv4), (TCPIP6_INTERFACES, ipv6)] {
