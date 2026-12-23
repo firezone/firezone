@@ -43,14 +43,13 @@
     deinit { SCDynamicStoreSetDispatchQueue(store, nil) }
 
     private static func isLoggedIn(_ userID: uid_t, in store: SCDynamicStore) -> Bool {
-      isLoggedIn(
-        userID,
-        consoleUser: SCDynamicStoreCopyValue(store, consoleUserKey as CFString) as? [String: Any])
+      let consoleUser = SCDynamicStoreCopyValue(store, consoleUserKey as CFString)
+      return isLoggedIn(userID, consoleUser: consoleUser as? [String: Any] ?? [:])
     }
 
-    static func isLoggedIn(_ userID: uid_t, consoleUser: [String: Any]?) -> Bool {
-      let sessions = consoleUser?["SessionInfo"] as? [[String: Any]] ?? []
-      return sessions.contains { ($0["kCGSSessionUserIDKey"] as? NSNumber)?.uint32Value == userID }
+    static func isLoggedIn(_ userID: uid_t, consoleUser: [String: Any]) -> Bool {
+      let sessions = consoleUser["SessionInfo"] as? [[String: Any]] ?? []
+      return sessions.contains { $0["kCGSSessionUserIDKey"] as? Int == Int(userID) }
     }
 
     private final class User {

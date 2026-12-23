@@ -29,7 +29,7 @@
 
     @Test("Nobody is logged in at the login window")
     func loginWindow() {
-      #expect(!LogoutObserver.isLoggedIn(501, consoleUser: nil))
+      #expect(!LogoutObserver.isLoggedIn(501, consoleUser: [:]))
       #expect(!LogoutObserver.isLoggedIn(501, consoleUser: ["Name": "loginwindow"]))
     }
   }
