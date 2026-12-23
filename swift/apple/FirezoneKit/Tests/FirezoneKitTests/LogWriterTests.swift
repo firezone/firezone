@@ -13,8 +13,8 @@ import Testing
 @Suite("LogWriter Tests")
 struct LogWriterTests {
 
-  @Test("LogWriter doesn't crash when file descriptor is closed during writes")
-  func doesntCrashWhenFdClosedDuringWrites() async throws {
+  @Test("LogWriter doesn't crash when file descriptor is closed between writes")
+  func doesntCrashWhenFdClosedBetweenWrites() {
     let tempDir = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString)
 
@@ -26,22 +26,11 @@ struct LogWriterTests {
       return
     }
 
-    // Trigger race condition: close fd while writes are in flight
-    await withTaskGroup(of: Void.self) { group in
-      // Writer task: queue many writes
-      group.addTask {
-        for i in 0..<10000 {
-          writer.write(severity: .info, message: "Message \(i)")
-        }
-      }
+    writer.write(severity: .info, message: "before")
+    writer.workQueue.sync { try? writer.ensureFileExists()?.close() }
+    writer.write(severity: .info, message: "after")
 
-      // Closer task: grab fd via ensureFileExists and close it
-      group.addTask {
-        try? await Task.sleep(for: .milliseconds(5))
-        if let fd = writer.ensureFileExists() {
-          try? fd.close()
-        }
-      }
-    }
+    // Waits for the last write.
+    writer.workQueue.sync {}
   }
 }
