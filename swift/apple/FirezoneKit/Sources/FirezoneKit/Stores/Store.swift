@@ -936,7 +936,7 @@ public final class Store: ObservableObject {
     resourceList = ResourceList.loading
     tunnelStateHash = Data()
     actorName = nil
-    Log.setStreamingActive(false)
+    Log.setStreamingCheck { false }
   }
 
   #if os(iOS)
@@ -988,7 +988,7 @@ public final class Store: ObservableObject {
       }
 
       tunnelStateHash = stateHash
-      Log.setStreamingActive(state.isLogStreamingActive)
+      Log.setStreamingCheck { [isActive = state.isLogStreamingActive] in isActive }
 
       if let resources = state.resources {
         resourceList = ResourceList.loaded(resources)
