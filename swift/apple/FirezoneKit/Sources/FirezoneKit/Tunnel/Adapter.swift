@@ -6,7 +6,6 @@
 
 // TODO: Refactor to fix file length
 
-import FirezoneKit
 import Foundation
 import NetworkExtension
 import OSLog
@@ -115,7 +114,7 @@ actor Adapter {
 
   // Keep track of resources for UI
   // swiftlint:disable:next discouraged_optional_collection
-  private var resources: [FirezoneKit.Resource]?
+  private var resources: [Resource]?
 
   /// The account and actor the portal named in `init`, reported up to the app process.
   private var accountSlug: String?

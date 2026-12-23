@@ -1,4 +1,3 @@
-import FirezoneKit
 import Foundation
 
 /// Commands sent from Adapter to Tunnel.
