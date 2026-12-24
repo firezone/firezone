@@ -218,22 +218,14 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   def handle_event("validate", %{"directory" => attrs}, socket) do
-    changeset = socket.assigns.form.source
-    attrs = preserve_programmatic_fields(changeset, attrs)
-
-    # EDIT: .data (original directory) so changes are relative to DB values (UPDATE semantics).
-    # NEW: apply_changes() to capture all current values (INSERT semantics).
-    base =
-      if socket.assigns.live_action == :edit do
-        changeset.data
-      else
-        apply_changes(changeset)
-      end
+    previous = socket.assigns.form.source
+    attrs = preserve_programmatic_fields(previous, attrs)
 
     changeset =
-      base
+      socket
+      |> form_base()
       |> changeset(attrs)
-      |> clear_verification_if_trigger_fields_changed()
+      |> clear_verification_if_trigger_fields_changed(previous)
       |> Map.put(:action, :validate)
 
     {:noreply, assign(socket, form: to_form(changeset))}
@@ -241,10 +233,15 @@ defmodule PortalWeb.Settings.DirectorySync do
 
   def handle_event("generate_keypair", _params, socket) do
     case new_okta_keypair(socket) do
-      {:ok, attrs, public_jwk} ->
+      {:ok, key_attrs, public_jwk} ->
+        attrs =
+          socket.assigns.form.source.changes
+          |> Map.new(fn {key, value} -> {to_string(key), value} end)
+          |> Map.merge(key_attrs)
+
         changeset =
-          socket.assigns.form.source
-          |> apply_changes()
+          socket
+          |> form_base()
           |> changeset(attrs)
           |> put_change(:is_verified, false)
 
@@ -270,16 +267,7 @@ defmodule PortalWeb.Settings.DirectorySync do
   end
 
   def handle_event("reset_verification", _params, socket) do
-    # For EDIT: Use .data (original directory) so changes are tracked relative to DB values.
-    # For NEW: Use apply_changes to preserve programmatically set fields (like Okta's keypair).
     changeset = socket.assigns.form.source
-
-    base =
-      if socket.assigns.live_action == :edit do
-        changeset.data
-      else
-        apply_changes(changeset)
-      end
 
     # Start with current changes, drop verification fields, add verification resets.
     # This preserves programmatic fields (like Okta's keypair) and form field changes.
@@ -292,7 +280,7 @@ defmodule PortalWeb.Settings.DirectorySync do
       |> Map.put(:okta_domain, nil)
       |> Map.new(fn {k, v} -> {to_string(k), v} end)
 
-    changeset = changeset(base, attrs)
+    changeset = socket |> form_base() |> changeset(attrs)
 
     {:noreply,
      socket
@@ -537,8 +525,8 @@ defmodule PortalWeb.Settings.DirectorySync do
         |> Map.new(fn {key, value} -> {to_string(key), value} end)
 
       changeset =
-        changeset
-        |> apply_changes()
+        socket
+        |> form_base()
         |> changeset(attrs)
 
       maybe_send_verification_ack(ack_to)
@@ -2595,15 +2583,20 @@ defmodule PortalWeb.Settings.DirectorySync do
 
   defp google_customer_identity(_customer), do: {:error, :invalid_google_customer}
 
-  defp clear_verification_if_trigger_fields_changed(changeset) do
+  defp clear_verification_if_trigger_fields_changed(changeset, previous) do
     fields = [:impersonation_email, :okta_domain, :client_id, :private_key_jwk, :kid, :tenant_id]
 
-    if Enum.any?(fields, &get_change(changeset, &1)) do
+    if Enum.any?(fields, &(get_field(changeset, &1) != get_field(previous, &1))) do
       put_change(changeset, :is_verified, false)
     else
       changeset
     end
   end
+
+  # An update only writes changes, so an edit must rebuild from the stored directory.
+  # Applying the changes first would silently drop them from the save.
+  defp form_base(%{assigns: %{live_action: :edit, form: form}}), do: form.source.data
+  defp form_base(%{assigns: %{form: form}}), do: apply_changes(form.source)
 
   defp changeset(struct, attrs) do
     schema = struct.__struct__
