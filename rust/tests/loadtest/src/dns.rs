@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result, bail, ensure};
 use clap::Parser;
 use hickory_resolver::TokioResolver;
-use hickory_resolver::config::{NameServerConfig, ResolverConfig};
+use hickory_resolver::config::{NameServerConfig, ResolveHosts, ResolverConfig};
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::net::{DnsError, NetError};
 use hickory_resolver::proto::op::ResponseCode;
@@ -14,8 +14,23 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tracing::Instrument as _;
 
-/// Record types that Clients don't resolve themselves for DNS Resources but forward to the Gateway.
-const RECORD_TYPES: [RecordType; 2] = [RecordType::SRV, RecordType::TXT];
+/// Record types to pick from, regardless of how Clients currently handle them.
+const RECORD_TYPES: &[RecordType] = &[
+    RecordType::A,
+    RecordType::AAAA,
+    RecordType::CAA,
+    RecordType::CNAME,
+    RecordType::HTTPS,
+    RecordType::MX,
+    RecordType::NAPTR,
+    RecordType::NS,
+    RecordType::PTR,
+    RecordType::SOA,
+    RecordType::SRV,
+    RecordType::SVCB,
+    RecordType::TLSA,
+    RecordType::TXT,
+];
 
 /// Default number of concurrent workers.
 const DEFAULT_CONCURRENT: usize = 1;
@@ -201,6 +216,7 @@ fn build_resolver(server: Option<SocketAddr>) -> Result<TokioResolver> {
 
     let options = builder.options_mut();
     options.cache_size = 0;
+    options.use_hosts_file = ResolveHosts::Never;
     options.attempts = 0; // A retry would hide a lost response.
 
     builder.build().context("Failed to build DNS resolver")

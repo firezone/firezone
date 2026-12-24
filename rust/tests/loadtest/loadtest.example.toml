@@ -53,7 +53,7 @@ max_echo_interval_secs = 10
 
 # DNS lookup testing
 #
-# Sends SRV and TXT queries, which Clients forward to the Gateway for DNS Resources.
+# Sends queries for random record types.
 # Every query must be answered. The records don't need to exist: NXDOMAIN is a valid answer.
 [dns]
 # Domains to look up
