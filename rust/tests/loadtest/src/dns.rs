@@ -1,15 +1,18 @@
-use anyhow::{Context as _, Result, bail, ensure};
+#[cfg(not(windows))]
+#[path = "dns/unix.rs"]
+mod resolver;
+
+#[cfg(windows)]
+#[path = "dns/windows.rs"]
+mod resolver;
+
+use anyhow::{Context as _, Result, ensure};
 use clap::Parser;
-use hickory_resolver::TokioResolver;
-use hickory_resolver::config::{NameServerConfig, ResolveHosts, ResolverConfig};
-use hickory_resolver::net::runtime::TokioRuntimeProvider;
-use hickory_resolver::net::{DnsError, NetError};
-use hickory_resolver::proto::op::ResponseCode;
 use hickory_resolver::proto::rr::{Name, RecordType};
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom as _;
-use std::net::SocketAddr;
+use resolver::Resolver;
 use std::time::Duration;
 use tokio::time::Instant;
 use tracing::Instrument as _;
@@ -47,10 +50,6 @@ pub struct Args {
     #[arg(long = "domain", value_name = "DOMAIN")]
     domains: Vec<Name>,
 
-    /// DNS server to query (`ip:port`). Defaults to the system's; required on Windows.
-    #[arg(long)]
-    server: Option<SocketAddr>,
-
     /// Number of concurrent workers
     #[arg(short = 'c', long)]
     concurrent: Option<usize>,
@@ -68,7 +67,6 @@ pub struct Args {
 #[derive(Debug, Clone)]
 pub struct TestConfig {
     pub domains: Vec<Name>,
-    pub server: Option<SocketAddr>,
     pub concurrent: usize,
     pub duration: Duration,
     pub interval: Duration,
@@ -87,7 +85,6 @@ fn merge(args: Args, base: Option<TestConfig>) -> Result<TestConfig> {
 
     Ok(TestConfig {
         domains,
-        server: args.server.or_else(|| base.and_then(|b| b.server)),
         concurrent: args
             .concurrent
             .or_else(|| base.map(|b| b.concurrent))
@@ -113,11 +110,10 @@ pub async fn run_with_args(args: Args, base: Option<TestConfig>, seed: u64) -> R
 /// Fails if any lookup gets no answer or an error like `SERVFAIL`.
 /// Not having any records is a valid answer.
 pub async fn run_with_config(config: TestConfig, seed: u64) -> Result<()> {
-    let resolver = build_resolver(config.server)?;
+    let resolver = Resolver::from_system()?;
 
     tracing::info!(
         domains = ?config.domains,
-        server = ?config.server,
         concurrent = config.concurrent,
         duration = ?config.duration,
         %seed,
@@ -151,7 +147,7 @@ pub async fn run_with_config(config: TestConfig, seed: u64) -> Result<()> {
 }
 
 /// Looks up random records until the test is over, returning the number of total and failed lookups.
-async fn run_worker(resolver: TokioResolver, config: TestConfig, seed: u64) -> (usize, usize) {
+async fn run_worker(resolver: Resolver, config: TestConfig, seed: u64) -> (usize, usize) {
     let mut rng = StdRng::seed_from_u64(seed);
     let start = Instant::now();
     let mut total = 0;
@@ -170,7 +166,7 @@ async fn run_worker(resolver: TokioResolver, config: TestConfig, seed: u64) -> (
 
         total += 1;
 
-        if let Err(e) = lookup(&resolver, &domain, record_type).await {
+        if let Err(e) = resolver.lookup(domain.clone(), record_type, &mut rng).await {
             failed += 1;
             tracing::warn!(%domain, %record_type, "DNS lookup failed: {e:#}");
         }
@@ -179,99 +175,4 @@ async fn run_worker(resolver: TokioResolver, config: TestConfig, seed: u64) -> (
     }
 
     (total, failed)
-}
-
-async fn lookup(resolver: &TokioResolver, domain: &Name, record_type: RecordType) -> Result<()> {
-    match resolver.lookup(domain.clone(), record_type).await {
-        Ok(_) => Ok(()),
-        Err(NetError::Dns(DnsError::NoRecordsFound(no_records)))
-            if matches!(
-                no_records.response_code,
-                ResponseCode::NoError | ResponseCode::NXDomain
-            ) =>
-        {
-            Ok(())
-        }
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn build_resolver(server: Option<SocketAddr>) -> Result<TokioResolver> {
-    let mut builder = match server {
-        Some(server) => {
-            let mut name_server = NameServerConfig::udp_and_tcp(server.ip());
-            for connection in &mut name_server.connections {
-                connection.port = server.port();
-            }
-
-            TokioResolver::builder_with_config(
-                ResolverConfig::from_parts(None, vec![], vec![name_server]),
-                TokioRuntimeProvider::default(),
-            )
-        }
-        // The resolver ignores the NRPT rule that directs queries to Firezone.
-        None if cfg!(windows) => bail!("A DNS server must be specified on Windows"),
-        None => TokioResolver::builder_tokio().context("Failed to read system DNS config")?,
-    };
-
-    let options = builder.options_mut();
-    options.cache_size = 0;
-    options.use_hosts_file = ResolveHosts::Never;
-    options.attempts = 0; // A retry would hide a lost response.
-
-    builder.build().context("Failed to build DNS resolver")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hickory_resolver::proto::op::Message;
-
-    #[tokio::test]
-    async fn answers_without_records_are_successful() {
-        for code in [ResponseCode::NoError, ResponseCode::NXDomain] {
-            run_with_config(test_config(code).await, 0).await.unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn servfail_is_a_failure() {
-        let error = run_with_config(test_config(ResponseCode::ServFail).await, 0)
-            .await
-            .unwrap_err();
-
-        assert_eq!(error.to_string(), "1 of 1 DNS lookups failed");
-    }
-
-    /// Config for a single lookup against a server that answers with `code` and no records.
-    async fn test_config(code: ResponseCode) -> TestConfig {
-        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let server = socket.local_addr().unwrap();
-
-        tokio::spawn(async move {
-            let mut buf = [0u8; 1500];
-
-            loop {
-                let (len, from) = socket.recv_from(&mut buf).await.unwrap();
-                let request = Message::from_vec(&buf[..len]).unwrap();
-
-                let mut response = Message::response(request.metadata.id, request.metadata.op_code);
-                response.add_query(request.queries[0].clone());
-                response.metadata.response_code = code;
-
-                socket
-                    .send_to(&response.to_vec().unwrap(), from)
-                    .await
-                    .unwrap();
-            }
-        });
-
-        TestConfig {
-            domains: vec!["example.com".parse().unwrap()],
-            server: Some(server),
-            concurrent: 1,
-            duration: Duration::from_millis(50),
-            interval: Duration::from_millis(100),
-        }
-    }
 }

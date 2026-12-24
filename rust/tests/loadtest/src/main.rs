@@ -398,7 +398,6 @@ impl TestSelector {
     fn resolve_dns(&mut self, config: &DnsConfig) -> dns::TestConfig {
         dns::TestConfig {
             domains: config.domains.clone(),
-            server: config.server,
             concurrent: self.rng.random_range(config.concurrent) as usize,
             duration: Duration::from_secs(self.rng.random_range(config.duration_secs)),
             interval: Duration::from_secs(self.rng.random_range(config.interval_secs)),

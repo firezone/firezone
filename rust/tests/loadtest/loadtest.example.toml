@@ -53,15 +53,13 @@ max_echo_interval_secs = 10
 
 # DNS lookup testing
 #
-# Sends queries for random record types.
+# Sends queries for random record types to the system's DNS servers.
 # Every query must be answered. The records don't need to exist: NXDOMAIN is a valid answer.
 [dns]
 # Domains to look up
 domains = [
     "example.com",
 ]
-# DNS server to query (ip:port). Defaults to the system's; required on Windows.
-# server = "100.100.111.1:53"
 # Number of concurrent workers
 concurrent = "1..5"
 # How long to keep sending queries (seconds)

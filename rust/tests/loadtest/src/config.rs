@@ -188,8 +188,6 @@ pub struct DnsConfig {
     /// List of domains to look up.
     #[serde(deserialize_with = "deserialize_domains")]
     pub domains: Vec<Name>,
-    /// DNS server to query instead of the system's.
-    pub server: Option<SocketAddr>,
     /// Number of concurrent workers.
     pub concurrent: Range,
     /// How long to keep sending queries in seconds.
