@@ -956,6 +956,7 @@ impl ClientState {
             match response.recursion {
                 dns::Recursion::Local => otel::attr::dns_recursion_local(),
                 dns::Recursion::Tunnel => otel::attr::dns_recursion_tunnel(),
+                dns::Recursion::Site => otel::attr::dns_recursion_site(),
             },
             otel::attr::dns_question_type(response.query.qtype()),
             otel::attr::network_transport(response.transport),
@@ -1894,7 +1895,7 @@ impl ClientState {
                         message: query_result.result,
                         transport: dns::Transport::Udp,
                         started_at,
-                        recursion: dns::Recursion::Tunnel,
+                        recursion: dns::Recursion::through_tunnel(server),
                     },
                     now,
                 );
@@ -1924,7 +1925,7 @@ impl ClientState {
                         message: query_result.result,
                         transport: dns::Transport::Tcp,
                         started_at,
-                        recursion: dns::Recursion::Tunnel,
+                        recursion: dns::Recursion::through_tunnel(server),
                     },
                     now,
                 );
