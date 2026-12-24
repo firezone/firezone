@@ -5,9 +5,9 @@
 //! and picks parameters from its config.
 
 use crate::cli::parse_bitrate;
-use crate::dns;
 use crate::turn::{MAX_FLOWS, MIN_TURN_PAYLOAD_SIZE};
 use anyhow::{Context as _, Result, bail};
+use hickory_resolver::proto::rr::Name;
 use rand::distr::uniform::SampleRange;
 use rand::prelude::*;
 use serde::Deserialize;
@@ -185,8 +185,9 @@ impl WebsocketConfig {
 /// DNS load test configuration.
 #[derive(Debug, Deserialize)]
 pub struct DnsConfig {
-    /// List of records to look up.
-    pub queries: Vec<dns::Query>,
+    /// List of domains to look up.
+    #[serde(deserialize_with = "deserialize_domains")]
+    pub domains: Vec<Name>,
     /// DNS server to query instead of the system's.
     pub server: Option<SocketAddr>,
     /// Number of concurrent workers.
@@ -199,12 +200,24 @@ pub struct DnsConfig {
 
 impl DnsConfig {
     fn validate(&self) -> Result<()> {
-        if self.queries.is_empty() {
-            bail!("[dns] queries list is empty");
+        if self.domains.is_empty() {
+            bail!("[dns] domains list is empty");
         }
 
         Ok(())
     }
+}
+
+fn deserialize_domains<'de, D>(d: D) -> Result<Vec<Name>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+
+    Vec::<String>::deserialize(d)?
+        .iter()
+        .map(|domain| domain.parse().map_err(D::Error::custom))
+        .collect()
 }
 
 /// Maximum TURN payload size.

@@ -9,12 +9,13 @@ use hickory_resolver::proto::rr::{Name, RecordType};
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom as _;
-use serde::Deserialize;
 use std::net::SocketAddr;
-use std::str::FromStr;
 use std::time::Duration;
 use tokio::time::Instant;
 use tracing::Instrument as _;
+
+/// Record types that Clients don't resolve themselves for DNS Resources but forward to the Gateway.
+const RECORD_TYPES: [RecordType; 2] = [RecordType::SRV, RecordType::TXT];
 
 /// Default number of concurrent workers.
 const DEFAULT_CONCURRENT: usize = 1;
@@ -27,10 +28,9 @@ const DEFAULT_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
 pub struct Args {
-    /// Record to look up as `TYPE:NAME`, e.g. `SRV:_imaps._tcp.gmail.com`. Can be repeated.
-    /// Overrides the config's `[dns]` queries.
-    #[arg(long = "query", value_name = "TYPE:NAME")]
-    queries: Vec<Query>,
+    /// Domain to look up. Can be repeated. Overrides the config's `[dns]` domains.
+    #[arg(long = "domain", value_name = "DOMAIN")]
+    domains: Vec<Name>,
 
     /// DNS server to query (`ip:port`). Defaults to the system's; required on Windows.
     #[arg(long)]
@@ -49,46 +49,10 @@ pub struct Args {
     interval: Option<Duration>,
 }
 
-/// A record to look up, written as `TYPE:NAME`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Query {
-    record_type: RecordType,
-    name: Name,
-}
-
-impl FromStr for Query {
-    type Err = anyhow::Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        let (record_type, name) = s
-            .split_once(':')
-            .with_context(|| format!("DNS query must be in format 'TYPE:NAME', got: '{s}'"))?;
-
-        let record_type = record_type
-            .parse()
-            .with_context(|| format!("invalid DNS record type '{record_type}'"))?;
-        let mut name = name
-            .parse::<Name>()
-            .with_context(|| format!("invalid DNS name '{name}'"))?;
-        name.set_fqdn(true); // Don't apply the system's search domains.
-
-        Ok(Self { record_type, name })
-    }
-}
-
-impl TryFrom<String> for Query {
-    type Error = anyhow::Error;
-
-    fn try_from(s: String) -> Result<Self> {
-        s.parse()
-    }
-}
-
 /// Resolved DNS test parameters (ready to execute).
 #[derive(Debug, Clone)]
 pub struct TestConfig {
-    pub queries: Vec<Query>,
+    pub domains: Vec<Name>,
     pub server: Option<SocketAddr>,
     pub concurrent: usize,
     pub duration: Duration,
@@ -99,15 +63,15 @@ pub struct TestConfig {
 fn merge(args: Args, base: Option<TestConfig>) -> Result<TestConfig> {
     let base = base.as_ref();
 
-    let queries = if args.queries.is_empty() {
-        base.map(|b| b.queries.clone())
-            .context("--query is required (or add [dns] to the config)")?
+    let domains = if args.domains.is_empty() {
+        base.map(|b| b.domains.clone())
+            .context("--domain is required (or add [dns] to the config)")?
     } else {
-        args.queries
+        args.domains
     };
 
     Ok(TestConfig {
-        queries,
+        domains,
         server: args.server.or_else(|| base.and_then(|b| b.server)),
         concurrent: args
             .concurrent
@@ -137,7 +101,7 @@ pub async fn run_with_config(config: TestConfig, seed: u64) -> Result<()> {
     let resolver = build_resolver(config.server)?;
 
     tracing::info!(
-        queries = ?config.queries,
+        domains = ?config.domains,
         server = ?config.server,
         concurrent = config.concurrent,
         duration = ?config.duration,
@@ -171,7 +135,7 @@ pub async fn run_with_config(config: TestConfig, seed: u64) -> Result<()> {
     Ok(())
 }
 
-/// Looks up random queries until the test is over, returning the number of total and failed lookups.
+/// Looks up random records until the test is over, returning the number of total and failed lookups.
 async fn run_worker(resolver: TokioResolver, config: TestConfig, seed: u64) -> (usize, usize) {
     let mut rng = StdRng::seed_from_u64(seed);
     let start = Instant::now();
@@ -179,16 +143,21 @@ async fn run_worker(resolver: TokioResolver, config: TestConfig, seed: u64) -> (
     let mut failed = 0;
 
     while start.elapsed() < config.duration {
-        let query = config
-            .queries
+        let mut domain = config
+            .domains
             .choose(&mut rng)
-            .expect("should have at least one query");
+            .expect("should have at least one domain")
+            .clone();
+        domain.set_fqdn(true); // Don't apply the system's search domains.
+        let record_type = *RECORD_TYPES
+            .choose(&mut rng)
+            .expect("should have at least one record type");
 
         total += 1;
 
-        if let Err(e) = lookup(&resolver, query).await {
+        if let Err(e) = lookup(&resolver, &domain, record_type).await {
             failed += 1;
-            tracing::warn!(name = %query.name, r#type = %query.record_type, "DNS lookup failed: {e:#}");
+            tracing::warn!(%domain, %record_type, "DNS lookup failed: {e:#}");
         }
 
         tokio::time::sleep(config.interval).await;
@@ -197,8 +166,8 @@ async fn run_worker(resolver: TokioResolver, config: TestConfig, seed: u64) -> (
     (total, failed)
 }
 
-async fn lookup(resolver: &TokioResolver, query: &Query) -> Result<()> {
-    match resolver.lookup(query.name.clone(), query.record_type).await {
+async fn lookup(resolver: &TokioResolver, domain: &Name, record_type: RecordType) -> Result<()> {
+    match resolver.lookup(domain.clone(), record_type).await {
         Ok(_) => Ok(()),
         Err(NetError::Dns(DnsError::NoRecordsFound(no_records)))
             if matches!(
@@ -242,20 +211,6 @@ mod tests {
     use super::*;
     use hickory_resolver::proto::op::Message;
 
-    #[test]
-    fn parses_query() {
-        let query = "SRV:_mongodb._tcp.example.com".parse::<Query>().unwrap();
-
-        assert_eq!(query.record_type, RecordType::SRV);
-        assert_eq!(query.name.to_string(), "_mongodb._tcp.example.com.");
-    }
-
-    #[test]
-    fn rejects_invalid_queries() {
-        assert!("example.com".parse::<Query>().is_err());
-        assert!("NOPE:example.com".parse::<Query>().is_err());
-    }
-
     #[tokio::test]
     async fn answers_without_records_are_successful() {
         for code in [ResponseCode::NoError, ResponseCode::NXDomain] {
@@ -296,7 +251,7 @@ mod tests {
         });
 
         TestConfig {
-            queries: vec!["SRV:example.com".parse().unwrap()],
+            domains: vec!["example.com".parse().unwrap()],
             server: Some(server),
             concurrent: 1,
             duration: Duration::from_millis(50),
