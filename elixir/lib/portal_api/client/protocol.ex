@@ -2901,37 +2901,29 @@ defmodule PortalAPI.Client.Protocol do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
         :ok = PG.join(socket.assigns.subject.credential.id)
+        :ok = join_certificate(socket)
 
-        # The token group is joined first: a deletion before the join is seen here, a later one
-        # is delivered.
-        if client_token_kept?(socket) do
-          register_kept_token(socket, previous_pid)
-        else
-          handle_info(:disconnect, socket)
+        # The account CDC subscription and the token and certificate groups are already joined.
+        # Checking current state after that closes the connect race: an earlier change is seen
+        # here, while a later one is delivered.
+        case credential_state(socket) do
+          nil ->
+            handle_info(:disconnect, socket)
+
+          %{trust_anchor_kept?: false} ->
+            Session.close_transport(socket)
+
+          %{certificate_revoked?: true} ->
+            %{issuer: issuer, serial: serial} = socket.assigns.attestation
+            handle_info({:certificate_revoked, issuer, serial}, socket)
+
+          %{trust_anchor_kept?: true, certificate_revoked?: false} ->
+            :ok = register_device(socket)
+            register_session(socket, previous_pid)
         end
 
       result ->
         result
-    end
-  end
-
-  defp register_kept_token(socket, previous_pid) do
-    :ok = register_device(socket)
-    :ok = join_certificate(socket)
-
-    # The account CDC subscription and the certificate group are already
-    # joined. Checking current state after that closes the connect race: an
-    # earlier change is seen here, while a later one is delivered.
-    cond do
-      not trust_anchor_kept?(socket) ->
-        Session.close_transport(socket)
-
-      certificate_revoked?(socket) ->
-        %{issuer: issuer, serial: serial} = socket.assigns.attestation
-        handle_info({:certificate_revoked, issuer, serial}, socket)
-
-      true ->
-        register_session(socket, previous_pid)
     end
   end
 
@@ -2981,11 +2973,6 @@ defmodule PortalAPI.Client.Protocol do
 
   defp certificate_session?(socket), do: not is_nil(socket.assigns[:attestation])
 
-  defp trust_anchor_kept?(%{assigns: %{trust_anchor_certificate_ids: [_ | _] = ids}} = socket),
-    do: Database.trust_anchor_certificate_exists?(socket.assigns.client.account_id, ids)
-
-  defp trust_anchor_kept?(_socket), do: true
-
   # Only enqueue + arm on the first successful registration; re-registrations
   # after a PG scope crash share the same channel and session row.
   defp register_session(socket, nil) do
@@ -3007,19 +2994,14 @@ defmodule PortalAPI.Client.Protocol do
 
   defp register_session(socket, _current_pid), do: {:noreply, socket}
 
-  defp client_token_kept?(
-         %{assigns: %{subject: %{credential: %Credential.ClientToken{id: id}}}} = socket
-       ),
-       do: Database.client_token_exists?(socket.assigns.client.account_id, id)
-
-  defp client_token_kept?(_socket), do: true
-
-  defp certificate_revoked?(
-         %{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket
-       ),
-       do: Database.certificate_revoked?(socket.assigns.client.account_id, issuer, serial)
-
-  defp certificate_revoked?(_socket), do: false
+  defp credential_state(socket) do
+    Database.credential_state(
+      socket.assigns.client.account_id,
+      socket.assigns.subject.credential.id,
+      socket.assigns[:trust_anchor_certificate_ids] || [],
+      socket.assigns[:attestation]
+    )
+  end
 
   defp join_certificate(%{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket),
     do: PG.join(PG.certificate_key(socket.assigns.client.account_id, issuer, serial))
@@ -3343,15 +3325,6 @@ defmodule PortalAPI.Client.Protocol do
       |> Portal.Safe.one()
     end
 
-    def trust_anchor_certificate_exists?(account_id, ids) do
-      from(c in Portal.TrustAnchorCertificate,
-        where: c.account_id == ^account_id,
-        where: c.id in ^ids
-      )
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
-    end
-
     # Nothing else clears these when a channel stops, so a cut session would
     # otherwise leave its grants behind.
     def delete_lapsed_policy_authorizations(client, conforming_policy_ids) do
@@ -3438,31 +3411,52 @@ defmodule PortalAPI.Client.Protocol do
       |> Portal.Safe.delete_all()
     end
 
-    def client_token_exists?(account_id, id) do
-      from(t in Portal.DeviceToken, where: t.account_id == ^account_id, where: t.id == ^id)
+    # Returns nil when the token no longer exists.
+    def credential_state(account_id, token_id, trust_anchor_certificate_ids, attestation) do
+      from(t in Portal.DeviceToken,
+        where: t.account_id == ^account_id,
+        where: t.id == ^token_id,
+        select:
+          ^%{
+            trust_anchor_kept?: trust_anchor_kept(account_id, trust_anchor_certificate_ids),
+            certificate_revoked?: certificate_revoked(account_id, attestation)
+          }
+      )
       |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
+      |> Portal.Safe.one()
     end
 
-    def certificate_revoked?(account_id, issuer, serial) do
-      crl_revoked? =
+    defp trust_anchor_kept(_account_id, []), do: dynamic(true)
+
+    defp trust_anchor_kept(account_id, ids) do
+      certificates =
+        from(c in Portal.TrustAnchorCertificate,
+          where: c.account_id == ^account_id,
+          where: c.id in ^ids
+        )
+
+      dynamic(exists(certificates))
+    end
+
+    defp certificate_revoked(_account_id, nil), do: dynamic(false)
+
+    defp certificate_revoked(account_id, %{issuer: issuer, serial: serial}) do
+      crl_revocations =
         from(r in Portal.CrlRevocation,
           where: r.account_id == ^account_id,
           where: r.issuer == ^issuer,
           where: r.serial == ^serial
         )
-        |> Portal.Safe.unscoped()
-        |> Portal.Safe.exists?()
 
-      crl_revoked? or
+      ocsp_revocations =
         from(s in Portal.OcspStatus,
           where: s.account_id == ^account_id,
           where: s.issuer == ^issuer,
           where: s.serial == ^serial,
           where: s.status == "revoked"
         )
-        |> Portal.Safe.unscoped()
-        |> Portal.Safe.exists?()
+
+      dynamic(exists(crl_revocations) or exists(ocsp_revocations))
     end
 
     @doc """

@@ -1811,6 +1811,8 @@ defmodule PortalAPI.Client.ChannelTest do
         distribution_point: "http://crl.example.test/ca.crl"
       )
 
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+
       assert {:shutdown, _call} =
                catch_exit(join_channel(client, subject, attestation: attestation))
 
@@ -1818,6 +1820,7 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive :socket_drain
       assert_receive {:EXIT, _pid, :shutdown}
       refute_push "init", _init_payload
+      refute_received {:superseded, _claim}
     end
 
     test "reconnects an attested session when a trust anchor certificate is deleted", %{
