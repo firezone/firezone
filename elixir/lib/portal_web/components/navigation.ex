@@ -213,6 +213,13 @@ defmodule PortalWeb.Components.Navigation do
               >
                 Policies
               </.sidebar_item>
+              <.sidebar_item
+                current_path={@current_path}
+                navigate={~p"/#{@account}/access/map"}
+                icon="ri-git-merge-line"
+              >
+                Access map
+              </.sidebar_item>
             </ul>
           </div>
 
