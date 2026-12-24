@@ -53,7 +53,7 @@ max_echo_interval_secs = 10
 
 # DNS lookup testing
 #
-# Sends queries for random record types to the system's DNS servers.
+# Sends queries for random record types over UDP and TCP to the system's DNS servers.
 # Every query must be answered. The records don't need to exist: NXDOMAIN is a valid answer.
 [dns]
 # Domains to look up

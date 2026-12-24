@@ -35,6 +35,9 @@ const RECORD_TYPES: &[RecordType] = &[
     RecordType::TXT,
 ];
 
+/// Transport protocols to pick from.
+const TRANSPORTS: [Transport; 2] = [Transport::Udp, Transport::Tcp];
+
 /// Default number of concurrent workers.
 const DEFAULT_CONCURRENT: usize = 1;
 
@@ -43,6 +46,12 @@ const DEFAULT_DURATION: Duration = Duration::from_secs(30);
 
 /// Default pause between two lookups of the same worker.
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy)]
+enum Transport {
+    Udp,
+    Tcp,
+}
 
 #[derive(Parser)]
 pub struct Args {
@@ -163,12 +172,18 @@ async fn run_worker(resolver: Resolver, config: TestConfig, seed: u64) -> (usize
         let record_type = *RECORD_TYPES
             .choose(&mut rng)
             .expect("should have at least one record type");
+        let transport = *TRANSPORTS
+            .choose(&mut rng)
+            .expect("should have at least one transport");
 
         total += 1;
 
-        if let Err(e) = resolver.lookup(domain.clone(), record_type, &mut rng).await {
+        if let Err(e) = resolver
+            .lookup(domain.clone(), record_type, transport, &mut rng)
+            .await
+        {
             failed += 1;
-            tracing::warn!(%domain, %record_type, "DNS lookup failed: {e:#}");
+            tracing::warn!(%domain, %record_type, ?transport, "DNS lookup failed: {e:#}");
         }
 
         tokio::time::sleep(config.interval).await;
