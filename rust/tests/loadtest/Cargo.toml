@@ -17,6 +17,7 @@ bufferpool = { workspace = true }
 bytecodec = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
+hickory-resolver = { workspace = true }
 ip-packet = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }

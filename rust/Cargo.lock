@@ -2866,6 +2866,7 @@ dependencies = [
  "bytecodec",
  "clap",
  "futures",
+ "hickory-resolver",
  "ip-packet",
  "known-dirs",
  "logging",

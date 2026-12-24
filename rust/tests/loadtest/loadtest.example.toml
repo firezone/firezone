@@ -51,6 +51,25 @@ duration_secs = "30..300"
 # How long to at most wait between messages. Zero means we won't send any messages.
 max_echo_interval_secs = 10
 
+# DNS lookup testing
+#
+# Every lookup must return at least one record of the requested type.
+[dns]
+# Records to look up (TYPE:NAME). Clients cache answers with a TTL of 5s or more, so
+# use records with a shorter TTL to have every query go through the tunnel.
+queries = [
+    "SRV:_imaps._tcp.gmail.com",
+    "TXT:example.com",
+]
+# DNS server to query (ip:port). Defaults to the system's; required on Windows.
+# server = "100.100.111.1:53"
+# Number of concurrent workers
+concurrent = "1..5"
+# How long to keep sending queries (seconds)
+duration_secs = "30..300"
+# How long each worker waits between two lookups (seconds)
+interval_secs = "1..5"
+
 # TURN relay load testing (e.g. Firezone's eBPF relay).
 #
 # Streams UDP datagrams through a channel binding and observes packet loss at the
