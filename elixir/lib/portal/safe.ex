@@ -342,6 +342,14 @@ defmodule Portal.Safe do
     Repo.query(sql, params)
   end
 
+  @spec query(Unscoped.t(), String.t(), list(), keyword()) ::
+          {:ok, Postgrex.Result.t()} | {:error, Exception.t()}
+  # sobelow_skip ["SQL.Query"]
+  def query(%Unscoped{repo: repo}, sql, params, opts)
+      when is_binary(sql) and is_list(params) and is_list(opts) do
+    repo.query(sql, params, opts)
+  end
+
   @doc """
   A stream over a raw SQL statement, for `COPY ... TO STDOUT` (enumerate it)
   and `COPY ... FROM STDIN` (collect into it). Must run inside `transact/2`.
