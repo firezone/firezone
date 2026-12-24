@@ -292,6 +292,64 @@ defmodule Portal.OAuth.ClientAuthenticationTest do
     refute_receive :unsafe_fetch
   end
 
+  describe "expired client metadata" do
+    setup do
+      client_id = "https://localhost/expired-#{System.unique_integer([:positive])}.json"
+
+      client =
+        oauth_client_fixture(
+          client_id: client_id,
+          token_endpoint_auth_method: "none",
+          metadata_expires_at: DateTime.add(DateTime.utc_now(), -60, :second)
+        )
+
+      %{expired: client}
+    end
+
+    test "uses the refreshed method instead of the stale one", %{expired: client} do
+      Req.Test.stub(ClientMetadata, fn conn ->
+        Req.Test.json(conn, %{
+          "client_id" => client.client_id,
+          "client_name" => "Example",
+          "redirect_uris" => [redirect_uri()],
+          "token_endpoint_auth_method" => "private_key_jwt",
+          "jwks_uri" => "https://localhost/jwks.json"
+        })
+      end)
+
+      assert {:error, "invalid_client", _} =
+               ClientAuthentication.authenticate(%{}, client.client_id)
+
+      assert {:error, "invalid_client", _} =
+               ClientAuthentication.authenticate(%{}, client.client_id, :revoke)
+
+      assert %{token_endpoint_auth_method: "private_key_jwt"} =
+               Portal.OAuth.cached_client(client.client_id)
+    end
+
+    test "rejects the request when the metadata cannot be refreshed", %{expired: client} do
+      Req.Test.stub(ClientMetadata, &Plug.Conn.send_resp(&1, 500, ""))
+
+      assert {:error, "invalid_client", _} =
+               ClientAuthentication.authenticate(%{}, client.client_id)
+    end
+
+    test "still authenticates a public client whose refreshed metadata is unchanged", %{
+      expired: client
+    } do
+      Req.Test.stub(ClientMetadata, fn conn ->
+        Req.Test.json(conn, %{
+          "client_id" => client.client_id,
+          "client_name" => "Example",
+          "redirect_uris" => [redirect_uri()],
+          "token_endpoint_auth_method" => "none"
+        })
+      end)
+
+      assert :ok = ClientAuthentication.authenticate(%{}, client.client_id)
+    end
+  end
+
   defp assertion(client, keys, changes \\ %{}) do
     now = System.system_time(:second)
 
