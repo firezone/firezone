@@ -33,6 +33,14 @@ defmodule Portal.Config do
   @doc false
   # Reads the store and, when a cache path is set, keeps a copy of what it read.
   def fetch_azure_settings!(env \\ System.get_env()) do
+    fetch_and_cache!(env, &Azure.fetch_settings!/2)
+  end
+
+  defp fetch_standby_settings!(env, vault_url) do
+    fetch_and_cache!(env, &Azure.fetch_standby_settings!(&1, &2, vault_url))
+  end
+
+  defp fetch_and_cache!(env, fetch) do
     endpoints =
       case env_var_to_config!(Definitions, :azure_app_configuration_endpoint, env) do
         [_ | _] = endpoints ->
@@ -42,8 +50,7 @@ defmodule Portal.Config do
           raise "AZURE_APP_CONFIGURATION_ENDPOINT must be set when CONFIG_ADAPTER is azure"
       end
 
-    settings =
-      Azure.fetch_settings!(endpoints, env_var_to_config(Definitions, :azure_client_id, env))
+    settings = fetch.(endpoints, env_var_to_config(Definitions, :azure_client_id, env))
 
     if cache_path = env_var_to_config(Definitions, :azure_app_configuration_cache_path, env) do
       write_cache(cache_path, settings)
@@ -53,8 +60,9 @@ defmodule Portal.Config do
   end
 
   @doc false
-  # Boots from the cached copy when the store cannot be read.
-  def load_azure_settings!(fetch, cache_path) do
+  # Boots from the cached copy when the store cannot be read. The cache comes
+  # before the standby Key Vault, whose copy can be older.
+  def load_azure_settings!(fetch, cache_path, fetch_standby \\ nil) do
     fetch.()
   rescue
     exception ->
@@ -67,7 +75,17 @@ defmodule Portal.Config do
 
         settings
       else
-        _ -> reraise exception, __STACKTRACE__
+        _no_cache when is_function(fetch_standby) ->
+          IO.puts(
+            :stderr,
+            "App Configuration unavailable, booting from the standby Key Vault: " <>
+              Exception.message(exception)
+          )
+
+          fetch_standby.()
+
+        _no_cache ->
+          reraise exception, __STACKTRACE__
       end
   end
 
@@ -85,12 +103,25 @@ defmodule Portal.Config do
     case :persistent_term.get(@azure_settings_key, nil) do
       nil ->
         cache_path = env_var_to_config(Definitions, :azure_app_configuration_cache_path, env)
-        settings = load_azure_settings!(fn -> fetch_azure_settings!(env) end, cache_path)
+
+        settings =
+          load_azure_settings!(
+            fn -> fetch_azure_settings!(env) end,
+            cache_path,
+            standby_fetcher(env)
+          )
+
         put_azure_settings(settings)
         settings
 
       settings ->
         settings
+    end
+  end
+
+  defp standby_fetcher(env) do
+    if vault_url = env_var_to_config(Definitions, :azure_key_vault_standby_url, env) do
+      fn -> fetch_standby_settings!(env, vault_url) end
     end
   end
 
