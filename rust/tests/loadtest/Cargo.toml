@@ -17,6 +17,7 @@ bufferpool = { workspace = true }
 bytecodec = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
+hickory-resolver = { workspace = true }
 ip-packet = { workspace = true }
 known-dirs = { workspace = true }
 logging = { workspace = true }
@@ -36,6 +37,9 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_NetworkManagement_Dns"] }
 
 [lints]
 workspace = true
