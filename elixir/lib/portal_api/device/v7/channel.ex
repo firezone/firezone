@@ -434,11 +434,18 @@ defmodule PortalAPI.Device.V7.Channel do
   defp serve_only_register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        device_id = socket.assigns.client.id
-        :ok = PG.join(device_id)
         :ok = PG.join(socket.assigns.token_id)
-        {_ref, _members} = PG.monitor(device_id)
-        serve_only_register_session(socket, previous_pid)
+
+        # The token group is joined first: a deletion before the join is seen here, a later one
+        # is delivered.
+        if Database.token_exists?(socket.assigns.client.account_id, socket.assigns.token_id) do
+          device_id = socket.assigns.client.id
+          :ok = PG.join(device_id)
+          {_ref, _members} = PG.monitor(device_id)
+          serve_only_register_session(socket, previous_pid)
+        else
+          Client.Protocol.handle_info(:disconnect, socket)
+        end
 
       result ->
         result
@@ -455,14 +462,7 @@ defmodule PortalAPI.Device.V7.Channel do
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deleted while the scope was down missed its PG disconnect.
-  defp serve_only_register_session(socket, _previous_pid) do
-    if Database.token_exists?(socket.assigns.client.account_id, socket.assigns.token_id) do
-      {:noreply, socket}
-    else
-      Client.Protocol.handle_info(:disconnect, socket)
-    end
-  end
+  defp serve_only_register_session(socket, _previous_pid), do: {:noreply, socket}
 
   defp serve_only_track_presence(socket) do
     range = socket.assigns.proto_range

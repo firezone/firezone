@@ -2900,27 +2900,38 @@ defmodule PortalAPI.Client.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket)
         :ok = PG.join(socket.assigns.subject.credential.id)
-        :ok = join_certificate(socket)
 
-        # The account CDC subscription and the certificate group are already
-        # joined. Checking current state after that closes the connect race: an
-        # earlier change is seen here, while a later one is delivered.
-        cond do
-          not trust_anchor_kept?(socket) ->
-            Session.close_transport(socket)
-
-          certificate_revoked?(socket) ->
-            %{issuer: issuer, serial: serial} = socket.assigns.attestation
-            handle_info({:certificate_revoked, issuer, serial}, socket)
-
-          true ->
-            register_session(socket, previous_pid)
+        # The token group is joined first: a deletion before the join is seen here, a later one
+        # is delivered.
+        if client_token_kept?(socket) do
+          register_kept_token(socket, previous_pid)
+        else
+          handle_info(:disconnect, socket)
         end
 
       result ->
         result
+    end
+  end
+
+  defp register_kept_token(socket, previous_pid) do
+    :ok = register_device(socket)
+    :ok = join_certificate(socket)
+
+    # The account CDC subscription and the certificate group are already
+    # joined. Checking current state after that closes the connect race: an
+    # earlier change is seen here, while a later one is delivered.
+    cond do
+      not trust_anchor_kept?(socket) ->
+        Session.close_transport(socket)
+
+      certificate_revoked?(socket) ->
+        %{issuer: issuer, serial: serial} = socket.assigns.attestation
+        handle_info({:certificate_revoked, issuer, serial}, socket)
+
+      true ->
+        register_session(socket, previous_pid)
     end
   end
 
@@ -2994,14 +3005,7 @@ defmodule PortalAPI.Client.Protocol do
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deletion sent while the scope was down missed its PG delivery.
-  defp register_session(socket, _current_pid) do
-    if client_token_kept?(socket) do
-      {:noreply, socket}
-    else
-      handle_info(:disconnect, socket)
-    end
-  end
+  defp register_session(socket, _current_pid), do: {:noreply, socket}
 
   defp client_token_kept?(
          %{assigns: %{subject: %{credential: %Credential.ClientToken{id: id}}}} = socket

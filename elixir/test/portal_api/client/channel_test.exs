@@ -770,6 +770,21 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
+    test "pushes disconnect event and closes when the token is deleted before the join", %{
+      client: client,
+      subject: subject
+    } do
+      Process.flag(:trap_exit, true)
+      Repo.delete!(Repo.get_by!(Portal.DeviceToken, id: subject.credential.id))
+      :ok = PG.join(PG.device_actor_key(client.id, subject.actor.id))
+
+      catch_exit(join_channel(client, subject))
+      assert_push "disconnect", %{reason: "token_expired"}
+      assert_receive :socket_drain
+      refute_push "init", _
+      refute_received {:superseded, _claim}
+    end
+
     test "sends account slug in init message", %{
       account: account,
       client: client,
