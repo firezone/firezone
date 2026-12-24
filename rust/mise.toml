@@ -18,7 +18,7 @@ auto_install = false
 "github:DevinR528/cargo-sort" = "2.1.4"
 
 [tools."github:EmbarkStudios/cargo-deny"]
-version = "0.19.4"
+version = "0.22.3"
 # Nobody builds on Intel Macs, and cargo-deny 0.21 no longer ships for them.
 os = ["linux", "macos/arm64", "windows"]
 
