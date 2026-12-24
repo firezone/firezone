@@ -1,7 +1,7 @@
-defmodule PortalAPI.Device.V6.SocketTest do
+defmodule PortalAPI.Device.V7.SocketTest do
   use PortalAPI.ChannelCase, async: true
   import Ecto.Query
-  alias PortalAPI.Device.V6.Socket
+  alias PortalAPI.Device.V7.Socket
 
   import Portal.AccountFixtures
   import Portal.DeviceFixtures

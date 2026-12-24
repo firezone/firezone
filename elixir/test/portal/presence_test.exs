@@ -62,7 +62,7 @@ defmodule Portal.PresenceTest do
       assert id == gateway.id
     end
 
-    test "does not fetch a gateway connected on /device/v6 for reuse_connection" do
+    test "does not fetch a gateway connected on /device/v7 for reuse_connection" do
       account = account_fixture()
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
