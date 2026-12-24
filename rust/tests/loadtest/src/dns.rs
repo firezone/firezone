@@ -3,6 +3,8 @@ use clap::Parser;
 use hickory_resolver::TokioResolver;
 use hickory_resolver::config::{NameServerConfig, ResolverConfig};
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use hickory_resolver::net::{DnsError, NetError};
+use hickory_resolver::proto::op::ResponseCode;
 use hickory_resolver::proto::rr::{Name, RecordType};
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
@@ -129,7 +131,8 @@ pub async fn run_with_args(args: Args, base: Option<TestConfig>, seed: u64) -> R
 
 /// Run DNS test from resolved config.
 ///
-/// Fails if any lookup doesn't return at least one record of the requested type.
+/// Fails if any lookup gets no answer or an error like `SERVFAIL`.
+/// Not having any records is a valid answer.
 pub async fn run_with_config(config: TestConfig, seed: u64) -> Result<()> {
     let resolver = build_resolver(config.server)?;
 
@@ -195,20 +198,18 @@ async fn run_worker(resolver: TokioResolver, config: TestConfig, seed: u64) -> (
 }
 
 async fn lookup(resolver: &TokioResolver, query: &Query) -> Result<()> {
-    let lookup = resolver
-        .lookup(query.name.clone(), query.record_type)
-        .await?;
-
-    ensure!(
-        lookup
-            .answers()
-            .iter()
-            .any(|r| r.record_type() == query.record_type),
-        "Response has no {} record",
-        query.record_type
-    );
-
-    Ok(())
+    match resolver.lookup(query.name.clone(), query.record_type).await {
+        Ok(_) => Ok(()),
+        Err(NetError::Dns(DnsError::NoRecordsFound(no_records)))
+            if matches!(
+                no_records.response_code,
+                ResponseCode::NoError | ResponseCode::NXDomain
+            ) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn build_resolver(server: Option<SocketAddr>) -> Result<TokioResolver> {
@@ -239,9 +240,7 @@ fn build_resolver(server: Option<SocketAddr>) -> Result<TokioResolver> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hickory_resolver::proto::op::{Message, ResponseCode};
-    use hickory_resolver::proto::rr::rdata::TXT;
-    use hickory_resolver::proto::rr::{RData, Record};
+    use hickory_resolver::proto::op::Message;
 
     #[test]
     fn parses_query() {
@@ -258,23 +257,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn succeeds_if_all_lookups_return_records() {
-        run_with_config(test_config(&["TXT:example.com"]).await, 0)
-            .await
-            .unwrap();
+    async fn answers_without_records_are_successful() {
+        for code in [ResponseCode::NoError, ResponseCode::NXDomain] {
+            run_with_config(test_config(code).await, 0).await.unwrap();
+        }
     }
 
     #[tokio::test]
-    async fn fails_if_a_lookup_returns_no_records() {
-        let error = run_with_config(test_config(&["SRV:example.com"]).await, 0)
+    async fn servfail_is_a_failure() {
+        let error = run_with_config(test_config(ResponseCode::ServFail).await, 0)
             .await
             .unwrap_err();
 
         assert_eq!(error.to_string(), "1 of 1 DNS lookups failed");
     }
 
-    /// Config for a single lookup against a server that only has TXT records.
-    async fn test_config(queries: &[&str]) -> TestConfig {
+    /// Config for a single lookup against a server that answers with `code` and no records.
+    async fn test_config(code: ResponseCode) -> TestConfig {
         let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let server = socket.local_addr().unwrap();
 
@@ -284,21 +283,10 @@ mod tests {
             loop {
                 let (len, from) = socket.recv_from(&mut buf).await.unwrap();
                 let request = Message::from_vec(&buf[..len]).unwrap();
-                let query = request.queries[0].clone();
-                let is_txt = query.query_type() == RecordType::TXT;
 
                 let mut response = Message::response(request.metadata.id, request.metadata.op_code);
-                response.add_query(query.clone());
-
-                if is_txt {
-                    response.add_answer(Record::from_rdata(
-                        query.name().clone(),
-                        1,
-                        RData::TXT(TXT::try_from("hello".to_owned()).unwrap()),
-                    ));
-                } else {
-                    response.metadata.response_code = ResponseCode::NXDomain;
-                }
+                response.add_query(request.queries[0].clone());
+                response.metadata.response_code = code;
 
                 socket
                     .send_to(&response.to_vec().unwrap(), from)
@@ -308,7 +296,7 @@ mod tests {
         });
 
         TestConfig {
-            queries: queries.iter().map(|q| q.parse().unwrap()).collect(),
+            queries: vec!["SRV:example.com".parse().unwrap()],
             server: Some(server),
             concurrent: 1,
             duration: Duration::from_millis(50),

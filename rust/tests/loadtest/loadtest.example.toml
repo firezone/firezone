@@ -53,10 +53,10 @@ max_echo_interval_secs = 10
 
 # DNS lookup testing
 #
-# Every lookup must return at least one record of the requested type.
+# Every lookup must be answered. The records don't need to exist: NXDOMAIN is a valid answer.
 [dns]
-# Records to look up (TYPE:NAME). Clients cache answers with a TTL of 5s or more, so
-# use records with a shorter TTL to have every query go through the tunnel.
+# Records to look up (TYPE:NAME). Clients cache existing records with a TTL of 5s or more,
+# so not every query for those goes through the tunnel.
 queries = [
     "SRV:_imaps._tcp.gmail.com",
     "TXT:example.com",
