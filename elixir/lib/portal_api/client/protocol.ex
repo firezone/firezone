@@ -63,6 +63,9 @@ defmodule PortalAPI.Client.Protocol do
 
   @max_ice_candidate_gateways 64
 
+  # A request names resources most preferred first, so the ones past this limit are ignored.
+  @max_requested_resources 1_024
+
   @client_device_ref_salt "client_device_authorization_ref"
   @client_device_ref_max_age_seconds 60
 
@@ -1167,17 +1170,6 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  defp fetch_connectable_device_pool(cache, resource_id) do
-    rid_bytes = Ecto.UUID.dump!(resource_id)
-
-    case Enum.find(cache.connectable_resources, &(&1.id == rid_bytes)) do
-      %Cache.Cacheable.Resource{type: :device_pool} = pool -> {:ok, pool}
-      _ -> {:error, :not_found}
-    end
-  rescue
-    ArgumentError -> {:error, :not_found}
-  end
-
   # Only a pool that names its members reaches the v2 protocol, and the cache holds those
   # members, so the address is answered without a query.
   defp authorize_pool_target(%Cache.Cacheable.Resource{id: rid_bytes}, cache, target) do
@@ -1426,14 +1418,16 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   defp parse_resource_ids(resource_ids) do
-    Enum.reduce_while(resource_ids, {:ok, []}, fn resource_id, {:ok, acc} ->
+    resource_ids
+    |> Enum.take(@max_requested_resources)
+    |> Enum.reduce_while({:ok, []}, fn resource_id, {:ok, acc} ->
       case Ecto.UUID.cast(resource_id) do
         {:ok, resource_id} -> {:cont, {:ok, [resource_id | acc]}}
         :error -> {:halt, :error}
       end
     end)
     |> case do
-      {:ok, resource_ids} -> {:ok, Enum.reverse(resource_ids)}
+      {:ok, resource_ids} -> {:ok, resource_ids |> Enum.reverse() |> Enum.uniq()}
       :error -> :error
     end
   end
@@ -1556,8 +1550,14 @@ defmodule PortalAPI.Client.Protocol do
   # Walks the pools connlib named, in its order, and grants the first the client may use
   # that holds the target.
   defp pick_device_pool(resource_ids, target, socket) do
+    pools =
+      for %Cache.Cacheable.Resource{type: :device_pool, id: id} = pool <-
+            socket.assigns.cache.connectable_resources,
+          into: %{},
+          do: {Ecto.UUID.load!(id), pool}
+
     Enum.find_value(resource_ids, {:error, :forbidden}, fn resource_id ->
-      with {:ok, pool} <- fetch_connectable_device_pool(socket.assigns.cache, resource_id),
+      with {:ok, pool} <- Map.fetch(pools, resource_id),
            true <-
              Portal.Resource.DeviceMembershipCriteria.member?(
                pool.device_membership_criteria,
