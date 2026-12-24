@@ -70,7 +70,7 @@ async fn start(dir: &Path) -> (SocketAddr, Arc<CertResolver>) {
 
     tokio::spawn(serve(
         listener,
-        resolver.acceptor(),
+        resolver.acceptor().unwrap(),
         router(Arc::new(ingest)),
     ));
 
