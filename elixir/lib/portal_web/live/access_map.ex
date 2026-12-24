@@ -63,7 +63,6 @@ defmodule PortalWeb.AccessMap do
         <:title>Access map</:title>
         <:description>
           Which groups can reach which resources, through which site and gateway.
-          Hover a box to trace its path, click it to see everything connected to it.
         </:description>
       </Page.page_header>
 
