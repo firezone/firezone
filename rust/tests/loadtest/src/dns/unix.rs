@@ -1,80 +1,69 @@
 use anyhow::{Context as _, Result, ensure};
-use hickory_resolver::TokioResolver;
-use hickory_resolver::config::{NameServerConfig, ResolveHosts, ResolverConfig};
+use futures::StreamExt as _;
+use hickory_resolver::net::DnsHandle as _;
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
-use hickory_resolver::net::{DnsError, NetError};
-use hickory_resolver::proto::op::ResponseCode;
+use hickory_resolver::net::udp::UdpClientStream;
+use hickory_resolver::proto::op::{DnsRequestOptions, Query, ResponseCode};
 use hickory_resolver::proto::rr::{Name, RecordType};
 use hickory_resolver::system_conf::read_system_conf;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom as _;
-use std::net::IpAddr;
+use std::net::SocketAddr;
 
-/// Queries the system's DNS servers.
-///
-/// Each server has its own resolver because a single one would hide a broken server by falling back to the others.
+/// Queries the system's DNS servers over UDP.
 #[derive(Clone)]
 pub struct Resolver {
-    servers: Vec<(IpAddr, TokioResolver)>,
+    servers: Vec<SocketAddr>,
 }
 
 impl Resolver {
     pub fn from_system() -> Result<Self> {
         let (config, _) = read_system_conf().context("Failed to read system DNS config")?;
+        let servers = config
+            .name_servers()
+            .iter()
+            .map(|server| SocketAddr::new(server.ip, 53))
+            .collect::<Vec<_>>();
 
-        Self::new(config.name_servers().to_vec())
-    }
-
-    fn new(servers: Vec<NameServerConfig>) -> Result<Self> {
         ensure!(!servers.is_empty(), "No DNS servers configured");
-
-        let servers = servers
-            .into_iter()
-            .map(|server| {
-                let ip = server.ip;
-                let mut builder = TokioResolver::builder_with_config(
-                    ResolverConfig::from_parts(None, vec![], vec![server]),
-                    TokioRuntimeProvider::default(),
-                );
-
-                let options = builder.options_mut();
-                options.cache_size = 0;
-                options.use_hosts_file = ResolveHosts::Never;
-                options.attempts = 0; // A retry would hide a lost response.
-
-                let resolver = builder.build().context("Failed to build DNS resolver")?;
-
-                Ok((ip, resolver))
-            })
-            .collect::<Result<_>>()?;
 
         Ok(Self { servers })
     }
 
-    /// Sends a query to a random server.
+    /// Sends a single query to a random server.
+    ///
+    /// Neither retries nor falls back to another server because that would hide a lost response.
     pub async fn lookup(
         &self,
         domain: Name,
         record_type: RecordType,
         rng: &mut StdRng,
     ) -> Result<()> {
-        let (server, resolver) = self
+        let server = *self
             .servers
             .choose(rng)
             .expect("should have at least one server");
 
-        match resolver.lookup(domain, record_type).await {
-            Ok(_) => Ok(()),
-            Err(NetError::Dns(DnsError::NoRecordsFound(no_records)))
-                if matches!(
-                    no_records.response_code,
-                    ResponseCode::NoError | ResponseCode::NXDomain
-                ) =>
-            {
-                Ok(())
-            }
-            Err(e) => Err(e).with_context(|| format!("Query to {server} failed")),
-        }
+        let response = UdpClientStream::builder(server, TokioRuntimeProvider::default())
+            .with_max_retries(1) // Includes the first attempt.
+            .exchange()
+            .lookup(
+                Query::query(domain, record_type),
+                DnsRequestOptions::default(),
+            )
+            .next()
+            .await
+            .with_context(|| format!("No response from {server}"))?
+            .with_context(|| format!("Query to {server} failed"))?;
+
+        let code = response.response_code;
+
+        ensure!(
+            matches!(code, ResponseCode::NoError | ResponseCode::NXDomain),
+            "{server} answered with {code}"
+        );
+
+        Ok(())
     }
 }
 
@@ -115,18 +104,14 @@ mod tests {
                 .unwrap();
         });
 
-        let mut server = NameServerConfig::udp_and_tcp(addr.ip());
-        for connection in &mut server.connections {
-            connection.port = addr.port();
+        Resolver {
+            servers: vec![addr],
         }
-
-        Resolver::new(vec![server])
-            .unwrap()
-            .lookup(
-                "example.com.".parse().unwrap(),
-                RecordType::SRV,
-                &mut StdRng::seed_from_u64(0),
-            )
-            .await
+        .lookup(
+            "example.com.".parse().unwrap(),
+            RecordType::SRV,
+            &mut StdRng::seed_from_u64(0),
+        )
+        .await
     }
 }
