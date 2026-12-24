@@ -8342,6 +8342,41 @@ defmodule PortalAPI.Client.ChannelTest do
       assert_push "client_device_access_denied", %{ipv4: ^own_ip, reason: :forbidden}
     end
 
+    test "ignores the pools named past the limit", %{
+      client: client,
+      subject: subject,
+      target_client: target_client,
+      target_subject: target_subject,
+      pool_resource: pool_resource
+    } do
+      initiating_socket = join_channel(client, subject, channel: PortalAPI.Client.V3.Channel)
+      assert_push "init", _
+
+      join_channel(target_client, target_subject)
+      assert_push "init", _
+
+      target_ip = Portal.Types.INET.to_string(target_client.ipv4)
+      pool_id = pool_resource.id
+      unknown_id = Ecto.UUID.generate()
+
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => List.duplicate(unknown_id, 1_024) ++ [pool_id],
+        "ipv4" => target_ip
+      })
+
+      assert_push "client_device_access_denied", %{ipv4: ^target_ip, reason: :forbidden}
+
+      push(initiating_socket, "request_access", %{
+        "resource_ids" => List.duplicate(unknown_id, 1_023) ++ [pool_id, pool_id],
+        "ipv4" => target_ip
+      })
+
+      assert_push "client_device_access_authorized", %{
+        resource_id: ^pool_id,
+        ice_role: :controlling
+      }
+    end
+
     test "denies malformed requests", %{
       client: client,
       subject: subject,
