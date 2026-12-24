@@ -358,6 +358,18 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       assert_receive {:EXIT, _pid, :shutdown}
     end
 
+    test "when its token is deleted before the join", %{token: token} do
+      Process.flag(:trap_exit, true)
+      {:ok, socket} = connect_gateway(token)
+      Repo.delete!(token)
+
+      catch_exit(subscribe_and_join(socket, PortalAPI.Device.V7.Channel, "device"))
+
+      assert_push "disconnect", %{reason: "token_expired"}
+      assert_receive :socket_drain
+      refute_push "init", _
+    end
+
     test "when its account is disabled", %{account: account, token: token} do
       Process.flag(:trap_exit, true)
       socket = join_gateway(token)
