@@ -1196,6 +1196,31 @@ defmodule PortalWeb.SignUpTest do
       end
     end
 
+    test "the sign-up buttons stay disabled until the widget has a token", %{conn: conn} do
+      stub_turnstile(:refuse)
+      {:ok, lv, _html} = live(conn, ~p"/sign_up")
+
+      buttons = [
+        "#google-sign-up button",
+        "#github-sign-up button",
+        "#email-sign-up-toggle",
+        "#email-link-form button"
+      ]
+
+      assert has_element?(lv, "[data-turnstile-status=verifying]", "Verifying your browser")
+      for button <- buttons, do: assert(has_element?(lv, "#{button}[disabled]"))
+
+      render_hook(lv, "turnstile_ready", %{ready: true})
+      for button <- buttons, do: refute(has_element?(lv, "#{button}[disabled]"))
+
+      submit_email_form(lv, %{"cf-turnstile-response" => "bad-token"})
+      for button <- buttons, do: assert(has_element?(lv, "#{button}[disabled]"))
+
+      render_hook(lv, "turnstile_ready", %{ready: true})
+      render_hook(lv, "turnstile_ready", %{ready: false})
+      for button <- buttons, do: assert(has_element?(lv, "#{button}[disabled]"))
+    end
+
     test "the widget hides a script-blocked message until the hook shows it", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/sign_up")
 
@@ -1220,8 +1245,9 @@ defmodule PortalWeb.SignUpTest do
     test "no widget renders when no keys are configured", %{conn: conn} do
       Portal.Config.put_env_override(:portal, Portal.Turnstile, site_key: nil, secret_key: nil)
 
-      {:ok, _lv, html} = live(conn, ~p"/sign_up")
+      {:ok, lv, html} = live(conn, ~p"/sign_up")
       refute html =~ "turnstile"
+      refute has_element?(lv, "button[disabled]")
     end
 
     test "no widget renders when only the site key is configured", %{conn: conn} do

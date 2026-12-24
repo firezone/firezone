@@ -6,12 +6,14 @@
 
 mod dropped_packets;
 mod flow_handshakes;
+mod memory_sampler;
 mod packet_count;
 
 pub use dropped_packets::{
     Direction, DropReason, DroppedPacket, DroppedPackets, Interface, Transport,
 };
 pub use flow_handshakes::FlowHandshakes;
+pub use memory_sampler::MemorySampler;
 pub use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, UpDownCounter};
 pub use packet_count::{IpVersion, TunPacketCounts, UdpPacketCounts};
 
@@ -382,7 +384,7 @@ pub fn metrics_export_duration() -> Histogram<f64> {
 /// That is the resident set on Linux and Android, the physical footprint on Apple platforms and the private bytes on Windows.
 ///
 /// The semantic conventions define `process.memory.usage` as an up-down counter, hence the different name.
-pub fn process_memory_usage() -> Histogram<u64> {
+fn process_memory_usage() -> Histogram<u64> {
     connlib_meter()
         .u64_histogram("connlib.process.memory.usage")
         .with_description("The amount of memory in use.")

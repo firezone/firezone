@@ -35,8 +35,8 @@
       type: .dns
     )
 
-    @Test("signing in starts the tunnel with the token")
-    func signingInStartsTheTunnelWithTheToken() async throws {
+    @Test("signing in saves the token and starts the tunnel without it")
+    func signingInSavesTheTokenAndStartsTheTunnel() async throws {
       let app = try await signedOut()
 
       try await app.store.signIn(
@@ -44,8 +44,40 @@
 
       let start = try #require(app.tunnel.starts.last)
       #expect(start["authentication"] as? String == "tokenAndCertificate")
-      #expect(start["token"] as? String == Self.token)
+      #expect(start["token"] == nil)
+      #expect(try savedToken(app.tunnel)?.description == Self.token)
       try await waitUntil { app.store.vpnStatus == .connected }
+    }
+
+    @Test("connect on start starts the tunnel without a token of a signed-in user")
+    func connectOnStartStartsTheTunnelWithoutAToken() async throws {
+      // Set before the mock, which copies it into the VPN profile the store loads on start.
+      let configuration = Configuration(userDefaults: UserDefaults.makeTestDefaults())
+      configuration.connectOnStart = true
+      let store = Store.mock(scenario: .named("welcome"), configuration: configuration)
+
+      await store.start()
+
+      let tunnel = try #require(try store.manager().session() as? MockTunnelSession)
+      let start = try #require(tunnel.starts.last)
+      #expect(start["token"] == nil)
+      #expect(try savedToken(tunnel) == nil)
+      #expect(tunnel.status == .connected)
+    }
+
+    @Test("a token the keychain refuses fails the sign-in without starting the tunnel")
+    func aTokenTheKeychainRefusesFailsTheSignIn() async throws {
+      let app = try await signedOut()
+      app.tunnel.keychain.failAdding(with: errSecNotAvailable)
+      let startsBefore = app.tunnel.starts.count
+
+      await #expect(throws: Token.SaveError.self) {
+        try await app.store.signIn(
+          token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      }
+
+      #expect(app.tunnel.starts.count == startsBefore)
+      #expect(app.store.configuration.signedInWith == nil)
     }
 
     @Test(
@@ -60,9 +92,7 @@
 
       try await app.store.signIn(token: Self.token, signInSettings: captured)
 
-      let start = try #require(app.tunnel.starts.last)
-      let settingsData = try #require(start["signInSettings"] as? Data)
-      #expect(try PropertyListDecoder().decode(SignInSettings.self, from: settingsData) == captured)
+      #expect(try savedToken(app.tunnel)?.signInSettings == captured)
       #expect(configuration.signedInWith == captured)
       #expect(configuration.signInSettings.apiURL == "wss://next.example.com")
       #expect(
@@ -114,6 +144,37 @@
       try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
     }
 
+    @Test("a VPN configuration that is removed while running can be installed again")
+    func aRemovedConfigurationCanBeInstalledAgain() async throws {
+      let app = try await signedOut()
+
+      app.tunnel.removeConfiguration()
+      try await waitUntil { app.store.vpnConfigurationManager == nil }
+
+      // The mock keeps reporting `.invalid` here, like a configuration macOS is still
+      // registering.
+      try await app.store.installVPNConfiguration()
+      #expect(app.store.vpnConfigurationManager != nil)
+
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await waitUntil { app.store.vpnStatus == .connected }
+    }
+
+    @Test(
+      "launching only asks for notifications once setup is complete and they are undecided",
+      arguments: [
+        ("grant-vpn", false), ("grant-notifications", false),
+        ("skipped-notifications", true), ("welcome", false),
+      ])
+    func launchAsksForNotifications(scenario: String, asks: Bool) async throws {
+      let store = Store.mock(scenario: .named(scenario))
+      await store.start()
+
+      let notifications = try #require(store.sessionNotification as? MockSessionNotification)
+      #expect(notifications.askedForPermission == asks)
+    }
+
     @Test("enabling the Internet Resource reaches the tunnel")
     func enablingTheInternetResourceReachesTheTunnel() async throws {
       let app = try await signedOut()
@@ -131,6 +192,24 @@
           return false
         }
       }
+    }
+
+    @Test("quitting stops the user's tunnel but not one on the machine token")
+    func quittingLeavesTheMachinesTunnelUp() async throws {
+      let app = try await signedOut()
+      app.tunnel.usesMachineToken = true
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await waitUntil { app.store.usesMachineToken }
+
+      app.store.stopOnTermination()
+      #expect(app.tunnel.status == .connected)
+
+      app.tunnel.usesMachineToken = false
+      try await waitUntil { !app.store.usesMachineToken }
+
+      app.store.stopOnTermination()
+      #expect(app.tunnel.status == .disconnected)
     }
 
     @Test("a new log filter reaches the tunnel")
@@ -183,7 +262,7 @@
         token: Self.token, signInSettings: app.store.configuration.signInSettings)
       try await waitUntil { app.store.resourceList.asArray() == [Self.engineeringWiki] }
 
-      app.tunnel.disconnect(with: ConnlibError.disconnected("the portal hung up"))
+      app.tunnel.disconnect(with: Connlib.Error.disconnected("the portal hung up"))
 
       try await waitUntil {
         app.notifications.shown.contains(.disconnected("the portal hung up", requiresSignIn: false))
@@ -199,7 +278,7 @@
         token: Self.token, signInSettings: app.store.configuration.signInSettings)
       try await waitUntil { app.store.vpnStatus == .connected }
 
-      app.tunnel.disconnect(with: ConnlibError.sessionExpired("your session expired"))
+      app.tunnel.disconnect(with: Connlib.Error.sessionExpired("your session expired"))
 
       try await waitUntil {
         app.notifications.shown.contains(
@@ -211,7 +290,7 @@
     @Test("a tunnel that fails to come up reports the failure")
     func aTunnelThatFailsToComeUpReportsTheFailure() async throws {
       let app = try await signedOut()
-      app.tunnel.startFailure = ConnlibError.disconnected("connlib failed to start")
+      app.tunnel.startFailure = Connlib.Error.disconnected("connlib failed to start")
 
       try await app.store.signIn(
         token: Self.token, signInSettings: app.store.configuration.signInSettings)
@@ -221,6 +300,38 @@
           .disconnected("connlib failed to start", requiresSignIn: false))
       }
       #expect(app.store.vpnStatus == .disconnected)
+    }
+
+    @Test("a sign-in that macOS fails to start says so")
+    func aSignInMacOSFailsToStartSaysSo() async throws {
+      let app = try await signedOut()
+      app.tunnel.startFailure = NSError(domain: NEVPNConnectionErrorDomain, code: 12)
+
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+
+      try await waitUntil {
+        if case .disconnected(_, requiresSignIn: false) = app.notifications.shown.last {
+          return true
+        }
+        return false
+      }
+    }
+
+    @Test("losing the network shows nothing")
+    func losingTheNetworkShowsNothing() async throws {
+      let app = try await signedOut()
+      try await app.store.signIn(
+        token: Self.token, signInSettings: app.store.configuration.signInSettings)
+      try await waitUntil { app.store.vpnStatus == .connected }
+
+      app.tunnel.disconnect(
+        with: NSError(
+          domain: NEVPNConnectionErrorDomain,
+          code: NEVPNConnectionError.noNetworkAvailable.rawValue))
+
+      try await waitUntil { app.store.vpnStatus == .disconnected }
+      #expect(app.notifications.shown.isEmpty)
     }
 
     @Test("a disconnect connlib did not word shows nothing")
@@ -250,8 +361,13 @@
         return false
       }
       #expect(toldTheTunnel)
+      #expect(try savedToken(app.tunnel) == nil)
       try await waitUntil { app.store.vpnStatus == .disconnected }
       #expect(app.notifications.shown.isEmpty)
+    }
+
+    private func savedToken(_ tunnel: MockTunnelSession) throws -> Token? {
+      try Token.load(from: tunnel.tokenLocation)
     }
 
     private struct App {

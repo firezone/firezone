@@ -23,7 +23,9 @@ defmodule Portal.Queue do
     * `:on_flush` — `fn entries -> non_neg_integer() end` invoked from the
       Queue process with `{attrs, metadata}` entries. The callback owns the
       domain-specific insert/recovery behavior and returns the number of rows
-      inserted.
+      inserted. If it raises a data or integrity error, it runs again on each
+      half of the batch, older entries first, until the rejected entries fail
+      alone. So it must not send messages before a write that can raise.
 
   ## Optional options
 
@@ -239,12 +241,19 @@ defmodule Portal.Queue do
     |> normalize_flush_result(entries, config)
   rescue
     error ->
-      Logger.error(
-        "Queue #{config.label} on_flush crashed (#{length(entries)} entries): " <>
-          Exception.message(error)
-      )
+      if entry_error?(error) and length(entries) > 1 do
+        # The buffer is newest first, and a flush callback can depend on older entries
+        # being written before newer ones.
+        {newer, older} = Enum.split(entries, div(length(entries), 2))
+        run_on_flush(older, config) + run_on_flush(newer, config)
+      else
+        Logger.error(
+          "Queue #{config.label} on_flush crashed (#{length(entries)} entries): " <>
+            Exception.message(error)
+        )
 
-      0
+        0
+      end
   catch
     kind, reason ->
       Logger.error(
@@ -254,6 +263,13 @@ defmodule Portal.Queue do
 
       0
   end
+
+  # A data or integrity error comes from an entry. Other errors (timeouts, lock failures) are
+  # not retried, because they would hit every part of the batch.
+  defp entry_error?(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2), _::binary>>}}),
+    do: class in ["22", "23"]
+
+  defp entry_error?(_error), do: false
 
   defp normalize_flush_result(count, _entries, _config) when is_integer(count), do: count
 

@@ -236,17 +236,12 @@ pub(crate) enum RejectionResponse {
     Unreachable,
 }
 
-// TODO: Remove with classic ICE, together with `KnownLoss`: every trace is then exact.
+// TODO: Remove with classic ICE: every trace is then exact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TraceRequirement {
     Exact,
-    ExactOrLoss(KnownLoss),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KnownLoss {
-    ConnectionReset,
-    WireGuardRekey,
+    /// The connection may have been reset, which loses packets.
+    ExactOrLoss,
 }
 
 #[derive(Debug, Clone)]

@@ -39,11 +39,7 @@ struct FirezoneCLI: AsyncParsableCommand {
   }
 
   static var versionString: String {
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-      ?? "unknown"
-    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-    return "\(version) (\(build))"
+    "\(BundleHelper.version) (\(BundleHelper.buildNumber))"
   }
 }
 
@@ -82,7 +78,7 @@ enum VPNProfile {
   @MainActor
   static func session(
     for vpnManager: VPNConfigurationManager
-  ) throws -> any TunnelSessionProtocol {
+  ) throws -> any TunnelProviderSession {
     guard let session = vpnManager.session() else {
       throw CLIError("Failed to get VPN session")
     }
@@ -95,7 +91,7 @@ enum VPNProfile {
   /// An empty hash never matches the snapshot's, so the provider always sends the whole
   /// thing rather than reporting it unchanged.
   @MainActor
-  static func state(from session: any TunnelSessionProtocol) async -> ConnlibState? {
+  static func state(from session: any TunnelProviderSession) async -> Connlib.State? {
     do {
       return try await IPCClient.pollUpdates(session: session, currentHash: Data()).state
     } catch {

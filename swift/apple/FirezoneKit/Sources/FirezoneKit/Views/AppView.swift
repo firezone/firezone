@@ -32,16 +32,26 @@ public struct AppView: View {
         .receive(on: DispatchQueue.main)
         // Prevents flurry of windows from opening
         .debounce(for: .seconds(0.3), scheduler: DispatchQueue.main)
+        // The store also publishes a status that stays the same
+        .removeDuplicates { $0 == $1 }
         .sink(receiveValue: { vpnStatus, systemExtensionStatus in
-          // Open window in case permissions are revoked
-          if vpnStatus == .invalid || systemExtensionStatus?.isUsable != true {
+          // Open window in case permissions are revoked. An extension that is still being
+          // checked or replaced needs nothing from the user.
+          if vpnStatus == .invalid || systemExtensionStatus == .needsInstall {
+            isSetupIncomplete = true
             WindowDefinition.main.openWindow()
+            return
           }
 
-          // Close window for day to day use
-          if vpnStatus != .invalid && systemExtensionStatus?.isUsable == true
-            && launchedBefore(userDefaults: store.userDefaults)
-          {
+          guard vpnStatus != nil, systemExtensionStatus?.isUsable == true else { return }
+
+          let isFirstLaunch = !launchedBefore(userDefaults: store.userDefaults)
+          if isSetupIncomplete || isFirstLaunch {
+            // Shows where to sign in. On the first launch, an MDM profile may have done the setup.
+            isSetupIncomplete = false
+            WindowDefinition.main.openWindow()
+          } else {
+            // Close window for day to day use
             WindowDefinition.main.window()?.close()
           }
         })
@@ -86,6 +96,17 @@ public struct AppView: View {
 
       return bool
     }
+
+    // Whether something was missing when the statuses last changed.
+    private static var isSetupIncomplete = false
+
+    // Outlasts `needsSetup` for a moment, so that the last step is seen to be done.
+    @State private var showsSetup = false
+
+    private var needsSetup: Bool {
+      store.systemExtensionStatus == .needsInstall
+        || (store.vpnStatus == .invalid && store.vpnConfigurationManager == nil)
+    }
   #endif
 
   public init() {}
@@ -114,18 +135,35 @@ public struct AppView: View {
         }
       }
     #elseif os(macOS)
-      switch (store.systemExtensionStatus, store.vpnStatus) {
-      case (nil, nil):
-        VStack {
-          ProgressView()
-          Text("Getting things ready... this should only take a few seconds.")
+      ZStack {
+        if store.systemExtensionStatus == nil && store.vpnStatus == nil {
+          VStack {
+            ProgressView()
+            Text("Getting things ready... this should only take a few seconds.")
+          }
+        } else {
+          let isSettingUp = needsSetup || showsSetup
+
+          HStack(spacing: 0) {
+            SidePanel(message: isSettingUp ? "Let's get your Mac ready." : "You're all set.")
+            // Overlaps the two screens while one fades into the other.
+            ZStack {
+              if isSettingUp {
+                SetupView()
+              } else {
+                FirstTimeView()
+              }
+            }
+          }
         }
-      case (.needsInstall, _):
-        GrantVPNView()
-      case (_, .invalid) where store.vpnConfigurationManager == nil:
-        GrantVPNView()
-      default:
-        FirstTimeView()
+      }
+      .task(id: needsSetup) {
+        if needsSetup {
+          showsSetup = true
+        } else {
+          try? await Task.sleep(for: .seconds(1.5))
+          withAnimation { showsSetup = needsSetup }
+        }
       }
     #endif
   }

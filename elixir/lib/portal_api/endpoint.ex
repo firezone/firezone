@@ -79,6 +79,15 @@ defmodule PortalAPI.Endpoint do
     ],
     longpoll: false
 
+  socket "/gateway/v5", PortalAPI.Gateway.V5.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
+
   # Client sockets take `:uri` so device trust can tell a connect on the
   # mutual-TLS origin from one on the plain API origin.
   socket "/client", PortalAPI.Client.Socket,
@@ -134,7 +143,16 @@ defmodule PortalAPI.Endpoint do
     ],
     longpoll: false
 
-  socket "/device/v6", PortalAPI.Device.V6.Socket,
+  socket "/client/v6", PortalAPI.Client.V6.Socket,
+    websocket: [
+      check_origin: :conn,
+      connect_info: [:trace_context_headers, :user_agent, :peer_data, :x_headers, :uri],
+      error_handler: {PortalAPI.Sockets, :handle_error, []},
+      timeout: @plain_socket_timeout
+    ],
+    longpoll: false
+
+  socket "/device/v7", PortalAPI.Device.V7.Socket,
     websocket: [
       check_origin: :conn,
       serializer: @serializer,

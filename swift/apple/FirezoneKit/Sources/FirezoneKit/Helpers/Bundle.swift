@@ -41,7 +41,24 @@ public enum BundleHelper {
     gitSha.flatMap { URL(string: "https://github.com/firezone/firezone/commit/\($0)") }
   }
 
-  static var version: String {
+  /// Whether an update replaced this process's bundle on disk with another build.
+  ///
+  /// An installer may be writing the file, so one that can't be read is no update.
+  public static func isReplaced() -> Bool {
+    let infoPlist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+    guard let data = try? Data(contentsOf: infoPlist),
+      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
+      let installed = (plist as? [String: Any])?["CFBundleVersion"] as? String
+    else { return false }
+
+    return installed != Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+  }
+
+  public static var buildNumber: String {
+    Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+  }
+
+  public static var version: String {
     if MockRun.isActive { return "1.0.0" }
 
     return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"

@@ -12,6 +12,8 @@ defmodule Portal.Config.Azure do
   with an empty value are left out, so they fall back like a missing key.
 
   Endpoints are tried in order, so a replica can serve when the primary cannot.
+  App Configuration replicates the references but not the secrets they point to,
+  so `fetch_standby_settings!/4` reads those from a copy of the Key Vault.
   """
 
   @app_configuration_resource "https://azconfig.io"
@@ -34,6 +36,25 @@ defmodule Portal.Config.Azure do
   @spec fetch_settings!([String.t()], String.t() | nil, http_get()) ::
           %{String.t() => setting()}
   def fetch_settings!([_ | _] = endpoints, client_id, http_get \\ &http_get/2) do
+    fetch!(endpoints, client_id, http_get, & &1)
+  end
+
+  @doc """
+  Like `fetch_settings!/3`, but reads every referenced secret from the Key Vault
+  at `vault_url`, which holds the secrets under the same names.
+  """
+  @spec fetch_standby_settings!([String.t()], String.t() | nil, String.t(), http_get()) ::
+          %{String.t() => setting()}
+  def fetch_standby_settings!(
+        [_ | _] = endpoints,
+        client_id,
+        vault_url,
+        http_get \\ &http_get/2
+      ) do
+    fetch!(endpoints, client_id, http_get, &standby_secret_uri(&1, vault_url))
+  end
+
+  defp fetch!(endpoints, client_id, http_get, locate_secret) do
     store_token = access_token!(@app_configuration_resource, client_id, http_get)
 
     items =
@@ -46,7 +67,8 @@ defmodule Portal.Config.Azure do
         do: access_token!(@key_vault_resource, client_id, http_get)
 
     Map.new(items, fn item ->
-      {item["key"], %{value: resolve_value!(item, vault_token, http_get), mode: mode(item)}}
+      value = resolve_value!(item, vault_token, http_get, locate_secret)
+      {item["key"], %{value: value, mode: mode(item)}}
     end)
   end
 
@@ -121,10 +143,10 @@ defmodule Portal.Config.Azure do
     end
   end
 
-  defp resolve_value!(item, vault_token, http_get) do
+  defp resolve_value!(item, vault_token, http_get, locate_secret) do
     if key_vault_reference?(item) do
       %{"uri" => uri} = JSON.decode!(item["value"])
-      secret_uri = validate_secret_uri!(item["key"], uri)
+      secret_uri = validate_secret_uri!(item["key"], locate_secret.(uri))
       %{"value" => value} = get_json!(secret_uri, vault_token, http_get)
       value
     else
@@ -139,6 +161,18 @@ defmodule Portal.Config.Azure do
     do: String.starts_with?(content_type, @key_vault_reference_content_type)
 
   defp key_vault_reference?(_item), do: false
+
+  # The copy has its own version IDs, so only the secret's name carries over.
+  defp standby_secret_uri(uri, vault_url) do
+    case URI.parse(uri) do
+      %URI{path: "/secrets/" <> path} ->
+        [name | _version] = String.split(path, "/")
+        String.trim_trailing(vault_url, "/") <> "/secrets/" <> name
+
+      _other ->
+        uri
+    end
+  end
 
   # A Key Vault token is only ever sent to a Key Vault host.
   defp validate_secret_uri!(key, uri) do

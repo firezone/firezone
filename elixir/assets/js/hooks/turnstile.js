@@ -23,7 +23,8 @@ function loadScript() {
 
 // Renders one Turnstile widget and copies its token into every
 // `input[data-turnstile-token]` on the page. Tokens are single use, so the
-// server asks for a reset after it consumes one. When the script cannot load,
+// server asks for a reset after it consumes one. The server keeps the submit
+// buttons disabled until the hook reports a token. When the script cannot load,
 // or the widget cannot run, the hook shows the `[data-turnstile-error]` element.
 export const Turnstile = {
   mounted() {
@@ -31,6 +32,10 @@ export const Turnstile = {
     this.removed = false;
     this.target = this.el.querySelector("[data-turnstile-widget]");
     this.errorEl = this.el.querySelector("[data-turnstile-error]");
+    this.statusEl = this.el.querySelector("[data-turnstile-status]");
+    this.verifyingEl = this.el.querySelector("[data-turnstile-verifying]");
+    this.verifiedEl = this.el.querySelector("[data-turnstile-verified]");
+    this.fill("");
 
     this.handleEvent("turnstile:reset", () => {
       this.fill("");
@@ -49,12 +54,18 @@ export const Turnstile = {
           // The hidden inputs rendered by the server carry the token.
           "response-field": false,
           callback: (token) => this.fill(token),
+          "before-interactive-callback": () => this.showStatus("interactive"),
           "expired-callback": () => this.fill(""),
           "error-callback": () => this.fail(),
           "unsupported-callback": () => this.fail(),
         });
       })
       .catch(() => this.fail());
+  },
+
+  // The server forgets the state when the LiveView process restarts.
+  reconnected() {
+    this.pushReady();
   },
 
   destroyed() {
@@ -65,19 +76,34 @@ export const Turnstile = {
   },
 
   fill(token) {
-    if (token !== "") this.showError(false);
+    this.ready = token !== "";
+
+    // After a click, Cloudflare's widget shows its own success state.
+    if (!this.ready) this.showStatus("verifying");
+    else if (this.statusEl.dataset.turnstileStatus !== "interactive")
+      this.showStatus("verified");
 
     document
       .querySelectorAll("input[data-turnstile-token]")
       .forEach((input) => (input.value = token));
+
+    this.pushReady();
   },
 
   fail() {
     this.fill("");
-    this.showError(true);
+    this.showStatus("error");
   },
 
-  showError(visible) {
-    if (this.errorEl) this.errorEl.hidden = !visible;
+  showStatus(status) {
+    this.statusEl.dataset.turnstileStatus = status;
+    this.verifyingEl.hidden = status === "verified";
+    this.verifiedEl.hidden = status !== "verified";
+    this.errorEl.hidden = status !== "error";
+  },
+
+  pushReady() {
+    // With a callback, LiveView ignores a push that fails while disconnected.
+    this.pushEvent("turnstile_ready", { ready: this.ready }, () => {});
   },
 };

@@ -17,7 +17,7 @@ defmodule Portal.Ops.RegionTransfer.Billing do
   alias Portal.Billing.Stripe.APIClient
   alias __MODULE__.Database
 
-  @reason "Region transfer in progress"
+  @reason Portal.Account.region_transfer_reason()
   @closed_statuses ~w(canceled incomplete_expired)
   @unsupported_terms ~w(schedule pause_collection pending_update pending_invoice_item_interval billing_thresholds transfer_data on_behalf_of cancel_at)
 

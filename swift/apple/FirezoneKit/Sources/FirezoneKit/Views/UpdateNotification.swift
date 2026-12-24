@@ -44,11 +44,11 @@
     @Published private(set) var downloadURL: URL?
 
     init(
-      configuration: Configuration? = nil,
+      configuration: Configuration,
       userDefaults: UserDefaults,
       sessionNotification: SessionNotificationProtocol
     ) {
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration
       self.userDefaults = userDefaults
       self.sessionNotification = sessionNotification
 

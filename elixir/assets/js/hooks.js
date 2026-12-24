@@ -175,11 +175,14 @@ Hooks.OpenURL = {
   mounted() {
     this.pendingWindow = null;
 
-    // Google directory verification performs an API preflight before the URL is
-    // available. Reserve the window during the user gesture so browsers do not
-    // treat the eventual navigation as an unsolicited popup.
-    this.clickHandler = (event) => {
-      if (!event.target.closest?.("[data-open-url-reserve]")) return;
+    // Some URLs need an API call before they are available. Reserve the window
+    // during the user gesture so browsers do not treat the eventual navigation
+    // as an unsolicited popup. Forms reserve it on submit, which only fires once
+    // the browser's own validation passes.
+    this.reserveHandler = (event) => {
+      const target = event.target.closest?.("[data-open-url-reserve]");
+      const trigger = target instanceof HTMLFormElement ? "submit" : "click";
+      if (!target || event.type !== trigger) return;
 
       this.pendingWindow = window.open("about:blank", "_blank");
 
@@ -188,7 +191,8 @@ Hooks.OpenURL = {
       }
     };
 
-    this.el.addEventListener("click", this.clickHandler, { capture: true });
+    this.el.addEventListener("click", this.reserveHandler, { capture: true });
+    this.el.addEventListener("submit", this.reserveHandler, { capture: true });
 
     this.handleEvent("open_url", ({ url }) => {
       const pendingWindow = this.pendingWindow;
@@ -211,7 +215,12 @@ Hooks.OpenURL = {
   },
 
   destroyed() {
-    this.el.removeEventListener("click", this.clickHandler, { capture: true });
+    this.el.removeEventListener("click", this.reserveHandler, {
+      capture: true,
+    });
+    this.el.removeEventListener("submit", this.reserveHandler, {
+      capture: true,
+    });
 
     if (this.pendingWindow && !this.pendingWindow.closed) {
       this.pendingWindow.close();

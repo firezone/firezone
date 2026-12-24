@@ -80,7 +80,14 @@ extension FirezoneCLI {
     @MainActor
     private func startTunnel(
       overrides: ProviderOverrides
-    ) async throws -> (session: any TunnelSessionProtocol, signIn: SignInSettings) {
+    ) async throws -> (session: any TunnelProviderSession, signIn: SignInSettings) {
+      // The app registers this agent too, but the CLI can be used without ever opening the app.
+      do {
+        try await LaunchAgentManager.syncKeychainAgent()
+      } catch {
+        Log.warning("Could not register the keychain agent: \(error)")
+      }
+
       let factory = NETunnelProviderManagerFactory()
       let vpnManager: VPNConfigurationManager
       if let existing = try await VPNConfigurationManager.load(using: factory) {
@@ -103,13 +110,10 @@ extension FirezoneCLI {
         SignIn.pipedToken()
         ?? ProcessInfo.processInfo.environment["FIREZONE_TOKEN"].flatMap(Token.init)
 
-      if let supplied {
-        try IPCClient.start(
-          session: session,
-          token: supplied.description,
-          signInSettings: signIn,
-          identityReference: nil
-        )
+      if var supplied {
+        supplied.signInSettings = signIn
+        try supplied.save(to: .user)
+        try IPCClient.start(session: session, identityReference: nil)
       } else {
         try IPCClient.start(session: session)
       }

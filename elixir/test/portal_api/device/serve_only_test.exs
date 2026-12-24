@@ -110,7 +110,7 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       Repo.update!(Ecto.Changeset.change(account, is_disabled: true))
 
       assert {:shutdown, _} =
-               catch_exit(subscribe_and_join(socket, PortalAPI.Device.V6.Channel, "device"))
+               catch_exit(subscribe_and_join(socket, PortalAPI.Device.V7.Channel, "device"))
 
       assert_push "disconnect", %{reason: "token_expired"}
       refute_push "init", _
@@ -381,14 +381,14 @@ defmodule PortalAPI.Device.ServeOnlyTest do
       "proto_max" => "5"
     }
 
-    connect(PortalAPI.Device.V6.Socket, attrs,
+    connect(PortalAPI.Device.V7.Socket, attrs,
       connect_info: build_connect_info(token: encoded_token, user_agent: @user_agent)
     )
   end
 
   defp join_gateway(token) do
     {:ok, socket} = connect_gateway(token)
-    {:ok, _reply, socket} = subscribe_and_join(socket, PortalAPI.Device.V6.Channel, "device")
+    {:ok, _reply, socket} = subscribe_and_join(socket, PortalAPI.Device.V7.Channel, "device")
     socket
   end
 

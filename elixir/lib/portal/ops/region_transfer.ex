@@ -33,7 +33,7 @@ defmodule Portal.Ops.RegionTransfer do
   alias Portal.Mailer.Notifications
   require Logger
 
-  @disabled_reason "Region transfer in progress"
+  @disabled_reason Portal.Account.region_transfer_reason()
   @manifest "manifest.json"
   @billing "billing.json"
   @region_names %{us: "United States", eu: "European Union"}

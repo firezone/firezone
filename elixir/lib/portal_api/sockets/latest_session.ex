@@ -8,9 +8,12 @@ defmodule PortalAPI.Sockets.LatestSession do
   an older session. Entries whose non-nil token or device row no longer exists are
   returned as failed, separately per cause, so the caller can disconnect a
   deleted token's session without touching the device's other sessions.
+
+  Raises when the database rejects the write. That says nothing about the tokens or
+  the devices, so the queue drops what it cannot write and the durability timer of
+  each session makes the device reconnect.
   """
   alias __MODULE__.Database
-  require Logger
 
   @spec upsert_all([{map(), map()}]) ::
           {non_neg_integer(), [{map(), map()}], [{map(), map()}]}
@@ -37,13 +40,6 @@ defmodule PortalAPI.Sockets.LatestSession do
       Enum.filter(live, fn {attrs, _metadata} -> MapSet.member?(missing, attrs.device_id) end)
 
     {length(entries) - length(revoked) - length(device_failed), revoked, device_failed}
-  rescue
-    error ->
-      Logger.error("Failed to upsert latest sessions onto devices: " <> Exception.message(error))
-
-      # Returned as token-style failures so each entry's own session is
-      # disconnected to retry, without booting the device's other sessions.
-      {0, entries, []}
   end
 
   # Newest entry per device wins within a batch; rows are sorted so
@@ -233,8 +229,7 @@ defmodule PortalAPI.Sockets.LatestSession do
     # win a proposed firezone_id in between, so the bulk UPDATE can still hit
     # the unique index. Re-probing (which then sees the winner and strips the
     # loser) and retrying once resolves the collision at the entry level
-    # instead of failing every session in the batch; anything beyond that is
-    # left to the caller's batch-level rescue.
+    # without splitting the batch; anything beyond that is left to the queue.
     defp do_update_devices(rows, retries_left) do
       rows =
         rows
@@ -394,8 +389,8 @@ defmodule PortalAPI.Sockets.LatestSession do
     # when their connect actually adopted a new one, so in the steady state
     # this probe has nothing to check and issues no query. The
     # probe-then-update window is not atomic: a collision that appears in
-    # between still raises unique_violation, which the caller's rescue turns
-    # into failed entries that reconnect and retry.
+    # between still raises unique_violation, which the retry (which re-probes)
+    # resolves at the entry level.
     #
     # Attested devices never contend here: they carry no firezone_id and the
     # column is cleared for them, so only unattested merges reach this probe.
