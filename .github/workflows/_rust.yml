@@ -281,7 +281,7 @@ jobs:
           pattern: instructions-*
           path: ${{ runner.temp }}/instructions
           merge-multiple: true
-      - uses: bencherdev/bencher@v0.6.18
+      - uses: bencherdev/bencher@v0.6.20
       - name: Report to Bencher
         working-directory: ${{ runner.temp }}
         env:
