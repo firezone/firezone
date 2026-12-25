@@ -28,7 +28,7 @@ jobs:
             echo "PR title too long. Please keep it under 64 characters."
             exit 1
           fi
-      - uses: amannn/action-semantic-pull-request@v6.1.1
+      - uses: amannn/action-semantic-pull-request@v6.1.4
 
   version-check:
     runs-on: ubuntu-24.04
