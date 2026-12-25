@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use connlib_model::{ClientId, RelayId, ResourceId};
 use dns_types::{DoHUrl, DomainName};
 use ip_network::IpNetwork;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use std::ops::RangeInclusive;
@@ -83,17 +83,17 @@ pub struct DomainResponse {
     pub address: Vec<IpAddr>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct IceCredentials {
     pub username: String,
-    pub password: String,
+    pub password: SecretString,
 }
 
 impl From<IceCredentials> for snownet::Credentials {
     fn from(value: IceCredentials) -> Self {
         Self {
             username: value.username,
-            password: value.password,
+            password: value.password.expose_secret().to_owned(),
         }
     }
 }
@@ -211,7 +211,7 @@ pub struct UpstreamDoH {
 }
 
 /// A single relay
-#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Relay {
     /// STUN type of relay
@@ -221,7 +221,7 @@ pub enum Relay {
 }
 
 /// Represent a TURN relay
-#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Turn {
     pub id: RelayId,
     //// Expire time of the username/password in unix millisecond timestamp UTC
@@ -231,9 +231,8 @@ pub struct Turn {
     pub addr: SocketAddr,
     /// Username for the relay
     pub username: String,
-    // TODO: SecretString
     /// Password for the relay
-    pub password: String,
+    pub password: SecretString,
 }
 
 /// Stun kind of relay
@@ -246,7 +245,7 @@ pub struct Stun {
 }
 
 /// A update to the presence of several relays.
-#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct RelaysPresence {
     /// These relays have disconnected from the portal. We need to stop using them.
     pub disconnected_ids: Vec<RelayId>,
@@ -428,6 +427,17 @@ mod tests {
             turn.expires_at,
             "2024-06-26T02:06:15Z".parse::<jiff::Timestamp>().unwrap()
         );
+    }
+
+    #[test]
+    fn debug_output_redacts_passwords() {
+        let turn = r#"{ "type": "turn", "id": "0a133356-7a9e-4b9a-b413-0d95a5720fd8", "username": "user", "password": "hunter2", "addr": "172.28.0.101:3478", "expires_at": 1719367575 }"#;
+        let ice = r#"{ "username": "user", "password": "hunter2" }"#;
+
+        let turn = serde_json::from_str::<Relay>(turn).unwrap();
+        let ice = serde_json::from_str::<IceCredentials>(ice).unwrap();
+
+        assert!(!format!("{turn:?} {ice:?}").contains("hunter2"));
     }
 
     #[test]

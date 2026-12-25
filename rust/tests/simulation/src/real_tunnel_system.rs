@@ -1660,7 +1660,7 @@ fn ice_creds(domain: &str, client_key: PublicKey, gateway_key: PublicKey) -> Ice
 
     IceCredentials {
         username: rand::distr::Alphanumeric.sample_string(&mut rng, 4),
-        password: rand::distr::Alphanumeric.sample_string(&mut rng, 12),
+        password: rand::distr::Alphanumeric.sample_string(&mut rng, 12).into(),
     }
 }
 
