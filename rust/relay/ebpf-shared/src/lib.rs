@@ -246,6 +246,9 @@ impl PortAndPeerV6 {
     }
 }
 
+/// The number of routes each fast-path routing map holds.
+pub const ROUTE_MAP_CAPACITY: u32 = 0x10000;
+
 /// One in this many relayed packets is reported as a [`StatsEvent`].
 ///
 /// Every event wakes up userspace and all CPUs wake it up through the same lock.

@@ -627,7 +627,10 @@ where
                             allocation_port,
                             throughput_limit,
                         ) {
-                            tracing::debug!(target: "relay", %client, "Failed to create channel binding in eBPF map: {e:#}");
+                            tracing::warn!(target: "relay", %client, channel = %channel_number.value(), %peer, "Failed to create channel binding in eBPF map: {e:#}");
+
+                            self.server
+                                .handle_channel_binding_failed(client, channel_number);
                         }
                     }
                     Command::DeleteChannelBinding {

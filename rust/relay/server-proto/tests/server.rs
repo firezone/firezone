@@ -16,7 +16,9 @@ use stun_codec::rfc5389::errors::{StaleNonce, Unauthorized};
 use stun_codec::rfc5766::attributes::{
     ChannelNumber, Lifetime, RequestedTransport, XorPeerAddress,
 };
-use stun_codec::rfc5766::errors::{AllocationQuotaReached, Forbidden, WrongCredentials};
+use stun_codec::rfc5766::errors::{
+    AllocationQuotaReached, Forbidden, InsufficientCapacity, WrongCredentials,
+};
 use stun_codec::rfc5766::methods::{ALLOCATE, CHANNEL_BIND, CREATE_PERMISSION, REFRESH};
 use stun_codec::{Message, MessageClass, MessageDecoder, MessageEncoder, Method, TransactionId};
 use uuid::Uuid;
@@ -679,6 +681,119 @@ fn userspace_datapath_drops_traffic_above_throughput_limit() {
     assert!(relay.send_channel_data(channel, &payload).is_some());
 }
 
+#[test]
+fn channel_quota_scales_with_allocation_limit() {
+    let mut relay = TestRelay::with_allocation();
+    relay
+        .server
+        .set_allocation_limit(relay.account, NonZeroUsize::new(1));
+
+    for index in 0..16 {
+        let response = relay.channel_bind_number(index, public_peer(index));
+
+        assert_eq!(response.class(), MessageClass::SuccessResponse, "{index}");
+    }
+    let over_quota = relay.channel_bind_number(16, public_peer(16));
+    let refresh = relay.channel_bind_number(0, public_peer(0));
+
+    assert_eq!(error_code(&over_quota), InsufficientCapacity::CODEPOINT);
+    assert_eq!(refresh.class(), MessageClass::SuccessResponse);
+    assert_eq!(relay.server.num_active_channels(), 16);
+}
+
+#[test]
+fn expired_channels_return_to_the_quota() {
+    let mut relay = TestRelay::with_allocation();
+    relay.send(
+        REFRESH,
+        [Attribute::Lifetime(
+            Lifetime::new(Duration::from_secs(3600)).unwrap(),
+        )],
+    );
+    relay
+        .server
+        .set_allocation_limit(relay.account, NonZeroUsize::new(1));
+    for index in 0..16 {
+        relay.channel_bind_number(index, public_peer(index));
+    }
+    relay.now += SignedDuration::from_secs(600);
+    relay.server.handle_timeout(relay.now);
+
+    for index in 16..32 {
+        let response = relay.channel_bind_number(index, public_peer(index));
+
+        assert_eq!(response.class(), MessageClass::SuccessResponse, "{index}");
+    }
+    let rebind = relay.channel_bind_number(0, public_peer(0));
+
+    assert_eq!(error_code(&rebind), InsufficientCapacity::CODEPOINT);
+}
+
+#[test]
+fn channel_bind_fails_once_the_route_map_is_full() {
+    let mut relay = TestRelay::with_ports(32);
+
+    for device in 0..16 {
+        relay.allocate_as(
+            socket(device),
+            username(relay.account, EXPIRY, &device.to_string()),
+        );
+
+        for index in 0..4096 {
+            relay.now += SignedDuration::from_millis(5);
+            let response = relay.channel_bind_number(index, public_peer(index));
+
+            assert_eq!(response.class(), MessageClass::SuccessResponse, "{index}");
+        }
+    }
+    relay.allocate_as(socket(16), username(relay.account, EXPIRY, "16"));
+    let response = relay.channel_bind_number(0, public_peer(0));
+
+    assert_eq!(error_code(&response), InsufficientCapacity::CODEPOINT);
+    assert_eq!(relay.server.num_active_channels(), 65_536);
+}
+
+#[test]
+fn failed_route_unbinds_the_channel_until_it_is_bound_again() {
+    let peer = PeerSocket::new(public_peer(0));
+    let channel = ChannelNumber::new(ChannelNumber::MIN).unwrap();
+    let mut wireguard = [0u8; 32];
+    wireguard[0] = 4;
+    let mut relay = TestRelay::with_allocation();
+    relay.channel_bind(peer.into_socket());
+    let Some(Command::CreateChannelBinding {
+        allocation_port, ..
+    }) = relay.next_command()
+    else {
+        panic!("the relay binds the channel");
+    };
+
+    relay
+        .server
+        .handle_channel_binding_failed(relay.client, channel);
+
+    assert_eq!(
+        relay.next_command(),
+        Some(Command::DeleteChannelBinding {
+            client: relay.client,
+            channel_number: channel,
+            peer,
+            allocation_port,
+        })
+    );
+    assert_eq!(relay.server.num_active_channels(), 0);
+    assert_eq!(relay.send_channel_data(channel, &wireguard), None);
+
+    let response = relay.channel_bind(peer.into_socket());
+
+    assert_eq!(response.class(), MessageClass::SuccessResponse);
+    assert!(matches!(
+        relay.next_command(),
+        Some(Command::CreateChannelBinding { .. })
+    ));
+    assert!(relay.send_channel_data(channel, &wireguard).is_some());
+}
+
 const RELAY_IP: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
 const UDP_TRANSPORT: u8 = 17;
 
@@ -750,10 +865,15 @@ impl TestRelay {
     }
 
     fn channel_bind(&mut self, peer: SocketAddr) -> Message<Attribute> {
+        self.channel_bind_number(0, peer)
+    }
+
+    /// Binds the channel `index` numbers above the lowest one to `peer`.
+    fn channel_bind_number(&mut self, index: u16, peer: SocketAddr) -> Message<Attribute> {
         self.send(
             CHANNEL_BIND,
             [
-                Attribute::ChannelNumber(ChannelNumber::new(ChannelNumber::MIN).unwrap()),
+                Attribute::ChannelNumber(ChannelNumber::new(ChannelNumber::MIN + index).unwrap()),
                 Attribute::XorPeerAddress(XorPeerAddress::new(peer)),
             ],
         )
@@ -920,6 +1040,10 @@ fn username(account: auth::AccountId, expiry: u64, device: &str) -> Username {
 
 fn socket(index: u16) -> ClientSocket {
     ClientSocket::new(SocketAddr::from(([198, 51, 100, 1], 50_000 + index)))
+}
+
+fn public_peer(index: u16) -> SocketAddr {
+    SocketAddr::from(([198, 51, 100, 2], 1 + index))
 }
 
 fn limit_5_mbps() -> ThroughputLimit {

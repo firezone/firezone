@@ -11,39 +11,37 @@
 use aya_ebpf::{macros::map, maps::HashMap};
 use ebpf_shared::{
     ClientAndChannel, ClientAndChannelV4, ClientAndChannelV6, PortAndPeer, PortAndPeerV4,
-    PortAndPeerV6, RateLimiter, Route, Verdict,
+    PortAndPeerV6, ROUTE_MAP_CAPACITY, RateLimiter, Route, Verdict,
 };
 
 use crate::{time::KernelInstant, try_handle_turn::Error};
 
 use super::error::SupportedChannel;
 
-const NUM_ENTRIES: u32 = 0x10000;
-
 #[map]
 static CHAN_TO_UDP_44: HashMap<ClientAndChannelV4, Route<PortAndPeerV4>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 #[map]
 static UDP_TO_CHAN_44: HashMap<PortAndPeerV4, Route<ClientAndChannelV4>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 #[map]
 static CHAN_TO_UDP_66: HashMap<ClientAndChannelV6, Route<PortAndPeerV6>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 #[map]
 static UDP_TO_CHAN_66: HashMap<PortAndPeerV6, Route<ClientAndChannelV6>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 #[map]
 static CHAN_TO_UDP_46: HashMap<ClientAndChannelV4, Route<PortAndPeerV6>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 #[map]
 static UDP_TO_CHAN_46: HashMap<PortAndPeerV4, Route<ClientAndChannelV6>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 #[map]
 static CHAN_TO_UDP_64: HashMap<ClientAndChannelV6, Route<PortAndPeerV4>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 #[map]
 static UDP_TO_CHAN_64: HashMap<PortAndPeerV6, Route<ClientAndChannelV4>> =
-    HashMap::with_max_entries(NUM_ENTRIES, 0);
+    HashMap::with_max_entries(ROUTE_MAP_CAPACITY, 0);
 
 /// Looks up where to send traffic from a peer and charges it against the channel's throughput limit.
 #[inline(always)]
