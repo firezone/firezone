@@ -40,7 +40,7 @@ workflows:
         - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
-        - 'release-drafter/release-drafter@v7.11.0'
+        - 'release-drafter/release-drafter@v8.0.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/_gui-client.yml':
         - 'actions/cache@v6.1.0'
@@ -54,7 +54,7 @@ workflows:
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'pnpm/action-setup@v6.1.1'
-        - 'release-drafter/release-drafter@v7.11.0'
+        - 'release-drafter/release-drafter@v8.0.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/_headless-client.yml':
         - 'actions/cache@v6.1.0'
@@ -64,7 +64,7 @@ workflows:
         - 'actions/setup-dotnet@v6.1.0'
         - 'azure/login@v3.1.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
-        - 'release-drafter/release-drafter@v7.11.0'
+        - 'release-drafter/release-drafter@v8.0.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/_integration_tests.yml':
         - 'actions/checkout@v7.0.1'
@@ -83,7 +83,7 @@ workflows:
         - 'matbour/setup-sentry-cli@v3.0.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'reactivecircus/android-emulator-runner@v2.38.0'
-        - 'release-drafter/release-drafter@v7.11.0'
+        - 'release-drafter/release-drafter@v8.0.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/_loadtest.yml':
         - 'actions/cache@v6.1.0'
@@ -163,7 +163,7 @@ workflows:
         - 'jdx/mise-action@v5.3.0'
         - 'matbour/setup-sentry-cli@v3.0.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
-        - 'release-drafter/release-drafter@v7.11.0'
+        - 'release-drafter/release-drafter@v8.0.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/_winget.yml':
         - 'actions/checkout@v7.0.1'
@@ -447,9 +447,9 @@ dependencies:
         commit: 'sha1-a421e43855164a8197daf9d8d40fe71c6996bb0d'
         owner_id: 51352484
         repo_id: 219782401
-    'release-drafter/release-drafter@v7.11.0':
-        ref: 'v7.11.0'
-        commit: 'sha1-d1a19e60e81a7e650d00a7de9277f87e439117ea'
+    'release-drafter/release-drafter@v8.0.0':
+        ref: 'v8.0.0'
+        commit: 'sha1-219950ee989b0cc9e6515de35a006bb6686309b7'
         owner_id: 58292376
         repo_id: 139022359
     'renovatebot/github-action@v46.3.15':

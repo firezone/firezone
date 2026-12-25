@@ -47,7 +47,7 @@ jobs:
       # mark:next-gateway-version
       RELEASE_NAME: gateway-1.6.8
     steps:
-      - uses: release-drafter/release-drafter@v7.11.0
+      - uses: release-drafter/release-drafter@v8.0.0
         if: "${{ inputs.flavour == 'release' && github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}"
         id: update-release-draft
         with:
