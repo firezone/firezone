@@ -398,9 +398,9 @@ defmodule Portal.Crl.Sync do
     end
 
     # The published list is the whole truth for its issuer as of its own
-    # publication, so the previous set is replaced rather than merged: a serial
-    # the CA drops stops being revoked, and one it adds starts. What the delta
-    # published since then is then applied on top.
+    # publication, so the cached set is made to match it: a serial the CA drops
+    # stops being revoked, and one it adds starts. What the delta published
+    # since then is applied on top first.
     def replace_revocations(endpoint, crl, delta) do
       now = DateTime.utc_now()
 
@@ -420,28 +420,43 @@ defmodule Portal.Crl.Sync do
         end)
 
       Safe.transact(fn ->
-        # Read before the replace so the rows this fetch adds can be told from
-        # the ones already cached. Everything is rewritten either way, so the
-        # difference is not recoverable afterwards.
-        already_revoked =
+        # Overlapping refreshes of one list would otherwise compare against rows
+        # the other is about to change.
+        endpoint
+        |> endpoint_query()
+        |> lock("FOR UPDATE")
+        |> Safe.unscoped()
+        |> Safe.one()
+
+        cached =
           endpoint
           |> partition_query()
-          |> select([r], r.serial)
+          |> select([r], {r.serial, {r.revoked_at, r.reason}})
           |> Safe.unscoped()
           |> Safe.all()
-          |> MapSet.new()
+          |> Map.new()
 
+        already_revoked = MapSet.new(cached, fn {serial, _entry} -> serial end)
         revoked = MapSet.new(rows, & &1.serial)
         newly_revoked = MapSet.difference(revoked, already_revoked)
+        no_longer_revoked = already_revoked |> MapSet.difference(revoked) |> MapSet.to_list()
 
         endpoint
         |> partition_query()
+        |> where([r], r.serial in ^no_longer_revoked)
         |> Safe.unscoped()
         |> Safe.delete_all()
 
         rows
+        |> Enum.reject(&(Map.get(cached, &1.serial) == {&1.revoked_at, &1.reason}))
         |> Enum.chunk_every(@insert_chunk_size)
-        |> Enum.each(&(Safe.unscoped() |> Safe.insert_all(Portal.CrlRevocation, &1)))
+        |> Enum.each(fn chunk ->
+          Safe.unscoped()
+          |> Safe.insert_all(Portal.CrlRevocation, chunk,
+            conflict_target: [:account_id, :issuer, :serial, :distribution_point],
+            on_conflict: {:replace, [:revoked_at, :reason]}
+          )
+        end)
 
         endpoint
         |> endpoint_query()
