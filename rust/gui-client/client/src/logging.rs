@@ -3,7 +3,6 @@
 pub use ::logging::*;
 
 use anyhow::{Context as _, Result, bail};
-use serde::Serialize;
 use std::{
     fs,
     io::{self, ErrorKind::NotFound},
@@ -280,7 +279,7 @@ fn secure_log_dir(_: &Path) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Default, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileCount {
     pub bytes: u64,
     pub files: u64,
