@@ -5,6 +5,7 @@
   "notifications": "authorized",
   "clientCertificate": "unknown-attribute",
   "actorName": "Jane Doe",
+  "sessionExpiresAt": "2037-12-10T17:30:00Z",
   "resources": [],
   "favorites": [],
   "providerLogFolderSize": 30000000

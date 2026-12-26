@@ -9,12 +9,14 @@ import uniffi.connlib.InternetResource
 import uniffi.connlib.Resource
 import uniffi.connlib.ResourceStatus
 import uniffi.connlib.Site
+import java.time.Instant
 
 // The one deployment this app is shown against: the mock session serves it, the screenshot
 // galleries render it and the end-to-end tests assert on it. In the shape connlib reports, so the
 // mock reaches the UI through the same conversion a real session does.
 const val MOCK_ACTOR_NAME = "Jane Doe"
 const val MOCK_ACCOUNT_SLUG = "example-corp"
+val MOCK_SESSION_EXPIRES_AT: Instant = Instant.parse("2037-12-10T17:30:00Z")
 
 private val internetSite = Site(id = "1a4f0f4e-8f3f-4a2e-9b6d-3c5e7a1b2d40", name = "Internet")
 private val sydneyOffice = Site(id = "917e9354-26b3-4704-867c-f84c8688d269", name = "Sydney Office")

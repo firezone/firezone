@@ -5,6 +5,7 @@
   "notifications": "authorized",
   "clientCertificate": "absent",
   "actorName": "Jane Doe",
+  "sessionExpiresAt": "2037-12-10T17:30:00Z",
   "resources": [
     {
       "id": "2f3e8a61-5b7d-4c09-9e14-6a8d0c2b7f53",

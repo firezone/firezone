@@ -15,6 +15,8 @@ extension Connlib {
     /// The account and actor the portal named in `init`, `nil` until it arrives.
     public let accountSlug: String?
     public let actorName: String?
+    /// When the portal signs this session out, `nil` if it did not say.
+    public let sessionExpiresAt: Date?
     /// Whether the tunnel runs on the token provisioned for the whole machine.
     public let usesMachineToken: Bool
 
@@ -23,6 +25,7 @@ extension Connlib {
       case isLogStreamingActive
       case accountSlug
       case actorName
+      case sessionExpiresAt
       case usesMachineToken
     }
 
@@ -31,12 +34,14 @@ extension Connlib {
       isLogStreamingActive: Bool,
       accountSlug: String?,
       actorName: String?,
+      sessionExpiresAt: Date?,
       usesMachineToken: Bool
     ) {
       self.resources = resources
       self.isLogStreamingActive = isLogStreamingActive
       self.accountSlug = accountSlug
       self.actorName = actorName
+      self.sessionExpiresAt = sessionExpiresAt
       self.usesMachineToken = usesMachineToken
     }
 
@@ -47,6 +52,7 @@ extension Connlib {
         try container.decodeIfPresent(Bool.self, forKey: .isLogStreamingActive) ?? false
       accountSlug = try container.decodeIfPresent(String.self, forKey: .accountSlug)
       actorName = try container.decodeIfPresent(String.self, forKey: .actorName)
+      sessionExpiresAt = try container.decodeIfPresent(Date.self, forKey: .sessionExpiresAt)
       usesMachineToken =
         try container.decodeIfPresent(Bool.self, forKey: .usesMachineToken) ?? false
     }
@@ -68,6 +74,7 @@ extension Connlib {
       isLogStreamingActive: Bool,
       accountSlug: String? = nil,
       actorName: String? = nil,
+      sessionExpiresAt: Date? = nil,
       usesMachineToken: Bool = false,
       comparedTo currentHash: Data
     ) throws -> Change? {
@@ -76,6 +83,7 @@ extension Connlib {
         isLogStreamingActive: isLogStreamingActive,
         accountSlug: accountSlug,
         actorName: actorName,
+        sessionExpiresAt: sessionExpiresAt,
         usesMachineToken: usesMachineToken
       )
       let encodedData = try PropertyListEncoder().encode(state)
