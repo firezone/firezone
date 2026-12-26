@@ -1,5 +1,6 @@
 use connlib_model::RelayId;
 use itertools::Itertools as _;
+use secrecy::ExposeSecret as _;
 use snownet::RelaySocket;
 use std::{collections::BTreeSet, net::SocketAddr};
 use tunnel_proto::messages::Relay;
@@ -18,7 +19,7 @@ pub fn turn(relays: &[Relay]) -> BTreeSet<(RelayId, RelaySocket, String, String,
                         SocketAddr::V6(v6) => RelaySocket::V6(v6),
                     },
                     r.username.clone(),
-                    r.password.clone(),
+                    r.password.expose_secret().to_owned(),
                     REALM.to_string(),
                 ))
             } else {

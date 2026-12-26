@@ -9437,6 +9437,7 @@ dependencies = [
  "prefetch",
  "quinn-udp",
  "rand 0.10.5",
+ "secrecy",
  "smallvec",
  "snownet",
  "socket-factory",
