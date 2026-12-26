@@ -6,6 +6,10 @@ defmodule PortalWeb.Logs.FlowLogsTest do
   import Portal.AccountFixtures
   import Portal.ActorFixtures
   import Portal.FlowLogFixtures
+  import Portal.RepoQueryHelpers
+  import Portal.SubjectFixtures
+
+  alias PortalWeb.Logs.FlowLogs
 
   # The table loads in an async task, so wait for it before returning.
   defp live(conn, path) do
@@ -24,6 +28,56 @@ defmodule PortalWeb.Logs.FlowLogsTest do
   defp hours_ago(hours, offset_seconds \\ 0) do
     DateTime.utc_now()
     |> DateTime.add(-hours * 3600 + offset_seconds, :second)
+  end
+
+  describe "fetch_report/3" do
+    setup %{account: account, actor: actor} do
+      %{subject: subject_fixture(account: account, actor: actor)}
+    end
+
+    test "looks the log up in the partition of a known start time", %{
+      account: account,
+      subject: subject
+    } do
+      log = flow_log_fixture(account: account)
+
+      [{lookup, params} | _matching] =
+        for {sql, params} <-
+              capture_statements(fn ->
+                assert {:ok, report} =
+                         FlowLogs.Database.fetch_report(log.log_id, log.flow_start, subject)
+
+                assert report.log.log_id == log.log_id
+              end),
+            sql =~ ~s(FROM "flow_logs"),
+            do: {sql, params}
+
+      assert lookup =~ ~s("flow_start" = )
+      assert log.flow_start in params
+    end
+
+    test "finds the log when the start time is unknown or wrong", %{
+      account: account,
+      subject: subject
+    } do
+      log = flow_log_fixture(account: account)
+
+      for flow_start <- [nil, DateTime.add(log.flow_start, -1, :day)] do
+        assert {:ok, report} =
+                 FlowLogs.Database.fetch_report(log.log_id, flow_start, subject)
+
+        assert report.log.log_id == log.log_id
+      end
+    end
+
+    test "does not find another account's log", %{subject: subject} do
+      other = flow_log_fixture()
+
+      for flow_start <- [nil, other.flow_start] do
+        assert FlowLogs.Database.fetch_report(other.log_id, flow_start, subject) ==
+                 {:error, :not_found}
+      end
+    end
   end
 
   describe "index" do
