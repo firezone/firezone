@@ -702,6 +702,7 @@ impl Network {
             None,
             serde_json::from_value(self.resource.description()).unwrap(),
             self.connectivity.frostlink(),
+            self.connectivity.frostlink(),
             now,
             ingest_token(),
         );
@@ -715,6 +716,7 @@ impl Network {
                 preshared_key(),
                 client_ice,
                 gateway_ice,
+                self.connectivity.frostlink(),
                 self.connectivity.frostlink(),
                 ingest_token(),
                 now,

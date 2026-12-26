@@ -7,6 +7,7 @@ mod agent;
 mod candidate;
 mod crypto;
 mod node;
+mod path_mtu;
 
 pub use crypto::{
     CommittedBatch, DecapsulateBatch, DecryptedBatch, EncapsulateBatch, PendingDecapsulate,

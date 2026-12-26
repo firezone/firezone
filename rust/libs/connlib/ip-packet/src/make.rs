@@ -1,6 +1,9 @@
 //! Factory module for making all kinds of packets.
 
-use crate::{IpPacket, Ipv6HeaderSlice, MAX_IP_SIZE, UdpSlice, packet_buffer};
+use crate::{
+    IpPacket, Ipv6HeaderSlice, MAX_IP_SIZE, MAX_RECV_IP_SIZE, UdpSlice, packet_buffer,
+    packet_buffer_for,
+};
 use anyhow::{Context as _, Result, bail};
 use ingot::icmp::{IcmpV4, IcmpV6};
 use ingot::ip::{IpProtocol, Ipv4, Ipv6};
@@ -122,7 +125,15 @@ pub fn icmpv6_packet(
         rest_of_hdr,
     };
 
-    ipv6_packet(src, dst, hop_limit, IpProtocol::ICMP_V6, icmp, payload)
+    ipv6_packet(
+        src,
+        dst,
+        hop_limit,
+        IpProtocol::ICMP_V6,
+        icmp,
+        payload,
+        MAX_IP_SIZE,
+    )
 }
 
 pub fn tcp_packet<IP>(
@@ -184,7 +195,7 @@ where
             ipv4_packet(src, dst, 64, IpProtocol::TCP, tcp, payload)
         }
         (IpAddr::V6(src), IpAddr::V6(dst)) => {
-            ipv6_packet(src, dst, 64, IpProtocol::TCP, tcp, payload)
+            ipv6_packet(src, dst, 64, IpProtocol::TCP, tcp, payload, MAX_IP_SIZE)
         }
         _ => bail!(IpVersionMismatch),
     }
@@ -220,10 +231,37 @@ where
             ipv4_packet(src, dst, 64, IpProtocol::UDP, udp, payload)
         }
         (IpAddr::V6(src), IpAddr::V6(dst)) => {
-            ipv6_packet(src, dst, 64, IpProtocol::UDP, udp, payload)
+            ipv6_packet(src, dst, 64, IpProtocol::UDP, udp, payload, MAX_IP_SIZE)
         }
         _ => bail!(IpVersionMismatch),
     }
+}
+
+/// Creates an IPv6 UDP packet that, unlike [`udp_packet`], may exceed [`MAX_IP_SIZE`], up to
+/// [`MAX_RECV_IP_SIZE`].
+pub fn oversized_udp6_packet(
+    src: Ipv6Addr,
+    dst: Ipv6Addr,
+    sport: u16,
+    dport: u16,
+    payload: &[u8],
+) -> Result<IpPacket> {
+    let udp = Udp {
+        source: sport,
+        destination: dport,
+        length: (UdpSlice::HEADER_LEN + payload.len()) as u16,
+        checksum: 0,
+    };
+
+    ipv6_packet(
+        src,
+        dst,
+        64,
+        IpProtocol::UDP,
+        udp,
+        payload,
+        MAX_RECV_IP_SIZE,
+    )
 }
 
 pub fn icmp_dest_unreachable_prohibited(original_packet: &IpPacket) -> Result<IpPacket> {
@@ -368,14 +406,12 @@ fn ipv6_packet(
     protocol: IpProtocol,
     transport_header: impl Emit,
     payload: &[u8],
+    max_len: usize,
 ) -> Result<IpPacket> {
     let payload_len = transport_header.packet_length() + payload.len();
     let total_len = Ipv6HeaderSlice::LEN + payload_len;
 
-    anyhow::ensure!(
-        total_len <= MAX_IP_SIZE,
-        "Payload is too big; len={total_len}"
-    );
+    anyhow::ensure!(total_len <= max_len, "Payload is too big; len={total_len}");
 
     let ipv6 = Ipv6 {
         payload_len: payload_len as u16,
@@ -386,7 +422,7 @@ fn ipv6_packet(
         ..Default::default()
     };
 
-    let mut packet_buf = packet_buffer();
+    let mut packet_buf = packet_buffer_for(total_len);
 
     emit_packet(&mut packet_buf, total_len, ipv6, transport_header, payload)?;
 

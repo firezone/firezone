@@ -16,6 +16,7 @@ use crate::node::connection_state::{ConnectionState, PeerSocket};
 use crate::node::connections::{Connections, ValidatedPaths};
 use crate::node::inflight_stun_requests::InflightStunRequests;
 use crate::node::timeout_cache::TimeoutCache;
+use crate::path_mtu;
 use anyhow::{Context, Result, anyhow};
 use bufferpool::Bytes;
 use core::fmt;
@@ -307,12 +308,15 @@ where
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
         use_frostlink: bool,
+        measure_path_mtu: bool,
         now: Timestamp,
     ) {
         self.last_now = now;
 
         let local_creds = local_creds.into();
         let remote_creds = remote_creds.into();
+
+        let survey_path_mtu = use_frostlink && measure_path_mtu;
 
         // Reuse only if every parameter that feeds the WireGuard
         // session matches, including the agent mode — a flag flip
@@ -324,6 +328,7 @@ where
                 ice_role,
                 use_frostlink,
             )
+            && c.path_mtu_surveys.is_enabled() == survey_path_mtu
             && c.tunnel.remote_static_public() == remote
             && c.preshared_key.as_bytes() == preshared_key.as_bytes()
         {
@@ -397,6 +402,7 @@ where
             preshared_key,
             default_ice_config,
             idle_ice_config,
+            survey_path_mtu,
             now,
             now,
         ) {
@@ -668,13 +674,14 @@ where
             dst,
             data,
             probes,
+            path_mtu,
         } = batch;
 
         let (cid, conn) = self
             .connections
             .get_established_mut_by_tunnel_id(tunnel, now)?;
 
-        let packets = conn.commit_decrypted(cid, (dst, src), data, probes, now);
+        let packets = conn.commit_decrypted(cid, (dst, src), data, probes, path_mtu, now);
         conn.handle_tunnel_events(
             cid,
             &mut self.allocations,
@@ -986,6 +993,7 @@ where
         preshared_key: sanstun::StaticSecret,
         default_ice_config: IceConfig,
         idle_ice_config: IceConfig,
+        survey_path_mtu: bool,
         intent_sent_at: Timestamp,
         now: Timestamp,
     ) -> Result<Connection<RId>, sanstun::Error> {
@@ -1041,6 +1049,8 @@ where
             last_now: now,
             connection_duration: otel_instruments::connection_duration(),
             connection_setup_duration: self.connection_setup_duration.clone(),
+            path_mtu: otel_instruments::connection_path_mtu(),
+            path_mtu_surveys: path_mtu::Surveys::new(survey_path_mtu),
         };
 
         Ok(connection)
@@ -1612,6 +1622,10 @@ struct Connection<RId> {
     connection_duration: Histogram<f64>,
     #[debug(skip)]
     connection_setup_duration: Histogram<f64>,
+    #[debug(skip)]
+    path_mtu: Histogram<u64>,
+    #[debug(skip)]
+    path_mtu_surveys: path_mtu::Surveys,
 }
 
 impl<RId> Connection<RId> {
@@ -1619,6 +1633,7 @@ impl<RId> Connection<RId> {
     fn poll_timeout(&mut self) -> Option<Timestamp> {
         let timeout = iter::empty()
             .chain(self.agent.poll_timeout())
+            .chain(self.path_mtu_surveys.poll_timeout())
             .chain(self.tunnel.poll_timeout())
             .chain(self.candidate_timeout)
             .chain(self.disconnect_timeout())
@@ -1754,6 +1769,9 @@ where
 
         if due {
             self.agent.handle_timeout(now);
+            self.path_mtu_surveys
+                .remove_pairs(|pair| self.agent.has_frostlink_pair(*pair));
+            self.path_mtu_surveys.handle_timeout(now);
             self.state
                 .handle_timeout(&mut self.agent, self.idle_ice_config, now);
 
@@ -1895,8 +1913,30 @@ where
                     tracing::debug!(%local, %remote, "Validated path");
 
                     validated_paths.insert(cid, remote);
+
+                    let relayed = match self.peer_socket_for_tuple(allocations, local, remote) {
+                        PeerSocket::PeerToPeer { .. } => false,
+                        PeerSocket::PeerToRelay { .. }
+                        | PeerSocket::RelayToPeer { .. }
+                        | PeerSocket::RelayToRelay { .. } => true,
+                    };
+                    self.path_mtu_surveys
+                        .on_path_validated((local, remote), relayed, now);
                 }
             }
+        }
+
+        while let Some(measured) = self.path_mtu_surveys.poll_measurement() {
+            let peer_socket =
+                self.peer_socket_for_tuple(allocations, measured.local, measured.remote);
+
+            self.path_mtu.record(
+                measured.mtu as u64,
+                &[
+                    otel_attributes::connection_socket(peer_socket.kind()),
+                    otel_attributes::network_type_for_addr(measured.remote),
+                ],
+            );
         }
 
         // Probes need encapsulation; WireGuard messages go straight to the wire.
@@ -1928,6 +1968,30 @@ where
                         transmits.push_back(transmit);
                     }
                 }
+            }
+        }
+
+        while let Some(pt) = self.path_mtu_surveys.poll_transmit() {
+            match pt.message {
+                path_mtu::Message::SizeProbe { .. } if validated_paths.is_contested(pt.remote) => {
+                    tracing::trace!(local = %pt.local, remote = %pt.remote, "Refusing to initiate traffic to contested remote");
+                    continue;
+                }
+                path_mtu::Message::SizeProbe { .. } | path_mtu::Message::SizeAck { .. } => {}
+            }
+
+            let packet = match pt.message.encode() {
+                Ok(packet) => packet,
+                Err(e) => {
+                    tracing::debug!("Failed to encode path MTU survey message: {e:#}");
+                    continue;
+                }
+            };
+            let peer_socket = self.peer_socket_for_tuple(allocations, pt.local, pt.remote);
+            if let Ok(Some(batch)) = self.encapsulate(cid, peer_socket, &packet, now, allocations)
+                && let Ok(transmit) = batch.encrypt_single(&packet)
+            {
+                transmits.push_back(transmit);
             }
         }
 
@@ -2196,6 +2260,7 @@ where
         path: (SocketAddr, SocketAddr),
         data: sanstun::DecryptedBatch<Result<IpPacket>>,
         probes: sanstun::DecryptedBatch<frostlink::Probe>,
+        path_mtu: sanstun::DecryptedBatch<Option<path_mtu::Message>>,
         now: Timestamp,
     ) -> Result<sanstun::CommittedBatch<Result<IpPacket>>>
     where
@@ -2222,6 +2287,34 @@ where
                 self.state
                     .on_incoming(cid, &mut self.agent, self.default_ice_config, &probe, now);
                 self.agent.handle_probe(probe, path, now);
+            }
+        }
+
+        if !path_mtu.is_empty() {
+            let messages = self
+                .tunnel
+                .commit_decapsulate(path_mtu, now)
+                .context("Failed to commit path MTU survey messages")
+                .with_context(|| format!("cid={cid}"))?;
+
+            for message in messages {
+                let message = match message {
+                    Ok(sanstun::Committed::Data {
+                        buffer: Some(message),
+                        ..
+                    }) => message,
+                    Ok(sanstun::Committed::Data { buffer: None, .. }) => {
+                        tracing::trace!(%cid, "Dropping invalid path MTU survey packet");
+                        continue;
+                    }
+                    Ok(sanstun::Committed::Keepalive) => continue,
+                    Err(e) => {
+                        tracing::trace!(%cid, "Failed to commit path MTU survey message: {e}");
+                        continue;
+                    }
+                };
+
+                self.path_mtu_surveys.handle_message(message, path, now);
             }
         }
 
@@ -2765,6 +2858,7 @@ mod tests {
                 IceConfig::client_default(),
                 IceConfig::client_idle(),
                 use_frostlink,
+                false,
                 T0,
             );
             let candidate = Candidate::host(peer, "udp").unwrap();

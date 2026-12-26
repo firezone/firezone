@@ -7,7 +7,7 @@
 //!
 //! Correct coalescing reports the size of the original datagrams as the segment size,
 //! so a receive that violates that proves that coalescing on this machine is broken:
-//! a segment size that is impossible (zero, or larger than [`MAX_FZ_PAYLOAD`], which
+//! a segment size that is impossible (zero, or larger than [`MAX_FZ_RECV_PAYLOAD`], which
 //! no Firezone peer sends) or a receive reported as a single datagram that is
 //! provably a train of several Firezone datagrams. Once either happens, URO stays
 //! off for the remainder of the process.
@@ -25,7 +25,7 @@ use std::{
     time::Instant,
 };
 
-use ip_packet::{DATA_CHANNEL_OVERHEAD, MAX_FZ_PAYLOAD, WG_OVERHEAD};
+use ip_packet::{DATA_CHANNEL_OVERHEAD, MAX_FZ_RECV_PAYLOAD, WG_OVERHEAD};
 
 static BROKEN: AtomicBool = AtomicBool::new(false);
 
@@ -144,7 +144,7 @@ fn classify(datagram: &[u8], stride: usize) -> Option<Detection> {
         return Some(detection);
     }
 
-    if stride > MAX_FZ_PAYLOAD {
+    if stride > MAX_FZ_RECV_PAYLOAD {
         return Some(Detection {
             reason: Reason::OversizedSegment,
             segment_size: None,
@@ -203,7 +203,7 @@ fn wg_data_train(datagram: &[u8]) -> Option<usize> {
         return None;
     }
 
-    let max_segment_size = std::cmp::min(MAX_FZ_PAYLOAD, datagram.len() - MIN_WG_DATA_PACKET);
+    let max_segment_size = std::cmp::min(MAX_FZ_RECV_PAYLOAD, datagram.len() - MIN_WG_DATA_PACKET);
 
     if max_segment_size < MIN_WG_DATA_PACKET {
         return None;
@@ -312,7 +312,7 @@ fn stun_message_size(buf: &[u8]) -> Option<usize> {
 
     let size = STUN_HEADER_LEN + attribute_len;
 
-    (size <= MAX_FZ_PAYLOAD).then_some(size)
+    (size <= MAX_FZ_RECV_PAYLOAD).then_some(size)
 }
 
 /// The wire size of the TURN channel-data message at the start of the buffer, if it
@@ -329,7 +329,7 @@ fn channel_data_message_size(buf: &[u8]) -> Option<usize> {
 
     let size = DATA_CHANNEL_OVERHEAD + u16::from_be_bytes([l1, l2]) as usize;
 
-    (size <= MAX_FZ_PAYLOAD).then_some(size)
+    (size <= MAX_FZ_RECV_PAYLOAD).then_some(size)
 }
 
 #[cfg(test)]
@@ -339,6 +339,13 @@ mod tests {
     #[test]
     fn single_wg_data_packet_is_not_merged() {
         assert_eq!(classify(&wg_data_packet(1312), 1312), None);
+    }
+
+    #[test]
+    fn single_path_mtu_probe_is_not_broken() {
+        let probe = wg_data_packet(MAX_FZ_RECV_PAYLOAD);
+
+        assert_eq!(classify(&probe, probe.len()), None);
     }
 
     #[test]

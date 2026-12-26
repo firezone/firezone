@@ -9,6 +9,7 @@ use ip_packet::IpPacket;
 use prefetch::{IteratorExt as _, Prefetching};
 
 use crate::node::Transmit;
+use crate::path_mtu;
 
 /// A batch of outgoing packets to one connection, with the [`Node`](crate::Node) borrowed until
 /// [`EncapsulateBatch::finish`] reserves their WireGuard counters.
@@ -282,14 +283,29 @@ impl PendingDecapsulate {
         let header_len = channel_data_overhead(self.channel);
         // Each relayed segment was decoded as channel data before it joined the batch.
         let messages = segments.into_iter().map(|segment| {
-            (
-                segment.get(header_len..).unwrap_or_default(),
-                ip_packet::packet_buffer(),
-            )
+            let message = segment.get(header_len..).unwrap_or_default();
+
+            (message, ip_packet::packet_buffer_for(message.len()))
         });
 
         let mut data = self.pending.decrypt(messages).map(IpPacket::new);
         let probes = data.extract_map(|packet| packet.as_ref().ok().and_then(Probe::try_parse));
+        let path_mtu = data.extract_map(|packet| {
+            let packet = packet.as_ref().ok()?;
+
+            path_mtu::is_survey_traffic(packet).then(|| path_mtu::Message::decode(packet))
+        });
+        // Only path MTU survey probes may exceed what the TUN device takes.
+        let data = data.map(|packet, _| {
+            let packet = packet?;
+            let len = packet.packet().len();
+            anyhow::ensure!(
+                len <= ip_packet::MAX_IP_SIZE,
+                "Packet too large (len: {len})"
+            );
+
+            Ok(packet)
+        });
 
         DecryptedBatch {
             tunnel: self.tunnel,
@@ -297,6 +313,7 @@ impl PendingDecapsulate {
             dst: self.dst,
             data,
             probes,
+            path_mtu,
         }
     }
 }
@@ -310,6 +327,9 @@ pub struct DecryptedBatch {
     pub(crate) data: sanstun::DecryptedBatch<Result<IpPacket>>,
     /// frostlink's probes, which never reach the TUN device.
     pub(crate) probes: sanstun::DecryptedBatch<Probe>,
+    /// The path MTU survey's traffic, `None` if it is not a valid message. It never reaches the TUN
+    /// device either.
+    pub(crate) path_mtu: sanstun::DecryptedBatch<Option<path_mtu::Message>>,
 }
 
 type CommittedPacket = std::result::Result<sanstun::Committed<Result<IpPacket>>, sanstun::Error>;
