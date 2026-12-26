@@ -105,11 +105,6 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
 
   def scope(%__MODULE__{}, _subject), do: :all
 
-  @doc "Whether the criteria pick one actor's devices rather than the same set for everyone."
-  @spec per_actor?(t()) :: boolean()
-  def per_actor?(%__MODULE__{value: {:subject, :actor_id}}), do: true
-  def per_actor?(%__MODULE__{}), do: false
-
   @doc """
   Whether `device` is in a pool with these criteria when `subject` asks.
 
@@ -152,8 +147,40 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
   end
 
   def member?(%__MODULE__{provider: :actor_group} = criteria, %Portal.Device{} = device, subject) do
-    Database.member?(criteria, device, subject)
+    holding([criteria], device, subject) != []
   end
+
+  @doc """
+  The criteria in the list whose pool holds `device` when `subject` asks.
+
+  Takes the same devices as `member?/3`. For a row, one query answers for every group.
+  """
+  @spec holding([t()], Portal.Device.t() | map(), Subject.t()) :: [t()]
+  def holding(criteria, %Portal.Device{} = device, subject) do
+    account_id = subject.account.id
+
+    held =
+      group_devices(
+        for c <- criteria, {:ok, id} <- [group_id(c)], do: {account_id, id, device.id}
+      )
+
+    Enum.filter(criteria, fn criteria ->
+      case group_id(criteria) do
+        {:ok, group_id} -> MapSet.member?(held, {account_id, group_id, device.id})
+        :error -> member?(criteria, device, subject)
+      end
+    end)
+  end
+
+  def holding(criteria, device, subject), do: Enum.filter(criteria, &member?(&1, device, subject))
+
+  @doc """
+  Of the `{account_id, group_id, device_id}` given, the ones where the group's pool holds the
+  device, by the same rule as `members/2`.
+  """
+  @spec group_devices([{Ecto.UUID.t(), Ecto.UUID.t(), Ecto.UUID.t()}]) :: MapSet.t()
+  def group_devices([]), do: MapSet.new()
+  def group_devices(group_devices), do: Database.group_devices(group_devices)
 
   @doc """
   Limits a query over the devices table, bound as `:devices`, to the members.
@@ -337,6 +364,47 @@ defmodule Portal.Resource.DeviceMembershipCriteria do
 
     alias Portal.Resource.DeviceMembershipCriteria
     alias Portal.Safe
+
+    def group_devices(group_devices) do
+      account_ids = Enum.map(group_devices, &elem(&1, 0))
+      group_ids = Enum.map(group_devices, &elem(&1, 1))
+      device_ids = Enum.map(group_devices, &elem(&1, 2))
+
+      device_in_group =
+        from(da in Portal.DeviceActor,
+          join: a in Portal.Actor,
+          on: a.account_id == da.account_id and a.id == da.actor_id,
+          left_join: m in Portal.Membership,
+          on:
+            m.account_id == da.account_id and m.actor_id == da.actor_id and
+              m.group_id == parent_as(:groups).id,
+          where:
+            da.account_id == parent_as(:groups).account_id and
+              da.device_id == parent_as(:asked).device_id,
+          where:
+            not is_nil(m.id) or
+              (parent_as(:groups).type == :managed and parent_as(:groups).name == "Everyone" and
+                 a.type in [:account_user, :account_admin_user])
+        )
+
+      from(
+        asked in fragment(
+          "SELECT * FROM unnest(?::uuid[], ?::uuid[], ?::uuid[]) AS t(account_id, group_id, device_id)",
+          type(^account_ids, {:array, :binary_id}),
+          type(^group_ids, {:array, :binary_id}),
+          type(^device_ids, {:array, :binary_id})
+        ),
+        as: :asked,
+        join: g in Portal.Group,
+        as: :groups,
+        on: g.account_id == asked.account_id and g.id == asked.group_id,
+        where: exists(device_in_group),
+        select: {g.account_id, g.id, type(asked.device_id, :binary_id)}
+      )
+      |> Safe.unscoped()
+      |> Safe.all()
+      |> MapSet.new()
+    end
 
     def member?(criteria, %Portal.Device{} = device, subject) do
       from(d in Portal.Device, as: :devices)

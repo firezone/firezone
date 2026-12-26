@@ -1,11 +1,13 @@
 defmodule Portal.Resource.DeviceMembershipCriteriaTest do
   use Portal.DataCase, async: true
 
+  import Ecto.Query, only: [from: 2]
   import Portal.AccountFixtures
   import Portal.ActorFixtures
   import Portal.DeviceFixtures
   import Portal.GroupFixtures
   import Portal.MembershipFixtures
+  import Portal.RepoQueryHelpers
   import Portal.SubjectFixtures
 
   alias Portal.Resource.DeviceMembershipCriteria
@@ -199,9 +201,6 @@ defmodule Portal.Resource.DeviceMembershipCriteriaTest do
                DeviceMembershipCriteria.actor_group(@group_id),
                subject
              ) == :all
-
-      assert DeviceMembershipCriteria.per_actor?(DeviceMembershipCriteria.own_devices())
-      refute DeviceMembershipCriteria.per_actor?(DeviceMembershipCriteria.actor_group(@group_id))
     end
   end
 
@@ -333,6 +332,114 @@ defmodule Portal.Resource.DeviceMembershipCriteriaTest do
                listed,
                subject
              )
+    end
+  end
+
+  describe "holding/3" do
+    setup do
+      account = account_fixture()
+      actor = actor_fixture(account: account)
+      subject = subject_fixture(account: account, actor: actor, type: :client)
+
+      %{account: account, actor: actor, subject: subject}
+    end
+
+    test "answers for every group in one query", %{account: account, subject: subject} do
+      member = actor_fixture(account: account)
+      device = client_fixture(account: account, actor: member)
+      [first, second, without] = for _ <- 1..3, do: group_fixture(account: account)
+      membership_fixture(account: account, actor: member, group: first)
+      membership_fixture(account: account, actor: member, group: second)
+      everyone = group_fixture(account: account, name: "Everyone", type: :managed)
+
+      criteria =
+        Enum.map([first, without, second, everyone], &DeviceMembershipCriteria.actor_group(&1.id))
+
+      queries =
+        capture_queries(fn ->
+          assert DeviceMembershipCriteria.holding(criteria, device, subject) ==
+                   Enum.map(
+                     [first, second, everyone],
+                     &DeviceMembershipCriteria.actor_group(&1.id)
+                   )
+        end)
+
+      assert length(queries) == 1
+    end
+
+    test "keeps the criteria of every kind that hold the device", %{
+      account: account,
+      actor: actor,
+      subject: subject
+    } do
+      own = client_fixture(account: account, actor: actor)
+      other = client_fixture(account: account, actor: actor_fixture(account: account))
+
+      criteria = [
+        DeviceMembershipCriteria.own_devices(),
+        DeviceMembershipCriteria.all_devices(),
+        DeviceMembershipCriteria.devices([other.id])
+      ]
+
+      assert DeviceMembershipCriteria.holding(criteria, own, subject) == Enum.take(criteria, 2)
+      assert DeviceMembershipCriteria.holding(criteria, other, subject) == Enum.drop(criteria, 1)
+      assert DeviceMembershipCriteria.holding([], own, subject) == []
+    end
+  end
+
+  describe "group_devices/1" do
+    test "agrees with where_members/3 for each pair and keeps accounts apart" do
+      account = account_fixture()
+      group = group_fixture(account: account)
+      everyone = group_fixture(account: account, name: "Everyone", type: :managed)
+
+      member = actor_fixture(account: account)
+      membership_fixture(account: account, actor: member, group: group)
+      service_account = actor_fixture(account: account, type: :service_account)
+      grouped_service_account = actor_fixture(account: account, type: :service_account)
+      membership_fixture(account: account, actor: grouped_service_account, group: group)
+
+      shared = client_fixture(account: account, actor: service_account)
+      add_device_actor(shared, member)
+
+      other_account = account_fixture()
+      other_group = group_fixture(account: other_account)
+      # Only the managed group holds every user.
+      namesake = group_fixture(account: other_account, name: "Everyone")
+      other_actor = actor_fixture(account: other_account)
+      membership_fixture(account: other_account, actor: other_actor, group: other_group)
+
+      devices = [
+        shared,
+        client_fixture(account: account, actor: member),
+        client_fixture(account: account, actor: actor_fixture(account: account)),
+        client_fixture(account: account, actor: service_account),
+        client_fixture(account: account, actor: grouped_service_account),
+        client_fixture(account: other_account, actor: other_actor)
+      ]
+
+      asked =
+        for account_id <- [account.id, other_account.id],
+            group <- [group, everyone, namesake, other_group],
+            device <- devices,
+            do: {account_id, group.id, device.id}
+
+      expected =
+        for {account_id, group_id, device_id} = asked <- asked,
+            from(d in Portal.Device,
+              as: :devices,
+              where: d.account_id == ^account_id and d.id == ^device_id
+            )
+            |> DeviceMembershipCriteria.where_members(
+              DeviceMembershipCriteria.actor_group(group_id),
+              :all
+            )
+            |> Repo.exists?(),
+            into: MapSet.new(),
+            do: asked
+
+      assert DeviceMembershipCriteria.group_devices(asked) == expected
+      assert MapSet.size(expected) == 7
     end
   end
 
