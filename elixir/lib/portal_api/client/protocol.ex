@@ -318,7 +318,7 @@ defmodule PortalAPI.Client.Protocol do
     initiator = request.initiator
     client = socket.assigns.client
 
-    {use_iceless, socket} =
+    {use_iceless, measure_path_mtu, socket} =
       Authorizations.accept(socket, client, socket.assigns.subject.account, request)
 
     payload =
@@ -334,7 +334,8 @@ defmodule PortalAPI.Client.Protocol do
         ice_role: :controlled,
         resource: Views.Resource.render(request.resource, client, protocol_version(socket)),
         flow_logs_ingest_token: request.responder_token,
-        use_iceless: use_iceless
+        use_iceless: use_iceless,
+        measure_path_mtu: measure_path_mtu
       }
       |> maybe_put_expires_at(request.expires_at)
 
@@ -792,7 +793,11 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   def handle_in("set_snownet_capabilities", payload, socket) when is_map(payload) do
-    {:noreply, assign(socket, iceless_capable: payload["iceless"] == true)}
+    {:noreply,
+     assign(socket,
+       iceless_capable: payload["iceless"] == true,
+       path_mtu_capable: payload["path_mtu"] == true
+     )}
   end
 
   def handle_in("no_relays", payload, socket) do
@@ -804,13 +809,14 @@ defmodule PortalAPI.Client.Protocol do
   def handle_in("client_device_authorization_created", %{"ref" => signed_ref} = payload, socket)
       when is_binary(signed_ref) do
     case decode_client_device_ref(socket, signed_ref) do
-      {:ok, {initiator_pid, ref, rid_bytes, ice_credentials, use_iceless}} ->
+      {:ok, {initiator_pid, ref, rid_bytes, ice_credentials, use_iceless, measure_path_mtu}} ->
         Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
           resource_id: Ecto.UUID.load!(rid_bytes),
           site_id: nil,
           psk_public_key: psk_public_key(payload),
           ice_credentials: ice_credentials,
-          use_iceless: use_iceless
+          use_iceless: use_iceless,
+          measure_path_mtu: measure_path_mtu
         })
 
         {:reply, :ok, socket}
@@ -1910,7 +1916,8 @@ defmodule PortalAPI.Client.Protocol do
       initiator_derives_psk: secrets.initiator_derives_psk,
       ice_credentials: secrets.ice_credentials,
       responder_token: secrets.responder_token,
-      initiator_iceless_capable: socket.assigns.iceless_capable
+      initiator_iceless_capable: socket.assigns.iceless_capable,
+      initiator_path_mtu_capable: socket.assigns.path_mtu_capable
     }
   end
 
@@ -2001,7 +2008,8 @@ defmodule PortalAPI.Client.Protocol do
         authorizations_cache: authorizations_cache,
         outbound_authorizations_cache: outbound_authorizations_cache,
         pending_authorizations: %{},
-        iceless_capable: Map.get(socket.assigns, :iceless_capable, false)
+        iceless_capable: Map.get(socket.assigns, :iceless_capable, false),
+        path_mtu_capable: Map.get(socket.assigns, :path_mtu_capable, false)
       )
       # Track client's presence and monitor tracker shard processes for crash recovery
       |> track_presence()
@@ -3098,6 +3106,7 @@ defmodule PortalAPI.Client.Protocol do
             gateway_ipv6: gateway.ipv6,
             gateway_ice_credentials: gateway.ice_credentials.receiver,
             use_iceless: gateway.use_iceless,
+            measure_path_mtu: Map.get(gateway, :measure_path_mtu, false),
             flow_logs_ingest_token: initiator_token
           }
           |> put_site_id(gateway.site_id, socket.assigns.client)
@@ -3130,6 +3139,7 @@ defmodule PortalAPI.Client.Protocol do
         initiator_payload =
           initiator_payload
           |> Map.put(:use_iceless, reply.use_iceless)
+          |> Map.put(:measure_path_mtu, Map.get(reply, :measure_path_mtu, false))
           |> Map.put(:client_name, reply.name)
           |> Map.put(:client_slug, reply.slug)
           |> Map.put(:client_public_key, reply.public_key)
@@ -3166,7 +3176,8 @@ defmodule PortalAPI.Client.Protocol do
   defp authorize_client_device(socket, payload, {initiator_pid, ref}, request) do
     if Authorizations.derives_psk?(socket) do
       ref_tuple =
-        {initiator_pid, ref, request.resource.id, request.ice_credentials, payload.use_iceless}
+        {initiator_pid, ref, request.resource.id, request.ice_credentials, payload.use_iceless,
+         payload.measure_path_mtu}
 
       payload =
         Map.merge(payload, %{
@@ -3193,7 +3204,8 @@ defmodule PortalAPI.Client.Protocol do
         preshared_key: request.preshared_key,
         psk_public_key: stand_in_psk_public_key,
         ice_credentials: request.ice_credentials,
-        use_iceless: payload.use_iceless
+        use_iceless: payload.use_iceless,
+        measure_path_mtu: payload.measure_path_mtu
       })
     end
 

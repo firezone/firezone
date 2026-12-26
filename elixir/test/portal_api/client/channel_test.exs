@@ -145,7 +145,8 @@ defmodule PortalAPI.Client.ChannelTest do
       ipv6: gateway.ipv6,
       preshared_key: request.preshared_key,
       ice_credentials: request.ice_credentials,
-      use_iceless: false
+      use_iceless: false,
+      measure_path_mtu: false
     }
   end
 
@@ -5460,7 +5461,8 @@ defmodule PortalAPI.Client.ChannelTest do
            ipv6: gateway.ipv6,
            preshared_key: preshared_key,
            ice_credentials: ice_credentials,
-           use_iceless: false
+           use_iceless: false,
+           measure_path_mtu: false
          }}
       )
 
@@ -7509,6 +7511,41 @@ defmodule PortalAPI.Client.ChannelTest do
              }
     end
 
+    test "negotiates path_mtu when both clients are capable", %{
+      client: client,
+      subject: subject,
+      target_client: target_client,
+      target_subject: target_subject,
+      pool_resource: pool_resource
+    } do
+      initiating_socket = join_channel(client, subject)
+      assert_push "init", _
+
+      target_socket = join_channel(target_client, target_subject)
+      assert_push "init", _
+
+      push(initiating_socket, "set_snownet_capabilities", %{"path_mtu" => true})
+      push(target_socket, "set_snownet_capabilities", %{"path_mtu" => true})
+
+      :sys.get_state(initiating_socket.channel_pid)
+      :sys.get_state(target_socket.channel_pid)
+
+      push(initiating_socket, "create_flow", %{
+        "resource_id" => pool_resource.id,
+        "ipv4" => Portal.Types.INET.to_string(target_client.ipv4)
+      })
+
+      assert_push "client_device_access_authorized", %{
+        ice_role: :controlled,
+        measure_path_mtu: true
+      }
+
+      assert_push "client_device_access_authorized", %{
+        ice_role: :controlling,
+        measure_path_mtu: true
+      }
+    end
+
     test "sends authorized when target ipv6 is found in presence", %{
       client: client,
       subject: subject,
@@ -8712,6 +8749,7 @@ defmodule PortalAPI.Client.ChannelTest do
         {:authorized, ref,
          %{
            use_iceless: false,
+           measure_path_mtu: false,
            name: target_client_name,
            slug: target_client_slug,
            public_key: session_meta.public_key
@@ -8780,7 +8818,8 @@ defmodule PortalAPI.Client.ChannelTest do
            ipv6: target_client.ipv6,
            preshared_key: "PSK",
            ice_credentials: %{},
-           use_iceless: false
+           use_iceless: false,
+           measure_path_mtu: false
          }}
       )
 
@@ -8869,6 +8908,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_push "init", _
       derive_psk(target_socket)
+      push(target_socket, "set_snownet_capabilities", %{"path_mtu" => true})
 
       ref = make_ref()
       client_id = client.id
@@ -8897,7 +8937,8 @@ defmodule PortalAPI.Client.ChannelTest do
              receiver: %{username: "C", password: "D"}
            },
            responder_token: "TOKEN",
-           initiator_iceless_capable: false
+           initiator_iceless_capable: false,
+           initiator_path_mtu_capable: true
          }}
       )
 
@@ -8917,6 +8958,7 @@ defmodule PortalAPI.Client.ChannelTest do
 
       assert_receive {:authorized, ^ref, reply}
       assert reply.psk_public_key == "TARGET_PSK_PUBLIC_KEY"
+      assert reply.measure_path_mtu
       assert reply.ice_credentials.initiator.username == "A"
     end
 
@@ -9020,6 +9062,7 @@ defmodule PortalAPI.Client.ChannelTest do
         {:authorized, ref,
          %{
            use_iceless: false,
+           measure_path_mtu: false,
            name: target_client.name,
            slug: target_client.slug,
            public_key: session_meta.public_key
@@ -9079,6 +9122,7 @@ defmodule PortalAPI.Client.ChannelTest do
         {:authorized, ref,
          %{
            use_iceless: false,
+           measure_path_mtu: false,
            name: target_client.name,
            slug: target_client.slug,
            public_key: session_meta.public_key

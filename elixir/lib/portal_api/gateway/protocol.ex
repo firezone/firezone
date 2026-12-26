@@ -115,7 +115,8 @@ defmodule PortalAPI.Gateway.Protocol do
     socket =
       assign(socket,
         authorizations_cache: Cache.Gateway.hydrate(socket.assigns.gateway, device_pools: false),
-        iceless_capable: false
+        iceless_capable: false,
+        path_mtu_capable: false
       )
 
     Process.send_after(self(), :prune_cache, @prune_cache_every)
@@ -261,7 +262,7 @@ defmodule PortalAPI.Gateway.Protocol do
   def handle_info({:authorize, {channel_pid, ref}, request}, socket) do
     initiator = request.initiator
 
-    {use_iceless, socket} =
+    {use_iceless, measure_path_mtu, socket} =
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, request)
 
     # A gateway that derives preshared keys gets the client's PSK public key instead of the
@@ -283,7 +284,7 @@ defmodule PortalAPI.Gateway.Protocol do
 
     ref_tuple =
       {ref_tag, channel_pid, ref, request.resource.id, ref_key, request.ice_credentials,
-       use_iceless}
+       use_iceless, measure_path_mtu}
 
     client =
       Views.Client.render(
@@ -310,6 +311,7 @@ defmodule PortalAPI.Gateway.Protocol do
       expires_at: DateTime.to_unix(request.expires_at, :second),
       subject: request.subject,
       use_iceless: use_iceless,
+      measure_path_mtu: measure_path_mtu,
       flow_logs_ingest_token: request.responder_token
     })
 
@@ -468,7 +470,8 @@ defmodule PortalAPI.Gateway.Protocol do
 
   def handle_in("authorization_created", %{"ref" => signed_ref} = payload, socket) do
     case decode_ref(socket, signed_ref) do
-      {:ok, {tag, channel_pid, ref, rid_bytes, key, ice_credentials, use_iceless}}
+      {:ok,
+       {tag, channel_pid, ref, rid_bytes, key, ice_credentials, use_iceless, measure_path_mtu}}
       when tag in [:authorize, :authorize_derive, :authorize_stand_in] ->
         Authorizations.reply(
           channel_pid,
@@ -479,7 +482,8 @@ defmodule PortalAPI.Gateway.Protocol do
               resource_id: Ecto.UUID.load!(rid_bytes),
               site_id: socket.assigns.site.id,
               ice_credentials: ice_credentials,
-              use_iceless: use_iceless
+              use_iceless: use_iceless,
+              measure_path_mtu: measure_path_mtu
             },
             reply_psk(tag, key, payload)
           )
@@ -510,7 +514,11 @@ defmodule PortalAPI.Gateway.Protocol do
   end
 
   def handle_in("set_snownet_capabilities", payload, socket) when is_map(payload) do
-    {:noreply, assign(socket, iceless_capable: payload["iceless"] == true)}
+    {:noreply,
+     assign(socket,
+       iceless_capable: payload["iceless"] == true,
+       path_mtu_capable: payload["path_mtu"] == true
+     )}
   end
 
   def handle_in("no_relays", payload, socket) do
@@ -562,17 +570,18 @@ defmodule PortalAPI.Gateway.Protocol do
   #####################################
   def handle_legacy_in(message, payload, socket), do: handle_in(message, payload, socket)
 
-  # `initiator_iceless_capable` is always false on the deprecated 1.4 paths:
-  # those clients predate the capability handshake, so they can never go ICE-less.
+  # `initiator_iceless_capable` and `initiator_path_mtu_capable` are always false on the
+  # deprecated 1.4 paths: those clients predate the capability handshake.
   defp accept_legacy(socket, client_id, resource, attrs) do
-    {_use_iceless, socket} =
+    {_use_iceless, _measure_path_mtu, socket} =
       Authorizations.accept(socket, socket.assigns.gateway, socket.assigns.account, %{
         initiator: %{id: client_id},
         resource: resource,
         policy_authorization_id: attrs.policy_authorization_id,
         expires_at: attrs.authorization_expires_at,
         policy_authorization: attrs[:policy_authorization],
-        initiator_iceless_capable: false
+        initiator_iceless_capable: false,
+        initiator_path_mtu_capable: false
       })
 
     socket
