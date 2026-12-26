@@ -11,7 +11,9 @@ use crate::clock::Clock;
 use crate::probe::{DnsNatObservation, FlowId, ProbeId, ProbeObservation, ProbeTrace, Remote};
 use crate::resource as client;
 use crate::tunnel_transition::Transition;
-use connlib_model::{ClientId, ClientOrGatewayId, GatewayId, PublicKey, RelayId, StaticSecret};
+use connlib_model::{
+    ClientId, ClientOrGatewayId, GatewayId, PublicKey, RelayId, ResourceId, StaticSecret,
+};
 use ip_packet::IpPacket;
 use jiff::Timestamp;
 use rand::SeedableRng;
@@ -27,10 +29,10 @@ use std::{
 };
 use tracing::debug_span;
 use tunnel_proto::dns::is_subdomain;
+use tunnel_proto::messages::IceCredentials;
 use tunnel_proto::messages::client::{FailReason, ResourceAuthorization};
 use tunnel_proto::messages::gateway::Client;
-use tunnel_proto::messages::{IceCredentials, Key, SecretKey};
-use tunnel_proto::{ClientEvent, GatewayEvent, messages::Interface};
+use tunnel_proto::{ClientEvent, GatewayEvent, IpConfig, messages::Interface};
 
 /// The actual system-under-test.
 ///
@@ -46,11 +48,26 @@ pub struct RealTunnelSystem {
     /// portal are dropped, simulating a client that has not yet reconnected to
     /// the portal after a roam.
     client_portal_offline_until: Option<(ClientId, Timestamp)>,
+    /// Client-to-client authorizations the portal completes for the initiator once the
+    /// receiver acknowledges the reference.
+    pending_device_authorizations: BTreeMap<String, PendingDeviceAuthorization>,
+    next_device_authorization: u64,
     network: RoutingTable,
     icmp_flows: BTreeMap<FlowId, ResolvedIcmpFlow>,
     udp_flows: BTreeMap<FlowId, ResolvedUdpFlow>,
     tcp_flows: BTreeMap<FlowId, ResolvedTcpFlow>,
     pub(crate) dns_nat_observations: Vec<DnsNatObservation>,
+}
+
+struct PendingDeviceAuthorization {
+    initiator: ClientId,
+    receiver: ClientId,
+    receiver_key: PublicKey,
+    receiver_tun: IpConfig,
+    initiator_ice: IceCredentials,
+    receiver_ice: IceCredentials,
+    use_frostlink: bool,
+    pool: ResourceId,
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +179,8 @@ impl RealTunnelSystem {
             clock,
             network: model.network.clone(),
             client_portal_offline_until: None,
+            pending_device_authorizations: BTreeMap::new(),
+            next_device_authorization: 0,
             clients,
             gateways,
             relays,
@@ -1279,6 +1298,7 @@ impl RealTunnelSystem {
                 resource_ids,
                 ip: None,
                 preferred_gateways,
+                psk_public_key: client_psk_public_key,
             } => {
                 let resource_id = portal
                     .pick_resource(&resource_ids)
@@ -1292,33 +1312,36 @@ impl RealTunnelSystem {
                 let client_key = client.inner().state().public_key();
                 let client_tun = client.inner().state().tunnel_ip_config().unwrap();
                 let gateway_key = gateway.inner().state().public_key();
-                let (preshared_key, client_ice, gateway_ice) =
-                    make_preshared_key_and_ice(client_key, gateway_key);
+                let (client_ice, gateway_ice) = make_ice(client_key, gateway_key);
                 let use_frostlink = portal.frostlink();
 
-                gateway.exec_mut(|g| {
-                    g.state_mut().create_authorization(
-                        Client {
-                            id: src,
-                            public_key: client_key.into(),
-                            preshared_key: preshared_key.clone(),
-                            ipv4: client_tun.v4,
-                            ipv6: client_tun.v6,
-                        },
-                        client_ice.clone(),
-                        gateway_ice.clone(),
-                        None,
-                        resource,
-                        use_frostlink,
-                        now,
-                        test_ingest_token(),
-                    );
+                let gateway_psk_public_key = gateway.exec_mut(|g| {
+                    g.state_mut()
+                        .create_authorization(
+                            Client {
+                                id: src,
+                                public_key: client_key.into(),
+                                psk_public_key: client_psk_public_key.into(),
+                                ipv4: client_tun.v4,
+                                ipv6: client_tun.v6,
+                            },
+                            client_ice.clone(),
+                            gateway_ice.clone(),
+                            None,
+                            resource,
+                            use_frostlink,
+                            now,
+                            test_ingest_token(),
+                        )
+                        .expect("real devices derive the same preshared key");
                     g.record_authorization(
                         src,
                         client_key,
                         resource_id,
                         [client_tun.v4.into(), client_tun.v6.into()],
                     );
+
+                    g.state().psk_public_key()
                 });
 
                 // The gateway's candidates and the portal's `flow_created` reply travel
@@ -1345,7 +1368,7 @@ impl RealTunnelSystem {
                         gateway_key,
                         gateway.inner().state().tunnel_ip_config().unwrap(),
                         site_id,
-                        preshared_key,
+                        gateway_psk_public_key.into(),
                         client_ice,
                         gateway_ice,
                         use_frostlink,
@@ -1359,6 +1382,7 @@ impl RealTunnelSystem {
             ClientEvent::RequestAccess {
                 resource_ids: pools,
                 ip: Some(ip),
+                psk_public_key: src_psk_public_key,
                 ..
             } => {
                 let (ipv4, ipv6) = match ip {
@@ -1404,9 +1428,11 @@ impl RealTunnelSystem {
                 let remote_tun = remote_client.inner().state().tunnel_ip_config().unwrap();
                 let remote_key = remote_client.inner().state().public_key();
 
-                let (preshared_key, local_client_ice, remote_client_ice) =
-                    make_preshared_key_and_ice(src_key, remote_key);
+                let (local_client_ice, remote_client_ice) = make_ice(src_key, remote_key);
                 let use_frostlink = portal.frostlink();
+
+                let reference = self.next_device_authorization.to_string();
+                self.next_device_authorization += 1;
 
                 let remote_authorization = ResourceAuthorization {
                     resource_id: pool,
@@ -1418,11 +1444,12 @@ impl RealTunnelSystem {
                         src,
                         src_key,
                         src_tun,
-                        preshared_key.clone(),
+                        src_psk_public_key.into(),
                         remote_client_ice.clone(),
                         local_client_ice.clone(),
                         tunnel_proto::messages::IceRole::Controlled,
                         use_frostlink,
+                        Some(reference.clone()),
                         "initiating client".to_owned(),
                         portal.device_label(src),
                         None,
@@ -1432,21 +1459,48 @@ impl RealTunnelSystem {
                     );
                 });
 
-                let local_client = self.clients.get_mut(&src).expect("unknown source client");
+                self.pending_device_authorizations.insert(
+                    reference,
+                    PendingDeviceAuthorization {
+                        initiator: src,
+                        receiver: remote_id,
+                        receiver_key: remote_key,
+                        receiver_tun: remote_tun,
+                        initiator_ice: local_client_ice,
+                        receiver_ice: remote_client_ice,
+                        use_frostlink,
+                        pool,
+                    },
+                );
+            }
+            ClientEvent::DeviceAuthorizationCreated {
+                reference,
+                psk_public_key,
+            } => {
+                let pending = self
+                    .pending_device_authorizations
+                    .remove(&reference)
+                    .expect("acknowledged reference must be pending");
+                assert_eq!(pending.receiver, src, "wrong client acknowledged reference");
+
+                let Some(local_client) = self.clients.get_mut(&pending.initiator) else {
+                    return;
+                };
 
                 local_client.exec_mut(|c| {
                     c.state_mut().handle_client_device_access_authorized(
-                        remote_id,
-                        remote_key,
-                        remote_tun,
-                        preshared_key,
-                        local_client_ice,
-                        remote_client_ice,
+                        pending.receiver,
+                        pending.receiver_key,
+                        pending.receiver_tun,
+                        psk_public_key.into(),
+                        pending.initiator_ice,
+                        pending.receiver_ice,
                         tunnel_proto::messages::IceRole::Controlling,
-                        use_frostlink,
+                        pending.use_frostlink,
+                        None,
                         "target client".to_owned(),
-                        portal.device_label(remote_id),
-                        Some(pool),
+                        portal.device_label(pending.receiver),
+                        Some(pending.pool),
                         None,
                         test_ingest_token(),
                         now,
@@ -1643,16 +1697,11 @@ fn test_ingest_token() -> tunnel_proto::messages::IngestToken {
     serde_json::from_str(&format!("\"{}\"", flow_tracker::TEST_INGEST_TOKEN)).unwrap()
 }
 
-fn make_preshared_key_and_ice(
-    client_key: PublicKey,
-    gateway_key: PublicKey,
-) -> (SecretKey, IceCredentials, IceCredentials) {
-    let secret_key =
-        SecretKey::init_with(|| Key(hkdf("SECRET_KEY_DOMAIN_SEP", client_key, gateway_key)));
+fn make_ice(client_key: PublicKey, gateway_key: PublicKey) -> (IceCredentials, IceCredentials) {
     let client_ice = ice_creds("CLIENT_ICE_DOMAIN_SEP", client_key, gateway_key);
     let gateway_ice = ice_creds("GATEWAY_ICE_DOMAIN_SEP", client_key, gateway_key);
 
-    (secret_key, client_ice, gateway_ice)
+    (client_ice, gateway_ice)
 }
 
 fn ice_creds(domain: &str, client_key: PublicKey, gateway_key: PublicKey) -> IceCredentials {
