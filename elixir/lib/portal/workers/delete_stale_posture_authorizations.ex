@@ -76,14 +76,23 @@ defmodule Portal.Workers.DeleteStalePostureAuthorizations do
     end
 
     def list_authorized_posture_policies(account_id, now) do
-      from(a in PolicyAuthorization,
+      pairs =
+        from(a in PolicyAuthorization,
+          join: p in Policy,
+          on: p.account_id == a.account_id and p.id == a.policy_id,
+          where: a.account_id == ^account_id and a.expires_at > ^now,
+          where: not is_nil(p.postures),
+          distinct: true,
+          select: map(a, [:account_id, :initiating_device_id, :policy_id])
+        )
+
+      from(a in subquery(pairs),
         join: d in Device,
         on: d.account_id == a.account_id and d.id == a.initiating_device_id,
         join: p in Policy,
         on: p.account_id == a.account_id and p.id == a.policy_id,
-        where: a.account_id == ^account_id and a.expires_at > ^now,
-        where: d.type == :client and not is_nil(p.postures),
-        distinct: true,
+        where: d.account_id == ^account_id and p.account_id == ^account_id,
+        where: d.type == :client,
         select: {d, p}
       )
       |> Safe.unscoped()

@@ -48,6 +48,25 @@ defmodule Portal.Workers.DeleteStalePostureAuthorizationsTest do
   defp alive?(authorization),
     do: not is_nil(Repo.get_by(PolicyAuthorization, id: authorization.id))
 
+  test "checks each client and policy pair once across gateways", ctx do
+    client = client_fixture(account: ctx.account, actor: ctx.actor)
+    policy = policy(ctx, @compliant)
+    first = authorize(ctx, policy, client)
+    second = authorize(ctx, policy, client)
+
+    assert [{device, rule}] =
+             DeleteStalePostureAuthorizations.Database.list_authorized_posture_policies(
+               ctx.account.id,
+               DateTime.utc_now()
+             )
+
+    assert device.id == client.id
+    assert rule.id == policy.id
+    assert :ok = perform_job(DeleteStalePostureAuthorizations, %{})
+    refute alive?(first)
+    refute alive?(second)
+  end
+
   test "revokes the authorizations of posture policies that stopped holding", ctx do
     client =
       client_fixture(account: ctx.account, actor: ctx.actor, last_attested_mdm_device_id: "mdm-1")
