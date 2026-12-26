@@ -2,6 +2,7 @@ defmodule Portal.Workers.DeleteStalePostureAuthorizationsTest do
   use Portal.DataCase, async: true
   use Oban.Testing, repo: Portal.Repo
 
+  import Ecto.Query
   import Portal.ActorFixtures
   import Portal.DeviceFixtures
   import Portal.DevicePostureFixtures
@@ -90,6 +91,32 @@ defmodule Portal.Workers.DeleteStalePostureAuthorizationsTest do
 
     refute alive?(stale)
     assert alive?(held)
+  end
+
+  test "revokes thousands of stale authorizations in one run", ctx do
+    clients =
+      for _ <- 1..58, do: client_fixture(account: ctx.account, actor: ctx.actor)
+
+    policies = for _ <- 1..58, do: policy(ctx, @compliant)
+    template = authorize(ctx, hd(policies), hd(clients))
+    attrs = Map.take(template, PolicyAuthorization.__schema__(:fields))
+
+    rows =
+      for client <- clients, policy <- policies do
+        %{
+          attrs
+          | id: Ecto.UUID.generate(),
+            initiating_device_id: client.id,
+            policy_id: policy.id,
+            resource_id: policy.resource_id
+        }
+      end
+
+    for chunk <- Enum.chunk_every(rows, 1000), do: Repo.insert_all(PolicyAuthorization, chunk)
+
+    assert :ok = perform_job(DeleteStalePostureAuthorizations, %{})
+
+    refute Repo.exists?(where(PolicyAuthorization, account_id: ^ctx.account.id))
   end
 
   test "a client that matches no row fails every posture", ctx do

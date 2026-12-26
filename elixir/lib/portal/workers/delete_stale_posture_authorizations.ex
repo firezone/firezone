@@ -100,13 +100,19 @@ defmodule Portal.Workers.DeleteStalePostureAuthorizations do
     end
 
     def delete_policy_authorizations(account_id, client_and_policy_ids) do
-      pairs =
-        Enum.map(client_and_policy_ids, fn {client_id, policy_id} ->
-          dynamic([a], a.initiating_device_id == ^client_id and a.policy_id == ^policy_id)
-        end)
+      {client_ids, policy_ids} = Enum.unzip(client_and_policy_ids)
 
-      from(a in PolicyAuthorization, where: a.account_id == ^account_id)
-      |> where(^Enum.reduce(pairs, &dynamic(^&1 or ^&2)))
+      from(a in PolicyAuthorization,
+        join:
+          s in fragment(
+            "SELECT * FROM unnest(?::uuid[], ?::uuid[]) AS s(client_id, policy_id)",
+            type(^client_ids, {:array, :binary_id}),
+            type(^policy_ids, {:array, :binary_id})
+          ),
+        on:
+          a.account_id == ^account_id and a.initiating_device_id == s.client_id and
+            a.policy_id == s.policy_id
+      )
       |> Safe.unscoped()
       |> Safe.delete_all()
     end
