@@ -7,7 +7,7 @@ defmodule Portal.ClockDriftAlarmTest do
   alias Portal.Fixture
 
   describe "report/2" do
-    test "logs an error when the database clock is more than 1s ahead" do
+    test "logs a warning when the database clock is more than 1s ahead" do
       now = DateTime.utc_now()
 
       log =
@@ -19,7 +19,7 @@ defmodule Portal.ClockDriftAlarmTest do
       assert log =~ "drift_ms=1500"
     end
 
-    test "logs an error when the database clock is more than 1s behind" do
+    test "logs a warning when the database clock is more than 1s behind" do
       now = DateTime.utc_now()
 
       log =

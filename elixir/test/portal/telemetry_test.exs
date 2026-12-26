@@ -957,6 +957,88 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "handle_http_metric/4 for crashed requests" do
+    test "returns :ok for a server error, a client error and an exit" do
+      for exception <- [
+            %RuntimeError{message: "boom"},
+            %Phoenix.NotAcceptableError{message: "no", accepts: []},
+            :killed
+          ] do
+        assert :ok =
+                 Portal.Telemetry.handle_http_metric(
+                   [:bandit, :request, :exception],
+                   %{},
+                   %{exception: exception},
+                   @config
+                 )
+      end
+    end
+  end
+
+  describe "handle_job_metric/4" do
+    test "returns :ok for finished and failed jobs" do
+      for {event, state} <- [stop: :success, stop: :snoozed, exception: :discard] do
+        assert :ok =
+                 Portal.Telemetry.handle_job_metric(
+                   [:oban, :job, event],
+                   %{duration: 1_000_000, queue_time: 500_000},
+                   %{job: %Oban.Job{worker: "Portal.SomeWorker", queue: "default"}, state: state},
+                   @config
+                 )
+      end
+    end
+  end
+
+  describe "handle_db_metric/4 for failed queries" do
+    test "returns :ok for every kind of error" do
+      for error <- [
+            %Postgrex.Error{postgres: %{code: :unique_violation, pg_code: "23505"}},
+            %DBConnection.ConnectionError{message: "timeout"}
+          ] do
+        assert :ok =
+                 Portal.Telemetry.handle_db_metric(
+                   [:portal, :repo, :job, :query],
+                   %{total_time: 1_000_000},
+                   %{result: {:error, error}, query: "INSERT INTO x", source: nil},
+                   @config
+                 )
+      end
+    end
+
+    test "tells rejected data apart from a failing database" do
+      type = &Portal.Telemetry.db_error_type/1
+
+      assert type.(%Postgrex.Error{postgres: %{code: :unique_violation, pg_code: "23505"}}) ==
+               "rejected_data"
+
+      assert type.(%Postgrex.Error{postgres: %{code: :disk_full, pg_code: "53100"}}) ==
+               "disk_full"
+
+      assert type.(%DBConnection.ConnectionError{message: "timeout"}) == "connection"
+      assert type.(:closed) == "other"
+    end
+
+    test "names only known operations" do
+      assert Portal.Telemetry.db_operation("INSERT INTO x VALUES ($1)") == "insert"
+      assert Portal.Telemetry.db_operation("  select 1") == "select"
+      assert Portal.Telemetry.db_operation("WITH x AS (SELECT 1) DELETE FROM y") == "other"
+      assert Portal.Telemetry.db_operation("begin") == "other"
+    end
+  end
+
+  describe "missing_cluster_nodes/2" do
+    test "counts expected nodes that are not connected" do
+      config = [adapter_config: [node_count: 5]]
+      assert Portal.Telemetry.missing_cluster_nodes(config, [:a@test]) == [3]
+      assert Portal.Telemetry.missing_cluster_nodes(config, List.duplicate(:a@test, 6)) == [0]
+    end
+
+    test "reports nothing without an expected count" do
+      assert Portal.Telemetry.missing_cluster_nodes([adapter_config: []], []) == []
+      assert Portal.Telemetry.missing_cluster_nodes([adapter: nil], []) == []
+    end
+  end
+
   describe "handle_ice_candidates_metric/4" do
     test "returns :ok for a received event" do
       assert :ok =
