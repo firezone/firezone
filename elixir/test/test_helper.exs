@@ -42,9 +42,6 @@ end)
 
 {:ok, _pid} = Registry.start_link(keys: :unique, name: Portal.Test.QueueRegistry)
 
-# Portal.Telemetry owns this table, but it is disabled in the test environment.
-:ets.new(:portal_gauges, [:named_table, :public, :set])
-
 # Before any test opens a sandbox transaction, see the module doc.
 {:ok, _pid} = Portal.Test.LogicalSlots.start()
 

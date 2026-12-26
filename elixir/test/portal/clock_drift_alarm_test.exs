@@ -7,13 +7,6 @@ defmodule Portal.ClockDriftAlarmTest do
   alias Portal.Fixture
 
   describe "report/2" do
-    test "exports the drift, whatever its size" do
-      now = DateTime.utc_now()
-      ClockDriftAlarm.report(DateTime.add(now, -250, :millisecond), now)
-
-      assert Portal.Telemetry.gauge_observations(:"portal.clock_drift") == [{-250, %{}}]
-    end
-
     test "logs a warning when the database clock is more than 1s ahead" do
       now = DateTime.utc_now()
 

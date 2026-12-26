@@ -27,16 +27,15 @@ defmodule Portal.Workers.CheckOutboundEmailDeliveryLag do
     lagging_before = DateTime.add(now, -@threshold_seconds, :second)
     lookback_start = DateTime.add(now, -@lookback_seconds, :second)
 
-    %{count: count, oldest_inserted_at: oldest} =
-      Database.lagging_messages(lagging_before, lookback_start)
+    case Database.lagging_messages(lagging_before, lookback_start) do
+      %{count: count, oldest_inserted_at: oldest} when count >= @min_lagging_messages ->
+        Logger.error("Outbound email delivery reports are lagging",
+          lagging_messages: count,
+          oldest_pending_seconds: DateTime.diff(now, oldest, :second)
+        )
 
-    Portal.Telemetry.lagging_outbound_emails(count)
-
-    if count >= @min_lagging_messages do
-      Logger.error("Outbound email delivery reports are lagging",
-        lagging_messages: count,
-        oldest_pending_seconds: DateTime.diff(now, oldest, :second)
-      )
+      _ ->
+        :ok
     end
 
     :ok

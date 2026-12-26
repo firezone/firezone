@@ -476,52 +476,6 @@ defmodule Portal.Replication.SlotPollerTest do
     refute_receive :init_state, 500
   end
 
-  test "lag is near zero while the poller keeps up", %{aux: aux, table: table} do
-    start_poller!()
-    Postgrex.query!(aux, "INSERT INTO #{table} (id, val) VALUES (20, 'lag')", [])
-    assert_receive {:write, _, :insert, ^table, nil, %{"id" => "20"}}, 5000
-
-    wait_for(fn -> assert processing_lag() < 1 end)
-  end
-
-  test "lag keeps growing while a change cannot be processed", %{aux: aux, table: table} do
-    start_poller!()
-    Postgrex.query!(aux, "INSERT INTO #{table} (id, val) VALUES (21, 'prerequisite-state')", [])
-
-    assert_receive {:write, _, :insert, ^table, nil, %{"id" => "21"}}, 5000
-    stuck_since = System.monotonic_time(:millisecond)
-
-    for _ <- 1..3 do
-      assert_receive {:write, _, :insert, ^table, nil, %{"id" => "21"}}, 5000
-    end
-
-    stuck_ms = System.monotonic_time(:millisecond) - stuck_since
-    assert processing_lag() * 1000 >= stuck_ms
-  end
-
-  test "counts changes that are skipped because they are too old", %{aux: aux, table: table} do
-    attach_skipped_writes()
-
-    config = Portal.Config.fetch_env!(:portal, TestConsumer)
-    Portal.Config.put_env_override(TestConsumer, Keyword.put(config, :error_threshold, 0))
-    start_poller!()
-
-    Postgrex.query!(aux, "INSERT INTO #{table} (id, val) VALUES (22, 'a'), (23, 'b')", [])
-
-    assert_receive {:writes_skipped, 1, :lag}, 5000
-    assert_receive {:writes_skipped, 1, :lag}, 5000
-    refute_received {:write, _, :insert, ^table, _, _}
-  end
-
-  test "counts an invalidated slot as skipped changes", %{aux: aux, table: table} do
-    attach_skipped_writes()
-    start_poller!()
-
-    Postgrex.query!(aux, "INSERT INTO #{table} (id, val) VALUES (24, 'invalidated')", [])
-
-    assert_receive {:writes_skipped, 1, :slot_invalidated}, 5000
-  end
-
   test "resumes from retained WAL after a restart", %{
     aux: aux,
     table: table
@@ -567,33 +521,6 @@ defmodule Portal.Replication.SlotPollerTest do
 
     refute_receive {:write, _, :insert, ^table, nil, %{"id" => "7"}}, 250
     assert_receive {:write, _, :insert, ^table, nil, %{"id" => "7", "val" => "grace"}}, 5000
-  end
-
-  # The consumer label comes from the module that holds TestConsumer.
-  defp processing_lag do
-    observations = Portal.Telemetry.gauge_observations(:"portal.change_processing.lag")
-
-    Enum.find_value(observations, fn {lag, attrs} ->
-      if attrs == %{"change_processing.consumer" => "slot_poller_test"}, do: lag
-    end)
-  end
-
-  defp attach_skipped_writes do
-    test_pid = self()
-    handler_id = "test-skipped-writes-#{System.unique_integer([:positive])}"
-
-    :telemetry.attach(
-      handler_id,
-      [:portal, :change_processing, :writes_skipped],
-      fn _event, %{count: count}, metadata, _config ->
-        if metadata.consumer == "slot_poller_test" do
-          send(test_pid, {:writes_skipped, count, metadata.reason})
-        end
-      end,
-      nil
-    )
-
-    on_exit(fn -> :telemetry.detach(handler_id) end)
   end
 
   defp start_poller!(id \\ :poller_1) do

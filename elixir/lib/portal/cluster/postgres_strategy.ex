@@ -36,9 +36,8 @@ defmodule Portal.Cluster.PostgresStrategy do
   - `:repo` - (required) Ecto Repo module for database config
   - `:channel_name` - PostgreSQL channel name. Defaults to "cluster"
   - `:heartbeat_interval` - Heartbeat interval in ms. Defaults to 5000
-  - `:node_count` - Expected node count. The shortfall is exported as the
-    `portal.cluster.missing_nodes` metric, and a warning is logged when it lasts for three
-    heartbeats
+  - `:node_count` - Expected node count. A warning is logged when fewer nodes stay
+    connected for three heartbeats
 
   ## Rolling Deploys
 
@@ -208,13 +207,8 @@ defmodule Portal.Cluster.PostgresStrategy do
   #   true                — sustained shortfall confirmed, warning already logged
   defp check_node_count(state, nodes) do
     case Keyword.fetch(state.config, :node_count) do
-      {:ok, expected} ->
-        missing = max(expected - length(nodes) - 1, 0)
-        Portal.Telemetry.missing_cluster_nodes(missing)
-        if missing > 0, do: below_threshold(state, nodes), else: above_threshold(state, nodes)
-
-      :error ->
-        above_threshold(state, nodes)
+      {:ok, expected} when length(nodes) + 1 < expected -> below_threshold(state, nodes)
+      _ -> above_threshold(state, nodes)
     end
   end
 

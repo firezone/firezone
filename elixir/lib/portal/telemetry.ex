@@ -3,6 +3,8 @@ defmodule Portal.Telemetry do
   import Telemetry.Metrics
   require Logger
 
+  alias __MODULE__.DatabaseSampler
+
   # Values of the `tab` param that LiveView and LiveComponent events may be tagged
   # with. The param comes from the client, so only known tabs are recorded and
   # anything else becomes "other", keeping the metric's attribute values bounded.
@@ -17,11 +19,6 @@ defmodule Portal.Telemetry do
 
   @socket_counts :portal_socket_counts
   @socket_key :portal_socket_key
-
-  @gauges :portal_gauges
-  # Checks run at least once a minute, and some run on one node at a time. A node that
-  # stopped running a check must not keep reporting its last result.
-  @gauge_max_age_ms :timer.minutes(3)
 
   @metric_groups %{
     http: %{
@@ -48,18 +45,6 @@ defmodule Portal.Telemetry do
       events: [
         [:oban, :job, :stop],
         [:oban, :job, :exception]
-      ]
-    },
-    change_processing: %{
-      handler_id: "portal-change-processing-metrics",
-      events: [
-        [:portal, :change_processing, :writes_skipped]
-      ]
-    },
-    batch_writes: %{
-      handler_id: "portal-batch-write-metrics",
-      events: [
-        [:portal, :batch_writes, :failed]
       ]
     },
     liveview_lifecycle: %{
@@ -127,7 +112,6 @@ defmodule Portal.Telemetry do
     config = Portal.Config.fetch_env!(:portal, __MODULE__)
 
     :ets.new(@socket_counts, [:named_table, :public, :set, write_concurrency: true])
-    :ets.new(@gauges, [:named_table, :public, :set, write_concurrency: true])
 
     Enum.each(@metric_groups, fn {_group, %{handler_id: id}} -> :telemetry.detach(id) end)
 
@@ -145,6 +129,7 @@ defmodule Portal.Telemetry do
 
   defp build_children(config) do
     [
+      DatabaseSampler,
       {:telemetry_poller, measurements: periodic_measurements(), period: 10_000}
     ] ++
       reporter_child(config) ++
@@ -515,88 +500,6 @@ defmodule Portal.Telemetry do
     :telemetry.execute([:portal, :getting_started, :auto_opened], %{count: 1}, %{})
   end
 
-  @doc """
-  Records that a replication consumer has processed every change committed up to
-  `caught_up_to`. The exported lag is the time since then, so it keeps growing while the
-  consumer is stuck.
-  """
-  @spec changes_processed_up_to(String.t(), DateTime.t()) :: :ok
-  def changes_processed_up_to(consumer, %DateTime{} = caught_up_to) do
-    put_gauge(
-      :"portal.change_processing.lag",
-      %{"change_processing.consumer" => consumer},
-      caught_up_to
-    )
-  end
-
-  @doc """
-  Records changes a replication consumer will never act on, because they were too old
-  (`:lag`) or because Postgres invalidated the slot (`:slot_invalidated`). Nobody knows how
-  many changes an invalidated slot lost, so that counts as one.
-  """
-  @spec change_writes_skipped(String.t(), :lag | :slot_invalidated) :: :ok
-  def change_writes_skipped(consumer, reason) when reason in [:lag, :slot_invalidated] do
-    :telemetry.execute([:portal, :change_processing, :writes_skipped], %{count: 1}, %{
-      consumer: consumer,
-      reason: reason
-    })
-  end
-
-  @doc """
-  Records buffered entries that could not be written to the database. `label` names the
-  queue or batch, never user input.
-  """
-  @spec batch_writes_failed(String.t(), pos_integer()) :: :ok
-  def batch_writes_failed(label, count) do
-    :telemetry.execute([:portal, :batch_writes, :failed], %{count: count}, %{label: label})
-  end
-
-  @doc """
-  Records how far the database clock is ahead of this node's clock.
-  """
-  @spec clock_drift(integer()) :: :ok
-  def clock_drift(drift_ms), do: put_gauge(:"portal.clock_drift", %{}, drift_ms)
-
-  @doc """
-  Records how many nodes this node expects to be connected to but is not.
-  """
-  @spec missing_cluster_nodes(non_neg_integer()) :: :ok
-  def missing_cluster_nodes(count), do: put_gauge(:"portal.cluster.missing_nodes", %{}, count)
-
-  @doc """
-  Records how many outbound emails are overdue for a delivery report.
-  """
-  @spec lagging_outbound_emails(non_neg_integer()) :: :ok
-  def lagging_outbound_emails(count),
-    do: put_gauge(:"portal.outbound_email.lagging_messages", %{}, count)
-
-  defp put_gauge(name, attrs, value) do
-    :ets.insert(@gauges, {{name, attrs}, value, System.monotonic_time(:millisecond)})
-    :ok
-  rescue
-    # There is no table while telemetry is disabled or this supervisor restarts.
-    ArgumentError -> :ok
-  end
-
-  @doc false
-  @spec gauge_observations(atom(), integer()) :: [{number(), map()}]
-  def gauge_observations(name, now_ms \\ System.monotonic_time(:millisecond))
-
-  def gauge_observations(:"portal.change_processing.lag" = name, _now_ms) do
-    now = DateTime.utc_now()
-
-    for [attrs, caught_up_to] <- :ets.match(@gauges, {{name, :"$1"}, :"$2", :_}) do
-      {max(DateTime.diff(now, caught_up_to, :millisecond), 0) / 1000, attrs}
-    end
-  end
-
-  def gauge_observations(name, now_ms) do
-    for [attrs, value, recorded_at] <- :ets.match(@gauges, {{name, :"$1"}, :"$2", :"$3"}),
-        now_ms - recorded_at <= @gauge_max_age_ms do
-      {value, attrs}
-    end
-  end
-
   defp register_otel_instruments do
     meter = :opentelemetry_experimental.get_meter()
     node_attrs = %{"node_name" => to_string(node())}
@@ -606,31 +509,48 @@ defmodule Portal.Telemetry do
     register_application_instruments(meter)
   end
 
-  defp labelled_observations(name, node_attrs) do
-    for {value, attrs} <- gauge_observations(name), do: {value, Map.merge(node_attrs, attrs)}
-  end
-
   defp register_gauge_instruments(meter, node_attrs) do
-    for {name, opts} <- [
-          {:"portal.change_processing.lag",
-           %{description: "Time since a replication consumer was last caught up", unit: :s}},
-          {:"portal.clock_drift",
-           %{description: "How far the database clock is ahead of this node", unit: :ms}},
-          {:"portal.cluster.missing_nodes",
-           %{description: "Expected cluster nodes this node is not connected to"}},
-          {:"portal.outbound_email.lagging_messages",
-           %{description: "Outbound emails that are overdue for a delivery report"}}
-        ] do
-      :otel_meter.create_observable_gauge(
-        meter,
-        name,
-        fn _args -> labelled_observations(name, node_attrs) end,
-        [],
-        opts
-      )
-    end
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.change_processing.lag",
+      fn _args ->
+        for {consumer, lag} <- DatabaseSampler.change_processing_lag() do
+          {lag, Map.put(node_attrs, "change_processing.consumer", consumer)}
+        end
+      end,
+      [],
+      %{description: "Time since a change consumer was last caught up", unit: :s}
+    )
+
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.clock_drift",
+      fn _args -> for drift_ms <- DatabaseSampler.clock_drift(), do: {drift_ms, node_attrs} end,
+      [],
+      %{description: "How far the database clock is ahead of this node", unit: :ms}
+    )
+
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.cluster.missing_nodes",
+      fn _args ->
+        config = Portal.Config.fetch_env!(:portal, Portal.Cluster)
+        for count <- missing_cluster_nodes(config, Node.list()), do: {count, node_attrs}
+      end,
+      [],
+      %{description: "Expected cluster nodes this node is not connected to"}
+    )
 
     :ok
+  end
+
+  @doc false
+  @spec missing_cluster_nodes(keyword(), [node()]) :: [non_neg_integer()]
+  def missing_cluster_nodes(cluster_config, connected_nodes) do
+    case Keyword.fetch(cluster_config[:adapter_config] || [], :node_count) do
+      {:ok, expected} -> [max(expected - length(connected_nodes) - 1, 0)]
+      :error -> []
+    end
   end
 
   defp register_socket_instruments(meter, node_attrs) do
@@ -905,6 +825,12 @@ defmodule Portal.Telemetry do
 
     :otel_meter.create_counter(
       meter,
+      :"db.query.errors",
+      %{description: "Failed database queries by pool, statement and error", unit: :"1"}
+    )
+
+    :otel_meter.create_counter(
+      meter,
       :"http.server.exceptions",
       %{description: "HTTP requests that raised and got a 5xx response", unit: :"1"}
     )
@@ -925,18 +851,6 @@ defmodule Portal.Telemetry do
       meter,
       :"oban.job.queue_time",
       %{description: "Time a background job waited to run after it was due", unit: :ms}
-    )
-
-    :otel_meter.create_counter(
-      meter,
-      :"portal.change_processing.skipped_writes",
-      %{description: "Database changes a replication consumer never acted on", unit: :"1"}
-    )
-
-    :otel_meter.create_counter(
-      meter,
-      :"portal.batch_writes.failed",
-      %{description: "Buffered entries that could not be written, by batch", unit: :"1"}
     )
 
     :otel_meter.create_counter(
@@ -1153,7 +1067,7 @@ defmodule Portal.Telemetry do
 
   @doc false
   @spec handle_db_metric(list(), map(), map(), map()) :: :ok
-  def handle_db_metric(event, measurements, _metadata, config) do
+  def handle_db_metric(event, measurements, metadata, config) do
     attrs = %{
       "db.system" => "postgresql",
       "db.pool" => db_pool(event),
@@ -1162,6 +1076,7 @@ defmodule Portal.Telemetry do
 
     record_db_duration(:"db.query.duration", measurements[:total_time], attrs)
     record_db_duration(:"db.query.queue_time", measurements[:queue_time], attrs)
+    count_db_error(metadata, attrs)
   end
 
   defp db_pool([:portal, :repo, :query]), do: "main"
@@ -1180,6 +1095,40 @@ defmodule Portal.Telemetry do
   end
 
   defp record_db_duration(_histogram, _duration, _attrs), do: :ok
+
+  defp count_db_error(%{result: {:error, error}} = metadata, attrs) do
+    :otel_counter.add(
+      :otel_ctx.get_current(),
+      :opentelemetry_experimental.get_meter(),
+      :"db.query.errors",
+      1,
+      Map.merge(attrs, %{
+        "db.operation" => db_operation(metadata.query),
+        "db.table" => metadata.source || "none",
+        "error.type" => db_error_type(error)
+      })
+    )
+
+    :ok
+  end
+
+  defp count_db_error(_metadata, _attrs), do: :ok
+
+  @doc false
+  @spec db_operation(String.t()) :: String.t()
+  def db_operation(query) do
+    operation = query |> String.trim_leading() |> String.slice(0, 6) |> String.downcase()
+    if operation in ~w[select insert update delete], do: operation, else: "other"
+  end
+
+  # Errors in the submitted data, such as a duplicate key, are part of normal operation.
+  @doc false
+  @spec db_error_type(term()) :: String.t()
+  def db_error_type(%Postgrex.Error{postgres: %{pg_code: "22" <> _}}), do: "rejected_data"
+  def db_error_type(%Postgrex.Error{postgres: %{pg_code: "23" <> _}}), do: "rejected_data"
+  def db_error_type(%Postgrex.Error{postgres: %{code: code}}), do: to_string(code)
+  def db_error_type(%DBConnection.ConnectionError{}), do: "connection"
+  def db_error_type(_error), do: "other"
 
   @doc false
   @spec handle_job_metric(list(), map(), map(), map()) :: :ok
@@ -1200,48 +1149,6 @@ defmodule Portal.Telemetry do
     :otel_counter.add(ctx, meter, :"oban.jobs", 1, Map.put(attrs, "oban.state", to_string(state)))
     :otel_histogram.record(ctx, meter, :"oban.job.duration", duration_ms, attrs)
     :otel_histogram.record(ctx, meter, :"oban.job.queue_time", queue_time_ms, attrs)
-    :ok
-  end
-
-  @doc false
-  @spec handle_change_processing_metric(list(), map(), map(), map()) :: :ok
-  def handle_change_processing_metric(
-        [:portal, :change_processing, :writes_skipped],
-        %{count: count},
-        %{consumer: consumer, reason: reason},
-        config
-      ) do
-    :otel_counter.add(
-      :otel_ctx.get_current(),
-      :opentelemetry_experimental.get_meter(),
-      :"portal.change_processing.skipped_writes",
-      count,
-      %{
-        "change_processing.consumer" => consumer,
-        "change_processing.skip_reason" => to_string(reason),
-        "node_name" => config.node_name
-      }
-    )
-
-    :ok
-  end
-
-  @doc false
-  @spec handle_batch_write_metric(list(), map(), map(), map()) :: :ok
-  def handle_batch_write_metric(
-        [:portal, :batch_writes, :failed],
-        %{count: count},
-        %{label: label},
-        config
-      ) do
-    :otel_counter.add(
-      :otel_ctx.get_current(),
-      :opentelemetry_experimental.get_meter(),
-      :"portal.batch_writes.failed",
-      count,
-      %{"batch.label" => label, "node_name" => config.node_name}
-    )
-
     :ok
   end
 
@@ -1632,8 +1539,6 @@ defmodule Portal.Telemetry do
   defp metric_group_handler(:http), do: &__MODULE__.handle_http_metric/4
   defp metric_group_handler(:db), do: &__MODULE__.handle_db_metric/4
   defp metric_group_handler(:jobs), do: &__MODULE__.handle_job_metric/4
-  defp metric_group_handler(:change_processing), do: &__MODULE__.handle_change_processing_metric/4
-  defp metric_group_handler(:batch_writes), do: &__MODULE__.handle_batch_write_metric/4
 
   defp metric_group_handler(:liveview_lifecycle),
     do: &__MODULE__.handle_liveview_lifecycle_metric/4

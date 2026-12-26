@@ -23,14 +23,6 @@ defmodule Portal.Workers.CheckOutboundEmailDeliveryLagTest do
       log = capture_log(fn -> assert :ok = perform_job(CheckOutboundEmailDeliveryLag, %{}) end)
 
       assert log =~ "Outbound email delivery reports are lagging"
-      assert lagging_messages_gauge() == [{3, %{}}]
-    end
-
-    test "exports the count when it is too low to log", %{account: account} do
-      pending_message(account, minutes_ago: 11)
-
-      assert :ok = perform_job(CheckOutboundEmailDeliveryLag, %{})
-      assert lagging_messages_gauge() == [{1, %{}}]
     end
 
     test "counts a message with several recipients once", %{account: account} do
@@ -70,10 +62,6 @@ defmodule Portal.Workers.CheckOutboundEmailDeliveryLagTest do
 
       refute log =~ "Outbound email delivery reports are lagging"
     end
-  end
-
-  defp lagging_messages_gauge do
-    Portal.Telemetry.gauge_observations(:"portal.outbound_email.lagging_messages")
   end
 
   defp pending_message(account, opts) do

@@ -989,54 +989,53 @@ defmodule Portal.TelemetryTest do
     end
   end
 
-  describe "handle_change_processing_metric/4" do
-    test "returns :ok for skipped writes" do
-      assert :ok =
-               Portal.Telemetry.handle_change_processing_metric(
-                 [:portal, :change_processing, :writes_skipped],
-                 %{count: 1},
-                 %{consumer: "changes", reason: :lag},
-                 @config
-               )
+  describe "handle_db_metric/4 for failed queries" do
+    test "returns :ok for every kind of error" do
+      for error <- [
+            %Postgrex.Error{postgres: %{code: :unique_violation, pg_code: "23505"}},
+            %DBConnection.ConnectionError{message: "timeout"}
+          ] do
+        assert :ok =
+                 Portal.Telemetry.handle_db_metric(
+                   [:portal, :repo, :job, :query],
+                   %{total_time: 1_000_000},
+                   %{result: {:error, error}, query: "INSERT INTO x", source: nil},
+                   @config
+                 )
+      end
+    end
+
+    test "tells rejected data apart from a failing database" do
+      type = &Portal.Telemetry.db_error_type/1
+
+      assert type.(%Postgrex.Error{postgres: %{code: :unique_violation, pg_code: "23505"}}) ==
+               "rejected_data"
+
+      assert type.(%Postgrex.Error{postgres: %{code: :disk_full, pg_code: "53100"}}) ==
+               "disk_full"
+
+      assert type.(%DBConnection.ConnectionError{message: "timeout"}) == "connection"
+      assert type.(:closed) == "other"
+    end
+
+    test "names only known operations" do
+      assert Portal.Telemetry.db_operation("INSERT INTO x VALUES ($1)") == "insert"
+      assert Portal.Telemetry.db_operation("  select 1") == "select"
+      assert Portal.Telemetry.db_operation("WITH x AS (SELECT 1) DELETE FROM y") == "other"
+      assert Portal.Telemetry.db_operation("begin") == "other"
     end
   end
 
-  describe "handle_batch_write_metric/4" do
-    test "returns :ok for failed writes" do
-      assert :ok =
-               Portal.Telemetry.handle_batch_write_metric(
-                 [:portal, :batch_writes, :failed],
-                 %{count: 3},
-                 %{label: "client session"},
-                 @config
-               )
-    end
-  end
-
-  describe "gauge_observations/2" do
-    test "leaves out values that were not refreshed for three minutes" do
-      name = :"portal.test_gauge"
-      now = System.monotonic_time(:millisecond)
-      :ets.insert(:portal_gauges, {{name, %{"id" => "fresh"}}, 1, now})
-      :ets.insert(:portal_gauges, {{name, %{"id" => "stale"}}, 2, now - :timer.minutes(4)})
-      on_exit(fn -> :ets.match_delete(:portal_gauges, {{name, :_}, :_, :_}) end)
-
-      assert Portal.Telemetry.gauge_observations(name, now) == [{1, %{"id" => "fresh"}}]
+  describe "missing_cluster_nodes/2" do
+    test "counts expected nodes that are not connected" do
+      config = [adapter_config: [node_count: 5]]
+      assert Portal.Telemetry.missing_cluster_nodes(config, [:a@test]) == [3]
+      assert Portal.Telemetry.missing_cluster_nodes(config, List.duplicate(:a@test, 6)) == [0]
     end
 
-    test "measures processing lag from when the consumer was last caught up" do
-      consumer = "test_#{System.unique_integer([:positive])}"
-      caught_up_to = DateTime.add(DateTime.utc_now(), -10, :minute)
-      Portal.Telemetry.changes_processed_up_to(consumer, caught_up_to)
-
-      assert [lag] =
-               for(
-                 {lag, %{"change_processing.consumer" => ^consumer}} <-
-                   Portal.Telemetry.gauge_observations(:"portal.change_processing.lag"),
-                 do: lag
-               )
-
-      assert_in_delta lag, 600, 5
+    test "reports nothing without an expected count" do
+      assert Portal.Telemetry.missing_cluster_nodes([adapter_config: []], []) == []
+      assert Portal.Telemetry.missing_cluster_nodes([adapter: nil], []) == []
     end
   end
 
