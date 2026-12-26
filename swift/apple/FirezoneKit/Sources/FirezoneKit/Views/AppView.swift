@@ -105,7 +105,7 @@ public struct AppView: View {
 
     private var needsSetup: Bool {
       store.systemExtensionStatus == .needsInstall
-        || (store.vpnStatus == .invalid && store.vpnConfigurationManager == nil)
+        || (store.vpnStatus == .invalid && store.tunnelController == nil)
     }
   #endif
 
@@ -117,7 +117,7 @@ public struct AppView: View {
       switch (store.vpnStatus, store.decision) {
       case (nil, _), (_, nil):
         ProgressView()
-      case (.invalid, _) where store.vpnConfigurationManager == nil:
+      case (.invalid, _) where store.tunnelController == nil:
         GrantVPNView()
       case (_, .notDetermined):
         GrantNotificationsView()

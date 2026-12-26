@@ -29,7 +29,7 @@ public enum Telemetry {
     SentrySDK.start { options in
       options.dsn =
         "https://66c71f83675f01abfffa8eb977bcbbf7@o4507971108339712.ingest.us.sentry.io/4508175177023488"
-      options.environment = "entrypoint"  // will be reconfigured in VPNConfigurationManager
+      options.environment = "entrypoint"  // will be reconfigured in setEnvironmentOrClose
       options.releaseName = releaseName()
       options.dist = distributionType()
       options.enableAppHangTracking = enableAppHangTracking

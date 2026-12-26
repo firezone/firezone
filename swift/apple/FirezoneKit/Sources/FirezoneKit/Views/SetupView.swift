@@ -128,7 +128,7 @@ import SwiftUI
       case nil, .notDetermined:
         if askedForNotifications { return .skipped }
         // With a VPN configuration in place, setup is over once the extension is enabled.
-        return isInstalled() && store.vpnConfigurationManager == nil ? .current : .upcoming
+        return isInstalled() && store.tunnelController == nil ? .current : .upcoming
       case .denied:
         return .skipped
       default:
@@ -138,7 +138,7 @@ import SwiftUI
 
     private var vpnConfigurationStep: SetupStepState {
       // An MDM profile can hand us a configuration before the extension exists.
-      if store.vpnConfigurationManager != nil { return .done }
+      if store.tunnelController != nil { return .done }
 
       return isInstalled() && notificationsStep != .current ? .current : .upcoming
     }

@@ -26,10 +26,7 @@ extension FirezoneCLI {
 
     @MainActor
     static func report() async throws {
-      let vpnManager = try await VPNProfile.load()
-      let session = try VPNProfile.session(for: vpnManager)
-
-      switch try await IPCClient.status(session: session) {
+      switch try await TunnelController.load().status() {
       case .disconnected:
         print("Not connected.")
       case .connecting:

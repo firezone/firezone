@@ -58,7 +58,7 @@
 
       await store.start()
 
-      let tunnel = try #require(try store.manager().session() as? MockTunnelSession)
+      let tunnel = try #require(try store.requireTunnelController().session() as? MockTunnelSession)
       let start = try #require(tunnel.starts.last)
       #expect(start["token"] == nil)
       #expect(try savedToken(tunnel) == nil)
@@ -149,12 +149,12 @@
       let app = try await signedOut()
 
       app.tunnel.removeConfiguration()
-      try await waitUntil { app.store.vpnConfigurationManager == nil }
+      try await waitUntil { app.store.tunnelController == nil }
 
       // The mock keeps reporting `.invalid` here, like a configuration macOS is still
       // registering.
       try await app.store.installVPNConfiguration()
-      #expect(app.store.vpnConfigurationManager != nil)
+      #expect(app.store.tunnelController != nil)
 
       try await app.store.signIn(
         token: Self.token, signInSettings: app.store.configuration.signInSettings)
@@ -384,7 +384,7 @@
 
       return App(
         store: store,
-        tunnel: try #require(try store.manager().session() as? MockTunnelSession),
+        tunnel: try #require(try store.requireTunnelController().session() as? MockTunnelSession),
         notifications: try #require(store.sessionNotification as? MockSessionNotification)
       )
     }

@@ -7,7 +7,6 @@
 import ArgumentParser
 import FirezoneKit
 import Foundation
-import NetworkExtension
 
 extension FirezoneCLI {
   struct InternetResource: AsyncParsableCommand {
@@ -52,13 +51,12 @@ extension FirezoneCLI {
     fileprivate static func apply(enabled: Bool, debug: Bool) async throws {
       Log.useCLIOutput(debug: debug)
 
-      let vpnManager = try await VPNProfile.load()
-      try await vpnManager.save(overrides: ProviderOverrides(internetResourceEnabled: enabled))
+      let tunnelController = try await TunnelController.load()
+      try await tunnelController.save(
+        overrides: ProviderOverrides(internetResourceEnabled: enabled))
 
-      if let session = vpnManager.session(),
-        [.connected, .connecting, .reasserting].contains(session.status)
-      {
-        try await IPCClient.setInternetResourceEnabled(session: session, enabled)
+      if tunnelController.isRunning {
+        try await tunnelController.setInternetResourceEnabled(enabled)
       }
     }
   }
