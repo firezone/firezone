@@ -47,7 +47,7 @@ jobs:
       # Runs each benchmark once, so a broken one fails here instead of on Bencher.
       - name: Test bench
         run: cargo bench -p tunnel-bench --bench throughput -- --test
-      - uses: bencherdev/bencher@v0.6.18
+      - uses: bencherdev/bencher@v0.6.19
         if: env.BENCHER == 'true'
       - name: Push image to the Bencher registry
         if: env.BENCHER == 'true'
@@ -127,7 +127,7 @@ jobs:
             --iter 3 \
             --fold median \
             "${branch[@]}" \
-            --adapter json \
+            --adapter json_v0 \
             --file /tmp/tunnel-bench.json \
             --github-actions "$GH_TOKEN" \
             --ci-id event-loop \

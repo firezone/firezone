@@ -14,7 +14,7 @@ docker compose run --rm -T secnetperf-client secnetperf \
 kbps=$(grep -oP 'Result: Download \K[0-9]+(?= kbps)' "${TEST_NAME}.txt")
 
 jq --null-input --arg name "${TEST_NAME}" --argjson bps "$((kbps * 1000))" \
-    '{ ($name): { "throughput": { "value": $bps } } }' >"${TEST_NAME}.bmf.json"
+    '{ ($name): [{ "measures": { "throughput": { "value": $bps } } }] }' >"${TEST_NAME}.bmf.json"
 
 assert_process_state "gateway" "S"
 assert_process_state "primary-client" "S"
