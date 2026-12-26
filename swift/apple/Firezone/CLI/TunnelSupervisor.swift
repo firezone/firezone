@@ -21,7 +21,8 @@ struct TunnelWatcher {
     case disconnected
   }
 
-  private static let connectTimeout = Duration.seconds(30)
+  /// After a login, macOS can take more than a minute to start the keychain agent.
+  private static let connectTimeout = Duration.seconds(120)
   private static let portalTimeout: Duration = .seconds(30)
   private static let portalPollInterval: Duration = .milliseconds(250)
 
@@ -33,6 +34,9 @@ struct TunnelWatcher {
     guard let stop = await waitForConnect() else { return }
 
     let error = await report(stop)
+
+    // The caller is told that connecting failed, so it must not succeed later on.
+    if stop == .timedOut { session.stopTunnel() }
 
     throw error
   }
