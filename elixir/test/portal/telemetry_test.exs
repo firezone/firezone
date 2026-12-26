@@ -957,6 +957,89 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "handle_http_metric/4 for crashed requests" do
+    test "returns :ok for a server error, a client error and an exit" do
+      for exception <- [
+            %RuntimeError{message: "boom"},
+            %Phoenix.NotAcceptableError{message: "no", accepts: []},
+            :killed
+          ] do
+        assert :ok =
+                 Portal.Telemetry.handle_http_metric(
+                   [:bandit, :request, :exception],
+                   %{},
+                   %{exception: exception},
+                   @config
+                 )
+      end
+    end
+  end
+
+  describe "handle_job_metric/4" do
+    test "returns :ok for finished and failed jobs" do
+      for {event, state} <- [stop: :success, stop: :snoozed, exception: :discard] do
+        assert :ok =
+                 Portal.Telemetry.handle_job_metric(
+                   [:oban, :job, event],
+                   %{duration: 1_000_000, queue_time: 500_000},
+                   %{job: %Oban.Job{worker: "Portal.SomeWorker", queue: "default"}, state: state},
+                   @config
+                 )
+      end
+    end
+  end
+
+  describe "handle_change_processing_metric/4" do
+    test "returns :ok for skipped writes" do
+      assert :ok =
+               Portal.Telemetry.handle_change_processing_metric(
+                 [:portal, :change_processing, :writes_skipped],
+                 %{count: 1},
+                 %{consumer: "changes", reason: :lag},
+                 @config
+               )
+    end
+  end
+
+  describe "handle_batch_write_metric/4" do
+    test "returns :ok for failed writes" do
+      assert :ok =
+               Portal.Telemetry.handle_batch_write_metric(
+                 [:portal, :batch_writes, :failed],
+                 %{count: 3},
+                 %{label: "client session"},
+                 @config
+               )
+    end
+  end
+
+  describe "gauge_observations/2" do
+    test "leaves out values that were not refreshed for three minutes" do
+      name = :"portal.test_gauge"
+      now = System.monotonic_time(:millisecond)
+      :ets.insert(:portal_gauges, {{name, %{"id" => "fresh"}}, 1, now})
+      :ets.insert(:portal_gauges, {{name, %{"id" => "stale"}}, 2, now - :timer.minutes(4)})
+      on_exit(fn -> :ets.match_delete(:portal_gauges, {{name, :_}, :_, :_}) end)
+
+      assert Portal.Telemetry.gauge_observations(name, now) == [{1, %{"id" => "fresh"}}]
+    end
+
+    test "measures processing lag from when the consumer was last caught up" do
+      consumer = "test_#{System.unique_integer([:positive])}"
+      caught_up_to = DateTime.add(DateTime.utc_now(), -10, :minute)
+      Portal.Telemetry.changes_processed_up_to(consumer, caught_up_to)
+
+      assert [lag] =
+               for(
+                 {lag, %{"change_processing.consumer" => ^consumer}} <-
+                   Portal.Telemetry.gauge_observations(:"portal.change_processing.lag"),
+                 do: lag
+               )
+
+      assert_in_delta lag, 600, 5
+    end
+  end
+
   describe "handle_ice_candidates_metric/4" do
     test "returns :ok for a received event" do
       assert :ok =

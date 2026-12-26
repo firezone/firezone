@@ -279,6 +279,24 @@ defmodule Portal.Cluster.PostgresStrategyTest do
     end
   end
 
+  describe "missing nodes metric" do
+    test "exports how many expected nodes are not connected" do
+      pid = start_strategy(node_count: 5, list_nodes: [:node1@test])
+      send(pid, :heartbeat)
+      sync(pid)
+
+      assert Portal.Telemetry.gauge_observations(:"portal.cluster.missing_nodes") == [{3, %{}}]
+    end
+
+    test "exports zero when more nodes than expected are connected" do
+      pid = start_strategy(node_count: 2, list_nodes: [:node1@test, :node2@test])
+      send(pid, :heartbeat)
+      sync(pid)
+
+      assert Portal.Telemetry.gauge_observations(:"portal.cluster.missing_nodes") == [{0, %{}}]
+    end
+  end
+
   describe "threshold logging" do
     test "does not log on the first heartbeat below the threshold" do
       pid = start_strategy(node_count: 5)
@@ -294,7 +312,7 @@ defmodule Portal.Cluster.PostgresStrategyTest do
       assert match?({:pending, _}, :sys.get_state(pid).below_threshold?)
     end
 
-    test "logs error after a sustained shortfall" do
+    test "logs a warning after a sustained shortfall" do
       pid = start_strategy(node_count: 5, list_nodes: [:node1@test])
 
       :sys.replace_state(pid, fn state ->

@@ -36,8 +36,9 @@ defmodule Portal.Cluster.PostgresStrategy do
   - `:repo` - (required) Ecto Repo module for database config
   - `:channel_name` - PostgreSQL channel name. Defaults to "cluster"
   - `:heartbeat_interval` - Heartbeat interval in ms. Defaults to 5000
-  - `:node_count` - Expected node count. An error is logged when fewer nodes stay
-    connected for three heartbeats
+  - `:node_count` - Expected node count. The shortfall is exported as the
+    `portal.cluster.missing_nodes` metric, and a warning is logged when it lasts for three
+    heartbeats
 
   ## Rolling Deploys
 
@@ -204,11 +205,16 @@ defmodule Portal.Cluster.PostgresStrategy do
   # below_threshold? states:
   #   false               — at or above threshold
   #   {:pending, mono_ms} — first dropped below threshold at this time, waiting
-  #   true                — sustained shortfall confirmed, error already logged
+  #   true                — sustained shortfall confirmed, warning already logged
   defp check_node_count(state, nodes) do
     case Keyword.fetch(state.config, :node_count) do
-      {:ok, expected} when length(nodes) + 1 < expected -> below_threshold(state, nodes)
-      _ -> above_threshold(state, nodes)
+      {:ok, expected} ->
+        missing = max(expected - length(nodes) - 1, 0)
+        Portal.Telemetry.missing_cluster_nodes(missing)
+        if missing > 0, do: below_threshold(state, nodes), else: above_threshold(state, nodes)
+
+      :error ->
+        above_threshold(state, nodes)
     end
   end
 
@@ -219,7 +225,7 @@ defmodule Portal.Cluster.PostgresStrategy do
   defp below_threshold(%{below_threshold?: {:pending, since}} = state, nodes) do
     if System.monotonic_time(:millisecond) - since >=
          state.heartbeat_interval * @threshold_heartbeats do
-      Logger.error("Connected nodes count is below threshold",
+      Logger.warning("Connected nodes count is below threshold",
         connected_nodes: nodes,
         config: state.config
       )

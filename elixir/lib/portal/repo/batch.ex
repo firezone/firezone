@@ -73,6 +73,7 @@ defmodule Portal.Repo.Batch do
               Exception.message(error)
           )
 
+          Portal.Telemetry.batch_writes_failed(config.label, length(entries))
           {inserted_acc, failed ++ entries}
       end
 
@@ -82,6 +83,7 @@ defmodule Portal.Repo.Batch do
           Exception.message(error)
       )
 
+      Portal.Telemetry.batch_writes_failed(config.label, length(entries))
       {inserted_acc, failed ++ entries}
   catch
     kind, reason ->
@@ -90,6 +92,7 @@ defmodule Portal.Repo.Batch do
           inspect(reason)
       )
 
+      Portal.Telemetry.batch_writes_failed(config.label, length(entries))
       {inserted_acc, failed ++ entries}
   end
 

@@ -52,7 +52,15 @@ defmodule Portal.Repo.BatchTest do
           {attrs, user_agent}
         end
 
-      {{inserted, failed}, log} = with_log(fn -> Batch.insert_all(PortalSession, entries) end)
+      label = "test batch #{System.unique_integer([:positive])}"
+      attach_failed_writes(label)
+
+      {{inserted, failed}, log} =
+        with_log(fn -> Batch.insert_all(PortalSession, entries, label: label) end)
+
+      assert_received {:failed_writes, 1}
+      assert_received {:failed_writes, 1}
+      refute_received {:failed_writes, _count}
 
       assert log =~ "Batch insert"
 
@@ -68,5 +76,20 @@ defmodule Portal.Repo.BatchTest do
 
       assert Enum.sort(inserted_user_agents) == ["four", "one", "three"]
     end
+  end
+
+  defp attach_failed_writes(label) do
+    test_pid = self()
+
+    :telemetry.attach(
+      label,
+      [:portal, :batch_writes, :failed],
+      fn _event, %{count: count}, metadata, _config ->
+        if metadata.label == label, do: send(test_pid, {:failed_writes, count})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(label) end)
   end
 end

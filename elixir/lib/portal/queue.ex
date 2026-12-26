@@ -252,6 +252,7 @@ defmodule Portal.Queue do
             Exception.message(error)
         )
 
+        Portal.Telemetry.batch_writes_failed(config.label, length(entries))
         0
       end
   catch
@@ -261,6 +262,7 @@ defmodule Portal.Queue do
           inspect(reason)
       )
 
+      Portal.Telemetry.batch_writes_failed(config.label, length(entries))
       0
   end
 

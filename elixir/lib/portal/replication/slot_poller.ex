@@ -103,9 +103,13 @@ defmodule Portal.Replication.SlotPoller do
     send(self(), :setup)
     Process.send_after(self(), :status_log, config.status_log_interval)
 
+    label = metric_label(consumer)
+    Portal.Telemetry.changes_processed_up_to(label, DateTime.utc_now())
+
     {:ok,
      %{
        consumer: consumer,
+       metric_label: label,
        config: config,
        consumer_state: nil,
        started_at: System.monotonic_time(:millisecond),
@@ -198,6 +202,10 @@ defmodule Portal.Replication.SlotPoller do
         advance(state.config, ack_lsn)
       end
 
+      if drained? do
+        Portal.Telemetry.changes_processed_up_to(state.metric_label, DateTime.utc_now())
+      end
+
       {state, drained?}
     end) ||
       {state, true}
@@ -221,6 +229,7 @@ defmodule Portal.Replication.SlotPoller do
           reason: inspect(error)
         )
 
+        Portal.Telemetry.change_writes_skipped(state.metric_label, :slot_invalidated)
         drop_slot(state.config)
         {state, :resetup}
 
@@ -295,6 +304,7 @@ defmodule Portal.Replication.SlotPoller do
   end
 
   defp handle_message(%Decoder.Messages.Begin{} = msg, _lsn, state, relations) do
+    Portal.Telemetry.changes_processed_up_to(state.metric_label, msg.commit_timestamp)
     state = check_lag(state, msg.commit_timestamp)
     consumer_state = state.consumer.on_begin(state.consumer_state, msg)
     {%{state | consumer_state: consumer_state}, relations}
@@ -309,6 +319,7 @@ defmodule Portal.Replication.SlotPoller do
        when mod in [Decoder.Messages.Insert, Decoder.Messages.Update, Decoder.Messages.Delete] do
     state =
       if state.error_threshold_exceeded? do
+        Portal.Telemetry.change_writes_skipped(state.metric_label, :lag)
         state
       else
         {op, table, old_data, data} = transform(msg, relations)
@@ -380,17 +391,21 @@ defmodule Portal.Replication.SlotPoller do
     |> Map.new(&Decoder.decode_value/1)
   end
 
+  # Portal.Changes.Consumer -> "changes"
+  defp metric_label(consumer) do
+    consumer |> Module.split() |> Enum.at(-2) |> Macro.underscore()
+  end
+
+  # Alerts come from the lag and skipped writes metrics, so these only log warnings.
   defp check_lag(state, commit_timestamp) do
     lag_ms = DateTime.diff(DateTime.utc_now(), commit_timestamp, :millisecond)
 
     state
     |> check_threshold(lag_ms, :warning_threshold_exceeded?, state.config.warning_threshold,
-      level: :warning,
       exceeded_message: "Processing lag exceeds warning threshold",
       recovered_message: "Processing lag is back below warning threshold"
     )
     |> check_threshold(lag_ms, :error_threshold_exceeded?, state.config.error_threshold,
-      level: :error,
       exceeded_message: "Processing lag exceeds error threshold; skipping side effects!",
       recovered_message: "Processing lag is back below error threshold"
     )
@@ -399,11 +414,7 @@ defmodule Portal.Replication.SlotPoller do
   defp check_threshold(state, lag_ms, flag, threshold, opts) do
     cond do
       lag_ms >= threshold and not Map.fetch!(state, flag) ->
-        Logger.bare_log(
-          opts[:level],
-          "#{inspect(state.consumer)}: #{opts[:exceeded_message]}",
-          lag_ms: lag_ms
-        )
+        Logger.warning("#{inspect(state.consumer)}: #{opts[:exceeded_message]}", lag_ms: lag_ms)
 
         Map.put(state, flag, true)
 
