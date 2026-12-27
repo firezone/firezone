@@ -2,6 +2,7 @@ defmodule Portal.Crl.SyncTest do
   use Portal.DataCase, async: true
   use Oban.Testing, repo: Portal.Repo
 
+  import Portal.RepoQueryHelpers
   import Portal.RevocationFixtures
   import Portal.AccountFixtures
   import Portal.TrustAnchorFixtures
@@ -23,6 +24,66 @@ defmodule Portal.Crl.SyncTest do
     trust_anchor_fixture(account: account, certs: [pki.ca_der])
 
     %{account: account, pki: pki}
+  end
+
+  describe "replace_revocations/3" do
+    test "writes only the revocations that differ from the cached list", %{
+      account: account,
+      pki: pki
+    } do
+      endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      now = DateTime.utc_now(:second)
+      earlier = DateTime.add(now, -1, :hour)
+
+      Sync.Database.replace_revocations(
+        endpoint,
+        parsed_crl(1, [{"A", now, nil}, {"B", now, nil}, {"C", now, nil}, {"D", now, nil}]),
+        :none
+      )
+
+      statements =
+        capture_statements(fn ->
+          assert Sync.Database.replace_revocations(
+                   endpoint,
+                   parsed_crl(2, [
+                     {"A", now, nil},
+                     {"B", now, "keyCompromise"},
+                     {"C", earlier, nil},
+                     {"E", now, nil}
+                   ]),
+                   :none
+                 ) == {:ok, {4, MapSet.new(["E"]), MapSet.new(["A", "B", "C", "E"])}}
+        end)
+
+      assert [insert_params] =
+               for({"INSERT INTO \"crl_revocations\"" <> _, params} <- statements, do: params)
+
+      assert Enum.filter(["A", "B", "C", "D", "E"], &(&1 in insert_params)) == ["B", "C", "E"]
+
+      assert Portal.CrlRevocation
+             |> Repo.all()
+             |> Enum.map(&{&1.serial, &1.revoked_at, &1.reason})
+             |> Enum.sort() == [
+               {"A", now, nil},
+               {"B", now, "keyCompromise"},
+               {"C", earlier, nil},
+               {"E", now, nil}
+             ]
+
+      assert Repo.one!(Portal.RevocationEndpoint).crl_number == 2
+    end
+
+    test "leaves the issuer's other lists alone", %{account: account, pki: pki} do
+      endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      now = DateTime.utc_now(:second)
+      other = %{endpoint | distribution_point: @mirror_url}
+
+      Sync.Database.replace_revocations(other, parsed_crl(1, [{"A", now, nil}]), :none)
+      Sync.Database.replace_revocations(endpoint, parsed_crl(1, [{"A", now, nil}]), :none)
+      Sync.Database.replace_revocations(endpoint, parsed_crl(2, []), :none)
+
+      assert [%{serial: "A", distribution_point: @mirror_url}] = Repo.all(Portal.CrlRevocation)
+    end
   end
 
   describe "perform/1" do
@@ -672,6 +733,21 @@ defmodule Portal.Crl.SyncTest do
         :error -> Req.Test.transport_error(conn, :econnrefused)
       end
     end)
+  end
+
+  defp parsed_crl(number, revocations) do
+    now = DateTime.utc_now(:second)
+
+    %{
+      number: number,
+      this_update: now,
+      next_update: DateTime.add(now, 7, :day),
+      revocations:
+        for(
+          {serial, revoked_at, reason} <- revocations,
+          do: %{serial: serial, revoked_at: revoked_at, reason: reason}
+        )
+    }
   end
 
   defp revoked_serials do
