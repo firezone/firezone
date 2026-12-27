@@ -361,6 +361,9 @@ defmodule PortalWeb.Router do
       live "/policies/:id/edit", Policies, :edit
       live "/policies/:id", Policies, :show
 
+      # Access map
+      live "/access/map", AccessMap
+
       # Audit
       scope "/logs", Logs do
         live "/change_logs", ChangeLogs
@@ -378,6 +381,8 @@ defmodule PortalWeb.Router do
         live "/account", Account
         live "/account/usage/:item", Account, :usage
         live "/account/swag", Account, :swag
+        live "/account/billing_address", Account, :billing_address
+        live "/account/billing_email", Account, :billing_email
 
         scope "/api_clients", ApiClients do
           live "/", Index

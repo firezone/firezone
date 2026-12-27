@@ -199,7 +199,7 @@ extension DeviceTrustValidationError {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
       // Stopping is a request rather than an operation to wait on, so there is
       // nothing left for the app to defer its termination for once it is made.
-      store?.requestStop()
+      store?.stopOnTermination()
 
       return .terminateNow
     }

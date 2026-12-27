@@ -27,6 +27,12 @@ final class KeychainAgent: NSObject, NSApplicationDelegate {
     center.addObserver(
       self, selector: #selector(sessionDidResignActive),
       name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+    // The extension refuses a process whose bundle was replaced on disk.
+    client.onDisconnect = {
+      guard BundleHelper.isReplaced() else { return }
+      Log.info("Firezone was updated, exiting so that launchd starts the new agent")
+      exit(0)
+    }
     client.start()
   }
 

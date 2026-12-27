@@ -138,7 +138,7 @@ defmodule Portal.Accounts.Deletion do
         with {:ok, transition} <-
                transition_account_deletion(
                  account,
-                 %{is_disabled: false, scheduled_deletion_at: nil},
+                 %{scheduled_deletion_at: nil},
                  :cancel,
                  subject
                ),
@@ -173,7 +173,7 @@ defmodule Portal.Accounts.Deletion do
           where: a.id == ^account_id,
           select: a
         )
-        |> restrict_to_matching_transition(action)
+        |> apply_transition(action)
 
       updates =
         attrs
@@ -186,7 +186,7 @@ defmodule Portal.Accounts.Deletion do
 
         {0, _} ->
           with {:ok, account} <- fetch_account(account_id, subject) do
-            {:ok, {:unchanged, account}}
+            unchanged(account, action)
           end
 
         {:error, reason} when reason in [:unauthorized, :reauthentication_required] ->
@@ -196,6 +196,11 @@ defmodule Portal.Accounts.Deletion do
 
     defp transition_account_deletion(_account, _attrs, _action, _subject),
       do: {:error, :unauthorized}
+
+    defp unchanged(%Account{scheduled_deletion_at: nil}, :schedule),
+      do: {:error, :region_transfer_in_progress}
+
+    defp unchanged(account, _action), do: {:ok, {:unchanged, account}}
 
     defp maybe_insert_reminder_job({:transitioned, account}) do
       reminder_at = DateTime.add(account.scheduled_deletion_at, -48, :hour)
@@ -248,12 +253,29 @@ defmodule Portal.Accounts.Deletion do
       |> Safe.all()
     end
 
-    defp restrict_to_matching_transition(query, :schedule) do
-      where(query, [a], is_nil(a.scheduled_deletion_at))
+    # An active account can still carry the reason of an earlier disable, which
+    # must not outlive the schedule.
+    defp apply_transition(query, :schedule) do
+      from(a in query,
+        where: is_nil(a.scheduled_deletion_at),
+        where:
+          a.is_disabled == false or is_nil(a.disabled_reason) or
+            a.disabled_reason != ^Account.region_transfer_reason(),
+        update: [
+          set: [
+            disabled_reason: fragment("CASE WHEN ? THEN ? END", a.is_disabled, a.disabled_reason)
+          ]
+        ]
+      )
     end
 
-    defp restrict_to_matching_transition(query, :cancel) do
-      where(query, [a], not is_nil(a.scheduled_deletion_at))
+    # Scheduling a deletion sets no disabled_reason, so a reason here means
+    # something else disabled the account and it has to stay disabled.
+    defp apply_transition(query, :cancel) do
+      from(a in query,
+        where: not is_nil(a.scheduled_deletion_at),
+        update: [set: [is_disabled: not is_nil(a.disabled_reason)]]
+      )
     end
   end
 end

@@ -52,14 +52,18 @@ class SettingsViewModel: ObservableObject {
     return formatter
   }()
 
+  convenience init(store: Store, selectedTab: SettingsView.Tab = .settings) {
+    self.init(configuration: store.configuration, store: store, selectedTab: selectedTab)
+  }
+
   /// `store` powers the diagnostic logs actions; without one they report an
   /// unknown size and clear nothing.
   init(
-    configuration: Configuration? = nil,
+    configuration: Configuration,
     store: Store? = nil,
     selectedTab: SettingsView.Tab = .settings
   ) {
-    self.configuration = configuration ?? store?.configuration ?? Configuration.shared
+    self.configuration = configuration
     self.store = store
     self.selectedTab = selectedTab
     savedURLs = (self.configuration.authURL, self.configuration.apiURL)

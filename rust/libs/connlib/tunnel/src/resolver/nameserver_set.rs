@@ -51,6 +51,10 @@ impl NameserverSet {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
     pub fn evaluate(&mut self) {
         if self.inner.is_empty() {
             return;

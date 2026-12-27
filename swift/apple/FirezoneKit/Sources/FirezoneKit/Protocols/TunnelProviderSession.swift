@@ -1,5 +1,5 @@
 //
-//  TunnelSessionProtocol.swift
+//  TunnelProviderSession.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
@@ -13,7 +13,7 @@ import Foundation
 /// The methods mirror Apple's API exactly, which lets `NETunnelProviderSession`
 /// conform without a wrapper to keep in sync. The one addition is the status
 /// stream, which Apple only offers as a notification.
-public protocol TunnelSessionProtocol: AnyObject, Sendable {
+public protocol TunnelProviderSession: AnyObject, Sendable {
   var status: NEVPNStatus { get }
   /// Every status the session takes on from now, in order.
   func statusUpdates() -> AsyncStream<NEVPNStatus>
@@ -24,7 +24,7 @@ public protocol TunnelSessionProtocol: AnyObject, Sendable {
   func fetchLastDisconnectError(completionHandler: @escaping @Sendable (Error?) -> Void)
 }
 
-extension NETunnelProviderSession: TunnelSessionProtocol {
+extension NETunnelProviderSession: TunnelProviderSession {
   /// Every connection in the process posts `NEVPNStatusDidChange` with itself as the
   /// object; only this session's are passed on.
   public func statusUpdates() -> AsyncStream<NEVPNStatus> {

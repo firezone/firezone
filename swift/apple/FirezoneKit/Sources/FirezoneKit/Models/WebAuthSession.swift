@@ -14,8 +14,8 @@ import Foundation
 struct WebAuthSession {
   private static let scheme = "firezone-fd0020211111"
 
-  static func signIn(store: Store, configuration: Configuration? = nil) async throws {
-    let configuration = configuration ?? Configuration.shared
+  static func signIn(store: Store) async throws {
+    let configuration = store.configuration
     let signInSettings = configuration.signInSettings
 
     guard let authURL = URL(string: signInSettings.authURL),

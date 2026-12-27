@@ -480,6 +480,22 @@ defmodule PortalWeb.SignInChooserTest do
              )
     end
 
+    test "the submit button stays disabled until the widget has a token", %{
+      conn: conn,
+      email: email
+    } do
+      stub_turnstile(:approve)
+      {:ok, lv, _html} = live(conn, ~p"/sign_in")
+      assert has_element?(lv, "#find-account-form button[disabled]")
+
+      render_hook(lv, "turnstile_ready", %{ready: true})
+      refute has_element?(lv, "#find-account-form button[disabled]")
+
+      submit(lv, email, %{"cf-turnstile-response" => "good-token"})
+      lv |> element("a", "Try again") |> render_click()
+      assert has_element?(lv, "#find-account-form button[disabled]")
+    end
+
     test "renders no widget when no keys are configured", %{conn: conn} do
       Portal.Config.put_env_override(:portal, Portal.Turnstile, site_key: nil, secret_key: nil)
 

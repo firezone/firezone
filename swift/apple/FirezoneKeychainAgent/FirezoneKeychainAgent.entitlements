@@ -8,5 +8,10 @@
 	<array>
 		<string>$(APP_GROUP_ID)</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<!-- The app's own group, which holds the token. -->
+		<string>$(AppIdentifierPrefix)$(MAIN_APP_BUNDLE_ID)</string>
+	</array>
 </dict>
 </plist>

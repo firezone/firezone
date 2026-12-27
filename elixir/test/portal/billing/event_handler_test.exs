@@ -163,6 +163,35 @@ defmodule Portal.Billing.EventHandlerTest do
       assert updated_account.legal_name == "Legal Corp Inc"
     end
 
+    test "syncs the billing address", %{account: account} do
+      address = %{"line1" => "1 Main St", "city" => "Oakland", "country" => "US"}
+
+      stripe = handle_address_update(account, address)
+      assert stripe.billing_address.city == "Oakland"
+      assert stripe.customer_id == account.metadata.stripe.customer_id
+    end
+
+    test "removes a billing address that was removed in Stripe", %{account: account} do
+      account =
+        update_account(account, metadata: %{stripe: %{billing_address: %{city: "Oakland"}}})
+
+      assert account.metadata.stripe.billing_address.city == "Oakland"
+      assert handle_address_update(account, nil).billing_address == nil
+    end
+
+    defp handle_address_update(account, address) do
+      customer =
+        [id: account.metadata.stripe.customer_id, metadata: %{"account_id" => account.id}]
+        |> Stripe.build_customer()
+        |> Map.put("address", address)
+
+      Stripe.stub(Stripe.fetch_customer_endpoint(customer))
+      event = Stripe.build_event("customer.updated", customer)
+      assert {:ok, _event} = EventHandler.handle_event(event)
+
+      Portal.Repo.get!(Portal.Account, account.id).metadata.stripe
+    end
+
     test "applies an account slug edited in Stripe", %{account: account} do
       event = slug_event(account, " New-Custom-Slug ", %{"account_slug" => account.slug})
 

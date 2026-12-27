@@ -25,7 +25,7 @@ struct TunnelWatcher {
   private static let portalTimeout: Duration = .seconds(30)
   private static let portalPollInterval: Duration = .milliseconds(250)
 
-  let session: any TunnelSessionProtocol
+  let session: any TunnelProviderSession
   let signInInstructions: String
 
   /// Returns once the tunnel is connected, throws with the reason it never got there.
@@ -146,7 +146,12 @@ struct TunnelWatcher {
       guard let error = await lastDisconnectError(),
         PacketTunnelProviderError.isCredentialNotConfigured(error)
       else {
-        return CLIError("Timed out waiting for the tunnel to connect.")
+        return CLIError(
+          """
+          Timed out waiting for the tunnel to connect. If you just logged in, Firezone's \
+          background item may still be starting. Otherwise, check that it is turned on in \
+          System Settings under Login Items & Extensions.
+          """)
       }
 
       return CLIError("No token found. \(signInInstructions)")
@@ -169,8 +174,8 @@ struct TunnelWatcher {
       }
 
       let nsError = error as NSError
-      if nsError.domain == ConnlibError.errorDomain,
-        nsError.code == ConnlibError.Code.sessionExpired.rawValue
+      if nsError.domain == Connlib.Error.errorDomain,
+        nsError.code == Connlib.Error.Code.sessionExpired.rawValue
       {
         return CLIError("\(error.localizedDescription)\n\n\(signInInstructions)")
       }
@@ -220,7 +225,7 @@ final class TunnelSupervisor {
   }
 
   private let watcher: TunnelWatcher
-  private var session: any TunnelSessionProtocol { watcher.session }
+  private var session: any TunnelProviderSession { watcher.session }
 
   private var isRestarting = false
   private var failure: (any Error)?

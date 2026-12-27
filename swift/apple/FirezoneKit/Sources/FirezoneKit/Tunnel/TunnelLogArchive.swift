@@ -4,7 +4,6 @@
 //  LICENSE: Apache-2.0
 //
 
-import FirezoneKit
 import Foundation
 import System
 

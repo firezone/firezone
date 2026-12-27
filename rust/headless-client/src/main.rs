@@ -409,9 +409,8 @@ fn try_main() -> Result<()> {
             },
             Arc::new(tcp_socket_factory),
         );
-        if let Some(dir) = flow_logs_dir.clone() {
-            flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));
-        }
+        let flow_log_uploader = flow_logs_dir
+            .map(|dir| flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory)));
 
         let metrics_exporter =
             otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
@@ -420,7 +419,7 @@ fn try_main() -> Result<()> {
             .with_internet_resource_active(cli.activate_internet_resource)
             .with_dns_servers(dns_controller.system_resolvers())
             .with_additional_host_candidates(cli.additional_host_candidates.clone())
-            .with_flow_logs_dir(flow_logs_dir.clone())
+            .with_flow_log_uploader(flow_log_uploader)
             .with_local_flow_logs(cli.flow_logs);
         let (session, mut event_stream) = client_shared::Session::connect(
             Arc::new(tcp_socket_factory),

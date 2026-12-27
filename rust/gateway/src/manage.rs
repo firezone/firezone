@@ -6,12 +6,16 @@
 )]
 
 use anyhow::{Context, Result};
+use portal_socket::AutoUpgrades;
 use secrecy::{ExposeSecret as _, SecretString};
 
 mod auto_upgrade;
 
 const ETC_FIREZONE_GATEWAY_TOKEN: &str = "/etc/firezone/gateway-token";
 const UPGRADE_TIMER: &str = "firezone-gateway-upgrade.timer";
+/// The symlink that `systemctl enable` creates for [`UPGRADE_TIMER`].
+const ENABLED_UPGRADE_TIMER: &str =
+    "/etc/systemd/system/timers.target.wants/firezone-gateway-upgrade.timer";
 const UPGRADE_SCHEDULE_DROP_IN: &str =
     "/etc/systemd/system/firezone-gateway-upgrade.timer.d/schedule.conf";
 
@@ -34,21 +38,21 @@ pub enum Command {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum AutoUpgrade {
-    /// Enable the upgrade timer.
+    /// Enable automatic upgrades.
     Enable {
         /// When to check for upgrades, as a systemd `OnCalendar` expression, e.g. "daily".
         #[arg(long)]
         schedule: Option<String>,
     },
-    /// Disable the upgrade timer, keeping its schedule.
+    /// Disable automatic upgrades, keeping the schedule.
     Disable,
-    /// Show whether this Gateway would upgrade now and when the timer runs next.
+    /// Show whether automatic upgrades are enabled and which version is available.
     Status {
         /// Also show details of the staged rollout and the last check's output.
         #[arg(long)]
         verbose: bool,
     },
-    /// Upgrade to the newest release if its staged rollout includes this Gateway.
+    /// Check for a new version now and install it if it has been rolled out to this Gateway.
     Run,
 }
 
@@ -98,6 +102,17 @@ pub fn run(command: Command) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Returns whether the upgrade timer is enabled.
+///
+/// Looks for the symlink because `firezone-gateway.service` forbids Unix sockets, which `systemctl` needs to talk to systemd.
+pub fn auto_upgrades() -> AutoUpgrades {
+    if std::path::Path::new(ENABLED_UPGRADE_TIMER).is_symlink() {
+        AutoUpgrades::Enabled
+    } else {
+        AutoUpgrades::Disabled
+    }
 }
 
 fn authenticate(replace: bool) -> Result<()> {

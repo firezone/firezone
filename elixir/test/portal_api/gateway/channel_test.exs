@@ -51,6 +51,53 @@ defmodule PortalAPI.Gateway.ChannelTest do
     socket
   end
 
+  # The `:authorize` request of a client that derives preshared keys.
+  defp derived_psk_request(
+         account,
+         actor,
+         group,
+         client,
+         subject,
+         resource,
+         gateway,
+         psk_public_key
+       ) do
+    policy_authorization =
+      policy_authorization_fixture(
+        account: account,
+        actor: actor,
+        client: client,
+        resource: resource,
+        gateway: gateway,
+        group: group
+      )
+
+    %{
+      initiator: %{
+        id: client.id,
+        name: client.name,
+        slug: client.slug,
+        public_key: generate_public_key(),
+        ipv4: client.ipv4,
+        ipv6: client.ipv6,
+        user_agent: @test_user_agent
+      },
+      subject: PortalAPI.Gateway.Views.Subject.render(subject),
+      resource: to_cache(resource),
+      policy_authorization_id: policy_authorization.id,
+      expires_at: DateTime.add(DateTime.utc_now(), 30, :second),
+      initiator_derives_psk: true,
+      psk_public_key: psk_public_key,
+      preshared_key: nil,
+      ice_credentials: %{
+        initiator: %{username: "A", password: "B"},
+        receiver: %{username: "C", password: "D"}
+      },
+      responder_token: "TOKEN",
+      initiator_iceless_capable: false
+    }
+  end
+
   # Joins the gateway channel with a custom transport pid instead of the test
   # process, so the channel's `Process.link(transport_pid)` targets our fake
   # trapping transport. Mirrors `join_channel/4` otherwise.
@@ -373,6 +420,58 @@ defmodule PortalAPI.Gateway.ChannelTest do
       assert persisted.last_seen_user_agent == socket.assigns.gateway.last_seen_user_agent
       assert persisted.last_seen_version == socket.assigns.gateway.last_seen_version
       assert persisted.last_seen_at
+    end
+
+    test "a session the flush cannot write stays unconfirmed without a disconnect", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      session_ref = make_ref()
+      gateway = %{gateway | last_seen_remote_ip_location_city: <<0xFF>>}
+      socket = join_channel(gateway, site, token, session_ref: session_ref)
+      assert_push "init", _init_payload
+
+      log = capture_log(fn -> Portal.Queue.flush(:gateway_session_queue) end)
+      assert log =~ "Queue gateway session on_flush crashed (1 entries)"
+
+      assert {^session_ref, _timer_ref} =
+               :sys.get_state(socket.channel_pid).assigns.session_durability
+
+      refute_push "disconnect", _payload
+      refute Portal.Repo.get_by(Portal.SessionLog, account_id: gateway.account_id)
+    end
+
+    test "an entry the database rejects does not end the other sessions in the batch", %{
+      gateway: gateway,
+      site: site,
+      token: token
+    } do
+      session_ref = make_ref()
+      socket = join_channel(gateway, site, token, session_ref: session_ref)
+      assert_push "init", _init_payload
+
+      other = gateway_fixture()
+
+      rejected = %{
+        session_ref: make_ref(),
+        account_id: other.account_id,
+        device_id: other.id,
+        token_id: nil,
+        device_serial: <<0>>
+      }
+
+      queue = :gateway_session_queue
+      Portal.Queue.enqueue(queue, rejected, metadata: %{timestamp: DateTime.utc_now()})
+
+      log = capture_log(fn -> Portal.Queue.flush(queue) end)
+      assert log =~ "on_flush crashed (1 entries)"
+
+      refute :sys.get_state(socket.channel_pid).assigns.session_durability
+      refute_push "disconnect", _payload
+
+      assert Portal.Repo.get_by!(Portal.SessionLog, account_id: gateway.account_id)
+      refute Portal.Repo.get_by(Portal.SessionLog, account_id: other.account_id)
     end
 
     test "session_durability timer is cancelled by the queue's confirm message", %{
@@ -2186,6 +2285,95 @@ defmodule PortalAPI.Gateway.ChannelTest do
       assert reply.preshared_key == "PSK"
       assert reply.ice_credentials == ice_credentials
       refute reply.use_iceless
+    end
+
+    test "derives the preshared key with its stand-in for a client that derives, and replies with the stand-in's key",
+         %{
+           account: account,
+           actor: actor,
+           group: group,
+           client: client,
+           subject: subject,
+           resource: resource,
+           gateway: gateway,
+           site: site,
+           token: token
+         } do
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      %{assigns: %{gateway: connected}} = :sys.get_state(socket.channel_pid)
+      {client_psk_public_key, client_secret} = :crypto.generate_key(:ecdh, :x25519)
+      client_psk_public_key = Base.encode64(client_psk_public_key)
+
+      request =
+        derived_psk_request(
+          account,
+          actor,
+          group,
+          client,
+          subject,
+          resource,
+          gateway,
+          client_psk_public_key
+        )
+
+      ref = make_ref()
+      send(socket.channel_pid, {:authorize, {self(), ref}, request})
+
+      assert_push "authorize_flow", %{
+        ref: signed_ref,
+        client: %{preshared_key: preshared_key} = pushed_client
+      }
+
+      refute Map.has_key?(pushed_client, :psk_public_key)
+
+      push_ref = push(socket, "flow_authorized", %{"ref" => signed_ref})
+      assert_reply push_ref, :ok
+
+      assert_receive {:authorized, ^ref, reply}
+      assert reply.public_key == connected.public_key
+      refute reply.preshared_key
+
+      assert Portal.Crypto.device_psk(
+               client_secret,
+               request.initiator.public_key,
+               reply.public_key,
+               reply.psk_public_key
+             ) == {:ok, preshared_key}
+    end
+
+    test "gives the gateway a preshared key nobody else has if the client's PSK public key is invalid",
+         %{
+           account: account,
+           actor: actor,
+           group: group,
+           client: client,
+           subject: subject,
+           resource: resource,
+           gateway: gateway,
+           site: site,
+           token: token
+         } do
+      socket = join_channel(gateway, site, token)
+      assert_push "init", _init_payload
+
+      request =
+        derived_psk_request(account, actor, group, client, subject, resource, gateway, "invalid")
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
+          assert_push "authorize_flow", %{client: %{preshared_key: first}}
+
+          send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
+          assert_push "authorize_flow", %{client: %{preshared_key: second}}
+
+          assert {:ok, <<_key::binary-size(32)>>} = Base.decode64(first)
+          assert first != second
+        end)
+
+      assert log =~ "Failed to derive a preshared key"
     end
 
     test "drops an :authorize request for a device pool", %{

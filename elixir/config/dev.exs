@@ -251,6 +251,13 @@ config :portal, Portal.S3.APIClient,
 ##### PortalWeb Endpoint ######
 ###############################
 
+# Cloudflare's public test keys, which always pass.
+config :portal, Portal.Turnstile,
+  site_key: "1x00000000000000000000AA",
+  secret_key: "1x0000000000000000000000000000000AA",
+  endpoint: "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+  req_opts: [receive_timeout: 5_000, retry: false]
+
 config :portal, dev_routes: true
 
 config :portal, PortalWeb.Endpoint,

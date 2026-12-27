@@ -11,6 +11,7 @@ defmodule PortalAPI.Schemas.Gateway do
                :account_id,
                :key_hash,
                :enrolled_token_id,
+               :auto_upgrade_enabled,
                :actor,
                :actor_id,
                :attested?,

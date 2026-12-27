@@ -143,7 +143,8 @@ public struct NetworkSettings: Equatable, Sendable {
     guard let tunnelAddressIPv4 = tunnelAddressIPv4,
       let tunnelAddressIPv6 = tunnelAddressIPv6
     else {
-      Log.warning("Cannot build network settings: missing tunnel addresses")
+      // connlib reports the resources before the first interface configuration.
+      Log.debug("Not applying network settings without tunnel addresses")
       return nil
     }
 

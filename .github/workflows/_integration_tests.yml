@@ -101,6 +101,8 @@ jobs:
           - script: dns-portal-down
           - script: dns-nm
           - script: dns-two-resources
+          - script: dns-site-records
+            min_gateway_version: 1.6.8
           - script: browse-device-pools
             extra_services: pool-member
             min_client_version: 1.5.14

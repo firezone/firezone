@@ -6,35 +6,37 @@
 
 import Foundation
 
-public enum ConnlibError: Swift.Error, LocalizedError {
-  case sessionExpired(String, id: String = UUID().uuidString)
-  case disconnected(String, id: String = UUID().uuidString)
+extension Connlib {
+  public enum Error: Swift.Error, LocalizedError {
+    case sessionExpired(String, id: String = UUID().uuidString)
+    case disconnected(String, id: String = UUID().uuidString)
 
-  public enum Code: Int {
-    case sessionExpired = 0
-    case disconnected = 1
-  }
-
-  public var errorDescription: String? { reason }
-
-  public var code: Code {
-    switch self {
-    case .sessionExpired:
-      return .sessionExpired
-    case .disconnected:
-      return .disconnected
+    public enum Code: Int {
+      case sessionExpired = 0
+      case disconnected = 1
     }
-  }
 
-  private var reason: String {
-    switch self {
-    case .sessionExpired(let reason, _), .disconnected(let reason, _):
-      return reason
+    public var errorDescription: String? { reason }
+
+    public var code: Code {
+      switch self {
+      case .sessionExpired:
+        return .sessionExpired
+      case .disconnected:
+        return .disconnected
+      }
+    }
+
+    private var reason: String {
+      switch self {
+      case .sessionExpired(let reason, _), .disconnected(let reason, _):
+        return reason
+      }
     }
   }
 }
 
-extension ConnlibError: CustomNSError {
+extension Connlib.Error: CustomNSError {
   public static var errorDomain: String {
     return "FirezoneKit.ConnlibError"
   }

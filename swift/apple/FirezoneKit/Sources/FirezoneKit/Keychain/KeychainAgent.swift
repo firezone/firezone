@@ -26,10 +26,17 @@
 
   /// The extension's `NEMachServiceName`. The sandbox lets the agent look up only names
   /// that extend its app group, not the app group itself.
-  private var machServiceName: String { "\(BundleHelper.appGroupId).network-extension" }
+  ///
+  /// It differs for every build because launchd can start a new extension while it still has
+  /// the old one. The new one would then never get a name that both of them use.
+  private var machServiceName: String {
+    "\(BundleHelper.appGroupId).network-extension.\(BundleHelper.buildNumber)"
+  }
 
-  public enum KeychainAgentError: Error {
-    case noActiveSession
+  public enum KeychainAgentError: Error, Equatable {
+    case nobodyOnConsole
+    case noAgentConnected
+    case noAgentActive(connectedUserIDs: [uid_t])
     case userNotConnected
     case agentFailed
   }
@@ -69,7 +76,7 @@
 
     /// The token of the user on the console and who they are, `nil` if they have none.
     public func activeToken() throws -> (token: Token, userID: uid_t)? {
-      let agent = try waitForActiveAgent()
+      guard let agent = activeAgent() else { throw noAgentError() }
       let (encoded, error) = try call(agent.connection) { agent, reply in
         agent.loadToken { reply(($0, $1)) }
       }
@@ -137,20 +144,30 @@
       Log.info(userID.map { "Active login session: uid \($0)" } ?? "No active login session")
     }
 
-    /// The agent on the console. At login, the tunnel can start before the agent has
-    /// connected, so it gets a few seconds to do so, unless nobody is on the console.
-    private func waitForActiveAgent() throws -> Agent {
-      let deadline = ContinuousClock.now + .seconds(5)
-      var agent = activeAgent()
-      if agent == nil, !someoneIsOnConsole() {
-        throw KeychainAgentError.noActiveSession
+    /// Returns once the agent of the user on the console has connected, which can take minutes
+    /// while macOS is busy after a login. Throws if nobody is on the console, or after `timeout`.
+    func waitForActiveAgent(timeout: Duration?) async throws {
+      let start = ContinuousClock.now
+      var nextWarning = Duration.seconds(5)
+      while activeAgent() == nil {
+        guard someoneIsOnConsole() else { throw KeychainAgentError.nobodyOnConsole }
+        let elapsed = ContinuousClock.now - start
+        if let timeout, elapsed >= timeout {
+          let error = noAgentError()
+          Log.error(error)
+          throw error
+        }
+        if elapsed >= nextWarning {
+          Log.warning("Still waiting for the keychain agent after \(elapsed): \(noAgentError())")
+          nextWarning = elapsed + .seconds(60)
+        }
+        try await Task.sleep(for: elapsed < .seconds(5) ? .milliseconds(100) : .seconds(1))
       }
-      while agent == nil, ContinuousClock.now < deadline {
-        Thread.sleep(forTimeInterval: 0.1)
-        agent = activeAgent()
-      }
-      guard let agent else { throw KeychainAgentError.noActiveSession }
-      return agent
+    }
+
+    private func noAgentError() -> KeychainAgentError {
+      let userIDs = state.withLockUnchecked { $0.agents.values.map(\.userID) }
+      return userIDs.isEmpty ? .noAgentConnected : .noAgentActive(connectedUserIDs: userIDs)
     }
 
     /// Whether a user, rather than the login window or nobody, is on the console.
@@ -207,6 +224,10 @@
     private var connection: NSXPCConnection?
     private var retryDelay = initialRetryDelay
     private var isActive: Bool
+    /// Why the last report failed, so that retries only log a new reason.
+    private var lastError: NSError?
+    /// Called each time the connection closes or can't be made.
+    public var onDisconnect: () -> Void = {}
 
     public convenience init(isActive: Bool) {
       self.init(tokens: UserKeychainService(), isActive: isActive) {
@@ -265,7 +286,8 @@
       guard let connection, ObjectIdentifier(connection) == id else { return }
       self.connection = nil
       connection.invalidate()
-      Log.debug("Connection to the tunnel closed, reconnecting in \(retryDelay)")
+      onDisconnect()
+      if lastError == nil { Log.debug("Connection to the tunnel closed, reconnecting") }
       let delay = retryDelay
       retryDelay = min(retryDelay * 2, .seconds(1))
       Task {
@@ -275,18 +297,32 @@
     }
 
     private func report(then done: @escaping @Sendable () -> Void = {}) {
+      let failed: @Sendable (any Error) -> Void = { [weak self] error in
+        Task { @MainActor in
+          self?.reportFailed(error)
+          done()
+        }
+      }
       guard
-        let tunnel = connection?.remoteObjectProxyWithErrorHandler({ @Sendable _ in done() })
+        let tunnel = connection?.remoteObjectProxyWithErrorHandler(failed)
           as? any KeychainAgentXPC
       else { return done() }
       let active = isActive
       tunnel.setActive(active) { [weak self] in
         Task { @MainActor in
           self?.retryDelay = KeychainAgentClient.initialRetryDelay
+          self?.lastError = nil
           Log.info("Reported this login session as \(active ? "active" : "inactive")")
           done()
         }
       }
+    }
+
+    private func reportFailed(_ error: any Error) {
+      let error = error as NSError
+      guard error.domain != lastError?.domain || error.code != lastError?.code else { return }
+      lastError = error
+      Log.warning("Can't reach the tunnel, retrying until it answers: \(error)")
     }
   }
 
@@ -331,8 +367,8 @@
     }
   }
 
-  // Both processes use the team-prefixed macOS app group as the service name.
-  // The App Store re-signs builds with Apple's Mac App Store application certificate.
+  // The App Store and TestFlight re-sign builds with certificates of their own, marked by the
+  // fields 6.1.9 and 6.1.25.1. Those don't name our team, so the entitlement has to.
   private enum Peer {
     case keychainAgent, tunnel
 
@@ -344,7 +380,8 @@
       return """
         anchor apple generic and identifier "\(identifier)" and
         (certificate leaf[subject.OU] = "\(team)" or
-         (certificate leaf[field.1.2.840.113635.100.6.1.9] exists and
+         ((certificate leaf[field.1.2.840.113635.100.6.1.9] exists or
+           certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists) and
           entitlement["com.apple.developer.team-identifier"] = "\(team)"))
         """
     }

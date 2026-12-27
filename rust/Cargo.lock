@@ -1743,7 +1743,6 @@ dependencies = [
  "dns-types",
  "etc-hosts-dns-client",
  "flow-log-upload",
- "flow-log-writer",
  "futures",
  "jiff 1.1.1",
  "logging",
@@ -3112,6 +3111,7 @@ dependencies = [
  "bytecodec",
  "clap",
  "futures",
+ "hickory-resolver",
  "ip-packet",
  "known-dirs",
  "logging",
@@ -3131,6 +3131,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "windows",
 ]
 
 [[package]]
@@ -3248,6 +3249,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "flow-log-spool",
+ "flow-log-writer",
  "http",
  "http-client",
  "jiff 1.1.1",
@@ -6475,9 +6477,11 @@ dependencies = [
  "jiff 1.1.1",
  "opentelemetry",
  "packet-kind",
+ "process-memory",
  "smallvec",
  "strum",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -6501,7 +6505,6 @@ dependencies = [
  "opentelemetry_sdk",
  "otel-attributes",
  "otel-instruments",
- "process-memory",
  "prost",
  "secrecy",
  "serde",
@@ -7798,7 +7801,7 @@ dependencies = [
 [[package]]
 name = "sanstun"
 version = "0.2.0"
-source = "git+https://github.com/firezone/sanstun?branch=main#446578f81e807ad6a12f9dde2dc29c5f3a287320"
+source = "git+https://github.com/firezone/sanstun?branch=main#7823a7f32ffef955c43088250bc563d32d6eaa2b"
 dependencies = [
  "blake2",
  "chacha20",

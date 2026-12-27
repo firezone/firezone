@@ -5,10 +5,12 @@ defmodule PortalAPI.Client.Protocol do
   """
   import PortalAPI.Protocol.Socket, only: [assign: 2, assign: 3, push: 3]
   alias Portal.Authentication.Credential
+  alias Portal.Resource.DeviceMembershipCriteria
   alias PortalAPI.Client.Views
   alias PortalAPI.MetricsConfig
   alias PortalAPI.Protocol.Authorizations
   alias PortalAPI.Protocol.Durability
+  alias PortalAPI.Protocol.Psk
   alias PortalAPI.Protocol
   alias PortalAPI.Protocol.Relays
   alias PortalAPI.Protocol.Session
@@ -61,6 +63,12 @@ defmodule PortalAPI.Client.Protocol do
   @device_domain_browse_limit 4_096
 
   @max_ice_candidate_gateways 64
+
+  # A request names resources most preferred first, so the ones past this limit are ignored.
+  @max_requested_resources 1_024
+
+  @client_device_ref_salt "client_device_authorization_ref"
+  @client_device_ref_max_age_seconds 60
 
   # Admin-only data, so a receiving client's ingest token does not include it.
   @admin_only_initiator_claims ~w[initiator_actor_email initiator_auth_provider_id
@@ -268,7 +276,7 @@ defmodule PortalAPI.Client.Protocol do
   # for the pending request and the gateway it was sent to.
   def handle_info({:authorized, ref, reply}, socket) do
     if Map.has_key?(socket.assigns.pending_authorizations, ref) do
-      release_device_access(socket, ref, reply.use_iceless, reply.name, reply.slug)
+      release_device_access(socket, ref, reply)
     else
       release_gateway_authorization(socket, reply.resource_id, ref, reply)
     end
@@ -322,7 +330,6 @@ defmodule PortalAPI.Client.Protocol do
         client_public_key: initiator.public_key,
         client_ipv4: initiator.ipv4,
         client_ipv6: initiator.ipv6,
-        preshared_key: request.preshared_key,
         local_ice_credentials: request.ice_credentials.receiver,
         remote_ice_credentials: request.ice_credentials.initiator,
         ice_role: :controlled,
@@ -332,19 +339,7 @@ defmodule PortalAPI.Client.Protocol do
       }
       |> maybe_put_expires_at(request.expires_at)
 
-    Protocol.push(socket, "client_device_access_authorized", payload)
-
-    # The initiator is told only after the push, so its ICE candidates, which come over this
-    # socket too, cannot reach this client before the authorization.
-    Authorizations.reply(initiator_pid, ref, client, %{
-      resource_id: Ecto.UUID.load!(request.resource.id),
-      site_id: nil,
-      preshared_key: request.preshared_key,
-      ice_credentials: request.ice_credentials,
-      use_iceless: use_iceless
-    })
-
-    {:noreply, socket}
+    authorize_client_device(socket, payload, {initiator_pid, ref}, request)
   end
 
   def handle_info({:public_key_changed, type, device_id, public_key}, socket) do
@@ -566,33 +561,42 @@ defmodule PortalAPI.Client.Protocol do
   # A pool grant also lapses when its receiver has left the pool, as when its user leaves the
   # pool's group. Pools that hold each asker's own devices are left to the device's users.
   defp departed_pool_receivers(attrs_list, current) do
-    attrs_list
-    |> Enum.flat_map(&shared_pool_grant(&1, Map.get(current, &1.id)))
-    |> Enum.group_by(fn {pool, _attrs} -> pool end, fn {_pool, attrs} -> attrs end)
-    |> Enum.flat_map(fn {{account_id, criteria}, pool_attrs} ->
-      members =
-        Database.pool_members(
-          account_id,
-          criteria,
-          Enum.map(pool_attrs, & &1.receiving_device_id)
+    pool_grants =
+      for attrs <- attrs_list,
+          %{resource_type: :device_pool, criteria: criteria} <- [Map.get(current, attrs.id)],
+          do: {attrs, criteria}
+
+    group_devices =
+      DeviceMembershipCriteria.group_devices(
+        for {attrs, criteria} <- pool_grants,
+            {:ok, group_id} <- [DeviceMembershipCriteria.group_id(criteria)],
+            do: {attrs.account_id, group_id, attrs.receiving_device_id}
+      )
+
+    for {attrs, criteria} <- pool_grants,
+        departed_receiver?(attrs, criteria, group_devices),
+        into: MapSet.new(),
+        do: attrs.id
+  end
+
+  defp departed_receiver?(attrs, criteria, group_devices) do
+    case DeviceMembershipCriteria.kind(criteria) do
+      :actor_group ->
+        {:ok, group_id} = DeviceMembershipCriteria.group_id(criteria)
+
+        not MapSet.member?(
+          group_devices,
+          {attrs.account_id, group_id, attrs.receiving_device_id}
         )
 
-      for attrs <- pool_attrs,
-          not MapSet.member?(members, attrs.receiving_device_id),
-          do: attrs.id
-    end)
-    |> MapSet.new()
-  end
+      :listed ->
+        {:ok, device_ids} = DeviceMembershipCriteria.device_ids(criteria)
+        attrs.receiving_device_id not in device_ids
 
-  defp shared_pool_grant(attrs, %{resource_type: :device_pool, criteria: criteria}) do
-    if Portal.Resource.DeviceMembershipCriteria.per_actor?(criteria) do
-      []
-    else
-      [{{attrs.account_id, criteria}, attrs}]
+      kind when kind in [:own_devices, :all_devices] ->
+        false
     end
   end
-
-  defp shared_pool_grant(_attrs, _inputs), do: []
 
   defp same_time?(%DateTime{} = left, %DateTime{} = right),
     do: DateTime.compare(left, right) == :eq
@@ -803,6 +807,28 @@ defmodule PortalAPI.Client.Protocol do
 
   def handle_in("no_relays", payload, socket) do
     Relays.no_relays(socket, payload, relay_owner(socket))
+  end
+
+  # A client that derives preshared keys acknowledges a client-to-client authorization with its own
+  # PSK public key once it set up the connection.
+  def handle_in("client_device_authorization_created", %{"ref" => signed_ref} = payload, socket)
+      when is_binary(signed_ref) do
+    case decode_client_device_ref(socket, signed_ref) do
+      {:ok, {initiator_pid, ref, rid_bytes, ice_credentials, use_iceless}} ->
+        Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
+          resource_id: Ecto.UUID.load!(rid_bytes),
+          site_id: nil,
+          psk_public_key: psk_public_key(payload),
+          ice_credentials: ice_credentials,
+          use_iceless: use_iceless
+        })
+
+        {:reply, :ok, socket}
+
+      :error ->
+        Logger.error("Client replied with an invalid ref")
+        {:reply, {:error, %{reason: :invalid_ref}}, socket}
+    end
   end
 
   # Catch-all for unknown messages
@@ -1102,7 +1128,7 @@ defmodule PortalAPI.Client.Protocol do
   #     stuck waiting), or
   #   - initiator and target are on different minor versions — snownet's wire
   #     format may change on a minor cadence, so cross-minor pairs are unsafe.
-  # A `/device/v6` target always handles `authorize_peer`, and a gateway's version is not a client's.
+  # A `/device/v7` target always handles `authorize_peer`, and a gateway's version is not a client's.
   defp check_peer_compatibility(target_meta, socket) do
     target_user_agent = Map.get(target_meta, :user_agent)
     target_version = Map.get(target_meta, :version)
@@ -1152,17 +1178,6 @@ defmodule PortalAPI.Client.Protocol do
         {:ok, device}
       end
     end
-  end
-
-  defp fetch_connectable_device_pool(cache, resource_id) do
-    rid_bytes = Ecto.UUID.dump!(resource_id)
-
-    case Enum.find(cache.connectable_resources, &(&1.id == rid_bytes)) do
-      %Cache.Cacheable.Resource{type: :device_pool} = pool -> {:ok, pool}
-      _ -> {:error, :not_found}
-    end
-  rescue
-    ArgumentError -> {:error, :not_found}
   end
 
   # Only a pool that names its members reaches the v2 protocol, and the cache holds those
@@ -1387,6 +1402,11 @@ defmodule PortalAPI.Client.Protocol do
 
   defp handle_request_access(%{"resource_ids" => resource_ids} = payload, socket)
        when is_list(resource_ids) and resource_ids != [] do
+    socket =
+      if Authorizations.derives_psk?(socket),
+        do: assign(socket, :psk_public_key, psk_public_key(payload)),
+        else: socket
+
     with {:ok, resource_ids} <- parse_resource_ids(resource_ids) do
       case parse_target_address(payload) do
         {:ok, target} ->
@@ -1408,14 +1428,16 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   defp parse_resource_ids(resource_ids) do
-    Enum.reduce_while(resource_ids, {:ok, []}, fn resource_id, {:ok, acc} ->
+    resource_ids
+    |> Enum.take(@max_requested_resources)
+    |> Enum.reduce_while({:ok, []}, fn resource_id, {:ok, acc} ->
       case Ecto.UUID.cast(resource_id) do
         {:ok, resource_id} -> {:cont, {:ok, [resource_id | acc]}}
         :error -> {:halt, :error}
       end
     end)
     |> case do
-      {:ok, resource_ids} -> {:ok, Enum.reverse(resource_ids)}
+      {:ok, resource_ids} -> {:ok, resource_ids |> Enum.reverse() |> Enum.uniq()}
       :error -> :error
     end
   end
@@ -1538,14 +1560,25 @@ defmodule PortalAPI.Client.Protocol do
   # Walks the pools connlib named, in its order, and grants the first the client may use
   # that holds the target.
   defp pick_device_pool(resource_ids, target, socket) do
-    Enum.find_value(resource_ids, {:error, :forbidden}, fn resource_id ->
-      with {:ok, pool} <- fetch_connectable_device_pool(socket.assigns.cache, resource_id),
-           true <-
-             Portal.Resource.DeviceMembershipCriteria.member?(
-               pool.device_membership_criteria,
-               target,
-               socket.assigns.subject
-             ),
+    pools =
+      for %Cache.Cacheable.Resource{type: :device_pool, id: id} = pool <-
+            socket.assigns.cache.connectable_resources,
+          into: %{},
+          do: {Ecto.UUID.load!(id), pool}
+
+    requested =
+      for resource_id <- resource_ids,
+          {:ok, pool} <- [Map.fetch(pools, resource_id)],
+          do: {resource_id, pool.device_membership_criteria}
+
+    holding =
+      requested
+      |> Enum.map(fn {_resource_id, criteria} -> criteria end)
+      |> DeviceMembershipCriteria.holding(target, socket.assigns.subject)
+      |> MapSet.new()
+
+    Enum.find_value(requested, {:error, :forbidden}, fn {resource_id, criteria} ->
+      with true <- MapSet.member?(holding, criteria),
            {:ok, _resource, _membership_id, _policy_id, _expires_at} = authorized <-
              Cache.Client.authorize_resource(
                socket.assigns.cache,
@@ -1808,8 +1841,8 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  # Returns `{receiver_message, initiator_payload}`. The receiver_message goes
-  # to the target client via PG (delivered inside the Queue's dispatch
+  # Returns `{receiver_message, initiator_payload}`. The receiver_message
+  # goes to the target client via PG (delivered inside the Queue's dispatch
   # callback so it shares a sender pid with any later `:reject_access`). It
   # carries `{self(), ref}` so the target's channel can reply `:authorized` once
   # it has pushed the authorization onto the target's websocket; the
@@ -1849,7 +1882,6 @@ defmodule PortalAPI.Client.Protocol do
     initiator_payload = %{
       client_id: target_client_id,
       resource_id: Ecto.UUID.load!(resource.id),
-      client_public_key: target_meta.public_key,
       client_ipv4: %Postgrex.INET{address: target_meta.ipv4},
       client_ipv6: %Postgrex.INET{address: target_meta.ipv6},
       preshared_key: secrets.preshared_key,
@@ -1889,6 +1921,8 @@ defmodule PortalAPI.Client.Protocol do
       policy_authorization_id: policy_authorization_id,
       expires_at: expires_at,
       preshared_key: secrets.preshared_key,
+      psk_public_key: secrets.psk_public_key,
+      initiator_derives_psk: secrets.initiator_derives_psk,
       ice_credentials: secrets.ice_credentials,
       responder_token: secrets.responder_token,
       initiator_iceless_capable: socket.assigns.iceless_capable
@@ -2085,14 +2119,14 @@ defmodule PortalAPI.Client.Protocol do
         expires_at
       )
 
-    %{
-      preshared_key:
-        Portal.Crypto.psk(initiator, initiator.public_key, receiver, receiver_public_key),
+    initiator
+    |> Psk.request(socket.assigns[:psk_public_key], receiver, receiver_public_key)
+    |> Map.merge(%{
       ice_credentials:
         generate_ice_credentials(initiator.public_key, initiator, receiver, receiver_public_key),
       initiator_token: initiator_token,
       responder_token: responder_token
-    }
+    })
   end
 
   # ICE credentials must stay the same for all connections between an initiator and a receiver as long
@@ -2881,22 +2915,25 @@ defmodule PortalAPI.Client.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket)
         :ok = PG.join(socket.assigns.subject.credential.id)
         :ok = join_certificate(socket)
 
-        # The account CDC subscription and the certificate group are already
-        # joined. Checking current state after that closes the connect race: an
-        # earlier change is seen here, while a later one is delivered.
-        cond do
-          not trust_anchor_kept?(socket) ->
+        # The account CDC subscription and the token and certificate groups are already joined.
+        # Checking current state after that closes the connect race: an earlier change is seen
+        # here, while a later one is delivered.
+        case credential_state(socket) do
+          nil ->
+            handle_info(:disconnect, socket)
+
+          %{trust_anchor_kept?: false} ->
             Session.close_transport(socket)
 
-          certificate_revoked?(socket) ->
+          %{certificate_revoked?: true} ->
             %{issuer: issuer, serial: serial} = socket.assigns.attestation
             handle_info({:certificate_revoked, issuer, serial}, socket)
 
-          true ->
+          %{trust_anchor_kept?: true, certificate_revoked?: false} ->
+            :ok = register_device(socket)
             register_session(socket, previous_pid)
         end
 
@@ -2951,11 +2988,6 @@ defmodule PortalAPI.Client.Protocol do
 
   defp certificate_session?(socket), do: not is_nil(socket.assigns[:attestation])
 
-  defp trust_anchor_kept?(%{assigns: %{trust_anchor_certificate_ids: [_ | _] = ids}} = socket),
-    do: Database.trust_anchor_certificate_exists?(socket.assigns.client.account_id, ids)
-
-  defp trust_anchor_kept?(_socket), do: true
-
   # Only enqueue + arm on the first successful registration; re-registrations
   # after a PG scope crash share the same channel and session row.
   defp register_session(socket, nil) do
@@ -2975,28 +3007,16 @@ defmodule PortalAPI.Client.Protocol do
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deletion sent while the scope was down missed its PG delivery.
-  defp register_session(socket, _current_pid) do
-    if client_token_kept?(socket) do
-      {:noreply, socket}
-    else
-      handle_info(:disconnect, socket)
-    end
+  defp register_session(socket, _current_pid), do: {:noreply, socket}
+
+  defp credential_state(socket) do
+    Database.credential_state(
+      socket.assigns.client.account_id,
+      socket.assigns.subject.credential.id,
+      socket.assigns[:trust_anchor_certificate_ids] || [],
+      socket.assigns[:attestation]
+    )
   end
-
-  defp client_token_kept?(
-         %{assigns: %{subject: %{credential: %Credential.ClientToken{id: id}}}} = socket
-       ),
-       do: Database.client_token_exists?(socket.assigns.client.account_id, id)
-
-  defp client_token_kept?(_socket), do: true
-
-  defp certificate_revoked?(
-         %{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket
-       ),
-       do: Database.certificate_revoked?(socket.assigns.client.account_id, issuer, serial)
-
-  defp certificate_revoked?(_socket), do: false
 
   defp join_certificate(%{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket),
     do: PG.join(PG.certificate_key(socket.assigns.client.account_id, issuer, serial))
@@ -3086,7 +3106,6 @@ defmodule PortalAPI.Client.Protocol do
         reply_payload =
           %{
             resource_id: resource_id,
-            preshared_key: gateway.preshared_key,
             client_ice_credentials: gateway.ice_credentials.initiator,
             gateway_id: gateway_id,
             gateway_public_key: gateway.public_key,
@@ -3098,6 +3117,8 @@ defmodule PortalAPI.Client.Protocol do
           }
           |> put_site_id(gateway.site_id, socket.assigns.client)
           |> Map.merge(address_fields(address))
+          |> Map.put(:preshared_key, Map.get(gateway, :preshared_key))
+          |> put_initiator_psk(socket, :gateway_psk_public_key, gateway)
 
         Protocol.push(socket, authorization_created_event(socket), reply_payload, gateway)
 
@@ -3113,7 +3134,7 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  defp release_device_access(socket, ref, use_iceless, client_name, client_slug) do
+  defp release_device_access(socket, ref, reply) do
     case Map.pop(socket.assigns.pending_authorizations, ref) do
       {nil, _} ->
         {:noreply, socket}
@@ -3123,9 +3144,11 @@ defmodule PortalAPI.Client.Protocol do
 
         initiator_payload =
           initiator_payload
-          |> Map.put(:use_iceless, use_iceless)
-          |> Map.put(:client_name, client_name)
-          |> Map.put(:client_slug, client_slug)
+          |> Map.put(:use_iceless, reply.use_iceless)
+          |> Map.put(:client_name, reply.name)
+          |> Map.put(:client_slug, reply.slug)
+          |> Map.put(:client_public_key, reply.public_key)
+          |> put_initiator_psk(socket, :client_psk_public_key, reply)
 
         Protocol.push(socket, "client_device_access_authorized", initiator_payload)
 
@@ -3133,6 +3156,94 @@ defmodule PortalAPI.Client.Protocol do
          socket
          |> assign(:pending_authorizations, remaining)
          |> put_outbound_authorization(pending)}
+    end
+  end
+
+  # An initiator that derives preshared keys gets the PSK public key the receiver's connection
+  # replied with: the receiver's own, or its stand-in's.
+  defp put_initiator_psk(payload, socket, psk_public_key_field, reply) do
+    {preshared_key, payload} = Map.pop!(payload, :preshared_key)
+
+    if Authorizations.derives_psk?(socket) do
+      Map.put(payload, psk_public_key_field, Map.get(reply, :psk_public_key))
+    else
+      Map.put(
+        payload,
+        :preshared_key,
+        Psk.initiator_preshared_key(socket.assigns.client, reply, preshared_key)
+      )
+    end
+  end
+
+  # A client that derives preshared keys acknowledges the authorization with its PSK public key, so
+  # the initiator is told only then. For one that doesn't, the reply carries the PSK public key of
+  # its stand-in if the initiator derives.
+  defp authorize_client_device(socket, payload, {initiator_pid, ref}, request) do
+    if Authorizations.derives_psk?(socket) do
+      ref_tuple =
+        {initiator_pid, ref, request.resource.id, request.ice_credentials, payload.use_iceless}
+
+      payload =
+        Map.merge(payload, %{
+          client_psk_public_key: Map.get(request, :psk_public_key),
+          ref: encode_client_device_ref(socket, ref_tuple)
+        })
+
+      Protocol.push(socket, "client_device_access_authorized", payload)
+    else
+      {preshared_key, stand_in_psk_public_key} =
+        Psk.receiver_stand_in(socket.assigns.client, request)
+
+      Protocol.push(
+        socket,
+        "client_device_access_authorized",
+        Map.put(payload, :preshared_key, preshared_key)
+      )
+
+      # The initiator is told only after the push, so its ICE candidates, which come over this
+      # socket too, cannot reach this client before the authorization.
+      Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
+        resource_id: Ecto.UUID.load!(request.resource.id),
+        site_id: nil,
+        preshared_key: request.preshared_key,
+        psk_public_key: stand_in_psk_public_key,
+        ice_credentials: request.ice_credentials,
+        use_iceless: payload.use_iceless
+      })
+    end
+
+    {:noreply, socket}
+  end
+
+  defp psk_public_key(%{"psk_public_key" => psk_public_key}) when is_binary(psk_public_key),
+    do: psk_public_key
+
+  defp psk_public_key(_payload), do: nil
+
+  # Signed for this client, so another client cannot acknowledge an authorization it was not sent.
+  defp encode_client_device_ref(socket, tuple) do
+    ref =
+      {socket.assigns.client.id, tuple}
+      |> :erlang.term_to_binary()
+      |> Base.url_encode64()
+
+    key_base = PortalAPI.Endpoint.config(:secret_key_base)
+    Plug.Crypto.sign(key_base, @client_device_ref_salt, ref)
+  end
+
+  defp decode_client_device_ref(socket, signed_ref) do
+    key_base = PortalAPI.Endpoint.config(:secret_key_base)
+    client_id = socket.assigns.client.id
+
+    with {:ok, ref} <-
+           Plug.Crypto.verify(key_base, @client_device_ref_salt, signed_ref,
+             max_age: @client_device_ref_max_age_seconds
+           ),
+         {:ok, binary} <- Base.url_decode64(ref),
+         {^client_id, tuple} <- Plug.Crypto.non_executable_binary_to_term(binary, [:safe]) do
+      {:ok, tuple}
+    else
+      _other -> :error
     end
   end
 
@@ -3212,7 +3323,6 @@ defmodule PortalAPI.Client.Protocol do
 
   defmodule Database do
     import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
-    alias Portal.Resource.DeviceMembershipCriteria
 
     def fetch_device_with_actor_and_account(%Device{} = client) do
       from(device in Device,
@@ -3227,15 +3337,6 @@ defmodule PortalAPI.Client.Protocol do
       )
       |> Portal.Safe.unscoped()
       |> Portal.Safe.one()
-    end
-
-    def trust_anchor_certificate_exists?(account_id, ids) do
-      from(c in Portal.TrustAnchorCertificate,
-        where: c.account_id == ^account_id,
-        where: c.id in ^ids
-      )
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
     end
 
     # Nothing else clears these when a channel stops, so a cut session would
@@ -3285,18 +3386,6 @@ defmodule PortalAPI.Client.Protocol do
       |> Map.new()
     end
 
-    def pool_members(account_id, criteria, device_ids) do
-      from(d in Device,
-        as: :devices,
-        where: d.account_id == ^account_id and d.id in ^device_ids,
-        select: d.id
-      )
-      |> DeviceMembershipCriteria.where_members(criteria, :all)
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.all()
-      |> MapSet.new()
-    end
-
     def delete_policy_authorizations_by_id([]), do: :ok
 
     def delete_policy_authorizations_by_id(attrs_list) do
@@ -3324,31 +3413,52 @@ defmodule PortalAPI.Client.Protocol do
       |> Portal.Safe.delete_all()
     end
 
-    def client_token_exists?(account_id, id) do
-      from(t in Portal.DeviceToken, where: t.account_id == ^account_id, where: t.id == ^id)
+    # Returns nil when the token no longer exists.
+    def credential_state(account_id, token_id, trust_anchor_certificate_ids, attestation) do
+      from(t in Portal.DeviceToken,
+        where: t.account_id == ^account_id,
+        where: t.id == ^token_id,
+        select:
+          ^%{
+            trust_anchor_kept?: trust_anchor_kept(account_id, trust_anchor_certificate_ids),
+            certificate_revoked?: certificate_revoked(account_id, attestation)
+          }
+      )
       |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
+      |> Portal.Safe.one()
     end
 
-    def certificate_revoked?(account_id, issuer, serial) do
-      crl_revoked? =
+    defp trust_anchor_kept(_account_id, []), do: dynamic(true)
+
+    defp trust_anchor_kept(account_id, ids) do
+      certificates =
+        from(c in Portal.TrustAnchorCertificate,
+          where: c.account_id == ^account_id,
+          where: c.id in ^ids
+        )
+
+      dynamic(exists(certificates))
+    end
+
+    defp certificate_revoked(_account_id, nil), do: dynamic(false)
+
+    defp certificate_revoked(account_id, %{issuer: issuer, serial: serial}) do
+      crl_revocations =
         from(r in Portal.CrlRevocation,
           where: r.account_id == ^account_id,
           where: r.issuer == ^issuer,
           where: r.serial == ^serial
         )
-        |> Portal.Safe.unscoped()
-        |> Portal.Safe.exists?()
 
-      crl_revoked? or
+      ocsp_revocations =
         from(s in Portal.OcspStatus,
           where: s.account_id == ^account_id,
           where: s.issuer == ^issuer,
           where: s.serial == ^serial,
           where: s.status == "revoked"
         )
-        |> Portal.Safe.unscoped()
-        |> Portal.Safe.exists?()
+
+      dynamic(exists(crl_revocations) or exists(ocsp_revocations))
     end
 
     @doc """

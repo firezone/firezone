@@ -28,12 +28,14 @@ defmodule PortalWeb.SignInChooser do
     account_ids = Map.get(session, "recent_account_ids", [])
 
     {:ok,
-     assign(socket,
+     socket
+     |> assign(
        page_title: "Sign In",
        accounts: Database.get_accounts_by_ids(account_ids),
        real_ip: PortalWeb.Authentication.real_ip(socket),
        turnstile_error: nil
-     ), temporary_assigns: [form: %Phoenix.HTML.Form{}]}
+     )
+     |> Turnstile.await_token(), temporary_assigns: [form: %Phoenix.HTML.Form{}]}
   end
 
   # A patch back to this page ("Try again") starts over with an empty form.
@@ -65,6 +67,7 @@ defmodule PortalWeb.SignInChooser do
       client_sign_in?={@client_sign_in?}
       form={@form}
       turnstile_error={@turnstile_error}
+      turnstile_ready?={@turnstile_ready?}
       client_email_sent={@client_email_sent}
       client_email_open?={@client_email_open?}
     />
@@ -77,6 +80,7 @@ defmodule PortalWeb.SignInChooser do
   attr :client_sign_in?, :boolean, required: true
   attr :form, :any, required: true
   attr :turnstile_error, :string, default: nil
+  attr :turnstile_ready?, :boolean, required: true
   attr :client_email_sent, :string, default: nil
   attr :client_email_open?, :boolean, default: false
 
@@ -182,6 +186,7 @@ defmodule PortalWeb.SignInChooser do
             <.email_form
               form={@form}
               turnstile_error={@turnstile_error}
+              turnstile_ready?={@turnstile_ready?}
               autofocus={@client_email_open?}
             />
           </div>
@@ -190,7 +195,12 @@ defmodule PortalWeb.SignInChooser do
     </div>
 
     <div :if={!@client_sign_in?} id="find-accounts">
-      <.email_form form={@form} turnstile_error={@turnstile_error} autofocus={@accounts == []} />
+      <.email_form
+        form={@form}
+        turnstile_error={@turnstile_error}
+        turnstile_ready?={@turnstile_ready?}
+        autofocus={@accounts == []}
+      />
 
       <div id="account-slug-section" class="mt-6">
         <%!-- Clicking the link swaps it for the form --%>
@@ -250,6 +260,7 @@ defmodule PortalWeb.SignInChooser do
 
   attr :form, :any, required: true
   attr :turnstile_error, :string, default: nil
+  attr :turnstile_ready?, :boolean, required: true
   attr :autofocus, :boolean, default: false
 
   defp email_form(assigns) do
@@ -271,8 +282,9 @@ defmodule PortalWeb.SignInChooser do
         </div>
         <button
           type="submit"
+          disabled={not @turnstile_ready?}
           phx-disable-with="Sending..."
-          class="px-4 py-2 rounded text-sm font-semibold bg-brand text-white hover:bg-brand-dark transition-colors whitespace-nowrap self-start"
+          class="px-4 py-2 rounded text-sm font-semibold bg-brand text-white hover:bg-brand-dark transition-colors whitespace-nowrap self-start disabled:opacity-60 disabled:pointer-events-none"
         >
           Email me
         </button>
@@ -345,6 +357,10 @@ defmodule PortalWeb.SignInChooser do
        client_email_open?: true,
        form: to_form(EmailForm.changeset(), as: :email_form)
      )}
+  end
+
+  def handle_event("turnstile_ready", params, socket) do
+    {:noreply, Turnstile.put_ready(socket, params)}
   end
 
   def handle_event("validate_email", %{"email_form" => attrs}, socket) do
@@ -433,10 +449,11 @@ defmodule PortalWeb.SignInChooser do
   defp account_url(account, true), do: url(~p"/#{account.slug}")
   defp account_url(account, false), do: url(~p"/#{account.slug}/sign_in")
 
-  defp reset_turnstile(%{assigns: %{step: :email_sent}} = socket), do: socket
+  defp reset_turnstile(%{assigns: %{step: :email_sent}} = socket),
+    do: Turnstile.await_token(socket)
 
   defp reset_turnstile(%{assigns: %{client_email_sent: email}} = socket) when is_binary(email),
-    do: socket
+    do: Turnstile.await_token(socket)
 
   defp reset_turnstile(socket), do: Turnstile.reset(socket)
 

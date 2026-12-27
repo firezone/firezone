@@ -7,6 +7,7 @@
 use crate::cli::parse_bitrate;
 use crate::turn::{MAX_FLOWS, MIN_TURN_PAYLOAD_SIZE};
 use anyhow::{Context as _, Result, bail};
+use hickory_resolver::proto::rr::Name;
 use rand::distr::uniform::SampleRange;
 use rand::prelude::*;
 use serde::Deserialize;
@@ -24,6 +25,7 @@ pub struct LoadTestConfig {
     pub http: Option<HttpConfig>,
     pub tcp: Option<TcpConfig>,
     pub websocket: Option<WebsocketConfig>,
+    pub dns: Option<DnsConfig>,
     pub turn: Option<TurnConfig>,
 }
 
@@ -180,6 +182,42 @@ impl WebsocketConfig {
     }
 }
 
+/// DNS load test configuration.
+#[derive(Debug, Deserialize)]
+pub struct DnsConfig {
+    /// List of domains to look up.
+    #[serde(deserialize_with = "deserialize_domains")]
+    pub domains: Vec<Name>,
+    /// Number of concurrent workers.
+    pub concurrent: Range,
+    /// How long to keep sending queries in seconds.
+    pub duration_secs: Range,
+    /// How long each worker waits between two lookups in seconds.
+    pub interval_secs: Range,
+}
+
+impl DnsConfig {
+    fn validate(&self) -> Result<()> {
+        if self.domains.is_empty() {
+            bail!("[dns] domains list is empty");
+        }
+
+        Ok(())
+    }
+}
+
+fn deserialize_domains<'de, D>(d: D) -> Result<Vec<Name>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+
+    Vec::<String>::deserialize(d)?
+        .iter()
+        .map(|domain| domain.parse().map_err(D::Error::custom))
+        .collect()
+}
+
 /// Maximum TURN payload size.
 ///
 /// Bounded by a conservative typical Internet MTU to avoid IP fragmentation of
@@ -292,6 +330,9 @@ impl LoadTestConfig {
         if let Some(websocket) = &self.websocket {
             websocket.validate()?;
         }
+        if let Some(dns) = &self.dns {
+            dns.validate()?;
+        }
         if let Some(turn) = &self.turn {
             turn.validate()?;
         }
@@ -305,6 +346,7 @@ impl LoadTestConfig {
             self.http.is_some().then_some(TestType::Http),
             self.tcp.is_some().then_some(TestType::Tcp),
             self.websocket.is_some().then_some(TestType::Websocket),
+            self.dns.is_some().then_some(TestType::Dns),
             self.turn.is_some().then_some(TestType::Turn),
         ]
         .into_iter()
@@ -318,6 +360,7 @@ pub enum TestType {
     Http,
     Tcp,
     Websocket,
+    Dns,
     Turn,
 }
 
@@ -503,7 +546,12 @@ mod tests {
         let config = result.unwrap();
         assert_eq!(
             config.enabled_types(),
-            vec![TestType::Http, TestType::Tcp, TestType::Websocket]
+            vec![
+                TestType::Http,
+                TestType::Tcp,
+                TestType::Websocket,
+                TestType::Dns
+            ]
         );
 
         std::fs::remove_file(&path).ok();

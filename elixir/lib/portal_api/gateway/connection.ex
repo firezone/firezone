@@ -1,6 +1,6 @@
 defmodule PortalAPI.Gateway.Connection do
   @moduledoc """
-  Connects a Gateway token, on `/gateway` or on `/device/v6`. Both sockets resolve the same
+  Connects a Gateway token, on `/gateway` or on `/device/v7`. Both sockets resolve the same
   device row for the same token and firezone_id, so a host that changes binary keeps its row,
   its site and its authorizations.
   """
@@ -16,6 +16,7 @@ defmodule PortalAPI.Gateway.Connection do
   @reported_metadata_fields ~w[
     device_serial
     device_uuid
+    auto_upgrade_enabled
   ]a
 
   @doc """

@@ -11,26 +11,19 @@ import SystemPackage
 
 public final class Log {
   private static let sentryLock = NSLock()
-  nonisolated(unsafe) private static var _streamingActive = false
+  nonisolated(unsafe) private static var _streamingCheck: @Sendable () -> Bool = { false }
   nonisolated(unsafe) private static var _sentryAttributes: [String: Any] = [
     "process": processName
   ]
 
   public static var isStreamingActive: Bool {
-    sentryLock.withLock { _streamingActive }
+    let check = sentryLock.withLock { _streamingCheck }
+    return check()
   }
 
-  public static func setStreamingActive(_ active: Bool) {
-    let changed = sentryLock.withLock {
-      let old = _streamingActive
-      _streamingActive = active
-      return old != active
-    }
-    if changed {
-      // The flag is already flipped, so the "enabled" message is
-      // itself streamed to Sentry, but "disabled" is not.
-      debug("Log streaming \(active ? "enabled" : "disabled")")
-    }
+  /// Sets the check that every log statement uses to decide whether to stream to Sentry.
+  public static func setStreamingCheck(_ isActive: @escaping @Sendable () -> Bool) {
+    sentryLock.withLock { _streamingCheck = isActive }
   }
 
   public static func setUser(firezoneId: String, accountSlug: String) {
@@ -99,11 +92,8 @@ public final class Log {
   }()
 
   private static func sentryLog(severity: LogWriter.Severity, message: String) {
-    let attrs: [String: Any] = sentryLock.withLock {
-      guard _streamingActive else { return [:] }
-      return _sentryAttributes
-    }
-    guard !attrs.isEmpty else { return }
+    guard isStreamingActive else { return }
+    let attrs = sentryLock.withLock { _sentryAttributes }
     switch severity {
     case .trace: return  // we don't bother sending trace-level logs to Sentry
     case .debug: SentrySDK.logger.debug(message, attributes: attrs)

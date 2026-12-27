@@ -294,7 +294,8 @@ impl Resolver {
             self.send_query(query);
         }
 
-        if self.reval_nameserver_interval.poll_tick(cx).is_ready() {
+        // Polling the interval arms its timer, which wakes up the device.
+        if !self.nameservers.is_empty() && self.reval_nameserver_interval.poll_tick(cx).is_ready() {
             self.nameservers.evaluate();
         }
 

@@ -1,7 +1,7 @@
 defmodule Portal.ClockDriftAlarm do
   @moduledoc """
   Periodically compares the system clock against the database clock and logs
-  an error when they diverge by more than one second.
+  a warning when they diverge by more than one second.
 
   session_logs, api_request_logs, and flow_logs are ordered by timestamps
   sourced from both clocks (WAL commit timestamps and database defaults on
@@ -50,7 +50,7 @@ defmodule Portal.ClockDriftAlarm do
     drift_ms = DateTime.diff(db_now, sys_now, :millisecond)
 
     if abs(drift_ms) > @max_drift_ms do
-      Logger.error("System clock drifts from the database clock", drift_ms: drift_ms)
+      Logger.warning("System clock drifts from the database clock", drift_ms: drift_ms)
     end
 
     :ok

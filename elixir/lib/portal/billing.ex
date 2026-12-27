@@ -1,9 +1,12 @@
 defmodule Portal.Billing do
+  alias Portal.Account.Metadata.Stripe.BillingAddress
   alias Portal.Authentication
   alias Portal.Billing.EventHandler
   alias Portal.Billing.Stripe.APIClient
   alias __MODULE__.Database
   require Logger
+
+  @countries_with_states ["US", "CA"]
 
   # Configuration helpers
 
@@ -918,6 +921,114 @@ defmodule Portal.Billing do
     end
   end
 
+  @doc """
+  Turns on automatic tax for the account's subscription, so that a plan change in
+  the billing portal is invoiced with tax.
+
+  Returns `{:error, :billing_address_required, account}` when Stripe has no
+  complete address for the customer. The returned account holds what it has.
+  """
+  @spec prepare_billing(Portal.Account.t(), Authentication.Subject.t()) ::
+          {:ok, Portal.Account.t()}
+          | {:error, :billing_address_required, Portal.Account.t()}
+          | {:error, term()}
+  def prepare_billing(%Portal.Account{} = account, %Authentication.Subject{} = subject) do
+    secret_key = fetch_config!(:secret_key)
+
+    with :ok <- authorize_billing(account, subject),
+         {:ok, customer} <-
+           APIClient.fetch_customer(secret_key, account.metadata.stripe.customer_id),
+         {:ok, account} <- store_billing_details(account, %{billing_address: customer["address"]}) do
+      if billing_address_complete?(account) do
+        enable_automatic_tax(account)
+      else
+        {:error, :billing_address_required, account}
+      end
+    end
+  end
+
+  @doc """
+  Saves the billing address to Stripe and the account.
+  """
+  @spec update_billing_address(Portal.Account.t(), map(), Authentication.Subject.t()) ::
+          {:ok, Portal.Account.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+  def update_billing_address(
+        %Portal.Account{} = account,
+        attrs,
+        %Authentication.Subject{} = subject
+      ) do
+    secret_key = fetch_config!(:secret_key)
+    customer_id = account.metadata.stripe.customer_id
+    changeset = billing_address_changeset(attrs)
+
+    with :ok <- authorize_billing(account, subject),
+         {:ok, address} <- Ecto.Changeset.apply_action(changeset, :update) do
+      secret_key
+      |> APIClient.update_customer_address(customer_id, Map.from_struct(address))
+      |> save_billing_details(account, changeset)
+    end
+  end
+
+  def billing_address_complete?(%Portal.Account{
+        metadata: %{stripe: %{billing_address: %BillingAddress{} = address}}
+      }) do
+    billing_address_changeset(Map.from_struct(address)).valid?
+  end
+
+  def billing_address_complete?(%Portal.Account{}), do: false
+
+  def billing_address_changeset(attrs) do
+    import Ecto.Changeset
+
+    changeset = BillingAddress.changeset(attrs)
+
+    required =
+      if get_field(changeset, :country) in @countries_with_states do
+        [:line1, :city, :state, :postal_code, :country]
+      else
+        [:line1, :city, :country]
+      end
+
+    changeset
+    |> validate_required(required)
+    |> validate_length(:line1, max: 500)
+    |> validate_length(:line2, max: 500)
+    |> validate_length(:city, max: 200)
+    |> validate_length(:state, max: 100)
+    |> validate_length(:postal_code, max: 20)
+    |> validate_inclusion(:country, Portal.Geo.all_country_codes!())
+  end
+
+  @doc """
+  Saves the billing email to Stripe and the account.
+  """
+  @spec update_billing_email(Portal.Account.t(), map(), Authentication.Subject.t()) ::
+          {:ok, Portal.Account.t()} | {:error, Ecto.Changeset.t() | :unauthorized}
+  def update_billing_email(
+        %Portal.Account{} = account,
+        attrs,
+        %Authentication.Subject{} = subject
+      ) do
+    secret_key = fetch_config!(:secret_key)
+    customer_id = account.metadata.stripe.customer_id
+    changeset = billing_email_changeset(attrs)
+
+    with :ok <- authorize_billing(account, subject),
+         {:ok, %{billing_email: email}} <- Ecto.Changeset.apply_action(changeset, :update) do
+      secret_key
+      |> APIClient.update_customer_email(customer_id, email)
+      |> save_billing_details(account, changeset)
+    end
+  end
+
+  def billing_email_changeset(attrs) do
+    %Portal.Account.Metadata.Stripe{}
+    |> Ecto.Changeset.cast(attrs, [:billing_email])
+    |> Portal.Changeset.trim_change(:billing_email)
+    |> Ecto.Changeset.validate_required([:billing_email])
+    |> Portal.Changeset.validate_email(:billing_email)
+  end
+
   def billing_portal_url(
         %Portal.Account{} = account,
         return_url,
@@ -925,20 +1036,14 @@ defmodule Portal.Billing do
       ) do
     secret_key = fetch_config!(:secret_key)
 
-    # Only account admins can manage billing
-    case subject.actor.type do
-      :account_admin_user when subject.account.id == account.id ->
-        with {:ok, %{"url" => url}} <-
-               APIClient.create_billing_portal_session(
-                 secret_key,
-                 account.metadata.stripe.customer_id,
-                 return_url
-               ) do
-          {:ok, url}
-        end
-
-      _ ->
-        {:error, :unauthorized}
+    with :ok <- authorize_billing(account, subject),
+         {:ok, %{"url" => url}} <-
+           APIClient.create_billing_portal_session(
+             secret_key,
+             account.metadata.stripe.customer_id,
+             return_url
+           ) do
+      {:ok, url}
     end
   end
 
@@ -949,6 +1054,83 @@ defmodule Portal.Billing do
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
+  end
+
+  # Only account admins can manage billing
+  defp authorize_billing(account, subject) do
+    if subject.actor.type == :account_admin_user and subject.account.id == account.id do
+      :ok
+    else
+      {:error, :unauthorized}
+    end
+  end
+
+  # Reads the account again under the lock that Stripe events of the customer take,
+  # because an update writes all of its metadata.
+  defp save_billing_details(stripe_result, account, changeset) do
+    with {:ok, customer} <- stripe_result,
+         attrs = %{billing_email: customer["email"], billing_address: customer["address"]},
+         {:ok, account} <- store_billing_details(account, attrs) do
+      {:ok, account}
+    else
+      {:error, reason} ->
+        {field, message} = billing_details_error(reason, account)
+        changeset = Ecto.Changeset.add_error(changeset, field, message)
+        {:error, %{changeset | action: :update}}
+    end
+  end
+
+  defp billing_details_error(
+         {400, %{"error" => %{"code" => "customer_tax_location_invalid"}}},
+         _account
+       ),
+       do: {:line1, "could not be verified, check the full address"}
+
+  defp billing_details_error({400, %{"error" => %{"param" => "email"}}}, _account),
+    do: {:billing_email, "is not a valid email address"}
+
+  defp billing_details_error(reason, account) do
+    Logger.error("Failed to save billing details",
+      account_id: account.id,
+      reason: inspect(reason)
+    )
+
+    {:base, "Your changes could not be saved. Please try again later."}
+  end
+
+  defp store_billing_details(account, attrs) do
+    EventHandler.with_current_account(account.metadata.stripe.customer_id, fn
+      nil ->
+        {:error, :account_not_found}
+
+      current ->
+        Database.update_billing_details(current, attrs)
+    end)
+  end
+
+  defp enable_automatic_tax(%{metadata: %{stripe: %{subscription_id: nil}}} = account),
+    do: {:ok, account}
+
+  defp enable_automatic_tax(account) do
+    subscription_id = account.metadata.stripe.subscription_id
+
+    case APIClient.enable_automatic_tax(fetch_config!(:secret_key), subscription_id) do
+      {:ok, _subscription} ->
+        {:ok, account}
+
+      {:error, {400, %{"error" => %{"code" => "customer_tax_location_invalid"}}}} ->
+        {:error, :billing_address_required, account}
+
+      # Admins must still be able to reach the portal, for example to cancel.
+      {:error, reason} ->
+        Logger.error("Cannot enable automatic tax",
+          account_id: account.id,
+          subscription_id: subscription_id,
+          reason: inspect(reason)
+        )
+
+        {:ok, account}
+    end
   end
 
   defp fetch_config!(key) do
@@ -992,6 +1174,13 @@ defmodule Portal.Billing do
       changeset
       |> Safe.unscoped()
       |> Safe.update()
+    end
+
+    def update_billing_details(%Account{} = account, attrs) do
+      account
+      |> cast(%{metadata: %{stripe: attrs}}, [])
+      |> cast_embed(:metadata)
+      |> update()
     end
 
     def update_account_limit_flags(%Account{} = account, attrs) do

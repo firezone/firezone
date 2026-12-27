@@ -89,6 +89,27 @@
       #expect(try agents.server.activeToken()?.token.description == "the-token")
     }
 
+    @Test("The error says why there is no token to ask for")
+    func noActiveAgent() async throws {
+      let timeout = Duration.milliseconds(50)
+      let empty = KeychainAgents(someoneIsOnConsole: { false })
+      defer { empty.stop() }
+      await #expect(throws: KeychainAgentError.nobodyOnConsole) {
+        try await empty.server.waitForActiveAgent(timeout: timeout)
+      }
+
+      let occupied = KeychainAgents(someoneIsOnConsole: { true })
+      defer { occupied.stop() }
+      await #expect(throws: KeychainAgentError.noAgentConnected) {
+        try await occupied.server.waitForActiveAgent(timeout: timeout)
+      }
+
+      await occupied.newClient().setActive(false)
+      await #expect(throws: KeychainAgentError.noAgentActive(connectedUserIDs: [getuid()])) {
+        try await occupied.server.waitForActiveAgent(timeout: timeout)
+      }
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
       while !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }

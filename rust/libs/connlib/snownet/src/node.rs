@@ -991,9 +991,12 @@ where
     ) -> Result<Connection<RId>, sanstun::Error> {
         agent.handle_timeout(now);
 
-        let config = sanstun::TunnelConfig::default().with_preshared_key(
-            sanstun::PresharedKey::from(Zeroizing::new(*preshared_key.as_bytes())),
-        );
+        let config = sanstun::TunnelConfig::default()
+            .with_preshared_key(sanstun::PresharedKey::from(Zeroizing::new(
+                *preshared_key.as_bytes(),
+            )))
+            // Without this, packets sent on an idle connection are dropped shortly before its session expires.
+            .with_rekey_unused_sessions();
         let mut tunnel = self.interface.new_tunnel(remote, config, now)?;
         // With classic ICE, a 90s rekey-attempt time is bad UX: ICE can think
         // the pair is fine while WireGuard is desynced and stuck, so we shorten

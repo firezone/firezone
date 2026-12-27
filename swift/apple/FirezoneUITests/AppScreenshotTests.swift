@@ -53,6 +53,22 @@
       }
     }
 
+    /// The setup screen once the system extension is enabled, before and after asking for
+    /// notifications. The scenario leaves the prompt unanswered.
+    func testGrantNotifications() throws {
+      for appearance in Appearance.allCases {
+        let app = launchApp(scenario: "grant-notifications", appearance: appearance, window: "main")
+        defer { app.terminate() }
+
+        let window = try onlyWindow(of: app)
+        capture(window, as: "grant-notifications", in: appearance)
+
+        window.buttons["Continue"].click()
+        XCTAssertTrue(window.images["Skipped"].waitForExistence(timeout: 10))
+        capture(window, as: "grant-notifications-skipped", in: appearance)
+      }
+    }
+
     /// macOS draws the signed-out screen as `FirstTimeView`, so the images keep
     /// that name while the scenario keeps the state's.
     func testFirstTime() throws {

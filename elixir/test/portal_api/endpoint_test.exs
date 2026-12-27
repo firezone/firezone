@@ -29,6 +29,12 @@ defmodule PortalAPI.EndpointTest do
     assert {"/gateway/v4", PortalAPI.Gateway.V4.Socket, _opts} =
              Enum.find(sockets, fn {path, _socket, _opts} -> path == "/gateway/v4" end)
 
+    assert {"/client/v6", PortalAPI.Client.V6.Socket, _opts} =
+             Enum.find(sockets, fn {path, _socket, _opts} -> path == "/client/v6" end)
+
+    assert {"/gateway/v5", PortalAPI.Gateway.V5.Socket, _opts} =
+             Enum.find(sockets, fn {path, _socket, _opts} -> path == "/gateway/v5" end)
+
     assert {"/relay/v2", PortalAPI.Relay.V2.Socket, _opts} =
              Enum.find(sockets, fn {path, _socket, _opts} -> path == "/relay/v2" end)
   end

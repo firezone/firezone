@@ -352,7 +352,8 @@ defmodule Portal.DeviceFixtures do
         :name,
         :firezone_id,
         :device_serial,
-        :device_uuid
+        :device_uuid,
+        :auto_upgrade_enabled
       ])
       |> Ecto.Changeset.put_change(:type, :gateway)
       |> Ecto.Changeset.put_change(:account_id, account.id)

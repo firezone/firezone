@@ -34,9 +34,14 @@ pub mod attr {
         KeyValue::new("dns.recursion", "local")
     }
 
-    /// A DNS query that was recursed through the tunnel, i.e. forwarded to a Gateway for resolution.
+    /// A DNS query that was recursed through the tunnel, i.e. forwarded to an upstream resolver that is a Resource.
     pub fn dns_recursion_tunnel() -> KeyValue {
         KeyValue::new("dns.recursion", "tunnel")
+    }
+
+    /// A DNS query that was recursed in a Site, i.e. resolved by a Gateway itself.
+    pub fn dns_recursion_site() -> KeyValue {
+        KeyValue::new("dns.recursion", "site")
     }
 
     /// The response code of a completed DNS lookup (e.g. `NOERROR`, `NXDOMAIN`).

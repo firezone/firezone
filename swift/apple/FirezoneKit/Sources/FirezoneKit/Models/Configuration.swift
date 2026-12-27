@@ -37,8 +37,6 @@ public enum ConfigurationDefaults {
 
 @MainActor
 public class Configuration: ObservableObject {
-  static let shared = Configuration()
-
   // Forced overrides are cached in providerConfiguration as "forced.<key>".
   nonisolated public static let forcedPrefix = "forced."
   nonisolated public static func forcedKey(for key: String) -> String {

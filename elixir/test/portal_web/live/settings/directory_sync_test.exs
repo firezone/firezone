@@ -944,6 +944,77 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
       )
     end
 
+    test "saves fields edited before verifying an existing google directory", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      configure_google_directory_workload_identity()
+      configure_google_sync_authorization()
+
+      Req.Test.stub(ManagedIdentity, fn req_conn ->
+        Req.Test.json(req_conn, %{"error" => "not mocked"})
+      end)
+
+      Req.Test.stub(APIClient, fn req_conn ->
+        Req.Test.json(req_conn, %{"error" => "not mocked"})
+      end)
+
+      directory =
+        google_directory_fixture(%{
+          account: account,
+          name: "Google Before",
+          domain: "example.com",
+          impersonation_email: "old-admin@example.com",
+          is_verified: false,
+          is_disabled: true,
+          disabled_reason: "Sync error",
+          error_message: "HTTP 403"
+        })
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/google/#{directory.id}/edit")
+
+      Req.Test.allow(ManagedIdentity, self(), lv.pid)
+      Req.Test.allow(APIClient, self(), lv.pid)
+      Req.Test.allow(PortalWeb.OIDC, self(), lv.pid)
+
+      expect_google_directory_service_access("C0123", "example.com")
+
+      lv
+      |> form("#directory-form",
+        directory: %{name: "Google After", impersonation_email: "new-admin@example.com"}
+      )
+      |> render_change()
+
+      lv |> element("button[phx-click='start_verification']") |> render_click()
+      verification_ref = verification_ref_from_open_url(lv)
+      ack_ref = make_ref()
+
+      send(
+        lv.pid,
+        {:google_directory_sync_complete, "example.com", verification_ref, {self(), ack_ref}}
+      )
+
+      assert_receive {:verification_ack, ^ack_ref}
+
+      lv
+      |> form("#directory-form",
+        directory: %{name: "Google Renamed", impersonation_email: "new-admin@example.com"}
+      )
+      |> render_change()
+
+      lv |> element("form#directory-form") |> render_submit()
+
+      directory = Portal.Repo.get_by!(Portal.Google.Directory, id: directory.id)
+      assert directory.name == "Google Renamed"
+      assert directory.impersonation_email == "new-admin@example.com"
+      assert directory.is_verified
+      refute directory.is_disabled
+    end
+
     test "does not consume a Google directory verifier for a stale callback reference", %{
       conn: conn,
       account: account,
@@ -1205,6 +1276,49 @@ defmodule PortalWeb.Settings.DirectorySyncTest do
 
       render_click(lv, "close_panel")
       assert_patch(lv, ~p"/#{account}/settings/directory_sync")
+    end
+
+    test "saves fields edited before generating a keypair for an existing okta directory", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      directory =
+        okta_directory_fixture(%{
+          account: account,
+          name: "Okta Before",
+          okta_domain: "acme.okta.com",
+          client_id: "old-client"
+        })
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/directory_sync/okta/#{directory.id}/edit")
+
+      lv
+      |> form("#directory-form", directory: %{name: "Okta After", client_id: "new-client"})
+      |> render_change()
+
+      render_click(lv, "generate_keypair")
+
+      Req.Test.stub(Portal.Okta.APIClient, fn conn ->
+        if String.ends_with?(conn.request_path, "/oauth2/v1/token") do
+          Req.Test.json(conn, %{"access_token" => "token", "token_type" => "DPoP"})
+        else
+          Req.Test.json(conn, [%{"id" => "one"}])
+        end
+      end)
+
+      Req.Test.allow(Portal.Okta.APIClient, self(), lv.pid)
+      lv |> element("button[phx-click='start_verification']") |> render_click()
+      render_hook(lv, "submit_directory", %{})
+
+      updated = Portal.Repo.get_by!(Portal.Okta.Directory, id: directory.id)
+      assert updated.name == "Okta After"
+      assert updated.client_id == "new-client"
+      assert updated.kid != directory.kid
+      assert updated.is_verified
     end
 
     test "makes the okta key in the vault when keys are kept there", %{

@@ -73,7 +73,7 @@ struct TokenTests {
     keychain.failAdding(with: errSecWrPerm)
     let token = try #require(Token("token"))
 
-    #expect(throws: KeychainError.self) {
+    #expect(throws: Token.SaveError.self) {
       try token.save(to: Token.Location(service: "test", keychain: keychain))
     }
   }
