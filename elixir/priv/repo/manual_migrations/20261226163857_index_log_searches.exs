@@ -4,26 +4,23 @@ defmodule Portal.Repo.Migrations.IndexLogSearches do
   @disable_ddl_transaction true
 
   def up do
-    create_if_not_exists(index(:flow_logs, [:initiator_actor_id], only: true))
-
-    create_if_not_exists(
-      index(:session_logs, ["(subject->>'actor_id')"],
-        name: :session_logs_subject_actor_id_index,
-        only: true
-      )
+    index_partitions(
+      "flow_logs",
+      "flow_logs_initiator_actor_id_index",
+      "(initiator_actor_id)"
     )
 
-    create_if_not_exists(
-      index(:change_logs, [:account_id, :timestamp, :log_id],
-        name: :change_logs_with_subject_index,
-        where: "subject IS NOT NULL",
-        only: true
-      )
+    index_partitions(
+      "session_logs",
+      "session_logs_subject_actor_id_index",
+      "((subject->>'actor_id'))"
     )
 
-    index_partitions("flow_logs", "flow_logs_initiator_actor_id_index")
-    index_partitions("session_logs", "session_logs_subject_actor_id_index")
-    index_partitions("change_logs", "change_logs_with_subject_index")
+    index_partitions(
+      "change_logs",
+      "change_logs_with_subject_index",
+      "(account_id, timestamp, log_id) WHERE subject IS NOT NULL"
+    )
 
     # Autovacuum never analyzes old partitions again, so they would have no
     # statistics for the indexed expression.
@@ -31,21 +28,34 @@ defmodule Portal.Repo.Migrations.IndexLogSearches do
   end
 
   def down do
-    drop_if_exists(index(:change_logs, [], name: :change_logs_with_subject_index))
-    drop_if_exists(index(:session_logs, [], name: :session_logs_subject_actor_id_index))
-    drop_if_exists(index(:flow_logs, [:initiator_actor_id]))
+    drop_index("change_logs_with_subject_index")
+    drop_index("session_logs_subject_actor_id_index")
+    drop_index("flow_logs_initiator_actor_id_index")
+  end
+
+  defp drop_index(index) do
+    execute("""
+    DO $$
+    BEGIN
+      PERFORM set_config('lock_timeout', '5s', true);
+      DROP INDEX IF EXISTS #{index};
+    END $$
+    """)
   end
 
   # A partitioned index cannot be built concurrently. Committing after each
   # partition blocks writes to one day at a time, and a rerun resumes.
-  defp index_partitions(table, index) do
+  defp index_partitions(table, index, definition) do
     execute("""
     DO $$
     DECLARE
       partition record;
       child text;
-      definition text := substring(pg_get_indexdef('#{index}'::regclass) FROM ' USING .*$');
     BEGIN
+      PERFORM set_config('lock_timeout', '5s', true);
+      CREATE INDEX IF NOT EXISTS #{index} ON ONLY #{table} #{definition};
+      COMMIT;
+
       FOR partition IN
         SELECT c.oid, c.relname
         FROM pg_inherits i
@@ -61,7 +71,7 @@ defmodule Portal.Repo.Migrations.IndexLogSearches do
       LOOP
         PERFORM set_config('lock_timeout', '5s', true);
         child := '#{index}_' || partition.oid;
-        EXECUTE format('CREATE INDEX %I ON %I %s', child, partition.relname, definition);
+        EXECUTE format('CREATE INDEX %I ON %I %s', child, partition.relname, $def$#{definition}$def$);
         EXECUTE format('ALTER INDEX #{index} ATTACH PARTITION %I', child);
         COMMIT;
       END LOOP;
