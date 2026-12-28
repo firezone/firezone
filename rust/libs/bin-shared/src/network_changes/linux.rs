@@ -105,11 +105,7 @@ impl Stream for NetworkNotifier {
 fn primary_connection_changed(body: &zbus::message::Body) -> bool {
     // NM emits one PropertiesChanged per property, with body
     // (interface_name, changed_properties, invalidated_properties).
-    type Payload = (
-        String,
-        HashMap<String, zbus::zvariant::OwnedValue>,
-        Vec<String>,
-    );
+    type Payload = (String, HashMap<String, zbus::OwnedVariant>, Vec<String>);
     let Ok((_iface, changed, invalidated)) = body.deserialize::<Payload>() else {
         return false;
     };

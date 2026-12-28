@@ -96,7 +96,7 @@ ignore = [
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
 
-    # `zvariant` and `zbus_names` were merged into `zbus` 6; `ksni` and `tauri-plugin-opener` still pull in `zbus` 5.
+    # `zvariant` and `zbus_names` were merged into `zbus` 6; `tauri-plugin-opener` still pulls in `zbus` 5.
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",
@@ -292,10 +292,13 @@ skip = [
     "toml_edit",
     "webpki-roots",
     "which", # native-dialog 0.9 is still on which 7; aya-build and the workspace are on 8.
+    "windows-link", # See `zbus`: 6 pulls in `windows-sys` 0.101, which uses 0.101; the rest of the tree is on 0.2.
     "windows-sys",
     "windows-targets",
     "windows_x86_64_msvc",
     "winnow",
+    "zbus", # tauri-plugin-opener 2.7 is still on zbus 5; ksni and the workspace are on 6.
+    "zbus_macros",
 ] # Certain crates/versions that will be skipped when doing duplicate detection.
 # Similarly to `skip` allows you to skip certain crates during duplicate
 # detection. Unlike skip, it also includes the entire tree of transitive

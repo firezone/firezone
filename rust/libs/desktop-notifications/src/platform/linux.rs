@@ -80,8 +80,8 @@ async fn show_at(
                 summary,
                 body,
                 actions,
-                HashMap::<&str, zbus::zvariant::Value>::new(), // No hints.
-                -1_i32, // Let the server pick an expiry timeout.
+                HashMap::<&str, zbus::Variant>::new(), // No hints.
+                -1_i32,                                // Let the server pick an expiry timeout.
             ),
         )
         .await
@@ -152,19 +152,15 @@ mod tests {
 
         let (received_tx, mut received_rx) = futures::channel::mpsc::unbounded();
         let server = zbus::connection::Builder::address(daemon.address.as_str())
-            .unwrap()
             .name("org.freedesktop.Notifications")
-            .unwrap()
             .serve_at(
                 "/org/freedesktop/Notifications",
                 MockNotifications { received_tx },
             )
-            .unwrap()
             .build()
             .await
             .unwrap();
         let client = zbus::connection::Builder::address(daemon.address.as_str())
-            .unwrap()
             .build()
             .await
             .unwrap();
@@ -294,7 +290,7 @@ mod tests {
             summary: String,
             body: String,
             actions: Vec<String>,
-            hints: HashMap<String, zbus::zvariant::OwnedValue>,
+            hints: HashMap<String, zbus::OwnedVariant>,
             expire_timeout: i32,
         ) -> u32 {
             self.received_tx

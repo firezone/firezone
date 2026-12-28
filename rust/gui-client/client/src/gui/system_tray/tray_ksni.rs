@@ -13,7 +13,7 @@ use std::task::Poll;
 use anyhow::Result;
 use ksni::{
     Icon as KsniIcon,
-    menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu},
+    menu::{CheckmarkItem, MenuItem, StandardItem, Submenu},
 };
 use tauri::AppHandle;
 use tokio::runtime;
@@ -217,7 +217,7 @@ fn build_menu(menu: &Menu) -> Vec<MenuItem<FzTray>> {
 fn build_entry(entry: &Entry) -> MenuItem<FzTray> {
     match entry {
         Entry::Separator => MenuItem::Separator,
-        Entry::Submenu { title, inner } => SubMenu {
+        Entry::Submenu { title, inner } => Submenu {
             label: title.clone(),
             submenu: build_menu(inner),
             ..Default::default()
@@ -231,7 +231,7 @@ fn build_item(item: &Item) -> MenuItem<FzTray> {
     let label = item.title.clone();
     let enabled = item.event.is_some();
     let event = item.event.clone();
-    let activate = Box::new(move |tray: &mut FzTray| {
+    let activate = Box::new(move |tray: &mut FzTray, _| {
         if let Some(event) = event.clone() {
             let on_event = Arc::clone(&tray.on_event);
             on_event(&tray.app, event);

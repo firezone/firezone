@@ -180,7 +180,7 @@ jsonschema = { version = "0.64.1", default-features = false }
 keyring-core = "1.0.0"
 known-dirs = { path = "libs/known-dirs" }
 known-folders = "1.4.2"
-ksni = { version = "0.3.4", default-features = false, features = ["async-io"] }
+ksni = { version = "0.4.0", default-features = false, features = ["zruntime"] }
 l3-tcp = { path = "libs/connlib/l3-tcp" }
 l3-udp-dns-client = { path = "libs/connlib/l3-udp-dns-client" }
 l4-tcp-dns-server = { path = "libs/connlib/l4-tcp-dns-server" }
@@ -322,7 +322,7 @@ winreg = "0.56.0"
 x509-credential = { path = "libs/x509-credential" }
 x509-keystore = { path = "libs/x509-keystore" }
 x509-parser = "0.18.0"
-zbus = "5.15.0"
+zbus = "6.9.0"
 zeroize = "1.8.1"
 zip = { version = "9.0.1", default-features = false }
 
