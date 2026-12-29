@@ -205,8 +205,7 @@ impl GuiIntegration for FreyaIntegration {
     }
 
     fn open_url<P: AsRef<str>>(&self, url: P) -> Result<()> {
-        open::that_detached(url.as_ref())
-            .with_context(|| format!("Failed to open `{}`", url.as_ref()))?;
+        open::that_detached(url.as_ref()).context("Failed to open URL")?;
 
         Ok(())
     }
