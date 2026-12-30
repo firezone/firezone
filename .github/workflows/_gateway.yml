@@ -132,7 +132,7 @@ jobs:
       - name: Package binary
         run: cp firezone-gateway "$BINARY_DEST_PATH"
       - if: ${{ github.ref_name == 'main' }}
-        uses: azure/login@v3.1.0
+        uses: azure/login@v3.1.1
         with:
           client-id: ${{ secrets.AZURE_ARTIFACTS_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_ARTIFACTS_TENANT_ID }}

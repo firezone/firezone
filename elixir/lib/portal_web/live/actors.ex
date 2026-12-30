@@ -377,8 +377,14 @@ defmodule PortalWeb.Actors do
         &(&1.id == group_id)
       )
 
+    synced? =
+      Enum.any?(
+        socket.assigns.actor_related.groups,
+        &(&1.group.id == group_id and not is_nil(&1.group.idp_id))
+      )
+
     removals =
-      if group_id in socket.assigns.actor_group_membership.pending_group_removals do
+      if synced? or group_id in socket.assigns.actor_group_membership.pending_group_removals do
         socket.assigns.actor_group_membership.pending_group_removals
       else
         socket.assigns.actor_group_membership.pending_group_removals ++ [group_id]
@@ -1901,7 +1907,7 @@ defmodule PortalWeb.Actors do
     def search_groups_for_actor(search_term, actor_id, subject) do
       query =
         from(g in Portal.Group, as: :groups)
-        |> where([groups: g], g.type == :static)
+        |> where([groups: g], g.type == :static and is_nil(g.idp_id))
         |> where([groups: g], ilike(g.name, ^"%#{search_term}%"))
         |> limit(10)
 
