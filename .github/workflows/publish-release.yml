@@ -200,7 +200,7 @@ jobs:
           version=${release_name#"$COMPONENT"-}
           echo "version=$version" >> "$GITHUB_OUTPUT"
           scripts/open-version-bump-pr.sh "$COMPONENT" "$version"
-      - uses: actions/create-github-app-token@v3.4.0
+      - uses: actions/create-github-app-token@v3.5.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:
@@ -243,7 +243,7 @@ jobs:
           - apple-client
           - android-client
     steps:
-      - uses: actions/create-github-app-token@v3.4.0
+      - uses: actions/create-github-app-token@v3.5.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:
