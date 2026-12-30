@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 use subprocess::{Exec, Job, Redirection};
-use zbus::blocking::{Connection, connection::Builder};
+use zbus::{Connection, block_on, connection::Builder};
 
 const YARU_RESOURCE: &str = "/usr/share/gnome-shell/theme/Yaru/gnome-shell-theme.gresource";
 const DISPLAY_WIDTH: i32 = 1920;
@@ -56,9 +56,11 @@ struct Session {
 
 impl Session {
     fn new() -> Result<Self> {
-        let connection = Builder::session()?
-            .method_timeout(Duration::from_secs(10))
-            .build()?;
+        let connection = block_on(
+            Builder::session()
+                .method_timeout(Duration::from_secs(10))
+                .build(),
+        )?;
         ensure!(
             !name_has_owner(&connection, "org.gnome.Shell")?,
             "Run the screenshot in an isolated bus with `dbus-run-session`"
@@ -95,13 +97,13 @@ impl Session {
                 path.to_str().context("Invalid session path")?.to_owned(),
             );
         }
-        connection.call_method(
+        block_on(connection.call_method(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
             Some("org.freedesktop.DBus"),
             "UpdateActivationEnvironment",
             &(&environment,),
-        )?;
+        ))?;
         fs::create_dir_all(DIAGNOSTICS)?;
 
         Ok(Self {
@@ -270,13 +272,13 @@ impl Session {
     }
 
     fn eval(&self, code: &str) -> Result<Value> {
-        let reply = self.connection.call_method(
+        let reply = block_on(self.connection.call_method(
             Some("org.gnome.Shell"),
             "/org/gnome/Shell",
             Some("org.gnome.Shell"),
             "Eval",
             &(code,),
-        )?;
+        ))?;
         let (success, value) = reply.body().deserialize::<(bool, String)>()?;
         ensure!(success, "GNOME Shell evaluation failed: {value}");
         let value = serde_json::from_str(&value).context("Invalid GNOME Shell response")?;
@@ -295,7 +297,7 @@ impl Session {
                 && y + height <= DISPLAY_HEIGHT,
             "Invalid menu bounds: {bounds:?}"
         );
-        let reply = self.connection.call_method(
+        let reply = block_on(self.connection.call_method(
             Some("org.gnome.Shell.Screenshot"),
             "/org/gnome/Shell/Screenshot",
             Some("org.gnome.Shell.Screenshot"),
@@ -308,7 +310,7 @@ impl Session {
                 false,
                 output.to_str().context("Invalid screenshot path")?,
             ),
-        )?;
+        ))?;
         let (success, filename) = reply.body().deserialize::<(bool, String)>()?;
         ensure!(
             success && output.is_file(),
@@ -350,13 +352,13 @@ impl Drop for Session {
 }
 
 fn name_has_owner(connection: &Connection, name: &str) -> Result<bool> {
-    let reply = connection.call_method(
+    let reply = block_on(connection.call_method(
         Some("org.freedesktop.DBus"),
         "/org/freedesktop/DBus",
         Some("org.freedesktop.DBus"),
         "NameHasOwner",
         &(name,),
-    )?;
+    ))?;
     let has_owner = reply.body().deserialize::<bool>()?;
 
     Ok(has_owner)

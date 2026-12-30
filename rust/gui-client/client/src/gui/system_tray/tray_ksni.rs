@@ -13,7 +13,7 @@ use std::task::Poll;
 use anyhow::Result;
 use ksni::{
     Icon as KsniIcon,
-    menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu},
+    menu::{CheckmarkItem, MenuItem, StandardItem, Submenu},
 };
 use tauri::AppHandle;
 use tokio::runtime;
@@ -139,15 +139,30 @@ impl Eventloop {
     async fn run(mut self) {
         loop {
             match self.tick().await {
-                Tick::Menu(menu) => {
-                    self.handle.update(|tray| tray.menu = menu).await;
-                }
+                Tick::Menu(menu) => self.set_menu(menu).await,
                 Tick::Icon(icon) => {
                     self.handle.update(|tray| tray.icon = icon).await;
                 }
                 Tick::Shutdown => break,
             }
         }
+    }
+
+    /// Replaces the tray's menu.
+    ///
+    /// GNOME's AppIndicator extension displays items in the wrong order if they
+    /// keep their ID while the layout around them changes. Going through a
+    /// placeholder menu makes ksni assign new IDs.
+    async fn set_menu(&self, menu: Menu) {
+        self.handle
+            .update(|tray| {
+                if !has_same_layout(&tray.menu, &menu) {
+                    // An empty menu cannot be opened on GNOME.
+                    tray.menu = Menu::default().disabled("Loading...");
+                }
+            })
+            .await;
+        self.handle.update(|tray| tray.menu = menu).await;
     }
 
     /// Awaits the next menu or icon update, composing the two channels by hand
@@ -210,6 +225,22 @@ impl ksni::Tray for FzTray {
     }
 }
 
+/// Checks whether both menus only differ in properties that can be updated in-place.
+fn has_same_layout(a: &Menu, b: &Menu) -> bool {
+    a.entries.len() == b.entries.len()
+        && a.entries
+            .iter()
+            .zip(&b.entries)
+            .all(|entries| match entries {
+                (Entry::Separator, Entry::Separator) => true,
+                (Entry::Item(a), Entry::Item(b)) => a.checked.is_some() == b.checked.is_some(),
+                (Entry::Submenu { inner: a, .. }, Entry::Submenu { inner: b, .. }) => {
+                    has_same_layout(a, b)
+                }
+                (Entry::Separator | Entry::Item(_) | Entry::Submenu { .. }, _) => false,
+            })
+}
+
 fn build_menu(menu: &Menu) -> Vec<MenuItem<FzTray>> {
     menu.entries.iter().map(build_entry).collect()
 }
@@ -217,7 +248,7 @@ fn build_menu(menu: &Menu) -> Vec<MenuItem<FzTray>> {
 fn build_entry(entry: &Entry) -> MenuItem<FzTray> {
     match entry {
         Entry::Separator => MenuItem::Separator,
-        Entry::Submenu { title, inner } => SubMenu {
+        Entry::Submenu { title, inner } => Submenu {
             label: title.clone(),
             submenu: build_menu(inner),
             ..Default::default()
@@ -231,7 +262,7 @@ fn build_item(item: &Item) -> MenuItem<FzTray> {
     let label = item.title.clone();
     let enabled = item.event.is_some();
     let event = item.event.clone();
-    let activate = Box::new(move |tray: &mut FzTray| {
+    let activate = Box::new(move |tray: &mut FzTray, _| {
         if let Some(event) = event.clone() {
             let on_event = Arc::clone(&tray.on_event);
             on_event(&tray.app, event);
@@ -268,4 +299,28 @@ fn icon_data(icon: Option<MenuItemIcon>) -> Vec<u8> {
         None => return Vec::new(),
     };
     png.to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn property_changes_keep_layout() {
+        let old = Menu::default().add_submenu("Resource", Menu::default().disabled("Offline"));
+        let new = Menu::default().add_submenu("Renamed", Menu::default().disabled("Online"));
+
+        assert!(has_same_layout(&old, &new));
+    }
+
+    #[test]
+    fn additional_item_in_submenu_changes_layout() {
+        let old = Menu::default().add_submenu("Resource", Menu::default().disabled("Site"));
+        let new = Menu::default().add_submenu(
+            "Resource",
+            Menu::default().disabled("Site").disabled("Online"),
+        );
+
+        assert!(!has_same_layout(&old, &new));
+    }
 }
