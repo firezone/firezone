@@ -12,7 +12,7 @@ runs:
   steps:
     - name: Azure login for code signing (OIDC)
       if: ${{ runner.os == 'Windows' }}
-      uses: azure/login@v3.1.0
+      uses: azure/login@v3.1.1
       with:
         client-id: ${{ inputs.client-id }}
         tenant-id: ${{ inputs.tenant-id }}
