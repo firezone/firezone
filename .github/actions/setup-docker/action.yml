@@ -93,14 +93,17 @@ runs:
 
         # Wait for containerd to start
         echo "Waiting for containerd to be ready..."
-        sleep 3
-
-        # Verify containerd is running
-        if ! sudo ctr version >/dev/null 2>&1; then
-          echo "ERROR: containerd failed to start"
-          ps aux | grep containerd || true
-          exit 1
-        fi
+        timeout=60
+        elapsed=0
+        while ! sudo ctr version >/dev/null 2>&1; do
+          if [ $elapsed -ge $timeout ]; then
+            echo "ERROR: containerd failed to start within ${timeout} seconds"
+            ps aux | grep containerd || true
+            exit 1
+          fi
+          sleep 1
+          elapsed=$((elapsed + 1))
+        done
         echo "containerd is ready"
 
         echo "Starting dockerd..."
