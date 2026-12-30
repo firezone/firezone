@@ -1536,7 +1536,7 @@ defmodule PortalWeb.Actors.Components do
             :if={@search_results == []}
             class="px-3 py-4 text-center text-xs text-subtle"
           >
-            No static groups found
+            No editable groups found. Synced groups are managed in your identity provider.
           </div>
         </div>
       </div>
@@ -1548,7 +1548,15 @@ defmodule PortalWeb.Actors.Components do
           empty_message="No current groups."
         >
           <:actions :let={group}>
+            <span
+              :if={group.idp_id}
+              class="shrink-0 text-subtle"
+              title="Synced from your identity provider. Change membership there."
+            >
+              <Core.icon name="ri-lock-line" class="w-4 h-4" />
+            </span>
             <button
+              :if={is_nil(group.idp_id)}
               type="button"
               phx-click="add_pending_group_removal"
               phx-value-group_id={group.id}
