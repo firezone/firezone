@@ -245,17 +245,14 @@ impl EventLoop {
         });
 
         let parks = Arc::new(AtomicU64::new(0));
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .on_thread_park({
-                let parks = parks.clone();
+        let runtime = profiling::current_thread_runtime("fz-eventloop", {
+            let parks = parks.clone();
 
-                move || {
-                    parks.fetch_add(1, Ordering::Relaxed);
-                }
-            })
-            .build()
-            .unwrap();
+            move || {
+                parks.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
         let handle = runtime.handle().clone();
         let _guard = handle.enter();
         let tun = device.io();
@@ -311,19 +308,22 @@ where
         .spawn(move || {
             // Errors other than the TUN device closing, like the IPv6 socket failing to bind,
             // are irrelevant here: a lost packet fails the benchmark.
-            runtime.block_on(poll_fn(|cx| {
-                loop {
-                    match tunnel.poll_next_event(cx, now) {
-                        Poll::Ready(Ok(_)) => {}
-                        Poll::Ready(Err(mut errors)) => {
-                            if errors.drain().any(|e| e.any_is::<TunChannelClosed>()) {
-                                return Poll::Ready(());
+            profiling::block_on(
+                &runtime,
+                poll_fn(move |cx| {
+                    loop {
+                        match tunnel.poll_next_event(cx, now) {
+                            Poll::Ready(Ok(_)) => {}
+                            Poll::Ready(Err(mut errors)) => {
+                                if errors.drain().any(|e| e.any_is::<TunChannelClosed>()) {
+                                    return Poll::Ready(());
+                                }
                             }
+                            Poll::Pending => return Poll::Pending,
                         }
-                        Poll::Pending => return Poll::Pending,
                     }
-                }
-            }))
+                }),
+            )
         })
         .unwrap()
 }

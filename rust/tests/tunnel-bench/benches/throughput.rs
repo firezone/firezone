@@ -12,9 +12,20 @@ fn main() {
     // Record metrics like the binaries do, so their cost shows up in the results.
     otel_metrics_export::install_meter_provider(|builder| builder);
 
+    let recorder = std::env::var_os("DIAL9_DIR").map(|dir| {
+        let hz = std::env::var("DIAL9_HZ").map_or(0, |hz| hz.parse().unwrap());
+        let sched = std::env::var_os("DIAL9_SCHED").is_some();
+
+        profiling::install(dir.as_ref(), hz, sched).unwrap()
+    });
+
     match Measure::from_env() {
         measure @ Measure::Wall => run(Wall, measure),
         measure @ Measure::Cpu(stage) => run(StageCpu(stage), measure),
+    }
+
+    if let Some(recorder) = recorder {
+        recorder.graceful_shutdown(Duration::from_secs(120));
     }
 }
 

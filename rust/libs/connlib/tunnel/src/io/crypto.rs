@@ -67,7 +67,7 @@ enum Job {
 
 /// The batches decrypted by one decrypt job.
 #[derive(Default)]
-pub struct DecryptedJob(Vec<DecryptedBatch>);
+pub struct DecryptedJob(Vec<DecryptedBatch>, u64);
 
 impl DecryptedJob {
     /// Moves out every decrypted batch, in the order it was received.
@@ -227,6 +227,7 @@ fn dispatch(
 
     // A stopped worker drops the sender, so the socket skips the train.
     workers.send(Job::Encrypt(EncryptJob {
+        sent_ns: profiling::now(),
         train,
         encrypted: tx,
     }));
@@ -290,6 +291,7 @@ impl Drop for DecryptJobs<'_> {
         for train in self.trains.drain(..).filter(UdpGroTrain::has_batches) {
             // A stopped worker drops the sender, so `Decrypting::poll_job` skips the job.
             self.workers.send(Job::Decrypt(DecryptJob {
+                sent_ns: profiling::now(),
                 train,
                 decrypted: self.decrypting.add_job(),
             }));
@@ -349,7 +351,14 @@ impl Decrypting {
             };
 
             match result {
-                Ok(decrypted) => return Poll::Ready(decrypted),
+                Ok(decrypted) => {
+                    let at_ns = profiling::now();
+                    profiling::record(profiling::JobCollected {
+                        at_ns,
+                        waited_ns: at_ns.saturating_sub(decrypted.1),
+                    });
+                    return Poll::Ready(decrypted);
+                }
                 Err(_) => tracing::debug!("Decrypt worker stopped; dropping packets"),
             }
         }
@@ -358,12 +367,14 @@ impl Decrypting {
 
 /// The batches of one GSO send, and where to hand the encrypted datagram.
 struct EncryptJob {
+    sent_ns: u64,
     train: UdpGsoTrain,
     encrypted: oneshot::Sender<DatagramOut>,
 }
 
 /// The batches of one train, and where to hand the decrypted packets.
 struct DecryptJob {
+    sent_ns: u64,
     train: UdpGroTrain,
     decrypted: oneshot::Sender<DecryptedJob>,
 }
@@ -384,8 +395,22 @@ fn spawn_workers(num_workers: usize) -> Vec<mpsc::Sender<Job>> {
             thread::Builder::new()
                 .name(name.clone())
                 .spawn(move || {
+                    let _tracked = profiling::track_current_thread();
                     for job in rx {
+                        let start_ns = profiling::now();
+                        let (encrypt, sent_ns) = match &job {
+                            Job::Encrypt(job) => (true, job.sent_ns),
+                            Job::Decrypt(job) => (false, job.sent_ns),
+                        };
                         run(job);
+                        let end_ns = profiling::now();
+                        profiling::record(profiling::CryptoJob {
+                            end_ns,
+                            duration_ns: end_ns - start_ns,
+                            queued_ns: start_ns.saturating_sub(sent_ns),
+                            worker: i as u64,
+                            encrypt,
+                        });
                     }
                 })
                 .inspect_err(|e| tracing::warn!(%name, "Failed to spawn crypto worker: {e}"))
@@ -403,7 +428,11 @@ fn run(job: Job) {
     }
 }
 
-fn encrypt(EncryptJob { train, encrypted }: EncryptJob) {
+fn encrypt(
+    EncryptJob {
+        train, encrypted, ..
+    }: EncryptJob,
+) {
     let Some(datagram) = train.encrypt() else {
         return;
     };
@@ -412,7 +441,11 @@ fn encrypt(EncryptJob { train, encrypted }: EncryptJob) {
     let _ = encrypted.send(datagram);
 }
 
-fn decrypt(DecryptJob { train, decrypted }: DecryptJob) {
+fn decrypt(
+    DecryptJob {
+        train, decrypted, ..
+    }: DecryptJob,
+) {
     // We stopped if the receiver is gone; the channel for the next job is closed too.
-    let _ = decrypted.send(DecryptedJob(train.decrypt()));
+    let _ = decrypted.send(DecryptedJob(train.decrypt(), profiling::now()));
 }

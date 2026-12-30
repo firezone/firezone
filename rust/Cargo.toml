@@ -64,6 +64,7 @@ members = [
     "libs/otel-metrics-export",
     "libs/prefetch",
     "libs/process-memory",
+    "libs/profiling",
     "libs/special-use-ip",
     "libs/telemetry",
     "libs/tunnel-bypass-resolver",
@@ -221,6 +222,7 @@ portal-socket = { path = "libs/connlib/portal-socket" }
 prefetch = { path = "libs/prefetch" }
 proc-macro2 = "1.0.106"
 process-memory = { path = "libs/process-memory" }
+profiling = { path = "libs/profiling" }
 proptest = "1.9.0"
 prost = { version = "0.14.3", default-features = false }
 quinn-udp = { version = "0.6.0", features = ["fast-apple-datapath"] }

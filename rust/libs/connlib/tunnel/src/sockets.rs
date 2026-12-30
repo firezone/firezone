@@ -551,10 +551,11 @@ impl ThreadedUdpSocket {
         let join_handle = std::thread::Builder::new()
             .name(thread_name.clone())
             .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
+                let name = match preferred_addr {
+                    SocketAddr::V4(_) => "fz-udp-v4",
+                    SocketAddr::V6(_) => "fz-udp-v6",
+                };
+                let runtime = match profiling::current_thread_runtime(name, || {}) {
                     Ok(r) => r,
                     Err(e) => {
                         let _ = startup_tx.send(Err(e));
@@ -598,7 +599,7 @@ impl ThreadedUdpSocket {
                 let port = socket.port();
                 let socket = Arc::new(socket);
 
-                let send = runtime.spawn({
+                let send = profiling::spawn_in(runtime.handle(), {
                     let dropped_packets = otel_instruments::DroppedPackets::new();
                     let error_tx = error_tx.clone();
                     let socket = socket.clone();
@@ -679,7 +680,7 @@ impl ThreadedUdpSocket {
                         tracing::debug!("{reason}; exiting UDP send task");
                     }
                 });
-                let receive = runtime.spawn({
+                let receive = profiling::spawn_in(runtime.handle(), {
                     let error_tx = error_tx.clone();
                     let queue_depth = otel_instruments::QueueDepth::new([
                         otel::attr::queue_item_gro_batch(),

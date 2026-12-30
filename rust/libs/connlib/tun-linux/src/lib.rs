@@ -130,22 +130,23 @@ impl<T> TunFd<T> {
 /// What the worker threads read super packets from and write them to.
 ///
 /// Reads and writes carry a `virtio_net_hdr`, as on a TUN file descriptor with `IFF_VNET_HDR`.
-pub trait Device {
+pub trait Device: Send + Sync + 'static {
     /// Waits until [`Device::try_read`] may succeed.
-    fn readable(&self) -> impl Future<Output = io::Result<()>>;
+    fn readable(&self) -> impl Future<Output = io::Result<()>> + Send;
 
     /// Reads one super packet into `buf`, returning `WouldBlock` once the device is drained.
     fn try_read(&self, buf: &mut [u8]) -> io::Result<usize>;
 
     /// Writes one super packet with its `virtio_net_hdr`.
-    fn write(&self, header: &[u8], packet: &[u8]) -> impl Future<Output = io::Result<usize>>;
+    fn write(&self, header: &[u8], packet: &[u8])
+    -> impl Future<Output = io::Result<usize>> + Send;
 }
 
 struct Fd<T: AsRawFd>(AsyncFd<T>);
 
 impl<T> Device for Fd<T>
 where
-    T: AsRawFd,
+    T: AsRawFd + Send + Sync + 'static,
 {
     async fn readable(&self) -> io::Result<()> {
         // `try_read` clears the readiness once the file descriptor is drained.
@@ -160,19 +161,19 @@ where
     }
 
     async fn write(&self, header: &[u8], packet: &[u8]) -> io::Result<usize> {
-        let iov = [
-            libc::iovec {
-                iov_base: header.as_ptr() as *mut _,
-                iov_len: header.len(),
-            },
-            libc::iovec {
-                iov_base: packet.as_ptr() as *mut _,
-                iov_len: packet.len(),
-            },
-        ];
-
         self.0
             .async_io(Interest::WRITABLE, |fd| {
+                let iov = [
+                    libc::iovec {
+                        iov_base: header.as_ptr() as *mut _,
+                        iov_len: header.len(),
+                    },
+                    libc::iovec {
+                        iov_base: packet.as_ptr() as *mut _,
+                        iov_len: packet.len(),
+                    },
+                ];
+
                 // Safety: Both iovecs point at valid memory of the given lengths.
                 match unsafe { libc::writev(fd.as_raw_fd(), iov.as_ptr(), iov.len() as _) } {
                     -1 => Err(io::Error::last_os_error()),
@@ -196,50 +197,48 @@ where
     let dropped_packets_counter = otel_instruments::DroppedPackets::new();
     let packet_counter = otel_instruments::network_packet_count();
 
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("Failed to create runtime")?
-        .block_on(async move {
-            let device = open()?;
+    let runtime = profiling::current_thread_runtime("fz-tun-tx", || {})
+        .context("Failed to create runtime")?;
+    let _guard = runtime.enter();
+    let device = open()?;
+    profiling::block_on(&runtime, async move {
+        let mut coalescer = if offloads {
+            PacketCoalescer::new([Protocol::Tcp, Protocol::Udp], ChecksumMode::Offloaded)
+        } else {
+            PacketCoalescer::passthrough()
+        };
 
-            let mut coalescer = if offloads {
-                PacketCoalescer::new([Protocol::Tcp, Protocol::Udp], ChecksumMode::Offloaded)
-            } else {
-                PacketCoalescer::passthrough()
-            };
+        while let Some(mut batch) = outbound_rx.recv().await {
+            for packet in batch.drain() {
+                #[cfg(debug_assertions)]
+                tracing::trace!(target: "wire::dev::send", ?packet);
 
-            while let Some(mut batch) = outbound_rx.recv().await {
-                for packet in batch.drain() {
-                    #[cfg(debug_assertions)]
-                    tracing::trace!(target: "wire::dev::send", ?packet);
-
-                    coalescer.enqueue(packet);
-                }
-
-                let gso_failed = write_all(
-                    &device,
-                    &coalescer.take(),
-                    &batch_size_histogram,
-                    &dropped_packets_counter,
-                    &packet_counter,
-                )
-                .await;
-
-                if gso_failed {
-                    // Some kernel versions carry a bug that makes them reject GSO writes
-                    // with `EINVAL`. Stop coalescing for the remainder of the session;
-                    // the dropped segments are re-sent by the endpoints.
-                    tracing::info!("Kernel rejected GSO write; disabling TUN segmentation offload");
-
-                    coalescer = PacketCoalescer::passthrough();
-                }
+                coalescer.enqueue(packet);
             }
 
-            tracing::debug!("Outbound packet sender gone, shutting down task");
+            let gso_failed = write_all(
+                &device,
+                &coalescer.take(),
+                &batch_size_histogram,
+                &dropped_packets_counter,
+                &packet_counter,
+            )
+            .await;
 
-            anyhow::Ok(())
-        })?;
+            if gso_failed {
+                // Some kernel versions carry a bug that makes them reject GSO writes
+                // with `EINVAL`. Stop coalescing for the remainder of the session;
+                // the dropped segments are re-sent by the endpoints.
+                tracing::info!("Kernel rejected GSO write; disabling TUN segmentation offload");
+
+                coalescer = PacketCoalescer::passthrough();
+            }
+        }
+
+        tracing::debug!("Outbound packet sender gone, shutting down task");
+
+        anyhow::Ok(())
+    })?;
 
     Ok(())
 }
@@ -302,92 +301,90 @@ where
 {
     let batch_size_histogram = otel_instruments::network_packet_batch_count();
 
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("Failed to create runtime")?
-        .block_on(async move {
-            let device = open()?;
-            let mut buf = vec![0u8; READ_BUFFER_SIZE];
-            let mut batch = PacketBatch::default();
-            let mut overflow = VecDeque::new();
+    let runtime = profiling::current_thread_runtime("fz-tun-rx", || {})
+        .context("Failed to create runtime")?;
+    let _guard = runtime.enter();
+    let device = open()?;
+    profiling::block_on(&runtime, async move {
+        let mut buf = vec![0u8; READ_BUFFER_SIZE];
+        let mut batch = PacketBatch::default();
+        let mut overflow = VecDeque::new();
 
-            loop {
-                // Without the explicit wake-up on `closed`, this task would idle in
-                // `readable` until the next packet arrives, keeping the TUN fd (and
-                // thereby the device) alive long after the receiver is gone.
-                let readable = pin!(device.readable());
-                let closed = pin!(inbound_tx.closed());
+        loop {
+            // Without the explicit wake-up on `closed`, this task would idle in
+            // `readable` until the next packet arrives, keeping the TUN fd (and
+            // thereby the device) alive long after the receiver is gone.
+            let readable = pin!(device.readable());
+            let closed = pin!(inbound_tx.closed());
 
-                match future::select(readable, closed).await {
-                    Either::Left((readable, _)) => readable?,
-                    Either::Right(((), _)) => {
-                        tracing::debug!("Inbound packet receiver gone, shutting down task");
-
-                        return anyhow::Ok(());
-                    }
-                };
-
-                loop {
-                    // A full batch spills the rest of its super packet into `overflow`:
-                    // hand off the batch and continue the drain with the spilled packets.
-                    while !overflow.is_empty() {
-                        if inbound_tx.send(mem::take(&mut batch)).await.is_err() {
-                            tracing::debug!("Inbound packet receiver gone, shutting down task");
-
-                            return anyhow::Ok(());
-                        }
-
-                        while let Some(packet) = overflow.pop_front() {
-                            if let Err(packet) = batch.try_push(packet) {
-                                overflow.push_front(packet);
-                                break;
-                            }
-                        }
-                    }
-
-                    let len = match device.try_read(&mut buf) {
-                        Ok(0) => bail!("TUN file descriptor is closed"),
-                        Ok(len) => len,
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break, // Drained; hand off what we have.
-                        Err(e) => {
-                            return Err(anyhow::Error::new(e))
-                                .context("Failed to read from TUN FD");
-                        }
-                    };
-
-                    match virtio::split(&buf[..len]) {
-                        Ok(mut segments) => {
-                            batch_size_histogram
-                                .record(segments.len() as u64, &recv_metric_attributes());
-
-                            for packet in segments.drain(..) {
-                                #[cfg(debug_assertions)]
-                                tracing::trace!(target: "wire::dev::recv", ?packet);
-
-                                if let Err(packet) = batch.try_push(packet) {
-                                    overflow.push_back(packet);
-                                }
-                            }
-                        }
-                        Err(e) if e.any_is::<ip_packet::Fragmented>() => {
-                            tracing::debug!("{e:#}"); // Log on debug to be less noisy.
-                        }
-                        Err(e) => tracing::warn!("{e:#}"),
-                    }
-                }
-
-                if batch.is_empty() {
-                    continue;
-                }
-
-                if inbound_tx.send(mem::take(&mut batch)).await.is_err() {
+            match future::select(readable, closed).await {
+                Either::Left((readable, _)) => readable?,
+                Either::Right(((), _)) => {
                     tracing::debug!("Inbound packet receiver gone, shutting down task");
 
                     return anyhow::Ok(());
                 }
+            };
+
+            loop {
+                // A full batch spills the rest of its super packet into `overflow`:
+                // hand off the batch and continue the drain with the spilled packets.
+                while !overflow.is_empty() {
+                    if inbound_tx.send(mem::take(&mut batch)).await.is_err() {
+                        tracing::debug!("Inbound packet receiver gone, shutting down task");
+
+                        return anyhow::Ok(());
+                    }
+
+                    while let Some(packet) = overflow.pop_front() {
+                        if let Err(packet) = batch.try_push(packet) {
+                            overflow.push_front(packet);
+                            break;
+                        }
+                    }
+                }
+
+                let len = match device.try_read(&mut buf) {
+                    Ok(0) => bail!("TUN file descriptor is closed"),
+                    Ok(len) => len,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break, // Drained; hand off what we have.
+                    Err(e) => {
+                        return Err(anyhow::Error::new(e)).context("Failed to read from TUN FD");
+                    }
+                };
+
+                match virtio::split(&buf[..len]) {
+                    Ok(mut segments) => {
+                        batch_size_histogram
+                            .record(segments.len() as u64, &recv_metric_attributes());
+
+                        for packet in segments.drain(..) {
+                            #[cfg(debug_assertions)]
+                            tracing::trace!(target: "wire::dev::recv", ?packet);
+
+                            if let Err(packet) = batch.try_push(packet) {
+                                overflow.push_back(packet);
+                            }
+                        }
+                    }
+                    Err(e) if e.any_is::<ip_packet::Fragmented>() => {
+                        tracing::debug!("{e:#}"); // Log on debug to be less noisy.
+                    }
+                    Err(e) => tracing::warn!("{e:#}"),
+                }
             }
-        })?;
+
+            if batch.is_empty() {
+                continue;
+            }
+
+            if inbound_tx.send(mem::take(&mut batch)).await.is_err() {
+                tracing::debug!("Inbound packet receiver gone, shutting down task");
+
+                return anyhow::Ok(());
+            }
+        }
+    })?;
 
     Ok(())
 }

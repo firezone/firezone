@@ -26,6 +26,7 @@ logging = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
 otel-instruments = { workspace = true }
 prefetch = { workspace = true }
+profiling = { workspace = true }
 rand = { workspace = true }
 smallvec = { workspace = true }
 snownet = { workspace = true }
