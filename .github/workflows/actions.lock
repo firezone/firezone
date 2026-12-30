@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/_apt.yml':
         - 'actions/checkout@v7.0.1'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
     '.github/workflows/_codeql.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.6'
@@ -36,7 +36,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
         - 'github/codeql-action@v4.39.6'
         - 'jdx/mise-action@v5.3.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
@@ -90,16 +90,16 @@ workflows:
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/_nix.yml':
         - 'actions/checkout@v7.0.1'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
         - 'determinatesystems/nix-installer-action@v23'
     '.github/workflows/_otel-ingest-proxy.yml':
         - 'actions/download-artifact@v8.0.2'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
     '.github/workflows/_perf_tests.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
@@ -107,10 +107,10 @@ workflows:
         - 'bencherdev/bencher@v0.6.18'
     '.github/workflows/_relay.yml':
         - 'actions/download-artifact@v8.0.2'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
     '.github/workflows/_rpm.yml':
         - 'actions/checkout@v7.0.1'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
     '.github/workflows/_rust-binary.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -232,7 +232,7 @@ workflows:
     '.github/workflows/publish-release.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
-        - 'azure/login@v3.1.0'
+        - 'azure/login@v3.1.1'
         - 'docker/login-action@v4.8.0'
         - 'firezone/actions@f92afb7395591f2205bdcfd42b975c8dcf51bb6b'
         - 'getsentry/action-release@v3.9.1'
