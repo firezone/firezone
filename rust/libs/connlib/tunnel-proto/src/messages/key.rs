@@ -52,6 +52,18 @@ impl From<sanstun::PublicKey> for Key {
     }
 }
 
+impl From<snownet::PskPublicKey> for Key {
+    fn from(value: snownet::PskPublicKey) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<Key> for snownet::PskPublicKey {
+    fn from(value: Key) -> Self {
+        Self(value.0)
+    }
+}
+
 impl From<Key> for sanstun::PublicKey {
     fn from(value: Key) -> Self {
         value.0.into()
