@@ -69,6 +69,15 @@ pub fn connection_agent(agent: &'static str) -> KeyValue {
     KeyValue::new("connection.agent", agent)
 }
 
+/// The name of a thread, with the numbered `fz-crypto-{i}` threads collapsed into `fz-crypto`.
+pub fn thread(name: &str) -> KeyValue {
+    if name.starts_with("fz-crypto-") {
+        return KeyValue::new("thread", "fz-crypto");
+    }
+
+    KeyValue::new("thread", name.to_owned())
+}
+
 pub fn stun_method(method: stun_codec::Method) -> KeyValue {
     use stun_codec::{
         rfc5389::methods::BINDING,
@@ -165,6 +174,15 @@ pub fn network_ecn(ecn: u8) -> KeyValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crypto_threads_collapse_into_one() {
+        assert_eq!(thread("fz-crypto-3"), KeyValue::new("thread", "fz-crypto"));
+        assert_eq!(
+            thread("fz-eventloop"),
+            KeyValue::new("thread", "fz-eventloop")
+        );
+    }
 
     #[test]
     fn io_error_type_serialisation() {
