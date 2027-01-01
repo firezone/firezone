@@ -398,7 +398,7 @@ impl Eventloop {
                 .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
             {
                 if !mem::replace(&mut self.logged_permission_denied, true) {
-                    tracing::info!(
+                    logging::local_error!(
                         "Encountered `PermissionDenied` IO error. Check your local firewall rules to allow outbound STUN/TURN/WireGuard and general UDP traffic."
                     )
                 }
@@ -447,7 +447,7 @@ impl Eventloop {
                             if e.any_downcast_ref::<std::io::Error>()
                                 .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull) =>
                         {
-                            tracing::debug!("{e:#}");
+                            logging::local_error!("{e:#}");
                         }
                         Err(e) => {
                             tracing::warn!("{e:#}");
@@ -549,7 +549,7 @@ impl Eventloop {
                         if e.any_downcast_ref::<std::io::Error>()
                             .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull) =>
                     {
-                        tracing::debug!("{e:#}");
+                        logging::local_error!("{e:#}");
                     }
                     Err(e) => {
                         tracing::warn!("{e:#}");
