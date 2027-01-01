@@ -11,7 +11,7 @@ docker compose exec --env RUST_LOG=info -it primary-client /bin/sh -c 'iperf3 \
   --json' >"${TEST_NAME}.json"
 
 jq --arg name "${TEST_NAME}" \
-    '{ ($name): { "retransmits": { "value": (.end.sum_sent.retransmits // -1) }, "throughput": { "value": .end.sum_received.bits_per_second } } }' \
+    '{ ($name): [{ "measures": { "retransmits": { "value": (.end.sum_sent.retransmits // -1) }, "throughput": { "value": .end.sum_received.bits_per_second } } }] }' \
     "${TEST_NAME}.json" >"${TEST_NAME}.bmf.json"
 
 assert_process_state "gateway" "S"
