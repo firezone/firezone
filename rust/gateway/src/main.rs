@@ -27,7 +27,6 @@ use tracing_subscriber::layer;
 use url::Url;
 
 mod account_slug;
-mod blocking_writer;
 mod eventloop;
 mod manage;
 mod otel;

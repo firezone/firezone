@@ -21,15 +21,14 @@ use std::time::{Duration, Instant};
 use std::{io, mem};
 use tokio::sync::mpsc;
 use tunnel::messages::gateway::{
-    Authorization, ClientIceCandidates, ClientsIceCandidates, CreateAuthorization, EgressMessages,
-    IngressMessages, InitGateway, PublicKeyChanged, RejectAccess,
+    Authorization, ClientIceCandidates, ClientsIceCandidates, EgressMessages, IngressMessages,
+    InitGateway, PublicKeyChanged, RejectAccess,
 };
-use tunnel::messages::{self, RelaysPresence, SnownetCapabilities};
+use tunnel::messages::{self, IngestToken, RelaysPresence, SnownetCapabilities};
 use tunnel::{
     GatewayEvent, GatewayTunnel, IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, ResolveDnsRequest, TunnelError,
 };
 
-use crate::blocking_writer::BlockingWriter;
 use crate::{RELEASE, account_slug};
 
 /// How long we allow a DNS resolution via hickory.
@@ -39,11 +38,6 @@ const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(10);
 /// still leaves time to use the answers of the other within [`DNS_RESOLUTION_TIMEOUT`].
 const DNS_RECORD_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long we allow the write of a flow-log ingest token.
-///
-/// Must stay well below the age at which the portal rejects our reply to an authorization.
-const TOKEN_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-
 pub struct Eventloop {
     clock: Clock,
     // Tunnel is `Option` because we need to take ownership on shutdown.
@@ -52,11 +46,6 @@ pub struct Eventloop {
     resolver: TokioResolver,
 
     flow_log_uploader: flow_log_upload::Uploader,
-    token_writer: BlockingWriter,
-    /// The authorization whose flow-log ingest token is being written, if any.
-    ///
-    /// Portal messages wait for it, so that none of them (e.g. a [`RejectAccess`]) overtakes the authorization.
-    pending_authorization: futures_bounded::FuturesTupleSet<Result<()>, Box<CreateAuthorization>>,
 
     /// The `--flow-logs` flag.
     local_flow_logs: bool,
@@ -131,11 +120,6 @@ impl Eventloop {
             tun_device_manager,
             resolver: dns_resolver()?,
             flow_log_uploader,
-            token_writer: BlockingWriter::default(),
-            pending_authorization: futures_bounded::FuturesTupleSet::new(
-                || futures_bounded::Delay::tokio(TOKEN_WRITE_TIMEOUT),
-                1,
-            ),
             local_flow_logs,
             account_slug,
             uptime,
@@ -161,7 +145,6 @@ enum CombinedEvent {
     Portal(Option<Result<PortalEvent, portal_socket::Error>>),
     PortalThreadStopped(Result<()>),
     DomainResolved((Result<Vec<IpAddr>, Arc<anyhow::Error>>, ResolveDnsRequest)),
-    TokenWritten((Result<()>, Box<CreateAuthorization>)),
     Clock(clock::Alarm),
 }
 
@@ -251,24 +234,6 @@ impl Eventloop {
 
                 Ok(ControlFlow::Continue(()))
             }
-            CombinedEvent::TokenWritten((Ok(()), authorization)) => {
-                self.create_authorization(*authorization).await?;
-
-                Ok(ControlFlow::Continue(()))
-            }
-            CombinedEvent::TokenWritten((Err(e), _))
-                if e.any_downcast_ref::<io::Error>()
-                    .is_some_and(|io| io.kind() == io::ErrorKind::StorageFull) =>
-            {
-                tracing::info!("Rejected authorization: {e:#}");
-
-                Ok(ControlFlow::Continue(()))
-            }
-            CombinedEvent::TokenWritten((Err(e), _)) => {
-                tracing::warn!("Rejected authorization: {e:#}");
-
-                Ok(ControlFlow::Continue(()))
-            }
             CombinedEvent::Clock(clock::Alarm { now, late_by }) => {
                 self.uptime.record(now, late_by);
 
@@ -297,18 +262,7 @@ impl Eventloop {
             return Poll::Ready(CombinedEvent::Clock(event));
         }
 
-        if let Poll::Ready((result, authorization)) = self.pending_authorization.poll_unpin(cx) {
-            let result = result
-                .context("Write timed out")
-                .flatten()
-                .context("Failed to persist flow-log ingest token");
-
-            return Poll::Ready(CombinedEvent::TokenWritten((result, authorization)));
-        }
-
-        if self.pending_authorization.is_empty()
-            && let Poll::Ready(event) = self.portal_event_rx.poll_recv(cx)
-        {
+        if let Poll::Ready(event) = self.portal_event_rx.poll_recv(cx) {
             return Poll::Ready(CombinedEvent::Portal(event));
         }
 
@@ -479,24 +433,32 @@ impl Eventloop {
             return Ok(());
         };
         match msg {
-            IngressMessages::CreateAuthorization(msg)
-                if msg.flow_logs_ingest_token.claims().uploads_enabled =>
-            {
-                let uploader = self.flow_log_uploader.clone();
-                let token = msg.flow_logs_ingest_token.clone();
-                let write = self
-                    .token_writer
-                    .run(move || uploader.add_token(token.as_str()));
+            IngressMessages::CreateAuthorization(msg) => {
+                if msg.flow_logs_ingest_token.claims().uploads_enabled {
+                    let uploader = self.flow_log_uploader.clone();
+                    let token = msg.flow_logs_ingest_token.clone();
 
-                if self
-                    .pending_authorization
-                    .try_push(write, Box::new(msg))
-                    .is_err()
-                {
-                    tracing::warn!("Another authorization is still pending");
+                    // Losing flow logs must never delay or prevent a connection.
+                    tokio::task::spawn_blocking(move || persist_ingest_token(&uploader, &token));
                 }
+
+                tunnel.state_mut().create_authorization(
+                    msg.client,
+                    msg.client_ice_credentials,
+                    msg.gateway_ice_credentials,
+                    msg.expires_at,
+                    msg.resource,
+                    msg.use_frostlink,
+                    now,
+                    msg.flow_logs_ingest_token,
+                );
+
+                self.portal_cmd_tx
+                    .send(PortalCommand::Send(EgressMessages::AuthorizationCreated {
+                        reference: msg.reference,
+                    }))
+                    .await?;
             }
-            IngressMessages::CreateAuthorization(msg) => self.create_authorization(msg).await?,
             IngressMessages::IceCandidates(ClientIceCandidates {
                 client_id,
                 candidates,
@@ -668,34 +630,6 @@ impl Eventloop {
         Ok(())
     }
 
-    async fn create_authorization(&mut self, authorization: CreateAuthorization) -> Result<()> {
-        let now = self.clock.now();
-        let Some(tunnel) = self.tunnel.as_mut() else {
-            tracing::debug!("Ignoring authorization during shutdown");
-
-            return Ok(());
-        };
-
-        tunnel.state_mut().create_authorization(
-            authorization.client,
-            authorization.client_ice_credentials,
-            authorization.gateway_ice_credentials,
-            authorization.expires_at,
-            authorization.resource,
-            authorization.use_frostlink,
-            now,
-            authorization.flow_logs_ingest_token,
-        );
-
-        self.portal_cmd_tx
-            .send(PortalCommand::Send(EgressMessages::AuthorizationCreated {
-                reference: authorization.reference,
-            }))
-            .await?;
-
-        Ok(())
-    }
-
     fn resolve(
         &self,
         domain: DomainName,
@@ -712,6 +646,22 @@ impl Eventloop {
             let (ipv4, ipv6) = futures::future::join(ipv4, ipv6).await;
 
             Ok(ipv4.into_iter().chain(ipv6).collect())
+        }
+    }
+}
+
+fn persist_ingest_token(uploader: &flow_log_upload::Uploader, token: &IngestToken) {
+    match uploader.add_token(token.as_str()) {
+        Ok(()) => {}
+        // The error contains a unique path, which would create a new Sentry issue every time.
+        Err(e)
+            if e.any_downcast_ref::<io::Error>()
+                .is_some_and(|io| io.kind() == io::ErrorKind::StorageFull) =>
+        {
+            tracing::error!("Failed to persist flow-log ingest token: disk is full");
+        }
+        Err(e) => {
+            tracing::error!("Failed to persist flow-log ingest token: {e:#}");
         }
     }
 }
