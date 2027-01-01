@@ -14,8 +14,7 @@ fn main() -> Result<()> {
     // `<msix>` identity claim hang on startup, and the helper has no
     // use for identity).
     //
-    // Non-release profiles (dev, profiling, …) keep tauri-build's
-    // default manifest (Common-Controls v6 only, no `<msix>` claim):
+    // Non-release profiles (dev, profiling, …) embed no manifest:
     // a non-release binary run from `target\<profile>` typically has
     // no registered sparse package on the dev box, and an embedded
     // MSIX identity claim makes the kernel fail `CreateProcess` with
@@ -30,18 +29,12 @@ fn main() -> Result<()> {
     // un-packaged from `target\profiling`) does not embed the
     // manifest. Only an actual `--profile release` build does.
     println!("cargo:rerun-if-env-changed=PROFILE");
-    let is_release = std::env::var("PROFILE").as_deref() == Ok("release");
-
-    let attr = if is_release {
-        let win = tauri_build::WindowsAttributes::new_without_app_manifest();
-        tauri_build::Attributes::new().windows_attributes(win)
-    } else {
-        tauri_build::Attributes::new()
-    };
-    tauri_build::try_build(attr)?;
 
     #[cfg(target_os = "windows")]
-    if is_release {
+    embed_icon_and_version()?;
+
+    #[cfg(target_os = "windows")]
+    if std::env::var("PROFILE").as_deref() == Ok("release") {
         embed_resource::compile_for(
             "win_files/Firezone.exe.manifest.rc",
             ["firezone-gui-client"],
@@ -53,7 +46,7 @@ fn main() -> Result<()> {
         println!("cargo:rerun-if-changed=win_files/Firezone.exe.manifest.rc");
     }
 
-    println!("cargo:rerun-if-changed=../policy-templates/windows/firezone.admx");
+    println!("cargo:rerun-if-changed=../../policy-templates/windows/firezone.admx");
 
     // `FIREZONE_NO_TELEMETRY` is also a run-time flag, but the MSI runs
     // `register-sparse.exe` with an environment we do not control, so CI stamps the
@@ -65,6 +58,26 @@ fn main() -> Result<()> {
     }
 
     write_wix_package_identity(PACKAGE_FAMILY_NAME)?;
+
+    Ok(())
+}
+
+/// Gives every binary the app icon and the version the MSI compares on upgrades.
+#[cfg(target_os = "windows")]
+fn embed_icon_and_version() -> Result<()> {
+    let version = std::env::var("CARGO_PKG_VERSION")?;
+    let numeric = version.replace('.', ",");
+
+    embed_resource::compile(
+        "win_files/version.rc",
+        [
+            format!("VERSION={version}"),
+            format!("VERSION_NUMERIC={numeric},0"),
+        ],
+    )
+    .manifest_required()?;
+    println!("cargo:rerun-if-changed=win_files/version.rc");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
 
     Ok(())
 }

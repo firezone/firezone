@@ -98,9 +98,9 @@ if (-not [W32.PipeProbe]::ImpersonateLoggedOnUser($luaToken)) {
 # with `ERROR_ACCESS_DENIED`. Retry while `CreateFileW` returns
 # `ERROR_FILE_NOT_FOUND`: the tunnel pipe exists as soon as the
 # service is up, but the GUI pipe is bound lazily, only once the
-# controller reaches its main loop (after WebView2 init + the
-# tunnel connect). Cold CI VMs can take over 45s to initialize
-# Tauri, so allow 120s for the pipe to appear. A denied open does
+# controller reaches its main loop (after the tunnel connect).
+# Cold CI VMs can take over 45s to start the GUI, so allow 120s
+# for the pipe to appear. A denied open does
 # not consume the server's accept slot.
 $h = $INVALID_HANDLE
 $lastError = 0
