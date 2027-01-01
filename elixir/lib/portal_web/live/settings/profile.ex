@@ -65,6 +65,11 @@ defmodule PortalWeb.Settings.Profile do
       notification: :admins,
       label: "Admins",
       description: "An admin adds an admin or makes a user an admin"
+    },
+    %{
+      notification: :admin_sign_in,
+      label: "Admin Sign-in",
+      description: "An admin changes an admin's email or turns on their Email OTP sign-in"
     }
   ]
 

@@ -144,6 +144,7 @@ defmodule Portal.Workers.SensitiveChangeNotificationTest do
       for {notification, action, subject} <- [
             {:admins, :created, "An admin was added"},
             {:admins, :updated, "A user was made an admin"},
+            {:admin_sign_in, :updated, "An admin's sign-in settings were changed"},
             {:account_slug, :updated, "The account slug was changed"},
             {:dns_settings, :updated, "The DNS settings were changed"}
           ] do

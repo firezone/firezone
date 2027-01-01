@@ -184,6 +184,72 @@ defmodule PortalWeb.ReauthenticationTest do
     end
   end
 
+  describe "actor sign-in settings" do
+    test "changing the email asks for a recent sign-in", %{conn: conn, account: account} do
+      for type <- [:account_user, :account_admin_user] do
+        actor = actor_fixture(account: account, type: type)
+        path = ~p"/#{account}/actors/#{actor}/edit"
+        {:ok, lv, _html} = live(conn, path)
+
+        lv
+        |> render_hook("save", %{"actor" => %{"email" => "new-#{actor.email}"}})
+        |> assert_sign_in_again(account, path)
+
+        assert Portal.Repo.get_by!(Portal.Actor, account_id: account.id, id: actor.id).email ==
+                 actor.email
+      end
+    end
+
+    test "confirming an email change after the sign-in gets old asks for a recent sign-in", %{
+      fresh_conn: conn,
+      account: account
+    } do
+      user = actor_fixture(account: account, type: :account_user)
+      path = ~p"/#{account}/actors/#{user}/edit"
+      {:ok, lv, _html} = live(conn, path)
+      render_hook(lv, "save", %{"actor" => %{"email" => "new-#{user.email}"}})
+
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(
+          state.socket.assigns.subject.credential.authenticated_at,
+          &DateTime.add(&1, -2, :hour)
+        )
+      end)
+
+      lv |> render_click("confirm_email_change") |> assert_sign_in_again(account, path)
+
+      assert Portal.Repo.get_by!(Portal.Actor, account_id: account.id, id: user.id).email ==
+               user.email
+    end
+
+    test "turning on Email OTP sign-in asks for a recent sign-in", %{
+      conn: conn,
+      account: account
+    } do
+      user =
+        actor_fixture(account: account, type: :account_user, allow_email_otp_sign_in: false)
+
+      path = ~p"/#{account}/actors/#{user}/edit"
+      {:ok, lv, _html} = live(conn, path)
+
+      lv
+      |> render_hook("save", %{"actor" => %{"allow_email_otp_sign_in" => "true"}})
+      |> assert_sign_in_again(account, path)
+
+      refute Portal.Repo.get_by!(Portal.Actor, account_id: account.id, id: user.id).allow_email_otp_sign_in
+    end
+
+    test "renaming the actor does not", %{conn: conn, account: account} do
+      user = actor_fixture(account: account, type: :account_user)
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/actors/#{user}/edit")
+
+      render_hook(lv, "save", %{"actor" => %{"name" => "Renamed", "email" => user.email}})
+
+      assert Portal.Repo.get_by!(Portal.Actor, account_id: account.id, id: user.id).name ==
+               "Renamed"
+    end
+  end
+
   describe "API token scopes" do
     setup %{account: account} do
       api_client = api_client_fixture(account: account)
