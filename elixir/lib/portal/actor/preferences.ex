@@ -30,7 +30,8 @@ defmodule Portal.Actor.Preferences do
     :service_account_tokens,
     :gateway_tokens,
     :policies,
-    :admins
+    :admins,
+    :admin_sign_in
   ]
 
   @notifications [
@@ -53,6 +54,7 @@ defmodule Portal.Actor.Preferences do
           | :gateway_tokens
           | :policies
           | :admins
+          | :admin_sign_in
   @type notification ::
           :outdated_gateways
           | :seat_limit_warnings
@@ -89,6 +91,7 @@ defmodule Portal.Actor.Preferences do
       field :gateway_tokens, {:array, Ecto.Enum}, values: [:email]
       field :policies, {:array, Ecto.Enum}, values: [:email]
       field :admins, {:array, Ecto.Enum}, values: [:email]
+      field :admin_sign_in, {:array, Ecto.Enum}, values: [:email]
     end
   end
 

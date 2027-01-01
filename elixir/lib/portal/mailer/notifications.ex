@@ -228,6 +228,12 @@ defmodule Portal.Mailer.Notifications do
   defp sensitive_change_summary(:admins, _action, 1), do: "A user was made an admin"
   defp sensitive_change_summary(:admins, _action, count), do: "#{count} users were made admins"
 
+  defp sensitive_change_summary(:admin_sign_in, _action, 1),
+    do: "An admin's sign-in settings were changed"
+
+  defp sensitive_change_summary(:admin_sign_in, _action, count),
+    do: "The sign-in settings of #{count} admins were changed"
+
   defp sensitive_change_summary(notification, action, 1),
     do: "#{sensitive_change_thing(notification, 1)} was #{action}"
 
@@ -268,6 +274,7 @@ defmodule Portal.Mailer.Notifications do
   defp sensitive_change_url(account, :gateway_tokens), do: url(~p"/#{account}/sites")
   defp sensitive_change_url(account, :policies), do: url(~p"/#{account}/policies")
   defp sensitive_change_url(account, :admins), do: url(~p"/#{account}/actors")
+  defp sensitive_change_url(account, :admin_sign_in), do: url(~p"/#{account}/actors")
 
   defp unsubscribe_url(actor, notification) do
     url(~p"/#{actor.account_id}/unsubscribe/#{UnsubscribeToken.sign(actor, notification)}")

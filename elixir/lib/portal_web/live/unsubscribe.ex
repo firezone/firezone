@@ -17,7 +17,8 @@ defmodule PortalWeb.Unsubscribe do
     service_account_tokens: "New service account tokens",
     gateway_tokens: "New Gateway tokens",
     policies: "Policy changes",
-    admins: "New admins"
+    admins: "New admins",
+    admin_sign_in: "Admin sign-in changes"
   }
 
   # Mail scanners fetch links in emails without running scripts, so the email

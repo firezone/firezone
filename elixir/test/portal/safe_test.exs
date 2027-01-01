@@ -698,6 +698,57 @@ defmodule Portal.SafeTest do
                |> Safe.update()
     end
 
+    test "changing an actor's email", %{account: account, fresh: fresh, stale: stale} do
+      for type <- [:account_user, :account_admin_user] do
+        actor = Portal.ActorFixtures.actor_fixture(account: account, type: type)
+        email = "new-#{System.unique_integer([:positive])}@example.com"
+        changeset = Ecto.Changeset.change(actor, email: email)
+
+        assert {:error, :reauthentication_required} =
+                 changeset |> Safe.scoped(stale) |> Safe.update()
+
+        assert {:error, :reauthentication_required} =
+                 from(a in Portal.Actor, where: a.id == ^actor.id)
+                 |> Safe.scoped(stale)
+                 |> Safe.update_all(set: [email: email])
+
+        assert {:ok, %{email: ^email}} = changeset |> Safe.scoped(fresh) |> Safe.update()
+      end
+    end
+
+    test "turning on Email OTP sign-in for an actor", %{
+      account: account,
+      fresh: fresh,
+      stale: stale
+    } do
+      for type <- [:account_user, :account_admin_user] do
+        actor =
+          Portal.ActorFixtures.actor_fixture(
+            account: account,
+            type: type,
+            allow_email_otp_sign_in: false
+          )
+
+        changeset = Ecto.Changeset.change(actor, allow_email_otp_sign_in: true)
+
+        assert {:error, :reauthentication_required} =
+                 changeset |> Safe.scoped(stale) |> Safe.update()
+
+        assert {:error, :reauthentication_required} =
+                 from(a in Portal.Actor, where: a.id == ^actor.id)
+                 |> Safe.scoped(stale)
+                 |> Safe.update_all(set: [allow_email_otp_sign_in: true])
+
+        assert {:ok, actor} = changeset |> Safe.scoped(fresh) |> Safe.update()
+
+        assert {:ok, %{allow_email_otp_sign_in: false}} =
+                 actor
+                 |> Ecto.Changeset.change(allow_email_otp_sign_in: false)
+                 |> Safe.scoped(stale)
+                 |> Safe.update()
+      end
+    end
+
     test "unprotected writes go through", %{account: account, stale: stale} do
       site = Portal.SiteFixtures.site_fixture(account: account)
 
@@ -798,6 +849,36 @@ defmodule Portal.SafeTest do
                |> Safe.update()
 
       assert notifications(account) == [{"admins", "created", 2}, {"admins", "updated", 1}]
+    end
+
+    test "sign-in changes notify only for admins", %{account: account, subject: subject} do
+      for type <- [:account_user, :account_admin_user] do
+        actor =
+          Portal.ActorFixtures.actor_fixture(
+            account: account,
+            type: type,
+            allow_email_otp_sign_in: false
+          )
+
+        assert {:ok, actor} =
+                 actor
+                 |> Ecto.Changeset.change(
+                   email: "new-#{System.unique_integer([:positive])}@example.com"
+                 )
+                 |> Safe.scoped(subject)
+                 |> Safe.update()
+
+        assert {:ok, _actor} =
+                 actor
+                 |> Ecto.Changeset.change(allow_email_otp_sign_in: true)
+                 |> Safe.scoped(subject)
+                 |> Safe.update()
+      end
+
+      assert notifications(account) == [
+               {"admin_sign_in", "updated", 1},
+               {"admin_sign_in", "updated", 1}
+             ]
     end
 
     test "Gateway and service account tokens are told apart", %{
