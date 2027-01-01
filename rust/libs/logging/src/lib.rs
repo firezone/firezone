@@ -9,6 +9,8 @@ pub use cleanup::{
 mod format;
 #[macro_use]
 mod unwrap_or;
+#[macro_use]
+mod local_error;
 mod ansi;
 mod capturing_writer;
 mod display_btree_set;
@@ -224,7 +226,7 @@ pub fn test_global(directives: &str) {
 ///
 /// ## Events
 ///
-/// - error and warn events are reported as sentry exceptions
+/// - error and warn events are reported as sentry exceptions, except those logged with [`local_error!`]
 /// - info and debug events are captured as breadcrumbs (and submitted together with warns & errors)
 pub fn sentry_layer<S>() -> impl Layer<S> + Send + Sync
 where
@@ -265,6 +267,7 @@ where
 
     layer
         .with_filter(parse_filter("trace").expect("static filter always parses"))
+        .with_filter(filter_fn(|md| !local_error::is_local(md)))
         .with_filter(DropEventsWhoseMessageContains::all(
             Level::ERROR,
             &[

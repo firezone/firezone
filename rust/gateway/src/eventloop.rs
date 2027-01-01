@@ -398,7 +398,7 @@ impl Eventloop {
                 .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
             {
                 if !mem::replace(&mut self.logged_permission_denied, true) {
-                    tracing::info!(
+                    logging::local_error!(
                         "Encountered `PermissionDenied` IO error. Check your local firewall rules to allow outbound STUN/TURN/WireGuard and general UDP traffic."
                     )
                 }
@@ -536,7 +536,7 @@ impl Eventloop {
                         if e.any_downcast_ref::<std::io::Error>()
                             .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull) =>
                     {
-                        tracing::debug!("{e:#}");
+                        logging::local_error!("{e:#}");
                     }
                     Err(e) => {
                         tracing::warn!("{e:#}");
@@ -653,12 +653,11 @@ impl Eventloop {
 fn persist_ingest_token(uploader: &flow_log_upload::Uploader, token: &IngestToken) {
     match uploader.add_token(token.as_str()) {
         Ok(()) => {}
-        // The error contains a unique path, which would create a new Sentry issue every time.
         Err(e)
             if e.any_downcast_ref::<io::Error>()
                 .is_some_and(|io| io.kind() == io::ErrorKind::StorageFull) =>
         {
-            tracing::error!("Failed to persist flow-log ingest token: disk is full");
+            logging::local_error!("Failed to persist flow-log ingest token: {e:#}");
         }
         Err(e) => {
             tracing::error!("Failed to persist flow-log ingest token: {e:#}");
