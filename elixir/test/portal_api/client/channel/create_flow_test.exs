@@ -828,7 +828,8 @@ defmodule PortalAPI.Client.Channel.CreateFlowTest do
            ipv6: gateway.ipv6,
            preshared_key: preshared_key,
            ice_credentials: ice_credentials,
-           use_iceless: false
+           use_iceless: false,
+           measure_path_mtu: false
          }}
       )
 
@@ -1686,6 +1687,41 @@ defmodule PortalAPI.Client.Channel.CreateFlowTest do
                initiator_iceless_capable: true,
                receiver_iceless_capable: true
              }
+    end
+
+    test "negotiates path_mtu when both clients are capable", %{
+      client: client,
+      subject: subject,
+      target_client: target_client,
+      target_subject: target_subject,
+      pool_resource: pool_resource
+    } do
+      initiating_socket = join_channel(client, subject)
+      assert_push "init", _
+
+      target_socket = join_channel(target_client, target_subject)
+      assert_push "init", _
+
+      push(initiating_socket, "set_snownet_capabilities", %{"path_mtu" => true})
+      push(target_socket, "set_snownet_capabilities", %{"path_mtu" => true})
+
+      :sys.get_state(initiating_socket.channel_pid)
+      :sys.get_state(target_socket.channel_pid)
+
+      push(initiating_socket, "create_flow", %{
+        "resource_id" => pool_resource.id,
+        "ipv4" => Portal.Types.INET.to_string(target_client.ipv4)
+      })
+
+      assert_push "client_device_access_authorized", %{
+        ice_role: :controlled,
+        measure_path_mtu: true
+      }
+
+      assert_push "client_device_access_authorized", %{
+        ice_role: :controlling,
+        measure_path_mtu: true
+      }
     end
 
     test "sends authorized when target ipv6 is found in presence", %{

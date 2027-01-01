@@ -883,6 +883,7 @@ defmodule PortalAPI.Client.Channel.DeviceAccessTest do
         {:authorized, ref,
          %{
            use_iceless: false,
+           measure_path_mtu: false,
            name: target_client_name,
            slug: target_client_slug,
            public_key: session_meta.public_key
@@ -951,7 +952,8 @@ defmodule PortalAPI.Client.Channel.DeviceAccessTest do
            ipv6: target_client.ipv6,
            preshared_key: "PSK",
            ice_credentials: %{},
-           use_iceless: false
+           use_iceless: false,
+           measure_path_mtu: false
          }}
       )
 
@@ -1040,6 +1042,7 @@ defmodule PortalAPI.Client.Channel.DeviceAccessTest do
 
       assert_push "init", _
       derive_psk(target_socket)
+      push(target_socket, "set_snownet_capabilities", %{"path_mtu" => true})
 
       ref = make_ref()
       client_id = client.id
@@ -1068,7 +1071,8 @@ defmodule PortalAPI.Client.Channel.DeviceAccessTest do
              receiver: %{username: "C", password: "D"}
            },
            responder_token: "TOKEN",
-           initiator_iceless_capable: false
+           initiator_iceless_capable: false,
+           initiator_path_mtu_capable: true
          }}
       )
 
@@ -1088,6 +1092,7 @@ defmodule PortalAPI.Client.Channel.DeviceAccessTest do
 
       assert_receive {:authorized, ^ref, reply}
       assert reply.psk_public_key == "TARGET_PSK_PUBLIC_KEY"
+      assert reply.measure_path_mtu
       assert reply.ice_credentials.initiator.username == "A"
     end
 
@@ -1191,6 +1196,7 @@ defmodule PortalAPI.Client.Channel.DeviceAccessTest do
         {:authorized, ref,
          %{
            use_iceless: false,
+           measure_path_mtu: false,
            name: target_client.name,
            slug: target_client.slug,
            public_key: session_meta.public_key
@@ -1250,6 +1256,7 @@ defmodule PortalAPI.Client.Channel.DeviceAccessTest do
         {:authorized, ref,
          %{
            use_iceless: false,
+           measure_path_mtu: false,
            name: target_client.name,
            slug: target_client.slug,
            public_key: session_meta.public_key

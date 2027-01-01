@@ -184,7 +184,8 @@ defmodule PortalAPI.Client.ChannelCase do
       ipv6: gateway.ipv6,
       preshared_key: request.preshared_key,
       ice_credentials: request.ice_credentials,
-      use_iceless: false
+      use_iceless: false,
+      measure_path_mtu: false
     }
   end
 

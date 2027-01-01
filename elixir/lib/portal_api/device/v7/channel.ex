@@ -147,7 +147,8 @@ defmodule PortalAPI.Device.V7.Channel do
   @impl true
   def handle_in("peer_authorized", %{"ref" => signed_ref} = payload, socket) do
     case decode_ref(socket, signed_ref) do
-      {:ok, {initiator_pid, ref, rid_bytes, site_id, ice_credentials, use_iceless}} ->
+      {:ok,
+       {initiator_pid, ref, rid_bytes, site_id, ice_credentials, use_iceless, measure_path_mtu}} ->
         psk_public_key = payload["psk_public_key"]
 
         Authorizations.reply(initiator_pid, ref, socket.assigns.client, %{
@@ -155,7 +156,8 @@ defmodule PortalAPI.Device.V7.Channel do
           site_id: site_id && Ecto.UUID.load!(site_id),
           psk_public_key: if(is_binary(psk_public_key), do: psk_public_key),
           ice_credentials: ice_credentials,
-          use_iceless: use_iceless
+          use_iceless: use_iceless,
+          measure_path_mtu: measure_path_mtu
         })
 
         {:reply, :ok, socket}
@@ -245,7 +247,7 @@ defmodule PortalAPI.Device.V7.Channel do
        },
        local_ice_credentials: payload.client_ice_credentials,
        remote_ice_credentials: payload.gateway_ice_credentials,
-       connection: connection(payload.use_iceless, :controlling),
+       connection: connection(payload.use_iceless, payload.measure_path_mtu, :controlling),
        flow_logs_ingest_token: payload.flow_logs_ingest_token
      }}
   end
@@ -266,7 +268,7 @@ defmodule PortalAPI.Device.V7.Channel do
        target: %{type: :device, pool_id: payload.resource_id},
        local_ice_credentials: payload.local_ice_credentials,
        remote_ice_credentials: payload.remote_ice_credentials,
-       connection: connection(payload.use_iceless, payload.ice_role),
+       connection: connection(payload.use_iceless, payload.measure_path_mtu, payload.ice_role),
        flow_logs_ingest_token: payload.flow_logs_ingest_token
      }}
   end
@@ -592,13 +594,14 @@ defmodule PortalAPI.Device.V7.Channel do
     initiator = request.initiator
     device = socket.assigns.client
 
-    {use_iceless, socket} =
+    {use_iceless, measure_path_mtu, socket} =
       Authorizations.accept(socket, device, socket.assigns.subject.account, request)
 
     site_id = request.resource.site && request.resource.site.id
 
     ref_tuple =
-      {initiator_pid, ref, request.resource.id, site_id, request.ice_credentials, use_iceless}
+      {initiator_pid, ref, request.resource.id, site_id, request.ice_credentials, use_iceless,
+       measure_path_mtu}
 
     payload = %{
       ref: encode_ref(socket, ref_tuple),
@@ -614,7 +617,7 @@ defmodule PortalAPI.Device.V7.Channel do
       target: target(request.resource),
       local_ice_credentials: request.ice_credentials.receiver,
       remote_ice_credentials: request.ice_credentials.initiator,
-      connection: connection(use_iceless, :controlled),
+      connection: connection(use_iceless, measure_path_mtu, :controlled),
       expires_at: request.expires_at && DateTime.to_unix(request.expires_at, :second),
       flow_logs_ingest_token: request.responder_token
     }
@@ -716,8 +719,10 @@ defmodule PortalAPI.Device.V7.Channel do
     %{type: :resource, resource: Views.Resource.render(resource)}
   end
 
-  defp connection(true, _ice_role), do: %{type: :frostlink}
-  defp connection(_use_iceless, ice_role), do: %{type: :ice, role: ice_role}
+  defp connection(true, measure_path_mtu, _ice_role),
+    do: %{type: :frostlink, measure_path_mtu: measure_path_mtu}
+
+  defp connection(_use_iceless, _measure_path_mtu, ice_role), do: %{type: :ice, role: ice_role}
 
   defp device_ip(nil), do: %{}
 
