@@ -24,7 +24,7 @@ use tunnel::messages::gateway::{
     Authorization, ClientIceCandidates, ClientsIceCandidates, EgressMessages, IngressMessages,
     InitGateway, PublicKeyChanged, RejectAccess,
 };
-use tunnel::messages::{self, RelaysPresence, SnownetCapabilities};
+use tunnel::messages::{self, IngestToken, RelaysPresence, SnownetCapabilities};
 use tunnel::{
     GatewayEvent, GatewayTunnel, IPV4_TUNNEL, IPV6_TUNNEL, IpConfig, ResolveDnsRequest, TunnelError,
 };
@@ -434,25 +434,12 @@ impl Eventloop {
         };
         match msg {
             IngressMessages::CreateAuthorization(msg) => {
-                let token = &msg.flow_logs_ingest_token;
+                if msg.flow_logs_ingest_token.claims().uploads_enabled {
+                    let uploader = self.flow_log_uploader.clone();
+                    let token = msg.flow_logs_ingest_token.clone();
 
-                if token.claims().uploads_enabled {
-                    match self
-                        .flow_log_uploader
-                        .add_token(token.as_str())
-                        .context("Failed to persist flow-log ingest token")
-                    {
-                        Ok(()) => {}
-                        Err(e)
-                            if e.any_downcast_ref::<std::io::Error>()
-                                .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull) =>
-                        {
-                            logging::local_error!("{e:#}");
-                        }
-                        Err(e) => {
-                            tracing::warn!("{e:#}");
-                        }
-                    }
+                    // Losing flow logs must never delay or prevent a connection.
+                    tokio::task::spawn_blocking(move || persist_ingest_token(&uploader, &token));
                 }
 
                 tunnel.state_mut().create_authorization(
@@ -659,6 +646,21 @@ impl Eventloop {
             let (ipv4, ipv6) = futures::future::join(ipv4, ipv6).await;
 
             Ok(ipv4.into_iter().chain(ipv6).collect())
+        }
+    }
+}
+
+fn persist_ingest_token(uploader: &flow_log_upload::Uploader, token: &IngestToken) {
+    match uploader.add_token(token.as_str()) {
+        Ok(()) => {}
+        Err(e)
+            if e.any_downcast_ref::<io::Error>()
+                .is_some_and(|io| io.kind() == io::ErrorKind::StorageFull) =>
+        {
+            logging::local_error!("Failed to persist flow-log ingest token: {e:#}");
+        }
+        Err(e) => {
+            tracing::error!("Failed to persist flow-log ingest token: {e:#}");
         }
     }
 }
