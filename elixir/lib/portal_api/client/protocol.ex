@@ -5,6 +5,7 @@ defmodule PortalAPI.Client.Protocol do
   """
   import PortalAPI.Protocol.Socket, only: [assign: 2, assign: 3, push: 3]
   alias Portal.Authentication.Credential
+  alias Portal.Resource.DeviceMembershipCriteria
   alias PortalAPI.Client.Views
   alias PortalAPI.MetricsConfig
   alias PortalAPI.Protocol.Authorizations
@@ -560,33 +561,42 @@ defmodule PortalAPI.Client.Protocol do
   # A pool grant also lapses when its receiver has left the pool, as when its user leaves the
   # pool's group. Pools that hold each asker's own devices are left to the device's users.
   defp departed_pool_receivers(attrs_list, current) do
-    attrs_list
-    |> Enum.flat_map(&shared_pool_grant(&1, Map.get(current, &1.id)))
-    |> Enum.group_by(fn {pool, _attrs} -> pool end, fn {_pool, attrs} -> attrs end)
-    |> Enum.flat_map(fn {{account_id, criteria}, pool_attrs} ->
-      members =
-        Database.pool_members(
-          account_id,
-          criteria,
-          Enum.map(pool_attrs, & &1.receiving_device_id)
+    pool_grants =
+      for attrs <- attrs_list,
+          %{resource_type: :device_pool, criteria: criteria} <- [Map.get(current, attrs.id)],
+          do: {attrs, criteria}
+
+    group_devices =
+      DeviceMembershipCriteria.group_devices(
+        for {attrs, criteria} <- pool_grants,
+            {:ok, group_id} <- [DeviceMembershipCriteria.group_id(criteria)],
+            do: {attrs.account_id, group_id, attrs.receiving_device_id}
+      )
+
+    for {attrs, criteria} <- pool_grants,
+        departed_receiver?(attrs, criteria, group_devices),
+        into: MapSet.new(),
+        do: attrs.id
+  end
+
+  defp departed_receiver?(attrs, criteria, group_devices) do
+    case DeviceMembershipCriteria.kind(criteria) do
+      :actor_group ->
+        {:ok, group_id} = DeviceMembershipCriteria.group_id(criteria)
+
+        not MapSet.member?(
+          group_devices,
+          {attrs.account_id, group_id, attrs.receiving_device_id}
         )
 
-      for attrs <- pool_attrs,
-          not MapSet.member?(members, attrs.receiving_device_id),
-          do: attrs.id
-    end)
-    |> MapSet.new()
-  end
+      :listed ->
+        {:ok, device_ids} = DeviceMembershipCriteria.device_ids(criteria)
+        attrs.receiving_device_id not in device_ids
 
-  defp shared_pool_grant(attrs, %{resource_type: :device_pool, criteria: criteria}) do
-    if Portal.Resource.DeviceMembershipCriteria.per_actor?(criteria) do
-      []
-    else
-      [{{attrs.account_id, criteria}, attrs}]
+      kind when kind in [:own_devices, :all_devices] ->
+        false
     end
   end
-
-  defp shared_pool_grant(_attrs, _inputs), do: []
 
   defp same_time?(%DateTime{} = left, %DateTime{} = right),
     do: DateTime.compare(left, right) == :eq
@@ -1556,14 +1566,19 @@ defmodule PortalAPI.Client.Protocol do
           into: %{},
           do: {Ecto.UUID.load!(id), pool}
 
-    Enum.find_value(resource_ids, {:error, :forbidden}, fn resource_id ->
-      with {:ok, pool} <- Map.fetch(pools, resource_id),
-           true <-
-             Portal.Resource.DeviceMembershipCriteria.member?(
-               pool.device_membership_criteria,
-               target,
-               socket.assigns.subject
-             ),
+    requested =
+      for resource_id <- resource_ids,
+          {:ok, pool} <- [Map.fetch(pools, resource_id)],
+          do: {resource_id, pool.device_membership_criteria}
+
+    holding =
+      requested
+      |> Enum.map(fn {_resource_id, criteria} -> criteria end)
+      |> DeviceMembershipCriteria.holding(target, socket.assigns.subject)
+      |> MapSet.new()
+
+    Enum.find_value(requested, {:error, :forbidden}, fn {resource_id, criteria} ->
+      with true <- MapSet.member?(holding, criteria),
            {:ok, _resource, _membership_id, _policy_id, _expires_at} = authorized <-
              Cache.Client.authorize_resource(
                socket.assigns.cache,
@@ -3308,7 +3323,6 @@ defmodule PortalAPI.Client.Protocol do
 
   defmodule Database do
     import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
-    alias Portal.Resource.DeviceMembershipCriteria
 
     def fetch_device_with_actor_and_account(%Device{} = client) do
       from(device in Device,
@@ -3370,18 +3384,6 @@ defmodule PortalAPI.Client.Protocol do
       |> Portal.Safe.unscoped()
       |> Portal.Safe.all()
       |> Map.new()
-    end
-
-    def pool_members(account_id, criteria, device_ids) do
-      from(d in Device,
-        as: :devices,
-        where: d.account_id == ^account_id and d.id in ^device_ids,
-        select: d.id
-      )
-      |> DeviceMembershipCriteria.where_members(criteria, :all)
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.all()
-      |> MapSet.new()
     end
 
     def delete_policy_authorizations_by_id([]), do: :ok

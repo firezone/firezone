@@ -52,7 +52,7 @@ jobs:
 
       - name: Test Report
         if: github.event.pull_request.head.repo.full_name == github.repository && (success() || failure())
-        uses: dorny/test-reporter@v3.2.0
+        uses: dorny/test-reporter@v3.3.3
         with:
           name: Elixir Unit Test Report
           path: elixir/_build/test/lib/*/test-junit-report.xml
@@ -184,7 +184,7 @@ jobs:
       - name: Check for breaking OpenAPI changes
         id: oasdiff
         if: github.base_ref != '' && inputs.check_openapi_breaking_changes
-        uses: oasdiff/oasdiff-action/breaking@v0.1.23
+        uses: oasdiff/oasdiff-action/breaking@v0.2.8
         with:
           base: base-openapi.json
           revision: elixir/priv/static/openapi.json
@@ -196,7 +196,7 @@ jobs:
       - name: Build the OpenAPI changelog
         id: changelog
         if: github.base_ref != '' && inputs.check_openapi_breaking_changes
-        uses: oasdiff/oasdiff-action/changelog@v0.1.23
+        uses: oasdiff/oasdiff-action/changelog@v0.2.8
         with:
           base: base-openapi.json
           revision: elixir/priv/static/openapi.json

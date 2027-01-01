@@ -200,7 +200,7 @@ jobs:
           version=${release_name#"$COMPONENT"-}
           echo "version=$version" >> "$GITHUB_OUTPUT"
           scripts/open-version-bump-pr.sh "$COMPONENT" "$version"
-      - uses: actions/create-github-app-token@v3.4.0
+      - uses: actions/create-github-app-token@v3.5.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:
@@ -243,7 +243,7 @@ jobs:
           - apple-client
           - android-client
     steps:
-      - uses: actions/create-github-app-token@v3.4.0
+      - uses: actions/create-github-app-token@v3.5.0
         id: app-token
         if: ${{ startsWith(inputs.release_name || github.event.release.name, matrix.component) }}
         with:
@@ -322,7 +322,7 @@ jobs:
       - uses: $/.github/actions/setup-azure-cli
 
       - name: Azure login (OIDC)
-        uses: azure/login@v3.1.0
+        uses: azure/login@v3.1.1
         with:
           client-id: ${{ secrets.AZURE_ARTIFACTS_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_ARTIFACTS_TENANT_ID }}
@@ -377,7 +377,7 @@ jobs:
       - uses: $/.github/actions/setup-azure-cli
 
       - name: Azure login (OIDC)
-        uses: azure/login@v3.1.0
+        uses: azure/login@v3.1.1
         with:
           client-id: ${{ secrets.AZURE_ARTIFACTS_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_ARTIFACTS_TENANT_ID }}
