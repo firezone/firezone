@@ -462,6 +462,7 @@ impl Eventloop {
                     msg.expires_at,
                     msg.resource,
                     msg.use_frostlink,
+                    msg.measure_path_mtu,
                     now,
                     msg.flow_logs_ingest_token,
                 );

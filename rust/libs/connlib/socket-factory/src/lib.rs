@@ -308,8 +308,12 @@ impl UdpSocket {
         // generic receive offload (GRO). The kernel coalesces up to `gro_segments`
         // datagrams of at most `MAX_FZ_PAYLOAD` bytes each, so the buffer must be large
         // enough to hold that entire batch. On platforms without GRO `gro_segments` is 1,
-        // sizing the buffer to a single datagram.
-        let recv_buf_size = ip_packet::MAX_FZ_PAYLOAD * quinn_state.gro_segments();
+        // sizing the buffer to a single datagram of up to `MAX_FZ_RECV_PAYLOAD` bytes;
+        // the extra byte makes a truncated, larger datagram fail the segment size check.
+        let recv_buf_size = std::cmp::max(
+            ip_packet::MAX_FZ_PAYLOAD * quinn_state.gro_segments(),
+            ip_packet::MAX_FZ_RECV_PAYLOAD + 1,
+        );
 
         let wildcard = OwnedSocket::new(self.inner, quinn_state, false);
 
@@ -482,6 +486,14 @@ impl PerfUdpSocket {
         };
         let dst = transmit.destination;
 
+        // Only path MTU probes exceed `MAX_FZ_PAYLOAD`; fragmenting one would let it through
+        // a path that can't carry it.
+        if segment_size > ip_packet::MAX_FZ_PAYLOAD && socket.state.may_fragment() {
+            tracing::debug!(%dst, %segment_size, "Dropping path MTU probe on a socket that may fragment");
+
+            return Ok(());
+        }
+
         let total = transmit.contents.len();
 
         // Offset of the next byte that still needs to be sent. On a retryable error
@@ -588,6 +600,12 @@ impl PerfUdpSocket {
                     // The kernel received an ICMP error for this path; the error is one-shot.
                     // Drop the packet: either the path recovers or connlib migrates / times out.
                     tracing::debug!(%dst, "Dropping packet for unreachable destination: {e}");
+
+                    return Ok(());
+                }
+                // A path MTU probe larger than the local link's MTU is refused (`EMSGSIZE`).
+                Err(e) if segment_size > ip_packet::MAX_FZ_PAYLOAD => {
+                    tracing::debug!(%dst, %segment_size, "Failed to send path MTU probe: {e}");
 
                     return Ok(());
                 }
@@ -1062,7 +1080,7 @@ impl DatagramIn {
 
         // No Firezone peer sends a datagram this large; the receive is either broken
         // coalescing (see `uro`) or junk from an unrelated sender.
-        if meta.stride > ip_packet::MAX_FZ_PAYLOAD {
+        if meta.stride > ip_packet::MAX_FZ_RECV_PAYLOAD {
             tracing::trace!(stride = %meta.stride, len = %meta.len, "Dropping receive with an impossibly large segment size");
 
             return None;
@@ -1321,8 +1339,8 @@ mod tests {
     }
 
     #[test]
-    fn drain_drops_segments_larger_than_max_fz_payload() {
-        let oversized = 2 * ip_packet::MAX_FZ_PAYLOAD;
+    fn drain_drops_segments_larger_than_max_fz_recv_payload() {
+        let oversized = ip_packet::MAX_FZ_RECV_PAYLOAD + 1;
 
         let buffers = vec![
             Bytes::copied_from(&vec![0; oversized]),

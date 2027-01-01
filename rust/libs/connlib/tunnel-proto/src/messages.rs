@@ -129,11 +129,16 @@ pub struct SnownetCapabilities {
     /// The implementation can negotiate connections without ICE.
     #[serde(rename = "iceless")]
     pub frostlink: bool,
+    /// The implementation answers path MTU survey probes.
+    pub path_mtu: bool,
 }
 
 impl SnownetCapabilities {
     /// Capabilities of the local snownet implementation, hard-coded at compile time.
-    pub const LOCAL: Self = Self { frostlink: true };
+    pub const LOCAL: Self = Self {
+        frostlink: true,
+        path_mtu: true,
+    };
 }
 
 /// Represents a wireguard interface configuration.
@@ -442,13 +447,17 @@ mod tests {
     fn snownet_capabilities_default_is_all_false() {
         assert_eq!(
             SnownetCapabilities::default(),
-            SnownetCapabilities { frostlink: false }
+            SnownetCapabilities {
+                frostlink: false,
+                path_mtu: false,
+            }
         );
     }
 
     // Compile-time guard so future edits to `LOCAL` don't accidentally turn
-    // off frostlink support without us noticing.
+    // off frostlink or path MTU support without us noticing.
     const _: () = assert!(SnownetCapabilities::LOCAL.frostlink);
+    const _: () = assert!(SnownetCapabilities::LOCAL.path_mtu);
 
     #[test]
     fn snownet_capabilities_deserialize_empty_object_is_default() {
@@ -458,8 +467,9 @@ mod tests {
 
     #[test]
     fn snownet_capabilities_ignores_unknown_fields() {
-        let json = r#"{ "iceless": true, "future_feature": true }"#;
+        let json = r#"{ "iceless": true, "path_mtu": true, "future_feature": true }"#;
         let caps: SnownetCapabilities = serde_json::from_str(json).unwrap();
         assert!(caps.frostlink);
+        assert!(caps.path_mtu);
     }
 }

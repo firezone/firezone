@@ -282,6 +282,16 @@ impl Agent {
         }
     }
 
+    pub(crate) fn has_frostlink_pair(
+        &self,
+        pair: (std::net::SocketAddr, std::net::SocketAddr),
+    ) -> bool {
+        match self {
+            Self::Ice(..) => false,
+            Self::Frostlink(agent) => agent.pairs().any(|p| p == pair),
+        }
+    }
+
     pub(crate) fn confirm_session(&mut self, now: Timestamp) {
         if let Self::Frostlink(agent) = self {
             agent.confirm_session(now);
