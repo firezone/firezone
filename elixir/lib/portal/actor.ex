@@ -78,6 +78,13 @@ defmodule Portal.Actor do
     end
   end
 
+  @doc "True when the change lets someone sign in as the actor in a new way."
+  @spec sign_in_widened?(Ecto.Changeset.t()) :: boolean()
+  def sign_in_widened?(%Ecto.Changeset{} = changeset) do
+    email_meaningfully_changed?(changeset) or
+      get_change(changeset, :allow_email_otp_sign_in) == true
+  end
+
   defp validate_type_transition(changeset) do
     old_type = changeset.data.type
     new_type = get_change(changeset, :type)
