@@ -14,7 +14,7 @@ use anyhow::Result;
 use bimap::BiMap;
 use bytecodec::EncodeExt;
 use core::fmt;
-use ebpf_shared::{RateLimiter, Verdict};
+use ebpf_shared::{ROUTE_MAP_CAPACITY, RateLimiter, Verdict};
 use jiff::{SignedDuration, Timestamp};
 use logging::err_with_src;
 use otel_attributes::KeyValue;
@@ -83,6 +83,7 @@ pub struct Server<R> {
     channels_by_client_and_number: BTreeMap<(ClientSocket, ChannelNumber), Channel>,
     /// Channel numbers are unique between clients and peers, thus indexed by both.
     channel_numbers_by_client_and_peer: HashMap<(ClientSocket, PeerSocket), ChannelNumber>,
+    bound_channels: BoundChannels,
 
     pending_commands: VecDeque<Command>,
 
@@ -233,6 +234,9 @@ const REQUEST_INTERVAL: SignedDuration = SignedDuration::from_millis(5);
 /// How far a client may run ahead of [`REQUEST_INTERVAL`]: a burst of 1000 requests.
 const REQUEST_BURST: SignedDuration = SignedDuration::from_secs(5);
 
+/// The bound channels an account may hold for each allocation its limit allows.
+const CHANNELS_PER_ALLOCATION: usize = 16;
+
 impl<R> Server<R>
 where
     R: RngExt,
@@ -269,6 +273,7 @@ where
             allow_private_peers: false,
             channels_by_client_and_number: Default::default(),
             channel_numbers_by_client_and_peer: Default::default(),
+            bound_channels: Default::default(),
             pending_commands: Default::default(),
             auth_secret: SecretString::from(hex::encode(rng.random::<[u8; 32]>())),
             accounts_by_hash: Default::default(),
@@ -634,6 +639,36 @@ where
         self.delete_allocation(allocation)
     }
 
+    /// Unbinds a channel whose route could not be installed, so the client's next refresh installs it again or fails.
+    pub fn handle_channel_binding_failed(
+        &mut self,
+        client: ClientSocket,
+        channel_number: ChannelNumber,
+    ) {
+        let Some(channel) = self
+            .channels_by_client_and_number
+            .get_mut(&(client, channel_number))
+            .filter(|c| c.bound)
+        else {
+            return;
+        };
+
+        channel.bound = false;
+        self.bound_channels
+            .remove(client, channel.peer_address, channel.account);
+        self.channel_and_client_by_port_and_peer
+            .remove(&(channel.allocation, channel.peer_address));
+
+        // Removes whatever part of the route was installed.
+        self.pending_commands
+            .push_back(Command::DeleteChannelBinding {
+                client,
+                channel_number,
+                peer: channel.peer_address,
+                allocation_port: channel.allocation,
+            });
+    }
+
     /// Return the next command to be executed.
     pub fn next_command(&mut self) -> Option<Command> {
         self.pending_commands.pop_front()
@@ -689,6 +724,8 @@ where
                 });
 
             channel.bound = false;
+            self.bound_channels
+                .remove(*client, channel.peer_address, channel.account);
             if let Some((cs, n)) = self
                 .channel_and_client_by_port_and_peer
                 .remove(&(channel.allocation, channel.peer_address))
@@ -979,19 +1016,30 @@ where
             return Err(error_response);
         }
 
+        let existing_channel = self
+            .channels_by_client_and_number
+            .get(&(sender, requested_channel));
+
         // Ensure the channel is not already bound to a different address.
+        if let Some(channel) = existing_channel
+            && channel.peer_address != peer_address
+        {
+            let (error_response, msg) = make_error_response(BadRequest, request);
+
+            tracing::warn!(target: "relay", %sender, existing_peer = %channel.peer_address, allocation = %allocation.port, peer = %peer_address, channel = %requested_channel.value(), "{msg}: Channel is already bound to a different peer");
+
+            return Err(error_response);
+        }
+
+        // Only a channel that is not bound yet needs a new route.
+        if existing_channel.is_none_or(|c| !c.bound) {
+            self.ensure_channel_capacity(allocation.account, sender, peer_address, request)?;
+        }
+
         if let Some(channel) = self
             .channels_by_client_and_number
             .get_mut(&(sender, requested_channel))
         {
-            if channel.peer_address != peer_address {
-                let (error_response, msg) = make_error_response(BadRequest, request);
-
-                tracing::warn!(target: "relay", %sender, existing_peer = %channel.peer_address, allocation = %allocation.port, peer = %peer_address, channel = %requested_channel.value(), "{msg}: Channel is already bound to a different peer");
-
-                return Err(error_response);
-            }
-
             // Binding requests for existing channels act as a refresh for the binding.
 
             let was_bound = channel.bound;
@@ -999,6 +1047,8 @@ where
 
             // Only re-install a binding that expired in the cooldown period; replacing a live one resets its rate limiters.
             if !was_bound {
+                self.bound_channels
+                    .add(sender, channel.peer_address, channel.account);
                 self.channel_and_client_by_port_and_peer.insert(
                     (channel.allocation, channel.peer_address),
                     (sender, requested_channel),
@@ -1029,18 +1079,8 @@ where
 
         // Channel binding does not exist yet, create it.
 
-        // TODO: Capacity checking would go here.
-
         let port = allocation.port;
-        let throughput_limit = allocation.throughput_limit;
-        self.create_channel_binding(
-            sender,
-            requested_channel,
-            peer_address,
-            port,
-            throughput_limit,
-            now,
-        );
+        self.create_channel_binding(sender, requested_channel, peer_address, now);
         self.authenticate_and_send(
             &username,
             request,
@@ -1298,6 +1338,38 @@ where
         Ok(())
     }
 
+    /// Checks that a new route for `client` to `peer` fits into the fast-path maps and the account's quota.
+    fn ensure_channel_capacity(
+        &self,
+        account: auth::AccountId,
+        client: ClientSocket,
+        peer: PeerSocket,
+        request: &ChannelBind,
+    ) -> Result<(), Message<Attribute>> {
+        if self.bound_channels.in_route_map(client, peer) >= ROUTE_MAP_CAPACITY as usize {
+            let (error_response, msg) = make_error_response(InsufficientCapacity, request);
+
+            tracing::warn!(target: "relay", %client, %peer, "{msg}: Route map is full");
+
+            return Err(error_response);
+        }
+
+        let Some(limit) = self.allocation_limits.get(&account) else {
+            return Ok(());
+        };
+
+        let quota = limit.get().saturating_mul(CHANNELS_PER_ALLOCATION);
+        if self.bound_channels.of_account(account) >= quota {
+            let (error_response, msg) = make_error_response(InsufficientCapacity, request);
+
+            tracing::debug!(target: "relay", %quota, %client, "{msg}: Account channel quota reached");
+
+            return Err(error_response);
+        }
+
+        Ok(())
+    }
+
     fn max_available_ports(&self) -> usize {
         self.ports.clone().count()
     }
@@ -1307,18 +1379,25 @@ where
         client: ClientSocket,
         requested_channel: ChannelNumber,
         peer: PeerSocket,
-        id: AllocationPort,
-        throughput_limit: Option<ThroughputLimit>,
         now: Timestamp,
     ) {
+        let Some(allocation) = self.allocations.get(&client) else {
+            debug_assert!(false, "a channel is only bound on an existing allocation");
+            return;
+        };
+        let id = allocation.port;
+        let account = allocation.account;
+        let throughput_limit = allocation.throughput_limit;
         let expiry = now + CHANNEL_BINDING_DURATION;
 
+        self.bound_channels.add(client, peer, account);
         let existing = self.channels_by_client_and_number.insert(
             (client, requested_channel),
             Channel {
                 expiry,
                 peer_address: peer,
                 allocation: id,
+                account,
                 bound: true,
                 client_to_peer: ThroughputLimit::rate_limiter(throughput_limit),
                 peer_to_client: ThroughputLimit::rate_limiter(throughput_limit),
@@ -1518,6 +1597,10 @@ where
 
             let peer = c.peer_address;
 
+            if c.bound {
+                self.bound_channels.remove(cs, peer, c.account);
+            }
+
             if let Some(existing) = self
                 .channel_numbers_by_client_and_peer
                 .remove(&(client, peer))
@@ -1566,6 +1649,10 @@ where
 
         let peer = channel.peer_address;
         let allocation = channel.allocation;
+
+        if channel.bound {
+            self.bound_channels.remove(client, peer, channel.account);
+        }
 
         if let Some(_peer_channel) = self
             .channel_numbers_by_client_and_peer
@@ -1646,6 +1733,9 @@ struct Channel {
     /// The allocation this channel belongs to.
     allocation: AllocationPort,
 
+    /// The account of the allocation.
+    account: auth::AccountId,
+
     /// Whether the channel is currently bound.
     ///
     /// Channels are active for 10 minutes. During this time, data can be relayed through the channel.
@@ -1659,6 +1749,57 @@ struct Channel {
 
     client_to_peer: RateLimiter,
     peer_to_client: RateLimiter,
+}
+
+/// Counts bound channels, each of which holds a route in the fast-path maps.
+#[derive(Debug, Default)]
+struct BoundChannels {
+    /// Indexed by whether the client and the peer use IPv4, as each combination has its own maps.
+    by_route_map: HashMap<(bool, bool), usize>,
+    by_account: HashMap<auth::AccountId, usize>,
+}
+
+impl BoundChannels {
+    fn add(&mut self, client: ClientSocket, peer: PeerSocket, account: auth::AccountId) {
+        *self
+            .by_route_map
+            .entry(route_map(client, peer))
+            .or_default() += 1;
+        *self.by_account.entry(account).or_default() += 1;
+    }
+
+    fn remove(&mut self, client: ClientSocket, peer: PeerSocket, account: auth::AccountId) {
+        decrement(&mut self.by_route_map, route_map(client, peer));
+        decrement(&mut self.by_account, account);
+    }
+
+    fn in_route_map(&self, client: ClientSocket, peer: PeerSocket) -> usize {
+        self.by_route_map
+            .get(&route_map(client, peer))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn of_account(&self, account: auth::AccountId) -> usize {
+        self.by_account.get(&account).copied().unwrap_or_default()
+    }
+}
+
+fn route_map(client: ClientSocket, peer: PeerSocket) -> (bool, bool) {
+    (client.into_socket().is_ipv4(), peer.into_socket().is_ipv4())
+}
+
+fn decrement<K: Hash + Eq>(counts: &mut HashMap<K, usize>, key: K) {
+    let Some(count) = counts.get_mut(&key) else {
+        debug_assert!(false, "internal state should be consistent");
+        return;
+    };
+
+    *count -= 1;
+
+    if *count == 0 {
+        counts.remove(&key);
+    }
 }
 
 impl Channel {
