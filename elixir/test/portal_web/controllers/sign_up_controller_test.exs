@@ -162,7 +162,7 @@ defmodule PortalWeb.SignUpControllerTest do
       assert_follow_up_scheduled(account, admin)
 
       pool = Portal.Repo.get_by!(Portal.Resource, account_id: account.id, type: :device_pool)
-      assert pool.name == "My devices"
+      assert pool.name == "Ada's devices"
 
       assert pool.device_membership_criteria ==
                Portal.Resource.DeviceMembershipCriteria.own_devices()

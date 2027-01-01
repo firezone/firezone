@@ -2955,7 +2955,11 @@ defmodule Portal.Repo.Seeds do
           ] do
         self_device_pool =
           %Resource{account_id: seed_account.id}
-          |> cast(Resource.self_device_pool_attrs(), [:type, :device_membership_criteria, :name])
+          |> cast(Resource.self_device_pool_attrs(nil), [
+            :type,
+            :device_membership_criteria,
+            :name
+          ])
           |> Resource.changeset()
           |> Repo.insert!()
 
