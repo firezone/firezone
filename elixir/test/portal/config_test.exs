@@ -467,7 +467,7 @@ defmodule Portal.ConfigTest do
     end
   end
 
-  describe "load_azure_settings!/2" do
+  describe "load_azure_settings!/3" do
     @tag :tmp_dir
     test "boots from the cache when the store cannot be read", %{tmp_dir: tmp_dir} do
       path = Path.join(tmp_dir, "settings.json")
@@ -487,6 +487,35 @@ defmodule Portal.ConfigTest do
       assert_raise RuntimeError, "HTTP 503", fn ->
         Portal.Config.load_azure_settings!(fn -> raise "HTTP 503" end, path)
       end
+    end
+
+    @tag :tmp_dir
+    test "prefers the cache to the standby Key Vault", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "settings.json")
+      cached = %{"LOG_LEVEL" => %{value: "info", mode: :boot}}
+      Portal.Config.Azure.write_cache!(path, cached)
+
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        assert Portal.Config.load_azure_settings!(
+                 fn -> raise "HTTP 503" end,
+                 path,
+                 fn -> flunk("read the standby Key Vault") end
+               ) == cached
+      end)
+    end
+
+    @tag :tmp_dir
+    test "boots from the standby Key Vault when there is no cache", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "settings.json")
+      standby = %{"LOG_LEVEL" => %{value: "info", mode: :boot}}
+
+      assert ExUnit.CaptureIO.capture_io(:stderr, fn ->
+               assert Portal.Config.load_azure_settings!(
+                        fn -> raise "HTTP 503" end,
+                        path,
+                        fn -> standby end
+                      ) == standby
+             end) =~ "booting from the standby Key Vault"
     end
 
     test "uses the store when it can be read" do

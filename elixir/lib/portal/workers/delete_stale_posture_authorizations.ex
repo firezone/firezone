@@ -76,14 +76,23 @@ defmodule Portal.Workers.DeleteStalePostureAuthorizations do
     end
 
     def list_authorized_posture_policies(account_id, now) do
-      from(a in PolicyAuthorization,
+      pairs =
+        from(a in PolicyAuthorization,
+          join: p in Policy,
+          on: p.account_id == a.account_id and p.id == a.policy_id,
+          where: a.account_id == ^account_id and a.expires_at > ^now,
+          where: not is_nil(p.postures),
+          distinct: true,
+          select: map(a, [:account_id, :initiating_device_id, :policy_id])
+        )
+
+      from(a in subquery(pairs),
         join: d in Device,
         on: d.account_id == a.account_id and d.id == a.initiating_device_id,
         join: p in Policy,
         on: p.account_id == a.account_id and p.id == a.policy_id,
-        where: a.account_id == ^account_id and a.expires_at > ^now,
-        where: d.type == :client and not is_nil(p.postures),
-        distinct: true,
+        where: d.account_id == ^account_id and p.account_id == ^account_id,
+        where: d.type == :client,
         select: {d, p}
       )
       |> Safe.unscoped()
@@ -91,13 +100,19 @@ defmodule Portal.Workers.DeleteStalePostureAuthorizations do
     end
 
     def delete_policy_authorizations(account_id, client_and_policy_ids) do
-      pairs =
-        Enum.map(client_and_policy_ids, fn {client_id, policy_id} ->
-          dynamic([a], a.initiating_device_id == ^client_id and a.policy_id == ^policy_id)
-        end)
+      {client_ids, policy_ids} = Enum.unzip(client_and_policy_ids)
 
-      from(a in PolicyAuthorization, where: a.account_id == ^account_id)
-      |> where(^Enum.reduce(pairs, &dynamic(^&1 or ^&2)))
+      from(a in PolicyAuthorization,
+        join:
+          s in fragment(
+            "SELECT * FROM unnest(?::uuid[], ?::uuid[]) AS s(client_id, policy_id)",
+            type(^client_ids, {:array, :binary_id}),
+            type(^policy_ids, {:array, :binary_id})
+          ),
+        on:
+          a.account_id == ^account_id and a.initiating_device_id == s.client_id and
+            a.policy_id == s.policy_id
+      )
       |> Safe.unscoped()
       |> Safe.delete_all()
     end

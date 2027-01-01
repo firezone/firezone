@@ -3,6 +3,8 @@ defmodule Portal.Telemetry do
   import Telemetry.Metrics
   require Logger
 
+  alias __MODULE__.DatabaseSampler
+
   # Values of the `tab` param that LiveView and LiveComponent events may be tagged
   # with. The param comes from the client, so only known tabs are recorded and
   # anything else becomes "other", keeping the metric's attribute values bounded.
@@ -24,7 +26,8 @@ defmodule Portal.Telemetry do
       events: [
         [:phoenix, :router_dispatch, :stop],
         [:phoenix, :endpoint, :start],
-        [:phoenix, :endpoint, :stop]
+        [:phoenix, :endpoint, :stop],
+        [:bandit, :request, :exception]
       ]
     },
     db: %{
@@ -32,7 +35,16 @@ defmodule Portal.Telemetry do
       events: [
         [:portal, :repo, :query],
         [:portal, :repo, :web, :query],
-        [:portal, :repo, :api, :query]
+        [:portal, :repo, :api, :query],
+        [:portal, :repo, :job, :query],
+        [:portal, :repo, :poller, :query]
+      ]
+    },
+    jobs: %{
+      handler_id: "portal-job-metrics",
+      events: [
+        [:oban, :job, :stop],
+        [:oban, :job, :exception]
       ]
     },
     liveview_lifecycle: %{
@@ -117,6 +129,7 @@ defmodule Portal.Telemetry do
 
   defp build_children(config) do
     [
+      DatabaseSampler,
       {:telemetry_poller, measurements: periodic_measurements(), period: 10_000}
     ] ++
       reporter_child(config) ++
@@ -492,7 +505,52 @@ defmodule Portal.Telemetry do
     node_attrs = %{"node_name" => to_string(node())}
     register_vm_instruments(meter, node_attrs)
     register_socket_instruments(meter, node_attrs)
+    register_gauge_instruments(meter, node_attrs)
     register_application_instruments(meter)
+  end
+
+  defp register_gauge_instruments(meter, node_attrs) do
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.change_processing.lag",
+      fn _args ->
+        for {consumer, lag} <- DatabaseSampler.change_processing_lag() do
+          {lag, Map.put(node_attrs, "change_processing.consumer", consumer)}
+        end
+      end,
+      [],
+      %{description: "Time since a change consumer was last caught up", unit: :s}
+    )
+
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.clock_drift",
+      fn _args -> for drift_ms <- DatabaseSampler.clock_drift(), do: {drift_ms, node_attrs} end,
+      [],
+      %{description: "How far the database clock is ahead of this node", unit: :ms}
+    )
+
+    :otel_meter.create_observable_gauge(
+      meter,
+      :"portal.cluster.missing_nodes",
+      fn _args ->
+        config = Portal.Config.fetch_env!(:portal, Portal.Cluster)
+        for count <- missing_cluster_nodes(config, Node.list()), do: {count, node_attrs}
+      end,
+      [],
+      %{description: "Expected cluster nodes this node is not connected to"}
+    )
+
+    :ok
+  end
+
+  @doc false
+  @spec missing_cluster_nodes(keyword(), [node()]) :: [non_neg_integer()]
+  def missing_cluster_nodes(cluster_config, connected_nodes) do
+    case Keyword.fetch(cluster_config[:adapter_config] || [], :node_count) do
+      {:ok, expected} -> [max(expected - length(connected_nodes) - 1, 0)]
+      :error -> []
+    end
   end
 
   defp register_socket_instruments(meter, node_attrs) do
@@ -759,6 +817,42 @@ defmodule Portal.Telemetry do
       %{description: "Database query duration", unit: :ms}
     )
 
+    :otel_meter.create_histogram(
+      meter,
+      :"db.query.queue_time",
+      %{description: "Time a query waited for a database connection, by pool", unit: :ms}
+    )
+
+    :otel_meter.create_counter(
+      meter,
+      :"db.query.errors",
+      %{description: "Failed database queries by pool, statement and error", unit: :"1"}
+    )
+
+    :otel_meter.create_counter(
+      meter,
+      :"http.server.exceptions",
+      %{description: "HTTP requests that raised and got a 5xx response", unit: :"1"}
+    )
+
+    :otel_meter.create_counter(
+      meter,
+      :"oban.jobs",
+      %{description: "Executed background jobs by worker, queue and state", unit: :"1"}
+    )
+
+    :otel_meter.create_histogram(
+      meter,
+      :"oban.job.duration",
+      %{description: "Background job duration", unit: :ms}
+    )
+
+    :otel_meter.create_histogram(
+      meter,
+      :"oban.job.queue_time",
+      %{description: "Time a background job waited to run after it was due", unit: :ms}
+    )
+
     :otel_meter.create_counter(
       meter,
       :"phoenix.live_view.mounts",
@@ -950,33 +1044,112 @@ defmodule Portal.Telemetry do
     :ok
   end
 
-  @doc false
-  @spec handle_db_metric(list(), map(), map(), map()) :: :ok
-  def handle_db_metric(_event, measurements, _metadata, config) do
-    case measurements[:total_time] do
-      total_time when is_integer(total_time) ->
-        duration_ms = System.convert_time_unit(total_time, :native, :millisecond)
-
-        attrs = %{
-          "db.system" => "postgresql",
+  # Bandit also reports exceptions that become a 4xx, such as an unknown route.
+  def handle_http_metric([:bandit, :request, :exception], _measurements, metadata, config) do
+    if metadata.exception |> Plug.Exception.status() |> Plug.Conn.Status.code() >= 500 do
+      :otel_counter.add(
+        :otel_ctx.get_current(),
+        :opentelemetry_experimental.get_meter(),
+        :"http.server.exceptions",
+        1,
+        %{
+          "exception.type" => exception_type(metadata.exception),
           "node_name" => config.node_name
         }
-
-        meter = :opentelemetry_experimental.get_meter()
-
-        :otel_histogram.record(
-          :otel_ctx.get_current(),
-          meter,
-          :"db.query.duration",
-          duration_ms,
-          attrs
-        )
-
-        :ok
-
-      _ ->
-        :ok
+      )
     end
+
+    :ok
+  end
+
+  defp exception_type(%module{}), do: inspect(module)
+  defp exception_type(_reason), do: "other"
+
+  @doc false
+  @spec handle_db_metric(list(), map(), map(), map()) :: :ok
+  def handle_db_metric(event, measurements, metadata, config) do
+    attrs = %{
+      "db.system" => "postgresql",
+      "db.pool" => db_pool(event),
+      "node_name" => config.node_name
+    }
+
+    record_db_duration(:"db.query.duration", measurements[:total_time], attrs)
+    record_db_duration(:"db.query.queue_time", measurements[:queue_time], attrs)
+    count_db_error(metadata, attrs)
+  end
+
+  defp db_pool([:portal, :repo, :query]), do: "main"
+  defp db_pool([:portal, :repo, pool, :query]), do: to_string(pool)
+
+  defp record_db_duration(histogram, duration, attrs) when is_integer(duration) do
+    :otel_histogram.record(
+      :otel_ctx.get_current(),
+      :opentelemetry_experimental.get_meter(),
+      histogram,
+      System.convert_time_unit(duration, :native, :millisecond),
+      attrs
+    )
+
+    :ok
+  end
+
+  defp record_db_duration(_histogram, _duration, _attrs), do: :ok
+
+  defp count_db_error(%{result: {:error, error}} = metadata, attrs) do
+    :otel_counter.add(
+      :otel_ctx.get_current(),
+      :opentelemetry_experimental.get_meter(),
+      :"db.query.errors",
+      1,
+      Map.merge(attrs, %{
+        "db.operation" => db_operation(metadata.query),
+        "db.table" => metadata.source || "none",
+        "error.type" => db_error_type(error)
+      })
+    )
+
+    :ok
+  end
+
+  defp count_db_error(_metadata, _attrs), do: :ok
+
+  @doc false
+  @spec db_operation(String.t()) :: String.t()
+  def db_operation(query) do
+    operation = query |> String.trim_leading() |> String.slice(0, 6) |> String.downcase()
+    if operation in ~w[select insert update delete], do: operation, else: "other"
+  end
+
+  # Errors in the submitted data, such as a duplicate key, are part of normal operation.
+  @doc false
+  @spec db_error_type(term()) :: String.t()
+  def db_error_type(%Postgrex.Error{postgres: %{pg_code: "22" <> _}}), do: "rejected_data"
+  def db_error_type(%Postgrex.Error{postgres: %{pg_code: "23" <> _}}), do: "rejected_data"
+  def db_error_type(%Postgrex.Error{postgres: %{code: code}}), do: to_string(code)
+  def db_error_type(%DBConnection.ConnectionError{}), do: "connection"
+  def db_error_type(_error), do: "other"
+
+  @doc false
+  @spec handle_job_metric(list(), map(), map(), map()) :: :ok
+  def handle_job_metric([:oban, :job, _event], measurements, metadata, config) do
+    %{job: job, state: state} = metadata
+    ctx = :otel_ctx.get_current()
+    meter = :opentelemetry_experimental.get_meter()
+
+    attrs = %{
+      "oban.worker" => job.worker,
+      "oban.queue" => job.queue,
+      "node_name" => config.node_name
+    }
+
+    duration_ms = System.convert_time_unit(measurements.duration, :native, :millisecond)
+    queue_time_ms = System.convert_time_unit(measurements.queue_time, :native, :millisecond)
+
+    :otel_counter.add(ctx, meter, :"oban.jobs", 1, Map.put(attrs, "oban.state", to_string(state)))
+    :otel_histogram.record(ctx, meter, :"oban.job.duration", duration_ms, attrs)
+    :otel_histogram.record(ctx, meter, :"oban.job.queue_time", queue_time_ms, attrs)
+    :ok
   end
 
   @doc false
@@ -1365,6 +1538,7 @@ defmodule Portal.Telemetry do
   defp metric_group_handler(:sockets), do: &__MODULE__.handle_socket_metric/4
   defp metric_group_handler(:http), do: &__MODULE__.handle_http_metric/4
   defp metric_group_handler(:db), do: &__MODULE__.handle_db_metric/4
+  defp metric_group_handler(:jobs), do: &__MODULE__.handle_job_metric/4
 
   defp metric_group_handler(:liveview_lifecycle),
     do: &__MODULE__.handle_liveview_lifecycle_metric/4

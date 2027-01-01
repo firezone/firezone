@@ -110,6 +110,72 @@ defmodule Portal.Config.AzureTest do
     refute_received {:get, "https://attacker.example.com" <> _, _headers}
   end
 
+  test "reads referenced secrets by name from the standby Key Vault" do
+    http_get =
+      http_get([
+        {imds("https://azconfig.io"), token("store-token")},
+        {imds("https://vault.azure.net"), token("vault-token")},
+        {"#{@endpoint}/kv",
+         page([
+           %{
+             "key" => "SECRET_KEY_BASE",
+             "content_type" => @key_vault_reference,
+             "value" =>
+               JSON.encode!(%{
+                 "uri" => "https://fzconfigtest.vault.azure.net/secrets/secret-key-base/v1"
+               })
+           },
+           %{"key" => "LOG_LEVEL", "value" => "info"}
+         ])},
+        {"https://fzstandbytest.vault.azure.net/secrets/secret-key-base?",
+         {:ok, 200, JSON.encode!(%{"value" => "s3cret"})}}
+      ])
+
+    assert Azure.fetch_standby_settings!(
+             [@endpoint],
+             "client-id",
+             "https://fzstandbytest.vault.azure.net/",
+             http_get
+           ) == %{
+             "SECRET_KEY_BASE" => %{value: "s3cret", mode: :boot},
+             "LOG_LEVEL" => %{value: "info", mode: :boot}
+           }
+
+    refute_received {:get, "https://fzconfigtest.vault.azure.net" <> _, _headers}
+  end
+
+  test "never sends a Key Vault token to a standby outside Key Vault" do
+    http_get =
+      http_get([
+        {imds("https://azconfig.io"), token("store-token")},
+        {imds("https://vault.azure.net"), token("vault-token")},
+        {"#{@endpoint}/kv",
+         page([
+           %{
+             "key" => "SECRET_KEY_BASE",
+             "content_type" => @key_vault_reference,
+             "value" =>
+               JSON.encode!(%{
+                 "uri" => "https://fzconfigtest.vault.azure.net/secrets/secret-key-base"
+               })
+           }
+         ])}
+      ])
+
+    assert_raise RuntimeError,
+                 "SECRET_KEY_BASE references a secret outside Azure Key Vault",
+                 fn ->
+                   Azure.fetch_standby_settings!(
+                     [@endpoint],
+                     "client-id",
+                     "https://attacker.example.com",
+                     http_get
+                   )
+                 end
+
+    refute_received {:get, "https://attacker.example.com" <> _, _headers}
+  end
+
   test "raises without the response body when the store rejects the request" do
     http_get =
       http_get([

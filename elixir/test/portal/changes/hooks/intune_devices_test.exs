@@ -3,6 +3,7 @@ defmodule Portal.Changes.Hooks.IntuneDevicesTest do
   import Portal.Changes.Hooks.IntuneDevices
   import Portal.DevicePostureFixtures
   import Portal.IntuneFixtures
+  import Portal.WALFixtures
   alias Portal.Changes.Change
   alias Portal.Intune
   alias Portal.PubSub
@@ -11,14 +12,6 @@ defmodule Portal.Changes.Hooks.IntuneDevicesTest do
     account = device_posture_account_fixture()
     :ok = PubSub.Changes.subscribe(account.id, :intune_devices)
     %{account: account, provider: intune_posture_provider_fixture(account: account)}
-  end
-
-  # A WAL row: every column under a string key.
-  defp wal(row) do
-    row
-    |> Map.from_struct()
-    |> Map.drop([:__meta__])
-    |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
   end
 
   test "an insert is broadcast to the account", %{provider: provider} do

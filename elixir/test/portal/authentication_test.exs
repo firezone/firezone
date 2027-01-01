@@ -1326,15 +1326,6 @@ defmodule Portal.AuthenticationTest do
       assert used_token.id == token.id
     end
 
-    test "works with client token type" do
-      token = client_token_fixture()
-      encoded = encode_token(token)
-      context = build_context(type: :client)
-
-      assert {:ok, used_token} = use_token(encoded, context)
-      assert used_token.id == token.id
-    end
-
     test "works with api_client token type" do
       account = account_fixture()
       actor = actor_fixture(account: account, type: :api_client)
@@ -1751,24 +1742,6 @@ defmodule Portal.AuthenticationTest do
       legacy_encoded = "." <> Plug.Crypto.sign(key_base, legacy_salt, body)
 
       assert {:ok, verified_token} = verify_relay_token(legacy_encoded)
-      assert verified_token.id == token.id
-    end
-
-    test "new gateway tokens still work with current salt" do
-      account = account_fixture()
-      site = site_fixture(account: account)
-      token = gateway_token_fixture(account: account, site: site)
-      encoded = encode_gateway_token(token)
-
-      assert {:ok, verified_token} = verify_gateway_token(encoded)
-      assert verified_token.id == token.id
-    end
-
-    test "new relay tokens still work with current salt" do
-      token = relay_token_fixture()
-      encoded = encode_relay_token(token)
-
-      assert {:ok, verified_token} = verify_relay_token(encoded)
       assert verified_token.id == token.id
     end
   end

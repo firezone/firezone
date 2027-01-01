@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use bin_shared::{DnsControlMethod, DnsController};
-use std::{collections::BTreeSet, net::IpAddr};
+use std::{collections::BTreeSet, net::IpAddr, process::Command};
 
 // Passes in CI but not locally. Maybe ReactorScram's dev system has IPv6 misconfigured. There it fails to pick up the IPv6 DNS servers.
 #[ignore = "Needs admin, changes system state"]
@@ -20,6 +20,8 @@ async fn dns_control() {
         )
         .await
         .unwrap();
+
+    assert_eq!(registers_addresses_in_dns(), "False");
 
     let mut dns_controller = DnsController {
         dns_control_method: DnsControlMethod::Nrpt,
@@ -51,4 +53,17 @@ async fn dns_control() {
     );
 
     dns_controller.deactivate();
+}
+
+fn registers_addresses_in_dns() -> String {
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Get-DnsClient -InterfaceAlias Firezone).RegisterThisConnectionsAddress",
+        ])
+        .output()
+        .unwrap();
+
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }

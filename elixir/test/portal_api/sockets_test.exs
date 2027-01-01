@@ -26,7 +26,7 @@ defmodule PortalAPI.SocketsTest do
             kind in ["client", "gateway"],
             do: Sockets.protocol_version(socket)
 
-      assert Sockets.protocol_version(PortalAPI.Device.V6.Channel) > Enum.max(versions)
+      assert Sockets.protocol_version(PortalAPI.Device.V7.Channel) > Enum.max(versions)
     end
 
     test "is 1 for an unversioned module" do

@@ -1098,6 +1098,56 @@ defmodule PortalWeb.ActorsTest do
              )
     end
 
+    test "does not offer synced groups in the group search", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+      group = group_fixture(account: account, name: "Sales Local")
+      synced_group = synced_group_fixture(account: account, name: "Sales Synced")
+
+      {:ok, lv, _html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/actors/#{other_actor}/edit")
+
+      lv
+      |> element("input[placeholder='Search to add groups...']")
+      |> render_change(%{"value" => "Sales"})
+
+      assert has_element?(lv, "button[phx-value-group_id='#{group.id}']")
+      refute has_element?(lv, "button[phx-value-group_id='#{synced_group.id}']")
+
+      html = render_click(lv, "add_pending_group", %{"group_id" => synced_group.id})
+      refute html =~ synced_group.name
+    end
+
+    test "shows synced groups without allowing their removal", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      other_actor = actor_fixture(account: account)
+      synced_group = synced_group_fixture(account: account, name: "Synced Group")
+      membership_fixture(actor: other_actor, group: synced_group)
+
+      {:ok, lv, html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/actors/#{other_actor}/edit")
+
+      assert html =~ synced_group.name
+      refute has_element?(lv, "button[phx-value-group_id='#{synced_group.id}']")
+
+      render_click(lv, "add_pending_group_removal", %{"group_id" => synced_group.id})
+
+      refute has_element?(
+               lv,
+               "button[phx-click='undo_pending_group_removal'][phx-value-group_id='#{synced_group.id}']"
+             )
+    end
+
     test "undoes pending group removal in edit form", %{
       conn: conn,
       account: account,

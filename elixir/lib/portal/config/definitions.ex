@@ -82,6 +82,14 @@ defmodule Portal.Config.Definitions do
   """
   defconfig(:azure_app_configuration_cache_path, :string, default: nil)
 
+  @doc """
+  URL of a Key Vault in another region with a copy of the secrets that App
+  Configuration refers to, e.g. `https://fzstandbyprod.vault.azure.net`. The
+  portal boots from it when the settings cannot be read and there is no cached
+  copy, as on a new VM during an outage of the main region.
+  """
+  defconfig(:azure_key_vault_standby_url, :string, default: nil)
+
   ##############################################
   ## Background Jobs
   ##############################################

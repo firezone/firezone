@@ -8,11 +8,13 @@ defmodule Portal.Queue.CallbacksTest do
   import Portal.GroupFixtures
   import Portal.MembershipFixtures
   import Portal.PolicyFixtures
+  import Portal.RepoQueryHelpers
   import Portal.ResourceFixtures
   import Portal.SiteFixtures
   import Portal.TokenFixtures
 
   alias Portal.{Device, PG, PolicyAuthorization, SessionLog}
+  alias Portal.Resource.DeviceMembershipCriteria
 
   describe "client session queue callback" do
     test "inserts client sessions and confirms durability" do
@@ -812,6 +814,59 @@ defmodule Portal.Queue.CallbacksTest do
       assert_receive {:reject_access, %PolicyAuthorization{id: ^authorization_id}}
       refute_received {:confirm_authz_durability, ^authorization_id}
     end
+
+    test "checks the receivers of every group pool in one query", ctx do
+      {kept, kept_snapshot, _membership} = group_pool_grant(ctx)
+      {left, left_snapshot, left_membership} = group_pool_grant(ctx)
+      {other, other_snapshot, _membership} = group_pool_grant(ctx)
+      Repo.delete!(left_membership)
+
+      on_flush =
+        Keyword.fetch!(PortalAPI.Client.Protocol.policy_authorization_queue_opts(), :on_flush)
+
+      queries =
+        capture_queries(fn ->
+          assert 2 =
+                   on_flush.([
+                     {kept, kept_snapshot},
+                     {left, left_snapshot},
+                     {other, other_snapshot}
+                   ])
+        end)
+
+      assert Enum.count(queries, &(&1 =~ ~s("device_actors"))) == 1
+
+      assert Repo.get_by(PolicyAuthorization, id: kept.id, account_id: ctx.account.id)
+      assert Repo.get_by(PolicyAuthorization, id: other.id, account_id: ctx.account.id)
+      refute Repo.get_by(PolicyAuthorization, id: left.id, account_id: ctx.account.id)
+    end
+
+    test "rejects a pool grant whose receiver is no longer listed", ctx do
+      {kept, kept_snapshot} = listed_pool_grant(ctx, & &1.id)
+      {removed, removed_snapshot} = listed_pool_grant(ctx, fn _target -> ctx.client.id end)
+
+      on_flush =
+        Keyword.fetch!(PortalAPI.Client.Protocol.policy_authorization_queue_opts(), :on_flush)
+
+      assert 1 = on_flush.([{kept, kept_snapshot}, {removed, removed_snapshot}])
+      assert Repo.get_by(PolicyAuthorization, id: kept.id, account_id: ctx.account.id)
+      refute Repo.get_by(PolicyAuthorization, id: removed.id, account_id: ctx.account.id)
+    end
+  end
+
+  defp listed_pool_grant(ctx, listed_device_id) do
+    {attrs, snapshot, _membership} = group_pool_grant(ctx)
+
+    criteria =
+      DeviceMembershipCriteria.devices([listed_device_id.(%{id: attrs.receiving_device_id})])
+
+    Portal.Resource
+    |> Repo.get_by!(id: attrs.resource_id)
+    |> Ecto.Changeset.change(device_membership_criteria: criteria)
+    |> Repo.update!()
+
+    resource = Repo.get_by!(Portal.Resource, id: attrs.resource_id)
+    {attrs, %{snapshot | resource_updated_at: resource.updated_at}}
   end
 
   defp group_pool_grant(ctx) do

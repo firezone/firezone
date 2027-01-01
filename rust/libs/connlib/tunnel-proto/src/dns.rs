@@ -79,15 +79,31 @@ pub struct RecursiveResponse {
     /// When we sent the query, used to measure the lookup duration on completion.
     pub started_at: Timestamp,
 
-    /// Whether the query was recursed locally or through the tunnel.
+    /// Where the query was recursed.
     pub recursion: Recursion,
 }
 
-/// Whether a recursive query was resolved locally or forwarded through the tunnel.
-#[derive(Debug, Clone, Copy)]
+/// Where a recursive query was resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recursion {
+    /// By an upstream resolver, outside of the tunnel.
     Local,
+    /// By an upstream resolver that is a Resource, through the tunnel.
     Tunnel,
+    /// By a Gateway in the Resource's Site.
+    Site,
+}
+
+impl Recursion {
+    /// Classifies a query that was sent to `server` through the tunnel.
+    pub(crate) fn through_tunnel(server: SocketAddr) -> Self {
+        // Upstream resolvers always use port 53.
+        if server.port() == crate::gateway::TUN_DNS_PORT {
+            Self::Site
+        } else {
+            Self::Tunnel
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
@@ -118,4 +134,20 @@ pub fn is_subdomain(name: &dns_types::DomainName, pattern: &str) -> bool {
     let candidate = Candidate::from_domain(name);
 
     pattern.matches(&candidate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway::TUN_DNS_PORT;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn site_queries_are_told_apart_from_upstream_resolvers() {
+        let gateway = SocketAddr::from((Ipv4Addr::new(100, 64, 0, 1), TUN_DNS_PORT));
+        let upstream = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 1), DNS_PORT));
+
+        assert_eq!(Recursion::through_tunnel(gateway), Recursion::Site);
+        assert_eq!(Recursion::through_tunnel(upstream), Recursion::Tunnel);
+    }
 }
