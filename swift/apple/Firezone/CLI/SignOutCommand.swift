@@ -22,10 +22,10 @@ extension FirezoneCLI {
     func run() async throws {
       Log.useCLIOutput(debug: global.debug)
 
-      let vpnManager = try await VPNProfile.load()
+      let tunnelController = try await TunnelController.load()
 
       try Token.delete(from: .user)
-      try await IPCClient.signOut(session: VPNProfile.session(for: vpnManager))
+      try await tunnelController.signOut()
     }
   }
 }

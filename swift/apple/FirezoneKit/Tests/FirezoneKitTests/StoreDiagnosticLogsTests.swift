@@ -11,7 +11,7 @@
   @testable import FirezoneKit
 
   /// Exercises the diagnostic-log operations end to end against the mocked extension:
-  /// through `Store`, `IPCClient`'s provider messages, and the mock session's answers.
+  /// through `Store`, `TunnelController`'s provider messages, and the mock session's answers.
   ///
   /// Serialised because every `Store` loads into the process-wide `Configuration`.
   @MainActor

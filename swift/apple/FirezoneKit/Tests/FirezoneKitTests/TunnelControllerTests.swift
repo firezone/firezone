@@ -1,5 +1,5 @@
 //
-//  VPNConfigurationManagerTests.swift
+//  TunnelControllerTests.swift
 //  (c) 2026 Firezone, Inc.
 //  LICENSE: Apache-2.0
 //
@@ -23,15 +23,15 @@ private func makeManager(
   return MockTunnelProviderManager(protocolConfiguration: configuration)
 }
 
-@Suite("VPNConfigurationManager Tests")
-struct VPNConfigurationManagerTests {
+@Suite("Tunnel controller")
+struct TunnelTests {
   @Test("An app-created configuration is not managed")
   @MainActor
   func appCreatedConfigurationIsNotManaged() async throws {
     let factory = MockTunnelProviderManagerFactory(manager: makeManager())
 
     let manager = try #require(
-      await VPNConfigurationManager.load(using: factory))
+      await TunnelController.load(using: factory))
 
     #expect(!manager.isManaged)
     #expect(try manager.identityReference() == nil)
@@ -45,7 +45,7 @@ struct VPNConfigurationManagerTests {
       manager: makeManager(identityReference: reference))
 
     let manager = try #require(
-      await VPNConfigurationManager.load(using: factory))
+      await TunnelController.load(using: factory))
 
     #expect(manager.isManaged)
     #expect(try manager.identityReference() == reference)
@@ -58,7 +58,7 @@ struct VPNConfigurationManagerTests {
     let factory = MockTunnelProviderManagerFactory(manager: tunnelManager)
 
     let manager = try #require(
-      await VPNConfigurationManager.load(using: factory))
+      await TunnelController.load(using: factory))
 
     #expect(manager.isManaged)
     #expect(tunnelManager.saveCount == 1)
@@ -72,9 +72,9 @@ struct VPNConfigurationManagerTests {
   func repairedProfileStaysManaged() async throws {
     let tunnelManager = makeManager(providerBundleIdentifier: nil)
     let factory = MockTunnelProviderManagerFactory(manager: tunnelManager)
-    _ = try await VPNConfigurationManager.load(using: factory)
+    _ = try await TunnelController.load(using: factory)
 
-    let reloaded = try #require(await VPNConfigurationManager.load(using: factory))
+    let reloaded = try #require(await TunnelController.load(using: factory))
 
     #expect(reloaded.isManaged)
     #expect(tunnelManager.saveCount == 1)
@@ -88,7 +88,7 @@ struct VPNConfigurationManagerTests {
     let factory = MockTunnelProviderManagerFactory(
       manager: makeManager(providerBundleIdentifier: "com.example.vpn.extension"))
 
-    let manager = try await VPNConfigurationManager.load(using: factory)
+    let manager = try await TunnelController.load(using: factory)
 
     #expect(manager == nil)
   }
@@ -102,7 +102,7 @@ struct VPNConfigurationManagerTests {
       otherManagers: [makeManager(identityReference: reference)])
 
     let manager = try #require(
-      await VPNConfigurationManager.load(using: factory))
+      await TunnelController.load(using: factory))
 
     #expect(try manager.identityReference() == reference)
   }
@@ -114,7 +114,7 @@ struct VPNConfigurationManagerTests {
     let factory = MockTunnelProviderManagerFactory(manager: tunnelManager)
 
     let manager = try #require(
-      await VPNConfigurationManager.load(using: factory))
+      await TunnelController.load(using: factory))
 
     try await manager.save(providerConfiguration: ["accountSlug": "other"])
 
@@ -133,7 +133,7 @@ struct VPNConfigurationManagerTests {
       manager: makeManager(identityReference: Data([8])))
 
     let manager = try #require(
-      await VPNConfigurationManager.load(using: factory))
+      await TunnelController.load(using: factory))
     try await manager.loadConfiguration(into: configuration, userDefaults: defaults)
 
     #expect(configuration.isVPNConfigurationManaged)

@@ -793,11 +793,11 @@ struct ConfigurationTests {
     protocolConfiguration.providerConfiguration = [:]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: defaults,
-      vpnConfigurationManager: vpnConfigurationManager,
+      tunnelController: tunnelController,
       userDefaultsDomain: defaults.domainName
     )
 
@@ -863,11 +863,11 @@ struct ConfigurationTests {
     protocolConfiguration.providerConfiguration = [:]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: defaults,
-      vpnConfigurationManager: vpnConfigurationManager,
+      tunnelController: tunnelController,
       userDefaultsDomain: defaults.domainName
     )
 
@@ -920,11 +920,11 @@ struct ConfigurationTests {
     ]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     try await ConfigurationMigrator.migrateUserDefaultsIfNeeded(
       userDefaults: defaults,
-      vpnConfigurationManager: vpnConfigurationManager
+      tunnelController: tunnelController
     )
 
     let providerConfiguration = try #require(
@@ -935,9 +935,9 @@ struct ConfigurationTests {
     #expect(tunnelProviderManager.saveCount == 0)
   }
 
-  @Test("VPNConfigurationManager caches forced configuration on load")
+  @Test("TunnelController caches forced configuration on load")
   @MainActor
-  func vpnConfigurationManagerCachesForcedConfigurationOnLoad() async throws {
+  func tunnelCachesForcedConfigurationOnLoad() async throws {
     let defaults = try #require(
       ForcedUserDefaults(
         forcedKeys: [
@@ -966,9 +966,9 @@ struct ConfigurationTests {
     ]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
-    try await vpnConfigurationManager.loadConfiguration(
+    try await tunnelController.loadConfiguration(
       into: configuration,
       userDefaults: defaults
     )
@@ -988,7 +988,7 @@ struct ConfigurationTests {
     #expect(tunnelProviderManager.saveCount == 1)
   }
 
-  @Test("VPNConfigurationManager rejects wrong providerConfiguration value types")
+  @Test("TunnelController rejects wrong providerConfiguration value types")
   @MainActor
   func providerConfigurationRejectsWrongValueTypes() async throws {
     let protocolConfiguration = NETunnelProviderProtocol()
@@ -997,12 +997,12 @@ struct ConfigurationTests {
     ]
     let tunnelProviderManager = MockTunnelProviderManager(
       protocolConfiguration: protocolConfiguration)
-    let vpnConfigurationManager = VPNConfigurationManager(from: tunnelProviderManager)
+    let tunnelController = TunnelController(from: tunnelProviderManager)
 
     do {
-      _ = try vpnConfigurationManager.providerConfiguration()
+      _ = try tunnelController.providerConfiguration()
       Issue.record("Expected savedProtocolConfigurationIsInvalid")
-    } catch VPNConfigurationManagerError.savedProtocolConfigurationIsInvalid {
+    } catch TunnelController.Error.savedProtocolConfigurationIsInvalid {
       // Expected
     } catch {
       Issue.record("Unexpected error: \(error)")
