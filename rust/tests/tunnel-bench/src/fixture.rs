@@ -682,11 +682,11 @@ impl Network {
         let preshared_key = || SecretKey::init_with(|| Key([3; 32]));
         let client_ice = IceCredentials {
             username: format!("client-{index}"),
-            password: format!("client-password-{index}"),
+            password: format!("client-password-{index}").into(),
         };
         let gateway_ice = IceCredentials {
             username: format!("gateway-{index}"),
-            password: format!("gateway-password-{index}"),
+            password: format!("gateway-password-{index}").into(),
         };
 
         gateway.create_authorization(
